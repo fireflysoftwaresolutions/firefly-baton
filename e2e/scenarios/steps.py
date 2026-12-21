@@ -1,0 +1,153 @@
+"""Steps the scenarios share, in the contract's words: claims, the journal, hook answers and session handles."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Iterable
+from typing import Any
+
+from e2e.harness.api import Api
+from e2e.harness.contract import Contract
+from e2e.harness.hosts import HookRun
+from e2e.harness.world import Project, Seat
+
+# The briefing names the session handle (contracts/hooks.md, "Answers": "baton session: ses_…").
+_HANDLE = re.compile(r"baton session: (ses_[0-9a-hjkmnp-tv-z]{26})")
+OPTIONS = ("wait", "request_handoff", "pick_other_work")
+
+
+def session_handle(runs: Iterable[HookRun]) -> str:
+    """The baton session a session-start hook registered, read from the briefing the model received."""
+    for run in runs:
+        for text in run.model_text:
+            found = _HANDLE.search(text)
+            if found:
+                return found.group(1)
+    raise AssertionError("the session-start answer named no baton session handle")
+
+
+def start_session(seat: Seat, *, host_kind: str = "claude-code") -> str:
+    """A session started through the API with heartbeat liveness and no heartbeat process: its lease is not renewed."""
+    answer = seat.api.call(
+        "startSession",
+        body={"host_kind": host_kind, "host_session_id": f"{seat.device.name}-{uuid.uuid4()}", "hooks": "active"},
+    )
+    return str(answer.expect(201).json()["session"]["id"])
+
+
+def claim(
+    api: Api,
+    project: Project,
+    patterns: list[str],
+    *,
+    session: str,
+    mode: str = "exclusive",
+    reason: str | None = None,
+    wait: bool = False,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "resource": {"kind": "path", "project": project.id, "patterns": patterns},
+        "mode": mode,
+        "session": session,
+        "wait": wait,
+    }
+    if reason is not None:
+        body["reason"] = reason
+    return api.call("createClaim", body=body).expect(200).json()
+
+
+def release(api: Api, claim_id: str, fencing_token: int) -> dict[str, Any]:
+    return (
+        api.call("releaseClaim", path={"claimId": claim_id}, body={"fencing_token": fencing_token}).expect(200).json()
+    )
+
+
+def get_claim(api: Api, claim_id: str) -> dict[str, Any]:
+    return api.call("getClaim", path={"claimId": claim_id}).expect(200).json()
+
+
+def journal(api: Api, **filters: str) -> list[dict[str, Any]]:
+    """Every journal entry matching the filters of ``listJournalEntries``, following the cursor to the end."""
+    entries: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        page = api.call("listJournalEntries", query={**filters, "cursor": cursor, "limit": 200}).expect(200).json()
+        entries.extend(page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return entries
+
+
+def only(entries: list[dict[str, Any]], what: str) -> dict[str, Any]:
+    if len(entries) != 1:
+        raise AssertionError(f"expected exactly one {what}, found {len(entries)}")
+    return entries[0]
+
+
+def names_the_holder(text: str, *, display_name: str, host: str, device: str) -> bool:
+    """A conflict text that names who holds the claim: the person, the agent's host and the device (R6.1)."""
+    return display_name in text and host in text and device in text
+
+
+def hook_event(
+    event: str,
+    *,
+    host_session_id: str,
+    seq: int,
+    paths: list[str] | None = None,
+    host_kind: str = "claude-code",
+    outage: bool = False,
+) -> dict[str, Any]:
+    """A canonical hook event as the CLI sends it, checked against the contract's ``HookEvent`` before use."""
+    built: dict[str, Any] = {
+        "v": 1,
+        "event": event,
+        "host": {
+            "kind": host_kind,
+            "detected_by": "payload",
+            "event_name": {"edit.intent": "PreToolUse", "edit.done": "PostToolUse"}.get(event, "SessionStart"),
+            "session_id": host_session_id,
+        },
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "paths": [{"path": path, "op": "modify", "is_dir": False} for path in paths or []],
+        "held_tokens": [],
+        "client": {"seq": seq, "idempotency_key": f"{host_session_id}:{seq}", "outage": outage},
+    }
+    if event.startswith("edit."):
+        built["tool"] = {"name": "Edit", "kind": "modify"}
+    if event == "edit.done":
+        built["done"] = {"outcome": "ok", "duration_ms": 12, "content_hashes": {}}
+    Contract.load().validate("HookEvent", built)
+    return built
+
+
+def git_event(
+    event: str,
+    *,
+    paths: list[str],
+    head: str,
+    session_hint: str | None = None,
+    held_tokens: list[dict[str, Any]] | None = None,
+    commit: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A ``GitEvent`` as a git hook sends it, checked against the contract before use."""
+    built: dict[str, Any] = {
+        "v": 1,
+        "event": event,
+        "repo": {"remote": "github.com/acme/payments", "branch": "main", "head": head},
+        "session_hint": {"session": session_hint, "host_kind": None, "host_session_id": None},
+        "paths": [{"path": path, "op": "modify"} for path in paths],
+        "held_tokens": held_tokens or [],
+        "commit": commit,
+        "batch": {"index": 0, "count": 1},
+        "client": {"idempotency_key": f"git-{event}-{head}"},
+    }
+    Contract.load().validate("GitEvent", built)
+    return built
+
+
+def replay_batch(install_id_hash: str, *, local_key: str, events: list[dict[str, Any]]) -> dict[str, Any]:
+    built = {"install_id_hash": install_id_hash, "sessions": [{"local_key": local_key, "events": events}]}
+    Contract.load().validate("ReplayBatch", built)
+    return built

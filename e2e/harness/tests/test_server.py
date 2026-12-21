@@ -1,0 +1,65 @@
+"""The server process manager waits for readiness, stops the tree, and tells "not built" from "broken"."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from e2e.harness.errors import FeatureMissingError
+from e2e.harness.server import BatonServer, ServerSettings
+
+# A stand-in for `baton-server`: it serves GET /v1/meta on the port the settings give, as the real one will.
+STAND_IN = """
+import http.server, os
+class Meta(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200 if self.path == "/v1/meta" else 404)
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+print("serving with", os.environ["PYFLY_PROFILES_ACTIVE"], flush=True)
+http.server.HTTPServer(("127.0.0.1", int(os.environ["PYFLY_SERVER_PORT"])), Meta).serve_forever()
+"""
+
+
+def settings() -> ServerSettings:
+    return ServerSettings(
+        database_url="postgresql+asyncpg://baton_app@127.0.0.1:1/baton", oidc_issuer="http://kc/realms/r"
+    )
+
+
+def test_starts_when_meta_answers_and_stops_the_process(tmp_path: Path) -> None:
+    server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", STAND_IN])
+    with server:
+        assert server.ready()
+    assert (server.ready(), "serving with test" in (tmp_path / "server.log").read_text(encoding="utf-8")) == (
+        False,
+        True,
+    )
+
+
+def test_a_missing_entry_point_means_the_server_is_not_built(tmp_path: Path) -> None:
+    missing = "import sys; sys.stderr.write(\"ModuleNotFoundError: No module named 'baton_server.main'\"); sys.exit(1)"
+    server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", missing])
+    with pytest.raises(FeatureMissingError, match="server entry point"):
+        server.start(timeout=20)
+
+
+def test_a_server_that_crashes_is_a_failure_not_a_missing_slice(tmp_path: Path) -> None:
+    crash = "import sys; sys.stderr.write('database refused the connection'); sys.exit(3)"
+    server = BatonServer(settings(), log=tmp_path / "server.log", command=[sys.executable, "-c", crash])
+    with pytest.raises(RuntimeError, match="exited with 3"):
+        server.start(timeout=20)
+
+
+def test_the_settings_reach_the_server_under_pyflys_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYFLY_BATON_OIDC_CLIENT_SECRET", "the-developers-secret")
+    environment = settings().environment()
+    assert environment["PYFLY_PROFILES_ACTIVE"] == "test"
+    assert (environment["PYFLY_BATON_OIDC_ISSUER"], "PYFLY_BATON_OIDC_CLIENT_SECRET" in environment) == (
+        "http://kc/realms/r",
+        False,
+    )
+    assert environment["PYFLY_BATON_PUBLIC_URL"] == f"http://127.0.0.1:{environment['PYFLY_SERVER_PORT']}"
