@@ -263,7 +263,7 @@ async def test_a_declined_handoff_returns_the_claim_to_the_live_sender_with_a_ne
     handoff = uuid.uuid4()
     await world.service.carry(BEN, [held.claim.id], handoff, START + dt.timedelta(hours=1))
     (returned,) = await world.service.return_to_sender(
-        ORG, [held.claim.id], handoff, sender_live=True, expired=False, attribution=Attribution.system(ORG)
+        ORG, [held.claim.id], handoff, expired=False, attribution=Attribution.system(ORG)
     )
     assert returned.holder.session_id == BEN.session_id
     assert returned.fencing_token != held.claim.fencing_token
@@ -459,3 +459,21 @@ async def test_a_work_only_token_locks_work_items_but_claims_nothing_else() -> N
     item = uuid.uuid4()
     lock = await world.service.lock_item(worker, item_id=item, project_id=PROJECT, branch="feat/x")
     assert lock.claim.item_id == item
+
+
+async def test_a_claims_reason_is_one_stored_text_that_the_claim_its_entry_and_a_conflict_answer_share() -> None:
+    world = World()
+    held = await world.claim(ANA, "docs/**", reason="rewriting the guide")
+    stored = world.store.rows[held.claim.id].reason
+    assert stored is not None
+    assert stored.text_id is not None, "the claim row names its reason's text, so a later read can load it"
+    (entry,) = [e for entries in world.journal_store.entries_by_chain.values() for e in entries]
+    assert entry.text_refs[0][:2] == ("reason", stored.text_id), "the grant entry references the same text"
+    denied = await world.claim(BEN, "docs/guide.md", reason="a typo in the guide")
+    assert denied.outcome is Outcome.DENY
+    conflict = denied.conflicts[0]
+    assert conflict.reason is not None
+    assert (conflict.reason.text, conflict.reason.text_id) == ("rewriting the guide", stored.text_id)
+    own = world.store.rows[denied.claim.id].reason
+    assert own is not None
+    assert own.text_id is not None, "a denied request keeps its own reason as a stored text"

@@ -1,0 +1,249 @@
+"""In-memory ports of the handoffs context: rows are copied in and out, so a change the service forgets to save is
+lost, as it would be with the database; a save based on another version is refused, as the repository's guard is."""
+
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from baton_server.handoffs.application.ports import (
+    HandoffQuery,
+    ItemFacts,
+    RunFacts,
+    SessionFacts,
+)
+from baton_server.handoffs.domain.handoffs import Handoff
+from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from baton_server.shared.kernel.principal import Principal, ProjectRole
+
+
+class MemoryHandoffs:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Handoff] = {}
+        self.locked: list[uuid.UUID] = []
+
+    async def add(self, handoff: Handoff) -> None:
+        assert handoff.id not in self.rows
+        self.rows[handoff.id] = copy.deepcopy(handoff)
+
+    async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
+        found = self.rows.get(handoff_id)
+        return copy.deepcopy(found) if found is not None and found.org_id == org_id else None
+
+    async def lock(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
+        self.locked.append(handoff_id)
+        return await self.get(org_id, handoff_id)
+
+    async def save(self, handoff: Handoff, *, based_on: int) -> None:
+        stored = self.rows[handoff.id]
+        if stored.version != based_on:
+            raise StaleVersion(stored.version)
+        self.rows[handoff.id] = copy.deepcopy(handoff)
+
+    def _matches(self, handoff: Handoff, query: HandoffQuery) -> bool:
+        sent = query.sent_by_member is not None and handoff.sender.member_id == query.sent_by_member
+        received = query.received_by_member is not None and (
+            handoff.receiver.member_id == query.received_by_member
+            or handoff.receiver.team_id in query.received_team_ids
+        )
+        if not (sent or received):
+            return False
+        if query.project_id is not None and handoff.project_id != query.project_id:
+            return False
+        if query.state is not None and handoff.state is not query.state:
+            return False
+        if query.pending is not None and handoff.state.pending is not query.pending:
+            return False
+        return (
+            query.visible_project_ids is None
+            or handoff.project_id is None
+            or handoff.project_id in query.visible_project_ids
+        )
+
+    async def list(self, org_id: uuid.UUID, query: HandoffQuery, page: PageRequest) -> Page[Handoff]:
+        found = sorted(
+            (h for h in self.rows.values() if h.org_id == org_id and self._matches(h, query)),
+            key=lambda h: (-h.created_at.timestamp(), h.id),
+        )
+        after = page.after.id if page.after is not None else None
+        if after is not None:
+            ids = [h.id for h in found]
+            found = found[ids.index(after) + 1 :] if after in ids else []
+        rows = [copy.deepcopy(h) for h in found[: page.limit + 1]]
+        return page_of(rows, page, lambda h: Cursor((h.created_at.isoformat(),), h.id))
+
+    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
+        due = [h for h in self.rows.values() if h.org_id == org_id and h.state.pending and h.expires_at <= at]
+        return [h.id for h in sorted(due, key=lambda h: (h.expires_at, h.id))][:limit]
+
+    async def reminders_due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
+        due = [
+            h
+            for h in self.rows.values()
+            if h.org_id == org_id and h.state.pending and h.next_reminder_at is not None and h.next_reminder_at <= at
+        ]
+        return [h.id for h in sorted(due, key=lambda h: (h.next_reminder_at, h.id))][:limit]
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        return sorted({h.org_id for h in self.rows.values() if h.state.pending})
+
+    async def pending_for(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        team_ids: Collection[uuid.UUID],
+        project_id: uuid.UUID | None,
+        limit: int,
+    ) -> list[Handoff]:
+        query = HandoffQuery(received_by_member=member_id, received_team_ids=frozenset(team_ids), pending=True)
+        found = [
+            h
+            for h in self.rows.values()
+            if h.org_id == org_id and self._matches(h, query) and project_id in (None, h.project_id)
+        ]
+        return [copy.deepcopy(h) for h in sorted(found, key=lambda h: (-h.created_at.timestamp(), h.id))][:limit]
+
+    async def accepted_for(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, since: dt.datetime, limit: int
+    ) -> list[Handoff]:
+        found = [
+            h
+            for h in self.rows.values()
+            if h.org_id == org_id
+            and h.decided_by_member_id == member_id
+            and h.project_id == project_id
+            and h.dismissed_at is None
+            and h.decided_at is not None
+            and h.decided_at >= since
+        ]
+        return [copy.deepcopy(h) for h in sorted(found, key=lambda h: h.decided_at or since, reverse=True)][:limit]
+
+
+class MemoryPeople:
+    def __init__(self) -> None:
+        self.member_ids: set[uuid.UUID] = set()
+        self.teams: dict[uuid.UUID, tuple[str, list[uuid.UUID]]] = {}
+        self.agents: dict[uuid.UUID, uuid.UUID] = {}
+
+    async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]:
+        return {member: member for member in member_ids if member in self.member_ids}
+
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, object]:
+        return {team: "member" for team, (_, members) in self.teams.items() if member_id in members}
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]:
+        return list(self.teams[team_id][1]) if team_id in self.teams else []
+
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {team: self.teams[team][0] for team in team_ids if team in self.teams}
+
+    async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return {agent: self.agents[agent] for agent in agent_ids if agent in self.agents}
+
+
+class MemorySessions:
+    """Sessions by id with their member and project; a caller owns the sessions of its member."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[uuid.UUID, SessionFacts] = {}
+        self.run_rows: dict[uuid.UUID, RunFacts] = {}
+
+    async def own(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts | None:
+        found = self.sessions.get(session_id)
+        if found is None:
+            return None
+        mine = principal.session_id == session_id or (
+            principal.session_id is None and found.member_id == principal.member_id
+        )
+        return found if mine else None
+
+    async def visible(
+        self, principal: Principal, session_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, SessionFacts]:
+        return {key: self.sessions[key] for key in session_ids if key in self.sessions}
+
+    async def runs(self, principal: Principal, run_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunFacts]:
+        return {key: self.run_rows[key] for key in run_ids if key in self.run_rows}
+
+
+class MemoryHandoffItems:
+    def __init__(self) -> None:
+        self.items: dict[uuid.UUID, ItemFacts] = {}
+
+    def add(self, human_id: str, project_id: uuid.UUID | None) -> uuid.UUID:
+        item_id = uuid.uuid5(uuid.NAMESPACE_URL, f"item:{human_id}")
+        self.items[item_id] = ItemFacts(item_id, human_id, project_id)
+        return item_id
+
+    async def by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ItemFacts]:
+        return {item.human_id: item for item in self.items.values() if item.human_id in human_ids}
+
+    async def by_id(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemFacts]:
+        return {key: self.items[key] for key in item_ids if key in self.items}
+
+
+class MemoryProjects:
+    def __init__(self, *projects: uuid.UUID) -> None:
+        self.visible: set[uuid.UUID] = set(projects)
+        self.window = 16
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return frozenset(self.visible)
+
+    async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        return ProjectRole.CONTRIBUTOR if project_id in self.visible else None
+
+    async def window_hours(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> int:
+        return self.window
+
+
+@dataclass(frozen=True, slots=True)
+class Delivered:
+    member_id: uuid.UUID
+    kind: str
+    ref_id: str
+    summary: str
+    group_key: str | None
+
+
+@dataclass
+class MemoryInbox:
+    """The inbox's notify and close: one open item per delivery until its reference closes."""
+
+    items: list[Delivered] = field(default_factory=list[Delivered])
+    closed: dict[str, uuid.UUID | None] = field(default_factory=dict[str, uuid.UUID | None])
+
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_ids: Collection[uuid.UUID],
+        kind: str,
+        ref_type: str,
+        ref_id: str,
+        summary: str,
+        project_id: uuid.UUID | None,
+        group_key: str | None = None,
+        exclude: uuid.UUID | None = None,
+    ) -> Sequence[Any]:
+        added = [
+            Delivered(member, kind, ref_id, summary, group_key)
+            for member in dict.fromkeys(member_ids)
+            if member != exclude
+        ]
+        self.items.extend(added)
+        return added
+
+    async def close(
+        self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None
+    ) -> int:
+        self.closed[ref_id] = taken_by_member_id
+        return sum(1 for item in self.items if item.ref_id == ref_id)
+
+    def of(self, member_id: uuid.UUID) -> list[Delivered]:
+        return [item for item in self.items if item.member_id == member_id]

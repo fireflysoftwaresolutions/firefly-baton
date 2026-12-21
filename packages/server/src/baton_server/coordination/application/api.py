@@ -284,12 +284,13 @@ class CoordinationApi:
         claim_ids: Sequence[uuid.UUID],
         handoff_id: uuid.UUID,
         *,
-        sender_live: bool,
         expired: bool,
         attribution: Attribution,
     ) -> list[Claim]:
+        """R35.7: each carried claim back to the sender's session with a new token when that session is live at the
+        decision time (an item lock to the sender's member), else released, or expired when ``expired``."""
         return await self.claims.return_to_sender(
-            org_id, claim_ids, handoff_id, sender_live=sender_live, expired=expired, attribution=attribution
+            org_id, claim_ids, handoff_id, expired=expired, attribution=attribution
         )
 
     async def policy_for(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> CoordinationPolicy:
@@ -318,6 +319,20 @@ class CoordinationApi:
         )
 
     # Reads
+    async def claim_bodies(
+        self, principal: Principal, claim_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, dict[str, Any]]:
+        """The contract's ``Claim`` bodies of these claims in any state (a handoff's carried claims), with one batch
+        read of the references they name; unknown ids are absent."""
+        claims = [
+            claim
+            for claim in [await self._reader.get(principal.org_id, claim_id) for claim_id in dict.fromkeys(claim_ids)]
+            if claim is not None
+        ]
+        if not claims:
+            return {}
+        return {view.claim.id: claim_body(view) for view in await self._require_views().views(principal, claims)}
+
     async def claim(self, org_id: uuid.UUID, claim_id: uuid.UUID) -> Claim:
         claim = await self._reader.get(org_id, claim_id)
         if claim is None:

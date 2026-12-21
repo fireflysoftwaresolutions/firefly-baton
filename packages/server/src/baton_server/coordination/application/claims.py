@@ -91,6 +91,9 @@ SESSION_END_BATCH = 50
 ADOPTION_BATCH = 50
 
 
+CLAIM_REASON_LIMIT = 500  # ClaimRequest.reason, contracts/openapi.yaml
+
+
 @dataclass(frozen=True, slots=True)
 class PartSpec:
     """A ``PartSelector`` as the contract gives it (fields by scheme)."""
@@ -222,6 +225,22 @@ def _connector_session(principal: Principal) -> bool:
     return principal.session_id is not None and principal.device_label is DeviceLabel.CONNECTOR
 
 
+def _returns_to_holder(claim: Claim, now: dt.datetime) -> bool:
+    """A carried claim goes back to its sender (R35.7): a work item lock always (items stay with the sender's
+    member); a session-bound claim when its session, loaded with it, is live at ``now``: not ended or stale and its
+    lease runs past ``now``. A connector session that went stale for presence still holds its connector claims
+    (ADR 0040)."""
+    if claim.lease_class is LeaseClass.MEMBER:
+        return claim.holder.member_id is not None
+    if claim.holder.session_id is None or claim.lease_class not in (LeaseClass.SESSION, LeaseClass.CONNECTOR):
+        return False
+    if claim.session_state == "ended":
+        return False
+    if claim.lease_class is LeaseClass.CONNECTOR and claim.session_state == "stale":
+        return True
+    return claim.session_live and claim.session_lease_end is not None and claim.session_lease_end > now
+
+
 @service
 class ClaimService:
     def __init__(
@@ -287,9 +306,18 @@ class ClaimService:
             await self._promote(scope, target, work, freed)
         return len(expired)
 
-    async def _expire_due(self, scope: ClaimScope, candidates: Sequence[Claim], work: _Work) -> list[Claim]:
+    async def _expire_due(self, scope: ClaimScope, candidates: list[Claim], work: _Work) -> list[Claim]:
+        """P7 for the due claims among ``candidates``; returns the ones that ended. A claim whose handoff's window
+        ended goes back to its sender's live session instead (R35.7), whichever of the sweeper, a grant in the scope
+        or the handoff's expiry reaches it first, so a live sender never loses it to the race; its successor is
+        added to ``candidates``, so what is decided next in the scope sees it."""
         now = scope.decided_at
-        found = due(candidates, now)
+        found: list[tuple[Claim, str]] = []
+        for claim, reason in due(candidates, now):
+            if claim.carried_by_handoff_id is not None and _returns_to_holder(claim, now):
+                await self._send_back(scope, claim, now, work, candidates)
+                continue
+            found.append((claim, reason))
         for claim, reason in found:
             work.add(claim.project_id, claim.expire(now=now, reason=reason))
             await scope.update(claim)
@@ -316,7 +344,9 @@ class ClaimService:
                 still.append(waiter)
                 continue
             candidates = await scope.candidates(waiter)
-            ended.extend(await self._expire_due(scope, [claim for claim in candidates if claim.id != waiter.id], work))
+            others = [claim for claim in candidates if claim.id != waiter.id]
+            ended.extend(await self._expire_due(scope, others, work))
+            candidates.extend(claim for claim in others if claim not in candidates)  # a claim sent back (R35.7)
             if blocked(waiter, candidates, still, now):
                 still.append(waiter)
                 continue
@@ -628,6 +658,17 @@ class ClaimService:
         decision = decide_request(claim, candidates, now=scope.decided_at, policy=policy, wait=spec.wait)
         return await self._apply(scope, claim, spec, policy, decision, work)
 
+    async def _store_reason(self, org_id: uuid.UUID, claim: Claim) -> None:
+        """A new claim row's reason becomes one stored text before the row and its entry are written, so the row
+        names it (``reason_text_id``), every later read loads it (a conflict answer frames it, R6.3) and the grant
+        entry references the same text instead of storing a copy."""
+        reason = claim.reason
+        if reason is None or reason.text_id is not None:
+            return
+        claim.reason = await self._journal.store_text(
+            org_id, "reason", reason.text, author_member_id=reason.author_member_id, limit=CLAIM_REASON_LIMIT
+        )
+
     async def _apply(
         self,
         scope: ClaimScope,
@@ -659,6 +700,7 @@ class ClaimService:
         if decision.outcome in (Outcome.GRANT, Outcome.WARN):
             if decision.outcome is Outcome.WARN:
                 claim.mode = Mode.INTENT
+            await self._store_reason(work.org_id, claim)
             token = await scope.next_fencing_token()
             via = "advise_intent" if decision.outcome is Outcome.WARN else "request"
             event = claim.grant(
@@ -694,6 +736,7 @@ class ClaimService:
             )
         if decision.outcome is Outcome.QUEUE:
             wait_until = now + (spec.wait_time or DEFAULT_WAIT)
+            await self._store_reason(work.org_id, claim)
             work.add(
                 claim.project_id,
                 claim.queue(
@@ -708,6 +751,7 @@ class ClaimService:
                 Outcome.QUEUE, claim, decision.conflicts, decision.listed, decision.position, now, decision.possible
             )
         reason = decision.deny_reason or "conflict"
+        await self._store_reason(work.org_id, claim)
         work.add(
             claim.project_id, claim.deny(now=now, reason=reason, conflicts=[other.id for other in decision.conflicts])
         )
@@ -939,6 +983,7 @@ class ClaimService:
             claim
             for claim in held.items
             if claim.lease_class is LeaseClass.CONNECTOR
+            and claim.carried_by_handoff_id is None  # a carried claim follows its handoff's window (ADR 0042)
             and claim.live(now)
             and claim.lease_end is not None
             and claim.lease_end - now < (await self._policy(org_id, claim.project_id)).connector_claim_lease / 2
@@ -1229,11 +1274,13 @@ class ClaimService:
         claim_ids: Sequence[uuid.UUID],
         handoff_id: uuid.UUID,
         *,
-        sender_live: bool,
         expired: bool,
         attribution: Attribution,
     ) -> list[Claim]:
-        """R35.7: back to the sender's live session with a new token, else released (or expired at the window end)."""
+        """R35.7: back to the sender's session with a new token when it is live at the decision time, else released
+        (or expired at the window end); a work item lock always goes back to the sender's member. Whether the session
+        is live is read with the carried claim inside its scope lock (the claim keeps its sender as holder while
+        carried), never before the locks."""
         found = [claim for claim in [await self._reader.get(org_id, claim_id) for claim_id in claim_ids] if claim]
         scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in found})) if found else {}
         work = _Work(org_id)
@@ -1248,32 +1295,8 @@ class ClaimService:
                     continue
                 if claim.carried_by_handoff_id != handoff_id:
                     continue
-                if sender_live:
-                    policy = await self._policy(org_id, claim.project_id)
-                    successor = claim.successor_for(
-                        claim_id=uuid7(), holder=claim.holder, lease_class=claim.lease_class, now=now
-                    )
-                    work.add(
-                        claim.project_id,
-                        claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id, ended_reason="returned"),
-                    )
-                    await scope.update(claim)
-                    work.add(
-                        claim.project_id,
-                        successor.grant(
-                            token=await scope.next_fencing_token(),
-                            now=now,
-                            max_hold=policy.max_hold,
-                            lock_time=policy.lock_time,
-                            via="return",
-                            connector_lease=policy.connector_claim_lease,
-                        ),
-                    )
-                    await self._insert(scope, successor)
-                    candidates.append(successor)
-                    if successor.holder.session_id is not None and successor.lease_class is not LeaseClass.MEMBER:
-                        await self._extend(org_id, successor.holder.session_id, policy.lease_time, now, candidates)
-                    returned.append(successor)
+                if _returns_to_holder(claim, now):
+                    returned.append(await self._send_back(scope, claim, now, work, candidates))
                 elif expired:
                     work.add(claim.project_id, claim.expire(now=now, reason="handoff_window"))
                     await scope.update(claim)
@@ -1285,6 +1308,37 @@ class ClaimService:
             await self._clear_and_promote(scope, candidates, work, ended=ended)
         await self._flush(work, attribution)
         return returned
+
+    async def _send_back(
+        self, scope: ClaimScope, claim: Claim, now: dt.datetime, work: _Work, candidates: list[Claim]
+    ) -> Claim:
+        """R35.7: a carried claim ends transferred back to its sender (``returned``), and a new claim of the same
+        holder, resource and mode is granted with a new token; its session's lease is extended as by a grant."""
+        policy = await self._policy(work.org_id, claim.project_id)
+        successor = claim.successor_for(claim_id=uuid7(), holder=claim.holder, lease_class=claim.lease_class, now=now)
+        work.add(
+            claim.project_id,
+            claim.transfer(
+                now=now, to_claim=successor.id, handoff=claim.carried_by_handoff_id, ended_reason="returned"
+            ),
+        )
+        await scope.update(claim)
+        work.add(
+            claim.project_id,
+            successor.grant(
+                token=await scope.next_fencing_token(),
+                now=now,
+                max_hold=policy.max_hold,
+                lock_time=policy.lock_time,
+                via="return",
+                connector_lease=policy.connector_claim_lease,
+            ),
+        )
+        await self._insert(scope, successor)
+        candidates.append(successor)
+        if successor.holder.session_id is not None and successor.lease_class is not LeaseClass.MEMBER:
+            await self._extend(work.org_id, successor.holder.session_id, policy.lease_time, now, candidates)
+        return successor
 
     # -- P16 adoption ----------------------------------------------------------------------------------------------
     async def adopt_parked(

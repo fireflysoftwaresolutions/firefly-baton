@@ -1,0 +1,180 @@
+"""Ports of the handoffs context: its repository (the Database engineer's adapter in ``adapters/persistence``), and
+what it reads of other contexts, bound to their published APIs by ``application.directory``.
+
+Every method runs in the caller's unit of work. ``HandoffRepository.lock`` takes the handoff row ``FOR UPDATE`` and
+is called only after the carried claims' scope locks (claims.md P10 step 2, the lock order of data-model.md).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from baton_server.handoffs.domain.handoffs import Handoff, HandoffState
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal, ProjectRole
+
+
+@dataclass(frozen=True, slots=True)
+class HandoffQuery:
+    """listHandoffs' filters. ``sent_by_member`` selects the handoffs a member sent; ``received_by_member`` the ones it
+    receives (``receiver_member_id``, which a session, agent or "my next session" receiver also sets) or that one of
+    ``received_team_ids`` receives; with both set, a handoff matching either is listed. ``visible_project_ids`` limits
+    the projects (None: no limit); a handoff without a project always passes it."""
+
+    sent_by_member: uuid.UUID | None = None
+    received_by_member: uuid.UUID | None = None
+    received_team_ids: frozenset[uuid.UUID] = frozenset()
+    project_id: uuid.UUID | None = None
+    state: HandoffState | None = None
+    pending: bool | None = None
+    visible_project_ids: frozenset[uuid.UUID] | None = None
+
+
+class HandoffRepository(Protocol):
+    async def add(self, handoff: Handoff) -> None:
+        """Insert the handoffs row and one ``handoff_items`` row per carried claim, item and run."""
+        ...
+
+    async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
+        """The handoff and what it carries, without a row lock."""
+        ...
+
+    async def lock(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
+        """The same, with the handoffs row read ``FOR UPDATE``."""
+        ...
+
+    async def save(self, handoff: Handoff, *, based_on: int) -> None:
+        """Write the mutable columns where the stored version is ``based_on``; another version raises
+        ``StaleVersion``."""
+        ...
+
+    async def list(self, org_id: uuid.UUID, query: HandoffQuery, page: PageRequest) -> Page[Handoff]:
+        """Ordered by ``created_at`` descending, then ``id`` ascending (``x-baton-sort``), keyset pages."""
+        ...
+
+    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
+        """Pending handoffs whose window ended by ``at``, ordered by ``expires_at, id``; no row lock."""
+        ...
+
+    async def reminders_due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
+        """Pending handoffs whose ``next_reminder_at`` is at or before ``at``, ordered by it and ``id``; no row lock."""
+        ...
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        """Organizations with a due handoff or reminder (``baton_due_organizations()``)."""
+        ...
+
+    async def pending_for(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        team_ids: Collection[uuid.UUID],
+        project_id: uuid.UUID | None,
+        limit: int,
+    ) -> list[Handoff]:
+        """Pending handoffs the member or one of its teams receives, in the project (any when None), newest first."""
+        ...
+
+    async def accepted_for(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, since: dt.datetime, limit: int
+    ) -> list[Handoff]:
+        """Handoffs the member accepted in the project since ``since`` and has not dismissed, newest first."""
+        ...
+
+
+class People(Protocol):
+    """Members, teams and agents (identity's ``IdentityApi`` answers it as it is)."""
+
+    async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]: ...
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, object]: ...
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]: ...
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+    async def agent_members(
+        self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, uuid.UUID]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SessionFacts:
+    """A session as a handoff names it: whose it is and its project."""
+
+    id: uuid.UUID
+    member_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class RunFacts:
+    id: uuid.UUID
+    owner_member_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemFacts:
+    id: uuid.UUID
+    human_id: str
+    project_id: uuid.UUID | None
+
+
+class Sessions(Protocol):
+    """Sessions and runs, from execution's ``ExecutionApi``."""
+
+    async def own(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts | None:
+        """The caller's own session (its member's, from outside a session); None for any other."""
+        ...
+
+    async def visible(
+        self, principal: Principal, session_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, SessionFacts]:
+        """Sessions the caller may see; others are absent."""
+        ...
+
+    async def runs(self, principal: Principal, run_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunFacts]:
+        """Runs the caller may see; others are absent."""
+        ...
+
+
+class Items(Protocol):
+    """Work items by the human id the API names them with, from work's ``ItemDirectory``."""
+
+    async def by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ItemFacts]: ...
+    async def by_id(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemFacts]: ...
+
+
+class Projects(Protocol):
+    """Projects and the caller's project roles, from portfolio's ``PortfolioApi``."""
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]: ...
+    async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None: ...
+    async def window_hours(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> int:
+        """The project's acceptance window (``handoff_window_hours`` of its effective policy, R35.3)."""
+        ...
+
+
+class Inbox(Protocol):
+    """The receiver's inbox, through the inbox's ``InboxApi``."""
+
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_ids: Collection[uuid.UUID],
+        kind: str,
+        ref_type: str,
+        ref_id: str,
+        summary: str,
+        project_id: uuid.UUID | None,
+        group_key: str | None = None,
+        exclude: uuid.UUID | None = None,
+    ) -> Sequence[object]: ...
+
+    async def close(
+        self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None
+    ) -> int:
+        """End every open inbox item of the reference; with ``taken_by_member_id``, as taken by that member."""
+        ...

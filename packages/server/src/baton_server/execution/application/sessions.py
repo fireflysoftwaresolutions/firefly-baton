@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
 
 from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.api import Adoption
+from baton_server.execution.application.handoff_reactions import ParkedClaimAdoption
 from baton_server.execution.application.ports import (
     ActivityRepository,
     CoordinationGateway,
@@ -80,10 +82,14 @@ class SessionStartRequest:
 
 @dataclass(frozen=True, slots=True)
 class StartedSession:
+    """``adoption``: the claims parked for the member in the project that this start adopted (claims.md P16), for
+    the briefing's ``adopted_claims``; None when the session has no member or no project."""
+
     session: Session
     token: TokenSecret | None
     resumed: bool
     project: SessionProject | None
+    adoption: Adoption | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +122,9 @@ class SessionService(ConsoleSessionStarter):
         ledger: LedgerGateway,
         journal: Journal,
         clock: DatabaseClock,
+        adoption: ParkedClaimAdoption | None = None,
     ) -> None:
+        """``adoption`` runs P16 inside the start unit; a slice without coordination starts sessions without it."""
         self._sessions = sessions
         self._lanes = lanes
         self._activities = activities
@@ -130,6 +138,7 @@ class SessionService(ConsoleSessionStarter):
         self._ledger = ledger
         self._journal = journal
         self._clock = clock
+        self._adoption = adoption
 
     async def _record(self, session: Session, events: Sequence[EntryDraft], attribution: Attribution) -> None:
         if not events:
@@ -209,10 +218,22 @@ class SessionService(ConsoleSessionStarter):
             branch=request.branch,
             forked_from=request.forked_from,
         )
-        await self._sessions.add(session)
+
+        async def write() -> None:
+            await self._sessions.add(session)
+            await self._record(session, events, self.attribution_of(session))
+
+        adoption = await self._written(session, write)
         token = await self._issue(principal, session)
-        await self._record(session, events, self.attribution_of(session))
-        return StartedSession(session, token, False, project)
+        return StartedSession(session, token, False, project, adoption)
+
+    async def _written(self, session: Session, write: Callable[[], Awaitable[None]]) -> Adoption | None:
+        """Write the session row, after the park key and the parked claims' scope locks when the session adopts
+        them (P16: the lock order puts every advisory lock before a row lock)."""
+        if self._adoption is None:
+            await write()
+            return None
+        return await self._adoption.adopt(session, self.attribution_of(session), write)
 
     async def _resume(
         self,
@@ -226,9 +247,13 @@ class SessionService(ConsoleSessionStarter):
         events = session.resume(now=now, lease_time=lease_time, source=request.source or "resume")
         if request.branch:
             events.extend(session.change_branch(request.branch))
-        await self._sessions.save(session)
-        await self._record(session, events, self.attribution_of(session))
-        return StartedSession(session, await self._issue(principal, session), True, project)
+
+        async def write() -> None:
+            await self._sessions.save(session)
+            await self._record(session, events, self.attribution_of(session))
+
+        adoption = await self._written(session, write)
+        return StartedSession(session, await self._issue(principal, session), True, project, adoption)
 
     async def _issue(self, principal: Principal, session: Session) -> TokenSecret | None:
         if principal.device_id is None:

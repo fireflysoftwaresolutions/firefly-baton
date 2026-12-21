@@ -1,0 +1,678 @@
+"""Handoff use cases (R35, UC-8): propose, acknowledge, accept, decline, withdraw, dismiss, read, and the expiry and
+reminders of pending handoffs.
+
+Everything runs in the unit of work the caller opened (a CQRS handler's ``@transactional``, or the job's). Claims
+change only in coordination, through ``CoordinationApi`` (claims.md P10): a proposal carries the sender's claims (and
+the sender's lock on each carried work item), an accept transfers or parks them, a decline, withdrawal or expiry
+returns them to the sender's live session or ends them. The handoff row is locked after the claims' scope locks,
+never before (the lock order of data-model.md). Each transition appends its journal entry with the caller's
+attribution (the system's for the timers), tells the people concerned through the inbox, and an accept publishes
+``HandoffAccepted`` so work and execution move the carried items and runs in the same transaction.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+
+from pyfly.container import service
+
+from baton_protocol.ids import encode
+from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.api import Acceptance, ClaimState, CoordinationApi, HeldToken
+from baton_server.handoffs.application.ports import (
+    HandoffQuery,
+    HandoffRepository,
+    Inbox,
+    Items,
+    People,
+    Projects,
+    SessionFacts,
+    Sessions,
+)
+from baton_server.handoffs.domain.events import HandoffAccepted
+from baton_server.handoffs.domain.handoffs import (
+    CONTEXT_LIMIT,
+    REASON_MAX,
+    Evidence,
+    Handoff,
+    HandoffState,
+    Receiver,
+    ReceiverKind,
+    SenderKind,
+    validate_context,
+    validate_reason,
+    window_of,
+)
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
+from baton_server.shared.kernel.facts import FactPublisher
+from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal, Scope
+from baton_server.shared.kernel.references import References
+
+HANDOFF = "handoff"
+NOTICE = "notice"
+SWEEP_BATCH = 500
+
+
+@dataclass(frozen=True, slots=True)
+class ReceiverSpec:
+    """``HandoffCreate.receiver`` as ids."""
+
+    kind: ReceiverKind
+    member_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
+    agent_id: uuid.UUID | None = None
+    team_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HandoffSpec:
+    """``HandoffCreate`` as ids: carried claims with the tokens the sender holds, items by their human ids, runs,
+    the context sections written."""
+
+    receiver: ReceiverSpec
+    context: Mapping[str, str]
+    project_id: uuid.UUID | None = None
+    claims: tuple[HeldToken, ...] = ()
+    item_human_ids: tuple[str, ...] = ()
+    run_ids: tuple[uuid.UUID, ...] = ()
+    evidence: tuple[Evidence, ...] = ()
+    window_hours: int | None = None
+    session_id: uuid.UUID | None = None
+    accept_now: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class HandoffFilter:
+    """listHandoffs' query: ``direction`` is ``sent``, ``received`` or None for both."""
+
+    project_id: uuid.UUID | None = None
+    direction: str | None = None
+    state: HandoffState | None = None
+    pending: bool | None = None
+    page: PageRequest = field(default_factory=PageRequest)
+
+
+def require_scope(principal: Principal, scope: Scope) -> None:
+    if not principal.has_scope(scope):
+        raise Forbidden(f"The {scope.value} scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
+
+
+def _member(principal: Principal) -> uuid.UUID:
+    if principal.member_id is None:
+        raise Forbidden("Handoffs are sent and received by members, or on a member's behalf.")
+    return principal.member_id
+
+
+def _ref(handoff_id: uuid.UUID) -> str:
+    return encode("hof", handoff_id)
+
+
+@service
+class HandoffService:
+    def __init__(
+        self,
+        handoffs: HandoffRepository,
+        coordination: CoordinationApi,
+        people: People,
+        sessions: Sessions,
+        items: Items,
+        projects: Projects,
+        inbox: Inbox,
+        journal: Journal,
+        facts: FactPublisher,
+        references: References,
+        clock: DatabaseClock,
+    ) -> None:
+        self._handoffs = handoffs
+        self._coordination = coordination
+        self._people = people
+        self._sessions = sessions
+        self._items = items
+        self._projects = projects
+        self._inbox = inbox
+        self._journal = journal
+        self._facts = facts
+        self._references = references
+        self._clock = clock
+
+    # -- shared steps --------------------------------------------------------------------------------------------
+
+    async def _record(self, handoff: Handoff, entry: EntryDraft, attribution: Attribution) -> None:
+        project = handoff.project_id
+        chain = ChainRef.project(project) if project is not None else ChainRef.organization(handoff.org_id)
+        await self._journal.record(handoff.org_id, chain, [entry], attribution, project_id=project)
+
+    async def _teams(self, principal: Principal) -> frozenset[uuid.UUID]:
+        if principal.member_id is None:
+            return frozenset()
+        return frozenset(await self._people.teams_of(principal.org_id, principal.member_id))
+
+    async def _visible_project(self, principal: Principal, project_id: uuid.UUID) -> bool:
+        return principal.can_see_project(project_id) and project_id in await self._projects.visible_projects(principal)
+
+    async def _readable(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
+        """Its sender, its receiver (a member of a receiving team), the member who decided it, and admins read a
+        handoff (ADR 0029, "Visibility"); anyone else, and any handoff of a project the caller may not see, is
+        unknown (404, R1.5)."""
+        handoff = await self._handoffs.get(principal.org_id, handoff_id)
+        if handoff is None:
+            raise NotFound("handoff")
+        if handoff.project_id is not None and not await self._visible_project(principal, handoff.project_id):
+            raise NotFound("handoff")
+        member = principal.member_id
+        if principal.is_admin() or handoff.is_sender(member) or handoff.decided_by_member_id == member:
+            return handoff
+        if handoff.is_receiver(member, team_ids=await self._teams(principal)):
+            return handoff
+        raise NotFound("handoff")
+
+    async def _receiving(self, principal: Principal, handoff_id: uuid.UUID, what: str) -> tuple[Handoff, uuid.UUID]:
+        member = _member(principal)
+        handoff = await self._readable(principal, handoff_id)
+        if not handoff.is_receiver(member, team_ids=await self._teams(principal)):
+            raise Forbidden(f"Only the receiver {what} a handoff.")
+        return handoff, member
+
+    async def _receivers(self, handoff: Handoff) -> list[uuid.UUID]:
+        if handoff.receiver.team_id is not None:
+            return await self._people.team_members(handoff.org_id, handoff.receiver.team_id)
+        return [handoff.receiver.member_id] if handoff.receiver.member_id is not None else []
+
+    async def _already_accepted(self, handoff: Handoff) -> Conflict:
+        """409 ``already-accepted`` naming the member who took it as the problem's ``holder`` (AC-29)."""
+        book = await self._references.book(
+            handoff.org_id, members=[handoff.decided_by_member_id] if handoff.decided_by_member_id else []
+        )
+        holder = {"member": book.member(handoff.decided_by_member_id), "your_other_session": False}
+        return Conflict(
+            ProblemType.ALREADY_ACCEPTED, "Another member already accepted the handoff.", extensions={"holder": holder}
+        )
+
+    async def _require(self, handoff: Handoff, event: str) -> None:
+        """Refuse an answer to a handoff that is no longer pending, before and again after its row lock."""
+        if handoff.state.pending:
+            return
+        if handoff.state is HandoffState.ACCEPTED and event == "accept":
+            raise await self._already_accepted(handoff)
+        allowed = ("dismiss",) if handoff.state is HandoffState.ACCEPTED else ()
+        raise TransitionNotAllowed("handoff", handoff.state.value, event, allowed)
+
+    async def _locked(self, handoff: Handoff, event: str) -> Handoff:
+        locked = await self._handoffs.lock(handoff.org_id, handoff.id)
+        if locked is None:
+            raise NotFound("handoff")
+        await self._require(locked, event)
+        return locked
+
+    async def _return_claims(
+        self, handoff: Handoff, *, expired: bool, attribution: Attribution
+    ) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+        """R35.7 through coordination: the carried claims that went back to the sender, and the ones that ended."""
+        if not handoff.claim_ids:
+            return [], []
+        successors = await self._coordination.return_to_sender(
+            handoff.org_id, handoff.claim_ids, handoff.id, expired=expired, attribution=attribution
+        )
+        back = {s.predecessor_claim_id for s in successors if s.predecessor_claim_id is not None}
+        for claim_id in handoff.claim_ids:
+            if claim_id not in back:  # the sweeper may have given it back at the window end already (R35.7)
+                claim = await self._coordination.claim(handoff.org_id, claim_id)
+                if claim.state is ClaimState.TRANSFERRED and claim.ended_reason == "returned":
+                    back.add(claim_id)
+        returned = sorted(back)
+        released = [claim_id for claim_id in handoff.claim_ids if claim_id not in back]
+        return returned, released
+
+    async def _tell(
+        self, handoff: Handoff, members: Collection[uuid.UUID], summary: str, *, exclude: uuid.UUID | None = None
+    ) -> None:
+        if members:
+            await self._inbox.notify(
+                handoff.org_id,
+                member_ids=members,
+                kind=NOTICE,
+                ref_type=HANDOFF,
+                ref_id=_ref(handoff.id),
+                summary=summary,
+                project_id=handoff.project_id,
+                exclude=exclude,
+            )
+
+    # -- propose -------------------------------------------------------------------------------------------------
+
+    async def propose(self, principal: Principal, spec: HandoffSpec) -> Handoff:
+        """UC-8 steps 1 to 4 (P10 carry): the handoff row first (the carried claims reference it), then the claims
+        follow its window, the proposal is journaled and the receivers are told."""
+        require_scope(principal, Scope.HANDOFFS)
+        member = _member(principal)
+        org_id = principal.org_id
+        session = await self._sending_session(principal, spec.session_id)
+        project_id = spec.project_id or (session.project_id if session is not None else None)
+        project_id = await self._project_of_claims(org_id, spec.claims, project_id)
+        if project_id is not None and not await self._visible_project(principal, project_id):
+            raise NotFound("project")
+        receiver = await self._receiver(principal, spec.receiver, session.id if session is not None else None)
+        if spec.accept_now and (receiver.kind is ReceiverKind.TEAM or receiver.member_id != member):
+            raise ValidationFailed(
+                "accept_now is for a handoff between sessions of the same member.",
+                errors=[("/accept_now", "the receiver is another member")],
+            )
+        items = await self._carried_items(org_id, spec.item_human_ids, project_id)
+        runs = await self._carried_runs(principal, spec.run_ids)
+        locks = await self._coordination.item_locks(org_id, list(items))
+        own_locks = [lock.claim_id for lock in locks.values() if lock.holder_member_id == member]
+        claim_ids = tuple(dict.fromkeys([*(held.claim_id for held in spec.claims), *own_locks]))
+        window = window_of(spec.window_hours or await self._projects.window_hours(org_id, project_id))
+        context = await self._store_context(principal, spec.context)
+        now = await self._clock.now()
+        sender = principal.attribution()
+        if session is not None and sender.session_id != session.id:
+            sender = Attribution(
+                org_id=org_id,
+                trust=sender.trust,
+                member_id=member,
+                agent_id=sender.agent_id,
+                device_id=sender.device_id,
+                device_label=sender.device_label,
+                session_id=session.id,
+                service_account_id=sender.service_account_id,
+                on_behalf_of=sender.on_behalf_of,
+            )
+        handoff, entry = Handoff.propose(
+            id=uuid7(),
+            org_id=org_id,
+            project_id=project_id,
+            sender_kind=SenderKind.SESSION if sender.session_id is not None else SenderKind.MEMBER,
+            sender=sender,
+            receiver=receiver,
+            context=context,
+            evidence=spec.evidence,
+            claim_ids=claim_ids,
+            item_ids=list(items),
+            run_ids=runs,
+            now=now,
+            window=window,
+        )
+        await self._handoffs.add(handoff)
+        if claim_ids:
+            await self._coordination.carry(principal, claim_ids, handoff.id, handoff.expires_at)
+        await self._record(handoff, entry, principal.attribution())
+        receivers = await self._receivers(handoff)
+        await self._inbox.notify(
+            org_id,
+            member_ids=receivers,
+            kind=HANDOFF,
+            ref_type=HANDOFF,
+            ref_id=_ref(handoff.id),
+            summary="A handoff waits for you: open it to accept or decline.",
+            project_id=project_id,
+            group_key=f"handoff:{handoff.id}" if receiver.kind is ReceiverKind.TEAM else None,
+            exclude=member if receiver.kind is ReceiverKind.TEAM else None,
+        )
+        if spec.accept_now:
+            return await self.accept(principal, handoff.id, receiver.session_id)
+        return handoff
+
+    async def _sending_session(self, principal: Principal, named: uuid.UUID | None) -> SessionFacts | None:
+        """The session the handoff is sent from: the token's, or one of the caller's own sessions it names (C-BE-12)."""
+        chosen = named or principal.session_id
+        if chosen is None:
+            return None
+        found = await self._sessions.own(principal, chosen)
+        if found is None:
+            if named is not None:
+                raise NotFound("session")
+            return None
+        return found
+
+    async def _project_of_claims(
+        self, org_id: uuid.UUID, held: Sequence[HeldToken], project_id: uuid.UUID | None
+    ) -> uuid.UUID | None:
+        """A handoff that carries claims belongs to their project (the accept's park key and targets need it): the
+        project named, or the one every carried claim is in. Each claim is presented with the token its holder
+        holds (R4.8); the carry then checks, inside the scope lock, that the sender still holds it live."""
+        if not held:
+            return project_id
+        claims = [await self._coordination.claim(org_id, token.claim_id) for token in held]
+        for token, claim in zip(held, claims, strict=True):
+            if claim.fencing_token != token.fencing_token:
+                raise Conflict(
+                    ProblemType.CLAIM_NO_LONGER_HELD,
+                    "The fencing token is not the claim's current one.",
+                    extensions={"claim_state": claim.state.value},
+                )
+        projects = [claim.project_id for claim in claims]
+        chosen = project_id if project_id is not None else projects[0]
+        for index, found in enumerate(projects):
+            if found is None or found != chosen:
+                raise ValidationFailed(
+                    "A handoff carries claims of one project, its own.",
+                    errors=[(f"/claims/{index}", "another project")],
+                )
+        return chosen
+
+    async def _receiver(self, principal: Principal, spec: ReceiverSpec, sending_session: uuid.UUID | None) -> Receiver:
+        org_id = principal.org_id
+        if spec.kind is ReceiverKind.NEXT_SESSION:
+            return Receiver(ReceiverKind.NEXT_SESSION, member_id=principal.member_id)
+        if spec.kind is ReceiverKind.SESSION:
+            if spec.session_id is None:
+                raise ValidationFailed(
+                    "A session receiver names its session.", errors=[("/receiver/session", "required")]
+                )
+            if spec.session_id == sending_session:
+                raise ValidationFailed(
+                    "A handoff goes to another session.", errors=[("/receiver/session", "the sending session")]
+                )
+            found = (await self._sessions.visible(principal, [spec.session_id])).get(spec.session_id)
+            if found is None or found.member_id is None:
+                raise NotFound("session")
+            return Receiver(ReceiverKind.SESSION, member_id=found.member_id, session_id=spec.session_id)
+        if spec.kind is ReceiverKind.MEMBER:
+            if spec.member_id is None:
+                raise ValidationFailed("A member receiver names its member.", errors=[("/receiver/member", "required")])
+            if spec.member_id not in await self._people.members(org_id, [spec.member_id]):
+                raise NotFound("member")
+            return Receiver(ReceiverKind.MEMBER, member_id=spec.member_id)
+        if spec.kind is ReceiverKind.AGENT:
+            if spec.agent_id is None:
+                raise ValidationFailed("An agent receiver names its agent.", errors=[("/receiver/agent", "required")])
+            owner = (await self._people.agent_members(org_id, [spec.agent_id])).get(spec.agent_id)
+            if owner is None:
+                raise NotFound("agent")
+            return Receiver(ReceiverKind.AGENT, member_id=owner, agent_id=spec.agent_id)
+        if spec.team_id is None:
+            raise ValidationFailed("A team receiver names its team.", errors=[("/receiver/team", "required")])
+        if spec.team_id not in await self._people.team_names(org_id, [spec.team_id]):
+            raise NotFound("team")
+        return Receiver(ReceiverKind.TEAM, team_id=spec.team_id)
+
+    async def _carried_items(
+        self, org_id: uuid.UUID, human_ids: Sequence[str], project_id: uuid.UUID | None
+    ) -> dict[uuid.UUID, str]:
+        if not human_ids:
+            return {}
+        found = await self._items.by_human_id(org_id, human_ids)
+        carried: dict[uuid.UUID, str] = {}
+        for index, human_id in enumerate(human_ids):
+            item = found.get(human_id)
+            if item is None:
+                raise NotFound("item")
+            if project_id is not None and item.project_id not in (None, project_id):
+                raise ValidationFailed(
+                    "A handoff carries items of its own project only.", errors=[(f"/items/{index}", "another project")]
+                )
+            carried[item.id] = item.human_id
+        return carried
+
+    async def _carried_runs(self, principal: Principal, run_ids: Sequence[uuid.UUID]) -> list[uuid.UUID]:
+        if not run_ids:
+            return []
+        found = await self._sessions.runs(principal, run_ids)
+        for run_id in run_ids:
+            run = found.get(run_id)
+            if run is None:
+                raise NotFound("run")
+            if run.owner_member_id != principal.member_id:
+                raise Forbidden("Only the owner of a run hands it off.")
+        return list(dict.fromkeys(run_ids))
+
+    async def _store_context(self, principal: Principal, sections: Mapping[str, str]) -> dict[str, TextField]:
+        written = {name: text for name, text in sections.items() if text.strip()}
+        validate_context(written)
+        return {
+            name: await self._journal.store_text(
+                principal.org_id, name, text, author_member_id=principal.member_id, limit=CONTEXT_LIMIT
+            )
+            for name, text in written.items()
+        }
+
+    # -- the receiver's answers ----------------------------------------------------------------------------------
+
+    async def acknowledge(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
+        require_scope(principal, Scope.HANDOFFS)
+        handoff, member = await self._receiving(principal, handoff_id, "acknowledges")
+        if handoff.state is HandoffState.ACKNOWLEDGED:
+            return handoff
+        locked = await self._locked(handoff, "acknowledge")
+        based_on = locked.version
+        entry = locked.acknowledge(by_member_id=member, now=await self._clock.now())
+        if entry is not None:
+            await self._handoffs.save(locked, based_on=based_on)
+            await self._record(locked, entry, principal.attribution())
+        return locked
+
+    async def accept(self, principal: Principal, handoff_id: uuid.UUID, named_session_id: uuid.UUID | None) -> Handoff:
+        """P10 accept: coordination takes the park key and the carried claims' scopes, locks this row at the decision
+        time through ``lock_handoff``, then transfers or parks each claim; the first acceptance of a team wins."""
+        require_scope(principal, Scope.HANDOFFS)
+        handoff, member = await self._receiving(principal, handoff_id, "accepts")
+        await self._require(handoff, "accept")
+        decided: list[tuple[Handoff, dt.datetime]] = []
+
+        async def lock_handoff(at: dt.datetime) -> None:
+            decided.append((await self._locked(handoff, "accept"), at))
+
+        if handoff.project_id is not None:
+            acceptance = await self._coordination.accept(
+                principal.org_id,
+                handoff.claim_ids,
+                handoff.id,
+                member_id=member,
+                project_id=handoff.project_id,
+                calling_session_id=principal.session_id,
+                named_session_id=named_session_id,
+                sender_session_id=handoff.sender_session_id,
+                attribution=principal.attribution(),
+                lock_handoff=lock_handoff,
+            )
+        else:
+            if named_session_id is not None:
+                raise Conflict(ProblemType.SESSION_NOT_ELIGIBLE, "That session cannot receive this handoff's claims.")
+            await lock_handoff(await self._clock.decision_time())
+            acceptance = Acceptance((), None)  # no claim moved, so no session got any
+        locked, at = decided[0]
+        parked = {claim.id for claim in acceptance.parked}
+        based_on = locked.version
+        entry = locked.accept(
+            by_member_id=member,
+            now=at,
+            session_id=acceptance.accepting_session_id,
+            new_claims=[claim.id for claim in acceptance.claims if claim.id not in parked],
+            parked_claims=sorted(parked),
+            parked_until=acceptance.parked_until,
+        )
+        await self._handoffs.save(locked, based_on=based_on)
+        await self._record(locked, entry, principal.attribution())
+        await self._facts.publish(
+            HandoffAccepted(
+                org_id=locked.org_id,
+                handoff_id=locked.id,
+                project_id=locked.project_id,
+                from_member_id=locked.sender.member_id or member,
+                to_member_id=member,
+                session_id=acceptance.accepting_session_id,
+                item_ids=locked.item_ids,
+                run_ids=locked.run_ids,
+                attribution=principal.attribution(),
+            )
+        )
+        team = locked.receiver.kind is ReceiverKind.TEAM
+        await self._inbox.close(
+            locked.org_id, ref_type=HANDOFF, ref_id=_ref(locked.id), taken_by_member_id=member if team else None
+        )
+        await self._tell(
+            locked,
+            [locked.sender.member_id] if locked.sender.member_id else [],
+            "Your handoff was accepted.",
+            exclude=member,
+        )
+        if parked:
+            await self._tell(
+                locked,
+                [member],
+                f"{len(parked)} handed-off claim(s) are parked for your next session in the project until "
+                f"{_clock(acceptance.parked_until)}.",
+            )
+        return locked
+
+    async def decline(self, principal: Principal, handoff_id: uuid.UUID, reason: str) -> Handoff:
+        require_scope(principal, Scope.HANDOFFS)
+        handoff, member = await self._receiving(principal, handoff_id, "declines")
+        await self._require(handoff, "decline")
+        stored = await self._journal.store_text(
+            principal.org_id, "reason", validate_reason(reason), author_member_id=member, limit=REASON_MAX
+        )
+        returned, released = await self._return_claims(handoff, expired=False, attribution=principal.attribution())
+        locked = await self._locked(handoff, "decline")
+        based_on = locked.version
+        entry = locked.decline(
+            by_member_id=member, reason=stored, now=await self._clock.now(), returned=returned, released=released
+        )
+        await self._handoffs.save(locked, based_on=based_on)
+        await self._record(locked, entry, principal.attribution())
+        await self._inbox.close(locked.org_id, ref_type=HANDOFF, ref_id=_ref(locked.id))
+        await self._tell(
+            locked,
+            [locked.sender.member_id] if locked.sender.member_id else [],
+            "Your handoff was declined; the reason is on the handoff.",
+            exclude=member,
+        )
+        return locked
+
+    async def withdraw(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
+        require_scope(principal, Scope.HANDOFFS)
+        member = _member(principal)
+        handoff = await self._readable(principal, handoff_id)
+        if not handoff.is_sender(member) and not principal.is_admin():
+            raise Forbidden("Only the sender or an admin withdraws a handoff.")
+        await self._require(handoff, "withdraw")
+        returned, released = await self._return_claims(handoff, expired=False, attribution=principal.attribution())
+        locked = await self._locked(handoff, "withdraw")
+        based_on = locked.version
+        entry = locked.withdraw(by_member_id=member, now=await self._clock.now(), returned=returned, released=released)
+        await self._handoffs.save(locked, based_on=based_on)
+        await self._record(locked, entry, principal.attribution())
+        await self._inbox.close(locked.org_id, ref_type=HANDOFF, ref_id=_ref(locked.id))
+        await self._tell(locked, await self._receivers(locked), "A handoff to you was withdrawn.", exclude=member)
+        return locked
+
+    async def dismiss(self, principal: Principal, handoff_id: uuid.UUID) -> None:
+        """R35.8: the member who accepted it takes it out of their briefing."""
+        require_scope(principal, Scope.HANDOFFS)
+        member = _member(principal)
+        handoff = await self._readable(principal, handoff_id)
+        if handoff.state is HandoffState.ACCEPTED and handoff.decided_by_member_id != member:
+            raise Forbidden("Only the member who accepted a handoff dismisses it.")
+        if handoff.state is not HandoffState.ACCEPTED and not handoff.is_receiver(
+            member, team_ids=await self._teams(principal)
+        ):
+            raise Forbidden("Only the receiver dismisses a handoff.")
+        locked = await self._handoffs.lock(handoff.org_id, handoff.id)
+        if locked is None:
+            raise NotFound("handoff")
+        based_on = locked.version
+        locked.dismiss(now=await self._clock.now())
+        await self._handoffs.save(locked, based_on=based_on)
+
+    # -- reads ---------------------------------------------------------------------------------------------------
+
+    async def get(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
+        require_scope(principal, Scope.READ)
+        return await self._readable(principal, handoff_id)
+
+    async def list(self, principal: Principal, handoff_filter: HandoffFilter) -> Page[Handoff]:
+        """The handoffs the caller sent or receives (its teams' included), in projects it may see."""
+        require_scope(principal, Scope.READ)
+        if principal.member_id is None:
+            return Page([], None)
+        visible = await self._projects.visible_projects(principal)
+        if principal.project_ids is not None:
+            visible = visible & principal.project_ids
+        if handoff_filter.project_id is not None and handoff_filter.project_id not in visible:
+            raise NotFound("project")
+        sent = handoff_filter.direction in (None, "sent")
+        received = handoff_filter.direction in (None, "received")
+        query = HandoffQuery(
+            sent_by_member=principal.member_id if sent else None,
+            received_by_member=principal.member_id if received else None,
+            received_team_ids=await self._teams(principal) if received else frozenset(),
+            project_id=handoff_filter.project_id,
+            state=handoff_filter.state,
+            pending=handoff_filter.pending,
+            visible_project_ids=visible,
+        )
+        return await self._handoffs.list(principal.org_id, query, handoff_filter.page)
+
+    async def pending_for(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> list[Handoff]:
+        if principal.member_id is None:
+            return []
+        teams = await self._teams(principal)
+        return await self._handoffs.pending_for(principal.org_id, principal.member_id, teams, project_id, limit)
+
+    async def accepted_for(self, principal: Principal, project_id: uuid.UUID, limit: int) -> list[Handoff]:
+        if principal.member_id is None:
+            return []
+        now = await self._clock.now()
+        found = await self._handoffs.accepted_for(
+            principal.org_id, principal.member_id, project_id, now - dt.timedelta(days=7), limit
+        )
+        return [handoff for handoff in found if handoff.in_briefing(now)]
+
+    # -- timers --------------------------------------------------------------------------------------------------
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        return await self._handoffs.due_organizations()
+
+    async def due(self, org_id: uuid.UUID) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+        """The handoffs whose window ended and the ones with a reminder due, at most ``SWEEP_BATCH`` each."""
+        now = await self._clock.now()
+        return (
+            await self._handoffs.due(org_id, now, SWEEP_BATCH),
+            await self._handoffs.reminders_due(org_id, now, SWEEP_BATCH),
+        )
+
+    async def expire(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> bool:
+        """R35.3 and R35.7: an unanswered handoff past its window expires; its claims go back to a live sender or
+        end expired. Another replica that got there first, or an answer that came in, leaves nothing to do."""
+        handoff = await self._handoffs.get(org_id, handoff_id)
+        if handoff is None or not handoff.state.pending or handoff.expires_at > await self._clock.now():
+            return False
+        system = Attribution.system(org_id)
+        returned, released = await self._return_claims(handoff, expired=True, attribution=system)
+        locked = await self._handoffs.lock(org_id, handoff_id)
+        if locked is None or not locked.state.pending:
+            return False
+        based_on = locked.version
+        entry = locked.expire(now=await self._clock.now(), returned=returned, released=released)
+        await self._handoffs.save(locked, based_on=based_on)
+        await self._record(locked, entry, system)
+        await self._inbox.close(org_id, ref_type=HANDOFF, ref_id=_ref(locked.id))
+        people = [*await self._receivers(locked), *([locked.sender.member_id] if locked.sender.member_id else [])]
+        await self._tell(locked, list(dict.fromkeys(people)), "A handoff expired with no answer.")
+        return True
+
+    async def remind(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> bool:
+        """R35.4: every 4 hours while pending, one reminder in each receiver's inbox."""
+        locked = await self._handoffs.lock(org_id, handoff_id)
+        if locked is None:
+            return False
+        based_on = locked.version
+        if not locked.remind(now=await self._clock.now()):
+            return False
+        await self._handoffs.save(locked, based_on=based_on)
+        await self._tell(locked, await self._receivers(locked), "Reminder: a handoff waits for you.")
+        return True
+
+
+def _clock(moment: dt.datetime | None) -> str:
+    return moment.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M UTC") if moment is not None else "its lapse"

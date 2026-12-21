@@ -1,6 +1,7 @@
 """A handoff's carried claims on accept (claims.md P10: targets, parking), their adoption by the receiver's next
 session (P16), their lapse in the sweeper (P7, P8), and connector claims renewed by calls (ADR 0040)."""
 
+import dataclasses
 import datetime as dt
 import uuid
 
@@ -167,3 +168,121 @@ async def test_a_connector_sessions_calls_renew_its_non_file_claims_at_half_life
         ORG, chat.session_id or uuid.uuid4()
     ) == world.clock.current + dt.timedelta(minutes=60)
     assert world.types()[-1] == "claim.renewed"
+
+
+async def returned(world: World, handoff: uuid.UUID, claims: list[uuid.UUID], *, expired: bool = False):
+    return await world.service.return_to_sender(ORG, claims, handoff, expired=expired, attribution=SYSTEM)
+
+
+async def test_a_return_gives_the_claim_back_while_the_senders_session_is_live_and_releases_it_once_ended() -> None:
+    world = World()
+    handoff, (claim,) = await carried(world, path_spec("src/a.py"))
+    old = world.store.rows[claim].fencing_token or 0
+    (back,) = await returned(world, handoff, [claim])
+    assert (back.holder.session_id, back.state) == (BEN.session_id, ClaimState.GRANTED)
+    assert (back.fencing_token or 0) > old
+    assert world.store.rows[claim].ended_reason == "returned"
+
+    world = World()
+    handoff, (claim,) = await carried(world, path_spec("src/a.py"))
+    assert BEN.session_id is not None
+    world.store.ended_sessions.add(BEN.session_id)
+    assert await returned(world, handoff, [claim]) == []
+    assert world.store.rows[claim].state is ClaimState.RELEASED, "the session ended after the carry: released"
+
+
+async def test_a_return_at_the_window_end_expires_the_claim_of_a_sender_whose_lease_ran_out() -> None:
+    world = World()
+    handoff, (claim,) = await carried(world, path_spec("src/a.py"))
+    world.clock.advance(minutes=30)  # the sender's 10-minute session lease ran out; the carry kept the claim
+    assert await returned(world, handoff, [claim], expired=True) == []
+    assert (world.store.rows[claim].state, world.store.rows[claim].ended_reason) == (
+        ClaimState.EXPIRED,
+        "handoff_window",
+    )
+
+
+async def test_a_carried_item_lock_goes_back_to_the_senders_member_even_without_a_session() -> None:
+    world = World()
+    item = uuid.uuid4()
+    lock = await world.service.lock_item(BEN, item_id=item, project_id=PROJECT, branch=None)
+    handoff = uuid.uuid4()
+    await world.service.carry(BEN, [lock.claim.id], handoff, START + dt.timedelta(hours=16))
+    assert BEN.session_id is not None
+    world.store.ended_sessions.add(BEN.session_id)
+    (back,) = await returned(world, handoff, [lock.claim.id])
+    assert (back.lease_class, back.holder.member_id) == (LeaseClass.MEMBER, BEN.member_id)
+    assert (back.fencing_token or 0) > (lock.claim.fencing_token or 0)
+
+
+async def test_a_carried_connector_claim_is_not_renewed_by_its_sender_and_returns_with_a_fresh_connector_lease() -> (
+    None
+):
+    world = World()
+    chat = principal("ben-chat", member="ben")
+    chat = chat.__class__(**{**{f: getattr(chat, f) for f in chat.__slots__}, "device_label": DeviceLabel.CONNECTOR})
+    world.store.add_session(chat, "mcp:claude-desktop")
+    granted = await world.service.request(chat, named_spec("deck"))
+    handoff = uuid.uuid4()
+    await world.service.carry(chat, [granted.claim.id], handoff, START + dt.timedelta(hours=16))
+    world.clock.advance(minutes=40)
+    assert chat.session_id is not None
+    assert await world.service.renew_connector_claims(ORG, chat.session_id, SYSTEM) == 0, "carried: not renewed"
+    world.store.stale_sessions.add(chat.session_id)  # stale for presence, its connector claims stay
+    (back,) = await returned(world, handoff, [granted.claim.id])
+    assert back.lease_class is LeaseClass.CONNECTOR
+    assert back.lease_end == world.clock.current + dt.timedelta(minutes=60)
+
+
+async def test_the_api_renders_a_handoffs_claims_in_any_state_and_skips_unknown_ids() -> None:
+    from baton_server.coordination.application.api import CoordinationApi
+    from baton_server.coordination.application.views import ClaimViews
+    from packages.server.tests.unit.coordination.fakes import MemoryItems
+    from packages.server.tests.web.support import FakeReferences
+
+    world = World()
+    references = FakeReferences()
+    assert BEN.member_id is not None
+    references.person(BEN.member_id, "Ben")
+    views = ClaimViews(references, world.store, MemoryItems(), world.clock)
+
+    class Views:
+        def get(self) -> ClaimViews:
+            return views
+
+    api = CoordinationApi(world.service, world.store, world.clock, views=Views())
+    handoff, (claim,) = await carried(world, path_spec("src/api/**"))
+    await accept(world, handoff, [claim])
+    bodies = await api.claim_bodies(BEN, [claim, uuid.uuid4()])
+    assert list(bodies) == [claim]
+    assert bodies[claim]["state"] == "transferred"
+    assert bodies[claim]["holder"]["member"]["display_name"] == "Ben"
+    assert references.reads == 1, "one batch read of the references for every claim"
+
+
+async def test_at_the_window_end_the_sweeper_gives_a_carried_claim_back_to_its_live_sender_ahead_of_waiters() -> None:
+    world = World()
+    _, (claim,) = await carried(world, path_spec("src/a.py"))
+    world.clock.advance(hours=15, minutes=50)
+    assert BEN.session_id is not None
+    world.store.lease_ends[BEN.session_id] = world.clock.current + dt.timedelta(minutes=30)  # Ben keeps working
+    waiter = await world.service.request(ANA_CODE, dataclasses.replace(path_spec("src/a.py"), wait=True))
+    world.clock.advance(minutes=10)  # the window ends; the handoff's expiry has not run yet
+    await world.service.sweep_scope(ORG, world.store.rows[claim].scope, SYSTEM)
+    old = world.store.rows[claim]
+    assert (old.state, old.ended_reason) == (ClaimState.TRANSFERRED, "returned"), "R35.7, not expired"
+    back = world.store.rows[old.successor_claim_id or uuid.uuid4()]
+    assert (back.holder.session_id, back.state) == (BEN.session_id, ClaimState.GRANTED)
+    assert world.store.rows[waiter.claim.id].state is ClaimState.WAITING, "the waiter keeps waiting behind Ben"
+
+
+async def test_a_request_at_the_window_end_sees_the_claim_that_went_back_to_its_live_sender() -> None:
+    world = World()
+    _, (claim,) = await carried(world, path_spec("src/a.py"))
+    world.clock.advance(hours=16)
+    assert BEN.session_id is not None
+    world.store.lease_ends[BEN.session_id] = world.clock.current + dt.timedelta(minutes=10)
+    world.store.add_session(ANA_CODE, "claude-code")
+    denied = await world.service.request(ANA_CODE, path_spec("src/a.py"))
+    assert denied.outcome is Outcome.DENY, "the request is decided on the returned claim, never past it"
+    assert world.store.rows[claim].ended_reason == "returned"
