@@ -24,6 +24,7 @@ Tables: [data-model.md](data-model.md#coordination).
 - [Conflict answers](#conflict-answers)
 - [Limits](#limits)
 - [Properties to test](#properties-to-test)
+- [Changelog](#changelog)
 
 ## Resource kinds and the key grammar
 
@@ -112,8 +113,10 @@ steps; at the limits (128 segments of 255 characters) it is bounded, and real pa
 ```python
 from functools import cache
 
+
 def keys_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     """True when some path matches both segment patterns a and b ('**' = any number of segments)."""
+
     @cache
     def ov(i: int, j: int) -> bool:
         if i == len(a) and j == len(b):
@@ -128,10 +131,13 @@ def keys_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
         if i < len(a) and j < len(b) and a[i] != "**" and b[j] != "**":
             return globs_overlap(a[i], b[j]) and ov(i + 1, j + 1)
         return False
+
     return ov(0, 0)
+
 
 def globs_overlap(s: str, t: str) -> bool:
     """True when some non-empty segment string matches both globs ('*' = any run of characters)."""
+
     @cache
     def g(i: int, j: int) -> bool:
         if i == len(s) and j == len(t):
@@ -145,6 +151,7 @@ def globs_overlap(s: str, t: str) -> bool:
         if i < len(s) and j < len(t) and s[i] != "*" and t[j] != "*":
             return s[i] == t[j] and g(i + 1, j + 1)
         return False
+
     return g(0, 0)
 ```
 
@@ -275,10 +282,14 @@ live(claim)  = claim.state = 'granted' AND effective_end(claim) > now()
 
 ## Procedures
 
-All procedures run in one READ COMMITTED transaction with `SET LOCAL baton.org_id`, `lock_timeout = '2s'`,
-`statement_timeout = '5s'`, following the lock order of the [overview](overview.md#cross-cutting-rules). "Journal"
-means appending the named entry ([events.md](../../contracts/events.md)); "notice" means a session notice and a live
-event to the affected holder.
+All procedures run in one READ COMMITTED transaction with `baton.org_id` set (`set_config(…, true)`),
+`lock_timeout = '2s'`, `statement_timeout = '5s'`, following the lock order of the
+[overview](overview.md#cross-cutting-rules): every scope lock before any row lock. "Now" in a procedure is its
+**decision time**: `clock_timestamp()` read once, right after the scope locks are held, and used for every `live(…)`
+test and every time the procedure stores (`granted_at`, `hold_until`, `lease_end`, `ended_at`). `now()` is the
+transaction's start, before any lock wait, so a grant dated with it could precede the release it waited for
+([data-model.md](data-model.md#transactions-per-command)). "Journal" means appending the named entry
+([events.md](../../contracts/events.md)); "notice" means a session notice and a live event to the affected holder.
 
 ### P1 Request (grant, renew, queue or deny)
 
@@ -290,7 +301,10 @@ reason, `wait` (bool), `wait_time`, `auto` (bool: made by a hook), idempotency k
    more than 100 patterns (R5.6), unknown source. Refuse with 403: root-like pattern by a non-maintainer
    in an enforce project (R8.9); archived project (R21.5); scope missing.
 2. BEGIN. Lock the scope. Resolve the effective policy of the path's project (binding whose prefix covers it).
-3. Lazy expiry: expire due granted claims and due waiters of the scope (P7), promote waiters (P8).
+3. Lazy expiry over the conflict candidates only: read the candidates of the request (the candidate query of
+   P2 plus the range under each prefix, waiters included), expire those that are due (P7, conditional UPDATE),
+   and promote waiters of the scope (P8). The sweeper expires the rest of the scope. Every claim the grant treats
+   as not live is one it expired in this transaction, so a renewal can never revive a claim a grant stepped over.
 4. Same holder:
    a. an identical live claim (same resource keys, mode, branch scope) → extend its session lease (P4),
       answer "renewed", same token, journal nothing (UC-4 2d);
@@ -345,9 +359,12 @@ system. Lock the scope; `state granted → released`; journal claim.released; P8
 
 - **Heartbeat** (`POST /v1/sessions/{id}/heartbeat` and every call): `UPDATE sessions SET last_heartbeat_at =
   now(), lease_end = GREATEST(lease_end, now() + lease_time), state = CASE ... END`. No scope lock, no claim row
-  change, no journal entry (session state changes are journaled by the session module). Also renews member-bound
-  locks of the member whose `linked_branch` equals the session's branch in the session's project, when their
-  `lease_end < now() + lock_time - interval '5 minutes'` (journal claim.renewed for locks only).
+  change, no journal entry (session state changes are journaled by the session module). After it commits, the
+  member-bound locks of the member whose `linked_branch` equals the session's branch in the session's project, and
+  whose `lease_end < now() + lock_time - interval '5 minutes'`, are renewed one per transaction, each inside its
+  `item:` scope lock: `UPDATE claims SET lease_end = t + lock_time WHERE … AND state = 'granted' AND lease_end > t`
+  with `t` the decision time (journal claim.renewed). Renewing them inside the heartbeat's transaction would change
+  claim rows outside their scope lock and hold the session row while waiting for a claim row a grant holds.
 - **Explicit renew** (`POST /v1/claims/{id}:renew` with the token): same as a heartbeat for the claim's session, plus
   journal claim.renewed. A renewal never revives a due or terminal claim: it answers 409 `claim-no-longer-held`.
 
@@ -370,31 +387,43 @@ For each due claim (lazy inside P1, or by the sweeper): `granted → expired` wi
 expired`. Journal claim.expired; notice to the holder ("your claim on … expired at 10:42"). Member-bound lock expiry
 also raises `LockExpired`, which moves an in-progress item to ready (R24.3).
 
-Sweeper (every second on each replica):
+Sweeper (every second on each replica, for each organization of `baton_due_organizations()`):
 
 ```sql
--- due session-bound claims, through sessions whose lease ended
-SELECT c.id, c.scope_key FROM sessions s JOIN claims c ON c.session_id = s.id
- WHERE s.org_id = $org AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by IS NULL
+-- due session-bound claims, through live sessions whose lease ended
+SELECT c.id, c.scope_key FROM sessions s
+  JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id
+ WHERE s.org_id = $org AND s.state <> 'ended' AND s.lease_end <= now()
+   AND c.state = 'granted' AND c.carried_by_handoff_id IS NULL
  FOR UPDATE OF c SKIP LOCKED LIMIT 500;
--- plus: claims with hold_until <= now(); member-bound with lease_end <= now();
---       carried claims whose handoff expired; waiting with wait_until <= now()
+-- plus, each ordered by its due column so the partial index serves it:
+--   claims with hold_until <= now() ORDER BY hold_until; member-bound with lease_end <= now() ORDER BY lease_end;
+--   waiting with wait_until <= now() ORDER BY wait_until; carried claims whose handoff expired
 ```
 
-Rows are grouped by scope; each scope is processed in its own transaction (lock, re-check `live`, expire, P8).
+`s.state <> 'ended'` lets `sessions_lease_due_ix` serve the query; without it the query reads every ended session,
+21 ms a second at v1 scale and growing. Claims of an ended session that an interrupted end left granted are not live
+(their session's `lease_end` is capped at the end), so they block nobody; the end's next batch, lazy expiry or the
+maximum-hold sweep ends them. Rows are grouped by scope; each scope is processed in its own transaction (lock,
+re-check `live` with the conditional `UPDATE claims SET state = 'expired' … WHERE id = $id AND state = 'granted' AND
+<effective end> <= t`, expire, P8).
 
 ### P8 Promote waiters
 
 Inside the scope lock, after any end of a granted or waiting claim:
 
 ```text
-G = live granted claims of the scope
-for w in waiting claims of the scope ordered by (queued_at, id):
-    if w conflicts with any claim in G of another holder, or with any earlier waiter still waiting:
+for w in waiting claims of the scope ordered by (queued_at, id):     # claims_scope_live_ix, state 'waiting'
+    C = live granted claims of other holders among w's conflict candidates (the candidate query of w's patterns,
+        due candidates expired first)
+    if C is not empty, or w conflicts with an earlier waiter still waiting:
         continue                                  # it stays; it also blocks later waiters it conflicts with
-    grant w: state granted, token = nextval, granted_at = now(), hold_until; add to G
+    grant w: state granted, token = nextval, granted_at = t, hold_until
     journal claim.granted (from the queue); notice to w's session ("granted from the queue")
 ```
+
+P8 never loads every granted claim of the scope: measured in a repository holding 20,000 live claims, reading them
+with their sessions took 32 ms inside the scope lock, while a waiter's candidates are tens of rows.
 
 A waiter with several patterns is granted only when all of them are free (R7.5). Promotion of one scope never
 touches another.
@@ -440,8 +469,11 @@ check already warned or denied).
 - **Stale** (sweeper, no heartbeat for 90 s): session `active|idle → stale`; its waiting claims expire (P7); its
   granted claims are untouched and run out at `lease_end` (R4.4).
 - **End** (host end hook, `baton session end`, admin with reason, stale timeout, token or device revocation, member
-  removal): `sessions.lease_end = now()`; for each scope of its live, non-carried, session-bound claims: lock,
-  `granted → released` (`ended_reason: session_end`), P8; waiting → released; activities abandoned; run orphaned.
+  removal): in batches of 50 scopes per transaction, the scopes of its live, non-carried, session-bound claims
+  sorted by key. Each batch locks its scopes first; the first batch then sets `sessions.lease_end = t`, `state =
+  'ended'`; each batch moves its claims `granted → released` (`ended_reason: session_end`) and waiting → released,
+  then P8 per scope; activities abandoned; run orphaned. Updating the session row before the scope locks would
+  deadlock with a grant of the same session that holds a scope lock and extends the session's lease (P1 step 7).
   Member removal transfers instead of releasing (UC-22), as one accepted handoff to the successor.
 
 ### P14 Policy change (R8.4)
@@ -530,3 +562,25 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 14. **Concurrency (NFR-7):** 1,000 contending requests from 20 tasks on 2 server replicas against one PostgreSQL in
     Testcontainers, on overlapping patterns: afterwards, the journal and the claims table show no overlapping
     incompatible live grants at any instant (checked by replaying grant and end times).
+
+## Changelog
+
+### 2026-12-21: database review
+
+Changes from the Database engineer's (Dozer) review of the persistence design, proven on PostgreSQL 17.12
+(review: `plans/fireflysoftwaresolutions/firefly-baton/2026-12-21-data-design-review.md` in the handoff repository).
+
+- **Fixed:** the P7 sweeper query named columns the `claims` table does not have (`session_id`, `carried_by`); it
+  now joins on `holder_session_id` and `carried_by_handoff_id` with `org_id`, and filters `s.state <> 'ended'` so the
+  partial index serves it (0.012 ms instead of 21 ms a second over every ended session).
+- **Fixed:** the due sweeps order by their due column; without it the planner chose a sequential scan of `claims`
+  for the maximum-hold sweep (60 ms instead of 0.1 ms).
+- **Fixed:** P13 session end locks the scopes of each batch before it updates the session row; the old order
+  deadlocked with a grant of the same session.
+- **Changed:** P4 renews a member's work item locks after the heartbeat, one transaction per lock under its `item:`
+  scope lock, with a condition that never revives a due lock.
+- **Changed:** procedures decide with one decision time, `clock_timestamp()` read right after the scope locks,
+  instead of the transaction's start time.
+- **Changed:** P1 step 3 and P8 expire and evaluate only the conflict candidates of the request and of each waiter,
+  not every live claim of the scope; in a repository of 20,000 live claims the whole-scope read cost 32 ms inside
+  the scope lock on every grant.
