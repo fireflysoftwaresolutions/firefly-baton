@@ -1,0 +1,64 @@
+{
+ "kind": "sequence",
+ "name": "person-confirmation",
+ "title": "Device CLI · a person-only write waits for its person",
+ "desc": "A write that an agent's token could not make, sent by the CLI with the device token, changes nothing at first: baton answers person-confirmation-required and records a pending confirmation of that exact request. The CLI opens the console page, the person approves there, and the CLI sends the same request again with X-Baton-Confirmation, which baton uses once.",
+ "participants": [
+  {
+   "id": "cli",
+   "label": "baton CLI",
+   "sub": "device token"
+  },
+  {
+   "id": "baton",
+   "label": "baton",
+   "family": "firefly"
+  },
+  {
+   "id": "console",
+   "label": "Person in the console",
+   "sub": "console session"
+  }
+ ],
+ "messages": [
+  {
+   "from": "cli",
+   "to": "baton",
+   "label": "setMemberWork (capacity 8)"
+  },
+  {
+   "from": "baton",
+   "to": "cli",
+   "label": "403 person-confirmation-required, pcf_…",
+   "style": "return"
+  },
+  {
+   "from": "cli",
+   "to": "console",
+   "label": "opens /confirm/pcf_…",
+   "style": "async"
+  },
+  {
+   "from": "console",
+   "to": "baton",
+   "label": "approvePersonConfirmation",
+   "style": "primary"
+  },
+  {
+   "from": "cli",
+   "to": "baton",
+   "label": "getPersonConfirmation: approved"
+  },
+  {
+   "from": "cli",
+   "to": "baton",
+   "label": "same request + X-Baton-Confirmation"
+  },
+  {
+   "from": "baton",
+   "to": "cli",
+   "label": "200, confirmation used",
+   "style": "return"
+  }
+ ]
+}

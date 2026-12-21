@@ -35,6 +35,7 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
 - [Playbook runs and checkpoints](#playbook-runs-and-checkpoints)
 - [Findings and citations](#findings-and-citations)
 - [Plans, assignment, the board, projects and teams](#plans-assignment-the-board-projects-and-teams)
+- [Person confirmations](#person-confirmations)
 - [Journal positions and history tables](#journal-positions-and-history-tables)
 - [The outbox](#the-outbox)
 - [Hot queries and their indexes](#hot-queries-and-their-indexes)
@@ -1552,11 +1553,13 @@ CREATE TABLE trace_edges (
   org_id     uuid NOT NULL,
   id         uuid NOT NULL,
   from_type  text NOT NULL CHECK (from_type ~ '^[a-z_]{2,20}$'),
-  from_id    text NOT NULL CHECK (char_length(from_id) <= 300),
+  from_id    text NOT NULL CHECK (char_length(from_id) <= 300),   -- a TypeID, a devkit id, a git object id; uri: 64 hex digits
   relation   text NOT NULL CHECK (relation IN ('wasGeneratedBy', 'used', 'wasAssociatedWith', 'actedOnBehalfOf', 'wasAttributedTo', 'wasDerivedFrom', 'wasInformedBy',
-                                                'baton:implements', 'baton:partOf', 'baton:checks', 'baton:approves', 'baton:decides', 'baton:carries', 'baton:ranOn', 'baton:retracts')),
+                                                'wasQuotedFrom', 'hadPrimarySource',                        -- ADR 0032
+                                                'baton:implements', 'baton:partOf', 'baton:checks', 'baton:approves', 'baton:decides', 'baton:carries', 'baton:ranOn', 'baton:retracts',
+                                                'baton:cites')),                                            -- ADR 0032
   to_type    text NOT NULL CHECK (to_type ~ '^[a-z_]{2,20}$'),
-  to_id      text NOT NULL CHECK (char_length(to_id) <= 300),
+  to_id      text NOT NULL CHECK (char_length(to_id) <= 300),     -- a uri node: the SHA-256 hex of the source's target_key
   plan_ref   text,                           -- wasAssociatedWith: the plan or item as PROV plan
   project_id uuid,
   entry_id   uuid NOT NULL,                  -- the journal entry that created it
@@ -1568,6 +1571,9 @@ CREATE INDEX trace_edges_from_ix ON trace_edges (org_id, from_type, from_id, cre
 CREATE INDEX trace_edges_to_ix ON trace_edges (org_id, to_type, to_id, created_at DESC);
 -- the walk never follows a retracted edge: an organization's few retractions, read apart from every edge
 CREATE INDEX trace_edges_retracts_ix ON trace_edges (org_id, to_id) WHERE relation = 'baton:retracts';
+-- A cited source outside baton (a web page, a DOI) is a node of type uri whose id is the SHA-256 hex of its key, the
+-- citations.target_key it has (the normalized URI, or doi: and the DOI in lowercase), since a URI can be longer than
+-- an id may be; uri:<a URI> or uri:doi:<a DOI> as a walk's start is hashed the same way (ADR 0012 as ADR 0032 amends it).
 
 CREATE TABLE active_intervals (               -- R36.1; one row per active stretch of a session
   org_id        uuid NOT NULL,
@@ -2583,6 +2589,44 @@ indexes above, computed for each reader over the projects the reader may see (AD
 shares a team (`team_members`) or a project (the project roles) with the person, and the note only the person and the
 leads of their teams. The tenant policy alone isolates organizations.
 
+## Person confirmations
+
+What [ADR 0047](../adr/0047-places-person-confirmations-and-chain-breaks.md) adds (D169): a device token's
+person-only write waits for its person's approval in the console. Identity holds the table; it is a tenant table
+with the tenant policy, not tracked (a confirmation lives 5 minutes and serves one request).
+
+```sql
+CREATE TABLE person_confirmations (
+  org_id          uuid NOT NULL,
+  id              uuid NOT NULL,                       -- pcf_
+  member_id       uuid NOT NULL,
+  device_id       uuid NOT NULL,                       -- the device that asked; only its device token reads, retries or
+                                                       -- declines it (bound to the device, so a token rotation keeps it)
+  operation       text NOT NULL CHECK (operation ~ '^[a-z][A-Za-z]{2,60}$'),            -- the operationId
+  method          text NOT NULL CHECK (method IN ('POST', 'PUT', 'PATCH', 'DELETE')),
+  path            text NOT NULL CHECK (char_length(path) <= 500),                       -- the request path, no query
+  body_sha256     bytea NOT NULL CHECK (octet_length(body_sha256) = 32),                -- SHA-256 of the RFC 8785 body
+  summary_text_id uuid NOT NULL,                       -- baton's fixed words; erased with the member's texts
+  state           text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'declined', 'used')),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  expires_at      timestamptz NOT NULL,                -- created_at + 5 minutes; expired = expires_at <= now() and not used
+  decided_at      timestamptz,
+  used_at         timestamptz,
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (org_id, device_id) REFERENCES devices (org_id, id),
+  FOREIGN KEY (org_id, summary_text_id) REFERENCES texts (org_id, id),
+  CHECK ((state = 'pending') = (decided_at IS NULL)),
+  CHECK ((state = 'used') = (used_at IS NOT NULL))
+);
+CREATE INDEX person_confirmations_pending_ix ON person_confirmations (org_id, member_id, created_at)
+  WHERE state = 'pending';
+CREATE INDEX person_confirmations_age_ix ON person_confirmations (expires_at);
+-- at most 5 pending and unexpired per member, counted under the member row's lock (else 429 rate-limited); the
+-- confirmed write takes its row FOR UPDATE, checks member, device, operation, method, path and body digest and
+-- expires_at > now(), and sets state 'used' in its own transaction
+```
+
 ## Journal positions and history tables
 
 The time axis of every `as_of` read ([ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md)).
@@ -2669,7 +2713,8 @@ and `sys_from_at`: `plan_revisions`, `plan_anchors`, `checks`, `check_citation_o
 `texts` (shared by id, erased in place), the journal tables (the history itself), `live_events`, `session_notices`,
 `idempotency_keys`, `search_documents` (derived), `client_events`, `watch_client_events`, `inbox_items` (personal
 read state), `active_intervals` (closed intervals are the history), `imports`, `import_records`,
-`device_authorizations`, `console_sessions`, `console_login_attempts`, and the next-release runner tables.
+`device_authorizations`, `console_sessions`, `console_login_attempts`, `person_confirmations`, and the
+next-release runner tables.
 
 **An `as_of` read.** The request resolves `as_of` to a position `P` and its commit time `C` (for a time `T`: `P =
 max(position) WHERE committed_at <= T`), in one `REPEATABLE READ READ ONLY` transaction whose first statement also
@@ -2857,6 +2902,7 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `active_intervals` | Same as the journal | Daily, through `active_intervals_age_ix` |
 | `device_authorizations` | 1 day after expiry | Hourly |
 | `console_login_attempts` | 10 minutes | Hourly, through `console_login_attempts_age_ix` |
+| `person_confirmations` | 1 day after expiry (their summaries are erasable texts) | Hourly, through `person_confirmations_age_ix` |
 | `runner_token_uses` | Until `used_until` | Hourly, through `runner_token_uses_age_ix` |
 | `data_requests` export artifacts | Until downloaded, at most 24 hours after completion (D55) | The download deletes it; the sweeper deletes the rest and journals `data_request.expired` |
 | `texts` | With their record; erased bodies keep their commitment | Erasure |
@@ -2948,6 +2994,15 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: person confirmations and the trace's citation relations
+
+From [ADR 0047](../adr/0047-places-person-confirmations-and-chain-breaks.md):
+
+- **Added:** [Person confirmations](#person-confirmations): `person_confirmations` with its indexes, tenant policy
+  and hourly cleanup (D169); needs a new revision.
+- **Changed:** `trace_edges.relation` lists `wasQuotedFrom`, `hadPrimarySource` and `baton:cites`, as revision 0033
+  already does, and a `uri` node's id is the SHA-256 hex of the source's `target_key` (ADR 0032).
 
 ### 2026-12-21: plans, assignment, the board, projects and teams
 

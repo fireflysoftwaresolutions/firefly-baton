@@ -42,6 +42,10 @@ _Avoid_: root token, sudo
 **Access reason**: The reason an admin or auditor gives to read another **Member**'s session or journal history;
 the read itself becomes a **Journal entry**.
 
+**Person confirmation**: A **Member**'s approval, in the console, of one exact write the CLI asked for with the device
+token, when a token an **Agent** holds could not make that write; good once, for 5 minutes.
+_Avoid_: step-up (that is a fresh sign-in), approval (that is a **Step**'s or a result's)
+
 ## Work in flight
 
 **Session**: One run of one **Agent** (or a person directly) on one **Device**, from start to end.
@@ -323,6 +327,10 @@ _Avoid_: snapshot, history view
 so the state can be checked against it.
 
 ## Changelog
+
+### 2026-12-21: person confirmations
+
+- **Added:** **Person confirmation** (D169, [ADR 0047](../adr/0047-places-person-confirmations-and-chain-breaks.md)).
 
 ### 2026-12-21: who does what, the board, projects and teams
 

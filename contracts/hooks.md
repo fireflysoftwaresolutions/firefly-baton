@@ -163,7 +163,7 @@ shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The 
 | --- | --- | --- | --- |
 | `startSession` | `POST /v1/sessions` | `HookEvent` of `session.start` (or `SessionStartRequest` from the CLI, MCP and SDK) | `SessionStarted`: session, session token (shown once), `answer` (`HookAnswer` with the briefing text) |
 | `postSessionEvent` | `POST /v1/sessions/{sessionId}/events` | one `HookEvent` | `HookAnswer` |
-| `heartbeatSession` | `POST /v1/sessions/{sessionId}/heartbeat` | `{"activity": false, "branch": "…"}` | `204`, or `200` with pending notices count |
+| `heartbeatSession` | `POST /v1/sessions/{sessionId}/heartbeat` | `{"activity": false, "place": {"source": "src_…", "part": {"kind": "branch", "label": "main"}}}` (`branch` is deprecated) | `204`, or `200` with pending notices count |
 | `endSession` | `POST /v1/sessions/{sessionId}:end` | `{"reason": "host_end"}` | `202` (the CLI does not wait past its budget) |
 | `postGitEvent` | `POST /v1/git-events` | `GitEvent` (below), device or session token | `HookAnswer` |
 | `replaySession` | `POST /v1/replay` | `ReplayBatch` (below), device token | `ReplayResult` |
@@ -206,7 +206,7 @@ shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The 
 
 The briefing (in `SessionStarted.answer.text`) follows R29.4's order and limits: pending handoffs for this member,
 the note's current state digest, the member's Now items, items locked by others, other live sessions, claims by
-others overlapping the session's branch scope, the 3 most relevant lessons; each list at most 5 entries and the count
+others overlapping the session's place (in a git source, its branch scope), the 3 most relevant lessons; each list at most 5 entries and the count
 of the rest; the session handle (`baton session: ses_…`); for hook-less hosts the line "edits are not checked
 automatically: call baton_check before editing" (R11.5); "shell commands that write files are not checked before
 they run; the git hooks catch them at commit" (R12.5).
@@ -425,6 +425,29 @@ holds nothing for them.
 `person-required` and the CLI prints the console page and the command to run outside the session (R46.7). Project,
 milestone, team, capacity and away commands need the device token, outside any agent session.
 
+**Person confirmations (D169, [ADR 0047](../docs/adr/0047-places-person-confirmations-and-chain-breaks.md)).** An
+agent with a shell can run the CLI with the device token, so the device token alone never makes a write that a token
+an agent holds could not make: every command above that changes another person's work, a plan's work or settings, a
+distribution, a take answer, a project, a milestone, a board limit, a capacity, a capability or an away period. The
+first call answers 403 `person-confirmation-required` with `confirmation` (`id`, `console_path`, `expires_at`,
+`poll_interval_seconds`), and the CLI:
+
+1. prints `Confirm in the console: <origin><console_path> (expires <local time>)` and opens that page in the
+   default browser (`--no-browser` only prints it); with no terminal attached it prints the line and waits the same
+   way;
+2. reads `getPersonConfirmation` with the device token every `poll_interval_seconds` until the state is no longer
+   `pending`, at most until `expires_at`;
+3. on `approved`, sends the same request again, with the same `Idempotency-Key` and body, plus
+   `X-Baton-Confirmation: <pcf_ id>`, and prints the answer as usual;
+4. on `declined` prints "Declined in the console; nothing changed." and exits 2 (refused); on `expired` or a timeout prints
+   "Not confirmed in time; nothing changed." and exits 2; on Ctrl-C calls `declinePersonConfirmation` and exits 130.
+
+The person approves in the console, where the page shows the device, the time and what the request changes in
+baton's words. A confirmation is good for that one request, once, for 5 minutes. A 403
+`person-confirmation-required` on the retry (the body changed, or the confirmation was used) starts again at step 1
+once, then exits 2. `baton me capacity` reads the member's version first and sends it as `If-Match` (428 otherwise).
+Admin tokens (`baton login --admin`) need no confirmation.
+
 ## Fixtures and tests
 
 - **Layout:** `packages/cli/tests/fixtures/hosts/<host>-<version>/<HostEvent>[.<variant>].json`, copied verbatim
@@ -452,6 +475,13 @@ milestone, team, capacity and away commands need the device token, outside any a
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-21: person confirmations and places
+
+- **Added:** [person confirmations](#cli-commands-of-plans-the-board-projects-and-teams) for the device CLI's
+  person-only writes: the CLI opens the console page, waits for the person's answer and sends the request again with
+  `X-Baton-Confirmation`; exit code 2 when the person declines or does not answer in time (D169, ADR 0047).
+- **Changed:** the heartbeat body in [Endpoints](#endpoints) sends `place`; `branch` is deprecated there.
 
 ### 2026-12-21: plans, the board, projects and teams from the CLI
 

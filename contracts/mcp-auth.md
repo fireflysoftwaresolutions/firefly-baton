@@ -90,6 +90,23 @@ of the Claude Code and Codex plugins print session tokens; connector header toke
 the Claude API and the OpenAI Responses API). Admin tokens are not accepted at `/mcp`, and no token or JWT accepted
 here ever carries the `admin` scope ([ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)).
 
+**Device tokens and person-only writes (D169).** A device token counts as its person outside `/mcp` only with a
+person confirmation for a write that a token an agent holds could not make (changing another person's work, a
+plan's work or settings, a distribution, a take answer, a project, a milestone, a board limit, a capacity, a
+capability or an away period): the CLI opens the confirmation in the console and sends the request again with
+`X-Baton-Confirmation` ([hooks.md](hooks.md#cli-commands-of-plans-the-board-projects-and-teams),
+[ADR 0047](../docs/adr/0047-places-person-confirmations-and-chain-breaks.md)). At `/mcp`, whoever calls is an agent:
+a device token there never counts as the person for such a write, and the tool answers `person-required`. The three
+destructive chat tools of ADR 0044 still count as the person only from the person's own chat or Cowork session.
+
+**Claude Desktop (D170).** Claude Desktop stays a confirmed chat host for those three tools and for
+`baton_step_approve`, although it may keep its OAuth tokens where another process of the same user can read them:
+the team works there. A process that takes such a token can call those tools without the host's confirmation; it
+reaches only `/mcp` and the scopes the person consented to, never `admin`, and revoking the connector in the console
+ends it within 5 seconds. The risk is accepted in
+[ADR 0043](../docs/adr/0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md) and the
+[threat model](../docs/security/threat-model.md#accepted-residual-risks).
+
 ## Connector header tokens (D45, TM-15)
 
 Under R40, a Claude member can add the connector with a fixed bearer header instead of OAuth. The token is made for
@@ -184,6 +201,12 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-21: device tokens and Claude Desktop
+
+- **Added:** a device token's person-only writes need a person confirmation from the console, and never count as the
+  person at `/mcp` (D169, ADR 0047); Claude Desktop stays a confirmed chat host with its token storage risk accepted
+  (D170).
 
 ### 2026-12-21: the connector cleanup's roles
 

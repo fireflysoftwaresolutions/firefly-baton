@@ -25,6 +25,9 @@
       "type": "string",
       "description": "prj_ id or project key such as acme/payments"
      },
+     "place": {
+      "$ref": "#/$defs/WorkPlaceWrite"
+     },
      "repo": {
       "type": "object",
       "properties": {
@@ -35,7 +38,8 @@
         "type": "string"
        }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Git only: the repository and branch of a coding session; place says where any session works"
      },
      "host_session_id": {
       "type": "string",
@@ -264,7 +268,7 @@
        "type": "string",
        "minLength": 1,
        "maxLength": 4096,
-       "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+       "description": "Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
       },
       "minItems": 1,
       "maxItems": 10000
@@ -523,12 +527,13 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 4096,
-      "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+      "description": "Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
      },
      "branch": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 255
+      "maxLength": 255,
+      "description": "Git only: who works in this branch"
      },
      "as_of": {
       "type": "string",
@@ -1085,7 +1090,8 @@
      "branch": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 255
+      "maxLength": 255,
+      "description": "Only when the work is code: the git branch the lock links to; leave it out otherwise (ADR 0047)"
      },
      "base_version": {
       "type": "integer",
@@ -2158,7 +2164,7 @@
        "type": "string",
        "minLength": 1,
        "maxLength": 4096,
-       "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+       "description": "Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
       },
       "maxItems": 1000
      },
@@ -7929,7 +7935,7 @@
      "type": "string",
      "minLength": 1,
      "maxLength": 4096,
-     "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+     "description": "Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
     },
     "format": {
      "type": "string",
@@ -12839,6 +12845,50 @@
    ],
    "additionalProperties": false,
    "description": "A project's milestone (R58.5, D142); counts cover the items the reader may see"
+  },
+  "WorkPlaceWrite": {
+   "type": "object",
+   "properties": {
+    "source": {
+     "type": "string",
+     "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The source the session works in"
+    },
+    "part": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "folder",
+        "document",
+        "section",
+        "dataset",
+        "partition",
+        "path",
+        "branch",
+        "other"
+       ]
+      },
+      "label": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 300,
+       "description": "As people read it: \"Market sizing/Germany\", \"sales.orders\", \"reports/2026/\", \"main\""
+      }
+     },
+     "required": [
+      "kind",
+      "label"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "additionalProperties": false,
+   "description": "Where a session works (ADR 0044): a source and a part of it, either left out; a git branch is one kind of part"
   }
  }
 }

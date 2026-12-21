@@ -183,3 +183,5 @@ could not verify it, so the plain digest stays, on the advice of the Security en
   and OpenAI tools widen to 11 characters.
 - The Migration engineer (The Trainman) maps sections by the mapping table of this amendment, writes `other-<slug>` keys, and reports
   `crew/` as skipped.
+
+> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): decision 5's chain breaks travel with `createImport` (`ImportCreate.chain_breaks`: file, first bad line and kind); the server keeps them in the report as sent and refuses a batch with an audit record of a reported file at or after its first bad line (`import-chain-broken`).

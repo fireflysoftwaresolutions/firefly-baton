@@ -36,6 +36,7 @@ names, contract fields, defaults, examples, demo and fixture data, copy, CLI hel
 | item types, playbooks, result, check and evidence kinds | [contracts/schemas/](contracts/schemas/), [contracts/playbooks/](contracts/playbooks/), ADR 0033 and 0034 |
 | past moments (`as_of`), positions, history tables | ADR 0036, [data-model.md](docs/architecture/data-model.md#journal-positions-and-history-tables) |
 | who does what (assignments, RACI roles, distribution, take requests), the work board, projects and teams | ADR 0044, ADR 0045, [data-model.md](docs/architecture/data-model.md#plans-assignment-the-board-projects-and-teams) |
+| a session's place, person confirmations of the device CLI | ADR 0047, [hooks.md](contracts/hooks.md#cli-commands-of-plans-the-board-projects-and-teams) |
 | a decision | [docs/adr/](docs/adr/) |
 | words | [docs/architecture/glossary.md](docs/architecture/glossary.md) |
 
@@ -84,6 +85,9 @@ Each server context (`identity`, `portfolio`, `registry`, `work`, `execution`, `
 - **One rule for who does what** (ADR 0044): every path that changes a responsible, an accountable, the consulted
   or the informed (the API, a board move, a take, a distribution, the deprecated assignee fields) calls
   `shared.kernel.assignment`; an agent changing another person's work gets 403 `person-required`.
+- **The device token is the person only with a person confirmation** (ADR 0047): a write a token an agent holds
+  could not make answers 403 `person-confirmation-required` until the person approves that exact request in the
+  console; at `/mcp` a device token never counts as the person.
 - **No token an agent holds carries `admin`**: privileged operations need the console's fresh sign-in or an admin
   token ([ADR 0024](docs/adr/0024-agent-held-tokens-and-step-up.md)).
 - **Every mutating endpoint is idempotent by key; every versioned write checks its version.**
@@ -96,7 +100,8 @@ Each server context (`identity`, `portfolio`, `registry`, `work`, `execution`, `
   document under `contracts/schemas/` or `contracts/playbooks/` is never edited, only followed by a new version.
 - **The hook start path stays light**: `baton_cli.hook` imports only the standard library and `baton_protocol` at
   module level; a test measures start time.
-- **Wire paths are POSIX, repository-relative, NFC**; Windows conversion happens in the client.
+- **Wire paths are POSIX, source-relative (a folder's or a repository's), NFC**; Windows conversion happens in the
+  client.
 - **pyfly comes from the git tag `v26.11.08`**, never from PyPI (an unrelated package has that name).
 
 ## Commands

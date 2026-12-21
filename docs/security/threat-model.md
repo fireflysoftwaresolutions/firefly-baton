@@ -158,6 +158,7 @@ refer to [controls.md](controls.md).
 | I | The parser reads `tool_input.content` (the file contents of `Write`) or the prompt text and sends or logs it | The parser keeps only paths, ids and outcomes; a fixture test asserts no payload field outside the allowlist reaches the event, the buffer or a log (C-DX-07) | DevEx | added |
 | D | A crafted payload with 10 million paths or a 2 GB stdin stalls the hook | stdin read capped at 4 MiB; at most 10,000 paths per event; parse errors allow and report keys only (C-DX-08) | DevEx | added |
 | E | The agent runs `baton` itself in its shell and acts as the member through the device token | Accepted for ordinary rights (it is the member's agent); the device token never carries `admin`, privileged operations need the console (C-BE-08) | Backend | added |
+| E | The agent runs `baton` with the device token to make a write its own token is refused (`person-required`): capacity, away periods, another person's work, a plan's work or settings, a distribution, a take answer, a project, a milestone, a board limit | 403 `person-confirmation-required` until the person approves that exact request in the console (operation, path and body digest; once; 5 minutes; at most 5 pending); approval needs the console session; at `/mcp` a device token never counts as the person (D169, ADR 0047) | Backend, DevEx, Frontend | added |
 
 ### E2 Git hooks (TB1, TB2)
 
@@ -689,6 +690,7 @@ Decided for the Technical researcher's consultation (R14.5, R39.5, Windows resea
 | An operator can rewrite up to one checkpoint interval of recent entries | Checkpoints are hourly or every 10,000 entries | Signed checkpoints, shorter interval for high-value projects |
 | Framed text can still steer a model | No framing is proof against injection | Lesson provenance, vendor-side defenses |
 | Vendors see the text agents receive | Inherent in agent surfaces | Field-level redaction (R38.18) |
+| Claude Desktop may keep its connector's OAuth tokens where another process of the same user can read them; that process can call the confirmed chat tools (`baton_step_approve`, `baton_assign`, `baton_take_answer`, `baton_distribute_apply`) without the host's confirmation | The team works in Claude Desktop (D170); the token reaches only `/mcp` with the consented scopes and never `admin`, revocation ends it within 5 seconds, each call is journaled with the connector's device; D169 closes the device token's path to the same writes (ADR 0047) | Vendor-side token protection; DPoP (R17.6) |
 
 ## Changes the contracts must carry
 

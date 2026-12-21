@@ -16,6 +16,9 @@ in-toto export a mapping, not a remodel.
 ## Decision
 
 1. **Nodes** are typed references `<type>:<id>` (`commit:<sha>`, `item:T-…`, `plan:P-…#R4.3`, `session:ses_…`).
+   A cited source outside baton (a web page, a DOI) is a `uri` node whose id is the SHA-256 hex of its key, the
+   citation's `target_key` (the normalized URI, or `doi:` and the DOI in lowercase), because a URI can be longer than
+   a node id may be; a walk that starts at `uri:<a URI>` or `uri:doi:<a DOI>` hashes it the same way (ADR 0032).
 2. **Edges** are rows of `trace_edges` written by the context that owns the fact, in the transaction of the fact:
 
    | Relation | From → to | PROV term |
@@ -34,6 +37,9 @@ in-toto export a mapping, not a remodel.
    | `baton:decides` | decision → run, item, project | baton |
    | `baton:carries` | handoff → claim, item, run | baton |
    | `baton:ranOn` | session → device | baton |
+   | `wasQuotedFrom` | citation → its source: a result or a `uri` node (ADR 0032) | PROV |
+   | `hadPrimarySource` | finding → its first citation's source: a result or a `uri` node (ADR 0032) | PROV |
+   | `baton:cites` | finding → citation (ADR 0032) | baton |
 
 3. **Walk.** A recursive CTE bounded to 5 hops over `trace_edges` in both directions, paged by `(depth, created_at,
    edge id)`, filtered by the reader's visible projects; nodes are expanded with their attribution and verification
@@ -58,3 +64,5 @@ in-toto export a mapping, not a remodel.
 - Edges are immutable; a correction is a retracting edge type `baton:retracts` pointing at the edge id.
 
 > **Amended by [ADR 0032](0032-results-findings-citations-and-checks-of-every-kind.md)** (2026-12-21): relations `wasQuotedFrom`, `hadPrimarySource` and `baton:cites`, and nodes for findings, citations, datasets, sources and URIs; a result that names a work item but no activity is `baton:partOf` that item, and a decision on a project is walkable (`project` nodes; the Senior engineer's points).
+>
+> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): the relation table and the nodes state what ADR 0032 added and the ledger builds: `wasQuotedFrom`, `hadPrimarySource`, `baton:cites`, and `uri` node ids as the SHA-256 hex of the citation's `target_key` (the Senior engineer's points).

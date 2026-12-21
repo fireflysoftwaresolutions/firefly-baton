@@ -35,7 +35,7 @@ session of the device token's device, or a session of the member's connector dev
 including a colleague's real session id, answers exactly like an unknown id (problem `not-found`, "No such session.") (C-AI-02, TM-12).
 
 When `session` is omitted: a session token's own session is used; otherwise the only live session of the caller's
-device in the given project and branch; otherwise the tool answers with `isError: true`, problem type
+device in the given project (and, for a git session, branch); otherwise the tool answers with `isError: true`, problem type
 `session-required` and the text "Start a baton session first: call baton_session." `Mcp-Session-Id` (2025-11-25)
 never stands for a baton session.
 
@@ -51,7 +51,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 
 | Tool | Read-only | Destructive | REST operation | Notes |
 | --- | --- | --- | --- | --- |
-| `baton_session` | no | no | `startSession` | Opens or resumes; returns the handle, the briefing, the lost claims |
+| `baton_session` | no | no | `startSession` | Opens or resumes; `place` says where it works (a source and a part), `repo` only for a coding session; returns the handle, the briefing, the lost claims |
 | `baton_briefing` | yes | no | `getBriefing` | The briefing as a tool (surfaces research correction) |
 | `baton_status` | yes | no | composed | Linked to `ui://baton/board` (R38.9); hosts without MCP Apps get the text form (R38.12) |
 | `baton_board` | yes | no | composed | App-only (`_meta.ui.visibility: ["app"]`): the board's data, every 10 s while visible |
@@ -65,7 +65,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_request_handoff` | no | no | `createRequest` (kind handoff) | Board action (R38.11) |
 | `baton_tasks` | yes | no | `listItems` | Default: the caller's Now items |
 | `baton_task_add` | no | no | `createItem` | — |
-| `baton_task_start` | no | no | `transitionItem` (start) | Takes the lock linked to the branch |
+| `baton_task_start` | no | no | `transitionItem` (start) | Takes the lock; linked to the session's branch only when the work is code |
 | `baton_task_update` | no | no | `transitionItem`, `updateItem` | Reasons for changes of scope (R23.3) |
 | `baton_activity_start`, `baton_activity_record`, `baton_activity_end` | no | no | `startActivity`, `recordResult`, `transitionActivity` | — |
 | `baton_result_record`, `baton_result_check` | no | no | `recordResult`, `recordCheck` | Never contents (R9.7) |
@@ -192,6 +192,14 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-21: places, person confirmations
+
+- **Added:** `baton_session.place`, a source and a part of it, for every session; `repo` is for coding sessions
+  only, and `baton_task_start.branch` and `baton_who.branch` say they are git only
+  ([ADR 0047](../docs/adr/0047-places-person-confirmations-and-chain-breaks.md)).
+- **Changed:** a device token used at `/mcp` never counts as the person for a write a token an agent holds could
+  not make: such a tool answers `person-required` (ADR 0047, D169); the person confirmation is the CLI's path.
 
 ### 2026-12-21: plans decide who does what, the work board, teams
 

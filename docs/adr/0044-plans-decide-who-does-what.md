@@ -272,3 +272,5 @@ settings. The security review step re-reads this record before the release.
 | DevEx engineer (Kid) | `baton plan work`, `add`, `remove`, `set` and `distribute`; `baton work assign`, `mine`, `take`, `answer` and `requests`; `baton task renew`; exit 5 with nothing buffered | hooks.md |
 | Frontend engineer (Trinity) | Who does what with distribution and take requests; RACI editing; the person first on every agent record | openapi.yaml |
 | Security engineer (The Keymaker) | Review of the rule's tests (agents, chat tools); the processing notice for load and away periods (NFR-11) | this ADR |
+
+> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): decision 7's "the CLI outside an agent session with the device token" needs a person confirmation the person approves in the console for every write a token an agent holds could not make (D169), and at `/mcp` a device token never counts as the person for such a write; decision 11's place is also `baton_session`'s input, and every git field says it is git only.

@@ -185,3 +185,5 @@ engineer had no live lane; the security review step re-reads this record before 
 | DevEx engineer (Kid) | `baton board`, `baton board move`, `baton board limits`, `baton project`, `baton milestone`, `baton team`, `baton me away`, `baton me capacity` | hooks.md |
 | Frontend engineer (Trinity) | The board (drag with the Move to menu and keyboard moves, live updates, read-only states), project settings, milestones, members, Teams, the team view, my capacity and away periods | openapi.yaml |
 | UX designer (Sati) | Board, team view and project overview screens; the words for WIP warnings, away and load | ADR 0045 |
+
+> **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): decision 8's `setMemberWork` requires the member's version (428 without it) and, from the device CLI, a person confirmation (D169), as do decision 9's away period writes; `listAwayPeriods` gives admins the dates without the note.

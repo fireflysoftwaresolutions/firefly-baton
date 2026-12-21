@@ -427,6 +427,94 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+  /v1/auth/confirmations/{confirmationId}:
+    get:
+      operationId: getPersonConfirmation
+      tags: [auth]
+      summary: A person confirmation the device CLI asked for (ADR 0047)
+      description: 'Its member only: from the console, to show what the request changes before Approve or Decline; from
+        the device token that asked, to read its state while the CLI waits. Anyone else 404.'
+      parameters:
+      - {$ref: '#/components/parameters/P_confirmationId'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonConfirmationView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-as-of: {supported: false, why: 'A confirmation lives 5 minutes and serves only the request it confirms'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: the confirmation's member, from the console or the device token that asked
+  /v1/auth/confirmations/{confirmationId}:approve:
+    post:
+      operationId: approvePersonConfirmation
+      tags: [auth]
+      summary: Approve a person confirmation (console)
+      description: 'Console only, by the confirmation''s member, while it is pending and unexpired (409
+        transition-not-allowed otherwise). The CLI then sends its request again with X-Baton-Confirmation; the
+        confirmation is used once. Journaled person_confirmation.approved.'
+      parameters:
+      - {$ref: '#/components/parameters/P_confirmationId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonConfirmationView'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems: [transition-not-allowed]
+      x-baton-authorization:
+        scopes: []
+        roles: the confirmation's member, console session only
+  /v1/auth/confirmations/{confirmationId}:decline:
+    post:
+      operationId: declinePersonConfirmation
+      tags: [auth]
+      summary: Decline a person confirmation (console or the CLI that asked)
+      description: 'The confirmation''s member from the console, or the device token that asked (the CLI stops waiting),
+        while it is pending. The request it named changes nothing. Journaled person_confirmation.declined.'
+      parameters:
+      - {$ref: '#/components/parameters/P_confirmationId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonConfirmationView'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems: [transition-not-allowed]
+      x-baton-authorization:
+        scopes: [read]
+        roles: the confirmation's member, from the console or the device token that asked
   /v1/auth/token:
     post:
       operationId: exchangeToken
@@ -949,10 +1037,13 @@ paths:
       summary: 'Set a person''s capacity and capabilities (R59.5, D158)'
       description: 'The person sets both from the console or the device CLI (baton me capacity); a lead of a team the
         person belongs to sets the capacity, and the person is told; capabilities are the person''s own. Never through a
-        token an agent holds (403 person-required). Journaled member.capacity_changed and member.capabilities_changed.'
+        token an agent holds (403 person-required). The member''s version in If-Match or base_version is required (428
+        precondition-required without either, 412 stale-version when it moved, ADR 0014). From the device token it needs
+        a person confirmation (ADR 0047). Journaled member.capacity_changed and member.capabilities_changed.'
       parameters:
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -973,6 +1064,7 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '412': {$ref: '#/components/responses/PreconditionFailed'}
         '422': {$ref: '#/components/responses/Unprocessable'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       security:
@@ -982,6 +1074,8 @@ paths:
       x-baton-problems:
       - person-required
       - stale-version
+      - precondition-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: the person; for capacity also a lead of a team they belong to; never through a token an agent holds (403 person-required)
@@ -990,8 +1084,9 @@ paths:
       operationId: listAwayPeriods
       tags: [members]
       summary: 'A person''s away periods (R59.7)'
-      description: 'To the person, the leads of their teams and admins; other members who share a team or a project see
-        the dates without the note, everyone else 404.'
+      description: 'The dates to the person, the leads of their teams, other members who share a team or a project with
+        the person, and admins; the note only to the person and the leads of their teams (AwayPeriod.note is null for
+        everyone else, admins included); everyone else 404.'
       parameters:
       - {$ref: '#/components/parameters/P_memberId'}
       - name: from
@@ -1035,6 +1130,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -1061,6 +1157,7 @@ paths:
         consoleCsrf: []
       x-baton-problems:
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: the person or an admin; never through a token an agent holds (403 person-required)
@@ -1073,6 +1170,7 @@ paths:
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/P_awayPeriodId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       responses:
         '204':
           description: Success
@@ -1091,6 +1189,7 @@ paths:
         consoleCsrf: []
       x-baton-problems:
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: the person or an admin; never through a token an agent holds (403 person-required)
@@ -1633,6 +1732,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_agentId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -1661,6 +1761,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required]
       x-baton-authorization:
         scopes: [work]
         roles: the agent's member; through a session or connector token, only its own calling agent
@@ -2123,6 +2224,7 @@ paths:
       summary: Register a project
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -2147,6 +2249,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required]
       x-baton-authorization:
         scopes: [work]
         roles: 'an admin, or a lead of the owning team (R58.1); never through a token an agent holds (403 person-required)'
@@ -2171,7 +2274,7 @@ paths:
       - name: path
         in: query
         required: false
-        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
             NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
         description: A path inside the repository, for prefix bindings (OQ-16)
       - {$ref: '#/components/parameters/AsOf'}
@@ -2233,6 +2336,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -2264,6 +2368,7 @@ paths:
       x-baton-problems:
       - person-required
       - reason-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'maintainer or admin; a change of team needs an admin, or a lead of both teams, with a reason and work_to (R58.3); never through a token an agent holds (403 person-required)'
@@ -2279,6 +2384,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: false
         content:
@@ -2307,6 +2413,7 @@ paths:
       - reason-required
       - person-required
       - work-in-flight
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
@@ -2320,6 +2427,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: false
         content:
@@ -2347,6 +2455,7 @@ paths:
       x-baton-problems:
       - reason-required
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
@@ -2431,6 +2540,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -2457,6 +2567,7 @@ paths:
         consoleCsrf: []
       x-baton-problems:
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer or admin; never through a token an agent holds (403 person-required)
@@ -2494,6 +2605,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_milestoneId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -2523,6 +2635,7 @@ paths:
       x-baton-problems:
       - person-required
       - stale-version
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer or admin; never through a token an agent holds (403 person-required)
@@ -2537,6 +2650,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_milestoneId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -2566,6 +2680,7 @@ paths:
       - transition-not-allowed
       - reason-required
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer or admin; never through a token an agent holds (403 person-required)
@@ -3094,7 +3209,7 @@ paths:
       - name: under
         in: query
         required: false
-        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
             NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
         description: Subtree root
       - name: depth
@@ -3827,6 +3942,7 @@ paths:
         in: query
         required: false
         schema: {type: string, minLength: 1, maxLength: 255}
+        description: Items whose lock links to this git branch (git sources only)
       - name: q
         in: query
         required: false
@@ -3976,6 +4092,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_itemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -4007,7 +4124,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor; refused while another member holds the lock except labels and links (R24.4)
-      x-baton-problems: [reason-required, item-locked]
+      x-baton-problems: [reason-required, item-locked, person-confirmation-required]
   /v1/items/{itemId}/transitions:
     post:
       operationId: transitionItem
@@ -4052,6 +4169,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_itemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -4079,6 +4197,7 @@ paths:
       x-baton-problems:
       - person-required
       - reason-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'the lock holder, the responsible, the plan''s owner, the accountable, a maintainer or an admin (R54.4, R54.8); an agent as ADR 0044 decision 7 says'
@@ -4098,6 +4217,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_itemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -4130,6 +4250,7 @@ paths:
       - work-in-progress
       - capability-missing
       - stale-version
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: as R54.4 says; an agent as ADR 0044 decision 7 says
@@ -4149,6 +4270,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_itemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: false
         content:
@@ -4177,6 +4299,7 @@ paths:
       - work-in-progress
       - rate-limited
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [inbox]
         roles: a member who may work in the project; an agent for itself or its person
@@ -4195,6 +4318,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_itemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -4227,6 +4351,7 @@ paths:
       - work-in-progress
       - stale-version
       - archived-project
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'as the item''s transitions and R54.4 allow; an agent as ADR 0044 decision 7 says'
@@ -5050,6 +5175,7 @@ paths:
           type: string
           pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -5078,6 +5204,7 @@ paths:
       x-baton-problems:
       - person-required
       - stale-version
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'project maintainers, the plan''s owner or the team''s leads; never through a token an agent holds (403 person-required)'
@@ -5332,6 +5459,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_planId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -5359,6 +5487,7 @@ paths:
       x-baton-problems:
       - person-required
       - reason-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [plans]
         roles: 'the plan''s owner, a maintainer or an admin; never through a token an agent holds (403 person-required)'
@@ -5370,6 +5499,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_planId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -5397,6 +5527,7 @@ paths:
       x-baton-problems:
       - person-required
       - reason-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [plans]
         roles: 'the plan''s owner, a maintainer or an admin; never through a token an agent holds (403 person-required)'
@@ -5412,6 +5543,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_planId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -5442,6 +5574,7 @@ paths:
       - person-required
       - reason-required
       - stale-version
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [plans]
         roles: 'the plan''s owner, a maintainer or an admin; an owner change never through a token an agent holds'
@@ -5506,6 +5639,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_planId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -5537,6 +5671,7 @@ paths:
       - reason-required
       - session-not-eligible
       - work-in-progress
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'the plan''s owner, a maintainer or an admin; an agent as ADR 0044 decision 7 says'
@@ -6636,6 +6771,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -6662,6 +6798,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required]
       x-baton-authorization:
         scopes: [work]
         roles: the run's owner
@@ -6674,6 +6811,7 @@ paths:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/P_stepId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -6706,6 +6844,7 @@ paths:
       - reason-required
       - person-required
       - work-in-progress
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'as R54.4 says for the assignee fields (the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin); the run''s owner for the rest; an agent as ADR 0044 decision 7 says'
@@ -6812,6 +6951,7 @@ paths:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/P_stepId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       - {$ref: '#/components/parameters/IfMatch'}
       requestBody:
         required: true
@@ -6844,6 +6984,7 @@ paths:
       - work-in-progress
       - capability-missing
       - stale-version
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: as R54.4 says; an agent as ADR 0044 decision 7 says
@@ -6859,6 +7000,7 @@ paths:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/P_stepId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: false
         content:
@@ -6887,6 +7029,7 @@ paths:
       - work-in-progress
       - rate-limited
       - person-required
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [inbox]
         roles: 'a member who may work in the run''s project; an agent for itself or its person'
@@ -7267,7 +7410,7 @@ paths:
       - name: covers
         in: query
         required: false
-        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
             NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
         description: Claims whose patterns cover this path
       - name: overlaps
@@ -8496,6 +8639,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_requestId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -8523,7 +8667,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
-      x-baton-problems: [transition-not-allowed, self-approval, session-not-eligible, reason-required, person-required, work-in-progress]
+      x-baton-problems: [transition-not-allowed, self-approval, session-not-eligible, reason-required, person-required, work-in-progress, person-confirmation-required]
   /v1/requests/{requestId}:decline:
     post:
       operationId: declineRequest
@@ -8532,6 +8676,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_requestId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -8556,6 +8701,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required]
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
@@ -8676,6 +8822,7 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_inboxItemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: false
         content:
@@ -8700,6 +8847,7 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems: [person-confirmation-required]
       x-baton-authorization:
         scopes: [inbox]
         roles: 'a member of the team, or an agent of one for itself or its person (R37.1, D151)'
@@ -9282,7 +9430,7 @@ paths:
       - name: path
         in: query
         required: false
-        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+        schema: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
             NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
         description: Entries naming a path that overlaps this one (AC-48)
       - name: source
@@ -9616,7 +9764,8 @@ paths:
     get:
       operationId: reportWho
       tags: [reports]
-      summary: Every live session with member, agent, device, project, branch, step and claims (R31.1)
+      summary: Every live session with member, agent, device, project, place (a source and a part), step and claims
+        (R31.1)
       parameters:
       - name: project
         in: query
@@ -10925,6 +11074,7 @@ paths:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/P_stepId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -10952,6 +11102,7 @@ paths:
       x-baton-problems:
       - person-required
       - work-in-progress
+      - person-confirmation-required
       x-baton-authorization:
         scopes: [work]
         roles: 'the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin (R54.4, R52.8); an agent as ADR 0044 decision 7 says'
@@ -11407,6 +11558,17 @@ components:
       required: false
       schema: {type: string}
       description: The ETag (version) the change is based on; required unless base_version is in the body
+    PersonConfirmation:
+      name: X-Baton-Confirmation
+      in: header
+      required: false
+      schema:
+        type: string
+        pattern: ^pcf_[0-9a-hjkmnp-tv-z]{26}$
+        examples: [pcf_01jfb0q4z6x8n2m4k6h8g0f2d4]
+      description: 'The person confirmation of this exact request (ADR 0047): with the device token, a write that a
+        token an agent holds could not make needs one the person approved in the console; without a valid one it
+        answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential'
     P_teamId:
       name: teamId
       in: path
@@ -11415,6 +11577,14 @@ components:
         type: string
         pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
         examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
+    P_confirmationId:
+      name: confirmationId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^pcf_[0-9a-hjkmnp-tv-z]{26}$
+        examples: [pcf_01jfb0q4z6x8n2m4k6h8g0f2d4]
     P_memberId:
       name: memberId
       in: path
@@ -12886,7 +13056,7 @@ components:
           enum: [exclusive, shared, intent]
         paths:
           type: array
-          items: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+          items: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
               NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
           minItems: 1
           maxItems: 10000
@@ -13114,6 +13284,8 @@ components:
           format: date-time
         linked_branch:
           type: [string, 'null']
+          description: The git branch of a work item lock when its holder's session works in a git source; null for
+            every other kind of work (claims.md P12)
         carried_by:
           type: [string, 'null']
           pattern: ^hof_[0-9a-hjkmnp-tv-z]{26}$
@@ -14228,7 +14400,7 @@ components:
           items:
             type: object
             properties:
-              path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+              path: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
                   NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
               op:
                 type: string
@@ -14682,7 +14854,7 @@ components:
           items:
             type: object
             properties:
-              path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+              path: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
                   NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
               op:
                 type: string
@@ -14718,9 +14890,9 @@ components:
               items:
                 type: object
                 properties:
-                  from: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+                  from: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
                       NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
-                  to: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+                  to: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
                       NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
                 required: [from, to]
                 additionalProperties: false
@@ -14792,6 +14964,28 @@ components:
           type: object
           properties: {}
           description: '''user@machine'' → {member, device_name}; unmapped become placeholders (R32.3)'
+        chain_breaks:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            properties:
+              file:
+                type: string
+                pattern: ^audit/[^/]{1,200}/[0-9]{4}-[0-9]{2}\.jsonl$
+                description: 'The audit file: audit/<user>@<machine>/YYYY-MM.jsonl'
+              first_bad_line: {type: integer, minimum: 0, description: 'The first line that fails, 1-based; 0 when the
+                  file cannot be read'}
+              kind:
+                type: string
+                enum: [edited, unlinked, unreadable]
+                description: 'edited: a record does not match its hash; unlinked: it does not link to the one before it;
+                  unreadable: the file or a held day cannot be read (first_bad_line 0)'
+            required: [file, first_bad_line, kind]
+            additionalProperties: false
+          description: The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the
+            report repeats them, and a batch with an audit record of that file at or after its first bad line answers
+            409 import-chain-broken
       required: [source_system, source_ref, dry_run]
       additionalProperties: false
     ImportPage:
@@ -14853,8 +15047,15 @@ components:
             properties:
               file: {type: string}
               first_bad_line: {type: integer}
+              kind:
+                type: string
+                enum: [edited, unlinked, unreadable]
+                description: 'edited: a record does not match its hash; unlinked: it does not link to the one before it;
+                  unreadable: the file or a held day cannot be read (first_bad_line 0)'
             required: [file, first_bad_line]
             additionalProperties: false
+          description: The chain breaks the importer sent with createImport, in file order; the server keeps them as
+            sent and refuses any record past a break
         older_than_retention: {type: integer}
         problems:
           type: array
@@ -15192,7 +15393,8 @@ components:
           type: string
           enum: [refine, defer, start, release, block, unblock, submit, request_changes, done, cancel, reopen]
         reason: {type: string, minLength: 0, maxLength: 2000}
-        branch: {type: string, minLength: 1, maxLength: 255}
+        branch: {type: string, minLength: 1, maxLength: 255, description: 'Only when the work is code: the git branch
+            the lock links to; leave it out otherwise, the session''s place says where the work is (ADR 0047)'}
         session:
           type: string
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
@@ -16287,9 +16489,14 @@ components:
     NoteGenerated:
       type: object
       properties:
+        places:
+          type: array
+          items: {$ref: '#/components/schemas/WorkPlace'}
+          description: Where the live sessions work, a source and a part each, without repeats (ADR 0047)
         branches:
           type: array
           items: {type: string}
+          description: 'Git only: the branches of the live sessions in git sources; empty otherwise'
         open_items: {type: integer}
         now_items: {type: integer}
         live_sessions: {type: integer}
@@ -16297,6 +16504,7 @@ components:
         latest_commits:
           type: array
           items: {type: string}
+          description: 'Git only: the latest commits in the project''s repositories; empty otherwise'
       required: [open_items, now_items, live_sessions, active_claims]
       additionalProperties: false
       description: Computed from records, never edited (R21.4)
@@ -16500,6 +16708,32 @@ components:
       required: [scheme]
       additionalProperties: false
       description: A typed part of one document (ADR 0031); fields by scheme as in docs/architecture/claims.md
+    PersonConfirmationView:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^pcf_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [pcf_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        state:
+          type: string
+          enum: [pending, approved, declined, used, expired]
+        operation: {type: string, description: 'The operationId of the request it confirms, such as setMemberWork'}
+        summary:
+          type: string
+          maxLength: 500
+          description: 'What the request changes, in baton''s fixed words with names sanitized, such as "Set your
+            capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75"'
+        device: {$ref: '#/components/schemas/DeviceRef'}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        decided_at:
+          type: [string, 'null']
+          format: date-time
+      required: [id, state, operation, summary, device, created_at, expires_at, decided_at]
+      additionalProperties: false
+      description: A person-only write the device CLI asked for, waiting for its person (ADR 0047); only its member
+        reads it
     Plan:
       type: object
       properties:
@@ -17137,6 +17371,19 @@ components:
           required: [console_path]
           additionalProperties: false
           description: 'person-required: how the person makes the change themself (R46.7, ADR 0044)'
+        confirmation:
+          type: object
+          properties:
+            id:
+              type: string
+              pattern: ^pcf_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [pcf_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            console_path: {type: string, description: 'The console page where the person approves it, /confirm/<pcf_ id>'}
+            expires_at: {type: string, format: date-time}
+            poll_interval_seconds: {type: integer, minimum: 1, description: How often the CLI reads its state}
+          required: [id, console_path, expires_at, poll_interval_seconds]
+          additionalProperties: false
+          description: 'person-confirmation-required: the pending confirmation of this request (ADR 0047)'
         session:
           anyOf:
           - {$ref: '#/components/schemas/SessionRef'}
@@ -17245,7 +17492,7 @@ components:
         credentials-in-address, alias-conflict, schema-version-unknown, schema-withdrawn, schema-too-expensive,
         item-type-taken, citation-required, entry-criteria-unmet, exit-criteria-unmet, capability-missing,
         as-of-in-future, as-of-before-retention, as-of-on-write, verification-running, session-ended,
-        person-required, work-in-progress, work-in-flight, last-lead]
+        person-required, work-in-progress, work-in-flight, last-lead, person-confirmation-required]
       description: Slug of the problem type; the full type is https://baton.firefly.dev/problems/<slug>
     Project:
       type: object
@@ -17321,8 +17568,11 @@ components:
           description: Named commands such as build, test, lint
         remote_url:
           type: [string, 'null']
+          description: 'Git only: the remote of the project''s repository; null when the project has no git source. The
+            project''s sources say where any work is (ADR 0031)'
         default_branch:
           type: [string, 'null']
+          description: 'Git only: the default branch of the project''s repository; null when it has no git source'
         your_role:
           type: string
           enum: [maintainer, contributor, viewer]
@@ -17358,8 +17608,10 @@ components:
         visibility:
           type: string
           enum: [organization, team]
-        remote_url: {type: string, minLength: 3, maxLength: 2048}
-        default_branch: {type: string, minLength: 1, maxLength: 255}
+        remote_url: {type: string, minLength: 3, maxLength: 2048, description: 'Git only: the remote of the project''s
+            repository'}
+        default_branch: {type: string, minLength: 1, maxLength: 255, description: 'Git only: the default branch of
+            the project''s repository'}
         stack:
           type: array
           items: {type: string, minLength: 1, maxLength: 40}
@@ -17631,8 +17883,10 @@ components:
         commands:
           type: object
           properties: {}
-        default_branch: {type: string, minLength: 1, maxLength: 255}
-        remote_url: {type: string, minLength: 3, maxLength: 2048}
+        default_branch: {type: string, minLength: 1, maxLength: 255, description: 'Git only: the default branch of
+            the project''s repository'}
+        remote_url: {type: string, minLength: 3, maxLength: 2048, description: 'Git only: the remote of the project''s
+            repository'}
         base_version: {type: integer, minimum: 1}
         reason: {type: string, minLength: 1, maxLength: 2000}
       additionalProperties: false
@@ -17673,7 +17927,7 @@ components:
           examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
         paths:
           type: array
-          items: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators,
+          items: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators,
               NFC, no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
           maxItems: 1000
         commands:
@@ -17731,6 +17985,7 @@ components:
                   SHA-256)}
             required: [item, branch, merge_commit]
             additionalProperties: false
+          description: 'Git only: open items whose linked branch was merged; empty for a project without a git source'
         duplicates:
           type: array
           items:
@@ -18229,7 +18484,7 @@ components:
         uri: {type: string}
         document_version_id: {type: string}
         content_hash: {type: string}
-        path: {type: string, minLength: 1, maxLength: 4096, description: 'Repository-relative path: ''/'' separators, NFC,
+        path: {type: string, minLength: 1, maxLength: 4096, description: 'Source-relative path (a folder''s or a repository''s): ''/'' separators, NFC,
             no leading ''/'', no ''.'', ''..'' or empty segments, no backslash (docs/architecture/claims.md)'}
         format:
           type: string
@@ -18969,6 +19224,7 @@ components:
         commits:
           type: array
           items: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or SHA-256)}
+          description: 'Git only: the commits of the work; any other result is a result of the ledger'
         at: {type: string, format: date-time}
         imported: {type: boolean}
       required: [id, project, attribution, outcome, commits, at]
@@ -18998,6 +19254,7 @@ components:
           type: array
           items: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or SHA-256)}
           maxItems: 100
+          description: 'Git only: the commits of the work'
       required: [project, outcome]
       additionalProperties: false
     SessionPage:
@@ -19043,6 +19300,7 @@ components:
             branch: {type: string}
             head: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or SHA-256)}
           additionalProperties: false
+          description: 'Git only: the repository a coding session runs in; place says where any session works'
         project:
           type: string
           pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
@@ -20251,6 +20509,7 @@ components:
             holder: {$ref: '#/components/schemas/MemberRef'}
             linked_branch:
               type: [string, 'null']
+              description: The git branch when the holder's session works in a git source; null otherwise
             lease_end: {$ref: '#/components/schemas/Seconds'}
           required: [claim, holder, lease_end]
           additionalProperties: false

@@ -17,9 +17,9 @@ Implementers: Frontend engineer (Trinity) builds it (`mcp-app` step); AI enginee
 
 ## What it shows (R38.9)
 
-1. The project's live board: people, their agents and sessions (state, device or connector, branch, current
-   activity, latest status block), and the claims they hold (mode with text and icon, never color alone; lease end
-   as a time and "in 8 min").
+1. The project's live board: people, their agents and sessions (state, device or connector, place: a source
+   and its part, current activity, latest status block), and the claims they hold (mode with text and icon, never
+   color alone; lease end as a time and "in 8 min").
 2. The reader's own conflicts: each with the holder, reason (as plain text with its author), lease end, queue length
    and the options.
 3. Handoffs waiting for the reader, with their context sections.

@@ -236,6 +236,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `token.rotated` | token | `successor: uuid`, `reason?: rotation\|idempotent_replay` (`null` reads as rotation) | `rotateToken`; a replay of a token-issuing call, which revokes the token issued under the key (D54) |
 | `token.revoked` | token | `reason: str` | `revokeToken` |
 | `token.compromise_reported` | token | `usable_from: time`, `usable_until: time`, `entries_marked: int` (the annotation of EC-13) | `revokeToken` with `compromised` |
+| `person_confirmation.requested`, `person_confirmation.approved`, `person_confirmation.declined`, `person_confirmation.used` | person_confirmation | `operation: str` (the operationId), `device: uuid`, `by?: console\|cli` (on `declined`); the request's body digest stays in the confirmation's row and its summary in `texts`, never here | a device token's person-only write (`requested`), `approvePersonConfirmation`, `declinePersonConfirmation`, the confirmed write (`used`, in its transaction) (D169, ADR 0047) |
 | `delegation.granted`, `delegation.revoked` | delegation | `service_account: uuid`, `scopes: [str]`, `projects: [uuid]`, `expires_at: time` | `createDelegation`, `revokeDelegation` |
 | `runner_environment.mapped`, `runner_environment.changed` | runner_environment | `platform: str`, `issuer: str`, `enabled: bool` | `createRunnerEnvironment`, `updateRunnerEnvironment` |
 | `policy.defaults_changed` | org | `policy_version: int`, `changed: [str]` | `putPolicyDefaults` |
@@ -483,6 +484,12 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: person confirmations
+
+From [ADR 0047](../docs/adr/0047-places-person-confirmations-and-chain-breaks.md), before any entry exists:
+
+- **Added:** `person_confirmation.requested`, `.approved`, `.declined` and `.used` (D169).
 
 ### 2026-12-21: plans decide who does what, the board, projects and teams
 
