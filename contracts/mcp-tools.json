@@ -244,7 +244,7 @@
   {
    "name": "baton_check",
    "title": "Check paths before editing",
-   "description": "Asks whether anyone else holds the files you are about to change. Call it before editing in hosts without baton hooks (R11.5). Claims nothing.",
+   "description": "Asks whether anyone else holds the parts of the work you are about to change: files and folders here; claim document parts, sheets and datasets with baton_claim. Call it before editing in hosts without baton hooks (R11.5). Claims nothing.",
    "annotations": {
     "title": "Check paths before editing",
     "readOnlyHint": true,
@@ -319,7 +319,7 @@
   {
    "name": "baton_claim",
    "title": "Claim a resource",
-   "description": "Claims files (patterns), a document, a named resource or a work item, exclusive, shared or intent; optionally waits in the queue. Answers granted, waiting or denied with who holds it and your options.",
+   "description": "Claims a part of the work: a section, slide or sheet range of a document, a dataset partition, a named question, a work item, or files by pattern; exclusive, shared or intent; optionally waits in the queue. Answers granted, waiting or denied with who holds it and your options.",
    "annotations": {
     "title": "Claim a resource",
     "readOnlyHint": false,
@@ -505,7 +505,7 @@
   {
    "name": "baton_who",
    "title": "Who works on what",
-   "description": "Who works on what now in a project, and who holds a path.",
+   "description": "Who works on what now in a project, and who holds a part of the work (a document part, a dataset, a question, a file).",
    "annotations": {
     "title": "Who works on what",
     "readOnlyHint": true,
@@ -1061,7 +1061,7 @@
   {
    "name": "baton_task_start",
    "title": "Start a work item",
-   "description": "Starts a work item: takes its lock linked to your branch and moves it to in progress and Now (R24.1).",
+   "description": "Starts a work item: takes its lock (linked to your branch when the work is code) and moves it to in progress and Now (R24.1).",
    "annotations": {
     "title": "Start a work item",
     "readOnlyHint": false,
@@ -1272,7 +1272,7 @@
   {
    "name": "baton_activity_record",
    "title": "Record a result of an activity",
-   "description": "Records what an activity produced (commit, pull request, CI run, file hash, test report) without contents.",
+   "description": "Records what an activity produced (a document version, a dataset version, a report, a file hash, a commit, a pull request, a CI run, a test report) without contents.",
    "annotations": {
     "title": "Record a result of an activity",
     "readOnlyHint": false,
@@ -1402,7 +1402,7 @@
   {
    "name": "baton_result_record",
    "title": "Record a result",
-   "description": "Records a result for a work item or step, by kind: code (commit, pull request, CI run, release tag, deployment, test report), documents (document version, file, report, deck), data (dataset version, analysis), and decision; findings have their own tool. Never contents, only references and digests.",
+   "description": "Records a result for a work item or step, by kind: documents (document version, file, report, deck), data (dataset version, analysis), decisions, and code (commit, pull request, CI run, release tag, deployment, test report); findings have their own tool. Never contents, only references and digests.",
    "annotations": {
     "title": "Record a result",
     "readOnlyHint": false,
@@ -1577,7 +1577,7 @@
   {
    "name": "baton_trace",
    "title": "Trace",
-   "description": "Walks the trace graph from a commit, file, work item, plan requirement (P-…#R4), session or person, up or down, 1 to 5 hops.",
+   "description": "Walks the trace graph from a document, a finding, a work item, a plan requirement (P-…#R4), a session, a person, a commit or a file, up or down, 1 to 5 hops.",
    "annotations": {
     "title": "Trace",
     "readOnlyHint": true,
@@ -2138,7 +2138,7 @@
   {
    "name": "baton_lessons_recall",
    "title": "Recall lessons",
-   "description": "Lessons whose anchors match the files you touch, commands you run, errors you hit or your kind of work; each recall is recorded (OQ-25).",
+   "description": "Lessons whose anchors match the documents or files you touch, commands you run, errors you hit or your kind of work; each recall is recorded (OQ-25).",
    "annotations": {
     "title": "Recall lessons",
     "readOnlyHint": true,
