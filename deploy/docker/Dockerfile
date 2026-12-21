@@ -46,7 +46,11 @@ LABEL org.opencontainers.image.title="firefly-baton-server" \
 RUN groupadd --system --gid 10001 baton \
     && useradd --system --uid 10001 --gid baton --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin baton
 COPY --from=build --chown=root:root /app/.venv /app/.venv
+# The contract documents the server reads at run time: MCP tool definitions, the OpenAPI contract, the built-in
+# registry schemas and playbooks. Owned by root, so the server can read them and never change them.
+COPY --chown=root:root contracts /app/contracts
 ENV PATH=/app/.venv/bin:$PATH \
+    BATON_CONTRACTS_DIR=/app/contracts \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 WORKDIR /app

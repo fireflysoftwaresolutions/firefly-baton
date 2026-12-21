@@ -5,6 +5,10 @@
 !packages/*/pyproject.toml
 !packages/protocol/
 !packages/server/
+!contracts/openapi.yaml
+!contracts/mcp-tools.json
+!contracts/schemas/
+!contracts/playbooks/
 **/__pycache__
 **/*.py[cod]
 **/.pytest_cache
