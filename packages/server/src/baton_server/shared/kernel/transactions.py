@@ -1,0 +1,46 @@
+"""The unit of work port: one transaction per command, with the organization and caller set for row-level security.
+
+The persistence layer implements ``UnitOfWork`` (``SET LOCAL``-style ``set_config(..., true)`` of ``baton.org_id``,
+``baton.member_id`` and ``baton.request_id`` at the start of every transaction, the retry policy for serialization
+failures, deadlocks and lock timeouts outside the transaction). Repositories use the ambient transaction of the open
+unit, so ports take no session argument.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+from baton_server.shared.kernel.principal import Principal
+
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+@dataclass(frozen=True, slots=True)
+class TransactionSettings:
+    org_id: uuid.UUID
+    member_id: uuid.UUID | None
+    request_id: str
+
+    def __post_init__(self) -> None:
+        if not _REQUEST_ID.match(self.request_id):
+            raise ValueError("a request id is 1 to 64 letters, digits, '.', '_' or '-'")
+
+    @classmethod
+    def for_principal(cls, principal: Principal, request_id: str) -> TransactionSettings:
+        return cls(principal.org_id, principal.member_id, request_id)
+
+    @classmethod
+    def system(cls, org_id: uuid.UUID, request_id: str) -> TransactionSettings:
+        return cls(org_id, None, request_id)
+
+
+class UnitOfWork(Protocol):
+    async def run[T](
+        self, settings: TransactionSettings, work: Callable[[], Awaitable[T]], *, read_only: bool = False
+    ) -> T:
+        """Run ``work`` in one READ COMMITTED transaction (REPEATABLE READ when ``read_only`` asks for a snapshot)."""
+        ...

@@ -1,0 +1,62 @@
+"""Problem type slugs of the REST API (contracts/openapi.yaml, ``ProblemType``; RFC 9457)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+PROBLEM_BASE = "https://baton.firefly.dev/problems/"
+
+
+class ProblemType(StrEnum):
+    BAD_REQUEST = "bad-request"
+    UNAUTHORIZED = "unauthorized"
+    FORBIDDEN = "forbidden"
+    NOT_FOUND = "not-found"
+    VALIDATION = "validation"
+    INVALID_PATH = "invalid-path"
+    INVALID_PATTERN = "invalid-pattern"
+    TOO_MANY_PATTERNS = "too-many-patterns"
+    TOO_MANY_PATHS = "too-many-paths"
+    CLAIM_CONFLICT = "claim-conflict"
+    QUEUE_FULL = "queue-full"
+    CLAIM_NO_LONGER_HELD = "claim-no-longer-held"
+    CONFIRMATION_REQUIRED = "confirmation-required"
+    TRANSITION_NOT_ALLOWED = "transition-not-allowed"
+    STALE_VERSION = "stale-version"
+    PRECONDITION_REQUIRED = "precondition-required"
+    IDEMPOTENCY_KEY_REUSE = "idempotency-key-reuse"
+    REASON_REQUIRED = "reason-required"
+    CRITERIA_UNCHECKED = "criteria-unchecked"
+    DEPENDENCY_CYCLE = "dependency-cycle"
+    CHILDREN_OPEN = "children-open"
+    ITEM_LOCKED = "item-locked"
+    SELF_APPROVAL = "self-approval"
+    ARCHIVED_PROJECT = "archived-project"
+    ROOT_CLAIM_NEEDS_MAINTAINER = "root-claim-needs-maintainer"
+    CARRIED_ELSEWHERE = "carried-elsewhere"
+    ALREADY_ACCEPTED = "already-accepted"
+    SURFACE_DISABLED = "surface-disabled"
+    SESSION_REQUIRED = "session-required"
+    RATE_LIMITED = "rate-limited"
+    UNAVAILABLE = "unavailable"
+    FAIL_CLOSED = "fail-closed"
+    IMPORT_CHAIN_BROKEN = "import-chain-broken"
+    LEGAL_HOLD = "legal-hold"
+    TOKEN_EXPIRED = "token-expired"  # noqa: S105 (a problem slug)
+    TOKEN_REVOKED = "token-revoked"  # noqa: S105 (a problem slug)
+    DEVICE_REVOKED = "device-revoked"
+    MEMBERSHIP_INACTIVE = "membership-inactive"
+    BINDING_OVERLAP = "binding-overlap"
+    AUTHORIZATION_PENDING = "authorization-pending"
+    SLOW_DOWN = "slow-down"
+    EXPIRED_TOKEN = "expired-token"  # noqa: S105 (a problem slug)
+    ACCESS_DENIED = "access-denied"
+    INSUFFICIENT_SCOPE = "insufficient-scope"
+
+
+def problem_type_uri(slug: str) -> str:
+    """``https://baton.firefly.dev/problems/<slug>`` for a known slug; raises ``ValueError`` otherwise."""
+    return PROBLEM_BASE + ProblemType(slug).value
+
+
+__all__ = ["PROBLEM_BASE", "ProblemType", "problem_type_uri"]
