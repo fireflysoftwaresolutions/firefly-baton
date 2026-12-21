@@ -4,10 +4,23 @@ Instructions for every agent (and person) working on this repository. Read this 
 
 ## What this is
 
-firefly baton is the live ledger for people and their AI agents: claims on files and tasks before anyone collides,
-sessions and presence, work items and plans, handoffs, and a hash-chained journal of every change. Server on pyfly
-(Python 3.13, PostgreSQL 17); clients (CLI, hooks, SDK) on Python 3.11+ for macOS, Windows and Linux; console and
-MCP App in Angular 22.
+firefly baton is a general-purpose platform where teams of people and their AI agents coordinate any kind of shared
+work: market and desk research, writing and reviewing documents, analyzing data, building software, and any other
+work an organization defines. It keeps the live ledger of that work: plans that decide who does what, work items
+and boards, claims on any part of the work (a document's sections, a dataset's tables, a folder, a repository's
+paths) before anyone collides, sessions and presence, results with their evidence, handoffs, and a hash-chained
+journal of every change. Server on pyfly (Python 3.13, PostgreSQL 17); clients (CLI, hooks, SDK) on Python 3.11+
+for macOS, Windows and Linux; console and MCP App in Angular 22.
+
+## General purpose, never code first
+
+Code is one kind of work among many, and devkit is one integration among many. In everything you write (domain
+names, contract fields, defaults, examples, demo and fixture data, copy, CLI help, MCP tool descriptions, docs):
+
+- Name the work, not the code: a source and a part of it, not a repository and a path; a result, not a commit.
+  Git, branches, paths and commits appear only where the work really is code.
+- Show a non-code example first, and a mixed team (research, writing, data and code) in demo data and screens.
+- Never make a feature depend on git, a repository, devkit or a coding agent unless that feature is only about them.
 
 ## Read before you change anything
 
