@@ -1,6 +1,7 @@
 """The briefing's sources bound to the contexts that own each list: pending and accepted handoffs (handoffs), other
 live sessions and recent decisions (execution), and others' claims in the session's source and branch
-(coordination, with the session's project source from the portfolio)."""
+(coordination, with the session's project source from the portfolio). The team views' sources: live sessions with
+their own claims, and handoffs counted for the member a standup is about."""
 
 from __future__ import annotations
 
@@ -8,12 +9,15 @@ import datetime as dt
 import uuid
 from typing import Any, cast
 
+from pyfly.container import Provider
+
 from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi, OwnSessionFacts
 from baton_server.handoffs.application.api import HandoffsApi
-from baton_server.knowledge.application.bindings import ContextBriefingSources
+from baton_server.knowledge.application.bindings import ContextBriefingSources, ContextTeamViewSources
+from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
@@ -33,12 +37,19 @@ ANA_P = Principal(
 )
 
 
-class Fixed:
-    def __init__(self, value: Any) -> None:
+class Fixed[T]:
+    """A ``Provider`` of one ready object."""
+
+    def __init__(self, value: T) -> None:
         self._value = value
 
-    def get(self) -> Any:
+    def get(self) -> T:
         return self._value
+
+
+def provided[T](value: T) -> Provider[T]:
+    """pyfly's ``Provider`` of one ready object, as the bindings receive it."""
+    return cast("Provider[T]", Fixed(value))
 
 
 class Handoffs:
@@ -97,10 +108,10 @@ def sources(
 ) -> tuple[ContextBriefingSources, Handoffs, Coordination]:
     handoffs, coordination = Handoffs(pending, accepted), Coordination()
     bound = ContextBriefingSources(
-        Fixed(cast("HandoffsApi", handoffs)),
-        Fixed(cast("ExecutionApi", Execution(branch))),
-        Fixed(cast("CoordinationApi", coordination)),
-        Fixed(cast("PortfolioApi", Portfolio(source))),
+        provided(cast("HandoffsApi", handoffs)),
+        provided(cast("ExecutionApi", Execution(branch))),
+        provided(cast("CoordinationApi", coordination)),
+        provided(cast("PortfolioApi", Portfolio(source))),
     )
     return bound, handoffs, coordination
 
@@ -138,3 +149,57 @@ async def test_live_sessions_and_decisions_come_from_execution_with_their_totals
     assert (await bound.live_sessions(ANA_P, PROJECT, SESSION, 5)).total == 3
     decisions = await bound.recent_decisions(ANA_P, PROJECT, SINCE, 5)
     assert (decisions.items, decisions.total) == ([{"id": "dec_1"}], 1)
+
+
+BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
+OTHER_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000002")
+
+
+class TeamExecution:
+    async def live_session_rows(self, principal: Principal, project_ids: Any, member_ids: Any) -> Any:
+        return [({"id": "ses_writer"}, "2. draft the summary", SESSION), ({"id": "ses_analyst"}, None, OTHER_SESSION)]
+
+
+class TeamCoordination:
+    async def claims_of_sessions(self, principal: Principal, session_ids: Any) -> Any:
+        return {SESSION: [{"id": "clm_section"}], OTHER_SESSION: []}
+
+
+class SentHandoff:
+    def __init__(self, handoff_id: uuid.UUID, sender: uuid.UUID) -> None:
+        self.id = handoff_id
+        self.project_id = PROJECT
+        self.sender = Attribution(org_id=ORG, member_id=sender, trust=TrustLevel.DEVICE_HOOK)
+
+
+class TeamHandoffs:
+    def __init__(self) -> None:
+        self.sent = SentHandoff(uuid.UUID("0193e2a4-5b1c-7d2e-8f00-40ff00000001"), ANA)
+
+    async def since(self, principal: Principal, since: dt.datetime, project_ids: Any, member_id: Any) -> Any:
+        return [self.sent]
+
+
+def team_sources() -> ContextTeamViewSources:
+    return ContextTeamViewSources(
+        provided(cast("ExecutionApi", TeamExecution())),
+        provided(cast("CoordinationApi", TeamCoordination())),
+        provided(cast("LedgerApi", object())),
+        provided(cast("HandoffsApi", TeamHandoffs())),
+    )
+
+
+async def test_who_lists_each_live_session_with_its_running_step_and_its_own_claims() -> None:
+    rows = await team_sources().who(ANA_P, [PROJECT], None)
+    assert [(row["session"]["id"], row["step"], row["claims"]) for row in rows] == [
+        ("ses_writer", "2. draft the summary", [{"id": "clm_section"}]),
+        ("ses_analyst", None, []),
+    ]
+
+
+async def test_a_handoff_counts_for_the_member_the_standup_is_about_else_for_its_sender() -> None:
+    bound = team_sources()
+    everyone = await bound.handoffs_since(ANA_P, SINCE, [PROJECT], None)
+    received = await bound.handoffs_since(ANA_P, SINCE, [PROJECT], BEN)
+    assert [(c.member_id, c.project_id) for c in everyone] == [(ANA, PROJECT)]
+    assert [c.member_id for c in received] == [BEN]

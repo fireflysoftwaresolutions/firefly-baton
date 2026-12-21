@@ -4,6 +4,7 @@ unit, journaled with trust ``imported`` and the original time and member, nothin
 import dataclasses
 import datetime as dt
 import uuid
+from typing import Any
 
 import pytest
 
@@ -34,8 +35,8 @@ def api(harness: Harness) -> PortfolioApi:
     return PortfolioApi(harness.service)
 
 
-async def project(api: PortfolioApi, **changes: object) -> uuid.UUID:
-    fields: dict[str, object] = {
+async def project(api: PortfolioApi, **changes: Any) -> uuid.UUID:
+    fields: dict[str, Any] = {
         "key": "acme/payments",
         "name": "Payments",
         "remote_url": "git@github.com:acme/payments.git",

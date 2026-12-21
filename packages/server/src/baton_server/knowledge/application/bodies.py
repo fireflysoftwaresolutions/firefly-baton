@@ -1,5 +1,5 @@
-"""The knowledge context's records as the contract writes them (``Lesson``, ``LessonPage``, ``LessonRecall``),
-shared by REST, MCP and the hook endpoints.
+"""The knowledge context's records as the contract writes them (``Lesson``, ``LessonPage``, ``LessonRecall``,
+``Briefing``), shared by REST, MCP and the hook endpoints.
 
 A page reads the members it names in one batch (``References.book``) and the devkit ids of the lessons it points
 to in one more; free text comes as ``AuthoredText`` with the frame agents receive.
@@ -15,12 +15,14 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
+from baton_server.knowledge.application.briefing import SHOWN, TTL_MS, Briefing
 from baton_server.knowledge.application.lessons import LessonPage, Recalled
 from baton_server.knowledge.application.ports import LessonRepository
 from baton_server.knowledge.domain.lessons import Lesson
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.references import ReferenceBook, References
 from baton_server.shared.kernel.text import frame
+from baton_server.work.application.api import WorkApi
 
 type Body = dict[str, Any]
 
@@ -49,9 +51,10 @@ def _members(lessons: Sequence[Lesson]) -> list[uuid.UUID]:
 
 @service
 class KnowledgeBodies:
-    def __init__(self, references: References, lessons: LessonRepository) -> None:
+    def __init__(self, references: References, lessons: LessonRepository, work: WorkApi) -> None:
         self._references = references
         self._lessons = lessons
+        self._work = work
 
     async def lessons(self, org_id: uuid.UUID, lessons: Sequence[Lesson]) -> list[Body]:
         book = await self._references.book(org_id, members=_members(lessons))
@@ -127,3 +130,28 @@ class KnowledgeBodies:
                 }
             )
         return bodies
+
+    async def briefing(self, org_id: uuid.UUID, briefing: Briefing) -> Body:
+        """The contract's ``Briefing``: the text form and each list's first five as their owners' bodies (the other
+        contexts' lists come as bodies already), with the count of the rest per list."""
+        note = briefing.note_current_state
+        book = await self._references.book(
+            org_id, members=[note.text.author_member_id] if note is not None and note.text.author_member_id else []
+        )
+        return {
+            "session": encode("ses", briefing.session_id),
+            "project": _id("prj", briefing.project_id),
+            "coordinated": briefing.coordinated,
+            "text": briefing.text,
+            "pending_handoffs": list(briefing.pending_handoffs.items[:SHOWN]),
+            "note_current_state": _authored(note.text, book) if note is not None else None,
+            "now_items": await self._work.item_bodies(org_id, briefing.now_items.items[:SHOWN]),
+            "locked_by_others": await self._work.item_bodies(org_id, briefing.locked_by_others.items[:SHOWN]),
+            "live_sessions": list(briefing.live_sessions.items[:SHOWN]),
+            "claims_by_others": list(briefing.claims_by_others.items[:SHOWN]),
+            "lessons": await self.recalled(org_id, briefing.lessons),
+            "recent_decisions": list(briefing.recent_decisions.items[:SHOWN]),
+            "accepted_handoffs": list(briefing.accepted_handoffs.items[:SHOWN]),
+            "counts": briefing.counts,
+            "ttl_ms": TTL_MS,
+        }

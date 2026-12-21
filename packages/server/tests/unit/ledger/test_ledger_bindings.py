@@ -7,6 +7,8 @@ import uuid
 from collections.abc import Collection
 from typing import Any, cast
 
+from pyfly.container import Provider
+
 from baton_protocol.ids import encode
 from baton_server.execution.application.api import ExecutionApi, NodeView, OwnSession, PlannedWork, SessionRefFacts
 from baton_server.identity.application.api import IdentityApi
@@ -92,6 +94,11 @@ class Fixed[T]:
         return self._value
 
 
+def provided[T](value: T) -> Provider[T]:
+    """pyfly's ``Provider`` of one ready object, as the bindings receive it."""
+    return cast("Provider[T]", Fixed(value))
+
+
 def caller() -> Principal:
     return Principal(
         ORG,
@@ -110,7 +117,7 @@ def bindings() -> tuple[Identity, Execution]:
 
 async def test_an_attribution_that_kept_only_its_session_names_the_sessions_agent_and_device() -> None:
     identity, execution = bindings()
-    references = ReferenceBodies(cast("IdentityApi", identity), Fixed(cast("ExecutionApi", execution)))
+    references = ReferenceBodies(cast("IdentityApi", identity), provided(cast("ExecutionApi", execution)))
     kept = Attribution(ORG, TrustLevel.DEVICE_HOOK, member_id=ANA, session_id=SESSION, lane_id=LANE)
     book = await references.book(ORG, attributions=[kept])
     body = book.attribution(kept, AT)
@@ -122,7 +129,7 @@ async def test_an_attribution_that_kept_only_its_session_names_the_sessions_agen
 
 async def test_a_console_write_names_the_console_and_a_page_reads_each_kind_once() -> None:
     identity, execution = bindings()
-    references = ReferenceBodies(cast("IdentityApi", identity), Fixed(cast("ExecutionApi", execution)))
+    references = ReferenceBodies(cast("IdentityApi", identity), provided(cast("ExecutionApi", execution)))
     console = Attribution(ORG, TrustLevel.CONSOLE, member_id=ANA, device_label=DeviceLabel.WEB_CONSOLE)
     book = await references.book(ORG, attributions=[console, console], members=[ANA])
     body = book.attribution(console, AT)
@@ -134,7 +141,7 @@ async def test_a_console_write_names_the_console_and_a_page_reads_each_kind_once
 
 async def test_the_execution_gateway_maps_executions_reads_onto_the_ledgers_ports() -> None:
     _, execution = bindings()
-    gateway = ExecutionGateway(Fixed(cast("ExecutionApi", execution)))
+    gateway = ExecutionGateway(provided(cast("ExecutionApi", execution)))
     produced = await gateway.session(caller(), SESSION)
     assert produced is not None
     assert (produced.member_id, produced.agent_id, produced.device_id) == (ANA, AGENT, LAPTOP)
@@ -149,7 +156,7 @@ async def test_the_execution_gateway_maps_executions_reads_onto_the_ledgers_port
 
 async def test_nodes_are_described_by_execution_and_identity_and_unknown_ones_are_absent() -> None:
     identity, execution = bindings()
-    nodes = ExecutionNodeFacts(cast("IdentityApi", identity), Fixed(cast("ExecutionApi", execution)))
+    nodes = ExecutionNodeFacts(cast("IdentityApi", identity), provided(cast("ExecutionApi", execution)))
     session, agent = NodeRef.of(NodeType.SESSION, SESSION), NodeRef.of(NodeType.AGENT, AGENT)
     unknown = NodeRef.of(NodeType.SESSION, uuid.uuid4())
     facts = await nodes.describe(caller(), [session, agent, unknown, NodeRef(NodeType.SESSION, "ses_bad")])

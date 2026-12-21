@@ -11,6 +11,7 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from pyfly.container import service
 from pyfly.context.events import app_event_listener
@@ -21,6 +22,7 @@ from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.ports import (
     ItemCounts,
@@ -147,6 +149,7 @@ class WorkApi:
         search: SearchIndex,
         locks: ItemLocks,
         portfolio: PortfolioApi,
+        bodies: WorkBodies,
     ) -> None:
         self.service = service
         self.plans = plans
@@ -154,6 +157,7 @@ class WorkApi:
         self._search = search
         self._locks = locks
         self._portfolio = portfolio
+        self._bodies = bodies
 
     # -- the devkit importer (ADR 0015): in its batch unit, upserts by human id ------------------------------------
 
@@ -293,6 +297,10 @@ class WorkApi:
                 break
             cursor = page.next_cursor
         return found[:OPEN_ITEMS_LIMIT]
+
+    async def item_bodies(self, org_id: uuid.UUID, views: Sequence[ItemView]) -> list[dict[str, Any]]:
+        """The contract's ``WorkItem`` bodies of these items (the briefing's lists), in their order."""
+        return await self._bodies.items(org_id, views)
 
     async def now_items(self, principal: Principal, project_ids: Collection[uuid.UUID], *, limit: int = 5) -> ItemList:
         """The caller's open items in bucket Now (R29.4), among projects it may see."""

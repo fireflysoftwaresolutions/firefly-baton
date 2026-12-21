@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
+from typing import Any
 
 import pytest
 
@@ -48,8 +49,8 @@ async def harness() -> Harness:
     return built
 
 
-async def imported(harness: Harness, version: int = 3, **changes: object) -> uuid.UUID:
-    values: dict[str, object] = {
+async def imported(harness: Harness, version: int = 3, **changes: Any) -> uuid.UUID:
+    values: dict[str, Any] = {
         "human_id": ITEM,
         "type": "task",
         "title": "Refund endpoint",
@@ -198,8 +199,8 @@ def plans(harness: Harness) -> tuple[PlanService, MemoryPlans, RecordingPlanAppr
     return service, store, approvals
 
 
-async def import_plan(service: PlanService, harness: Harness, version: int, **changes: object) -> uuid.UUID:
-    values: dict[str, object] = {
+async def import_plan(service: PlanService, harness: Harness, version: int, **changes: Any) -> uuid.UUID:
+    values: dict[str, Any] = {
         "human_id": "P-ihu5cyodam8",
         "path": "plans/acme/payments/refunds.md",
         "title": "Refunds",

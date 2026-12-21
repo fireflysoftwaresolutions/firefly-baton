@@ -10,7 +10,7 @@ import hmac
 import json
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import jwt
@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from jwt.algorithms import RSAAlgorithm
 from jwt.utils import base64url_encode
 from pydantic import SecretStr
+from pyfly.container import Provider
 from pyfly.web.adapters.starlette.filter_chain import WebFilterChainMiddleware
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -29,7 +30,7 @@ from starlette.routing import Route
 from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties, OidcProperties
 from baton_server.identity.adapters.oidc.keycloak import KeycloakProperties
-from baton_server.identity.application.api import ConnectorSignIn
+from baton_server.identity.application.api import ConnectorSignIn, ConnectorTokenAuthenticator
 from baton_server.integration.mcp.catalog import Catalog
 from baton_server.integration.mcp.oauth.challenges import ENDED_DESCRIPTION, scope_required, sign_in_required
 from baton_server.integration.mcp.oauth.filter import McpAuthenticationFilter, tool_called
@@ -47,6 +48,8 @@ PUBLIC_URL = "https://baton.example"
 RESOURCE = PUBLIC_URL + "/mcp"
 ISSUER = "https://id.example/realms/baton"
 JWKS_URI = ISSUER + "/protocol/openid-connect/certs"
+NO_CONNECTORS = cast("ConnectorTokenAuthenticator", None)
+"""Settings tests never reach a connector token, so no authenticator answers them."""
 METADATA = PUBLIC_URL + "/.well-known/oauth-protected-resource/mcp"
 SIGN_IN = f'Bearer resource_metadata="{METADATA}", scope="baton.read baton.claims"'
 ORG = uuid.UUID("00000000-0000-7000-8000-000000000001")
@@ -172,7 +175,7 @@ def test_access_tokens_switched_on_without_their_settings_stop_the_server(
     oauth: McpOAuthProperties, keycloak: KeycloakProperties, missing: str
 ) -> None:
     with pytest.raises(ValueError, match=missing):
-        ConnectorJwtAuthentication(_properties(), oauth, keycloak, None)
+        ConnectorJwtAuthentication(_properties(), oauth, keycloak, NO_CONNECTORS)
 
 
 def test_the_challenges_are_the_contracts_headers() -> None:
@@ -317,7 +320,7 @@ async def test_unknown_key_ids_do_not_refetch_the_key_set_each_time() -> None:
 async def test_while_access_tokens_are_switched_off_every_jwt_is_refused() -> None:
     keys = KeySet()
     unconfigured = ConnectorJwtAuthentication(
-        _properties(), McpOAuthProperties(issuer=ISSUER), KeycloakProperties(), None, fetcher=keys.fetch
+        _properties(), McpOAuthProperties(issuer=ISSUER), KeycloakProperties(), NO_CONNECTORS, fetcher=keys.fetch
     )
 
     assert unconfigured.configured is False
@@ -370,6 +373,11 @@ class Given[T]:
         return self.value
 
 
+def given[T](value: T) -> Provider[T]:
+    """pyfly's ``Provider`` of one ready object, as the filter receives it."""
+    return cast("Provider[T]", Given(value))
+
+
 class Connectors:
     """``ConnectorTokenAuthenticator``: every verified sign-in is the member, with its scopes."""
 
@@ -393,9 +401,9 @@ def mcp_client(
     flt = McpAuthenticationFilter(
         callers,
         _properties(),
-        Given(jwts),
-        Given(catalog),
-        Given(McpProperties(max_request_body=limit)),
+        given(jwts),
+        given(catalog),
+        given(McpProperties(max_request_body=limit)),
     )
     app = Starlette(routes=[Route("/mcp", endpoint, methods=["POST", "DELETE"])])
     app.add_middleware(WebFilterChainMiddleware, filters=[flt])
@@ -542,7 +550,7 @@ async def test_an_expired_realm_token_says_the_sign_in_ended() -> None:
     ("path", "skipped"), [("/mcp", False), ("/mcp/", False), ("/v1/meta", True), ("/.well-known/x", True)]
 )
 def test_the_filter_covers_exactly_the_prefix_the_api_filter_leaves_out(path: str, skipped: bool) -> None:
-    flt = McpAuthenticationFilter(Callers({}), _properties(), Given(None), Given(None), Given(None))
+    flt = McpAuthenticationFilter(Callers({}), _properties(), given(None), given(None), given(None))
 
     assert flt.should_not_filter(type("R", (), {"url": httpx.URL(PUBLIC_URL + path)})()) is skipped
 

@@ -29,6 +29,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.work.application.api import WorkApi
+from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.application.services import ItemUpdate, NewItem, TransitionInput, WorkDeps, WorkService
 from packages.server.tests.unit.knowledge.fakes import (
@@ -63,7 +64,7 @@ from packages.server.tests.unit.work.fakes import (
     MemorySearch,
     MemoryWatches,
 )
-from packages.server.tests.web.support import FakeReferences
+from packages.server.tests.web.support import FakeReferences, schema_named, validate
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -150,7 +151,11 @@ class Harness:
                 clock=self.clock,
             )
         )
-        self.work_api = WorkApi(self.work, plans, items, search, locks, portfolio_api)
+        self.references = FakeReferences()
+        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+            self.references.person(member, name)
+        bodies = WorkBodies(self.references, self.clock, items)
+        self.work_api = WorkApi(self.work, plans, items, search, locks, portfolio_api, bodies)
         self.lessons_repo = MemoryLessons()
         self.cache = ReplicaLessonCache(monotonic=lambda: 0.0)
         self.sessions = FakeSessions()
@@ -653,7 +658,7 @@ async def test_the_api_answers_recalled_lessons_as_the_contracts_recall_bodies(h
         harness.briefing,
         ProjectNoteFacts(harness.work_api, harness.team_sources),
         harness.cache,
-        KnowledgeBodies(references, harness.lessons_repo),
+        KnowledgeBodies(references, harness.lessons_repo, harness.work_api),
     )
     (body,) = await api.recall_bodies(
         principal(ANA, session=ANA_SESSION), session_id=ANA_SESSION, paths=["migrations/1.py"]
@@ -663,3 +668,49 @@ async def test_the_api_answers_recalled_lessons_as_the_contracts_recall_bodies(h
     assert (
         await api.recall_bodies(principal(ANA, session=ANA_SESSION), session_id=ANA_SESSION, paths=["src/a.py"]) == []
     )
+
+
+async def test_the_api_answers_the_briefing_as_the_contracts_body_with_items_the_note_and_lessons(
+    harness: Harness,
+) -> None:
+    ana, ben = principal(ANA), principal(BEN, session=BEN_SESSION)
+    state = "Twelve interviews are coded; the market sizing draft is next."
+    await harness.portfolio.write_note_section(
+        ana, harness.project, SectionName.CURRENT_STATE, state, reason="weekly", based_on=None
+    )
+    drafting = await harness.work.create_item(
+        ana, NewItem(type="task", title="Draft the market sizing section", project_id=harness.project)
+    )
+    await harness.work.transition_item(ana, drafting.item.human_id, TransitionInput("start", branch="feat/x"))
+    review = NewItem(
+        type="task",
+        title="Review the interview codes",
+        project_id=harness.project,
+        bucket="now",
+        assignee_member_id=BEN,
+    )
+    reviewing = await harness.work.create_item(ana, review)
+    lesson = await harness.lesson(prevention="Cite the interview, not the summary.", stack=["python"])
+    references = FakeReferences()
+    for member, name in ((ANA, "Ana"), (BEN, "Ben")):
+        references.person(member, name)
+    api = KnowledgeApi(
+        harness.lessons,
+        harness.briefing,
+        ProjectNoteFacts(harness.work_api, harness.team_sources),
+        harness.cache,
+        KnowledgeBodies(references, harness.lessons_repo, harness.work_api),
+    )
+    body = await api.briefing_body(ben, BEN_SESSION)
+    validate(body, schema_named("Briefing"))
+    assert (body["session"], body["project"], body["coordinated"]) == (
+        encode("ses", BEN_SESSION),
+        encode("prj", harness.project),
+        True,
+    )
+    assert [item["id"] for item in body["now_items"]] == [reviewing.item.human_id]
+    assert [item["id"] for item in body["locked_by_others"]] == [drafting.item.human_id]
+    assert (body["note_current_state"]["text"], body["note_current_state"]["author"]["display_name"]) == (state, "Ana")
+    assert [recalled["lesson"] for recalled in body["lessons"]] == [lesson]
+    assert body["text"].startswith("baton briefing for acme/payments")
+    assert (body["counts"]["now_items"], body["ttl_ms"]) == (0, 30_000)

@@ -95,6 +95,11 @@ class KnowledgeApi:
     async def compose_briefing(self, principal: Principal, session_id: uuid.UUID) -> Briefing:
         return await self.briefing.compose(principal, session_id)
 
+    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> dict[str, Any]:
+        """The session-start briefing as the contract's ``Briefing`` (``getBriefing``, the hook and MCP session
+        start)."""
+        return await self._bodies.briefing(principal.org_id, await self.compose_briefing(principal, session_id))
+
     async def import_lesson(
         self,
         principal: Principal,

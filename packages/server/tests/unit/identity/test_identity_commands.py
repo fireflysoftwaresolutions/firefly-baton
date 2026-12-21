@@ -2,7 +2,7 @@
 new organization's settings bound before the transaction begins (so row-level security admits the inserts)."""
 
 import uuid
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pyfly.cqrs.command.bus import DefaultCommandBus
@@ -12,7 +12,13 @@ from pyfly.cqrs.exceptions import CommandProcessingException
 from baton_server.identity.application.api import BootstrapOrganization, OrganizationBootstrapped
 from baton_server.identity.application.commands import BootstrapOrganizationHandler
 from baton_server.identity.application.organization import OrganizationService
-from baton_server.identity.application.ports import Invitation, Team
+from baton_server.identity.application.ports import (
+    AgentRepository,
+    Invitation,
+    InvitationRepository,
+    Team,
+    TeamRepository,
+)
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import Forbidden
 from baton_server.shared.kernel.principal import OrgRole
@@ -38,9 +44,9 @@ def bus() -> tuple[DefaultCommandBus, MemoryIdentity, Rows, Rows, MemoryJournal]
     service = OrganizationService(
         Organizations(state),
         Members(state),
-        teams,
-        invitations,
-        Rows(),
+        cast("TeamRepository", teams),
+        cast("InvitationRepository", invitations),
+        cast("AgentRepository", Rows()),
         Journal(store, clock, reader=store, texts=store, text_writer=store),
         clock,
     )

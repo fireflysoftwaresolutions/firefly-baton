@@ -43,7 +43,7 @@ from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.principal import Principal, ProjectRole
-from baton_server.work.application.api import WorkApi
+from baton_server.work.application.api import ItemDirectory as WorkItemDirectory
 
 DEFAULT_LEASE_MINUTES = 10
 
@@ -157,7 +157,7 @@ class CoordinationClaims(CoordinationGateway):
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
         if not member_ids:
             return {}
-        return await self._coordination.get().member_locks(principal, member_ids)
+        return await self._coordination.get().member_locks(principal, list(member_ids))
 
 
 @component
@@ -251,19 +251,19 @@ class KnowledgeBriefings(KnowledgeGateway):
 
 @component
 class WorkItems(ItemDirectory):
-    """Lazy, as the ledger's: work reads execution back."""
+    """Items by their human ids from work's item directory. Lazy, as the ledger's: work reads execution back."""
 
-    def __init__(self, work: Provider[WorkApi]) -> None:
-        self._work = work
+    def __init__(self, items: Provider[WorkItemDirectory]) -> None:
+        self._items = items
 
     async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]:
         if not human_ids:
             return {}
-        found = await self._work.get().items_by_human_id(org_id, human_ids)
+        found = await self._items.get().items_by_human_id(org_id, human_ids)
         return {human_id: summary.id for human_id, summary in found.items()}
 
     async def human_ids(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         if not item_ids:
             return {}
-        found = await self._work.get().summaries(org_id, item_ids)
+        found = await self._items.get().item_summaries(org_id, item_ids)
         return {item_id: summary.human_id for item_id, summary in found.items()}

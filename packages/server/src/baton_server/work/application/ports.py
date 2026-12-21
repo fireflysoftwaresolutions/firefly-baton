@@ -388,7 +388,9 @@ class Inbox(Protocol):
         project_id: uuid.UUID | None,
         group_key: str | None = None,
         exclude: uuid.UUID | None = None,
-    ) -> None: ...
+    ) -> object:
+        """One inbox item per member; work does not read what was delivered."""
+        ...
 
 
 class MergeEvidence(Protocol):

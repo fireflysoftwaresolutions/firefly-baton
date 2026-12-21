@@ -38,6 +38,7 @@ from baton_server.knowledge.application.reports import ReportService
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.references import References
+from baton_server.work.application.api import WorkApi
 from packages.server.tests.unit.knowledge.test_knowledge_services import (
     ANA,
     ANA_SESSION,
@@ -87,7 +88,12 @@ async def web() -> AsyncIterator[Web]:
     references = FakeReferences()
     for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
         references.person(member, name)
-    overrides = {LessonService: harness.lessons, LessonRepository: harness.lessons_repo, References: references}
+    overrides = {
+        LessonService: harness.lessons,
+        LessonRepository: harness.lessons_repo,
+        References: references,
+        WorkApi: harness.work_api,
+    }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)
 
@@ -238,3 +244,15 @@ def test_the_team_views_answer_json_and_markdown(reports: Web) -> None:
     assert answer(refused, "reportProject", 422)["errors"] == [
         {"pointer": "/query/format", "message": "json or markdown"}
     ]
+
+
+def test_the_scanned_application_binds_the_team_view_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyfly.core import PyFlyApplication
+
+    from baton_server.app import BatonApplication, configuration_path
+    from baton_server.knowledge.application.bindings import ContextTeamViewSources
+    from baton_server.knowledge.application.ports import TeamViewSources
+
+    monkeypatch.setenv("PYFLY_PROFILES_ACTIVE", "test")
+    application = PyFlyApplication(BatonApplication, config_path=configuration_path())
+    assert isinstance(application.context.container.resolve(TeamViewSources), ContextTeamViewSources)

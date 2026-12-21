@@ -332,3 +332,14 @@ def test_a_maintainer_delegates_an_item_with_a_reason(web: Web) -> None:
         f"/v1/items/{created['id']}:delegate", headers=bearer("ana"), json={**sent, "reason": "why"}
     )
     assert answer(short, "delegateItem", 422)["slug"] == "validation"
+
+
+def test_the_scanned_application_builds_the_bodies_every_work_handler_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyfly.core import PyFlyApplication
+
+    from baton_server.app import BatonApplication, configuration_path
+    from baton_server.work.application.bodies import WorkBodies
+
+    monkeypatch.setenv("PYFLY_PROFILES_ACTIVE", "test")
+    application = PyFlyApplication(BatonApplication, config_path=configuration_path())
+    assert application.context.container.contains_type(WorkBodies)

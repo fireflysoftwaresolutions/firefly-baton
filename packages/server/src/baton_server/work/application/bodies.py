@@ -115,7 +115,6 @@ def body_check_body(check: BodyCheck) -> Body:
     return {"matches": check.matches, "recorded_sha256": check.recorded_sha256, "version": check.version}
 
 
-@service
 def _original_actor(book: ReferenceBook, member_id: uuid.UUID | None) -> str | None:
     """An imported entry's original devkit author as the reader may see them: the member or import placeholder
     the import mapped it to, by display name (a pseudonym after erasure); never stored in the entry (G-2)."""
@@ -123,6 +122,7 @@ def _original_actor(book: ReferenceBook, member_id: uuid.UUID | None) -> str | N
     return str(member["display_name"]) if member is not None else None
 
 
+@service
 class WorkBodies:
     def __init__(self, references: References, clock: DatabaseClock, items: WorkItemRepository) -> None:
         self._references = references
