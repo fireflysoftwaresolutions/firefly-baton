@@ -493,7 +493,7 @@ body{margin:0;background:${P.paper};color:${P.ink};font:400 16px/1.65 var(--font
 main{max-width:1280px;margin:auto;padding:56px 48px 40px}
 h1{font-size:clamp(32px,4vw,44px);font-weight:500;line-height:1.15;letter-spacing:-.02em;margin:48px 0 16px}
 h2{font-size:28px;font-weight:500;letter-spacing:-.02em;margin:72px 0 16px}
-h3{font:var(--type-title-sm);margin:0 0 16px}
+h3{font:var(--type-title);margin:0 0 16px}
 h4{font:var(--type-label);margin:24px 0 8px;color:var(--muted)}
 p{max-width:60ch;margin:0 0 16px;text-wrap:pretty}
 .rules li{text-wrap:pretty}
@@ -520,7 +520,7 @@ ul{list-style:none;margin:0;padding:0}
 .rows{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md)}
 .rows li{display:grid;grid-template-columns:96px minmax(0,1.5fr) minmax(0,1fr);gap:4px 12px;align-items:center;padding:10px 12px;border-top:1px solid var(--line)}
 .rows li:first-child{border-top:0}
-.rows .when{grid-column:2 / -1;color:var(--muted);font:var(--type-small)}
+.rows .when{grid-column:2 / -1;color:var(--muted);font:var(--type-body)}
 .rows code{font:var(--type-code);color:var(--text);overflow-wrap:anywhere}
 .who{color:var(--text);overflow-wrap:anywhere}.strong{font-weight:600}
 .chip{display:inline-flex;justify-self:start;align-items:center;gap:4px;font:var(--type-caption);padding:2px 8px 2px 6px;border-radius:var(--radius-xs)}
@@ -533,7 +533,7 @@ ${claimCss}
 .chip.claim-expired{text-decoration:line-through}
 ${ledgerCss}
 .legend li{grid-template-columns:112px minmax(0,1fr) auto;gap:4px 12px}
-.legend .meaning{color:var(--text);font:var(--type-small)}
+.legend .meaning{color:var(--text);font:var(--type-body)}
 .legend .cue{display:grid;justify-items:end;gap:2px}
 .legend .token{font:var(--type-code);color:var(--text)}
 .legend .icon{font:var(--type-code);color:var(--muted)}
@@ -549,7 +549,7 @@ ${sessionCss}
 .session-idle .dot{border:2px solid var(--session-idle-solid)}
 .session-stale .dot{border:2px dashed var(--session-stale-solid)}
 .actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:24px}
-button{font:var(--type-button);border-radius:var(--radius-sm);padding:8px 14px;min-height:36px;cursor:pointer}
+button{font:var(--type-strong);border-radius:var(--radius-sm);padding:8px 14px;min-height:36px;cursor:pointer}
 .primary{background:var(--accent);color:var(--on-accent);border:1px solid var(--accent-edge)}
 .secondary{background:var(--surface);color:var(--text);border:1px solid var(--field-border)}
 .theme a{color:var(--link)}

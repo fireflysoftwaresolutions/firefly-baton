@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="project" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Maintainer"></span><span data-state-label="changed|Maintainer, unsaved change"></span><span data-state-label="contributor|Contributor (read-only)"></span><span data-state-label="archived|Archived"></span>
+
+  <!-- The question: what are this project's settings, and who may change them? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>EU fee launch</h1>
+      <p class="context" data-state="full changed">Maintainers change these; every change is kept with its previous value</p>
+      <p class="context" data-state="contributor">Lea Park and Raj Mehta, its maintainers, change these</p>
+      <p class="context" data-state="archived">Archived on Dec 19 by Lea Park; settings are read-only</p>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Project">
+    <a href="project.html">Overview</a><a href="project-milestones.html">Milestones</a><a href="project-members.html">Members</a><a href="project-sources.html">Sources</a><a href="project-settings.html" aria-current="page">Settings</a>
+  </nav>
+
+  <div class="banner info" role="status" data-state="archived"><svg class="i i-20" aria-hidden="true"><use href="#i-archive"/></svg><div class="grow"><b>EU fee launch is archived</b><span>“Launch moved to Q2; keeping the study as it was.” Unarchiving brings it back as active, the status it had.</span></div><button class="btn" type="button" data-open="dlg-unarchive">Unarchive…</button></div>
+
+  <form class="form" data-readonly-in="contributor archived" onsubmit="return false">
+    <fieldset><legend>The project</legend>
+      <label class="field">Name<input type="text" value="EU fee launch"></label>
+      <div class="row2">
+        <label class="field">Status<select><option>Active</option><option>Paused</option><option>Blocked</option><option>Done</option></select></label>
+        <label class="field">Priority<select><option>High</option><option selected>Normal</option><option>Low</option></select></label>
+      </div>
+      <label class="field">Tags<input type="text" value="pricing, eu"><span class="hint">Separate tags with commas</span></label>
+    </fieldset>
+
+    <fieldset><legend>Dates</legend>
+      <label class="field">Time zone<select><option>Europe/Madrid, the organization’s</option><option>Europe/Berlin</option><option>America/New_York</option><option>UTC</option></select><span class="hint">Work is overdue from 00:00 the day after its due date, in Madrid. People elsewhere see “due Jan 15 (Madrid)”.</span></label>
+    </fieldset>
+
+    <fieldset><legend>Work</legend>
+      <label class="field">New work items are<select><option>Research</option><option>Writing</option><option>Analysis</option><option>Task</option></select></label>
+      <label class="check"><input type="checkbox">New plans start open to take: anyone here takes their unassigned work at once</label>
+      <div class="field"><span>Work board limits</span><span class="hint">A column over its limit warns; it never stops a move.</span>
+        <div class="limits">
+          <label>Ready<input type="number" min="1" max="999" placeholder="None"></label>
+          <label>In progress<input type="number" min="1" max="999" value="3"></label>
+          <label>Blocked<input type="number" min="1" max="999" placeholder="None"></label>
+          <label>In review<input type="number" min="1" max="999" value="4"></label>
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset><legend>Who sees it</legend>
+      <div class="choice">
+        <label class="opt"><input type="radio" name="vis" checked><span>Everyone in Acme</span><span class="explain">Anyone in the organization reads it; members of the Payments team and grants work in it</span></label>
+        <label class="opt"><input type="radio" name="vis" id="vis-team"><span>Only the Payments team and grants</span><span class="explain">12 people lose access and are told why</span></label>
+      </div>
+      <label class="field" id="vis-why" hidden>Why, shown to the 12 people who lose access<textarea data-min="10" data-max="500"></textarea></label>
+      <script>document.addEventListener('change', e => { if (e.target.name === 'vis') document.getElementById('vis-why').hidden = !document.getElementById('vis-team').checked; });</script>
+      <dl class="facts"><dt>Owning team</dt><dd>Payments, led by Lea Park. <button class="btn quiet" type="button" data-toast="Moving to another team first lists the open work of people who lose their role.">Move to another team…</button></dd><dt>Project policy</dt><dd><a href="policy.html">Open the policy</a>; changing it asks you to sign in again</dd></dl>
+    </fieldset>
+
+    <fieldset class="danger-zone" data-state="full changed"><legend>Archive</legend>
+      <p class="muted">Archiving keeps everything and makes it read-only: no new claims, moves or take requests. It waits until no claim, lock or run is live here.</p>
+      <div><button class="btn" type="button" data-open="dlg-archive">Archive EU fee launch…</button></div>
+    </fieldset>
+
+  </form>
+  <div class="savebar" data-state="changed" role="region" aria-label="Unsaved changes"><span class="grow">You changed the In progress limit from 3 to 4.</span><button class="btn" type="button">Discard</button><button class="btn primary" type="button" data-toast="Saved. The In progress limit is 4; the change is kept with its previous value.">Save changes</button></div>
+</main>
+</div>
+
+<!-- Archive: refused while work is in flight (D145), with each blocker named; else a reason and the action. -->
+<dialog id="dlg-archive" aria-labelledby="ar-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="ar-t">Archive EU fee launch?</h1>
+    <div class="banner warning" role="alert"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Not yet: 4 things are live here</b><span>Archiving waits until each of them ends, so nobody is cut off mid-work.</span></div></div>
+    <ul class="consequences">
+      <li>Lea Park’s claims on 2 Market size and 3 Fees by country</li>
+      <li>Ben Okafor’s claim on <span class="key">sales.orders</span></li>
+      <li>The lock on EU fee benchmarks, held by Ana Ruiz</li>
+      <li>The run of EU fee benchmarks, at step 6 of 8</li>
+    </ul>
+    <p class="muted">Ask them to finish or hand over, or end the run from its page. Then archive with a reason.</p>
+    <div class="actions"><button class="btn" value="cancel">Close</button><a class="btn" href="board.html">Open the live board</a></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-unarchive" aria-labelledby="ua-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="ua-t">Unarchive EU fee launch?</h1>
+    <ul class="consequences"><li>It is active again, the status it had.</li><li>Claims, moves and take requests work again; withdrawn requests stay withdrawn.</li></ul>
+    <label class="field">Why<textarea id="ua-reason" data-min="10" data-max="500" aria-describedby="ua-count"></textarea><span class="counter" id="ua-count" data-counter-for="ua-reason">10 more characters</span></label>
+    <div class="actions"><button class="btn" value="cancel">Keep it archived</button><button class="btn primary" value="go" data-requires="ua-reason" data-toast="Unarchived. EU fee launch is active.">Unarchive</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

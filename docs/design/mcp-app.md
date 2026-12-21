@@ -51,146 +51,110 @@ change notification); inline it stays under about 640 px tall by folding long li
 
 ## What the board shows, in order
 
-Ordered by what the reader must act on, then by what they came to see (R38.9):
+The board answers the live board's question, inside a chat: who works on what right now, and what waits for me? It is
+built from the design system's parts ([DESIGN.md](../../DESIGN.md)): the header line, one context line, the Needs you
+cards and one row list of agent sessions, each named with its person. Ordered by what the reader must act on, then by
+what they came to see (R38.9):
 
-1. **The header line:** "baton · acme/payments" and the freshness: "Updated 10:42:05", "Updating…", "Paused" or
-   "Not updated since 10:42:05". This is the time of the last answer from baton, not the reader's clock (D29).
-2. **The answer sentence**, one line: "2 things need you: a conflict and a handoff." or "Nothing needs you. 4
-   people and 6 sessions work in Payments."
-3. **Your conflicts** (`my_conflicts`): each claim the reader's sessions ran into, with the holder line, the reason
-   as authored text, the lease, the queue, and the options.
-4. **Handoffs for you** (`my_pending_handoffs`): sender, what it carries, expiry, the current-state context folded
-   to 3 lines, and the actions.
-5. **Approvals for you** (D115, D117): each open step approval addressed to the reader in this project, from
-   `baton_inbox` with `{kind: approval, done: false}` (requests of kind approval whose subject is a step; the board's
-   second data tool in `contracts/mcp-app.md`). `baton_board` carries no approvals, so the board reads `baton_inbox`
-   on its first load and then every 60 seconds while visible, never every 10. One line each, with
-   no Approve button: an approval needs its marks and its evidence, which the inbox shows.
-6. **Who works here** (`sessions`, `claims`): people with their sessions and claims, the reader first ("You"), then
-   people with a conflict or waiter, then by name. The heading counts what the section lists ("4 people, 6
-   sessions"). Inline shows 4 people; only when more exist, "Show all 7 people" follows.
+1. **The header line:** the 20 px baton symbol, the project's title in title type ("EU fee launch"), and the
+   freshness on the right in caption type: "Updated 10:42:05" with a live dot, "Paused at 10:44, updating…" or "Not
+   updated since 10:42:05" in warning ink with the warning icon. This is the time of baton's last answer, not the
+   reader's clock (D29).
+2. **The context line**, one line in muted body text, counts with their subjects: "2 things wait for you; 4 people and
+   5 agent sessions work here" or "Nothing waits for you; 4 people and 5 agent sessions work here".
+3. **Needs you**, one card per ask, in the order they end, each card with the kind tile, the ask as its title
+   ("Ben waits for 3 Fees by country"), one meta line with the person and their agent, one body block (the pills it is
+   about, or the quote of two lines at most), and its actions, the first named by its result:
+   - **A conflict** (`my_conflicts`): "Ben holds a file your agent asked for", the pill, who holds it until when and
+     why, then "Ask Ben to hand it over" and "Wait".
+   - **Someone waits for your claim**: "Ben waits for 3 Fees by country", the waiter's note, then "Hand it over" and
+     "Not yet".
+   - **A handoff** (`my_pending_handoffs`): "Handoff from Lea Park", the pills it carries, the current state folded to
+     two lines, "Give the claims to" as option cards, then "Accept handoff" (the one amber button) and "Decline…".
+   - **An approval** (D115, D117, read from `baton_inbox` every 60 seconds while visible): "Approve step 5, desk
+     research", its marks as chips, and one link, "Review it in baton", because an approval needs its evidence.
+4. **Who works here** (`sessions`, `claims`): one row per agent session, the same grammar as the console's board:
+   the state mark (a filled dot, a ring or a dashed ring), the agent's mark with its person's initials, "**Ben
+   Okafor** · Codex", where it works (the source and its part), and its claim pills on the line under it. The
+   reader's own session reads "**You** · this chat". Stale sessions say when their claim lapses, in warning ink.
 
-Sections 3, 4 and 5 are not shown when empty; the answer sentence says "Nothing needs you." An approval counts in
-the answer sentence: "1 thing needs you: approve step 8 of EU fee benchmarks."
-
-**A step approval** (Lea's board in Fee pricing study on Jan 7):
-
-```text
-│ 1 thing needs you: approve step 8 of EU fee benchmarks.                        │
-│ ── Approval for you ────────────────────────────────────────────────────────── │
-│ ✓ Step 8, Review and approve · due Jan 8                                        │
-│   Uses 1 finding whose source changed: DE fees. You wrote none of its inputs.   │
-│   Approve it in your inbox, where its evidence is, or ask Claude:               │
-│   "approve step 8 of EU fee benchmarks".             [Open it in your inbox]    │
-```
-
-- The marks line comes first, as in the inbox; with none: "Every record it uses is unchanged since its check."
-- **Open it in your inbox** is a link (it opens the console's request in the browser through the host's open-link
-  request), not a tool call, so it needs no confirmation.
-- Asking Claude makes it call `baton_answer` with the request, `approve: true`, the checks it names as `evidence` and
-  the reader's text; the host asks the member to confirm, as for every write. After it, the line leaves at the next
-  read and the answer line says "You approved step 8 at 15:52."
+Needs you is not shown when nothing waits; the context line says "Nothing waits for you". The work board is not in
+the chat board in v1 (R57.11): a reader who asks for it gets a link to the console's Work page.
 
 **Documents, datasets and questions** (R43, R46.3). A chat or Cowork session claims document sections, cell ranges,
-slides, dataset partitions, questions and topics through baton, so the board shows them as the console does
-([Claims of every kind](console.md#claims-of-every-kind)): the pill names the document and the part ("EU fee
-study.docx › Market sizing/Europe"), and the text after it gives the mode, the kind and "advisory". Conflict lines name
-the part and the document: "Lea Park holds Market sizing/Europe in EU fee study.docx, which covers the Market
-sizing/Europe/Spain you asked for." The lapse time of each claim comes from its own `lease_end` (ADR 0040), never from
-the session:
+slides, dataset tables and partitions, questions and topics, so the pills name the part as a person does ("3 Fees by
+country", `sales.orders`, `question:eu-fees-de`) and the popover and the accessible name give the document, the kind,
+"advisory" and the lease. The lapse time of each claim comes from its own `lease_end` (ADR 0040):
 
-| Claim held by a chat or Cowork session | Text after the pill |
+| Claim held by a chat or Cowork session | Said in its popover and accessible name |
 | --- | --- |
 | A document part, a dataset, a question, a topic, a folder path | "until 11:41, 60 min after this chat's last call; renews while you use it" |
 | A git path | "until 10:52, 10 min after this chat's last call" |
-| Less than 10 minutes left | "lapses in 6 min unless you use this chat" in `--warning-ink` with the `warning` icon |
-
-Ben's board in Cowork, in Fee pricing study (a project with no repository, so no branches):
-
-```text
-┌───────────────────────────────────────────────────────────────────────────────┐
-│ [b] baton board · acme/fee-pricing                           Updated 10:42:05 │
-│ 1 thing needs you: a handoff from Lea Park.                                    │
-│ ── Handoff for you ─────────────────────────────────────────────────────────── │
-│ ✉ From Lea Park · Europe section · 2 claims · expires 01:50 (in 15 h)          │
-│   (🔒 EU fee study.docx › Market sizing/Europe · section · advisory) (🔒 question:eu-fees-de) │
-│   Current state: The Europe section has DE and NL drafted; FR waits for…  [Show all] │
-│   Give the claims to                                                            │
-│    (•) This Cowork session · active now                                         │
-│        Your latest session in Fee pricing study, and it can work on documents. │
-│    ( ) Your next session in Fee pricing study                                   │
-│        baton parks them for you until 18:42.                                    │
-│   Accepting gives Market sizing/Europe in EU fee study.docx and                 │
-│   question:eu-fees-de to this Cowork session with new tokens. They last 60      │
-│   minutes after its last call to baton: at 11:42 unless you use it again.      │
-│                                               [Decline…]  [Accept handoff]     │
-│ ── Who works in Fee pricing study · 1 person, 1 session ───────────────────── │
-│ You  ● This Cowork session · research, data, review · Fact check (step 6 of 8) │
-│      (🔒 fee-model.xlsx › Summary!B2:D40 · until 11:41) (👥 sales.orders › region=eu) │
-│      (✎ Pricing review.pptx › EU summary) (🔒 Pricing share › drafts/de-interviews.md) │
-│      ⚠ Ana Ruiz saved fee-model.xlsx at 10:36 outside baton, while you held a range of it. │
-│ Lea Park  no live session · 2 claims in her handoff to you                      │
-└───────────────────────────────────────────────────────────────────────────────┘
-```
-
-- **Give the claims to** follows the console's rules for claims that are not git paths
-  ([console.md](console.md#claims-that-are-not-git-paths-d93-d96-r3512)): the latest coding session is preselected
-  when one is live, otherwise this chat or Cowork session; a mixed handoff splits by default, and the line says
-  where each claim goes ("src/api/users.py parks for your next coding session in Payments, until 18:42. Rollout/Plan
-  in rollout.docx goes to this chat now.").
-- **A save outside baton** that ran into the reader's claim (R47.3) shows one line under that bar, with the
-  watched attribution, until the reader opens it or the claim ends; the console's inbox holds the full notice.
+| Less than 10 minutes left | "lapses in 6 min unless you use this chat", in warning ink with the warning icon, under the pill |
 
 ## Layout
 
-Inline at 480 to 760 px (the prototype's default):
+EU fee launch first: Lea in Claude Desktop, inline at 480 to 760 px (the prototype's default):
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ [b] baton board · acme/payments                              Updated 10:42:05 │
-│ 2 things need you: a conflict and a handoff.                                   │
-│ ── Your conflict ───────────────────────────────────────────────────────────── │
-│ src/ledger/0043_export_cursor.sql is held by Ben Okafor · Codex on ben-xps,    │
-│ as part of src/**/*.sql                                                         │
-│   (Exclusive) until 11:10 (in 28 min) · nobody waiting                          │
-│   Ben Okafor wrote: "fee table migration"                                       │
-│   Your Claude Code session on lea-mbp asked for this file at 10:40.             │
-│   You can wait (you would be 1st), ask Ben to hand it over, or pick other work. │
-│                                                    [Ask Ben to hand it over]   │
-│ ── Handoff for you ─────────────────────────────────────────────────────────── │
-│ ✉ From Ana Ruiz · Refunds API · 2 claims · expires 02:00 (in 15 h)   (Seen)    │
-│   Current state: The handler is split into three services; tests for…  [Show all] │
-│   Give the claims to                                                            │
-│    (•) Claude Code on lea-mbp · active now                                      │
-│        Your latest coding session in Payments.                                  │
-│    ( ) This chat                                                                │
-│        A chat does not work in your checkout. Its claims end 10 minutes after  │
-│        its last call to baton.                                                  │
-│   Accepting gives src/api/** and docs/refunds.md to Claude Code on lea-mbp with │
-│   new tokens and makes you the assignee of Refunds API. Ben Okafor keeps        │
-│   waiting for src/api/users.py, now behind you.                                 │
-│                                               [Decline…]  [Accept handoff]     │
-│ ── Who works in Payments · 4 people, 6 sessions ───────────────────────────── │
-│ You         ● This chat  (👥 docs/architecture.md · shared · until 11:05) [Release] │
-│             ● Claude Code on lea-mbp  ⑂ feat/export-paging  (🔒 src/ledger/export.py) │
-│ Ana Ruiz    ● Claude Code on ana-mbp  ⑂ feat/refunds  (🔒 src/api/** · in a handoff to you · 1 ⏳) │
-│             and an idle Codex session                                           │
-│ Ben Okafor  ● Codex on ben-xps  ⑂ feat/fees  (⏳ src/api/users.py · 1st) and 3 claims │
-│ Cara Lind   ◌ Claude Code on the web  stale · claim lapses at 10:43             │
+│ [b] EU fee launch                                       ● Updated 10:42:05     │
+│ 2 things wait for you; 4 people and 5 agent sessions work here                │
+│ Needs you                                                                      │
+│ ┌───────────────────────────────────────────────────────────────────────────┐ │
+│ │ [⧗] Ben waits for 3 Fees by country                                       │ │
+│ │     Ben Okafor · Codex, first in line since 10:31                         │ │
+│ │ “Paste the EU volumes table into the fees section.”                       │ │
+│ │ [Hand it over]  Not yet                                                   │ │
+│ └───────────────────────────────────────────────────────────────────────────┘ │
+│ ┌───────────────────────────────────────────────────────────────────────────┐ │
+│ │ [✓] Approve step 5, desk research                                          │ │
+│ │     Ana Ruiz · Claude, due today at 17:00                                  │ │
+│ │ [Source changed]                                                           │ │
+│ │ [Review it in baton]                                                       │ │
+│ └───────────────────────────────────────────────────────────────────────────┘ │
+│ Who works here                                                                 │
+│ ● (BO🤖) Ben Okafor · Codex          sales.orders, recomputing v13             │
+│      (🔒 sales.orders) (⧗ 3 Fees by country)                                   │
+│ ● (LP🤖) You · this chat             EU fee report.docx                        │
+│      (🔒 2 Market size) (🔒 3 Fees by country)                                 │
+│ ● (AR🤖) Ana Ruiz · Claude           EU fee benchmarks, fact check             │
+│ ◌ (CL🤖) Cara Lind · Claude Code     Its claim lapses at 10:43                 │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **No chrome of its own:** no sidebar, no navigation, no logo larger than the 16 px symbol before "baton"
-  (`baton-symbol-color.svg` in light, `baton-symbol-reversed.svg` in dark). The host draws the frame; the board
-  starts with content, the answer 24 px under the header line.
-- **Below 480 px:** each person becomes two lines (name and session state; then agent, branch and the bars), and
-  the action buttons share the full width. Decline comes before Accept in both the reading order and the visual
-  order, so Accept, the primary action, is always last and on the right.
-- **Fullscreen:** the same sections in two columns: needs-you on the left (360 px), who works here on the right,
-  with every person shown and the session's latest status Done line.
-- The **amber** rule holds: amber fills exclusive claim bars and the one primary button (Accept handoff, or Ask
-  for a handoff when there is no handoff).
-- Density: rows 32 px, bars 20 px, `--type-body` 14 px; the answer line `--type-title-sm`.
+Ben in Cowork, a handoff of a section (states `ben` and `ben-accepted`):
+
+```text
+│ [b] EU fee launch                                       ● Updated 10:42:05     │
+│ 1 thing waits for you: a handoff from Lea Park                                │
+│ │ [✉] Handoff from Lea Park                                                  │ │
+│ │     Lea Park · Claude Cowork, ends at 01:50                                │ │
+│ │ (🔒 3 Fees by country) (🔒 question:eu-fees-de)                            │ │
+│ │ “DE and NL are drafted; FR waits for a current source.”                    │ │
+│ │ Give the claims to                                                         │ │
+│ │ (•) This Cowork session — active now, and it works on documents            │ │
+│ │ ( ) Your next session here — parked for you until 18:42                    │ │
+│ │ [Accept handoff]  Decline…                                                 │ │
+```
+
+After accepting, the card leaves, a success line says "Accepted. This Cowork session holds 3 Fees by country and
+`question:eu-fees-de`.", the context line reads "Nothing waits for you; your Cowork session holds 3 Fees by country
+now", the pills appear under "Ben Okafor · this Cowork session", and focus moves to the Who works here heading.
+
+Payments second, for the code journeys (states `pay` and `pay-chat-only`): a conflict card ("Ben holds a file your
+agent asked for", the pill `src/**/*.sql`, "Ask Ben to hand it over", "Wait") and Ana's handoff of Refunds API with
+three choices, "Claude Code on lea-mbp" (preselected when live), "Your next coding session in Payments" (preselected
+when no coding session is live; the claims park until 18:42) and "This chat" (never preselected for git paths, D71).
+
+- **No chrome of its own:** no sidebar and no navigation; the host draws the frame. The header line is the only
+  brand mark: the 20 px symbol (`baton-symbol-color.svg` in light, `baton-symbol-reversed.svg` in dark).
+- **Below 480 px** (a container query on the board): a session row stacks its agent line and its place, the pills
+  start under the agent, and a card's actions keep their order: the action first, the quiet one after.
+- **Fullscreen:** the same sections, at most 720 px wide, left aligned.
+- The **amber** rule holds: amber fills exclusive claim pills (holders) and at most one button, Accept handoff.
+- Type and spacing are the system's: the title 16 px for the project and card titles, 14 px for rows, 12 px for the
+  section heads and captions; rows 40 px; gaps from the spacing scale only.
 
 ## Actions
 
@@ -230,22 +194,22 @@ next handoff's Accept button, or on the section heading when the section emptied
 
 | State | When | What the reader sees |
 | --- | --- | --- |
-| First load | Before the first `baton_board` answer | Header with "Loading…", then three placeholder rows at their real height (no jump when content arrives) |
+| First load | Before the first `baton_board` answer | Header with "Loading…", then the session rows in the skeleton tone at their real height, so nothing moves when content arrives |
 | Live | Each answer within 10 s | As the layout; the header reads "Updated 10:42:05" |
 | Nothing changed | `changed: false` | Only the header's time changes |
 | Updating | A call is out after an action | Header: "Updating…" (no spinner over the content) |
-| Paused | The frame is hidden (`visibilitychange`, host display mode) | No calls (D29). When visible again the header reads "Paused at 10:44 · updating…" until the immediate call answers |
+| Paused | The frame is hidden (`visibilitychange`, host display mode) | No calls (D29). When visible again the header reads "Paused at 10:44, updating…" until the immediate call answers |
 | Stale | A refresh failed | Header: "Not updated since 10:42:05" in `--warning-ink` with the warning icon, and under it: "baton did not answer. Retrying in 10 seconds." The content stays |
-| Empty project | No live session | **No one is working in Payments right now.** Under it: "Nothing needs you." and, when the reader has no session either: "Ask Claude to claim a file for you, like 'claim docs/guide.md'." |
-| Nothing needs you | No conflict, no handoff, no approval | The answer: "Nothing needs you. 4 people and 6 sessions work in Payments." |
-| A step approval for you (D115, D117) | `baton_inbox` lists an open step approval addressed to the reader in this project | The answer: "1 thing needs you: approve step 8 of EU fee benchmarks." The Approval for you section above |
+| Empty project | No live session | The context line: "No one works in EU fee launch right now", and under it: "Ask Claude to claim a part for you, like 'claim 4 Recommendation in EU fee report.docx'." |
+| Nothing waits for you | No conflict, no handoff, no waiter, no approval | The context line: "Nothing waits for you; 4 people and 5 agent sessions work here"; no Needs you section |
+| A step approval for you (D115, D117) | `baton_inbox` lists an open step approval addressed to the reader in this project | It counts in the context line, and its card shows its marks and one link, "Review it in baton" |
 | Approvals did not load | `baton_inbox` failed while `baton_board` answered | Nothing about approvals is shown or counted; the next read is in 60 seconds. The rest of the board is unchanged |
-| Handoff, no coding session live | The reader's only live session in the project is this chat | The answer: "1 thing needs you: a handoff from Ana Ruiz." "Give the claims to" preselects "Your next coding session in Payments" ("You have no coding session live. baton parks the claims for you until 18:42."); "This chat" is the other choice |
+| Handoff, no coding session live | The reader's only live session in the project is this chat | The context line: "1 thing waits for you: a handoff from Ana Ruiz". "Give the claims to" preselects "Your next coding session in Payments" ("You have no coding session live. baton parks the claims for you until 18:42."); "This chat" is the other choice |
 | Handoff of documents and questions (D93) | A handoff that carries no git path, the reader's latest live session is this Cowork session | "This Cowork session" is preselected; the line says the claims last 60 minutes after its last call (Ben's board above) |
-| After accepting a handoff of documents (Ben) | `baton_handoff_respond` answered and the next `baton_board` came back | The handoff section is gone; the answer reads "Nothing needs you. 1 person and 1 session work in Fee pricing study." with the status line "Accepted. This Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now." above Who works here; the two bars show first under This Cowork session, "new from Lea Park" after their lease; focus moves to the Who works here heading |
+| After accepting a handoff of documents (Ben) | `baton_handoff_respond` answered and the next `baton_board` came back | The handoff card is gone; the context line reads "Nothing waits for you; your Cowork session holds 3 Fees by country now" with the success line "Accepted. This Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de now." above Who works here; the two bars show first under This Cowork session, "new from Lea Park" after their lease; focus moves to the Who works here heading |
 | Mixed handoff, only this chat live (D96, AC-260) | A handoff with a git path and a document part | "Split them" is preselected: the git path parks for the next coding session, the part goes to this chat; "This chat" (all of them) is the other choice |
-| A project without a repository | Fee pricing study | Session lines have no branch slot; the empty state: **No one is working in Fee pricing study right now.** "Ask Claude to claim a section for you, like 'claim Market sizing/Europe in EU fee study.docx'." |
-| No project | The session has no project and none was given | **Which project?** "Ask Claude for a project's board, for example 'show the baton board for acme/payments'." |
+| A project without a repository | EU fee launch | Session lines have no branch slot; the empty state: **No one is working in EU fee launch right now.** "Ask Claude to claim a section for you, like 'claim 3 Fees by country in EU fee report.docx'." |
+| No project | The session has no project and none was given | **Which project?** "Ask for a project's board, such as 'show the baton board for EU fee launch'." |
 | Not allowed | 403 on the project | "You cannot see acme/ledger. Ask its team lead for access." |
 | Signed out | 401 on `baton_board` | "Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept." |
 | Surface off | 403 `surface-disabled` | **Claude connectors are off for Acme.** "Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your Claude Code and Codex sessions keep working." (ChatGPT: "ChatGPT is turned off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn it on.") |

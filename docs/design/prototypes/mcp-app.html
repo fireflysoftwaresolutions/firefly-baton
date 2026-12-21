@@ -6,40 +6,26 @@
 <title>The baton board inside a chat (mock host) · baton</title>
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
-<style>
-body{background:var(--sunken)}
-.host{max-width:1240px;margin:0 auto;padding:var(--space-8) var(--space-6);display:grid;gap:var(--space-6)}
-.host h1{font:var(--type-title-lg)}
-.chats{display:grid;grid-template-columns:minmax(0,720px) minmax(0,420px);gap:var(--space-6);align-items:start}
-.chat{display:grid;gap:var(--space-3)}
-.chat h2{font:var(--type-title-sm)}
-.bubble{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);padding:var(--space-3) var(--space-4);max-width:80%}
-.bubble.me{justify-self:end;background:var(--canvas)}
-.frame{border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden;background:var(--surface)}
-.frame iframe{display:block;width:100%;border:0}
-@media (max-width:1100px){.chats{grid-template-columns:minmax(0,1fr)}}
-</style>
 </head>
-<body>
+<body class="host-page">
 <script src="icons.js"></script>
 <main class="host" id="main">
-  <div class="stack-sm">
-    <h1>The baton board inside a chat</h1>
-    <p class="sub">A mock host: the gray chat around the frames stands in for Claude or ChatGPT. The board inside is <a href="mcp-board.html">mcp-board.html</a>; switch its states there.</p>
-  </div>
+  <header class="page-head">
+    <div class="titles"><h1>The baton board inside a chat</h1><p class="context">The gray around the frames stands in for Claude or ChatGPT</p></div>
+  </header>
   <div class="chats">
     <section class="chat" aria-labelledby="c1">
       <h2 id="c1">Claude Desktop, light, 720 px column</h2>
-      <p class="bubble me">What’s on the baton board for payments?</p>
-      <p class="bubble">Two things need you: Ana’s agent holds <code>src/api/users.py</code>, and Ana handed you Refunds API. Here is the board.</p>
-      <div class="frame"><iframe title="baton board, acme/payments" src="mcp-board.html?capture=1&amp;state=live&amp;theme=light" height="1060"></iframe></div>
+      <p class="bubble me">What’s on the baton board for EU fee launch?</p>
+      <p class="bubble">Two things wait for you: Ben waits for 3 Fees by country, and Ana’s desk research waits for your approval. Here is the board.</p>
+      <div class="frame"><iframe title="baton board, EU fee launch" src="mcp-board.html?capture=1&amp;state=live&amp;theme=light" height="900"></iframe></div>
     </section>
     <section class="chat" aria-labelledby="c2">
-      <h2 id="c2">claude.ai on a phone, dark, 400 px</h2>
+      <h2 id="c2">Cowork on a phone, dark, 400 px</h2>
       <p class="bubble me">anything for me on baton?</p>
-      <div class="frame"><iframe title="baton board, acme/payments" src="mcp-board.html?capture=1&amp;state=none&amp;theme=dark" height="560"></iframe></div>
+      <div class="frame"><iframe title="baton board, a handoff for Ben" src="mcp-board.html?capture=1&amp;state=ben&amp;theme=dark" height="620"></iframe></div>
       <p class="bubble me">and now?</p>
-      <div class="frame"><iframe title="baton board, paused" src="mcp-board.html?capture=1&amp;state=stale&amp;theme=dark" height="300"></iframe></div>
+      <div class="frame"><iframe title="baton board, not updated" src="mcp-board.html?capture=1&amp;state=stale&amp;theme=dark" height="420"></iframe></div>
     </section>
   </div>
 </main>

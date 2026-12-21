@@ -8,89 +8,92 @@
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="members">
+<body data-nav="members" data-project="eu-fee-launch">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
 <header data-shell-top></header>
 <nav data-shell-side></nav>
 <main id="main">
-  <div class="page-head"><div class="titles"><h1>Members</h1>
-    <p class="answer" data-state="admin" data-label="Admin">Acme has 6 members in 2 teams. 1 placeholder from the devkit import waits to be merged.</p>
-    <p class="answer" data-state="member" data-label="Not an admin">The Payments team has 3 members.</p>
-  </div>
-  <p class="sub" style="align-self:end">Invitations and teams are managed with the CLI and the API in v1.</p></div>
+  <span data-state-label="admin|Admin"></span><span data-state-label="member|Not an admin"></span>
 
-  <section class="panel">
-    <table class="table responsive">
-      <caption class="vh">Members of Acme</caption>
-      <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Teams</th><th scope="col">Devices</th><th scope="col">Live sessions</th><th scope="col">State</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
-      <tbody>
-        <tr><td data-wide><b>Ana Ruiz</b><div class="under">ana@acme.example</div></td><td data-label="Role">Member</td><td data-label="Teams">Payments</td><td data-label="Devices">2 devices</td><td data-label="Live sessions">2 live</td><td data-label="State">Active</td><td data-state="admin" data-wide><button class="btn" type="button" data-open="dlg-remove">Remove from Acme…</button></td></tr>
-        <tr><td data-wide><b>Ben Okafor</b><span data-state="member"> (you)</span><div class="under">ben@acme.example</div></td><td data-label="Role">Member</td><td data-label="Teams">Payments</td><td data-label="Devices">1 device, 1 connector</td><td data-label="Live sessions">2 live</td><td data-label="State">Active</td><td data-state="admin" data-wide><button class="btn quiet" type="button" aria-label="More actions for Ben Okafor">More</button></td></tr>
-        <tr><td data-wide><b>Lea Park</b><span data-state="admin"> (you)</span><div class="under">lea@acme.example</div></td><td data-label="Role">Admin</td><td data-label="Teams">Payments, lead</td><td data-label="Devices">2 devices, 1 connector</td><td data-label="Live sessions">2 live</td><td data-label="State">Active</td><td data-state="admin" class="sub" data-wide>Another admin removes you</td></tr>
-        <tr data-state="admin"><td data-wide><b>Cara Lind</b><div class="under">cara@acme.example</div></td><td data-label="Role">Member</td><td data-label="Teams">Ledger</td><td data-label="Devices">1 device</td><td data-label="Live sessions">1 live</td><td data-label="State">Active</td><td data-state="admin" data-wide><button class="btn quiet" type="button" aria-label="More actions for Cara Lind">More</button></td></tr>
-        <tr data-state="admin"><td data-wide><b>Omar Haddad</b><div class="under">omar@acme.example</div></td><td data-label="Role">Admin</td><td data-label="Teams">no team</td><td data-label="Devices">1 device, 1 connector</td><td data-label="Live sessions">none</td><td data-label="State">Active</td><td data-wide><button class="btn quiet" type="button" aria-label="More actions for Omar Haddad">More</button></td></tr>
-        <tr data-state="admin"><td data-wide><b>Ida Novak</b><div class="under">ida@acme.example</div></td><td data-label="Role">Auditor</td><td data-label="Teams">no team</td><td data-label="Devices">no devices</td><td data-label="Live sessions">none</td><td data-label="State">Active</td><td data-wide><button class="btn quiet" type="button" aria-label="More actions for Ida Novak">More</button></td></tr>
-        <tr data-state="admin"><td data-wide><b>ana@old-mac</b><div class="under">from the devkit import, Dec 21 · 1,204 records</div></td><td data-label="Role">none yet</td><td data-label="Teams">no team</td><td data-label="Devices">no devices</td><td data-label="Live sessions">none</td><td data-label="State"><span class="chip neutral">Placeholder</span></td><td data-wide><button class="btn" type="button" data-open="dlg-merge">Merge into a member…</button></td></tr>
-        <tr data-state="admin"><td data-wide><b>Former member 7</b><div class="under">erased Nov 14</div></td><td data-label="Role">none</td><td data-label="Teams">no team</td><td data-label="Devices">no devices</td><td data-label="Live sessions">none</td><td data-label="State"><span class="chip c-expired">Erased</span></td><td data-wide></td></tr>
-      </tbody>
-    </table>
+  <!-- The question: who is in Acme, in which teams, and with which devices and agents? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Members</h1>
+      <p class="context" data-state="admin">9 people in Acme; 1 placeholder from the devkit import waits to be merged</p>
+      <p class="context" data-state="member">9 people in Acme</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-state="admin" data-toast="Invitations go out from your identity provider; baton adds a member at their first sign-in.">Invite people</button></div>
+  </header>
+
+  <div class="banner info" role="status" data-state="admin"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>ana@old-mac came from the devkit import</b><span>It names 1,204 records that could not be matched to a member. Merge it into the person it is.</span></div><button class="btn" type="button" data-open="dlg-merge">Merge…</button></div>
+
+  <section class="card list org-members" aria-label="Members of Acme">
+    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span></span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">AR</span><a class="row-link" href="team.html?open=sheet-person" data-tip="ana@acme.example">Ana Ruiz</a></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Teams"><span class="trunc">Payments</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">2 devices, 2 agents</span></span><span class="cell end"><button class="btn quiet icon reveal" type="button" popovertarget="pm-member" aria-label="More for Ana Ruiz" data-tip="More" data-state="admin"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">BO</span><a class="row-link" href="team.html?open=sheet-person" data-tip="ben@acme.example">Ben Okafor<span class="muted" data-state="member"> (you)</span></a></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Teams"><span class="trunc">Payments</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">1 device, 1 agent</span></span><span class="cell end"><button class="btn quiet icon reveal" type="button" popovertarget="pm-member" aria-label="More for Ben Okafor" data-tip="More" data-state="admin"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">CL</span><a class="row-link" href="team.html?open=sheet-person" data-tip="cara@acme.example">Cara Lind</a></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Teams"><span class="trunc">Ledger</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">1 cloud agent</span></span><span class="cell end"><button class="btn quiet icon reveal" type="button" popovertarget="pm-member" aria-label="More for Cara Lind" data-tip="More" data-state="admin"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">IN</span><a class="row-link" href="team.html?open=sheet-person" data-tip="ida@acme.example">Ida Novak</a></span><span class="cell" data-label="Role"><span class="trunc">Auditor</span></span><span class="cell quiet" data-label="Teams"><span class="trunc">No team</span></span><span class="cell quiet" data-label="Devices and agents"><span class="trunc">No devices</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">LP</span><a class="row-link" href="team.html?open=sheet-person" data-tip="lea@acme.example">Lea Park<span class="muted" data-state="admin"> (you)</span></a></span><span class="cell" data-label="Role"><span class="trunc">Admin</span></span><span class="cell" data-label="Teams"><span class="trunc">Payments, lead</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">2 devices, 1 agent</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">OH</span><a class="row-link" href="team.html?open=sheet-person" data-tip="omar@acme.example">Omar Haddad</a></span><span class="cell" data-label="Role"><span class="trunc">Admin</span></span><span class="cell quiet" data-label="Teams"><span class="trunc">No team</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">1 device, 1 agent</span></span><span class="cell end"><button class="btn quiet icon reveal" type="button" popovertarget="pm-member" aria-label="More for Omar Haddad" data-tip="More" data-state="admin"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">RM</span><a class="row-link" href="team.html?open=sheet-person" data-tip="raj@acme.example">Raj Mehta</a><span class="warn-text away-tag" data-tip="Away until Jan 6"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg>Away</span></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Teams"><span class="trunc">Ledger, lead</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">1 device, 1 agent</span></span><span class="cell end"><button class="btn quiet icon reveal" type="button" popovertarget="pm-member" aria-label="More for Raj Mehta" data-tip="More" data-state="admin"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></span></div>
+      <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">TN</span><a class="row-link" href="team.html?open=sheet-person" data-tip="tom@acme.example">Tom Nguyen</a></span><span class="cell" data-label="Role"><span class="trunc">Member</span></span><span class="cell" data-label="Teams"><span class="trunc">Payments</span></span><span class="cell quiet" data-label="Devices and agents"><span class="trunc">No devices</span></span><span class="cell end"><button class="btn quiet icon reveal" type="button" popovertarget="pm-member" aria-label="More for Tom Nguyen" data-tip="More" data-state="admin"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></span></div>
+      <div class="row-item" data-state="admin"><span class="cell"><span class="avatar sm" aria-hidden="true">?</span><span class="trunc strong">ana@old-mac</span></span><span class="cell quiet" data-label="Role"><span class="trunc">Placeholder</span></span><span class="cell quiet" data-label="Teams"><span class="trunc">From the devkit import, Dec 21</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">1,204 imported records</span></span><span class="cell end"><button class="btn quiet" type="button" data-open="dlg-merge">Merge…</button></span></div>
+      <div class="row-item is-read" data-state="admin"><span class="cell"><span class="avatar sm" aria-hidden="true">7</span><span class="trunc">Former member 7</span></span><span class="cell" data-label="Role"><span class="trunc">None</span></span><span class="cell" data-label="Teams"><span class="trunc">Erased Nov 14</span></span><span class="cell" data-label="Devices and agents"><span class="trunc">Their records stay under this name</span></span><span class="cell end"></span></div>
+    </div>
   </section>
 </main>
+</div>
+
+<div id="pm-member" class="pop menu" popover>
+  <a href="team.html"><svg class="i" aria-hidden="true"><use href="#i-users-round"/></svg>Change their teams</a>
+  <a href="devices.html?state=all"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg>Their devices</a>
+  <button type="button" data-open="dlg-remove"><svg class="i" aria-hidden="true"><use href="#i-user-x"/></svg>Remove from Acme…</button>
 </div>
 
 <dialog id="dlg-remove" aria-labelledby="rm-title">
   <form class="dlg" method="dialog" data-validate>
     <h1 id="rm-title">Remove Ana Ruiz from Acme?</h1>
     <p class="lead">Her open work goes to the person you choose, as one handoff that is accepted at once.</p>
-    <label class="field" for="rm-succ">Successor
-      <select id="rm-succ"><option>Lea Park (lead of Payments)</option><option>Ben Okafor</option></select>
-    </label>
+    <label class="field">Who takes her work<select id="rm-succ"><option>Lea Park, lead of Payments</option><option>Ben Okafor</option></select></label>
     <ul class="consequences">
-      <li>Her 2 live sessions end now, and her 2 devices and 4 tokens stop working within 5 seconds.</li>
-      <li>Her 2 claims move to Lea Park’s Claude Code session on lea-mbp with new tokens, and so does the lock on Refunds API. Her pending handoff to Lea Park is accepted with them.</li>
-      <li>The 3 open items assigned to Ana are assigned to Lea Park.</li>
-      <li>Her waiting requests and team assignments are removed.</li>
+      <li>Her 2 live sessions end now, and her 2 devices and their tokens stop working within 5 seconds.</li>
+      <li>Her claims on <span class="key">question:eu-fees-de</span> and <span class="key">topic:interchange-caps</span>, and the lock on EU fee benchmarks, move to Lea Park.</li>
+      <li>Her 3 open items are Lea Park’s; her take requests are withdrawn.</li>
       <li>Her records stay, under her name. Erasing her personal data is a separate data request.</li>
     </ul>
-    <label class="field" for="rm-reason">Reason (kept in the organization journal)
-      <textarea id="rm-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rm-count">Left Acme on Dec 21</textarea>
-    </label>
-    <span class="counter" id="rm-count" data-counter-for="rm-reason">1981 left</span>
+    <label class="field">Why, kept in the organization’s journal<textarea id="rm-reason" data-min="10" data-max="2000" aria-describedby="rm-count">Left Acme on Dec 21</textarea><span class="counter" id="rm-count" data-counter-for="rm-reason">1981 left</span></label>
     <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept; check it and remove when ready.</span></p>
     <div class="stepup" data-stepup-panel hidden>
       <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
       <p>baton asks for this before actions that affect other people. Your last sign-in was at 08:10; this needs one from the last 15 minutes. Your reason is kept, and you come back here.</p>
       <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
     </div>
-    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep Ana Ruiz</button><button class="btn danger" type="button" data-requires="rm-reason" data-stepup data-toast="Ana Ruiz removed. Lea Park holds her 2 claims and the lock on Refunds API.">Remove Ana Ruiz</button></div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep Ana Ruiz</button><button class="btn danger" type="button" data-requires="rm-reason" data-stepup data-toast="Ana Ruiz removed. Lea Park holds her 2 claims and the lock on EU fee benchmarks.">Remove Ana Ruiz</button></div>
   </form>
 </dialog>
+
 <dialog id="dlg-merge" aria-labelledby="mg-title">
   <form class="dlg" method="dialog" data-validate>
     <h1 id="mg-title">Merge ana@old-mac into a member?</h1>
     <p class="lead">ana@old-mac is a placeholder the devkit import made for a name it could not match to a member.</p>
-    <label class="field" for="mg-who">Member
-      <select id="mg-who"><option>Ana Ruiz</option><option>Ben Okafor</option><option>Lea Park</option><option>Cara Lind</option><option>Omar Haddad</option><option>Ida Novak</option></select>
-    </label>
+    <label class="field">Member<select id="mg-who"><option>Ana Ruiz</option><option>Ben Okafor</option><option>Lea Park</option><option>Cara Lind</option><option>Omar Haddad</option><option>Ida Novak</option></select></label>
     <ul class="consequences">
-      <li>1,204 imported records, 312 items and 2,400 lessons are attributed to Ana Ruiz from now on.</li>
+      <li>1,204 imported records, 312 items and 2,400 lessons are Ana Ruiz’s from now on.</li>
       <li>The 2,400 lessons keep waiting in Lessons to confirm; merging confirms none of them.</li>
       <li>ana@old-mac leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.</li>
       <li><b>This cannot be undone.</b></li>
     </ul>
-    <label class="field" for="mg-reason">Reason (kept in the organization journal)
-      <textarea id="mg-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="mg-count"></textarea>
-    </label>
-    <span class="counter" id="mg-count" data-counter-for="mg-reason">10 more characters</span>
+    <label class="field">Why, kept in the organization’s journal<textarea id="mg-reason" data-min="10" data-max="2000" aria-describedby="mg-count"></textarea><span class="counter" id="mg-count" data-counter-for="mg-reason">10 more characters</span></label>
     <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept; check it and merge when ready.</span></p>
     <div class="stepup" data-stepup-panel hidden>
       <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
       <p>baton asks for this before actions that affect other people. Your last sign-in was at 08:10; this needs one from the last 15 minutes. Your reason is kept, and you come back here.</p>
       <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
     </div>
-    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep the placeholder</button><button class="btn danger" type="button" data-requires="mg-reason" data-stepup data-toast="Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons.">Merge into Ana Ruiz</button></div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep the placeholder</button><button class="btn danger" type="button" data-requires="mg-reason" data-stepup data-toast="Merged. Ana Ruiz is named on 1,204 imported records, 312 items and 2,400 lessons.">Merge into Ana Ruiz</button></div>
   </form>
 </dialog>
 <script src="proto.js"></script>

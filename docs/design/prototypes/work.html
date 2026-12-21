@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="work" data-project="eu-fee-launch" data-asof-noun="EU fee launch’s work board">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|By person"></span><span data-state-label="by-plan|By plan (lanes only group)"></span><span data-state-label="by-none|No lanes"></span><span data-state-label="mine|My work"></span><span data-state-label="filtered|Filtered: Public launch"></span><span data-state-label="nomatch|Filters match nothing"></span><span data-state-label="loading|Loading"></span><span data-state-label="empty|No work yet"></span><span data-state-label="error|Error"></span><span data-state-label="archived|Archived project (read-only)"></span><span data-state-label="past|A past moment (Dec 20, 17:00)"></span>
+
+  <!-- The question: what is open, who has it, and what is in the way? The board answers it with columns of states and
+       a lane per person; its one primary action adds work. -->
+  <header class="page-head">
+    <div class="titles">
+      <h1 data-state="full by-plan by-none filtered nomatch loading empty error archived past">Work</h1>
+      <h1 data-state="mine">My work</h1>
+      <p class="context" data-state="full by-plan by-none">13 open items in EU fee launch, 2 with nobody on them</p>
+      <p class="context" data-state="mine">2 open items for you and Claude Cowork in EU fee launch, and 1 done</p>
+      <p class="context" data-state="filtered">4 of 13 open items, in the milestone Public launch</p>
+      <p class="context" data-state="nomatch">No open item matches these filters</p>
+      <p class="context" data-state="loading" role="status">Loading the work board…</p>
+      <p class="context" data-state="empty">EU fee launch has no work items yet</p>
+      <p class="context" data-state="error">The work board could not load</p>
+      <p class="context" data-state="archived">EU fee launch is archived: its board is read-only</p>
+      <p class="context" data-state="past">At Dec 20, 17:00: 11 open items in EU fee launch</p>
+    </div>
+    <div class="page-actions">
+      <span data-time-control></span>
+      <nav class="seg" aria-label="View"><a href="work.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-square-kanban"/></svg><span class="btn-text">Board</span></a><a href="items.html"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span class="btn-text">List</span></a></nav>
+      <button class="btn" type="button" popovertarget="pop-view"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="btn-text" data-group-label>Group: Person</span></button>
+      <button class="btn" type="button" popovertarget="pop-filter"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg><span class="btn-text">Filter</span><span class="count" data-state="filtered nomatch" aria-label="1 filter on">1</span></button>
+      <button class="btn primary" type="button" data-action data-state="full by-plan by-none mine filtered nomatch empty" data-toast="The new work item opens in its own page in the console.">Add work item</button>
+    </div>
+  </header>
+
+  <div class="filters-on" role="group" data-state="filtered nomatch" aria-label="Filters on">
+    <span class="chip" data-state="filtered"><span>Milestone: Public launch</span><button class="x" type="button" aria-label="Remove the filter Milestone: Public launch"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>
+    <span class="chip" data-state="nomatch"><span>Responsible: Raj Mehta</span><button class="x" type="button" aria-label="Remove the filter Responsible: Raj Mehta"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>
+    <span class="chip" data-state="nomatch"><span>Blocked</span><button class="x" type="button" aria-label="Remove the filter Blocked"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></span>
+    <button class="btn quiet" type="button">Clear filters</button>
+  </div>
+
+  <div class="banner info" role="status" data-state="by-plan"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Lanes by plan only group the cards</b><span>Move a card between columns, or give it to someone from its Move to menu. Moving it to another plan is in the next release.</span></div></div>
+  <div class="banner info" role="status" data-state="archived"><svg class="i i-20" aria-hidden="true"><use href="#i-archive"/></svg><div class="grow"><b>Archived on Dec 19 by Lea Park</b><span>“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings.</span></div><a class="btn" href="project-settings.html">Open settings</a></div>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the work board</b><span>Nothing changed. Your agents keep working, and the live board still shows who works where.</span></div><button class="btn" type="button">Retry</button></div>
+
+  <section class="region" aria-labelledby="board-t" data-state="full by-plan by-none mine filtered archived past">
+    <h2 class="vh" id="board-t">Work board</h2>
+    <p class="toolbar-note muted" data-state="full by-plan by-none filtered"><span data-hidden-note>Backlog and Canceled are hidden: 1 item in the backlog.</span> <button class="btn quiet" type="button" popovertarget="pop-view">Show columns</button></p>
+    <div class="wb" data-workboard id="wb"></div>
+    <p id="wb-help" class="vh">Press Enter to open the card, Space to pick it up, the arrow keys to move it, Space to drop it, Escape to put it back. Or use its Move to menu.</p>
+  </section>
+
+  <!-- Loading: columns and cards at their real size. -->
+  <section class="region skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading">
+    <div class="wb" style="--wb-cols:repeat(5,minmax(12rem,1fr))">
+      <div class="wb-heads"><div class="wb-head"><h3>Ready</h3></div><div class="wb-head"><h3>In progress</h3></div><div class="wb-head"><h3>Blocked</h3></div><div class="wb-head"><h3>In review</h3></div><div class="wb-head"><h3>Done</h3></div></div>
+      <div class="wb-lane"><span class="wb-lane-head"><span class="avatar sm"></span><span class="trunc">A person</span></span>
+        <div class="wb-lane-cols"><div class="wb-col"><article class="wcard"><p class="wtitle"><span class="trunc">A work item</span></p><p class="meta"><span class="trunc">Its kind and source</span></p></article></div><div class="wb-col"><article class="wcard"><p class="wtitle"><span class="trunc">A work item</span></p><p class="meta"><span class="trunc">Its kind and source</span></p></article></div><div class="wb-col"></div><div class="wb-col"><article class="wcard"><p class="wtitle"><span class="trunc">A work item</span></p><p class="meta"><span class="trunc">Its kind</span></p></article></div><div class="wb-col"></div></div></div>
+    </div>
+  </section>
+
+  <section class="empty" data-state="empty" aria-labelledby="empty-t">
+    <h2 id="empty-t">Add the first piece of work</h2>
+    <p>A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one here, ask an agent to add them from a plan, or bring a devkit project’s items with <code>baton import</code>.</p>
+    <div class="page-actions"><button class="btn" type="button" data-toast="Plans open in Plans.">Start from a plan</button><button class="btn quiet" type="button" data-copy="baton import ~/Development/.handoff --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span> the import command</button></div>
+  </section>
+  <section class="empty" data-state="nomatch" aria-labelledby="nomatch-t">
+    <h2 id="nomatch-t">Raj Mehta has no blocked work</h2>
+    <p>Raj has 1 open item, Fee cap tests for DE and NL, and it is ready. Remove a filter to see it.</p>
+    <div class="page-actions"><button class="btn" type="button">Remove Blocked</button></div>
+  </section>
+</main>
+</div>
+
+<!-- View: grouping and columns. Lanes by person, agent or team move work between people; by plan, milestone or
+     priority they only group (H5). -->
+<div id="pop-view" class="pop" popover role="dialog" aria-labelledby="pop-view-t">
+  <header><div class="t"><h3 id="pop-view-t">Show the board</h3></div></header>
+  <fieldset class="choice"><legend>Lanes</legend>
+    <label class="check"><input type="radio" name="by" value="full" checked>One per person, with their agents</label>
+    <label class="check"><input type="radio" name="by" value="team">One per team</label>
+    <label class="check"><input type="radio" name="by" value="by-plan">One per plan</label>
+    <label class="check"><input type="radio" name="by" value="milestone">One per milestone</label>
+    <label class="check"><input type="radio" name="by" value="by-none">No lanes</label>
+  </fieldset>
+  <fieldset class="choice"><legend>Columns</legend>
+    <label class="check"><input type="checkbox">Backlog</label>
+    <label class="check"><input type="checkbox" checked disabled>Ready, In progress, Blocked, In review</label>
+    <label class="check"><input type="checkbox" checked>Done, closed in the last 14 days</label>
+    <label class="check"><input type="checkbox">Canceled</label>
+  </fieldset>
+  <p class="meta">The board’s address keeps these, so a link to it opens the same view.</p>
+</div>
+
+<div id="pop-filter" class="pop" popover role="dialog" aria-labelledby="pop-filter-t">
+  <header><div class="t"><h3 id="pop-filter-t">Filter the board</h3></div></header>
+  <label class="field">Responsible<select><option>Anyone</option><option>Me and my agents</option><option>Nobody</option><option>Payments team</option><option>Ana Ruiz</option><option>Ben Okafor</option><option>Cara Lind</option><option>Raj Mehta</option></select></label>
+  <label class="field">Milestone<select><option>Any</option><option>Pricing proposal, due Jan 15</option><option>Public launch, due Feb 2</option></select></label>
+  <label class="field">Plan<select><option>Any</option><option>EU fee launch plan</option></select></label>
+  <label class="field">Kind of work<select><option>Any</option><option>Research</option><option>Writing</option><option>Analysis</option><option>Software</option></select></label>
+  <label class="field">Due<select><option>Any time</option><option>Overdue</option><option>Within 7 days</option></select></label>
+  <label class="check"><input type="checkbox">Only blocked work</label>
+  <footer><button class="btn" type="button" popovertarget="pop-filter" popovertargetaction="hide">Done</button></footer>
+</div>
+
+<!-- Move to: filled from the card that opened it, with only the moves its rules allow. -->
+<div id="pop-move" class="pop menu" popover data-card=""></div>
+
+<!-- The item sheet: the detail of one card beside the board. -->
+<dialog class="sheet" id="sheet-item" aria-labelledby="si-t">
+  <div class="sheet-head"><span data-fill="mark"></span><div style="flex:1;min-width:0"><h2 id="si-t" data-fill="title">EU fee benchmarks</h2><p class="context"><span data-fill="kind">Research</span> <span class="key" data-fill="id">RS-ii8vx2k4m9pq</span></p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>Now</h3>
+      <dl class="facts"><dt>State</dt><dd data-fill="state"></dd><dt>Responsible</dt><dd data-fill="who"></dd><dt>Accountable</dt><dd>Lea Park</dd><dt>Due</dt><dd data-fill="due"></dd><dt>Priority</dt><dd data-fill="priority"></dd><dt>Milestone</dt><dd data-fill="milestone"></dd><dt>Plan</dt><dd><a href="plan.html">EU fee launch plan</a></dd><dt>Works in</dt><dd data-fill="source"></dd><dt>Labels</dt><dd data-fill="labels"></dd></dl>
+    </section>
+    <section><h3>Asked and told</h3>
+      <dl class="facts"><dt>Consulted</dt><dd>Ben Okafor, when it starts</dd><dt>Informed</dt><dd>Cara Lind and 2 watchers, when it changes</dd></dl>
+    </section>
+    <section data-fill-if="note"><h3>In the way</h3><p data-fill="note"></p></section>
+  </div>
+  <div class="sheet-foot"><a class="btn quiet" href="item-research.html">Open the item</a><button class="btn" type="button" data-sheet-move>Move to…</button></div>
+</dialog>
+
+<!-- A move that replaces someone, or one whose transition needs a reason, asks first. -->
+<dialog id="dlg-move" aria-labelledby="dm-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="dm-t">Give Interview two DE acquirers to Ben Okafor?</h1>
+    <ul class="consequences"><li data-fill="c1">Ana Ruiz is told, with your reason.</li><li data-fill="c2">Ben Okafor finds it in his inbox and on his lane.</li></ul>
+    <label class="field"><span data-fill="ask">Why, shown to Ana and Ben</span><textarea id="dm-reason" data-min="10" data-max="500" aria-describedby="dm-count"></textarea><span class="counter" id="dm-count" data-counter-for="dm-reason">10 more characters</span></label>
+    <div class="actions"><button class="btn" value="cancel" data-keep>Keep it with Ana</button><button class="btn primary" value="go" data-requires="dm-reason" data-go>Give it to Ben</button></div>
+  </form>
+</dialog>
+
+<script src="fixture-work.js"></script>
+<script>
+// The work board of EU fee launch from the fixture (prototype only; the console reads getBoard, ADR 0045).
+(() => {
+  const W = window.WORK, P = W.people;
+  const params = new URLSearchParams(location.search);
+  const cols = W.columns.filter(([k]) => k !== 'backlog');
+  const icon = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const stateChip = {backlog: ['t-backlog', 'circle-dashed', 'Backlog'], ready: ['t-ready', 'circle', 'Ready'], doing: ['t-in-progress', 'circle-play', 'In progress'], blocked: ['t-blocked', 'octagon-alert', 'Blocked'], review: ['t-in-review', 'scan-eye', 'In review'], done: ['t-done', 'circle-check', 'Done']};
+  const chip = ([c, i, l]) => `<span class="chip ${c}">${icon(i)}<span>${l}</span></span>`;
+  function card(it, lane, opts = {}) {
+    const [kind, kicon] = W.kinds[it.kind];
+    const chips = [];
+    if (it.take) chips.push(['q-open', 'hand', 'Take requested']);
+    for (const m of it.marks || []) chips.push(m);
+    const notes = [];
+    if (it.blocked) notes.push(`<p class="note warn-text">${icon('octagon-alert')}<span>Blocked by ${it.blocked}</span></p>`);
+    if (it.steps) notes.push(`<p class="note muted">${icon('route')}<span>Step ${it.steps}</span></p>`);
+    if (it.waiting) notes.push(`<p class="note muted">${icon('hourglass')}<span>${it.waiting} waits for it</span></p>`);
+    if (it.who.person && P[it.who.person].away) notes.push(`<p class="note warn-text">${icon('plane')}<span>${P[it.who.person].name.split(' ')[0]} is away until ${P[it.who.person].away}</span></p>`);
+    const due = it.overdue ? `<span class="due warn-text">${icon('calendar-clock')}Overdue, due ${it.due}</span>` : it.due ? `<span class="due">Due ${it.due}</span>` : '';
+    const ro = opts.readOnly;
+    return `<article class="wcard" id="wc-${it.id}" ${ro ? '' : `tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wd-${it.id} wb-help"`} aria-labelledby="wt-${it.id}" data-item="${it.id}" data-lane="${lane}"${it.lock ? ` data-locked-by="${it.lock}"` : ''}${it.evidence ? ' data-evidence="yes"' : ''}${it.who.person ? ` data-who="${P[it.who.person].name}"` : ''}>
+      <p class="wtitle"><button class="wlink" type="button" id="wt-${it.id}" data-open="sheet-item" data-tip="${it.id}">${it.title}</button></p><span class="vh" id="wd-${it.id}">${stateChip[it.state][2]}, ${W.name(it.who)}${it.priority ? `, ${it.priority.toLowerCase()} priority` : ''}${it.due ? `, due ${it.due}${it.overdue ? ', overdue' : ''}` : ''}.</span>
+      <p class="meta">${icon(kicon)}<span class="trunc">${kind}, ${it.key ? `<span class="key">${it.source}</span>` : it.source}</span></p>
+      ${notes.join('')}
+      ${chips.length ? `<p class="chips">${chips.slice(0, 2).map(chip).join('')}</p>` : ''}
+      <footer>${W.mark(it.who)}${due}</footer>
+      ${ro ? '' : `<div class="grab" data-card="wc-${it.id}"><button class="btn quiet icon reveal" type="button" data-move-menu="${it.id}" aria-label="Move ${it.title} to…" data-tip="Move to…">${icon('arrow-right-left')}</button></div>`}
+    </article>`;
+  }
+  // Lanes in R57.3's order: Unassigned first, then a lane per team, then people by name.
+  function lanesFor(state) {
+    const open = W.items.filter(i => i.state !== 'backlog');
+    if (state === 'by-none') return [['all', 'All work', '', open]];
+    if (state === 'by-plan') return [['plan', 'EU fee launch plan', '<span class="kind-tile">' + icon('file-text') + '</span>', open.filter(i => i.milestone === 'Pricing proposal')], ['noplan', 'In no plan', '<span class="kind-tile">' + icon('file-text') + '</span>', open.filter(i => i.milestone !== 'Pricing proposal')]];
+    let items = open;
+    if (state === 'filtered') items = open.filter(i => i.milestone === 'Public launch');
+    if (state === 'mine') items = open.filter(i => i.who.person === 'lea');
+    const lanes = [];
+    const none = items.filter(i => !i.who.person && !i.who.team);
+    if (state !== 'mine' && (none.length || state === 'full')) lanes.push(['none', 'Nobody yet', '<span class="nobody" aria-hidden="true"></span>', none]);
+    const team = items.filter(i => i.who.team);
+    if (state !== 'mine' && team.length) lanes.push(['payments', 'Payments team', '<span class="team-mark" aria-hidden="true">PA</span>', team, 'The first member to take it holds it']);
+    for (const [k, p] of Object.entries(P).sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+      const mine = items.filter(i => i.who.person === k);
+      if (state === 'mine' && k !== 'lea') continue;
+      if (!mine.length && state !== 'full') continue;
+      lanes.push([k, p.name + (p.you ? ' (you)' : ''), `<span class="avatar sm" aria-hidden="true">${p.ini}</span>`, mine, p.away ? `away until ${p.away}` : '']);
+    }
+    return lanes;
+  }
+  function render(state) {
+    const wb = document.getElementById('wb');
+    const ro = state === 'archived' || state === 'past';
+    const heads = cols.map(([k, l, lim]) => `<div class="wb-head" id="h-${k}"${lim ? ` data-limit="${lim}"` : ''}><h3>${l}</h3><span class="wip"></span></div>`).join('');
+    const lanes = lanesFor(state === 'archived' || state === 'past' ? 'full' : state).map(([lk, ln, lm, items, note]) => {
+      const n = items.length;
+      const cells = cols.map(([ck, cl]) => {
+        const here = items.filter(i => i.state === ck);
+        return `<div class="wb-col" role="group" data-head="h-${ck}" data-key="${lk}-${ck}" data-lane="${lk}" data-lane-name="${ln.replace(' (you)', '')}"${ck === 'done' ? ' data-needs="evidence"' : ''}${ck === 'blocked' ? ' data-asks="block"' : ''} aria-label="${cl}, ${ln}">${here.map(i => card(i, lk, {readOnly: ro})).join('')}</div>`;
+      }).join('');
+      const head = lk === 'all' ? '' : `<button class="wb-lane-head" type="button" aria-expanded="true" aria-controls="lane-${lk}">${icon('chevron-down').replace('class="i"', 'class="i tw"')}${lm}<span>${ln}</span><span class="muted">${n} ${n === 1 ? 'card' : 'cards'}</span>${note ? `<span class="lane-note${/away/.test(note) ? ' warn-text' : ' muted'}">${/away/.test(note) ? icon('plane') : ''}${note}</span>` : ''}</button>`;
+      return `<div class="wb-lane">${head}<div class="wb-lane-cols" id="lane-${lk}">${cells}</div></div>`;
+    }).join('');
+    wb.innerHTML = `<div class="wb-heads">${heads}</div>${lanes}`;
+    wb.dataset.lanes = state === 'by-plan' ? 'group' : 'people';
+    window.batonProto?.refreshBoards();
+    document.querySelector('[data-group-label]').textContent = {full: 'Group: Person', 'by-plan': 'Group: Plan', 'by-none': 'Group: None', mine: 'Group: None'}[state] || 'Group: Person';
+  }
+  window.batonWorkRender = render;
+  const first = params.get('scope') === 'mine' ? 'mine' : (params.get('state') || (params.get('as_of') ? 'past' : 'full'));
+  render(first);
+
+  // Ask before a move that replaces someone (a reason, R54.4), that blocks (a reason), or that would take work the
+  // mover may not assign to themselves (a take request, R57.7).
+  const dlg = document.getElementById('dlg-move');
+  window.batonBoardAsk = (card, col, go) => {
+    const it = W.items.find(i => i.id === card.dataset.item);
+    const fromLane = card.dataset.lane, toLane = col.dataset.lane;
+    const fill = (k, v) => { dlg.querySelector(`[data-fill="${k}"]`).textContent = v; };
+    const ask = (h, c1, c2, why, keep, act) => {
+      dlg.querySelector('h1').textContent = h; fill('c1', c1); fill('c2', c2); fill('ask', why);
+      dlg.querySelector('[data-keep]').textContent = keep; dlg.querySelector('[data-go]').textContent = act;
+      const ta = dlg.querySelector('textarea'); ta.value = ''; ta.dispatchEvent(new Event('input', {bubbles: true}));
+      dlg.returnValue = ''; dlg.showModal();
+      dlg.addEventListener('close', () => { if (dlg.returnValue === 'go') go(); else card.focus(); }, {once: true});
+      return true;
+    };
+    if (document.getElementById('wb').dataset.lanes === 'group' && fromLane !== toLane) { window.batonProto.toast('Lanes by plan only group the cards. Pick a person from Move to.'); return true; }
+    if (toLane === 'lea' && fromLane !== 'lea' && it.who.person && it.who.person !== 'lea') {
+      card.querySelector('.chips').insertAdjacentHTML('afterbegin', chip(['q-open', 'hand', 'Take requested']));
+      window.batonProto.toast(`You asked to take “${it.title}”. ${P[it.who.person].name} is told; you decide as the plan’s owner, so it is yours once you accept it in your inbox.`);
+      return true;
+    }
+    if (fromLane !== toLane && it.who.person) {
+      const from = P[it.who.person].name, to = col.dataset.laneName;
+      return ask(`Give ${it.title} to ${to}?`, `${from} is told, with your reason.`, `${to} finds it in their inbox and on their lane.`, `Why, shown to ${from.split(' ')[0]} and ${to.split(' ')[0]}`, `Keep it with ${from.split(' ')[0]}`, `Give it to ${to.split(' ')[0]}`);
+    }
+    if (col.dataset.asks === 'block' && card.closest('.wb-col').dataset.asks !== 'block') {
+      return ask(`Block ${it.title}?`, 'It moves to Blocked and keeps its responsible and its lock.', 'Lea Park, its accountable, and its watchers are told.', 'What is it waiting for?', 'Keep it moving', 'Block it');
+    }
+    return false;
+  };
+  // Move to…: the columns its state machine allows, the people it can go to, and a place in the column.
+  const pop = document.getElementById('pop-move');
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-move-menu]');
+    if (!b) return;
+    const it = W.items.find(i => i.id === b.dataset.moveMenu);
+    const card = b.closest('.wcard'), lane = card.dataset.lane;
+    const allowed = {ready: ['doing', 'blocked'], doing: ['ready', 'blocked', 'review', 'done'], blocked: ['doing', 'ready'], review: ['doing', 'done', 'blocked'], done: []}[it.state] || [];
+    const peopleLanes = document.getElementById('wb').dataset.lanes === 'people';
+    const others = peopleLanes ? [...document.querySelectorAll(`.wb-col[data-head="h-${it.state}"]`)].filter(c => c.dataset.lane !== lane && c.dataset.lane !== 'none') : [];
+    pop.dataset.card = card.id;
+    pop.innerHTML = `<p class="pick-group">Column</p>${allowed.map(s => `<button type="button" data-move-to="${lane}-${s}">${cols.find(c => c[0] === s)[1]}</button>`).join('') || '<p class="meta" style="padding:0 var(--space-3)">Done work reopens from its page.</p>'}
+      ${others.length ? `<p class="pick-group">Give to</p>${others.map(c => `<button type="button" data-move-to="${c.dataset.key}">${c.dataset.laneName}</button>`).join('')}` : ''}
+      <p class="pick-group">Place</p><button type="button" data-move-to="${lane}-${it.state}">Top of ${cols.find(c => c[0] === it.state)[1]}</button>`;
+    pop.showPopover({source: b});
+  });
+  // Fill the item sheet from the card that opened it.
+  document.addEventListener('click', e => {
+    const b = e.target.closest('.wlink[data-open="sheet-item"]');
+    if (!b) return;
+    const it = W.items.find(i => i.id === b.closest('.wcard').dataset.item);
+    const s = document.getElementById('sheet-item');
+    const set = (k, v) => { const el = s.querySelector(`[data-fill="${k}"]`); if (el) el.innerHTML = v; };
+    set('mark', W.mark(it.who, '')); set('title', it.title); set('kind', W.kinds[it.kind][0]); set('id', it.id);
+    set('state', chip(stateChip[it.state])); set('who', W.name(it.who)); set('due', it.due ? `${it.due}${it.overdue ? ' <span class="warn-text">(overdue)</span>' : ''}` : 'No due date');
+    set('milestone', it.milestone || 'None'); set('priority', it.priority || 'Normal'); set('source', it.key ? `<span class="key">${it.source}</span>` : it.source); set('labels', (it.labels || []).join(', ') || 'None');
+    const note = it.blocked ? `Blocked by ${it.blocked}, which Ben Okafor’s Codex is computing.` : it.take ? `${it.take} asked to take it at 10:12. You decide: you own the plan.` : it.waiting ? `${it.waiting} waits for its section claim, first in line.` : '';
+    set('note', note); s.querySelector('[data-fill-if="note"]').hidden = !note;
+    s.querySelector('[data-sheet-move]').onclick = () => document.querySelector(`[data-move-menu="${it.id}"]`)?.click();
+  }, true);
+  new MutationObserver(() => render(document.body.dataset.current)).observe(document.body, {attributes: true, attributeFilter: ['data-current']});
+})();
+</script>
+<script src="proto.js"></script>
+<script>
+// My work opens in its own state; a card's sheet can open on load (captures).
+const q = new URLSearchParams(location.search);
+if (q.get('scope') === 'mine' && !q.get('state')) window.batonProto.showState('mine');
+if (q.get('open') === 'sheet-item') document.querySelector('.wlink')?.click();
+</script>
+</body>
+</html>

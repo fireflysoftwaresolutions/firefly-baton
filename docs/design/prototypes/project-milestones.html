@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Milestones · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="project" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Maintainer"></span><span data-state-label="contributor|Contributor (read-only)"></span><span data-state-label="ny|Reader in New York"></span><span data-state-label="none|No milestones"></span>
+
+  <!-- The question: what is this project aiming at, by when, and is it on track? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>EU fee launch</h1>
+      <p class="context" data-state="full contributor">2 open milestones, the next due Jan 15 in Madrid time</p>
+      <p class="context" data-state="ny">2 open milestones; dates fall due in Madrid time, 6 hours ahead of you</p>
+      <p class="context" data-state="none">No milestones yet</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-open="dlg-ms-new" data-state="full none ny">Add a milestone</button></div>
+  </header>
+  <nav class="tabs" aria-label="Project">
+    <a href="project.html">Overview</a><a href="project-milestones.html" aria-current="page">Milestones</a><a href="project-members.html">Members</a><a href="project-sources.html">Sources</a><a href="project-settings.html">Settings</a>
+  </nav>
+
+  <section class="card list ms-list" aria-label="Milestones" data-state="full contributor ny">
+    <div class="row-head" aria-hidden="true"><span>Milestone</span><span>State</span><span>Due</span><span>Items</span><span>Overdue</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg><button class="row-link" type="button" data-open="sheet-ms">Pricing proposal</button></span><span class="cell" data-label="State"><span class="chip j-active"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Open</span></span></span><span class="cell" data-label="Due"><span class="trunc" data-state="full contributor">Jan 15, in 25 days</span><span class="trunc" data-state="ny">Jan 15 (Madrid)</span></span><span class="cell" data-label="Items"><span class="meter" role="img" aria-label="6 of 11 items done"><span class="bar"><span style="width:55%"></span></span></span><span class="trunc">6 of 11 done</span></span><span class="cell warn-text" data-label="Overdue"><svg class="i" aria-hidden="true" style="color:inherit"><use href="#i-calendar-clock"/></svg><span class="trunc">1 overdue</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg><button class="row-link" type="button" data-open="sheet-ms">Public launch</button></span><span class="cell" data-label="State"><span class="chip j-active"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Open</span></span></span><span class="cell" data-label="Due"><span class="trunc" data-state="full contributor">Feb 2, in 43 days</span><span class="trunc" data-state="ny">Feb 2 (Madrid)</span></span><span class="cell" data-label="Items"><span class="meter" role="img" aria-label="0 of 5 items done"><span class="bar"><span style="width:0"></span></span></span><span class="trunc">0 of 5 done</span></span><span class="cell quiet" data-label="Overdue"><span class="trunc">None</span></span></div>
+      <div class="row-item is-read"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg><button class="row-link" type="button" data-open="sheet-ms">Board review</button></span><span class="cell" data-label="State"><span class="chip j-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Done</span></span></span><span class="cell" data-label="Due"><span class="trunc">Dec 12, closed Dec 12</span></span><span class="cell" data-label="Items"><span class="trunc">4 of 4 done</span></span><span class="cell quiet" data-label="Overdue"><span class="trunc">None</span></span></div>
+    </div>
+  </section>
+
+  <section class="empty" data-state="none" aria-labelledby="none-t">
+    <h2 id="none-t">Add what the project aims at</h2>
+    <p>A milestone is a target with an optional date, such as a proposal to the pricing board or a public launch. Work items and plans name one, and baton counts what is done of it.</p>
+    <div class="page-actions"><button class="btn" type="button" data-copy="baton milestone add &quot;Pricing proposal&quot; --due 2027-01-15"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span> the command</button></div>
+  </section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-ms" aria-labelledby="sm-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg></span><div style="flex:1;min-width:0"><h2 id="sm-t">Pricing proposal</h2><p class="context">Due Jan 15, at 00:00 the next day in Madrid</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>Where it stands</h3>
+      <div class="meter"><span class="bar" role="img" aria-label="6 of 11 items done"><span style="width:55%"></span></span><span class="says"><span><b>6 of 11</b> done</span><span>1 overdue</span></span></div>
+      <dl class="facts" style="margin-top:var(--space-4)"><dt>Open</dt><dd>2 ready, 2 in progress, 1 in review</dd><dt>Overdue</dt><dd class="warn-text">Interview two DE acquirers, due Dec 20</dd><dt>Due after it</dt><dd>Nothing</dd></dl>
+    </section>
+    <section><h3>What it is</h3><p dir="auto">The EU fee schedule and the report the pricing board decides on, with benchmarks for DE, FR, NL and ES.</p><p class="byline" style="margin-top:var(--space-2)">Lea Park, Dec 2</p></section>
+  </div>
+  <div class="sheet-foot" data-state="full ny"><a class="btn quiet" href="work.html?state=filtered">Its work on the board</a><button class="btn" type="button" data-open="dlg-ms-close">Close milestone…</button></div>
+  <div class="sheet-foot" data-state="contributor"><a class="btn quiet" href="work.html?state=filtered">Its work on the board</a></div>
+</dialog>
+
+<dialog id="dlg-ms-close" aria-labelledby="mc-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="mc-t">Close Pricing proposal with 5 items still open?</h1>
+    <ul class="consequences"><li>The 5 open items keep their state and keep naming the milestone.</li><li>Its watchers are told, with your reason.</li></ul>
+    <label class="field">Why, naming the open items<textarea id="mc-reason" data-min="10" data-max="500" aria-describedby="mc-count">The board decided on Jan 14; Interview two DE acquirers and Source review for FR fees move to Public launch.</textarea><span class="counter" id="mc-count" data-counter-for="mc-reason">397 left</span></label>
+    <div class="actions"><button class="btn" value="cancel">Keep it open</button><button class="btn primary" value="go" data-requires="mc-reason" data-toast="Closed Pricing proposal. Its watchers are told.">Close milestone</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-ms-new" aria-labelledby="mn-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="mn-t">Add a milestone to EU fee launch</h1>
+    <label class="field">Name<input type="text" id="mn-name" data-min="1" data-max="100" value="Public launch, phase 2"></label>
+    <label class="field">Due date, optional<input type="date" value="2027-03-01"><span class="hint">Due at 00:00 the next day in Madrid, the project’s time zone</span></label>
+    <label class="field">What it is, optional<textarea></textarea></label>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go" data-requires="mn-name" data-toast="Added Public launch, phase 2.">Add milestone</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

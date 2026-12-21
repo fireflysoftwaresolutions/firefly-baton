@@ -349,6 +349,11 @@
       "bytes": 461
     },
     {
+      "path": "icons/building-2.svg",
+      "sha256": "bb922e87ab22876dcd85535cc519534bae6faced4ea03c536d4867f32eb2dada",
+      "bytes": 525
+    },
+    {
       "path": "icons/calendar-clock.svg",
       "sha256": "a50bd114c15f794102a0633034eee5bd6d954c20e577b82d07e76133e02cca87",
       "bytes": 503
@@ -644,6 +649,11 @@
       "bytes": 368
     },
     {
+      "path": "icons/list.svg",
+      "sha256": "c497db249f433f13052a2d78f994eebd9309f718fed20bfb2e316657a0c357e1",
+      "bytes": 434
+    },
+    {
       "path": "icons/lock.svg",
       "sha256": "3954c972cc8c78840767e14a0f0e77248df37d5ef10937fe6232d4c40cfd834c",
       "bytes": 402
@@ -779,6 +789,11 @@
       "bytes": 486
     },
     {
+      "path": "icons/settings.svg",
+      "sha256": "2e347f0dce4a12227ef052763739591574dfb0c7b2571e6024983e9b8c092e4a",
+      "bytes": 679
+    },
+    {
       "path": "icons/sheet.svg",
       "sha256": "7d759698c8f56357721c56da962751328c4941793e8fab5e990b015e7a2afd44",
       "bytes": 516
@@ -810,8 +825,8 @@
     },
     {
       "path": "icons/sprite.svg",
-      "sha256": "9d896fe1b2523a991998c1059acf8c3205454874747dd9fab24ba39b1a83e4e4",
-      "bytes": 38621
+      "sha256": "7032c3eb0bb44e6b7b9c3dc26804417ad489be67984e2149a1f54890648c7392",
+      "bytes": 39792
     },
     {
       "path": "icons/square-kanban.svg",
@@ -915,8 +930,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "66d5f947a7152c890f76eb92e242cd9dac50644624bc53180ca99448f86096f7",
-      "bytes": 165017
+      "sha256": "bbb70c098ad601a39cc82a5c87481e111b9f9b161afbc7405135850cbeda0321",
+      "bytes": 166413
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -1040,8 +1055,8 @@
     },
     {
       "path": "tokens.json",
-      "sha256": "5e8f6710453a27c7aadfdf3d43d3bcdb2c72e1ce2387a3f2d50795bcbadf54b0",
-      "bytes": 40282
+      "sha256": "aec9971eeddd976e23456fbfebd308df1e2ff9019b66dc4bb3cb8b7411a964a5",
+      "bytes": 40374
     },
     {
       "path": "tools/.gitignore",
@@ -1050,8 +1065,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "e25acf45980dc22b40fa76105b413a396451b34ee7dac7bc72b8f4073cf23b52",
-      "bytes": 42827
+      "sha256": "f92e854f91e246fe24eb0ca8074d78bdda01c8bf2008ef089ee220d21a430252",
+      "bytes": 42822
     },
     {
       "path": "tools/package-lock.json",

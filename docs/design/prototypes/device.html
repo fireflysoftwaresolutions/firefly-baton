@@ -3,72 +3,58 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in a device · baton</title>
+<title>Sign in a device · Acme · baton</title>
 <link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
-<style>
-.gate{min-height:100vh;display:grid;place-items:center;padding:var(--space-6) var(--space-4)}
-.gate-card{width:100%;max-width:480px;display:grid;gap:var(--space-5)}
-.gate-card h1{font:var(--type-title-lg)}
-.code{font:500 32px/40px var(--font-mono);letter-spacing:0.12em;padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);text-align:center}
-.done-mark{display:flex;gap:var(--space-3);align-items:center}
-.done-mark .i{width:28px;height:28px}
-</style>
 </head>
 <body>
 <script src="icons.js"></script>
+<!-- The page baton login links to. One question per state: is this my terminal, and do I let it in? -->
 <main class="gate" id="main">
   <div class="gate-card">
-    <div class="stack" data-state="ask reuse" data-label="Approve a device">
-      <h1>Sign in a device?</h1>
+    <span data-state-label="ask|Approve a device"></span><span data-state-label="reuse|Same device as before"></span><span data-state-label="admin|Admin rights (baton login --admin)"></span><span data-state-label="admin-stepup|Admin rights, sign-in older than 15 min"></span><span data-state-label="admin-approved|Admin rights approved"></span><span data-state-label="admin-not-admin|Admin rights, reader not an admin"></span><span data-state-label="admin-unregistered|Admin rights, device not signed in"></span><span data-state-label="enter|No code in the link"></span><span data-state-label="wrong|Wrong code"></span><span data-state-label="approved|Approved"></span><span data-state-label="denied|Denied"></span><span data-state-label="expired|Expired"></span><span data-state-label="locked|Locked after 5 tries"></span><span data-state-label="used|Already used"></span>
+
+    <div class="stack" data-state="ask reuse">
+      <h1 class="page">Sign in a device?</h1>
       <p>Approve only if you just ran <code>baton login</code> and your terminal shows this code:</p>
       <p class="code"><span aria-hidden="true">WDJB-MJHT</span><span class="vh">Code W D J B, M J H T</span></p>
-      <form class="panel" onsubmit="return false">
-        <div class="panel-body stack">
-          <label class="field" for="dname">Device name <span class="hint">You can change it. Others see it next to your sessions.</span><input id="dname" type="text" value="ana-mbp" maxlength="80"></label>
-          <dl class="facts"><dt>Platform</dt><dd>macOS 15 on arm64</dd><dt>Requested</dt><dd>10:41 from Spain</dd><dt>Expires</dt><dd>10:51 (in 9 min)</dd><dt>Account</dt><dd>Ana Ruiz · Acme</dd></dl>
-          <p class="sub" data-state="reuse" data-label="Same device as before">You signed in ana-mbp before (Nov 2). Approving gives it a new token, and the old one stops working.</p>
-          <div class="actions"><a class="btn" href="?state=denied">Deny</a><a class="btn primary" href="?state=approved">Approve ana-mbp</a></div>
-        </div>
-      </form>
+      <label class="field">Device name<input type="text" value="ana-mbp" maxlength="80"><span class="hint">Others see it next to your sessions. You can change it.</span></label>
+      <dl class="facts"><dt>Platform</dt><dd>macOS 15 on arm64</dd><dt>Asked</dt><dd>10:41, from Spain</dd><dt>Ends</dt><dd>10:51, in 9 min</dd><dt>Account</dt><dd>Ana Ruiz, in Acme</dd></dl>
+      <p class="muted" data-state="reuse">You signed in ana-mbp before, on Nov 2. Approving gives it a new token, and the old one stops working.</p>
+      <div class="actions"><a class="btn" href="?state=denied">Deny</a><a class="btn primary" href="?state=approved">Approve ana-mbp</a></div>
     </div>
-    <span data-state-label="admin-stepup|Admin rights, sign-in older than 15 min"></span>
-    <div class="stack" data-state="admin admin-stepup" data-label="Admin rights (baton login --admin)">
-      <h1>Give this terminal admin rights?</h1>
-      <p>This terminal asks for admin rights for one hour. Approve only if you just ran <code>baton login --admin</code> and your terminal shows this code:</p>
+
+    <div class="stack" data-state="admin admin-stepup">
+      <h1 class="page">Give this terminal admin rights?</h1>
+      <p>It asks for admin rights for one hour. Approve only if you just ran <code>baton login --admin</code> and your terminal shows this code:</p>
       <p class="code"><span aria-hidden="true">KRTN-PWQL</span><span class="vh">Code K R T N, P W Q L</span></p>
-      <form class="panel" onsubmit="return false">
-        <div class="panel-body stack">
-          <dl class="facts"><dt>Device</dt><dd>lea-mbp, signed in Nov 2</dd><dt>Rights</dt><dd>Admin and read, until 11:41 (one hour). Not accepted from chats or agents’ tokens.</dd><dt>Requested</dt><dd>10:41 from Spain</dd><dt>Expires</dt><dd>10:51 (in 9 min)</dd><dt>Account</dt><dd>Lea Park · Acme admin</dd></dl>
-          <div class="stepup" data-state="admin-stepup" role="status">
-            <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
-            <p>baton asks for this before giving admin rights. Your last sign-in was at 08:10; this needs one from the last 15 minutes. You come back to this page with the same code.</p>
-            <div class="actions"><a class="btn primary" href="?state=admin">Sign in with Acme ID</a></div>
-          </div>
-          <div class="actions" data-state="admin"><a class="btn" href="?state=denied">Deny</a><a class="btn primary" href="?state=admin-approved">Approve admin rights</a></div>
-        </div>
-      </form>
+      <dl class="facts"><dt>Device</dt><dd>lea-mbp, signed in Nov 2</dd><dt>Rights</dt><dd>Admin and read, until 11:41. Not accepted from chats or agents’ tokens.</dd><dt>Asked</dt><dd>10:41, from Spain</dd><dt>Account</dt><dd>Lea Park, an Acme admin</dd></dl>
+      <div class="stepup" data-state="admin-stepup" role="status">
+        <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+        <p>Admin rights need a sign-in from the last 15 minutes; yours was at 08:10. You come back here with the same code.</p>
+        <div class="actions"><a class="btn primary" href="?state=admin">Sign in with Acme ID</a></div>
+      </div>
+      <div class="actions" data-state="admin"><a class="btn" href="?state=denied">Deny</a><a class="btn primary" href="?state=admin-approved">Approve admin rights</a></div>
     </div>
-    <div class="stack" data-state="admin-approved" data-label="Admin rights approved"><p class="done-mark" style="color:var(--success-ink)"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span style="font:var(--type-title-lg)">lea-mbp has admin rights until 11:41</span></p><p>Go back to your terminal. The rights end after one hour; run <code>baton login --admin</code> again when you need them.</p></div>
-    <div class="stack" data-state="admin-not-admin" data-label="Admin rights, reader not an admin"><h1>Only Acme admins can approve this</h1><p>This terminal asks for admin rights, and you sign in as Ana Ruiz, who is not an Acme admin. Nothing was approved.</p><p>If you did not run <code>baton login --admin</code>, tell Omar Haddad or Lea Park, Acme’s admins.</p></div>
-    <div class="stack" data-state="admin-unregistered" data-label="Admin rights, device not signed in"><h1>Sign this device in first</h1><p>Admin rights go only to a device that is already signed in. Run <code>baton login</code> on it, approve it, then run <code>baton login --admin</code>.</p></div>
-    <div class="stack" data-state="enter" data-label="No code in the link">
-      <h1>Sign in a device</h1>
-      <label class="field" for="code">Enter the code your terminal shows <span class="hint">8 letters. The hyphen and letter case do not matter.</span><input id="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" style="font:var(--type-code);font-size:18px;letter-spacing:.1em"></label>
+    <div class="stack" data-state="admin-approved"><p class="done-mark"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>lea-mbp has admin rights until 11:41</span></p><p>Go back to your terminal. Run <code>baton login --admin</code> again when you need them after that.</p></div>
+    <div class="stack" data-state="admin-not-admin"><h1 class="page">Only Acme admins can approve this</h1><p>This terminal asks for admin rights, and you are signed in as Ana Ruiz, who is not an admin. Nothing was approved.</p><p class="muted">If you did not run <code>baton login --admin</code>, tell Omar Haddad or Lea Park, Acme’s admins.</p></div>
+    <div class="stack" data-state="admin-unregistered"><h1 class="page">Sign this device in first</h1><p>Admin rights go only to a device that is signed in. Run <code>baton login</code> on it, approve it, then run <code>baton login --admin</code>.</p></div>
+    <div class="stack" data-state="enter">
+      <h1 class="page">Sign in a device</h1>
+      <label class="field">The code your terminal shows<input class="code-input" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"><span class="hint">8 letters; the hyphen and letter case do not matter</span></label>
       <div class="actions"><a class="btn primary" href="?state=ask">Continue</a></div>
     </div>
-    <div class="stack" data-state="wrong" data-label="Wrong code">
-      <h1>Sign in a device</h1>
-      <label class="field" for="code2">Enter the code your terminal shows<input id="code2" type="text" value="WDJB-MJHX" aria-invalid="true" aria-describedby="code2-err" style="font:var(--type-code);font-size:18px;letter-spacing:.1em"></label>
-      <p class="banner danger" id="code2-err" role="alert" style="margin:0"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><span>No sign-in waits for WDJB-MJHX. Check the code in your terminal.</span></p>
+    <div class="stack" data-state="wrong">
+      <h1 class="page">Sign in a device</h1>
+      <label class="field">The code your terminal shows<input class="code-input" type="text" value="WDJB-MJHX" aria-invalid="true" aria-describedby="code2-err"><span class="error" id="code2-err"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg>No sign-in waits for WDJB-MJHX. Check the code in your terminal.</span></label>
       <div class="actions"><a class="btn primary" href="?state=ask">Continue</a></div>
     </div>
-    <div class="stack" data-state="approved" data-label="Approved"><p class="done-mark" style="color:var(--success-ink)"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span style="font:var(--type-title-lg)">ana-mbp is signed in</span></p><p>Go back to your terminal; you can close this tab.</p></div>
-    <div class="stack" data-state="denied" data-label="Denied"><h1>Sign-in denied</h1><p>Nothing was signed in. If you did not run <code>baton login</code>, tell your admin.</p></div>
-    <div class="stack" data-state="expired" data-label="Expired"><h1>This code expired</h1><p>It expired at 10:51. Run <code>baton login</code> again for a new one.</p></div>
-    <div class="stack" data-state="locked" data-label="Locked after 5 tries"><h1>This code is locked</h1><p>It was tried 5 times without a match. Run <code>baton login</code> again for a new one.</p></div>
-    <div class="stack" data-state="used" data-label="Already used"><h1>This code was already used</h1><p>It signed in a device at 10:43. If that was not you, revoke the device now.</p><a class="btn" href="devices.html">Open devices</a></div>
+    <div class="stack" data-state="approved"><p class="done-mark"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>ana-mbp is signed in</span></p><p>Go back to your terminal; you can close this tab.</p></div>
+    <div class="stack" data-state="denied"><h1 class="page">Sign-in denied</h1><p>Nothing was signed in. If you did not run <code>baton login</code>, tell your admin.</p></div>
+    <div class="stack" data-state="expired"><h1 class="page">This code ran out</h1><p>It ended at 10:51. Run <code>baton login</code> again for a new one.</p></div>
+    <div class="stack" data-state="locked"><h1 class="page">This code is locked</h1><p>It was tried 5 times without a match. Run <code>baton login</code> again for a new one.</p></div>
+    <div class="stack" data-state="used"><h1 class="page">This code was already used</h1><p>It signed in a device at 10:43. If that was not you, revoke the device now.</p><div><a class="btn" href="devices.html">Open devices</a></div></div>
   </div>
 </main>
 <script src="proto.js"></script>

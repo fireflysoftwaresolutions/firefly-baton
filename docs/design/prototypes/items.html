@@ -3,56 +3,96 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Work items · Payments · baton</title>
+<title>Work, as a list · EU fee launch · baton</title>
 <link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="items">
+<body data-nav="work" data-project="eu-fee-launch">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
 <header data-shell-top></header>
 <nav data-shell-side></nav>
 <main id="main">
-  <div class="page-head"><div class="titles"><h1>Work items</h1>
-    <p class="answer" data-state="full" data-label="Now">5 items in Now. 1 is blocked; 1 waits for review.</p>
-    <p class="answer" data-state="empty" data-label="Empty bucket">Nothing in Now.</p>
-    <p class="answer" data-state="none" data-label="No items at all">No work items in Payments yet.</p>
-    <p class="answer" data-state="loading" data-label="Loading">Loading work items…</p>
-  </div>
-  <p class="sub" style="align-self:end">To change an item, run <code>baton task edit</code> or ask your agent.</p></div>
+  <span data-state-label="full|Open work"></span><span data-state-label="nomatch|Search matches nothing"></span><span data-state-label="loading|Loading"></span><span data-state-label="empty|No work yet"></span>
 
-  <nav class="tabs" aria-label="Buckets">
-    <a href="#" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Now <span class="muted">5</span></a>
-    <a href="#"><svg class="i" aria-hidden="true"><use href="#i-arrow-right"/></svg>Next <span class="muted">12</span></a>
-    <a href="#"><svg class="i" aria-hidden="true"><use href="#i-calendar-clock"/></svg>Later <span class="muted">31</span></a>
-    <a href="#"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</a>
-  </nav>
-  <div class="filters" data-state="full empty">
-    <button class="filter" type="button">Type</button><button class="filter" type="button">State</button><button class="filter" type="button">Label</button><button class="filter" type="button">Assignee</button>
-    <label class="check" style="align-items:center"><input type="checkbox"> Has a blocker</label>
+  <!-- The same question as the board, as one list: what is open, who has it, and what is in the way? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Work</h1>
+      <p class="context" data-state="full">13 open items in EU fee launch, 2 with nobody on them</p>
+      <p class="context" data-state="nomatch">No open item matches “volumes DE”</p>
+      <p class="context" data-state="loading" role="status">Loading the work…</p>
+      <p class="context" data-state="empty">EU fee launch has no work items yet</p>
+    </div>
+    <div class="page-actions">
+      <nav class="seg" aria-label="View"><a href="work.html"><svg class="i" aria-hidden="true"><use href="#i-square-kanban"/></svg><span class="btn-text">Board</span></a><a href="items.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span class="btn-text">List</span></a></nav>
+      <button class="btn" type="button" popovertarget="pop-filter"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg>Filter</button>
+      <button class="btn primary" type="button" data-toast="The new work item opens in its own page in the console.">Add work item</button>
+    </div>
+  </header>
+
+  <div class="toolbar" data-state="full nomatch">
+    <label class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span class="vh">Find work</span><input type="search" placeholder="Find work by its title or id"></label>
+    <span class="end muted" data-state="full">By state, then the board’s order</span>
   </div>
 
-  <label class="sortbar" data-state="full">Sort by <select style="width:auto"><option>Due date</option><option>Title</option><option>State</option></select></label>
-  <section class="panel" data-state="full">
-    <table class="table responsive">
-      <caption class="vh">Work items in Now, Payments</caption>
-      <thead><tr><th scope="col">Item</th><th scope="col"><button class="th-btn" type="button" aria-label="Title, sort">Title</button></th><th scope="col">State</th><th scope="col">Assignee</th><th scope="col">Lock</th><th scope="col" aria-sort="ascending"><button class="th-btn" type="button">Due <svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button></th></tr></thead>
-      <tbody>
-        <tr><td class="id" data-label="Item"><a href="item.html">T-ihu5cyodam75</a></td><td data-wide><a href="item.html">Refunds API</a> <span class="tag">refunds</span> <span class="tag">api</span></td><td data-label="State"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></td><td data-label="Assignee">Ana Ruiz</td><td data-label="Lock"><span class="row" style="gap:4px"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/refunds</code></span></td><td data-label="Due"><time datetime="2026-12-23">Dec 23</time></td></tr>
-        <tr class="child"><td class="id" data-label="Item"><a href="item.html">T-ihu5d0k2m9qa</a></td><td data-wide><a class="row" style="gap:6px" href="item.html"><svg class="i" aria-hidden="true"><use href="#i-corner-down-right"/></svg>Refund webhook retries</a><div class="under">Blocked: waits for the bank’s refund sandbox (Ben Okafor, Dec 20)</div></td><td data-label="State"><span class="chip t-blocked"><svg class="i" aria-hidden="true"><use href="#i-octagon-alert"/></svg>Blocked</span></td><td data-label="Assignee">Ben Okafor</td><td class="muted" data-label="Lock">no lock</td><td data-label="Due">no due date</td></tr>
-        <tr><td class="id" data-label="Item"><a href="item.html">B-ihu5c9r1x7te</a></td><td data-wide><a href="item.html">Fee rounding for JPY</a> <span class="tag">fees</span></td><td data-label="State"><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg>In review</span></td><td data-label="Assignee">Ben Okafor</td><td data-label="Lock"><span class="row" style="gap:4px"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>fix/jpy</code></span></td><td data-label="Due"><time datetime="2026-12-22">Dec 22</time></td></tr>
-        <tr><td class="id" data-label="Item"><a href="item.html">F-ihu5bb20xqpm</a></td><td data-wide><a href="item.html">Partial refunds</a><div class="under">in Refunds API</div></td><td data-label="State"><span class="chip t-ready"><svg class="i" aria-hidden="true"><use href="#i-circle"/></svg>Ready</span></td><td class="muted" data-label="Assignee">Payments team</td><td class="muted" data-label="Lock">no lock</td><td data-label="Due"><time datetime="2026-01-09">Jan 9</time></td></tr>
-        <tr><td class="id" data-label="Item"><a href="item.html">T-ihu5a7n4cz1d</a></td><td data-wide><a href="item.html">Ledger export paging</a></td><td data-label="State"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></td><td data-label="Assignee">Lea Park</td><td data-label="Lock"><span class="row" style="gap:4px"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/export-paging</code></span></td><td data-label="Due">no due date</td></tr>
-      </tbody>
-    </table>
+  <section class="region" aria-labelledby="list-t" data-state="full">
+    <h2 class="vh" id="list-t">Open work</h2>
+    <div class="card list work-list"><div class="row-head" aria-hidden="true"><span>Work</span><span>State</span><span>Responsible</span><span>Due</span><span>Milestone</span></div><div class="row-list lined" data-rows id="work-list"></div></div>
   </section>
-  <section class="panel" data-state="empty"><div class="empty"><h2>How items get here</h2><p>Items move here when someone starts them.</p><div class="cmd"><code>baton task start T-…</code><button class="btn quiet" type="button" data-copy="baton task start"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></section>
-  <section class="panel" data-state="none"><div class="empty"><h2>Add or import items</h2><p>Add one from your terminal, or import your devkit handoff repository with every item and its history.</p><div class="cmd"><code>baton task add "Refunds API"</code><button class="btn quiet" type="button" data-copy='baton task add "Refunds API"'><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><div class="cmd"><code>baton import devkit ~/Development/.handoff</code><button class="btn quiet" type="button" data-copy="baton import devkit ~/Development/.handoff"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></section>
-  <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading work items"><div class="skel-row"><span class="skel w80"></span></div><div class="skel-row"><span class="skel w60"></span></div><div class="skel-row"><span class="skel w80"></span></div></section>
+
+  <section class="region skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading">
+    <div class="card list work-list"><div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="trunc">A work item’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Jan 9</span></span><span class="cell"><span class="trunc">A milestone</span></span></div>
+      <div class="row-item"><span class="cell"><span class="trunc">A work item’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Jan 9</span></span><span class="cell"><span class="trunc">A milestone</span></span></div>
+      <div class="row-item"><span class="cell"><span class="trunc">A work item’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Jan 9</span></span><span class="cell"><span class="trunc">A milestone</span></span></div>
+    </div></div>
+  </section>
+
+  <section class="empty" data-state="nomatch" aria-labelledby="nm-t">
+    <h2 id="nm-t">Nothing open matches “volumes DE”</h2>
+    <p>EU fee volumes and Volume check for NL are open. Search for fewer words, or look in closed work.</p>
+    <div class="page-actions"><button class="btn" type="button">Clear the search</button><button class="btn quiet" type="button">Search closed work too</button></div>
+  </section>
+  <section class="empty" data-state="empty" aria-labelledby="em-t">
+    <h2 id="em-t">Add the first piece of work</h2>
+    <p>A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository.</p>
+    <div class="page-actions"><button class="btn" type="button" data-copy="baton import ~/Development/.handoff --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span> the import command</button></div>
+  </section>
 </main>
 </div>
+
+<div id="pop-filter" class="pop" popover role="dialog" aria-labelledby="pop-filter-t">
+  <header><div class="t"><h3 id="pop-filter-t">Filter the work</h3></div></header>
+  <label class="field">Responsible<select><option>Anyone</option><option>Me and my agents</option><option>Nobody</option><option>Payments team</option></select></label>
+  <label class="field">Milestone<select><option>Any</option><option>Pricing proposal, due Jan 15</option><option>Public launch, due Feb 2</option></select></label>
+  <label class="field">State<select><option>Open</option><option>Closed</option><option>Any</option></select></label>
+  <footer><button class="btn" type="button" popovertarget="pop-filter" popovertargetaction="hide">Done</button></footer>
+</div>
+
+<script src="fixture-work.js"></script>
+<script>
+// One column template for the whole list: work, state, responsible, due, milestone (prototype only; listItems).
+(() => {
+  const W = window.WORK;
+  const order = ['ready', 'doing', 'blocked', 'review', 'done', 'backlog'];
+  const chips = {backlog: ['t-backlog', 'circle-dashed', 'Backlog'], ready: ['t-ready', 'circle', 'Ready'], doing: ['t-in-progress', 'circle-play', 'In progress'], blocked: ['t-blocked', 'octagon-alert', 'Blocked'], review: ['t-in-review', 'scan-eye', 'In review'], done: ['t-done', 'circle-check', 'Done']};
+  const icon = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const rows = W.items.filter(i => i.state !== 'done').sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)).map(it => {
+    const [c, i, l] = chips[it.state];
+    return `<div class="row-item">
+      <span class="cell">${icon(W.kinds[it.kind][1])}<a class="row-link" href="${it.kind === 'research' ? 'item-research.html' : 'item.html'}" data-tip="${it.id}">${it.title}</a></span>
+      <span class="cell" data-label="State"><span class="chip ${c}">${icon(i)}<span>${l}</span></span></span>
+      <span class="cell" data-label="Responsible">${W.mark(it.who)}<span class="trunc">${W.name(it.who)}</span></span>
+      <span class="cell" data-label="Due">${it.overdue ? `<span class="warn-text">Overdue, ${it.due}</span>` : `<span class="trunc">${it.due || 'No date'}</span>`}</span>
+      <span class="cell" data-label="Milestone"><span class="trunc">${it.milestone || 'None'}</span></span>
+    </div>`;
+  }).join('');
+  document.getElementById('work-list').innerHTML = rows;
+})();
+</script>
 <script src="proto.js"></script>
 </body>
 </html>

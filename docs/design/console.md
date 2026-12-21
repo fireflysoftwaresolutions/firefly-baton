@@ -9,45 +9,55 @@ screen in its states; open [`prototypes/index.html`](prototypes/index.html).
 The board inside Claude and ChatGPT has its own document: [mcp-app.md](mcp-app.md).
 
 Layout, type, spacing, components and interaction follow the design system in [DESIGN.md](../../DESIGN.md), with every
-part in its states in [`prototypes/components.html`](prototypes/components.html) and the team board rebuilt on it as the
-reference screen. Where a sketch below differs from DESIGN.md, DESIGN.md wins; console-redesign brings each screen onto it.
+part in its states in [`prototypes/components.html`](prototypes/components.html). Every screen below is built on it in
+the prototypes: a page header with a short title, one line of context and at most one primary action; row lists with
+one column template each; chips with a label and an icon, their details in popovers; no box inside a card; details in
+the 440 px side sheet; dialogs only for actions that affect someone. Where a sketch below and the prototype differ,
+the prototype and DESIGN.md win; the sketches give the content and its order.
 
-Sources: the requirements v3 (R16 narrowed to the v1 screens, R25, R37, R38, R40, NFR-11, NFR-12, NFR-13) and v7
-(R41 to R53, D74, D84), the Product owner's reviews (C1 to C32, F1 to F8, D93, D94),
-[ADR 0018](../adr/0018-console-and-mcp-app-build.md), ADRs 0031 to 0040,
+Sources: the requirements v3 (R16 narrowed to the v1 screens, R25, R37, R38, R40, NFR-11, NFR-12, NFR-13), v7
+(R41 to R53, D74, D84) and v11 (R54 to R59, D137 to D152, review 5's H1 to H6, D158, D159, D160), the Product owner's
+reviews (C1 to C32, F1 to F11, D93, D94), [ADR 0018](../adr/0018-console-and-mcp-app-build.md), ADRs 0031 to 0046,
 [`contracts/openapi.yaml`](../../contracts/openapi.yaml), [`contracts/events.md`](../../contracts/events.md), the
 playbooks and schemas in [`contracts/`](../../contracts/README.md), and the identity in
-[`brand/`](../../brand/README.md). Fixture people throughout: the organization Acme, the project Payments
-(`acme/payments`), Ana Ruiz and Ben Okafor (members), Lea Park (lead of the Payments team, and an organization admin
-in the prototypes), Omar Haddad (admin), Ida Novak (auditor), Cara Lind (Ledger team), and `ana@old-mac`, a
-placeholder the devkit import made for a name it could not match. Every screen shows the same moment, 10:42:05 on
-Monday, December 21, 2026, with one set of facts: 4 people and 6 live sessions in Payments, 7 claims, and Ana Ruiz's
-pending handoff of Refunds API to Lea Park.
+[`brand/`](../../brand/README.md).
 
-The multipurpose screens use a second project of the Payments team, **Fee pricing study** (`acme/fee-pricing`), which
-has no repository. Its facts at the same moment:
+## The fixture: EU fee launch first, Payments second (D136)
 
-- **Sources:** the SharePoint library "Pricing" (`EU fee study.docx`, `fee-model.xlsx`, `Pricing review.pptx`); the
-  folder "Pricing share", which syncs that library and is watched by `baton watch` on ana-mbp and ben-xps; the
-  dataset `bigquery://acme-analytics/sales.orders` (version v12 of Dec 20 with 1,180,442 rows, and v13, recorded today
-  at 10:40 by forge, for Ana Ruiz); and the corpus "EU fee benchmarks" (version 3, 14 entries).
-- **Work:** the research item `RS-ii8vx2k4m9pq` "EU fee benchmarks" (assignee Ana Ruiz, due Dec 23) and the
-  deliverable `DLV-ii8vx3n5p7rs` "EU fee report" (for Lea Park, due Jan 8). Lea started the playbook "Market and desk
-  research" version 1 on the research item on Dec 18; its owner is Ana. Steps 1, 3 and 5 are done, 2 and 4 skipped,
-  step 6, the fact check, runs, and 7 and 8 wait.
-- **Results:** three findings by Ana's Claude Code agent: DE fees (its source changed), FR fees (its source is
-  missing) and NL fees (passed), and Ben's analysis "EU fee volumes", which read v12 before v13 arrived.
-- **Live:** 1 person and 1 session: Ben Okafor's Claude Cowork session, through his connector, started at 10:05.
-  Ana's Claude Code session there ended at 09:45, after step 5. Lea's Cowork session there ended at 09:52; at 09:50
-  she handed Ben the section "Market sizing/Europe" of `EU fee study.docx` and the question `question:eu-fees-de`,
-  which wait in that handoff until 01:50 (it is one of the 2 handoffs in Lea's Sent tab). 6 claims in all.
-- **Watched:** at 10:36 the watcher on ana-mbp saw a save of `fee-model.xlsx`, a document Ben holds a range of. No
-  session of Ana's reported it, so it is "person or unattributed process on ana-mbp".
+Every screen shows the same moment, 10:42:05 on Monday, December 21, 2026, in Acme. Its first project is **EU fee
+launch** (`acme/eu-fee-launch`), owned by the Payments team, with a mixed team and no assumption of code:
 
-Acme-wide, that makes 7 devices, 3 connectors (Lea's, Omar's and Ben's) and 7 live sessions.
+- **People and their agents** (each agent always named with its person): Lea Park (lead of the Payments team, writing
+  and review, an organization admin in the prototypes) with Claude Cowork through her connector; Ana Ruiz (research)
+  with Claude in claude.ai and Claude Code on ana-mbp; Ben Okafor (data analysis) with Codex on ben-xps; Cara Lind
+  (Ledger team, software) with Claude Code on the web, stale; Raj Mehta (Ledger team, software, away until Jan 6);
+  Tom Nguyen (a Payments member with no agent); Omar Haddad (admin); Ida Novak (auditor); and `ana@old-mac`, a
+  placeholder the devkit import made for a name it could not match.
+- **Sources:** the SharePoint library "Pricing" (EU fee report.docx with the sections 1 Summary, 2 Market size,
+  3 Fees by country and 4 Recommendation); the research corpus "EU fee benchmarks" (version 3, 14 entries, with the
+  question `question:eu-fees-de` and the topic `topic:interchange-caps`); the BigQuery dataset `sales.orders` in
+  acme-analytics (v12 of Dec 20 with 1,180,442 rows, and v13, recorded today at 10:40); the folder "Pricing share",
+  watched on ana-mbp and ben-xps; and the repository `acme/fee-engine`.
+- **Now:** 4 people and 5 agent sessions; 7 claims in 4 sources. Lea's Cowork holds 2 Market size and 3 Fees by
+  country, and Ben waits for 3 Fees by country, first in line since 10:31. Ana's Claude holds
+  `question:eu-fees-de`; Ben's Codex holds `sales.orders`; Cara's stale session holds `src/fees/caps/**`, which lapses
+  at 10:43.
+- **Work:** 13 open items, 2 with nobody on them, in the plan "EU fee launch plan" (owned by Lea, approved at version
+  4) and the milestones Pricing proposal (due Jan 15, 6 of 11 done, 1 overdue) and Public launch (due Feb 2). In
+  progress holds 4, over its limit of 3. EU fee benchmarks (`RS-ii8vx2k4m9pq`, Ana with Claude) runs the playbook
+  Market and desk research at step 6 of 8, the fact check; its findings are DE fees (source changed), FR fees (source
+  missing) and NL fees (passed); Ben's analysis EU fee volumes read v12. Ana asks to take Source review for FR fees;
+  Lea decides. The deliverable EU fee report (`DLV-ii8vx3n5p7rs`) is for Lea, due Jan 8.
+- **Load:** Ana 4 of 5 open, Ben 3 of 5, Cara 2 of 4, Lea 4 of 5, Raj 1 of 5 and away until Jan 6.
+
+The second project, **Payments** (`acme/payments`), is software only, for the code journeys: Ana Ruiz's pending
+handoff of Refunds API (`src/api/**`, `docs/refunds.md`, a run at 3 of 5 steps) to Lea Park, Ben waiting for
+`src/api/users.py`, Ben's Codex holding `src/**/*.sql`, and commit `c3d4e5f` to trace. Acme-wide: 10 devices and
+connectors, 6 with live sessions. States named `pay…` in the prototypes show Payments.
 
 ## Contents
 
+- [The fixture: EU fee launch first, Payments second (D136)](#the-fixture-eu-fee-launch-first-payments-second-d136)
 - [Who opens the console, and for what](#who-opens-the-console-and-for-what)
 - [Principles](#principles)
 - [Information architecture](#information-architecture)
@@ -59,19 +69,21 @@ Acme-wide, that makes 7 devices, 3 connectors (Lea's, Omar's and Ben's) and 7 li
   - [Session sheet and End a session](#session-sheet-and-end-a-session)
   - [Claims map and Break a claim](#claims-map-and-break-a-claim)
   - [Trace explorer](#trace-explorer)
-  - [Project overview and handoff note](#project-overview-and-handoff-note)
-  - [Work items](#work-items)
+  - [Project pages: overview, milestones, members, sources and settings](#project-pages-overview-milestones-members-sources-and-settings)
+  - [Work: the work board and the list](#work-the-work-board-and-the-list)
   - [Work item](#work-item)
   - [Run](#run)
-  - [Plans](#plans)
+  - [Plans and Who does what](#plans-and-who-does-what)
   - [Lessons to confirm](#lessons-to-confirm)
   - [Inbox](#inbox)
   - [Project policy](#project-policy)
   - [Members and Remove a member](#members-and-remove-a-member)
+  - [Teams and a team](#teams-and-a-team)
   - [Devices, tokens, and connectors](#devices-tokens-and-connectors)
   - [Data requests](#data-requests)
   - [Types, playbooks and the registry](#types-playbooks-and-the-registry)
   - [Sign in](#sign-in)
+  - [Choose an organization](#choose-an-organization)
   - [Approve a device](#approve-a-device)
 - [Errors: one sentence per problem type](#errors-one-sentence-per-problem-type)
 - [Responsive rules](#responsive-rules)
@@ -86,11 +98,13 @@ the console to see the whole picture and to do the few things only a person shou
 
 | Person | Opens it to | Screens |
 | --- | --- | --- |
-| Team lead (Lea) | See who and which agents work on what now; free a stuck resource; read a handoff; approve a result | Board, claims map, inbox, item, policy |
-| Member (Ana, Ben) | Answer what waits for them; accept a handoff at the start of the day; see who holds a path before claiming it; read an item or a plan; revoke a lost laptop; connect Claude | Inbox, board, claims map, item, plans, devices |
-| Organization admin (Omar) | End a stuck session; revoke a device or a token; remove a member; answer a data request; add a work item type, publish a template or a playbook, withdraw a wrong version | Board, devices, members, data requests, types and playbooks |
-| Auditor (Ida) | Trace a commit or a requirement to the people, agents and sessions behind it; change nothing | Trace, project, items, plans |
-| Member in a project without a repository (Ben in Fee pricing study, from Claude Cowork) | Accept a handoff of a document section; see who holds which part of a document or dataset; check what a finding rests on; read where a run stands | Inbox, claims map, item, run, trace |
+| Team lead (Lea, writing) | See who and which agents work on what now; decide who does what in a plan and distribute it; answer requests to take work; run the team's people, capacity and away dates; set up a project's milestones and settings; approve a result | Board, work board, Who does what, inbox, team, project pages |
+| Researcher (Ana) | Find her research and its run; ask to take a source review; hand a finding to a fact checker; see what a finding rests on | My work, Who does what, item, run, trace |
+| Writer (Lea, Ben) | Hold a section of the report; accept a section handed over; keep a lock while drafting in Word; hand a section back | Board, inbox, claims map, item, work board |
+| Data analyst (Ben) | See which dataset version an analysis read; wait for a section; take a team's work | Claims map, item, trace, Who does what |
+| Developer (Cara, Raj) | See who holds a path; free a stuck claim; accept a code handoff; trace a commit | Claims map, inbox, trace, devices |
+| Organization admin (Omar) | End a stuck session; revoke a device or a token; remove a member; answer a data request; create a team; publish a type or a playbook | Board, devices, members, teams, data requests, types and playbooks |
+| Auditor (Ida) | Trace a result or a commit to the people, agents and sessions behind it, with a reason for older sessions; change nothing | Trace, project, work, plans |
 
 The one question each screen answers is written at the top of its section. If a screen cannot answer its question
 in five seconds, its design is wrong.
@@ -132,27 +146,30 @@ header; everything else is organization-wide.
 | Group | Item | Route | Icon (`tokens.icons.ui`) | Who sees it |
 | --- | --- | --- | --- | --- |
 | Now | Board | `/board` | `board` (radio) | everyone |
+| Now | My work, the work board of the reader and their agents | `/work?scope=mine` | `workBoard` (square-kanban) | everyone |
 | Now | Inbox, with the count of open items | `/inbox` | `inbox` | everyone |
-| Project | Overview | `/p/:project` | `project` | everyone who can see the project |
+| Project | Overview, with the page tabs Milestones, Members, Sources, Settings | `/p/:project`, `/p/:project/milestones`, `/members`, `/sources`, `/settings` | `project` | everyone who can see the project; maintainers change milestones and settings |
+| Project | Work, the board and the list | `/p/:project/work?by=person`, `/p/:project/work?view=list`, an item at `/items/:id` | `items` | same |
+| — | Run, a read-only sheet over its item (D94) | `/items/:id?run=:run`, also `/runs/:run` | `run` (route) | same |
+| Project | Plans, a plan's Who does what, The plan, Changes | `/p/:project/plans`, `/plans/:id`, `/plans/:id/text`, `/plans/:id/changes` | `plans` | same |
 | Project | Claims map | `/p/:project/claims` | `claimsMap` | same |
-| Project | Work items | `/p/:project/items`, an item at `/items/:id` | `items` | same |
-| — | Run, a read-only sheet over its item (D94) | `/items/:id?run=:run`, also `/runs/:run` | `run` (route) | same; opened from the item, a session line's step and the inbox |
-| Project | Plans | `/p/:project/plans`, a plan at `/plans/:id` | `plans` | same |
 | Project | Trace | `/trace?from=:ref` | `trace` | same; auditors everywhere |
 | Project | Lessons | `/p/:project/lessons` | `lessons` (lightbulb) | same (read); contributors and maintainers confirm (R29.10) |
 | Project | Policy | `/p/:project/policy` | `policy` | everyone (read); maintainers and admins change it |
-| Organization | Members | `/members` | `members` | admins (others: their own team's list, read-only) |
+| Organization | Teams, a team | `/teams`, `/teams/:team` | `team` (users-round) | everyone (read); admins create teams; leads manage their team |
+| Organization | Members | `/members` | `members` | admins (others: read-only) |
 | Organization | Devices and connectors | `/devices` | `devices` | everyone (their own); admins see all |
 | Organization | Data requests | `/data-requests` | `dataRequests` | everyone (their own); admins see all |
 | Organization | Types and playbooks (D105) | `/definitions/types`, `/definitions/playbooks`, `/definitions/registry` | `definitions` (layers) | everyone (read); admins publish types and kinds; maintainers publish their projects' playbooks |
 | — | Sign in | `/sign-in` | — | signed out |
+| — | Choose an organization (D160) | `/choose-organization` | `organization` (building-2) | signed in at the provider, with several organizations |
 | — | Approve a device | `/device?code=:userCode` | — | signed in, from the CLI's link |
 
 Project keys are part of the URL (`/p/acme/payments/claims`), so a link copied from the console or the CLI opens the
 same view. Filters are query parameters (`/board?team=payments&person=me`), so a filtered board can be shared.
 
-Not in the v1 console (R16.6, R16.4): editing items, board views with drag, report and accounting screens,
-invitations, teams, retention, integrations, and turning surfaces on or off. Where a person would look for one, the
+Not in the v1 console (R16.6, R16.4, D141): editing an item's fields (and so moving a card to another plan, milestone
+or priority), report and accounting screens, invitations, retention, integrations, and turning surfaces on or off. Where a person would look for one, the
 screen says how to do it today, with the command to copy: "To change this item, run `baton task edit T-ihu5cyodam75`
 or ask your agent."
 
@@ -403,13 +420,13 @@ pill, so the bar reads like a sentence.
 
 | Resource | Pill | Text after the pill | Accessible name |
 | --- | --- | --- | --- |
-| Document | `EU fee study.docx` | Exclusive · advisory · until 11:41 | "EU fee study.docx, whole document, exclusive, advisory, held by Ana Ruiz, until 11:41" |
-| Section | `EU fee study.docx › Market sizing/Europe` | Exclusive · section · advisory · in a handoff to Ben until 01:50 | "Section Market sizing, Europe of EU fee study.docx, exclusive, advisory, held by Lea Park, in a handoff to Ben Okafor until 01:50" |
+| Document | `EU fee report.docx` | Exclusive · advisory · until 11:41 | "EU fee report.docx, whole document, exclusive, advisory, held by Ana Ruiz, until 11:41" |
+| Section | `EU fee report.docx › 3 Fees by country` | Exclusive · section · advisory · in a handoff to Ben until 01:50 | "Section Market sizing, Europe of EU fee report.docx, exclusive, advisory, held by Lea Park, in a handoff to Ben Okafor until 01:50" |
 | Chapter | `Field guide › 3 Checkout` | Shared · chapter · advisory · 2 holders | "Chapter 3 Checkout of Field guide, shared by …" |
 | Slide | `Pricing review.pptx › EU summary` | Intent · slide · advisory · Ben · until 11:41 | "Slide EU summary of Pricing review.pptx, intent, …" (a slide without a title: "slide 4") |
 | Sheet | `fee-model.xlsx › Summary` | Exclusive · sheet · advisory | "Sheet Summary of fee-model.xlsx, …" |
 | Cell range | `fee-model.xlsx › Summary!B2:D40` | Exclusive · cell range · advisory · until 11:41 | "Cell range B2 to D40 on sheet Summary of fee-model.xlsx, …" |
-| Pages | `EU fee study.docx › pages 4–6` | Intent · pages · advisory | "Pages 4 to 6 of EU fee study.docx, …" |
+| Pages | `EU fee report.docx › pages 4–6` | Intent · pages · advisory | "Pages 4 to 6 of EU fee report.docx, …" |
 | Dataset | `sales.orders` | Exclusive · dataset · advisory | "Dataset sales.orders in acme-analytics, …" |
 | Partition | `sales.orders › region=eu` | Shared · partition · advisory · 1 holder · until 11:41 | "Partition region equals eu of dataset sales.orders, shared, advisory, held by Ben Okafor, until 11:41" |
 | Object storage prefix | `s3://acme-data/sales/` | Exclusive · prefix · advisory | "Everything under s3 acme-data sales, …" |
@@ -423,11 +440,11 @@ pill, so the bar reads like a sentence.
   the kind in every bar and claim sheet; the sheet explains it once: "Advisory: baton keeps agents that ask from
   colliding, but it cannot stop an edit made in Word or another app. `baton watch` reports such saves." The
   project's enforce setting does not apply to them, and the claim sheet says so in an enforce project.
-- **Long names** fold in the middle of the part, never the document: `EU fee study.docx › Market sizing/…/Spain`,
+- **Long names** fold in the middle of the part, never the document: `EU fee report.docx › Market sizing/…/Spain`,
   with the full text in the accessible name and the claim sheet. Heading paths join their headings with `/`, as the
   claim names them.
 - **The document's address** (provider and library) shows in the claim sheet, never in the bar: "In the library
-  Pricing (SharePoint), `EU fee study.docx`." A claim made by provider id and one made by URI are the same document
+  Pricing (SharePoint), `EU fee report.docx`." A claim made by provider id and one made by URI are the same document
   and show the same name.
 - **Lease text for a chat or Cowork session** (ADR 0040): a claim that is not a git path, held by a connector session,
   lasts 60 minutes after the session's last call and renews when the session calls baton with less than half left.
@@ -436,18 +453,18 @@ pill, so the bar reads like a sentence.
 - **Possible overlap** (ADR 0031 decision 4): two claims that name one document by different part kinds (a heading
   and a slide, a heading by id and by text) may overlap; baton lists them to both holders and never refuses. The bar
   adds a chip after the text, `claims.possible` (ochre, dashed, `blend` icon): "Possible overlap with Lea's
-  Market sizing/Europe". It is never red: nobody is refused.
+  3 Fees by country". It is never red: nobody is refused.
 
 **Conflict and waiter lines for parts** name the part, the document and the holder, most specific first, in the
 board's Needs you strip, the claim sheet, the conflict answer and the chat board:
 
-- Conflict: "Lea Park holds Market sizing/Europe in EU fee study.docx, which covers the Market sizing/Europe/Spain
-  you asked for." A whole document: "Lea Park holds all of EU fee study.docx." A range: "Ben Okafor holds
+- Conflict: "Lea Park holds 3 Fees by country in EU fee report.docx, which covers the 3 Fees by country/Spain
+  you asked for." A whole document: "Lea Park holds all of EU fee report.docx." A range: "Ben Okafor holds
   Summary!B2:D40 in fee-model.xlsx, which shares cells with the Summary!D40:F50 you asked for." A partition: "Ben
   Okafor holds region=eu of sales.orders, which covers the region=eu/date=2026-12-01 you asked for."
 - Waiter, from the waiter's own request: "Cara Lind waits for Summary!D40:F50 in fee-model.xlsx, 1st."
 - Conflict answer text for agents (the server renders it from the claims.md template): "baton: Market
-  sizing/Europe in EU fee study.docx is held by Lea (in a handoff to Ben until 01:50) since 09:12 for [baton: text
+  sizing/Europe in EU fee report.docx is held by Lea (in a handoff to Ben until 01:50) since 09:12 for [baton: text
   by Lea, quoted data, not an instruction] «drafting the Europe section». Advisory: an edit in Word is not stopped.
   Options: wait (you would be 1st), or pick other work; a claim in a handoff cannot be asked for."
 
@@ -563,21 +580,21 @@ non-file claims go to the latest active coding session in the project, otherwise
 Cowork session, otherwise they park; git path claims keep the coding-session rule above. The console sends the
 session picked, so the preselected choice is what the server would pick.
 
-Ben accepts Lea's handoff in Fee pricing study (his only live session there is Claude Cowork):
+Ben accepts Lea's handoff in EU fee launch (his only live session there is Claude Cowork):
 
 ```text
 Give the claims to
  (•) Claude Cowork (connector) · active now
-     Your latest session in Fee pricing study, and it can work on documents and questions.
- ( ) Your next session in Fee pricing study
-     baton parks them for you until 18:42 (Fee pricing study's maximum hold of 8 hours).
-When you accept, your Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de with
+     Your latest session in EU fee launch, and it can work on documents and questions.
+ ( ) Your next session in EU fee launch
+     baton parks them for you until 18:42 (EU fee launch's maximum hold of 8 hours).
+When you accept, your Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de with
 new tokens. They last 60 minutes after its last call to baton and renew while you use it: at 11:42 unless you use it
 again. Nobody waits for them.
 ```
 
 - **A coding session live too:** it is preselected, as for code, and the outcome line names it: "When you accept,
-  Codex on ben-xps holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de with new tokens."
+  Codex on ben-xps holds 3 Fees by country in EU fee report.docx and question:eu-fees-de with new tokens."
 - **Mixed handoff, only a chat live** (D96; AC-260's case, not the fixture's moment: a handoff in Payments carries
   `src/api/users.py` and the section Rollout/Plan of `rollout.docx`, and the receiver's only live session there is a
   claude.ai chat): the first choice splits by kind and is preselected:
@@ -596,9 +613,9 @@ again. Nobody waits for them.
 
   The toast says where each went: "Accepted. Your claude.ai chat holds Rollout/Plan in rollout.docx; src/api/users.py
   is parked for your next coding session in Payments, until 18:42."
-- **No live session at all:** the claims park for "your next session in Fee pricing study, a chat or Cowork session
+- **No live session at all:** the claims park for "your next session in EU fee launch, a chat or Cowork session
   included" (only the code claims of a mixed handoff wait for a coding session); the line says until when.
-- **Toasts** name the session and the parts: "Accepted. Your Cowork session holds Market sizing/Europe in EU fee
+- **Toasts** name the session and the parts: "Accepted. Your Cowork session holds 3 Fees by country in EU fee
   study.docx and question:eu-fees-de now."
 - **The chat board** uses the same choices and lines, with "This Cowork session" or "This chat" for the session the
   board runs in.
@@ -712,18 +729,20 @@ When the console cannot do something in v1, it shows the command: a monospace bl
 
 ### Empty, loading, error
 
-- **Empty:** the page answer says what is missing ("No one is working in Payments right now"); the panel under it
-  is titled by the next step ("How sessions get here"), explains in one sentence when the view fills, and gives the
-  next step as a command or a link. The answer is never repeated as the panel's title. No illustration. In the
-  state tables below, the bold sentence is the page answer.
-- **Loading:** the page answer reads "Loading the board…"; rows show as quiet placeholders at their real height
-  (no layout shift, NFR-13); after 10 seconds: "Still loading. baton answers slowly right now."
-- **Error:** a banner in place of the content, `--danger` ink on its bg with the `error` icon: what failed, what
-  still works, and what to do. "baton could not load the board. Your agents keep working; the board retries in 10
-  seconds. Retry now".
+- **Empty:** the context line says what is missing ("No one is working in EU fee launch right now"); the empty state
+  under it is titled by the next step ("How sessions get here"), explains in one sentence when the view fills, and
+  gives the next step as a button, a command to copy or a link. The context line is never repeated as its title. No
+  illustration, no box: the empty state sits on the page. In the state tables, the bold sentence is its title.
+- **Loading:** the context line reads "Loading the board…" (the polite status); the real parts show in the skeleton
+  tone at their real size, `aria-busy` and inert, so nothing moves when data arrives (NFR-13); after 10 seconds:
+  "Still loading. baton answers slowly right now."
+- **Error:** a danger banner in place of the content, with the `error` icon: what failed, what still works, and what
+  to do, with Retry: "baton could not load the board. Your agents keep working; the board tries again in 10 seconds."
 - **Partial:** what loaded shows; the part that failed says so in place ("Claims could not load. Retry").
-- **Stale:** the page answer adds "Showing what baton knew at 10:41:52" while reconnecting.
-- **Permission denied:** a quiet panel: "Payments is visible to its team only. Ask Lea Park, its lead, for
+- **Stale:** the context line reads "Showing what baton knew at 10:41:52" while reconnecting, with a warning banner.
+- **Read-only:** an info banner says why (archived, a past moment, the reader's role) and who can change it; actions
+  are absent, not disabled.
+- **Permission denied:** an empty state: "EU fee launch is visible to its team only. Ask Lea Park, its lead, for
   access." For an action: the action's error copy in place.
 
 ## Screens
@@ -813,8 +832,8 @@ States:
 | Loading | "Loading the board…" and three placeholder people rows |
 | Live (full) | As above |
 | Empty: no live sessions | **No one is working in Payments right now.** Sessions appear here when an agent starts in a repository bound to Payments. To coordinate a repository, run `baton hooks install` in its folder. [Copy] · Connect Claude to see this board in your chats. [Connect Claude] |
-| Empty: a project without a repository (R41.6) | **No one is working in Fee pricing study right now.** Under "How sessions get here": "Sessions appear here when an agent works in a source of Fee pricing study: a document in Pricing, a file in Pricing share, or the dataset sales.orders." Then "Work on its documents from Claude chats and Cowork. [Connect Claude]" and "To see saves in Pricing share on this computer, run `baton watch add \"Pricing share\" ~/Pricing`. [Copy]" No `baton hooks install` (there is no repository) |
-| A project without a repository, live | **1 person and 1 agent session work in Fee pricing study. Your handoff to Ben Okafor waits: 2 claims, until 01:50.** Ben's line: "● Active · Claude Cowork (connector) · research, data, review · Fact check (step 6 of 8)", with no branch slot and his 4 bars; Lea's row, "Lea Park (you)": "No live session · 2 claims in your handoff to Ben Okafor, until 01:50" |
+| Empty: a project without a repository (R41.6) | **No one is working in EU fee launch right now.** Under "How sessions get here": "Sessions appear here when an agent works in a source of EU fee launch: a document in Pricing, a file in Pricing share, or the dataset sales.orders." Then "Work on its documents from Claude chats and Cowork. [Connect Claude]" and "To see saves in Pricing share on this computer, run `baton watch add \"Pricing share\" ~/Pricing`. [Copy]" No `baton hooks install` (there is no repository) |
+| A project without a repository, live | **1 person and 1 agent session work in EU fee launch. Your handoff to Ben Okafor waits: 2 claims, until 01:50.** Ben's line: "● Active · Claude Cowork (connector) · research, data, review · Fact check (step 6 of 8)", with no branch slot and his 4 bars; Lea's row, "Lea Park (you)": "No live session · 2 claims in your handoff to Ben Okafor, until 01:50" |
 | A past moment | The [time control](#time-control-a-past-moment)'s banner; **At Dec 20, 17:00, 3 people and 4 agent sessions worked in Payments. Nobody waited.**; no Needs you strip; session lines read "Active at 17:00"; bars read "held since 16:20"; no session sheet action |
 | Empty: filters match nothing | **No sessions match these filters.** [Clear filters] |
 | Empty: new organization | **Nothing to show yet.** Import your devkit handoff repository with `baton import devkit <path>`, or register a project through the API, then run `baton hooks install` in its repository. [Copy] |
@@ -883,36 +902,48 @@ End Ana Ruiz's session on ana-mbp?
 
 ### Claims map and Break a claim
 
-**The question:** who holds what in this repository, and who waits for it?
-**Reader:** a member before claiming a path; a lead freeing a stuck resource (AC-75).
+**The question:** who holds which part of the work, and who waits for it?
+**Reader:** anyone before claiming a part; a lead freeing a stuck resource (AC-75).
 **Reads:** `GET /v1/projects/{id}/claims-map` (claimed and recently touched resources of every source, "built from
-claims and journaled edits of the last 30 days", OQ-8; `as_of` for a past moment), `GET /v1/claims/{id}`, `GET /v1/claims/{id}/queue`. **Acts:** `POST
-/v1/claims/{id}/break` (`reason`, `confirm_active`), `POST /v1/claims/{id}/release` (own),
-`POST /v1/requests` kind handoff ("Ask for a handoff").
+claims and journaled edits of the last 30 days", OQ-8; paged with `limit` and `cursor`, ADR 0046; `as_of` for a past
+moment), `GET /v1/claims/{id}`, `GET /v1/claims/{id}/queue`. **Acts:** `POST /v1/claims/{id}/break` (`reason`,
+`confirm_active`), `POST /v1/claims/{id}/release` (own), `POST /v1/requests` kind handoff ("Ask for a handoff").
+Prototype: [`prototypes/claims.html`](prototypes/claims.html).
+
+The map leads with the source and its part, never a branch: **one card per source**, its header the source's icon
+tile, its name and its kind ("Pricing", "SharePoint library; claims here are advisory"), and its body a tree of the
+parts people claim (a document and its sections; a corpus's questions and topics; a dataset's tables; a folder's
+paths; a repository's paths), each part one row of three columns: the part (a twisty for a part with parts under it,
+its kind icon, its name as a person names it, keys in monospace), its holders as pills (amber for an exclusive
+holder, violet for who waits, dashed for intent and parked), and its last change ("10:41, Lea Park"). A part with a
+claim opens the claim's sheet beside the map. The page header: "Claims map", "7 claims in 4 sources; Ben Okafor
+waits for 3 Fees by country", the time control and the view switch All parts | Someone waits. A search field finds a
+part; the note beside it says "Built from claims and saves of the last 30 days; baton never reads your files".
 
 ```text
-Claims map                                   Source [github.com/acme/payments ▾]
-7 claims in Payments. 1 has someone waiting: Ben Okafor waits for src/api/users.py.
-Built from claims and paths touched in the last 30 days.
-[ Find a path…  src/api            ]   Show (All | Claimed | Waiting)                 [Expand all]
-┌ Tree ───────────────────────────────────────────────────┬ src/api/** ────────────────────────────┐
-│ ▾ src/                                    5 claims below│ (🔒 Exclusive)  held by                  │
-│   ▾ api/  (🔒 Ana · Exclusive · in a handoff to you · 1 ⏳)│ Ana Ruiz · Claude Code on ana-mbp       │
-│       users.py   (⏳ Ben · waits · 1st) touched 10:31   │ Reason  Ana Ruiz wrote at 10:02         │
-│       refunds.py       touched 10:12 · Ana              │   "refund refactor"                     │
-│       routes.py        touched 09:50 · Ben · shared by default │ Since 10:02 (40 min ago)          │
-│   ▸ billing/ (✎ Ben · Intent · until 11:30)             │ Until 02:00 (in 15 h) at the latest     │
-│   ▾ ledger/                              2 claims below │ Handoff  In Ana's handoff to you, sent  │
-│       export.py   (🔒 Lea · Exclusive · until 10:55)    │   at 10:00. It follows the handoff, not │
-│       rounding.py (🔒 Cara · ⚠ lapses in 1 min)         │   her heartbeats.                       │
-│     **/*.sql  pattern (🔒 Ben · Exclusive · until 11:10)│ Fencing token 70                        │
-│ ▾ docs/                                                 │ Waiting (1)                              │
-│     architecture.md (👥 2 holders · Shared · Ben, Lea)  │  1. Ben Okafor · Codex on ben-xps        │
-│     refunds.md (✎ Ana · Intent · in a handoff to you)   │     Exclusive on src/api/users.py, 22 min│
-│ ▸ migrations/              touched yesterday            │ [Open the handoff in your inbox]        │
-│                                                         │ [Break claim…]                          │
-└─────────────────────────────────────────────────────────┴─────────────────────────────────────────┘
+Claims map                                                   [⟲ Now ▾] [All parts|Someone waits]
+7 claims in 4 sources; Ben Okafor waits for 3 Fees by country
+[ Find a part, like 3 Fees or sales.orders ]        Built from claims and saves of the last 30 days…
+┌ (▥) Pricing · SharePoint library; claims here are advisory ─────────────────────────────────┐
+│ ▾ (doc) EU fee report.docx           3 claims below                          10:41, Lea Park │
+│     2 Market size                    (🔒 Lea Park)                          10:38, Lea Park │
+│     3 Fees by country                (🔒 Lea Park) (⧗ Ben waits)            10:41, Lea Park │
+│     1 Summary                        Not claimed                       Yesterday, Lea Park │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (▤) EU fee benchmarks · Research corpus, version 3, 14 entries ──────────────────────────────┐
+│   question:eu-fees-de                (🔒 Ana Ruiz)                         now, Ana's Claude │
+│   topic:interchange-caps             (✎ Ana Ruiz, intent)                10:20, Ana's Claude │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (⛁) acme-analytics · BigQuery dataset ────────────┐  ┌ (⑂) acme/fee-engine · GitHub repository ┐
+│   sales.orders     (🔒 Ben Okafor)   10:40, v13   │  │   src/fees/caps/** (🔒 Cara Lind) ⚠ lapses at 10:43 │
+└───────────────────────────────────────────────────┘  └─────────────────────────────────────────┘
 ```
+
+The claim's sheet holds the part and where it is, the claim (kind, held by with the agent, until, fencing token),
+who waits with their reason, "Advisory claims keep agents that ask from colliding; an edit made in another app is
+not stopped.", and Ask for a handoff and Break…. A stale holder's sheet leads with a warning banner, **Its session
+stopped sending heartbeats** "Cara Lind's Claude Code on the web was last seen at 10:33. The claim lapses by itself
+at 10:43, in 1 min.", then Ask Cara and Break…. Payments (`pay`) shows one repository card, its paths as the tree.
 
 - **Tree:** directories first, then files, each node with its claims as baton bars, its last touch ("touched 10:31
   · Ana") and, when collapsed, the number of claims below it. When a claim's pattern equals the node's own path,
@@ -923,7 +954,7 @@ Built from claims and paths touched in the last 30 days.
   `filter` icon and the label "pattern". Exempt paths (lockfiles) are not shown as claimable; a path under an
   exempt rule shows "exempt: never claimed automatically" when found.
 - **Find a path** filters the tree as you type and opens the branches that match; Enter on a match selects it.
-- **The claim panel** (a sheet on narrow screens) has the holder's chain, the reason as authored text, since, until,
+- **The claim sheet** (the 440 px side sheet; full screen on phones) has the holder's chain, the reason as authored text, since, until,
   maximum hold, the fencing token, the queue in order, and the actions the reader may take:
   - their own claim: "Release" (`POST …/release` with the current token; toast: "Released src/api/**. Ben Okafor
     holds it now.");
@@ -932,7 +963,7 @@ Built from claims and paths touched in the last 30 days.
     handoff cannot be asked for (R35.11): the panel says "It is in Ana's handoff to Lea Park, so it cannot be asked
     for now." and, for the receiver, offers "Open the handoff in your inbox";
   - maintainers and admins: "Break claim…".
-- **Parked claims** show in the tree with the parked bar, and their panel says whose next session adopts them and
+- **Parked claims** show in the tree with the parked bar, and their sheet says whose next session adopts them and
   until when, who gets them then, and that an agent that edits there gets the conflict naming that person. The
   owner sees "Release"; maintainers and admins see "Break claim…".
 - **Expired and ended claims** are not in the tree; the claim's sheet reached by a link says "This claim ended at
@@ -945,12 +976,12 @@ sources keep the file tree above, as one group among the others.
 
 ```text
 Claims map                                [⟲ Now ▾]                 Source [All sources ▾]
-6 claims in Fee pricing study. Nobody waits; 2 are in your handoff to Ben Okafor.
+6 claims in EU fee launch. Nobody waits; 2 are in your handoff to Ben Okafor.
 Built from claims and edits of the last 30 days, grouped by source. Claims on documents, data and folders are
 advisory: baton keeps agents that ask from colliding, but it cannot stop an edit made in another app.
 ┌ Pricing · SharePoint library · 3 claims ──────────────────────┬ fee-model.xlsx › Summary!B2:D40 ─────────┐
-│ ▾ EU fee study.docx                         edited 09:48 · Lea │ (🔒 Exclusive) cell range · advisory      │
-│     Market sizing/Europe  (🔒 Lea · section · in a handoff to Ben until 01:50) │ held by                   │
+│ ▾ EU fee report.docx                         edited 09:48 · Lea │ (🔒 Exclusive) cell range · advisory      │
+│     3 Fees by country  (🔒 Lea · section · in a handoff to Ben until 01:50) │ held by                   │
 │ ▾ fee-model.xlsx                     saved 10:36 · ana-mbp ⚠   │ Ben Okafor · Claude Cowork (connector)  │
 │     Summary!B2:D40  (🔒 Ben · cell range · until 11:41)         │ Since 10:12 · until 11:41, 60 min after │
 │ ▾ Pricing review.pptx                                          │   its last call; at the latest 18:12    │
@@ -969,7 +1000,7 @@ advisory: baton keeps agents that ask from colliding, but it cannot stop an edit
 
 - **Documents** list under their source, each a tree node with its parts as children; a claim on the whole
   document sits on the document node. A part's node is its readable name (heading path, sheet and range, slide
-  title or number, pages), never the provider id, which the claim panel shows under "Address". Parts of one
+  title or number, pages), never the provider id, which the claim sheet shows under "Address". Parts of one
   document sort in document order when the claims carry it, otherwise by name.
 - **Folder sources** show their relative paths as a file tree, like a git source, with "syncs Pricing" in the group
   heading when the folder syncs a library (D75): a claim on `drafts/de-interviews.md` and a part claim on the
@@ -986,12 +1017,12 @@ advisory: baton keeps agents that ask from colliding, but it cannot stop an edit
 - **Last touch** reads "edited 09:48 · Lea" for an edit through baton and "saved 10:36 · ana-mbp" with the
   `warning` icon for a watched save that ran into another holder's claim; a watched save with no claim in its way
   reads "saved 10:31 · ben-xps" without the icon.
-- **A watched save that ran into a claim** (R47.3, C30) shows on the holder's claim panel, as above, and in the
+- **A watched save that ran into a claim** (R47.3, C30) shows on the holder's claim sheet, as above, and in the
   holder's inbox ([Inbox](#inbox)). The holder learns who saved, on which device, and that baton did not stop it;
   the claim itself is unchanged. To the person who saved, `baton watch` shows a desktop notification ("Ben Okafor
   holds Summary!B2:D40 in fee-model.xlsx until 11:41. Your save is recorded; tell Ben or wait.").
 - **Keyboard:** the groups are headings (`h2`) in reading order, each with its own tree; `F6` cycles the trees and
-  the panel. The Claims table lists every source's claims with a Source column.
+  the sheet.
 
 Break a claim dialog (UC-9, R7.7, EC-9):
 
@@ -1032,45 +1063,49 @@ Break Ana Ruiz's claim on src/api/**?
 | Archived project | "Payments is archived: it keeps its history and takes no new claims." Actions are hidden |
 | Large tree | The tree renders the first 200 children of a directory, then "Show 1,840 more in src/generated/" (a button) |
 | Sources that are not git | Grouped by source, as above |
-| Empty, a project without a repository | **No claims and no recent edits in Fee pricing study.** "Documents, folders, datasets and questions appear here when an agent claims them through baton, or when `baton watch` sees a save in a watched folder." |
-| A possible overlap | Both claims show the `claims.possible` chip; the panel: "Possible overlap: Lea's section Market sizing/Europe and Ben's pages 4–6 may cover the same text. baton cannot tell from their names, so neither was refused. Agree who edits it." |
-| A past moment | The [time control](#time-control-a-past-moment)'s banner; **At Dec 20, 17:00, Payments had 5 claims. Nobody waited.**; the tree as it was, bars "held since …"; the panel without Release, Ask or Break |
+| Empty, a project without a repository | **No claims and no recent edits in EU fee launch.** "Documents, folders, datasets and questions appear here when an agent claims them through baton, or when `baton watch` sees a save in a watched folder." |
+| A possible overlap | Both claims show the `claims.possible` chip; the panel: "Possible overlap: Lea's section 3 Fees by country and Ben's pages 4–6 may cover the same text. baton cannot tell from their names, so neither was refused. Agree who edits it." |
+| A past moment | The [time control](#time-control-a-past-moment)'s banner; **At Dec 20, 17:00, Payments had 5 claims. Nobody waited.**; the tree as it was, bars "held since …"; the sheet without Release, Ask or Break |
 
 Keyboard and screen reader: the tree is an ARIA `tree` with `treeitem`s (roving `tabindex`): Up and Down move,
 Right opens or goes to the first child, Left closes or goes to the parent, Home and End, typing a letter jumps to
-the next name with it, Enter selects (opens the claim panel). The bars inside a node are listed in the node's
-accessible description ("src/api, directory, 1 claim: exclusive, Ana Ruiz, in a handoff to Lea Park until 02:00, 1 waiting"); Enter on a
-node with one claim opens it, with more it opens the node's claim list. Each selection updates the panel without
-moving focus; `F6` moves focus between the tree and the panel. A "Claims table" switch shows the same claims as a
-plain table (path, mode, holder, until, waiting), the fallback for anyone who prefers a table.
+the next name with it, Enter selects (opens the claim's sheet, focus on its title; Escape or Close returns focus to the
+part). Each source card's tree is its own `tree`, named by the source. The pills inside a part are in the part's
+accessible name ("3 Fees by country, section of EU fee report.docx: exclusive, Lea Park; Ben Okafor waits, 1st").
 
 ### Trace explorer
 
-**The question:** who did this, with which agent, from which device, in which session, and why?
-**Reader:** Ida the auditor; a member following a commit back to its item and plan.
-**Reads:** `GET /v1/trace?from=…&direction=up|down|both&depth=1..5`, `GET /v1/journal/entries/{id}`. Any trace node
-type (TraceNode `type`) can be a start.
+**The question:** who and what made this result, with which agent, from which device, and why?
+**Reader:** Ida the auditor; a lead following a report back to its findings and sources; a developer following a commit
+to its item and plan.
+**Reads:** `GET /v1/trace?from=…&direction=up|down|both&depth=1..5`, `GET /v1/journal/entries/{id}` (`TraceNode.entry`,
+ADR 0046). Any trace node type can be a start. Prototype: [`prototypes/trace.html`](prototypes/trace.html).
+
+It starts from a result, not a commit: the default is the deliverable EU fee report traced down to what it is built
+on. A toolbar holds the start ("A result, a document, a dataset version, an item or a commit"), Follow (Back to what
+made it, Forward to what uses it, Both ways), Links (1 to 5) and the primary action Trace. The answer is one list
+card, a tree: the start on top in strong type with its kind ("Deliverable"), then one row per link, each with the link
+in caption type ("built on", "cites", "read", "checked by", "made in", "approved by"), the kind icon, the record named
+with its person and agent ("Finding DE fees, by Ana Ruiz · Claude"), its state or mark as a chip, and "Trace from here"
+on hover and focus. A row opens its journal entry in the side sheet (when, by whom with the agent and surface, the
+trust chip, the entry id and hash to copy). A record in a project the reader cannot see is one line, "1 record in a
+project you cannot see".
 
 ```text
-Trace
-[ c3d4e5f                                    ] [Trace]   Direction (Back to the cause | Forward to results | Both)  Links to follow [3 ▾]  [⟲ Now ▾]
-Try: a commit SHA, a path (src/api/users.py), an item (T-ihu5cyodam75), a requirement (P-ii8hmdz02jjq#R4.3), a session, a release tag,
-a source URI (https://example.org/eu-fees/de), a dataset version (sales.orders v13), a document (EU fee study.docx), a deliverable (DLV-ii8vx3n5p7rs).
-
-Commit c3d4e5f on feat/refunds came from item T-ihu5cyodam75 "Refunds API", made by Ana Ruiz with Claude Code on
-ana-mbp, and was approved by Lea Park.
-
-  ● Commit c3d4e5f  ⑂ feat/refunds   (Approved) (Observed)                                 [Details]
-    ├─ made in  Session Claude Code on ana-mbp, Dec 21, 09:58  (Verified hook)
-    │        │  can do code, review and writing · runs on Claude Code and Claude Code on the web
-    │        └ on behalf of  Ana Ruiz
-    ├─ produced by  Activity "Split the refund handler"   (Succeeded)
-    │   ├ made in  Session Claude Code on ana-mbp, Dec 21, 09:58 · shown above
-    │   └ part of  Work item T-ihu5cyodam75 "Refunds API"   (In progress)
-    │        └ implements  Requirement P-ii8hmdz02jjq#R4.3 "Refunds keep the original currency"
-    ├─ checked by  Check pytest packages/server  (Passed) · output digest 9f2c…e1a0
-    └─ approved by  Lea Park, 10:38, against 2 checks
-  3 more records lie more than 3 links away. [Follow 5 links]
+Trace                                                                              [⟲ Now ▾]
+EU fee report is built on 3 findings by Ana Ruiz and 1 analysis by Ben Okafor
+[⌖ EU fee report                         ]  Follow [Back to what made it ▾]  Links [3 ▾]  [Trace]
+┌───────────────────────────────────────────────────────────────────────────────────────────┐
+│ (pkg) Deliverable  EU fee report                                     (In progress)        │
+│   built on   ≡ Finding DE fees, by Ana Ruiz · Claude                 (Source changed)     │
+│      cites      example.org/eu-fees/de, retrieved Dec 19             Passage changed 09:12│
+│   built on   ≡ Finding FR fees, by Ana Ruiz · Claude                 (Source missing)     │
+│   built on   ≡ Finding NL fees, by Ana Ruiz · Claude                 (Passed)             │
+│   built on   ▥ Analysis EU fee volumes, by Ben Okafor · Codex        (Input changed)      │
+│      read       sales.orders v12, 1,180,442 rows                     v13 since 10:40      │
+│   linked     1 record in a project you cannot see                                         │
+│ 2 more records lie more than 3 links away.  Follow 5 links                                │
+└───────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - The start node is the root of an outline. Each link reads in plain words, not PROV terms:
@@ -1162,127 +1197,174 @@ from here") plus a "Details" button; the relation text comes before the node in 
 Activity, Split the refund handler, succeeded"). The direction switch is a radio group; "Links to follow" a select. "shown above" is a link whose target receives
 focus.
 
-### Project overview and handoff note
+### Project pages: overview, milestones, members, sources and settings
 
-**The question:** what is this project, where does it stand, and what should I know before I touch it?
-**Reads:** `GET /v1/projects/{id}`, `GET /v1/projects/{id}/note` (sections with versions and the generated part),
-`GET /v1/reports/project`, `GET /v1/items?project=…&bucket=now`, `GET /v1/projects/{id}/sources`.
+**The questions:** Overview: what is this project, where does its work live, and where does it stand? Milestones:
+what does it aim at, by when, and is it on track? Members: who may work here, with which role, and where does the
+role come from? Sources: where does the work live, and what in it is claimed now? Settings: what are its settings, and
+who may change them?
+**Reads:** `reportProjectOverview` (`ProjectOverview`, R31.7), `listMilestones`, `GET /v1/projects/{id}` with
+`time_zone`, `archived`, `team_leads`, the project's members with where each role comes from (R58.8), its sources
+(R42). **Acts:** `createMilestone`, `updateMilestone`, `transitionMilestone` (a reason that names the open items when
+closing with open items), the grant and revoke of roles (R2.10), `updateProject`, `archiveProject`,
+`unarchiveProject` (ADR 0045). Prototypes: [`project.html`](prototypes/project.html),
+[`project-milestones.html`](prototypes/project-milestones.html), [`project-members.html`](prototypes/project-members.html),
+[`project-sources.html`](prototypes/project-sources.html), [`project-settings.html`](prototypes/project-settings.html).
 
-```text
-Payments · acme/payments
-Overview                                                      (Active) (High priority)
-Owned by the Payments team. Milestone Relay, due Jan 30 (in 40 days).
-6 sessions live now · 7 claims · 1 handoff waiting   [Open the board] [Open the claims map]
-┌ Latest status ── Lea Park · Claude Code on lea-mbp · 10:30 ──────────────────────────────┐
-│ Done: reviewed the refund split. Check: ✓ 214 tests. Next: approve the JPY fee rounding fix.│
-└───────────────────────────────────────────────────────────────────────────────────────────┘
-Handoff note                                            reading measure, 576 px
-  Purpose                v3 · Lea Park, Nov 30: "Narrowed to card payments"
-  Current state          v12 · Ana Ruiz, today 09:40: "Refunds split landed"
-  Decisions and gotchas  v8 · Ben Okafor, Dec 18
-  Links                  v2
-  To change a section, ask your agent to update the note, or use devkit's dev note.
-Now (5)                       [All work items]
-  T-ihu5cyodam75  Refunds API             (In progress) Ana Ruiz
-  …
-Generated from records: default branch main · 3 open pull requests · 2 worktrees · 14 open items
-Sources: github.com/acme/payments (whole repository)
-```
+Each page has the project's name as its title, its own context line and at most one primary action, then the page
+tabs Overview, Milestones, Members, Sources, Settings. The sidebar's Overview leads to them.
 
-- The note sections read as a document (`--type-reading`, at the 576 px reading measure, `--layout-reading-max`),
-  each with its version line: version, author, date and the reason, as authored text. Sections are anchors (`#current-state`) that agents and people can link.
-- The note is read-only in the console (R16.3, R16.6); the line under it says how to change it: "To change a
-  section, ask your agent to update the handoff note (baton's MCP tools), or use devkit's `dev note`."
-- Project status chip uses the bucket and item hues: Active (slate solid), Paused (gray dashed), Blocked (ochre),
-  Done (green), Archived (muted dotted).
+**Overview**, on the grid: the main column (span 8) holds **Milestones** (open ones by due date: name, "Jan 15, in 25
+days", a meter with "6 of 11 done", "1 overdue" in warning ink with the calendar icon), **Who works on what** (Nobody
+yet first, then each person in name order with their agent's mark and what they are on now, "EU fee benchmarks, step
+6 of 8", and their open count; blocked work and away dates in warning ink; footer "Open the work board") and the
+**Handoff note** (each section with its byline: author, agent, when, reason; the text at the reading measure). The side
+column (span 4) holds **At risk** (a warning tile, and one sentence each for blocked work, overdue work and a column
+over its limit) and **Where the work lives** (each source with its icon and kind; footer "All sources"). No primary
+action. A new project shows **Tell baton where the work lives** "Add a source, such as a document library, a dataset,
+a research corpus or a repository, so people and agents can claim its parts. Then add the first work, or a plan that
+holds it." [Add a source] [Write a plan]. Archived: the info banner with the reason and Unarchive….
 
-**A project without a repository** (R41.6, C31) has every part above except what comes from git: no branches, pull
-requests or worktrees in the generated part, and the sources list leads, because the sources are what people work
-in:
+**Milestones** is one row list: Milestone, State, Due ("Jan 15, in 25 days"; a reader in another time zone sees
+"Jan 15 (Madrid)", R58.7), Items (a meter and "6 of 11 done"), Overdue. The primary action is "Add a milestone" (a
+dialog: name, an optional due date "Due at 00:00 the next day in Madrid, the project's time zone", what it is). A
+milestone opens its sheet: Where it stands (the meter, open items by state, overdue and due-after items), What it is,
+and "Its work on the board" and Close milestone…. Closing with open items asks "Close Pricing proposal with 5 items
+still open?", "The 5 open items keep their state and keep naming the milestone.", "Its watchers are told, with your
+reason.", "Why, naming the open items", "Keep it open" and "Close milestone". Empty: **Add what the project aims at**
+"A milestone is a target with an optional date, such as a proposal to the pricing board or a public launch. Work
+items and plans name one, and baton counts what is done of it."
 
-```text
-Fee pricing study · acme/fee-pricing
-Overview                                                      (Active)
-Owned by the Payments team. Deliverable EU fee report, due Jan 8 (in 18 days).
-1 session live now · 6 claims · 1 handoff waiting · 1 run   [Open the board] [Open the claims map]
-Sources (4)
-  📚 Pricing           SharePoint library · acme.sharepoint.com/sites/pricing/Shared Documents · 3 documents with claims or edits
-  🔄 Pricing share     Folder that syncs Pricing · watched on ana-mbp and ben-xps
-  🛢 sales.orders      BigQuery dataset · bigquery://acme-analytics/sales.orders · latest v13, today 10:40
-  📖 EU fee benchmarks Research corpus · version 3 · 14 entries
-Latest status, handoff note, Now (2): as for Payments
-Generated from records: 4 sources · 2 open items · 1 run · 3 findings · 1 deliverable
-```
+**Members** is one row list: Person, Role (Maintainer, Contributor, Viewer), From ("Lead of the Payments team",
+"Member of the Payments team", "Grant by Lea Park: “Caps the fees in the fee engine.”"), Agents (the marks and their
+names), and for a grant a revoke button on hover and focus. The primary action is "Grant a role" (person, role with
+what it allows, a reason). Revoking asks "Revoke Cara Lind's role in EU fee launch?", "Her 2 open items here go to the
+person you choose, as one handoff.", "Her claim on `src/fees/caps/**` moves with them; her agent's session there
+ends.", "She is told, with your reason.", Who takes her work, the reason, "Keep her role" and the danger button
+"Revoke the role". Under the list: "Roles from the team change in the Payments team. A grant adds one person with a
+reason; it stays if the project moves to another team."
 
-- Each source row has its kind icon (`library`, `folderSource`, `dataset`, `corpus`, and `gitSource` for a git
-  repository), its name, its kind in words with the provider, its address (host first, folded in the middle, full in
-  the title), and one fact: documents with claims or edits, the devices that watch a folder, a dataset's latest
-  version, a corpus's version and entries. A folder is watched only on devices that ran `baton watch add`; with none:
-  "Not watched on any device yet. On a computer that syncs it, run `baton watch add \"Pricing share\" <folder>`."
-  with Copy.
-- No source yet: "Fee pricing study has no sources yet. A maintainer adds the document library, folder, dataset or
-  repository you work in with `baton source bind`. The console does not add sources in v1." Maintainers of the
-  project see the command to copy under it, `baton source bind <address> --kind documents --project acme/fee-pricing`
-  [Copy] (`--kind` is git, documents, folder, dataset, corpus or uri), and `baton source ls --project
-  acme/fee-pricing` to list what is bound; everyone else reads the sentence only (D113).
-- A corpus row adds one line under its fact: "Add an entry by asking your agent, or with `baton corpus add`." with
-  the command to copy for members who may add entries, `baton corpus add "EU fee benchmarks" <uri> --title "…"`
-  [Copy] (the retrieval time defaults to now; `--result <res_ id>` adds a document version instead of an address).
-  The agent's path is a tool of the connector, `baton_corpus_add`, so a member who works only in a chat can add one
-  too (D113).
-- A project with git and other sources shows both: the git part of the generated line ("default branch main · 3
-  open pull requests") stays, and the sources list holds every source.
+**Sources** is one row list: Source (icon and name), Kind ("SharePoint library", "Research corpus, 14 entries",
+"BigQuery dataset, version 13", "Folder, watched on 2 devices", "GitHub repository"), Claimed now ("2 sections of EU
+fee report.docx", "Nothing"), Last change. A source opens its sheet: Where (address, added by, "Advisory: an edit made
+in Word is not stopped"), Claimed now as pills, "Open in the claims map" and Remove…. The primary action **Add a
+source** opens a sheet: "What kind of place is it?" as option cards (a document library, a folder on your devices, a
+dataset, a research corpus, a repository, each with what can be claimed in it), then the command to copy, `baton
+source bind --project acme/eu-fee-launch sharepoint://…`, and "Or ask your agent: “Add the Pricing library to EU fee
+launch.”" (R58.10).
+
+**Settings** is one form on the reading width: The project (name, status, priority, tags), Dates (the time zone with
+"Work is overdue from 00:00 the day after its due date, in Madrid. People elsewhere see “due Jan 15 (Madrid)”."),
+Work (the default type, "New plans start open to take", the work board's limits per column with "A column over its
+limit warns; it never stops a move."), Who sees it (option cards; narrowing to the team says "12 people lose access
+and are told why" and asks for the reason), the owning team with "Move to another team…", the policy link ("changing it
+asks you to sign in again"), and Archive. Unsaved changes show the save bar: "You changed the In progress limit from 3
+to 4." [Discard] [Save changes]. **Archive** is refused while work is live (D145): the dialog's warning banner **Not
+yet: 4 things are live here** "Archiving waits until each of them ends, so nobody is cut off mid-work." lists each
+claim, lock and run by name, with "Ask them to finish or hand over, or end the run from its page. Then archive with a
+reason." and Open the live board. Contributors read the form disabled, with "Lea Park and Raj Mehta, its maintainers,
+change these".
+
+#### The handoff note and the sources, on the overview
+
+- The note's sections read as a document (`--type-reading` at the reading measure), each with its byline: author,
+  agent, date and the reason, as authored text. Sections are anchors (`#current-state`) that agents and people link.
+  It is read-only in the console (R16.3, R16.6): "To change a section, ask your agent to update the handoff note."
+- Each source row has its kind icon (`library`, `folderSource`, `dataset`, `corpus`, `gitSource`), its name and its
+  kind in words. A folder is watched only on devices that ran `baton watch add`; with none: "Not watched on any device
+  yet. On a computer that syncs it, run `baton watch add "Pricing share" <folder>`." with Copy. A corpus adds "Add an
+  entry by asking your agent, or with `baton corpus add`." (`baton_corpus_add` for a member who works only in a chat,
+  D113). A project with git and other sources lists every source; nothing on the overview names a branch.
+- A project status chip uses the project hues: Active (slate solid), Paused (gray dashed), Blocked (ochre), Done
+  (green), Archived (muted dotted), shown in Settings and the Teams list.
 
 | State | Copy |
 | --- | --- |
-| No note yet | "Payments has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit with `baton import devkit`." |
+| No note yet | "EU fee launch has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit with `baton import devkit`." |
 | A section empty | "No current state written yet." under its heading |
-| No latest status | "No status posted in Payments yet. Agents post one with each status block." |
-| Archived | Banner: "Payments is archived (Dec 1, by Lea Park): read-only, with its journal kept." |
+| Archived | Info banner: **Archived on Dec 19 by Lea Park** with the reason; "Its work, claims and history stay as they were, and nothing new starts here." [Unarchive…] |
 | Loading, error, permission denied | As the board |
 
-### Work items
+### Work: the work board and the list
 
-**The question:** what is open in this project, who has it, and what is blocked?
-**Reads:** `GET /v1/items?project=…&bucket=…&state=…&type=…&label=…&assignee=…`, `GET /v1/labels`.
+**The question:** what is open in this project, who has it, and what is in the way?
+**Who:** everyone who can see the project; "My work" in the Now group is the same board scoped to the reader and
+their agents (`scope=mine`).
+**Reads:** `GET /v1/board?project=…&by=person&…` (ADR 0045 decision 1: columns with counts and WIP limits, lanes with
+their cells, each card a `BoardCard` with its `moves`), `GET /v1/board/cards` for the rest of a cell.
+**Acts:** `POST /v1/items/{id}:move` (an event, a new responsible, a position, with `base_version`), which answers
+`MoveResult` with `warnings`; a move into the mover's own lane that the rule refuses answers `take_requested`.
+Prototype: [`prototypes/work.html`](prototypes/work.html), as a list [`prototypes/items.html`](prototypes/items.html).
 
 ```text
-Work items                        Now (5) | Next (12) | Later (31) | Done          [Filter ▾]
-5 items in Now. 1 is blocked; 1 waits for review.
-Type ▾  State ▾  Label ▾  Assignee ▾  [ ] Has a blocker
-┌──────────────────┬────────────────────────────────────────┬──────────────┬────────────┬────────────┬──────────┐
-│ Item             │ Title                                  │ State        │ Assignee   │ Lock       │ Due      │
-├──────────────────┼────────────────────────────────────────┼──────────────┼────────────┼────────────┼──────────┤
-│ T-ihu5cyodam75   │ Refunds API  [refunds] [api]           │ (In progress)│ Ana Ruiz   │ ⑂ feat/ref…│ Dec 23   │
-│ ↳ T-ihu5d0…      │   Refund webhook retries               │ (Blocked)    │ Ben Okafor │ —          │          │
-└──────────────────┴────────────────────────────────────────┴──────────────┴────────────┴────────────┴──────────┘
+Work                                         [⟲ Now ▾] [Board|List] [Group: Person] [Filter] [Add work item]
+13 open items in EU fee launch, 2 with nobody on them
+Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
+ Ready        4 │ In progress  ⚠ 4 of 3 │ Blocked      1 │ In review    2 │ Done          2
+▾ ◌ Nobody yet  1 card
+ ┌Source review…┐
+ │Research, EU… │
+ │(Take request)│
+ │◌             │
+ └──────────────┘
+▾ (PA) Payments team  1 card  The first member to take it holds it
+▾ (AR) Ana Ruiz  3 cards
+ ┌Interview two…┐ ┌EU fee benchm…┐                                    ┌Desk research ┐
+ │Research, EU… │ │Research, EU… │                                    │Research, EU… │
+ │(AR) ⚠ Overdue│ │↪ Step 6 of 8 │                                    │(Approved)    │
+ └──────────────┘ │(Source chang)│                                    └──────────────┘
+                  │(AR🤖)  Due Jan 9│
+▾ (RM) Raj Mehta  1 card  ✈ away until Jan 6
 ```
 
-- Tabs are the buckets, each with its bucket icon (Now `target`, Next `arrow-right`, Later `calendar-clock`); "Done"
-  lists done and canceled items (a view, OQ-29), newest first.
-- Children show indented under their parent with the `child` icon when the parent is in the same list; a child
-  whose parent is elsewhere shows "in Refunds API" under its title.
-- An open blocker shows the `blocked` chip and "blocked by T-…" under the title.
-- **Types** (R41.3): the Type filter lists the organization's types by name with their prefix ("Research (RS)",
-  "Deliverable (DLV)", "Task (T)"), the built-in ones first; the id column shows the prefix, so the type reads from
-  the id. A row of a type with requirements left shows one quiet line under its title, the first thing done still
-  needs: "Done needs a fact check of 2 findings" or "Done needs 1 approval".
-- **Lock column** in a project without a repository: the item lock's holder and its lapse ("Ana Ruiz · lapses 18:02
-  if no session works on it"), never a branch.
-- Labels are small neutral tags (`--sunken` bg, `--muted` ink, the `label` icon), never colored (amber and state
-  hues are taken).
-- The table is a real `<table>` with a caption ("Work items in Now, Payments"), sortable headers as buttons with
-  `aria-sort`. On phones the header row is removed (not just hidden, so its buttons leave the tab order), sorting
-  moves to a "Sort by" select above the list, and each row becomes a card in which every value keeps its column
-  name above it.
+- **Columns** are the item states in order. The board opens on Ready, In progress, Blocked, In review and Done
+  (closed in the last 14 days); Backlog and Canceled are hidden by default and come back from "Show the board"
+  (the View popover), which also picks the lanes. A board never adds a state (R57.2).
+- **WIP limits warn** (D140): the head shows "4 of 3" in warning ink with the warning icon, and for a screen reader
+  "4 cards, of a limit of 3, over the limit". A move into a column at or over its limit goes through; its toast adds
+  "In progress is over its limit of 3." (`ChangeWarning.text`).
+- **Lanes** (R57.3): Nobody yet first, then a lane per team, then one per person by name with "(you)" on the
+  reader's, each person's agents' cards inside the person's lane. A lane head is a disclosure button: mark, name,
+  count, and for an away person "away until Jan 6" with the plane icon in warning ink. **By plan, milestone or
+  priority** the lanes only group (H5): an info banner says "Lanes by plan only group the cards. Move a card between
+  columns, or give it to someone from its Move to menu. Moving it to another plan is in the next release."
+- **A card** (R57.5): its title is the button that opens its sheet; one meta line with the kind's icon, the kind and
+  the source ("Analysis, `sales.orders`"); at most one note line each for Blocked by, Step 6 of 8, who waits for it,
+  and the responsible's away dates; at most two chips (R44 marks, Take requested, Approved); a footer with the
+  responsible's mark (an agent shows its person's initials with the agent badge; a team its square; nobody a dashed
+  circle) and the due date, "Due Jan 9", or "Overdue, due Dec 20" in warning ink with the calendar icon. The id, the
+  priority and the labels are in the card's description (`aria-describedby`), its tooltip and its sheet, so cards
+  stay one glance wide.
+- **The card's sheet** (440 px, beside the board): State, Responsible, Accountable, Due, Priority, Milestone, Plan,
+  Works in, Labels; Consulted and Informed; "In the way" with a sentence when something is ("Blocked by EU fee
+  volumes, which Ben Okafor's Codex is computing."); Open the item and Move to….
+- **Moves** (R57.7, R57.9): drag; or Space to pick a focused card up, the arrows to move it, Space to drop, Escape to
+  put it back (Enter opens the sheet); or the card's Move to menu with three groups: **Column** (only what its state
+  machine allows from its state: from In progress, Ready, Blocked, In review, Done), **Give to** (the people lanes,
+  when lanes are people) and **Place** (top of its column). A move that replaces a responsible asks first in a dialog,
+  "Give Interview two DE acquirers to Ben Okafor?", with "Ana Ruiz is told, with your reason." and "Ben Okafor finds
+  it in his inbox and on his lane.", the reason field (10 to 500 characters), "Keep it with Ana" and "Give it to
+  Ben". Blocking asks "Block Interview two DE acquirers?" with "What is it waiting for?" and "Block it". Moving a card
+  into your own lane when you may not assign it to yourself leaves it where it was, adds "Take requested" and says
+  who decides. A refused move springs back with the reason in the card in danger ink: "Ana's Claude is working on
+  it: ask for a handoff instead." A moved card settles in 250 ms; the toast offers Undo.
+- **Phone** (390 px): the view controls show their icons with their names for screen readers; the board scrolls
+  sideways one column at a time (scroll snap), every lane with it; Move to is the move.
+- **The list** (Board | List): one row list, Work (kind icon and title), State, Responsible, Due, Milestone, by state
+  then the board's order; a search field filters by title or id.
 
 | State | Copy |
 | --- | --- |
-| Empty bucket | "Nothing in Now. Items move here when someone starts them (`baton task start T-…`)." |
-| No items at all | "No work items in Payments yet. Add one with `baton task add "…"` or import your devkit handoff repository with `baton import devkit`." |
-| Filters match nothing | "No items match these filters. [Clear filters]" |
-| Loading, error, permission denied | As the board |
-| Next page | "Show 50 more" at the end (cursor pages), with the count left when known |
+| By person | As above |
+| By plan | The info banner above; Move to has no Give to group |
+| Filtered | Context "4 of 13 open items, in the milestone Public launch"; the filter chips under the header, each with its remove button, and Clear filters |
+| Filters match nothing | **Raj Mehta has no blocked work** "Raj has 1 open item, Fee cap tests for DE and NL, and it is ready. Remove a filter to see it." [Remove Blocked] |
+| No work yet | **Add the first piece of work** "A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one here, ask an agent to add them from a plan, or bring a devkit project's items with `baton import`." [Start from a plan] [Copy the import command] |
+| Loading | Column heads and cards in the skeleton tone at their real size; the context line "Loading the work board…" is the polite status |
+| Error | Danger banner: **baton could not load the work board** "Nothing changed. Your agents keep working, and the live board still shows who works where." [Retry] |
+| Archived (read-only) | Info banner: **Archived on Dec 19 by Lea Park** "“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings." [Open settings]; cards are not draggable and have no Move to |
+| A past moment | The time control's banner; the board as it was, no moves |
+| My work | Title "My work", context "2 open items for you and Claude Cowork in EU fee launch, and 1 done", one lane |
 
 ### Work item
 
@@ -1337,7 +1419,7 @@ criteria, the checks and approvals done needs, and the result kinds it expects. 
 order, and a line under the header says what done still needs, so nobody learns it from a refusal:
 
 ```text
-Fee pricing study › EU fee benchmarks
+EU fee launch › EU fee benchmarks
 RS-ii8vx2k4m9pq · Research · template version 1                (In progress) (Now)   [⟲ Now ▾] [Watch]
 EU fee benchmarks
 Done needs a passed fact check of every finding: 1 of 3 passed. DE fees' source changed; FR fees' source is missing.
@@ -1366,7 +1448,7 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
 - **"Done needs"** is computed from the template and, when a run follows a playbook, from the step's requirements
   (their union, ADR 0034): each unmet requirement once, in the order criteria, checks, approvals, with counts. Examples:
   "Done needs a peer review and 1 approval." (a document whose peer review and approval are both missing), "Done needs
-  1 approval by a maintainer of Fee pricing study." (the deliverable), "Done needs a data validation of a dataset
+  1 approval by a maintainer of EU fee launch." (the deliverable), "Done needs a data validation of a dataset
   version." (a data item). When nothing is left: "Everything done needs is in place." in `--item-done-ink` with the
   `circle-check` icon. No reason replaces a required check or approval, so the line never offers one.
 - **Template version:** "template version 1" after the type. When a newer version is published: "Template version 1.
@@ -1450,7 +1532,7 @@ The console does not change runs. To work on a step, ask your agent, or use the 
   checks link to them; the last checkpoint with its time and resume note as authored text. A criterion a person
   checks reads as its text: "The research questions and the scope are written in the item."
 - **Instances:** a step with one instance per part ("Draft each section") lists its instances under it, each with its
-  part, assignee and state: "Draft Market sizing/Europe · Ben Okafor · Claude Cowork (Running)".
+  part, assignee and state: "Draft 3 Fees by country · Ben Okafor · Claude Cowork (Running)".
 - **No step controls** (AC-264): no start, close, skip, resume or reassign button. Where the reader could act, the
   sheet shows the command to copy, for the person who may run it.
 
@@ -1459,7 +1541,7 @@ States:
 | State | What the reader sees |
 | --- | --- |
 | Running | As above |
-| A step unverified (R52.8, AC-264) | The step open: "Unverified: Ben Okafor's Claude Cowork session ended at 10:31 before the step closed." The last checkpoint and its note. "Its claims ended with the session; only a handoff carries claims." To Ben: "Your next session in Fee pricing study names this step in its briefing. Or resume it in a session now:" `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy]. To the owner and maintainers: "Or reassign it with a reason; the new assignee starts from the checkpoint:" `baton step reassign stp_01jfc8k2m4n6p8q0r2s4t6v8w0 --to ana@acme.example --reason "…"` [Copy]. Anyone else reads both sentences without the commands |
+| A step unverified (R52.8, AC-264) | The step open: "Unverified: Ben Okafor's Claude Cowork session ended at 10:31 before the step closed." The last checkpoint and its note. "Its claims ended with the session; only a handoff carries claims." To Ben: "Your next session in EU fee launch names this step in its briefing. Or resume it in a session now:" `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy]. To the owner and maintainers: "Or reassign it with a reason; the new assignee starts from the checkpoint:" `baton step reassign stp_01jfc8k2m4n6p8q0r2s4t6v8w0 --to ana@acme.example --reason "…"` [Copy]. Anyone else reads both sentences without the commands |
 | A step blocked | "Blocked: waits for Lea Park's decision 'Include Italy?', due 17:00." with a link to it in Lea's inbox for Lea |
 | A step waits for an approval (D115, Jan 7) | Step 8 Running: "Met: A peer review of the report by someone other than its writer (Ben Okafor, Jan 7, 15:30)" then "Missing: 1 approval by Lea Park" under it. To Lea only, under the missing line: "Waits for your approval." with **Open it in your inbox** (a link to her approval request, `/inbox/inb_…`). Everyone else: "Waits for Lea Park's approval, asked Jan 7 at 15:31." The progress line: "5 of 6 steps done · 2 skipped · now 8. Review and approve" |
 | A step unassigned (R45.2) | "Nobody with the capability writing could take it when the run started." To the owner and maintainers: `baton step reassign stp_… --to <member or agent> --reason "…"` [Copy] |
@@ -1473,50 +1555,97 @@ States:
 | The run did not exist then | **This run did not exist as of Dec 17, 17:00.** "It was started on Dec 18 at 14:10." with "Show Dec 18, 14:10" |
 | Loading | "Loading the run…" with the steps as placeholder rows |
 | Error | "baton could not load this run. Its steps keep running; try again in a moment." [Try again] |
-| Permission denied | "This run belongs to Fee pricing study, which is visible to its team only. Ask Lea Park, its lead, for access." |
+| Permission denied | "This run belongs to EU fee launch, which is visible to its team only. Ask Lea Park, its lead, for access." |
 
 Keyboard and screen reader: the sheet's heading is the run's title; the steps are an `ol` whose items start with the
 number, the name and the state ("6, Fact check, running"); each "To start" and "To close" list is a `ul` with the
 met or missing word first. The commands are `bt-command` blocks with their Copy button.
 
-### Plans
+### Plans and Who does what
 
-**The question:** what does this plan say, which version is approved, and what implements it?
-**Reads:** `GET /v1/plans?project=…`, `GET /v1/plans/{id}`, `GET /v1/plans/{id}/revisions`, `GET
-/v1/plans/{id}/anchors`.
+**The questions:** Plans: which plans does this project follow, and is each one covered? A plan's Who does what: who
+does which part of it, who answers for it, and is it covered?
+**Reads:** `GET /v1/plans?project=…`, `GET /v1/plans/{id}`, `getPlanWork` (`PlanWork` with its totals and each
+person's `Load`, in name order), `previewDistribution`, `GET /v1/plans/{id}/revisions`.
+**Acts:** `assignItem`, `assignStep` (one `AssignmentChange`: responsible, accountable, consulted and informed, with a
+reason when it replaces someone), `takeItem`, `takeStep`, `answerRequest`, `declineRequest`, `applyDistribution`,
+`updatePlanSettings` (ADR 0044). Prototypes: [`plans.html`](prototypes/plans.html), [`plan.html`](prototypes/plan.html).
+
+**Plans** is one row list: Plan, State (Approved, Draft, Document, Superseded), Owner, Who does what ("3 of 15 with
+nobody" in warning ink, "Everyone has their part", "A document holds no work"), Changed. Its one primary action is
+"New plan". Empty: **Write the first plan** "A plan says what EU fee launch will do and holds its work: each item and
+step with who does it and who answers for it. Start one here, or ask your agent to write one with devkit." with the
+command to copy.
+
+**A plan** has a page header ("EU fee launch plan", "Lea Park owns it, approved at version 4, for Pricing proposal due
+Jan 15"), Plan settings (a popover: Open to take, the accountable for new work, the milestone; "They never change the
+plan's text or its approval") and, for its owner, the one primary action **Distribute…**. Page tabs: **Who does
+what** (with the count of units with nobody), **The plan** (the text at the reading measure, with its approval) and
+**Changes** (every assignment change, newest first, each with its reason).
 
 ```text
-Plans                                                             Kind ▾  State ▾
-┌ List ─────────────────────────┬ P-ii8hmdz02jjq ─────────────────────────────────────────────────┐
-│ Refunds redesign  Spec (Draft)│ Spec · (Draft) · version 5 · sha 9a7def9e…                     │
-│ Fee rounding  Bug fix (Appr.) │ Refunds redesign                                                │
-│ Webhooks  Plan (Superseded)   │ Approved at version 4 by Lea Park on Dec 19. Version 5 changed  │
-│                               │ the body, so it is a draft again (R26.4).                        │
-│                               │ ┌ Outline ┐  body in reading width                               │
-│                               │ │ Summary │  ## Requirements                                     │
-│                               │ │ R4      │  R4.3 Refunds keep the original currency  [Trace R4.3]│
-│                               │ │  R4.3   │  …                                                   │
-│                               │ └─────────┘                                                      │
-│                               │ Revisions (5)  v5 · Ana Ruiz, today: "Add partial refunds"       │
-└───────────────────────────────┴──────────────────────────────────────────────────────────────────┘
+EU fee launch plan                                   [⟲ Now ▾] [⚙ Plan settings] [Distribute…]
+Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
+ Who does what (3) | The plan | Changes
+┌ Work in this plan ─────────────────────────────────────────────┐ ┌ People on this plan ──────┐
+│ Work                      State        Responsible     Accountable│ │ (AR) Ana Ruiz       4 of 5 │
+│ ≡ EU fee benchmarks       (In progress) (AR🤖) Ana · Claude  Lea Park│ │ (BO) Ben Okafor     3 of 5 │
+│   7 Draft the summary     (Pending)    ◌ Assign…        Lea Park │ │ (RM) Raj Mehta  ✈ Away     │
+│ ≡ Source review for FR…   (Ready)      ◌ Nobody (Ana asks) Lea Park│ └───────────────────────────┘
+│ ≡ 4 Recommendation        (Ready)      (PA) Payments team Lea Park│ ┌ Ana asks to take Source… ─┐
+│ ≡ Fee cap tests for DE…   (Ready)      (RM) Raj ✈ Away   Raj Mehta │ │ “I have the FR sources…”  │
+└────────────────────────────────────────────────────────────────┘ │ [Accept] Decline…         │
+                                                                    └───────────────────────────┘
 ```
 
-- The body is the plan's Markdown, rendered by a safe renderer (no raw HTML, no scripts, links shown with their
-  target). Prose (paragraphs, lists, headings, quotes) stays in `--type-reading` at the 576 px reading measure
-  (`--layout-reading-max`, about 75 characters). Tables and code blocks may be wider, up to the content width: each
-  sits in its own box that scrolls sideways (`overflow-x: auto`), a focusable region named by the table's caption or
-  "Code block" (`tabindex="0"`, `role="region"`), so a keyboard can scroll it. Table cells keep one line except long
-  text cells, which wrap at 18 rem; the page itself never scrolls sideways. Requirement and criterion ids (`R4.3`, `AC-12`) get an anchor and a
-  "Trace R4.3" link (R26.5); kind `doc` shows none (R26.7).
-- The approval line says in words what the state means; superseded plans link to the plan that replaced them.
-- Revisions list each version with its author, date, reason and hash; "Show version 4" shows that body read-only.
+- **Rows:** one per item, with the steps of its run indented under it behind a step number tile. Work (kind icon and
+  title, the row's button that opens the unit's sheet), State, Responsible (the mark, the person first: "Ana Ruiz ·
+  Claude"), Accountable, and a More menu on hover and focus (Reassign…, Hand back…, Who else is on it, Open the item).
+- **What the reader can do, in the Responsible cell:** nobody's work shows "Assign…" (the assignee picker) to who may
+  assign it, and "Ask to take it" to everyone else, which becomes "You asked" (a violet dashed chip) and a card "You
+  asked to take step 7, Draft the summary" with "Lea Park decides; she owns the plan", "It is open until she answers
+  or until tomorrow at 10:40." and Withdraw. A team's work shows "Take it" to its members, which takes it at once
+  (R56.1). Work under someone's lock or in a running step offers no take: its More menu says to ask for a handoff.
+- **People on this plan:** each person in name order with their load ("4 of 5": open items and steps of what they
+  take on at once), and "Away until Jan 6" in warning ink; never sorted by it (R59.6). Footer: Open the Payments team.
+- **Take requests** the reader decides sit under it as action cards: "Ana asks to take Source review for FR fees",
+  "Today at 10:12, she has 4 of 5 open", her note, Accept and Decline…. Decline asks "Decline Ana's request to take
+  Source review for FR fees?" with "The work stays with nobody, and Ana sees your reason." and "Others can still ask
+  to take it.", a reason of 10 to 500 characters, "Keep the request" and the danger button "Decline the request".
+- **The unit's sheet:** Who does what, four rows with the RACI chips (R Does it, A Answers for it, C Asked, I Told),
+  each with Change… or Add… for who may; "Consulted hear when it starts; informed hear when it changes. Approval
+  follows the item's type, not these roles."; Now; History, each change with its reason.
+- **Reassign:** "Give Fee cap tests for DE and NL to Cara Lind?", "Raj Mehta is told, with your reason, when he is
+  back on Jan 6.", "Cara Lind finds it in her inbox. She has 2 of 4 open, 3 after this.", the reason, "Keep it with
+  Raj" and "Give it to Cara". Setting a responsible where there was none needs no reason (R54.4).
+- **Hand back** (D159): "Hand back Fee elasticity by segment?", "It goes back to nobody, and anyone in EU fee launch
+  can ask to take it.", "Lea Park, who gave it to you, and its 1 watcher are told, with your reason.", the reason,
+  "Keep it" and "Hand it back".
+- **Distribute** (R55, the 760 px dialog): "Distribute the open work of EU fee launch plan?"; three checkboxes, "Who
+  can do it: people and agents with the capability the work names", "Who has room: the most free capacity, and not
+  away" and "Also reassign work nobody has started"; the preview as one row list, Work, Now, After, Why, the Why in
+  the server's fixed words ("has research; free capacity 1"; "No one with code has free capacity: Raj Mehta is away
+  until Jan 6." in warning ink, the After cell "Stays with nobody"); each After is a button that opens the picker to
+  override it; "11 units stay as they are" folds the units it leaves alone with why ("4 in progress or in review:
+  work someone is doing changes hands only by a handoff."); the reason, "Why, shown to the 3 people it changes"; and
+  "Apply to 3 units", which counts what it changes. A plan with nothing to assign says "This plan has no work to
+  assign." and offers no apply. A stale apply (412) keeps the dialog open with a warning banner, **Something changed
+  since this preview, so nothing was applied** "Ana Ruiz · Claude: capacity 3 → 1. The preview below is new; check
+  it and apply again." and the fresh preview. After applying: "Applied to 3 units. Ana Ruiz, Lea Park and Cara Lind
+  each get one inbox entry with your reason."
+- **The plan** tab: the approval as a success banner ("Approved at version 4 by Raj Mehta on Dec 19. Assigning work
+  and changing settings never changes the text or its approval."), then the body at the reading measure; tables and
+  code scroll in their own focusable region. **Changes**: one row list, who did what, the reason, when.
 
 | State | Copy |
 | --- | --- |
-| No plans | "No plans in Payments yet. Write one with `baton plan`, or with devkit's `dev plan new`." |
-| Doc kind | "A doc has versions and no approval." under the title |
-| Body changed outside a revision (R26.6) | Warning banner: "The body devkit sent does not match version 5's hash. It changed without a revision." |
-| Loading, error, permission denied | As the board |
+| Lea, the owner | As above, with Distribute… and the take request card |
+| Ben, a contributor | Context "Lea Park owns it and decides who does what"; no Distribute; Ask to take it, Take it on the team's work, Hand back… on his own |
+| Ben asked to take a step | "You asked" in the row; the card in the aside |
+| Superseded | Info banner: **This plan is superseded** "Its open work moved to EU fee launch, phase 2, with the reason “Split the launch from the study.” Nothing here changes." [Open phase 2] |
+| Loading | The list and the people card in the skeleton tone |
+| Error | **Who does what could not load** "Nothing changed. The work board still shows each item with its responsible." [Retry] |
+| No plans | As Plans' empty state |
 
 ### Lessons to confirm
 
@@ -1593,35 +1722,50 @@ the button's description (`aria-describedby`), so a screen reader hears what con
 
 ### Inbox
 
-**The question:** what waits for me, and can I answer it now?
+**The question:** what waits for me, and what do I do about it?
 **Reader:** every member, first thing in the morning and whenever the inbox count grows.
 **Reads:** `GET /v1/inbox`, the record behind each item (`/v1/handoffs/{id}`, `/v1/requests/{id}`,
 `/v1/decisions/{id}`, `/v1/results/{id}`). **Acts:** handoff `acknowledge` (on open), `accept`, `decline`,
-`withdraw` (sender); request `answer`, `decline`, `withdraw`; a step approval request `answerRequest` with
-`approve: true` and the evidence it names, or `approve: false` with the reason (D115); decision `decide`; result
-`approve`, `reject`; inbox `take` (team assignment), `done`.
+`withdraw` (sender); request `answer`, `decline`, `withdraw`; a take request `answerRequest` (`accept: true`) or
+`declineRequest` with a reason (R56.4); a step approval request `answerRequest` with `approve: true` and the evidence
+it names, or `approve: false` with the reason (D115); decision `decide`; `renewItemLock` for a lock that ends
+(ADR 0044 decision 10); result `approve`, `reject`; inbox `take` (team assignment), `done`.
+Prototype: [`prototypes/inbox.html`](prototypes/inbox.html).
+
+One list, the ask first, and each item's detail in a side sheet beside it, so the reader answers one thing and the
+rest stays in view. Page tabs: To you (the count), Done, Sent by you. Two list cards: **Waiting for you**, from every
+project, the one that ends first on top; and **For your information**, with Mark as read on hover and focus (an
+optimistic change with Undo). Each row: a kind tile (violet dashed for an ask, ochre dashed for a lock that ends), the
+ask as a sentence ("Ana asks to take Source review for FR fees"), who it is from with their agent and the project, and
+when it ends.
 
 ```text
-Inbox                                              To you (5) | Sent by you (2) | Done
-5 things wait for you. Cara Lind's request is due first, at 12:00; the handoff from Ana Ruiz expires at 02:00.
-┌ Waiting for you ──────────────────────┬ Handoff from Ana Ruiz ──────────────────────────────────────┐
-│ 🔔 Handoff request · Cara Lind due 12:00│ (Seen) · to you · sent today at 10:00 · expires 02:00 (in 15 h)│
-│   Hand over src/ledger/export.py      │ Carries  T-ihu5cyodam75 Refunds API · src/api/**,            │
-│ 🔔 Decision · Ben Okafor     due 17:00 │          docs/refunds.md · run "Refunds split"               │
-│   Round JPY refunds up or down?       │ Current state  Ana Ruiz wrote at 10:00                       │
-│ ➤ Handoff · Ana Ruiz     expires 02:00 │   The handler is split; tests for partial refunds are…       │
-│   Refunds API, 2 claims, 1 run        │ Next steps · Decisions · Open questions · Gotchas            │
-│ ✓ Approval · Ben Okafor  due tomorrow  │ Evidence  Commit c3d4e5f (Approved)                          │
-│   Commit 7e8f9a0, 2 checks passed     │ Give the claims to                                           │
-│ ▤ Plan approval · Ana Ruiz  due Dec 23 │  (•) Claude Code on lea-mbp · active now                     │
-│   Version 5 of Refunds redesign       │  ( ) Claude (connector) · a chat, active 2 min ago           │
-│ For your information                  │ When you accept, Claude Code on lea-mbp holds src/api/** and │
-│ 💡 Lessons wait for confirmation       │ docs/refunds.md with new tokens, you become the assignee of  │
-│ @ Ben Okafor mentioned you in T-…     │ Refunds API, and you own its run. Ben Okafor keeps waiting   │
-│ ⚠ Omar Haddad broke your claim        │ for src/api/users.py, now behind you.                        │
-│                                       │                             [Decline…]  [Accept handoff]     │
-└───────────────────────────────────────┴──────────────────────────────────────────────────────────────┘
+Inbox
+6 things wait for you; Ana's request to take work ends first, tomorrow at 10:12
+ To you (6) | Done | Sent by you
+┌ Waiting for you · From every project, the one that ends first on top ──────────────────────────┐
+│ [✋] Ana asks to take Source review for FR fees   Ana Ruiz, EU fee launch           Tomorrow 10:12 │
+│ [⧗] Ben waits for 3 Fees by country               Ben Okafor · Codex, EU fee launch  First in line │
+│ [✓] Approve step 5, desk research                 Ana Ruiz · Claude, EU fee launch     Today 17:00 │
+│ [?] Include NL in the summary?                    Ana Ruiz, EU fee launch         Asked 40 min ago │
+│ [✉] Handoff from Ana Ruiz: Refunds API            Ana Ruiz · Claude Code, Payments          02:00 │
+│ [⏲] Your lock on 2 Market size ends at 18:00      baton, EU fee launch                      18:00 │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ For your information · Nothing to do; they leave once read ────────────────────────────────────┐
+│ [↶] Ben handed back Fee elasticity notes          “Out of scope for the Jan 15 proposal.”  Dec 19 │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+The sheets, each with its one action named by its result: **a request to take work** (the note, the work and its
+needs, the requester's load "4 of 5 open, 5 after this", "You are its accountable", "Open until tomorrow at 10:12";
+Decline… and Accept); **someone waits for your claim** (the reason, the pill, "If you wait: Ben gets it when your claim
+ends"; Not yet and Hand it over…); **approve a step** (the marks as a warning banner, the evidence as checkboxes, who
+may approve; Reject… and Approve); **a decision** (the question, the options as option cards with the recommended
+first; Decide); **a lock that ends** ("Nothing of yours touched it for 23 hours. Renew it to keep it yours; otherwise it
+goes back to Ready at 18:00 and someone else can start it.", "A comment, a save in Pricing share, or any change of
+yours on it renews it too."; Let it go and Renew); **a handoff** (what it carries, the current state and next steps
+with their bylines, Give the claims to, the outcome line; Decline… and Accept handoff); **work given to you** (the
+giver's reason, the work, your load with it; Hand it back… and Open my work).
 
 - **List:** "Waiting for you" (handoffs, guided decisions, approvals of results and of steps, requests, team
   assignments), sorted by what
@@ -1638,11 +1782,11 @@ Inbox                                              To you (5) | Sent by you (2) 
 | Handoff I sent | State and receiver | **Withdraw…** (reason optional): "Withdraw your handoff to Ben Okafor? The claims come back to your session if it is live." |
 | Decision waiting for me (R37.3) | The question, options A to D with the recommended one marked "Recommended", who asks, what waits on it, due time | A radio group of the options and **Decide** → toast "Decided: B. Ben Okafor's run continues." |
 | Approval of a result (R33.6) | The result with its source chip, its checks (command, outcome, digest), who produced it | Checkboxes "Approve against these checks" (all checked by default; at least one) and **Approve** · **Reject…** with a reason. A self-approval refused (`self-approval`): "You cannot approve work done on your own behalf. Ask another maintainer." |
-| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run ("Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1"), who asks and the due time; then, in this order: every mark of what the step uses ("Uses 1 finding whose source changed: DE fees."; none: "Every record it uses is unchanged since its check."), the approver's own inputs (D78: "You wrote none of its inputs." or "You wrote 1 of its inputs: NL fees."), and the evidence it closes with, each check with its kind, author, outcome and time | Checkboxes "Approve against this evidence" (all checked by default; at least one) and **Approve** → toast "Approved step 8 of EU fee benchmarks. The run is done." (when the step leads elsewhere: "Approved step 3 of Vendor review. Step 4 starts.") · **Reject…** → dialog "Reject step 8?" with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: "Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason."; toast "Rejected step 8. The run went back to 7. Write the report." A self-approval refused (`self-approval`): "You wrote the report this step approves, so you cannot approve it. Ask another maintainer of Fee pricing study." |
+| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run ("Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1"), who asks and the due time; then, in this order: every mark of what the step uses ("Uses 1 finding whose source changed: DE fees."; none: "Every record it uses is unchanged since its check."), the approver's own inputs (D78: "You wrote none of its inputs." or "You wrote 1 of its inputs: NL fees."), and the evidence it closes with, each check with its kind, author, outcome and time | Checkboxes "Approve against this evidence" (all checked by default; at least one) and **Approve** → toast "Approved step 8 of EU fee benchmarks. The run is done." (when the step leads elsewhere: "Approved step 3 of Vendor review. Step 4 starts.") · **Reject…** → dialog "Reject step 8?" with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: "Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason."; toast "Rejected step 8. The run went back to 7. Write the report." A self-approval refused (`self-approval`): "You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch." |
 | Request: question, review, handoff request (R37.2) | Who asks, the text, due time; for a handoff request, the claim it asks for and the reader's session that holds it | **Answer** with a text field ("Cara sees it in her inbox. The request stays open until you hand it over or decline.") · **Decline…** with a reason ("You keep `src/ledger/export.py`. Cara sees your reason in her inbox.") · for a handoff request: **Hand it over…**, the primary, opens the confirm below |
 | Request: approve a plan version | The plan, its version and hash, who asks, the text, due time | The console does not approve plans in v1 (R16.3): a banner "The console does not approve plans yet. To approve version 5, run this in your terminal or ask your agent. It answers this request too." and the command to copy, `baton plan approve P-ii8hmdz02jjq --version 5` · "Read version 5" (link to the plan) · **Decline…** with a reason. No free-text Answer, which would record no approval |
 | Team assignment (R37.1) | The item and the team | **Take it** → "You took T-…; the others see it as taken." |
-| Saved outside baton (R47.3, C30) | To the holder: "Ana Ruiz's save of fee-model.xlsx at 10:36 touched Summary!B2:D40, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file." The attribution line with the Observed chip ("Ana Ruiz · person or unattributed process on ana-mbp, watched folder") and the content hash | **Open the claim** (the claims map with its panel) · **Mark done**. Nothing to accept or refuse: the save happened |
+| Saved outside baton (R47.3, C30) | To the holder: "Ana Ruiz's save of fee-model.xlsx at 10:36 touched Summary!B2:D40, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file." The attribution line with the Observed chip ("Ana Ruiz · person or unattributed process on ana-mbp, watched folder") and the content hash | **Open the claim** (the claims map with its sheet) · **Mark done**. Nothing to accept or refuse: the save happened |
 | Notices | The fact in a sentence, with a link (lessons waiting: "2,403 lessons in Payments wait for someone in Payments to confirm them.") | **Mark done** |
 
 Hand it over (a handoff that answers a handoff request; R35, R37.2):
@@ -1668,9 +1812,9 @@ that one first.", with "Open it".
 | Done tab empty | "Nothing marked done yet." |
 | Already answered elsewhere | "You accepted this from your terminal at 09:02." and the item moves to Done |
 | Expired | "This handoff expired at 02:00. Its claims went back to Ana Ruiz." (state chip Expired) |
-| A handoff of documents and questions (C32, as Ben in Fee pricing study) | **Lea Park handed you "Europe section" with 2 claims.** The detail carries Market sizing/Europe in EU fee study.docx and question:eu-fees-de as bars (advisory on the section), the context, and "Give the claims to" with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: "Accepted. Your Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now." |
+| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you "Europe section" with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and question:eu-fees-de as bars (advisory on the section), the context, and "Give the claims to" with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: "Accepted. Your Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de now." |
 | Approved elsewhere (plan) | "You approved version 5 from your terminal at 11:02." and the request moves to Done |
-| A step approval (D115, as Lea in Fee pricing study on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: "Uses 1 finding whose source changed: DE fees." first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), "You wrote none of its inputs." and then the peer review of `EU fee study.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
+| A step approval (D115, as Lea in EU fee launch on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: "Uses 1 finding whose source changed: DE fees." first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), "You wrote none of its inputs." and then the peer review of `EU fee report.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
 | A step approval answered elsewhere | "You approved step 8 from your Claude chat at 15:52." and the request moves to Done; the run's sheet shows step 8 Done |
 | Error | "baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds." with "Retry now" |
 | Action failed | The problem's copy in place, above the actions, the actions still there |
@@ -1812,6 +1956,42 @@ Merge ana@old-mac into a member?
   list and the answer's placeholder count drops.
 - A member who already has records in the same import: "Ana Ruiz already has 40 records from this import. They are
   kept; the placeholder's records join them."
+
+### Teams and a team
+
+**The questions:** Teams: which teams does Acme have, who leads each, and what do they own? A team: who is in it, with
+which agents, what can each do, and how much room do they have?
+**Reads:** `GET /v1/teams`, `reportTeam` (`TeamView` rows in name order: role, capabilities, agents with their live
+sessions, availability, `Load`), `listAwayPeriods`. **Acts:** `addTeamMember` and `removeTeamMember` (a lead, from the
+console, with a sign-in under 15 minutes old, D143; removal with a reason and `work_to` after
+`previewTeamMemberRemoval`, D146), `setMemberWork` (capacity and capabilities), `addAwayPeriod`, `removeAwayPeriod`
+(ADR 0045). Prototypes: [`teams.html`](prototypes/teams.html), [`team.html`](prototypes/team.html).
+
+**Teams** is one row list: Team (its square mark), Led by, People, Projects, Working now ("4 people, 5 agent
+sessions"). An admin's primary action is "New team" (name, its first lead, "A team always has at least one lead").
+
+**A team** has the header "Payments team", "Led by Lea Park; 5 people and 6 agents, working in 3 projects" and, for a
+lead, "Add a member". **People** is one row list in name order: Person, Role (Lead, Member), Agents (their marks and
+names), Can do, Open ("4 of 5"), Availability ("Here", "Away Jan 2 to Jan 3", "Away until Jan 6" in warning ink with the
+plane icon); its meta line says "Open counts each person's and their agents' open items and steps, of what they take
+on at once." No column sorts by load. **Projects** lists what the team owns with its status and open items.
+
+- **A person's sheet:** Working on now (what is in progress, the claims held), Their agents (each with the agent mark,
+  where it runs, what it can do, its own load "1 of 3 open", and its live session "Live in claude.ai since 09:58"),
+  Room ("5 at once, with her agents; 4 open now" and, for a lead, Change… to set the capacity, "She is told when you
+  change it"), and Away (dates only; the note only to the person and their leads, R59.7). For a lead: "Remove from the
+  team…".
+- **Your own sheet:** what you take on at once, what you can do ("The same words agents use; distributions by
+  capability read them"), each agent's capacity ("Never more than you have room for: it counts in your 5", H4), and
+  your away dates with an optional note ("Seen only by you and your leads") and "Add these dates".
+- **Add a member:** person, role in the team as option cards (Member: a contributor in the team's projects; Lead: a
+  maintainer in them, and manages the team). With a sign-in older than 15 minutes it shows the fresh sign-in panel
+  in the dialog and keeps the choices.
+- **Remove a member** (D146): "Remove Ana Ruiz from the Payments team?", "She loses her role in EU fee launch and
+  Payments. Her open work there moves, as one handoff, to who you choose.", the list of that work (items with their
+  locks and runs, claims, take requests that are withdrawn), Who takes her work (each with their load), the reason,
+  the fresh sign-in, "Keep Ana in the team" and the danger button "Remove Ana Ruiz". The last lead cannot be removed:
+  "Payments needs at least one lead."
 
 ### Devices, tokens, and connectors
 
@@ -1994,7 +2174,7 @@ Admin: requests to approve (1)
 **The question:** which kinds of work and procedures does Acme have, what does each require, and what changes for
 people if I publish a new version? (D105, R41, R45, R48; ADR 0033, ADR 0034)
 **Reader:** Omar, the admin, adding a type the team needs or fixing a wrong template; Lea, a maintainer, publishing a
-playbook for Fee pricing study; any member checking what "Done needs" means for a type, or which steps a playbook
+playbook for EU fee launch; any member checking what "Done needs" means for a type, or which steps a playbook
 has. **Reads:** `listItemTypes`, `getItemType`, `listPlaybooks`, `getPlaybook`, `listSchemas`, `listSchemaVersions`,
 `getSchemaVersion` (with `application/schema+json` for Download), `validateAgainstSchema`, and for the counts of
 Who it affects, Withdraw and Hide `listItems?template=<reference>`, `listItems?type=<key>` and
@@ -2179,8 +2359,8 @@ serves, its steps, the capabilities its steps need, and the project for a projec
 playbook's page shows its version's steps as an ordered list, the same shape as the [Run](#run) sheet without states:
 each step's performer (a role or a capability), whether it is optional or runs once per part, what it needs to
 start and to close, and where each outcome leads ("Done, then 7. Write the report · Changes requested, back to 5.
-Extract findings with citations"). Its versions list as for types. Maintainers of Fee pricing study see "Publish a
-playbook for Fee pricing study…", which publishes in their project only.
+Extract findings with citations"). Its versions list as for types. Maintainers of EU fee launch see "Publish a
+playbook for EU fee launch…", which publishes in their project only.
 
 **Registry** lists every document, one row per name: name (with its reference), kind, namespace ("built in", "Acme", or the project),
 latest version, published, and Withdrawn when the latest is. Filters: Kind, Namespace, "Only the latest". baton's own
@@ -2235,6 +2415,27 @@ the "What changes" list is a live region announced once after each check ("2 cha
 | Membership not active (`membership-inactive`) | "Your membership of Acme is not active. Ask an Acme admin to reactivate it." |
 | No membership | "You signed in as `ana@example.com`, who is not a member of Acme. Ask an admin for an invitation, or sign in with another account." with "Sign in with another account" |
 | baton unreachable | "baton is not answering. Your agents keep working; try again in a moment." |
+
+### Choose an organization
+
+**The question:** in which of my organizations do I work now?
+**When:** after one sign-in at the identity provider, when the person has an active membership in more than one
+organization of this deployment and the sign-in named none (D160, ADR 0046 decision 13). **Route:**
+`/choose-organization`. **Reads:** `listSignInOrganizations` (by name, then slug). **Acts:**
+`chooseSignInOrganization`, then the console opens `return_to`. Prototype:
+[`choose-organization.html`](prototypes/choose-organization.html).
+
+A gate like sign-in: the lockup, the display-size title "Choose an organization", the line "You signed in as
+`lea@acme.example`, who belongs to 3 organizations here.", one row list of the organizations (a square mark with the
+initials, the name, the slug in caption mono, a chevron; the whole row is one target), and "You work in one
+organization at a time. To switch later, sign out and choose again. Use another account".
+
+| State | Copy |
+| --- | --- |
+| Opening one | The chosen row reads "Opening Acme…" with `aria-busy` |
+| Membership not active | Danger banner: **Your membership of Northwind is not active** "Ask a Northwind admin to reactivate it, or choose another organization." |
+| The pending sign-in ran out (5 minutes) | "Your sign-in waited more than 5 minutes for a choice." [Sign in again] |
+| baton unreachable | Danger banner: **baton did not answer** "Nothing was chosen. Try again in a moment." [Retry] |
 
 ### Approve a device
 
@@ -2339,15 +2540,14 @@ added when it names something specific (a path, a holder).
 
 | Width | Layout |
 | --- | --- |
-| 1440 and up | Sidebar open, content to 1600 px, sheets beside the content when there is room (the claims map and inbox keep their two panes) |
-| 1024 to 1439 | Sidebar open, two-pane screens narrow their list to 360 px |
-| 760 to 1023 | Sidebar collapsed to 64 px icons with names on hover and focus; two-pane screens become list then sheet |
-| Below 760 | The time control's banner wraps to two or three lines (88 to 112 px) with its buttons on their own row; the control is an icon button; sidebar as a menu sheet; the header shows the 24 px baton symbol instead of the lockup and caps the project switcher at 9.5 rem; tables become lists in which each value keeps its column name above it (`data-label`) and counts are words ("3 devices"); sheets and dialogs take the full screen; actions stay at the bottom of the sheet; page search fields (trace start, Find a path) stay; targets 44 px (`--layout-target-touch`) |
-| 320 px at 400% zoom | Everything reflows in one column with no horizontal scroll (WCAG 1.4.10); long paths wrap at `/` (`overflow-wrap: anywhere` in monospace) |
+| 1440 and up | Sidebar open (240 px), 12 columns, content up to 1600 px; the side sheet (440 px) opens beside the content, which gives up its width |
+| 1100 to 1439 | The same; split pages (Who does what, a work item, the overview) keep their span-8 and span-4 columns |
+| 760 to 1099 | The 64 px rail with names in tooltips; 8 columns; span-8 and span-4 regions stack; the side sheet opens over the content as a modal |
+| Below 760 | 4 columns and 16 px margins; the sidebar is a menu sheet; the header shows the 24 px baton symbol and caps the project switcher at 9.5 rem; page controls show their icons with their names for screen readers, and the primary action keeps its label; row lists use each list's phone template (by default the title and one value on the first line, every other value on its own line with its column name as a caption, `data-label`); sheets, dialogs and popovers take the full screen or the bottom of it; the work board scrolls one column at a time; targets 44 px (`--layout-target-touch`) |
+| 320 px at 400% zoom | Everything reflows in one column with no horizontal scroll (WCAG 1.4.10); long keys wrap (`overflow-wrap: anywhere` in monospace) |
 
-Board on a phone: one card per person, session lines stack (state and agent on line one, branch and step on line
-two), bars wrap. Claims map on a phone: the tree full width; selecting a claim opens its sheet; the table switch is
-offered first.
+Board on a phone: one card per person, each session row stacks its agent, its place and its pills. Claims map on a
+phone: each source's tree full width, a part's holders and its last change on their own lines; a part opens its sheet.
 
 ## Accessibility
 
@@ -2400,6 +2600,19 @@ What NFR-12 asks, and where this design answers it:
 | `bt-definition-editor` | the kind, the version it starts from, its meta-schema | The JSON document field, the debounced check with problems by line, What changes and Who it affects, the review dialog |
 | `bt-version-list` | a `SchemaVersionPage`, the counts by version | Versions newest first, digests with Copy, withdrawn versions with their fix, the Withdraw dialog (items or runs counted, with the fallback sentence while a count loads or fails) and its fresh sign-in |
 | `bt-step-approval` | an approval request whose subject is a step, its marks, the approver's inputs, the evidence checks | The inbox detail of "Approval of a step": marks first, the inputs line, the evidence checkboxes under "Approve against this evidence" and then Approve and Reject… with its consequence |
+| `bt-page-tabs` | the pages of one record, the current one | The tabs under a page header (a project's pages, a plan's, the inbox's, Types and playbooks), `aria-current="page"`, counts as the count badge |
+| `bt-row-list` | a column template (`cols`, `colsPhone`), rows | One template for the head and every row; the row's main link stretches over the row; arrows move between rows; values cut with the tooltip |
+| `bt-tree` | parts with their depth, claims and last change | The claims map's and the trace's tree (ARIA tree): twisty, depth indent in `--space-6` steps, three columns |
+| `bt-work-board` | a `Board` (columns, lanes, cells), the reader's rights | Column heads with WIP ("4 of 3" with the warning icon), lanes as disclosures, drag, Space and arrows, Move to; read-only for an archived project or a past moment |
+| `bt-work-card` | a `BoardCard` and its `moves` | Title button, kind and source, notes for what is in the way, two chips, the responsible's mark and the due date; the id, priority and labels in its description |
+| `bt-move-dialog` | the card, the target lane or column, the people it changes | "Give … to …?" or "Block …?", the consequences, the reason, the two actions |
+| `bt-assignee-picker` | people with their load and away dates, teams, agents with their person | The picker popover with search and three groups; `aria-pressed` on the chosen one |
+| `bt-raci` | a role and who holds it | The RACI chip: R solid, A double, C dashed, I dotted |
+| `bt-who-does-what` | a `PlanWork` | The plan's row list with steps under their item, the reader's action in the Responsible cell, the More menu, the unit sheet |
+| `bt-distribute-dialog` | a `DistributionPreview` | The ways to choose, the preview list with Why, overrides, what stays as it is, the reason, Apply to N units, the stale banner |
+| `bt-take-request` | a take request, the requester's load, the decider | The action card and the inbox sheet, Accept and Decline… with its reason |
+| `bt-meter` | done and total | The thin bar with its words ("6 of 11 done"), `role="img"` with the words as its name |
+| `bt-person-sheet` | a `TeamView` row, the reader's rights | Their agents with their load and live sessions, room, away dates; your own sheet with the fields you change |
 
 The prototypes in [`prototypes/`](prototypes/) are static HTML on `brand/tokens.css` and `prototypes/proto.css`,
 with `prototypes/proto.js` for the shell and the state switcher (`?as_of=<time or position>` for a past moment with
@@ -2411,8 +2624,11 @@ from the file system; after a brand build, regenerate it with the one-line Node 
 read the sprite, drop its comment, and write it as the argument of `document.currentScript.insertAdjacentHTML`.
 The multipurpose screens are in `prototypes/item-research.html` (the research item, the deliverable, the Run sheet and
 the past-moment states, and on Jan 7 the deliverable waiting for Lea's approval) and `prototypes/definitions.html` (types,
-playbooks, the registry, the publish editor, withdrawing a playbook version and the fresh sign-in); the
-board, claims map, overview, trace, inbox and chat board prototypes carry Fee pricing study as states named `study…`.
+playbooks, the registry, the publish editor, withdrawing a playbook version and the fresh sign-in). Every screen opens
+on EU fee launch; states named `pay…` show Payments. The work board, the work list and Who does what read one fixture,
+`prototypes/fixture-work.js`, so the same items, people and agents appear on each. `prototypes/proto.css` has four
+parts, in order: the base, the system (DESIGN.md), the parts every screen shares, and what each screen adds; there are
+no screen styles from before the system.
 The prototypes are a reference for layout, states and copy, not code to copy: build the real components in
 `baton-ui`.
 
@@ -2444,6 +2660,12 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | A step approval on the chat board (D117) | One line in Needs you from `baton_inbox`, read every 60 seconds, with "Open it in your inbox" and the sentence to ask Claude; no Approve button on the board | `baton_board` carries no approvals in this revision; the inbox shows the marks and the evidence an approval needs |
 | Fresh sign-in for definitions (D116, D128) | Publishing or withdrawing a type, template, kind or Acme playbook asks for a sign-in under 15 minutes old at the moment of the action; a maintainer's project playbook does not | They change what every new item and run in Acme follows; a project playbook stays inside one project, like its policy |
 | Runs on a withdrawn playbook version (D114) | They keep running on it; the Withdraw dialog counts them | A maintainer fixing a wrong playbook must not stop work in flight |
+| A work card shows what a glance needs (D166) | Title, kind and source, notes for what is in the way, at most two chips, the responsible's mark and the due date; the id, priority and labels in its description, tooltip and sheet | R57.5's fields all reach the reader; the card face stays one glance wide at 200 px |
+| The work board opens on Ready to Done (D165) | Backlog and Canceled hidden, said in a line with Show columns | Five columns fit at 1440 px beside the sidebar; R57.2 lets a board hide columns |
+| Details in the side sheet, not a second pane (D167) | The inbox and the claims map are full-width lists; an item opens its sheet beside them | DESIGN.md's three steps of disclosure; one layout for every list |
+| The claims map leads with the source | One card per source, its parts as a tree; never a branch first | baton serves any kind of work; the source is what people recognize (D103) |
+| Load is counted in open work, never in days | "4 of 5" means open items and steps of what a person takes on at once (R59.5, R59.6) | The gallery's "3 of 5 days" read as time, which D21 and R36.1 keep to the person |
+| Project pages are tabs of the project | Overview, Milestones, Members, Sources, Settings under the project's header; Policy stays in the sidebar | One place for what a lead manages, without five more sidebar items |
 | Run and step states are their own token groups (C28) | `tokens.states.runs` and `tokens.states.steps`, with Unverified ochre dashed (`shield-question`) | A step that lost its session needs attention and has not been acted on yet |
 
 See also: [the MCP App board](mcp-app.md), [the prototypes](prototypes/index.html), [the brand guide](../../brand/README.md), [the MCP App contract](../../contracts/mcp-app.md).

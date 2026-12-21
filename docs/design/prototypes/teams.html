@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Teams · Acme · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="teams" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="admin|Admin"></span><span data-state-label="member|A member"></span>
+
+  <!-- The question: which teams does Acme have, who leads each, and what do they own? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Teams</h1>
+      <p class="context">3 teams in Acme; every project belongs to one</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-open="dlg-team" data-state="admin">New team</button></div>
+  </header>
+
+  <section class="card list teams-list" aria-label="Teams">
+    <div class="row-head" aria-hidden="true"><span>Team</span><span>Led by</span><span>People</span><span>Projects</span><span>Working now</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><span class="team-mark" aria-hidden="true">PA</span><a class="row-link" href="team.html">Payments</a></span><span class="cell" data-label="Led by"><span class="trunc">Lea Park</span></span><span class="cell" data-label="People"><span class="trunc">5 people</span></span><span class="cell" data-label="Projects"><span class="trunc">3</span></span><span class="cell" data-label="Working now"><span class="trunc">4 people, 5 agent sessions</span></span></div>
+      <div class="row-item"><span class="cell"><span class="team-mark" aria-hidden="true">LE</span><a class="row-link" href="team.html">Ledger</a></span><span class="cell" data-label="Led by"><span class="trunc">Raj Mehta</span></span><span class="cell" data-label="People"><span class="trunc">3 people</span></span><span class="cell" data-label="Projects"><span class="trunc">2</span></span><span class="cell" data-label="Working now"><span class="trunc">1 person, 1 agent session</span></span></div>
+      <div class="row-item"><span class="cell"><span class="team-mark" aria-hidden="true">RE</span><a class="row-link" href="team.html">Research</a></span><span class="cell" data-label="Led by"><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="People"><span class="trunc">2 people</span></span><span class="cell" data-label="Projects"><span class="trunc">1</span></span><span class="cell quiet" data-label="Working now"><span class="trunc">Nobody</span></span></div>
+    </div>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg-team" aria-labelledby="nt-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="nt-t">New team in Acme</h1>
+    <label class="field">Name<input type="text" id="nt-name" data-min="1" data-max="100" value="Pricing"></label>
+    <label class="field">Led by<select><option>Lea Park (you)</option><option>Ana Ruiz</option><option>Ben Okafor</option></select><span class="hint">A team always has at least one lead</span></label>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go" data-requires="nt-name" data-toast="Created the Pricing team, led by Lea Park.">Create the team</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

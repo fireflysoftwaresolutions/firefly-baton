@@ -20,18 +20,18 @@
     'fee-pricing': ['Fee pricing study', 'acme/fee-pricing'],
     payments: ['Payments', 'acme/payments'],
   };
-  const projectOf = name => (/^study/.test(name || '') || params.get('project') === 'fee-pricing') ? 'fee-pricing' : (params.get('project') || body.dataset.project || 'payments');
+  // EU fee launch is the first fixture everywhere (D136); a state whose name starts with pay- shows Payments.
+  const projectOf = name => (/^pay/.test(name || '') || params.get('project') === 'payments') ? 'payments' : (params.get('project') || body.dataset.project || 'eu-fee-launch');
   // The sidebar in three groups, in the order of a working day. The project and organization groups collapse; the
   // group of the current page always opens.
   const nav = [
-    ['now', 'Now', [['board', 'Board', 'radio', 'board.html'], ['inbox', 'Inbox', 'inbox', 'inbox.html', {ben: 1}[params.get('as') || body.dataset.reader] ?? 5]]],
-    ['project', '', [['project', 'Overview', 'folder-kanban', 'project.html'], ['claims', 'Claims map', 'folder-tree', 'claims.html'],
-      ['items', 'Work', 'list-checks', 'items.html'], ['plans', 'Plans', 'file-text', 'plans.html'],
-      ['trace', 'Trace', 'waypoints', 'trace.html'], ['lessons', 'Lessons', 'lightbulb', 'lessons.html'], ['policy', 'Policy', 'sliders-horizontal', 'policy.html']]],
-    ['org', 'Acme', [['members', 'Members and teams', 'users', 'members.html'], ['devices', 'Devices and connectors', 'laptop', 'devices.html'],
+    ['now', 'Now', [['board', 'Board', 'radio', 'board.html'], ['mine', 'My work', 'square-kanban', 'work.html?scope=mine'], ['inbox', 'Inbox', 'inbox', 'inbox.html', {ben: 1}[params.get('as') || body.dataset.reader] ?? 5]]],
+    ['project', '', [['project', 'Overview', 'folder-kanban', 'project.html'], ['work', 'Work', 'list-checks', 'work.html'], ['plans', 'Plans', 'file-text', 'plans.html'],
+      ['claims', 'Claims map', 'folder-tree', 'claims.html'], ['trace', 'Trace', 'waypoints', 'trace.html'], ['lessons', 'Lessons', 'lightbulb', 'lessons.html'], ['policy', 'Policy', 'sliders-horizontal', 'policy.html']]],
+    ['org', 'Acme', [['teams', 'Teams', 'users-round', 'teams.html'], ['members', 'Members', 'users', 'members.html'], ['devices', 'Devices and connectors', 'laptop', 'devices.html'],
       ['data', 'Data requests', 'file-lock', 'data-requests.html'], ['definitions', 'Types and playbooks', 'layers', 'definitions.html']]],
   ];
-  const here = body.dataset.nav;
+  const here = body.dataset.nav === 'work' && params.get('scope') === 'mine' ? 'mine' : body.dataset.nav;
   const readers = {lea: ['LP', 'Lea Park'], ana: ['AR', 'Ana Ruiz'], ben: ['BO', 'Ben Okafor'], omar: ['OH', 'Omar Haddad'], ida: ['IN', 'Ida Novak']};
   const [initials, readerName] = readers[params.get('as') || body.dataset.reader || 'lea'] || readers.lea;
   const inboxCount = {ben: 1}[params.get('as') || body.dataset.reader] ?? 5;
@@ -163,7 +163,7 @@
   const nowHref = () => { const u = new URL(location); u.searchParams.delete('as_of'); u.searchParams.delete('tc'); u.searchParams.delete('state'); return u.pathname.split('/').pop() + u.search; };
   if (asOf) {
     const {label, position} = moment();
-    const noun = body.dataset.asofNoun || 'Payments';
+    const noun = body.dataset.asofNoun || 'EU fee launch';
     const banner = document.createElement('section');
     banner.className = 'asof';
     banner.setAttribute('aria-label', 'Past moment');
@@ -182,7 +182,7 @@
     const tc = params.get('tc');
     const pop = document.createElement('div');
     pop.id = 'tc-pop';
-    pop.className = 'tc-pop';
+    pop.className = 'pop tc-pop';
     pop.setAttribute('popover', 'auto');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-labelledby', 'tc-title');
@@ -190,14 +190,14 @@
       : tc === 'old' ? `<p class="err" role="alert">${icon('circle-x')}<span>baton keeps 13 months, so the oldest moment it can show is Nov 21, 2025, 10:42. Pick a later moment.</span></p><p><a href="#">Show Nov 21, 2025, 10:42</a></p>` : '';
     const dateVal = tc === 'future' ? '2026-12-22' : tc === 'old' ? '2024-12-20' : '2026-12-20';
     const here = new URL(location); here.searchParams.delete('tc'); here.searchParams.delete('state'); here.searchParams.set('as_of', '2026-12-20T17:00:00+01:00');
-    pop.innerHTML = `<h2 id="tc-title">Show a past moment</h2><div class="stack">
+    pop.innerHTML = `<header><div class="t"><h3 id="tc-title">Show a past moment</h3></div></header>
       <div class="row2"><label class="field">Date<input type="date" id="tc-date" value="${dateVal}" autofocus></label><label class="field">Time<input type="time" id="tc-time" value="17:00"></label></div>
-      <p class="zone">Times are in your time zone, CET.</p>
+      <p class="muted">Times are in your time zone, Madrid (CET).</p>
       <label class="field">Or a journal position<input type="text" inputmode="numeric" id="tc-pos" placeholder="1204330"></label>
-      <div class="quick" role="group" aria-label="Quick picks"><span class="muted">Quick picks</span><a href="#">1 hour ago</a><a href="#">Today at 00:00</a><a href="${here.pathname.split('/').pop() + here.search}">Yesterday at 17:00</a></div>
+      <div class="quick" role="group" aria-label="Quick picks"><span class="muted">Quick picks:</span><a href="#">1 hour ago</a><a href="#">Today at 00:00</a><a href="${here.pathname.split('/').pop() + here.search}">Yesterday at 17:00</a></div>
       ${err}
-      ${tc === 'old' ? '' : '<p class="sub">baton keeps 13 months: from Nov 21, 2025, 10:42.</p>'}
-      <div class="actions">${asOf ? `<a class="btn" href="${nowHref()}">Back to now</a>` : ''}<a class="btn primary" href="${here.pathname.split('/').pop() + here.search}">Show this moment</a></div></div>`;
+      ${tc === 'old' ? '' : '<p class="muted">baton keeps 13 months: from Nov 21, 2025, 10:42.</p>'}
+      <footer>${asOf ? `<a class="btn" href="${nowHref()}">Back to now</a>` : ''}<a class="btn" href="${here.pathname.split('/').pop() + here.search}">Show this moment</a></footer>`;
     body.append(pop);
     for (const b of document.querySelectorAll('[popovertarget="tc-pop"]')) b.setAttribute('aria-expanded', 'false');
     pop.addEventListener('toggle', e => { for (const b of document.querySelectorAll('[popovertarget="tc-pop"]')) b.setAttribute('aria-expanded', String(e.newState === 'open')); });
@@ -205,12 +205,13 @@
   }
 
   if (states.length) showState(initial);
-  if (asOf) setTimeout(() => announce(`Showing ${body.dataset.asofNoun || 'Payments'} as of ${moment().label}. Actions are off.`), 0);
+  if (asOf) setTimeout(() => announce(`Showing ${body.dataset.asofNoun || 'EU fee launch'} as of ${moment().label}. Actions are off.`), 0);
 
   // ------------------------------------------------------------ prototype bar
   // capture=1 lasts for the tab, so a journey walked by clicking links keeps the prototype bar hidden.
   if (params.get('capture') === '1') sessionStorage.setItem('baton-proto-capture', '1');
-  if (params.get('capture') !== '1' && sessionStorage.getItem('baton-proto-capture') !== '1') {
+  // An automated browser (a capture or a journey walk) never shows the bar.
+  if (params.get('capture') !== '1' && sessionStorage.getItem('baton-proto-capture') !== '1' && !navigator.webdriver) {
     const bar = document.createElement('div');
     bar.className = 'proto-bar';
     bar.setAttribute('role', 'region');
@@ -350,9 +351,9 @@
     const all = [...tree.querySelectorAll('[role="treeitem"]')];
     all.forEach((it, i) => it.tabIndex = it.getAttribute('aria-selected') === 'true' || (i === 0 && !tree.querySelector('[aria-selected="true"]')) ? 0 : -1);
     const focus = it => { all.forEach(x => x.tabIndex = -1); it.tabIndex = 0; it.focus(); };
-    const select = it => { all.forEach(x => x.setAttribute('aria-selected', 'false')); it.setAttribute('aria-selected', 'true'); if (it.dataset.claim) { for (const p of document.querySelectorAll('[data-pane="claim"]')) p.hidden = p.id !== it.dataset.claim; if (narrow()) { const d = document.getElementById(it.dataset.claim); if (d && d.tagName === 'DIALOG') openSheet(d); } } };
+    const select = it => { all.forEach(x => x.setAttribute('aria-selected', 'false')); it.setAttribute('aria-selected', 'true'); const d = it.dataset.sheet && document.getElementById(it.dataset.sheet); if (d) { d.returnFocusTo = it; openSheet(d); } };
     const toggle = it => { if (it.hasAttribute('aria-expanded')) it.setAttribute('aria-expanded', String(it.getAttribute('aria-expanded') !== 'true')); };
-    tree.addEventListener('click', e => { const it = e.target.closest('[role="treeitem"]'); if (!it || e.target.closest('.claim')) return; const twisty = e.target.closest('.twisty'); if (twisty) toggle(it); else { select(it); } focus(it); e.stopPropagation(); });
+    tree.addEventListener('click', e => { const it = e.target.closest('[role="treeitem"]'); if (!it || e.target.closest('.pill, button.chip, a')) return; const twisty = e.target.closest('.twisty'); if (twisty) toggle(it); else { select(it); } focus(it); e.stopPropagation(); });
     tree.addEventListener('keydown', e => {
       const it = e.target.closest('[role="treeitem"]'); if (!it) return;
       const vis = items(); const i = vis.indexOf(it);
@@ -378,7 +379,7 @@
     if (e.key === '/') { e.preventDefault(); openPalette(); return; }
     if (pendingG) {
       pendingG = false;
-      const to = {b: 'board.html', i: 'inbox.html', c: 'claims.html', w: 'items.html', t: 'trace.html'}[e.key];
+      const to = {b: 'board.html', i: 'inbox.html', c: 'claims.html', w: 'work.html', t: 'trace.html'}[e.key];
       if (to) location.href = to;
       return;
     }
@@ -405,11 +406,11 @@
   // Fixture results only. It searches what the reader may see (R25.7) and offers places and actions; Enter opens the
   // selected option, arrows move, Esc closes and focus returns to where it was.
   const palData = [
-    ['Go to', 'radio', [['Board', 'board.html', 'g b', 'radio'], ['Inbox', 'inbox.html', 'g i', 'inbox'], ['Claims map', 'claims.html', 'g c', 'folder-tree'], ['Work', 'items.html', 'g w', 'list-checks'], ['Trace', 'trace.html', 'g t', 'waypoints'], ['Members and teams', 'members.html', '', 'users']]],
-    ['Work', 'list-checks', [['EU fee benchmarks · research item, Ana Ruiz', 'item-research.html', 'RS-ii8vx2k4m9pq'], ['EU fee report · deliverable, Lea Park', 'item-research.html?state=deliverable', 'DLV-ii8vx3n5p7rs'], ['Refunds API · in progress, Ana Ruiz', 'item.html', 'T-ihu5cyodam75']]],
-    ['Documents and data', 'file-type', [['EU fee report.docx · Pricing library', 'claims.html?state=study', ''], ['sales.orders · acme-analytics, v13', 'claims.html?state=study', ''], ['EU fee benchmarks · corpus, 14 entries', 'claims.html?state=study', '']]],
-    ['People', 'user', [['Ana Ruiz · research, Payments team', 'board.html', ''], ['Ben Okafor · data analysis, Payments team', 'board.html', ''], ['Cara Lind · Ledger team', 'board.html', '']]],
-    ['Actions', 'square-terminal', [['Copy: baton watch add "Pricing share" ~/Pricing', '#copy', ''], ['Connect Claude', 'devices.html', ''], ['Show a past moment', '#asof', '']]],
+    ['Go to', 'radio', [['Board', 'board.html', 'g b', 'radio'], ['Inbox', 'inbox.html', 'g i', 'inbox'], ['Work', 'work.html', 'g w', 'square-kanban'], ['Claims map', 'claims.html', 'g c', 'folder-tree'], ['Trace', 'trace.html', 'g t', 'waypoints'], ['Payments team', 'team.html', '', 'users-round']]],
+    ['Work', 'list-checks', [['EU fee benchmarks · research, Ana Ruiz', 'item-research.html', 'RS-ii8vx2k4m9pq'], ['3 Fees by country · writing, Lea Park', 'item.html', 'DOC-ii8w0c3fbyxa'], ['EU fee volumes · analysis, Ben Okafor', 'work.html', 'DAT-ii8w0d9kq2re'], ['Cap EU fees in the fee engine · software, Cara Lind', 'work.html', 'F-ii8w0f5tz7mo']]],
+    ['Documents and data', 'file-type', [['EU fee report.docx · Pricing library', 'claims.html', ''], ['sales.orders · acme-analytics, v13', 'claims.html', ''], ['EU fee benchmarks · corpus, 14 entries', 'claims.html', '']]],
+    ['People', 'user', [['Ana Ruiz · research, Payments team', 'team.html', ''], ['Ben Okafor · data analysis, Payments team', 'team.html', ''], ['Cara Lind · software, Ledger team', 'team.html', '']]],
+    ['Actions', 'square-terminal', [['Add a work item', 'work.html', ''], ['Copy: baton watch add "Pricing share" ~/Pricing', '#copy', ''], ['Connect Claude', 'devices.html', ''], ['Show a past moment', '#asof', '']]],
   ];
   let palette, palReturn;
   function buildPalette() {
@@ -491,7 +492,8 @@
     if (!text) return;
     tip.textContent = text;
     tip.style.whiteSpace = 'pre-line';
-    if (!tip.matches(':popover-open')) tip.showPopover();
+    // Another popover may be opening in this same event; a tip that cannot open now opens on the next hover.
+    if (!tip.matches(':popover-open')) { try { tip.showPopover(); } catch { return; } }
     const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
     const inRail = el.closest('.side[data-rail]');
     let x = inRail ? r.right + 8 : r.left, y = inRail ? r.top + (r.height - t.height) / 2 : r.bottom + 4;
@@ -500,7 +502,7 @@
     tip.style.left = `${x}px`; tip.style.top = `${y}px`;
     tipFor = el;
   }
-  function hideTip() { if (tip.matches(':popover-open')) tip.hidePopover(); tipFor = null; }
+  function hideTip() { if (tip.matches(':popover-open')) { try { tip.hidePopover(); } catch {} } tipFor = null; }
   const tipTarget = e => e.target.closest?.('[data-tip], .row-link, .pill, button.chip, .trunc, .wtitle');
   document.addEventListener('pointerover', e => { const el = tipTarget(e); if (el && el !== tipFor) showTip(el); else if (!el && !e.target.closest('.tip')) hideTip(); });
   document.addEventListener('focusin', e => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
@@ -574,9 +576,12 @@
     if (col.dataset.lane && card.dataset.lockedBy && col.dataset.lane !== card.dataset.lane) return `${card.dataset.lockedBy} is working on it: ask for a handoff instead.`;
     return '';
   }
-  function move(card, col, how) {
+  // A page may ask before a move runs (a reason, a take request): window.batonBoardAsk(card, col, go) answers true when
+  // it took the move over, and calls go() once the person confirms.
+  function move(card, col, how, asked) {
     const why = refusal(card, col);
-    const from = card.parentElement;
+    const from = how === 'keyboard' && card.dataset.from ? document.querySelector(`.wb-col[data-key="${card.dataset.from}"]`) || card.parentElement : card.parentElement;
+    if (!why && !asked && from !== col && window.batonBoardAsk?.(card, col, () => move(card, col, how, true))) return false;
     if (why) {
       const n = card.querySelector('.refused') || Object.assign(document.createElement('p'), {className: 'refused'});
       n.innerHTML = `${icon('circle-x')}<span>${why}</span>`;
@@ -590,7 +595,9 @@
     card.classList.remove('settled'); void card.offsetWidth; card.classList.add('settled');
     for (const c of new Set([from, col])) if (c.matches?.('.wb-col')) wipOf(c);
     const head = document.getElementById(col.dataset.head);
-    const msg = `Moved “${card.querySelector('.wtitle').textContent}” to ${head?.querySelector('h3').textContent}${col.dataset.laneName ? `, ${col.dataset.laneName}` : ''}.`;
+    const lim = Number(head?.dataset.limit || 0), n = document.querySelectorAll(`.wb-col[data-head="${col.dataset.head}"] .wcard:not([hidden])`).length;
+    const over = lim && n > lim && from.dataset.head !== col.dataset.head ? ` ${head.querySelector('h3').textContent} is over its limit of ${lim}.` : '';
+    const msg = `Moved “${card.querySelector('.wtitle').textContent}” to ${head?.querySelector('h3').textContent}${col.dataset.laneName ? `, ${col.dataset.laneName}` : ''}.${over}`;
     if (how !== 'keyboard') toast(msg, {undo: () => { from.append(card); wipOf(from); wipOf(col); }, undone: 'Moved back.'});
     else announcer.textContent = msg;
     return true;
@@ -608,13 +615,14 @@
     board.addEventListener('keydown', e => {
       const card = e.target.closest('.wcard');
       if (!card || e.target !== card) return;
-      if ((e.key === ' ' || e.key === 'Enter') && !held) { e.preventDefault(); held = card; origin = card.parentElement; card.dataset.held = ''; announcer.textContent = `Picked up “${card.querySelector('.wtitle').textContent}”. Arrows move it, Space drops it, Escape puts it back.`; return; }
+      if (e.key === 'Enter' && !held) { const open = card.querySelector('[data-open]'); if (open) { e.preventDefault(); open.click(); } return; }
+      if (e.key === ' ' && !held) { e.preventDefault(); held = card; origin = card.parentElement; card.dataset.held = ''; announcer.textContent = `Picked up “${card.querySelector('.wtitle').textContent}”. Arrows move it, Space drops it, Escape puts it back.`; return; }
       if (!held) return;
       if (e.key === 'Escape') { e.preventDefault(); origin.append(held); delete held.dataset.held; held.focus(); announcer.textContent = 'Put back.'; held = null; for (const c of cols()) wipOf(c); return; }
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault(); const c = held; delete held.dataset.held; held = null;
         const target = c.parentElement; origin.append(c);
-        if (target !== origin) move(c, target, 'keyboard'); else announcer.textContent = 'Dropped where it was.';
+        if (target !== origin) { c.dataset.from = origin.dataset.key; move(c, target, 'keyboard'); delete c.dataset.from; } else announcer.textContent = 'Dropped where it was.';
         c.focus(); for (const x of cols()) wipOf(x); return;
       }
       const all = cols(); const at = all.indexOf(held.parentElement);
@@ -625,16 +633,17 @@
       const to = all[at + step];
       if (to) { to.append(held); held.focus(); const head = document.getElementById(to.dataset.head); announcer.textContent = `${head?.querySelector('h3').textContent}${to.dataset.laneName ? `, ${to.dataset.laneName}` : ''}.${refusal(held, to) ? ' It cannot be dropped here.' : ''}`; }
     });
-    // Move to…: a menu in a popover lists every column and lane.
-    board.addEventListener('click', e => {
-      const m = e.target.closest('[data-move-to]');
-      if (!m) return;
-      const card = document.getElementById(m.closest('[data-card]').dataset.card);
-      const col = board.querySelector(`.wb-col[data-key="${m.dataset.moveTo}"]`);
-      m.closest('[popover]')?.hidePopover();
-      if (card && col) { move(card, col, 'menu'); card.focus(); }
-    });
   }
+  // Move to…: a menu in a popover lists the columns and lanes a card may go to. The popover sits outside the board.
+  document.addEventListener('click', e => {
+    const m = e.target.closest('[data-move-to]');
+    if (!m) return;
+    const card = document.getElementById(m.closest('[data-card]').dataset.card);
+    const col = document.querySelector(`.wb-col[data-key="${m.dataset.moveTo}"]`);
+    m.closest('[popover]')?.hidePopover();
+    if (card && col) { if (col === card.parentElement) { col.prepend(card); toast(`Moved “${card.querySelector('.wtitle').textContent}” to the top.`); } else move(card, col, 'menu'); card.focus(); }
+  });
+  window.batonProto.refreshBoards = () => { for (const c of document.querySelectorAll('.wb-col')) wipOf(c); };
 
   // ------------------------------------------------------------ lanes collapse; the assignee picker filters
   document.addEventListener('click', e => {
@@ -658,5 +667,5 @@
 
   // ------------------------------------------------------------ open on load (captures)
   const open = params.get('open');
-  if (open) { const d = document.getElementById(open); if (d) { d.classList.contains('sheet') ? openSheet(d) : d.showModal(); if (params.get('stepup') === '1') showStepup(d.querySelector('form') || d); } }
+  if (open) { const d = document.getElementById(open); if (d) { if (d.hasAttribute('popover')) { const src = document.querySelector(`[popovertarget="${open}"]`); requestAnimationFrame(() => { try { d.showPopover({source: src}); } catch { d.showPopover(); } }); } else { d.classList.contains('sheet') ? openSheet(d) : d.showModal(); if (params.get('stepup') === '1') showStepup(d.querySelector('form') || d); } } }
 })();

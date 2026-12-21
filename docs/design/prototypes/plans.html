@@ -3,70 +3,61 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Plans · Payments · baton</title>
+<title>Plans · EU fee launch · baton</title>
 <link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="plans">
+<body data-nav="plans" data-project="eu-fee-launch">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
 <header data-shell-top></header>
 <nav data-shell-side></nav>
 <main id="main">
-  <div class="page-head"><div class="titles"><h1>Plans</h1>
-    <p class="answer" data-state="full" data-label="A plan open">4 plans in Payments. Refunds redesign changed after its approval and is a draft again.</p>
-    <p class="answer" data-state="none" data-label="No plans">No plans in Payments yet.</p>
-  </div></div>
+  <span data-state-label="full|Plans"></span><span data-state-label="none|No plans"></span><span data-state-label="loading|Loading"></span><span data-state-label="pay|Payments (software)"></span>
 
-  <div class="split list-first" data-state="full">
-    <section class="panel" aria-labelledby="pl-title">
-      <div class="panel-head"><h2 id="pl-title">All plans</h2></div>
-      <ul class="ilist" data-picks="plan">
-        <li><a href="#" aria-current="true"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Refunds redesign</span><span class="chip p-draft" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><span class="sum">Spec · version 5 · Ana Ruiz, today</span></a></li>
-        <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Fee rounding for JPY</span><span class="chip p-approved" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="sum">Bug fix · version 3 · approved by Lea Park</span></a></li>
-        <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Payments migration notes</span><span class="chip p-doc" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg>Doc</span><span class="sum">Doc · version 7 · no approval</span></a></li>
-        <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Webhooks v1</span><span class="chip p-superseded" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-replace"/></svg>Superseded</span><span class="sum">Plan · replaced by Refunds redesign</span></a></li>
-      </ul>
-    </section>
+  <!-- The question: which plans does this project follow, and is each one covered? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Plans</h1>
+      <p class="context" data-state="full">3 plans in EU fee launch; 1 has work with nobody on it</p>
+      <p class="context" data-state="pay">4 plans in Payments; Refunds redesign is a draft again</p>
+      <p class="context" data-state="none">EU fee launch has no plans yet</p>
+      <p class="context" data-state="loading" role="status">Loading the plans…</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-state="full pay none" data-toast="A new plan opens as a draft you own.">New plan</button></div>
+  </header>
 
-    <article class="panel" aria-labelledby="plan-title">
-      <div class="panel-body stack">
-        <p class="row"><code>P-ii8hmdz02jjq</code><span class="muted">Spec</span><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><span class="sub">version 5 · sha <code>9a7def9e</code></span></p>
-        <h2 id="plan-title" style="font:var(--type-title-lg)">Refunds redesign</h2>
-        <div class="banner info"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Approved at version 4 by Lea Park on Dec 19.</b><span>Version 5 changed the body, so it is a draft again and needs a new approval.</span></div></div>
-        <div class="plan-body">
-          <h2 style="margin-top:0">Summary</h2>
-          <p dir="auto">Split the refund handler into validation, ledger posting and the bank call, and keep the original currency end to end, so refunds in JPY and other zero-decimal currencies stop rounding wrong.</p>
-          <h2 id="r4">R4 Refund amounts</h2>
-          <p dir="auto"><span class="anchor" id="r4-3">R4.3</span> A refund keeps the currency of the original payment; it is never converted at refund time. <a href="trace.html">Trace R4.3</a></p>
-          <p dir="auto"><span class="anchor">R4.4</span> A partial refund never exceeds the amount not yet refunded. <a href="trace.html">Trace R4.4</a></p>
-          <div class="wide" tabindex="0" role="region" aria-labelledby="t-cases">
-            <table>
-              <caption id="t-cases">Refund cases</caption>
-              <thead><tr><th scope="col">Case</th><th scope="col">Currency</th><th scope="col">Paid</th><th scope="col">Refunded before</th><th scope="col">Asked</th><th scope="col">Result</th><th scope="col">Rule</th></tr></thead>
-              <tbody>
-                <tr><td>Full refund</td><td>EUR</td><td>120.00</td><td>0.00</td><td>120.00</td><td class="long">Accepted; the bank gets 120.00 EUR</td><td>R4.3</td></tr>
-                <tr><td>Partial, zero-decimal</td><td>JPY</td><td>1,000</td><td>666</td><td>334</td><td class="long">Accepted; nothing is left to refund</td><td>R4.4, AC-12</td></tr>
-                <tr><td>Over the rest</td><td>JPY</td><td>1,000</td><td>1,000</td><td>1</td><td class="long">Refused: “Nothing is left to refund on this payment.”</td><td>R4.4</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <h2>Acceptance criteria</h2>
-          <p dir="auto"><span class="anchor">AC-12</span> Given a JPY payment of 1,000, when 333 is refunded twice, then the third refund of 334 is accepted and a fourth is refused. <a href="trace.html">Trace AC-12</a></p>
-        </div>
-        <section><h3 class="sub strong" style="margin-bottom:8px">Revisions (5)</h3>
-          <ol class="queue">
-            <li><span class="pos">v5</span><span><b>Ana Ruiz</b>, today 09:12 · “Add partial refunds (R4.4, AC-12)” · <code>9a7def9e</code></span></li>
-            <li><span class="pos">v4</span><span><b>Lea Park</b>, Dec 19 · approved · <code>51c0ab37</code> <a href="#">Show version 4</a></span></li>
-            <li><span class="pos">v3</span><span><b>Ben Okafor</b>, Dec 18 · “JPY rounding note”</span></li>
-          </ol>
-        </section>
-      </div>
-    </article>
-  </div>
-  <section class="panel" data-state="none"><div class="empty"><h2>Write the first plan</h2><p>Write one from your terminal or with devkit. Plans keep every version with its reason, and approvals name the version they cover.</p><div class="cmd"><code>baton plan</code><button class="btn quiet" type="button" data-copy="baton plan"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></section>
+  <section class="card list plans" aria-label="Plans" data-state="full">
+    <div class="row-head" aria-hidden="true"><span>Plan</span><span>State</span><span>Owner</span><span>Who does what</span><span class="end">Changed</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">EU fee launch plan</a></span><span class="cell" data-label="State"><span class="chip p-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell" data-label="Who does what"><span class="trunc warn-text">3 of 15 with nobody</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-21T09:40:00+01:00">09:40</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">Market and desk research, EU</a></span><span class="cell" data-label="State"><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg><span>Draft</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="Who does what"><span class="trunc">Everyone has their part</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-20T16:00:00+01:00">Dec 20</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html?state=text">Launch notes</a></span><span class="cell" data-label="State"><span class="chip p-doc"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span>Document</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell quiet" data-label="Who does what"><span class="trunc">A document holds no work</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-18T12:00:00+01:00">Dec 18</time></span></div>
+    </div>
+  </section>
+
+  <section class="card list plans" aria-label="Plans in Payments" data-state="pay">
+    <div class="row-head" aria-hidden="true"><span>Plan</span><span>State</span><span>Owner</span><span>Who does what</span><span class="end">Changed</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">Refunds redesign</a></span><span class="cell" data-label="State"><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg><span>Draft</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="Who does what"><span class="trunc">Everyone has their part</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-21T09:12:00+01:00">09:12</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html">Fee rounding for JPY</a></span><span class="cell" data-label="State"><span class="chip p-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">BO</span><span class="trunc">Ben Okafor</span></span><span class="cell" data-label="Who does what"><span class="trunc">Everyone has their part</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-19T10:00:00+01:00">Dec 19</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html?state=text">Payments migration notes</a></span><span class="cell" data-label="State"><span class="chip p-doc"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span>Document</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park</span></span><span class="cell quiet" data-label="Who does what"><span class="trunc">A document holds no work</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-17T10:00:00+01:00">Dec 17</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><a class="row-link" href="plan.html?state=superseded">Webhooks v1</a></span><span class="cell" data-label="State"><span class="chip p-superseded"><svg class="i" aria-hidden="true"><use href="#i-replace"/></svg><span>Superseded</span></span></span><span class="cell" data-label="Owner"><span class="avatar sm" aria-hidden="true">CL</span><span class="trunc">Cara Lind</span></span><span class="cell quiet" data-label="Who does what"><span class="trunc">Moved to Refunds redesign</span></span><span class="cell end" data-label="Changed"><time datetime="2026-12-12T10:00:00+01:00">Dec 12</time></span></div>
+    </div>
+  </section>
+
+  <section class="card list plans skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading"><div class="row-list lined">
+    <div class="row-item"><span class="cell"><span class="trunc">A plan’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Who does what</span></span><span class="cell"><span class="trunc">Dec 20</span></span></div>
+    <div class="row-item"><span class="cell"><span class="trunc">A plan’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Who does what</span></span><span class="cell"><span class="trunc">Dec 20</span></span></div>
+  </div></section>
+
+  <section class="empty" data-state="none" aria-labelledby="none-t">
+    <h2 id="none-t">Write the first plan</h2>
+    <p>A plan says what EU fee launch will do and holds its work: each item and step with who does it and who answers for it. Start one here, or ask your agent to write one with devkit.</p>
+    <div class="cmd"><code>baton plan new "EU fee launch plan" --project acme/eu-fee-launch</code><button class="btn quiet" type="button" data-copy="baton plan new &quot;EU fee launch plan&quot; --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+  </section>
 </main>
 </div>
 <script src="proto.js"></script>

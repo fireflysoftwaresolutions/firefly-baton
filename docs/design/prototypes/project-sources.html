@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sources · EU fee launch · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="project" data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <span data-state-label="full|Sources"></span><span data-state-label="none|No source yet"></span>
+
+  <!-- The question: where does this project's work live, and what in it is claimed now? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>EU fee launch</h1>
+      <p class="context" data-state="full">5 sources; 4 of their parts are claimed now</p>
+      <p class="context" data-state="none">No source yet, so nothing can be claimed</p>
+    </div>
+    <div class="page-actions"><button class="btn primary" type="button" data-open="sheet-add">Add a source</button></div>
+  </header>
+  <nav class="tabs" aria-label="Project">
+    <a href="project.html">Overview</a><a href="project-milestones.html">Milestones</a><a href="project-members.html">Members</a><a href="project-sources.html" aria-current="page">Sources</a><a href="project-settings.html">Settings</a>
+  </nav>
+
+  <section class="card list sources-list" aria-label="Sources" data-state="full">
+    <div class="row-head" aria-hidden="true"><span>Source</span><span>Kind</span><span>Claimed now</span><span class="end">Last change</span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><button class="row-link" type="button" data-open="sheet-src">Pricing</button></span><span class="cell quiet" data-label="Kind"><span class="trunc">SharePoint library</span></span><span class="cell" data-label="Claimed now"><span class="trunc">2 sections of EU fee report.docx</span></span><span class="cell end" data-label="Last change"><time datetime="2026-12-21T10:41:00+01:00">10:41</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><button class="row-link" type="button" data-open="sheet-src">EU fee benchmarks</button></span><span class="cell quiet" data-label="Kind"><span class="trunc">Research corpus, 14 entries</span></span><span class="cell" data-label="Claimed now"><span class="trunc">1 question, 1 topic</span></span><span class="cell end" data-label="Last change"><time datetime="2026-12-21T10:42:00+01:00">now</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><button class="row-link" type="button" data-open="sheet-src"><span class="key">sales.orders</span></button></span><span class="cell quiet" data-label="Kind"><span class="trunc">BigQuery dataset, version 13</span></span><span class="cell" data-label="Claimed now"><span class="trunc">The whole table</span></span><span class="cell end" data-label="Last change"><time datetime="2026-12-21T10:40:00+01:00">10:40</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg><button class="row-link" type="button" data-open="sheet-src">Pricing share</button></span><span class="cell quiet" data-label="Kind"><span class="trunc">Folder, watched on 2 devices</span></span><span class="cell quiet" data-label="Claimed now"><span class="trunc">Nothing</span></span><span class="cell end" data-label="Last change"><time datetime="2026-12-21T10:24:00+01:00">10:24</time></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><button class="row-link" type="button" data-open="sheet-src"><span class="key">acme/fee-engine</span></button></span><span class="cell quiet" data-label="Kind"><span class="trunc">GitHub repository</span></span><span class="cell" data-label="Claimed now"><span class="trunc">1 path, <span class="key">src/fees/caps/**</span></span></span><span class="cell end" data-label="Last change"><time datetime="2026-12-21T10:33:00+01:00">10:33</time></span></div>
+    </div>
+  </section>
+
+  <section class="empty" data-state="none" aria-labelledby="none-t">
+    <h2 id="none-t">Add where the work lives</h2>
+    <p>A source is a place people and agents work in: a document library, a folder on your devices, a dataset, a research corpus or a repository. Once it is here, its parts can be claimed, so two people or agents never collide in one section or table.</p>
+    <div class="page-actions"><button class="btn" type="button" data-open="sheet-add">Add a source</button></div>
+  </section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-src" aria-labelledby="ss-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg></span><div style="flex:1;min-width:0"><h2 id="ss-t">Pricing</h2><p class="context">SharePoint library</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>Where</h3><dl class="facts"><dt>Address</dt><dd><span class="key">acme.sharepoint.com/sites/pricing/Shared Documents</span></dd><dt>Added</dt><dd>Dec 2 by Lea Park</dd><dt>Claims</dt><dd>Advisory: an edit made in Word is not stopped</dd></dl></section>
+    <section><h3>Claimed now</h3>
+      <div class="chips"><button class="pill m-exclusive" type="button" aria-label="2 Market size, section of EU fee report.docx, exclusive, held by Lea Park"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">2 Market size</span></button><button class="pill m-exclusive" type="button" aria-label="3 Fees by country, section of EU fee report.docx, exclusive, held by Lea Park, 1 waiting"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></button></div>
+    </section>
+  </div>
+  <div class="sheet-foot"><a class="btn quiet" href="claims.html">Open in the claims map</a><button class="btn" type="button" data-toast="Removing a source asks first: its claims end and its history stays.">Remove…</button></div>
+</dialog>
+
+<!-- Adding a source: pick its kind, then run one command where the source lives (R58.10). -->
+<dialog class="sheet" id="sheet-add" aria-labelledby="sa-t">
+  <div class="sheet-head"><h2 id="sa-t">Add a source</h2><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <fieldset class="choice"><legend>What kind of place is it?</legend>
+      <label class="opt"><input type="radio" name="kind" checked><span>A document library</span><span class="explain">SharePoint, Google Drive or Box: sections of its documents can be claimed</span></label>
+      <label class="opt"><input type="radio" name="kind"><span>A folder on your devices</span><span class="explain">baton watch records each save, on every device that watches it</span></label>
+      <label class="opt"><input type="radio" name="kind"><span>A dataset</span><span class="explain">Its tables and partitions can be claimed, and each version is kept</span></label>
+      <label class="opt"><input type="radio" name="kind"><span>A research corpus</span><span class="explain">Questions and topics can be claimed; findings cite its entries</span></label>
+      <label class="opt"><input type="radio" name="kind"><span>A repository</span><span class="explain">Paths and branches can be claimed by coding agents</span></label>
+    </fieldset>
+    <section><h3>Then run this where you can reach the library</h3>
+      <div class="cmd"><code>baton source bind --project acme/eu-fee-launch sharepoint://acme.sharepoint.com/sites/pricing</code><button class="btn quiet" type="button" data-copy="baton source bind --project acme/eu-fee-launch sharepoint://acme.sharepoint.com/sites/pricing"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+      <p class="meta" style="margin-top:var(--space-2)">It appears here once baton can read it. Or ask your agent: “Add the Pricing library to EU fee launch.”</p>
+    </section>
+  </div>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

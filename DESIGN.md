@@ -149,7 +149,7 @@ non-code case first and a mixed team.
 - Five type sizes, two weights, one spacing scale, one 12-column grid.
 - Amber means the holder of a claim and the page's one primary action. Nothing else.
 - No card inside a card. Inside a card, groups are space and a line.
-- Few numbers, each with its context ("3 of 2," "6 of 5 days," "first in line").
+- Few numbers, each with its context ("4 of 3," "4 of 5 open," "first in line").
 
 ## Colors
 
@@ -162,8 +162,8 @@ Paper and charcoal neutrals carry the page; state hues come only with a label, a
 - **Sunken** (#ebe8e0, #131412): the sidebar, work board lanes, inline key blocks.
 - **Selected** (#e3dfd4, #2f302b): the current navigation item and a chosen row, with a semibold label. Neutral, so
   amber keeps one meaning.
-- **Text** (#272820, #f3f1eb) and **Muted** (#62645b, #bfb8ab): the only two text colors. `--subtle` is kept for
-  old screens and equals `--muted` in the light theme.
+- **Text** (#272820, #f3f1eb) and **Muted** (#62645b, #bfb8ab): the only two text colors. `--subtle` stays in the
+  tokens only for the built console until it moves to `--muted`; no prototype uses it.
 - **Line** (#d8d4ca, #2e2f2a): card edges and dividers. **Field border** (#7a7b74, #767672): buttons and fields, 3:1.
 
 ### Primary
@@ -206,8 +206,9 @@ document and section names are people's words and stay in Manrope.
 - **Code** (400, 13/20 in rows and text; 12/16 inside chips and pills).
 - **Display** (600, 28/36, -0.02em): sign-in and first-run screens only.
 
-Times, counts and fencing tokens use tabular numbers. The old names (`--type-small`, `--type-button`,
-`--type-title-sm`, `--type-title-md`, `--type-title-lg`) point at these roles until console-redesign removes them.
+Times, counts and fencing tokens use tabular numbers. The prototypes and the brand page use only these roles. The old
+names (`--type-small`, `--type-button`, `--type-title-sm`, `--type-title-md`, `--type-title-lg`) stay in the tokens,
+pointing at these roles, only until the built console in `console/` moves to the roles; then the brand build drops them.
 
 **The Five Sizes Rule.** A screen uses 12, 14, 16 and 20 px, and 28 px only on sign-in. A new size means a hierarchy
 problem; fix the hierarchy.
@@ -244,7 +245,8 @@ or gap; `dev visual` checks every capture against it.
 - 24 between cards and between a region head and its content.
 - 32 between regions and as the page margin; 48 and 64 before a new part of a long page.
 
-Old steps (`--space-5`, `--space-10`, `--space-24`) point at 24, 48 and 64 until console-redesign removes them.
+Old steps (`--space-5`, `--space-10`, `--space-24`) point at 24, 48 and 64 for the built console only; no prototype
+uses them, and the brand build drops them once the console has moved.
 
 **The Inside Is Smaller Rule.** The gap inside a group is always smaller than the gap between groups.
 
@@ -289,9 +291,11 @@ wraps.
 
 ### Navigation
 
-Three groups in the order of a working day: **Now** (Board, Inbox), the **project** (Overview, Claims map, Work,
-Plans, Trace, Lessons, Policy) and the **organization** (Members and teams, Devices and connectors, Data requests,
-Types and playbooks). Project and organization headings are disclosure buttons; the organization group starts
+Three groups in the order of a working day: **Now** (Board, My work, Inbox), the **project** (Overview, Work, Plans,
+Claims map, Trace, Lessons, Policy) and the **organization** (Teams, Members, Devices and connectors, Data requests,
+Types and playbooks). The pages of one record sit under its header as **page tabs**: a project's Overview,
+Milestones, Members, Sources and Settings; a plan's Who does what, The plan and Changes; the inbox's To you, Done and
+Sent by you; Types, Playbooks and Registry. Project and organization headings are disclosure buttons; the organization group starts
 collapsed for members; the group of the current page always opens. The state is remembered per browser.
 
 - The current item: `--selected` background, semibold label, `aria-current="page"`. No side bar, no amber.
@@ -306,18 +310,27 @@ Each view answers one question:
 | View | Its one question |
 | --- | --- |
 | Board | Who and which agents work on what right now, and what waits for me? |
+| My work | What am I and my agents responsible for, and where does each stand? |
 | Inbox | What waits for me, and what do I do about it? |
 | Overview | What is this project, where does its work live, and where does it stand? |
-| Claims map | Who holds which part, and who waits for it? |
+| Milestones | What does the project aim at, by when, and is it on track? |
+| Project members | Who may work here, with which role, and where does the role come from? |
+| Sources | Where does this project's work live, and what in it is claimed now? |
+| Project settings | What are this project's settings, and who may change them? |
 | Work | What is open, who has it, and what is in the way? |
-| Plans | Who does which step, and is it covered? |
+| Plans | Which plans does this project follow, and is each one covered? |
+| Who does what | Who does which part of this plan, who answers for it, and is it covered? |
+| Claims map | Who holds which part, and who waits for it? |
 | Trace | Who and what made this result? |
 | Lessons | Which lessons should the whole project learn? |
 | Policy | What are this project's rules? |
-| Members and teams | Who is in Acme, in which team, with which agents? |
+| Teams | Which teams does Acme have, who leads each, and what do they own? |
+| A team | Who is in it, with which agents, what can each do, and how much room do they have? |
+| Members | Who is in Acme, in which team, with which devices and agents? |
 | Devices and connectors | Which machines and chats act for me? |
-| Data requests | What happens to my data? |
+| Data requests | What does baton hold about me, and what happens to it? |
 | Types and playbooks | Which kinds of work and steps does Acme define? |
+| Choose an organization | In which of my organizations do I work now? |
 
 ### Progressive disclosure
 
@@ -400,25 +413,36 @@ until when, who waits, and one link ("Open in the claims map").
 ### Numbers
 
 Few, and each with its context: a count says what it counts ("4 people and 5 agent sessions"), a limit says its
-limit ("3 of 2," with the warning icon when over), a capacity says its unit ("6 of 5 days this week"), a place in a
-queue says its order ("first in line since 10:31"). No hero numbers, no totals without a subject, no sorting of people
+limit ("4 of 3," with the warning icon when over), a load says what it counts of what ("4 of 5 open": open items and
+steps of the capacity a person takes on at once, never time), a place in a queue says its order ("first in line since
+10:31"). A meter (a thin bar with its words, "6 of 11 done") shows progress toward a milestone; nothing else is a bar. No hero numbers, no totals without a subject, no sorting of people
 by output, no time per person shown to anyone but that person.
 
 ### Work board
 
 For any kind of work: research items, document sections, analyses and software, side by side.
 
-- **Columns** are states (Ready, In progress, In review, Done), each with its head: the state's name and its count.
-  A WIP limit shows as "3 of 2" in warning ink with the warning icon when over. It warns and never blocks; the move's
-  journal entry records that it went over.
-- **Swimlanes** group the board by person, agent, team or plan. A lane head is a disclosure button with the lane's
-  mark, name and count. A lane of an agent shows under its person.
-- **Work cards**: the title (strong), one meta line (kind icon, kind and source: "Research, EU fee benchmarks";
-  "Analysis, sales.orders"; "Software, acme/fee-engine"), and a footer with the assignee's mark on the left and at most
-  two chips on the right (a mark, an approval, a RACI chip). A card is a focusable `article`.
+- **Columns** are the item states in their order (Backlog, Ready, In progress, Blocked, In review, Done, Canceled),
+  each head with the state's name and its count. The board opens on Ready to Done; Backlog and Canceled are hidden,
+  said in a line above the board ("Backlog and Canceled are hidden: 1 item in the backlog.") with "Show columns". A WIP
+  limit shows as "4 of 3" in warning ink with the warning icon when over. It warns and never blocks; the move's toast
+  says "In progress is over its limit of 3." and its journal entry records it.
+- **Swimlanes**: Nobody yet first, then a lane per team, then one per person by name, each person's agents' cards in
+  the person's lane with the agent's mark on the card. A lane head is a disclosure button with the lane's mark, name
+  and count, and "away until Jan 6" in warning ink with the plane icon. Lanes by plan, milestone or priority only group
+  the cards: a banner says so, and Move to offers no lane.
+- **Work cards**: the title (strong, the card's button that opens its sheet), one meta line (kind icon, kind and
+  source: "Research, EU fee benchmarks"; "Analysis, sales.orders"; "Software, acme/fee-engine"), at most one note line
+  each for what is in the way ("Blocked by EU fee volumes," "Step 6 of 8," "Ben Okafor waits for it," "Raj is away
+  until Jan 6"), at most two chips (a mark of R44, Take requested, Approved), and a footer with the responsible's mark
+  on the left and the due date on the right ("Due Jan 9"; "Overdue, due Dec 20" in warning ink with the calendar
+  icon). The id, priority and labels are in the card's description for screen readers, its tooltip and its sheet. A
+  card is a focusable `article`.
 - **Moving a card**: drag it (the lane fills with a dashed focus outline where it can drop, a red one where it
   cannot), or focus it and press Space, then the arrows (left and right for columns, up and down for lanes), Space to
-  drop and Escape to put it back, or use its "Move to…" menu, revealed on hover and focus. Every drag has the menu as
+  drop and Escape to put it back; Enter opens its sheet. Or use its "Move to…" menu, revealed on hover and focus, in
+  three groups: Column (only the moves its state machine allows), Give to (the people lanes), Place (top of its
+  column). Every drag has the menu as
   its one-pointer alternative (WCAG 2.5.7). A move to another lane is a reassignment and asks for a reason when it
   replaces an assignee.
 - **A refused move** springs back and says why in the card, in danger ink: "Ana's Claude is working on it: ask for
@@ -429,9 +453,17 @@ For any kind of work: research items, document sections, analyses and software, 
 - **RACI chips** reuse the border grammar, no new colors: R solid (does it), A double (approves; exactly one person,
   never a team or an agent), C dashed (asked before), I dotted (told after). R is exactly one: a person, a team until
   someone takes it, or an agent shown with its person.
-- **Assignee picker**: a popover with a search field and three groups, People (with their week's capacity, or
-  "Away until Jan 4" in warning ink), Teams ("4 members; the first to take it holds it") and Agents ("Ana Ruiz's
-  Claude, can do research, writing and review"). The chosen option has a check and `aria-pressed`.
+- **Assignee picker**: a popover with a search field and three groups, People (what they can do and their load,
+  "Research, writing; 4 of 5 open," or "Away until Jan 6" in warning ink), Teams ("4 members; the first to take it
+  holds it") and Agents named with their person ("Ana Ruiz · Claude," "Research, writing and review; 1 of 3 open").
+  The chosen option has a check and `aria-pressed`.
+- **Who does what**: one row list for the plan's items, with the steps of each item's run indented under it (a step
+  number tile): Work, State, Responsible, Accountable. Nobody's work shows "Assign…" to its owner and "Ask to take it"
+  to others; a team's work shows "Take it" to its members. Beside it, "People on this plan" lists each person with
+  their load in name order, never ranked, and the take requests the reader decides. A unit's sheet holds its four
+  roles, who may change each, and its history with reasons.
+- **Handing back**: the responsible's "Hand back…" asks for a reason and says who is told; the work goes back to
+  nobody, open to requests.
 - **Reassigning** asks for a reason of 10 to 500 characters, shown to the people it changes.
 - **Distributing a plan** opens a dialog with the result before it applies: a row per open step with Now and After,
   steps that stay ("Stays with Lea Park, accountable") and steps that cannot be placed ("Cara Lind is away until
@@ -443,10 +475,22 @@ For any kind of work: research items, document sections, analyses and software, 
 
 ### Team and project pages
 
-Built from the same parts on the grid: the page header with one primary action ("Add a member," "New project"),
-then list cards per concern. A team page lists members with their agents, what they can do, their capacity and
-their availability; a project page shows its sources (with the source's icon and kind), milestones (with their
-dates), members and roles, and settings. Capacity is shown to count days, never to rank people.
+Built from the same parts on the grid: the page header with one primary action ("Add a member," "Add a milestone,"
+"Grant a role," "Add a source"), page tabs for a project's pages, then list cards per concern. A team page lists its
+people in name order with their role, agents, what they can do, their load ("4 of 5") and availability; a person's
+sheet lists each agent (kind, where it runs, what it can do, its own load, its live session), their room and their
+away dates, and your own sheet lets you change them. A project's overview shows its milestones with meters, who works
+on what, the handoff note, what puts it at risk and where its work lives; its settings are one form on the reading
+width with a save bar, and archiving is refused while work is live, naming each thing. Load counts open work against
+capacity, never time, and never ranks people.
+
+### Forms and gates
+
+- **A form** sits on the reading width (640 px) in fieldsets with a title-sized legend; choices with consequences are
+  option cards (`.choice .opt`: a label and its explanation in caption type). Unsaved changes show in a save bar
+  pinned to the bottom of the page, with Discard and the primary action named by its result.
+- **Gates** (sign-in, choosing an organization, approving a device) are one centered column of 440 px with the lockup.
+  Display type (28 px) is for sign-in and the organization chooser only; the device page uses the page size.
 
 ### Overlays
 
@@ -456,7 +500,8 @@ dates), members and roles, and settings. Capacity is shown to count days, never 
 - **Tooltip**: the full value of a cut text and the name of an icon-only control, on hover and focus, dismissed by
   Escape, hoverable (WCAG 1.4.13). The console uses `interestfor` with `popover="hint"`; the prototypes position one
   shared tip.
-- **Side sheet**: see Layout. Its head holds the record's mark, title and person; its foot holds its actions.
+- **Side sheet**: see Layout. Its head holds the record's mark, title and person; its foot holds its actions. A sheet's
+  action is amber only when the page under it has no primary action (the inbox), so one view never shows two.
 - **Dialog** (`showModal()`, `aria-labelledby` its question): only for actions that affect someone. The question as
   its h1, the consequences as a short list, the reason field the API needs, then "Keep …" or "Cancel" and the action
   named by its result. Danger actions use the danger button.

@@ -3,210 +3,163 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Devices and connectors · baton</title>
+<title>Devices and connectors · Acme · baton</title>
 <link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="devices">
+<body data-nav="devices" data-project="eu-fee-launch">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
 <header data-shell-top></header>
 <nav data-shell-side></nav>
 <main id="main">
-  <div class="page-head"><div class="titles"><h1>Devices and connectors</h1>
-    <p class="answer" data-state="full" data-label="Devices and a connector">You have 2 devices and 1 connector. lea-mbp is active now.</p>
-    <p class="answer" data-state="connect token-form" data-label="Connector not added yet">You have 2 devices and no connector yet.</p>
-    <p class="answer" data-state="token-shown" data-label="Token made, shown once">You have 2 devices and 1 connector. Copy its token now: baton shows it once.</p>
-    <p class="answer" data-state="token-soon" data-label="Token ends in 6 days">You have 2 devices and 1 connector. Its token ends on Jan 19, in 6 days.</p>
-    <p class="answer" data-state="token-ended" data-label="Token ended">You have 2 devices. Your connector token ended on Jan 19.</p>
-    <p class="answer" data-state="off" data-label="Claude connectors off (admin)">You have 2 devices. Claude connectors are off for Acme.</p>
-    <p class="answer" data-state="off-member" data-label="Claude connectors off (member)">You have 2 devices. Claude connectors are off for Acme.</p>
-    <p class="answer" data-state="everyone" data-label="Everyone’s devices (admin)">Acme has 7 devices and 3 connectors. 7 sessions run on them now.</p>
-    <p class="answer" data-state="none" data-label="No devices yet">No devices yet.</p>
-  </div>
-  <nav class="seg" aria-label="Whose devices" style="align-self:end"><a href="?state=full" data-current-in="full connect token-form token-shown token-soon token-ended off off-member none">Yours</a><a href="?state=everyone" data-current-in="everyone">Everyone’s</a></nav></div>
-  <span data-state-label="token-form|Use a token instead (form)"></span>
+  <span data-state-label="full|Devices and a connector"></span><span data-state-label="connect|Connect Claude"></span><span data-state-label="token-form|Use a token instead"></span><span data-state-label="token-shown|Token made, shown once"></span><span data-state-label="token-soon|Token ends in 6 days"></span><span data-state-label="token-ended|Token ended"></span><span data-state-label="off|Claude connectors off (admin)"></span><span data-state-label="off-member|Claude connectors off (member)"></span><span data-state-label="everyone|Everyone’s devices (admin)"></span><span data-state-label="none|No devices yet"></span>
 
-  <section class="panel" data-state="connect token-form" aria-labelledby="cc-title" style="margin-bottom:24px">
-    <div class="panel-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 id="cc-title">Connect Claude</h2></div>
-    <div class="panel-body stack">
-      <p>See the board and claim work from your Claude chats.</p>
-      <ol class="stack-sm" style="list-style:decimal;padding-left:20px">
-        <li>In claude.ai or Claude Desktop, open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li>
-        <li>Name it <b>baton</b> and paste this URL:
-          <div class="cmd" style="margin-top:6px;max-width:460px"><code>https://baton.acme.example/mcp</code><button class="btn quiet" type="button" data-copy="https://baton.acme.example/mcp" aria-label="Copy the connector URL"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></li>
-        <li>Select <b>Connect</b> and sign in with your Acme account.</li>
-        <li>In a chat, ask Claude “what is on the baton board?”</li>
-      </ol>
-      <p class="sub">Once added, it works in Claude on the web, the desktop app and your phone. Every Claude plan can add it; the Free plan allows one custom connector. ChatGPT works where your account allows custom MCP servers.</p>
-      <div class="banner info"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>What Claude receives</b><span>Claude sends what baton shows it (names, paths, reasons, handoff notes, plans and comments) to Anthropic under your Claude account’s terms. Never file contents.</span></div></div>
-      <div class="stack-sm" data-state="connect">
-        <h3 class="strong">If signing in through Claude fails</h3>
-        <p class="sub">Connect with a baton token instead. It lasts 30 days, and you paste it into Claude once.</p>
-        <a class="btn" href="?state=token-form" style="justify-self:start"><svg class="i" aria-hidden="true"><use href="#i-key-round"/></svg>Use a token instead</a>
-      </div>
-      <form class="stack" data-state="token-form" onsubmit="return false" data-validate aria-labelledby="tf-title">
-        <h3 class="strong" id="tf-title">Make a connector token</h3>
-        <label class="field" for="tf-name">Connector name <span class="hint">It shows in this list, next to its sessions.</span><input id="tf-name" type="text" value="Claude" maxlength="80" data-min="1"></label>
-        <fieldset class="scopes"><legend>What Claude may do for you</legend>
-          <label class="check"><input type="checkbox" checked> <span>See the board, work items and plans</span></label>
-          <label class="check"><input type="checkbox" checked> <span>Claim and release paths</span></label>
-          <label class="check"><input type="checkbox" checked> <span>Send and answer handoffs</span></label>
-          <label class="check"><input type="checkbox" checked> <span>Read and answer your inbox</span></label>
-          <label class="check"><input type="checkbox"> <span>Start and change work items</span></label>
-          <label class="check"><input type="checkbox"> <span>Write and revise plans</span></label>
-          <label class="check"><input type="checkbox"> <span>Record results, checks and decisions</span></label>
-          <label class="check"><input type="checkbox"> <span>Read the journal of your projects</span></label>
-        </fieldset>
-        <p class="sub">A connector token never gets admin rights, imports or journal exports. It works only while Claude connectors are on for Acme.</p>
-        <div class="actions" style="justify-content:flex-start"><a class="btn quiet" href="?state=connect">Cancel</a><a class="btn primary" href="?state=token-shown">Make token</a></div>
-      </form>
+  <!-- The question: which machines and chats act for me, and are they all still mine? -->
+  <header class="page-head">
+    <div class="titles">
+      <h1>Devices and connectors</h1>
+      <p class="context" data-state="full token-shown token-soon">2 machines and 1 chat connector act for you; lea-mbp is active now</p>
+      <p class="context" data-state="connect token-form off off-member token-ended">2 machines act for you; no chat connector</p>
+      <p class="context" data-state="everyone">10 devices and connectors in Acme, 6 with live sessions</p>
+      <p class="context" data-state="none">Nothing acts for you yet</p>
+    </div>
+    <div class="page-actions">
+      <nav class="seg" aria-label="Whose devices"><a href="devices.html" data-current-in="full connect token-form token-shown token-soon token-ended off off-member none">Yours</a><a href="devices.html?state=everyone" data-current-in="everyone">Everyone’s</a></nav>
+      <button class="btn primary" type="button" data-open="sheet-connect" data-state="connect token-form token-ended none"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect Claude</button>
+    </div>
+  </header>
+
+  <div class="banner warning" role="status" data-state="token-soon"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Your connector token ends on Jan 19, in 6 days</b><span>Make a new one and paste it into Claude’s connector settings before then; the old one works until Jan 19.</span></div><button class="btn" type="button" data-open="sheet-connect">Make a new token</button></div>
+  <div class="banner danger" role="alert" data-state="token-ended"><svg class="i i-20" aria-hidden="true"><use href="#i-key-round"/></svg><div class="grow"><b>Your connector token ended on Jan 19</b><span>Claude no longer reaches baton for you. Make a new token and paste it into Claude’s connector settings.</span></div></div>
+  <div class="banner info" role="status" data-state="off"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Claude connectors are off for Acme</b><span>You are an admin. Turn them on from a terminal with admin rights: <code>baton login --admin</code>, then <code>baton org surface claude-connectors on</code>. Your machines keep working.</span></div></div>
+  <div class="banner info" role="status" data-state="off-member"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Claude connectors are off for Acme</b><span>Ask Omar Haddad or Lea Park, Acme’s admins, to turn them on. Your machines keep working.</span></div></div>
+
+  <section class="card list devices-list" aria-label="Your devices" data-state="full connect token-form token-shown token-soon token-ended off off-member">
+    <div class="row-head" aria-hidden="true"><span>Device</span><span>Kind</span><span>Agents on it</span><span>Now</span><span></span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">lea-mbp</button></span><span class="cell quiet" data-label="Kind"><span class="trunc">MacBook, macOS 15</span></span><span class="cell" data-label="Agents"><span class="agent-mark" role="img" aria-label="Claude Code, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="trunc">Claude Code</span></span><span class="cell" data-label="Now"><span class="mark active" role="img" aria-label="Active"></span><span class="trunc">1 live session</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">lea-studio</button></span><span class="cell quiet" data-label="Kind"><span class="trunc">Mac Studio, macOS 15</span></span><span class="cell" data-label="Agents"><span class="agent-mark" role="img" aria-label="Codex, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="trunc">Codex</span></span><span class="cell quiet" data-label="Now"><span class="trunc">Last session Dec 18</span></span><span class="cell end"></span></div>
+      <div class="row-item" data-state="full token-shown token-soon"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><button class="row-link" type="button" data-open="sheet-dev">Claude</button></span><span class="cell quiet" data-label="Kind"><span class="trunc" data-state="full">Connector, signed in through Claude</span><span class="trunc" data-state="token-shown">Connector, token until Jan 20</span><span class="chip warn" data-state="token-soon"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span>Token ends Jan 19</span></span></span><span class="cell" data-label="Agents"><span class="agent-mark" role="img" aria-label="Claude Cowork, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="trunc">Claude Cowork, claude.ai</span></span><span class="cell" data-label="Now"><span class="who" data-state="full token-soon"><span class="mark active" role="img" aria-label="Active"></span><span class="trunc">1 live session</span></span><span class="trunc quiet-text" data-state="token-shown">No call yet</span></span><span class="cell end"></span></div>
     </div>
   </section>
 
-  <section class="panel" data-state="token-shown" aria-labelledby="ts-title" style="margin-bottom:24px">
-    <div class="panel-body stack">
-      <div class="secret" role="status">
-        <h2 id="ts-title" style="font:var(--type-title-sm)"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Copy it now. baton shows it once.</h2>
-        <div class="cmd"><code>btn_con_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample0_abc123</code><button class="btn quiet" type="button" data-copy="Bearer btn_con_EXAMPLEexampleEXAMPLEexampleEXAMPLEexample0_abc123" aria-label="Copy the header value, Bearer and the token"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
-        <p class="sub">Copy puts <code>Bearer</code> and the token on your clipboard, ready for the header value.</p>
-      </div>
-      <ol class="stack-sm" style="list-style:decimal;padding-left:20px">
-        <li>In claude.ai or Claude Desktop, open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>. Name it <b>baton</b> and paste <code>https://baton.acme.example/mcp</code>.</li>
-        <li>Add a request header: name <code>Authorization</code>, value <code>Bearer</code> and the token, as you copied it.</li>
-        <li>Save, then ask Claude in a chat “what is on the baton board?”</li>
-      </ol>
-      <p class="sub">The token ends on Jan 20 at 10:42, in 30 days. baton reminds you here and in your inbox 7 days before. If you lose it, revoke the connector and make a new token.</p>
-      <div class="actions" style="justify-content:flex-start"><a class="btn" href="?state=full">I copied it</a></div>
+  <section class="card list devices-list" aria-label="Devices in Acme" data-state="everyone">
+    <div class="row-head" aria-hidden="true"><span>Device</span><span>Whose</span><span>Agents on it</span><span>Now</span><span></span></div>
+    <div class="row-list lined" data-rows>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">ana-mbp</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="Agents"><span class="trunc">Claude Code</span></span><span class="cell" data-label="Now"><span class="mark idle" role="img" aria-label="Idle"></span><span class="trunc">1 idle session</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">ana-studio</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell quiet" data-label="Agents"><span class="trunc">No agents</span></span><span class="cell quiet" data-label="Now"><span class="trunc">Last session Dec 18</span></span><span class="cell end"><button class="btn quiet reveal" type="button" data-open="dlg-revoke-other">Revoke…</button></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><button class="row-link" type="button" data-open="sheet-dev">Claude</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">AR</span><span class="trunc">Ana Ruiz</span></span><span class="cell" data-label="Agents"><span class="trunc">Claude, claude.ai</span></span><span class="cell" data-label="Now"><span class="mark active" role="img" aria-label="Active"></span><span class="trunc">1 live session</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">ben-xps</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">BO</span><span class="trunc">Ben Okafor</span></span><span class="cell" data-label="Agents"><span class="trunc">Codex</span></span><span class="cell" data-label="Now"><span class="mark active" role="img" aria-label="Active"></span><span class="trunc">1 live session</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><button class="row-link" type="button" data-open="sheet-dev">Claude Code on the web</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">CL</span><span class="trunc">Cara Lind</span></span><span class="cell" data-label="Agents"><span class="trunc">Claude Code</span></span><span class="cell warn-text" data-label="Now"><span class="mark stale" role="img" aria-label="Stale"></span><span class="trunc">1 stale session</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">lea-mbp</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">LP</span><span class="trunc">Lea Park (you)</span></span><span class="cell" data-label="Agents"><span class="trunc">Claude Code</span></span><span class="cell" data-label="Now"><span class="mark active" role="img" aria-label="Active"></span><span class="trunc">1 live session</span></span><span class="cell end"></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><button class="row-link" type="button" data-open="sheet-dev">omar-thinkpad</button></span><span class="cell" data-label="Whose"><span class="avatar sm" aria-hidden="true">OH</span><span class="trunc">Omar Haddad</span></span><span class="cell" data-label="Agents"><span class="trunc">Codex</span></span><span class="cell quiet" data-label="Now"><span class="trunc">Last session Dec 19</span></span><span class="cell end"><button class="btn quiet reveal" type="button" data-open="dlg-revoke-other">Revoke…</button></span></div>
     </div>
+    <footer><span class="meta">and 3 more</span><button class="btn quiet" type="button">Show all 10</button></footer>
   </section>
 
-  <div class="banner warning" role="status" data-state="token-soon"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Your connector token ends on Jan 19, in 6 days.</b><span>Make a new one and paste it into Claude’s connector settings before then. The old one keeps working until Jan 19.</span></div><a class="btn" href="?state=token-form">Make a new token</a></div>
-  <div class="banner danger" role="alert" data-state="token-ended"><svg class="i i-20" aria-hidden="true"><use href="#i-key-round"/></svg><div class="grow"><b>Your baton connector token ended on Jan 19.</b><span>Claude no longer reaches baton for you. Make a new token and paste it into Claude’s connector settings.</span></div><a class="btn primary" href="?state=token-form">Make a new token</a></div>
-  <div class="banner info" data-state="off" style="margin-bottom:24px"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Claude connectors are off for Acme.</b><span>You are an Acme admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile.</span>
-    <div class="cmd" style="margin-top:8px"><code>baton login --admin</code><button class="btn quiet" type="button" data-copy="baton login --admin"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
-    <div class="cmd" style="margin-top:8px"><code>baton org surface claude-connectors on</code><button class="btn quiet" type="button" data-copy="baton org surface claude-connectors on"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></div>
-  <div class="banner info" data-state="off-member" style="margin-bottom:24px"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Claude connectors are off for Acme.</b><span>Ask Omar Haddad or Lea Park, Acme’s admins, to turn on Claude connectors. Your devices keep working.</span></div></div>
-
-  <section class="panel" data-state="full connect token-form token-shown token-soon token-ended off" aria-label="Your devices">
-    <ul>
-      <li class="person"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-laptop"/></svg><h2 class="device-name">lea-mbp</h2><span class="team">MacBook · macOS 15</span><span class="tally">1 live session · signed in Nov 2</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-      <li class="person"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-laptop"/></svg><h2 class="device-name">lea-studio</h2><span class="team">Mac Studio · macOS 15</span><span class="tally">no live session · last session Dec 18</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-      <li class="person" data-state="full"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 class="device-name">Claude (connector)</h2><span class="team">claude.ai and Claude Desktop · signed in through Claude</span><span class="tally">1 live session · since Dec 20</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-      <li class="person" data-state="token-shown"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 class="device-name">Claude (connector)</h2><span class="team">token · ends Jan 20 (in 30 days)</span><span class="tally">no call yet</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-      <li class="person" data-state="token-soon"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 class="device-name">Claude (connector)</h2><span class="team"><span class="chip warn"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Token ends in 6 days</span> Jan 19</span><span class="tally">1 live session</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-      <li class="person" data-state="token-ended"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 class="device-name">Claude (connector)</h2><span class="team"><span class="chip ended"><svg class="i" aria-hidden="true"><use href="#i-timer-off"/></svg>Token expired</span> Jan 19</span><span class="tally">no live session</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-    </ul>
+  <section class="empty" data-state="none" aria-labelledby="none-t">
+    <h2 id="none-t">Let your agents work through baton</h2>
+    <p>Sign in a machine from its terminal so its coding agents claim and record work for you, or connect Claude so your chats and Cowork do.</p>
+    <div class="cmd"><code>baton login</code><button class="btn quiet" type="button" data-copy="baton login"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
   </section>
-  <section class="panel" data-state="off-member" aria-label="Your devices">
-    <ul>
-      <li class="person"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-laptop"/></svg><h2 class="device-name">ana-mbp</h2><span class="team">MacBook · macOS 15</span><span class="tally">2 live sessions · signed in Nov 2</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-      <li class="person"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-laptop"/></svg><h2 class="device-name">ana-studio</h2><span class="team">Mac Studio · macOS 15</span><span class="tally">no live session · last session Dec 18</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
-    </ul>
-  </section>
-
-  <section class="panel" data-state="everyone">
-    <table class="table responsive">
-      <caption class="vh">Devices and connectors in Acme</caption>
-      <thead><tr><th scope="col">Device</th><th scope="col">Member</th><th scope="col">Kind</th><th scope="col">Live sessions</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
-      <tbody>
-        <tr><td data-wide><b>ana-mbp</b><div class="under">MacBook · signed in Nov 2</div></td><td data-label="Member">Ana Ruiz</td><td data-label="Kind">Machine</td><td data-label="Live sessions">2 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>ana-studio</b><div class="under">Mac Studio · last session Dec 18</div></td><td data-label="Member">Ana Ruiz</td><td data-label="Kind">Machine</td><td data-label="Live sessions">none</td><td data-wide><button class="btn" type="button" data-open="dlg-revoke-other">Revoke…</button></td></tr>
-        <tr><td data-wide><b>ben-xps</b><div class="under">XPS 13 · signed in Oct 28</div></td><td data-label="Member">Ben Okafor</td><td data-label="Kind">Machine</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>lea-mbp</b><div class="under">MacBook · signed in Nov 2</div></td><td data-label="Member">Lea Park (you)</td><td data-label="Kind">Machine</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>lea-studio</b><div class="under">Mac Studio · last session Dec 18</div></td><td data-label="Member">Lea Park (you)</td><td data-label="Kind">Machine</td><td data-label="Live sessions">none</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>Claude (connector)</b><div class="under">signed in through Claude, Dec 20</div></td><td data-label="Member">Lea Park (you)</td><td data-label="Kind">Connector</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>Claude (connector)</b><div class="under">signed in through Claude, Dec 12</div></td><td data-label="Member">Omar Haddad</td><td data-label="Kind">Connector</td><td data-label="Live sessions">none</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>Claude (connector)</b><div class="under">signed in through Claude, Dec 21</div></td><td data-label="Member">Ben Okafor</td><td data-label="Kind">Connector</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>cara-cloud</b><div class="under">Claude Code on the web · Dec 21</div></td><td data-label="Member">Cara Lind</td><td data-label="Kind">Cloud</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-        <tr><td data-wide><b>omar-thinkpad</b><div class="under">ThinkPad · last session Dec 19</div></td><td data-label="Member">Omar Haddad</td><td data-label="Kind">Machine</td><td data-label="Live sessions">none</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
-      </tbody>
-    </table>
-  </section>
-
-  <section class="panel" data-state="none"><div class="empty"><h2>Sign in a machine</h2><p>Sign in this machine from a terminal. Your agents on it then claim and record work for you.</p><div class="cmd"><code>baton login</code><button class="btn quiet" type="button" data-copy="baton login"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><p>Or connect Claude to use baton from your chats.</p><a class="btn" href="?state=connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect Claude</a></div></section>
 </main>
 </div>
 
-<dialog class="sheet" id="sheet-dev" aria-labelledby="sd-title">
-  <div class="sheet-head"><h2 id="sd-title">lea-studio</h2><button class="iconbtn" type="button" aria-label="Close" data-close><svg class="i i-20" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<!-- Connect Claude: the steps, what Claude receives, and the token path when the sign-in through Claude fails. -->
+<dialog class="sheet" id="sheet-connect" aria-labelledby="cc-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg></span><div style="flex:1;min-width:0"><h2 id="cc-t">Connect Claude</h2><p class="context">See the board and claim work from your chats and Cowork</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div class="sheet-body">
-    <dl class="facts"><dt>Kind</dt><dd>Registered machine</dd><dt>Platform</dt><dd>macOS 15 on arm64</dd><dt>Signed in</dt><dd>Oct 4</dd><dt>Live sessions</dt><dd>none</dd></dl>
-    <section><h3>Agents (1)</h3>
-      <p class="who"><b>Codex</b> · on lea-studio · last session Dec 18</p>
-      <p class="agentline">No capabilities set: steps that need one are not offered to it. Set them with <code>baton agent set --capabilities research,writing</code>, or ask the agent to set its own.</p>
-      <div class="cmd"><code>baton agent set --agent agt_01jfd2m4p6r8t0v2x4z6b8c0e2 --capabilities research,writing</code><button class="btn quiet" type="button" data-copy="baton agent set --agent agt_01jfd2m4p6r8t0v2x4z6b8c0e2 --capabilities research,writing"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
-      <p class="sub">The list replaces the whole list. Runs on Codex CLI.</p>
+    <section data-state="full connect token-soon token-ended none off off-member everyone"><h3>In Claude</h3>
+      <ol class="steps-ol"><li>Open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li><li>Name it baton and paste this address:<div class="cmd"><code>https://baton.acme.example/mcp</code><button class="btn quiet" type="button" data-copy="https://baton.acme.example/mcp" aria-label="Copy the connector address"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></li><li>Select <b>Connect</b> and sign in with your Acme account.</li><li>In a chat, ask “what is on the baton board?”</li></ol>
+      <p class="meta">It works in claude.ai, the desktop app, Cowork and your phone, on every plan.</p>
     </section>
-    <section><h3>Tokens (2)</h3>
-      <table class="table"><caption class="vh">Tokens of lea-studio</caption><thead><tr><th scope="col">Kind</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
-        <tbody><tr><td>Device</td><td>Mar 18</td><td>Dec 18</td><td><button class="btn quiet" type="button" data-open="dlg-token">Revoke…</button></td></tr><tr><td>Session</td><td>Dec 19 (ended)</td><td>Dec 18</td><td></td></tr></tbody></table>
-    </section>
-    <div class="actions"><button class="btn quiet" type="button">Rename</button><button class="btn" type="button" data-open="dlg-revoke">Revoke this device…</button></div>
+    <div class="banner info" role="note" data-state="full connect token-soon token-ended none off off-member everyone"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>What Claude receives</b><span>What baton shows it: names, the parts people claim, reasons, handoff notes, plans and comments, under your Claude account’s terms. Never the contents of your documents.</span></div></div>
+    <section data-state="full connect token-soon token-ended none off off-member everyone"><h3>If signing in through Claude fails</h3><p>Connect with a baton token instead. It lasts 30 days; you paste it into Claude once.</p><div style="margin-top:var(--space-3)"><a class="btn" href="devices.html?state=token-form&amp;open=sheet-connect"><svg class="i" aria-hidden="true"><use href="#i-key-round"/></svg>Use a token instead</a></div></section>
+    <form class="form-sm" data-state="token-form" onsubmit="return false" data-validate aria-labelledby="tf-t">
+      <h3 id="tf-t">Make a connector token</h3>
+      <label class="field">Its name<input type="text" id="tf-name" value="Claude" maxlength="80" data-min="1"><span class="hint">It shows in your devices, next to its sessions</span></label>
+      <fieldset class="choice"><legend>What Claude may do for you</legend>
+        <label class="check"><input type="checkbox" checked>See the board, work and plans</label>
+        <label class="check"><input type="checkbox" checked>Claim and release parts of the work</label>
+        <label class="check"><input type="checkbox" checked>Send and answer handoffs, and your inbox</label>
+        <label class="check"><input type="checkbox">Start and change work items</label>
+        <label class="check"><input type="checkbox">Record results, checks and decisions</label>
+      </fieldset>
+      <p class="meta">A connector token never gets admin rights, and works only while Claude connectors are on for Acme.</p>
+      <div class="actions"><a class="btn quiet" href="devices.html?state=connect&amp;open=sheet-connect">Cancel</a><a class="btn" href="devices.html?state=token-shown&amp;open=sheet-connect">Make the token</a></div>
+    </form>
+    <div class="secret" role="status" data-state="token-shown">
+      <b>Copy it now: baton shows it once</b>
+      <div class="cmd"><code>btn_con_EXAMPLEexampleEXAMPLEexample0_abc123</code><button class="btn quiet" type="button" data-copy="Bearer btn_con_EXAMPLEexampleEXAMPLEexample0_abc123" aria-label="Copy Bearer and the token"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+      <span>Copy puts Bearer and the token on your clipboard, ready for the header value.</span>
+    </div>
+    <section data-state="token-shown"><h3>Then, in Claude</h3><ol class="steps-ol"><li>Add a custom connector named baton with <code>https://baton.acme.example/mcp</code>.</li><li>Add a request header named Authorization, with what you copied as its value.</li><li>Save, and ask “what is on the baton board?”</li></ol><p class="meta">It ends on Jan 20, in 30 days; baton reminds you 7 days before.</p></section>
   </div>
+  <div class="sheet-foot" data-state="token-shown"><a class="btn" href="devices.html">I copied it</a></div>
 </dialog>
 
-<dialog id="dlg-revoke" aria-labelledby="rd-title">
+<dialog class="sheet" id="sheet-dev" aria-labelledby="sd-t">
+  <div class="sheet-head"><span class="kind-tile" aria-hidden="true"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg></span><div style="flex:1;min-width:0"><h2 id="sd-t">lea-studio</h2><p class="context">Mac Studio, macOS 15 on arm64; signed in Oct 4</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <section><h3>Its agents</h3>
+      <div class="agent-row"><span class="agent-mark" role="img" aria-label="Codex, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><div class="t"><p class="strong">Codex</p><p class="meta">Can do nothing yet: work that names a capability is not offered to it</p></div></div>
+      <div class="cmd" style="margin-top:var(--space-3)"><code>baton agent set --agent agt_01jfd2m4p6r8t0v2x4z6b8c0e2 --capabilities research,writing</code><button class="btn quiet" type="button" data-copy="baton agent set --agent agt_01jfd2m4p6r8t0v2x4z6b8c0e2 --capabilities research,writing"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    </section>
+    <section><h3>Its tokens</h3><dl class="facts"><dt>Device</dt><dd>Ends Mar 18; last used Dec 18 <button class="btn quiet" type="button" data-open="dlg-token">Revoke…</button></dd><dt>Session</dt><dd>Ended Dec 19</dd></dl></section>
+  </div>
+  <div class="sheet-foot"><button class="btn quiet" type="button">Rename</button><button class="btn" type="button" data-open="dlg-revoke">Revoke this device…</button></div>
+</dialog>
+
+<!-- The code journey "revoke a device". -->
+<dialog id="dlg-revoke" aria-labelledby="rd-t">
   <form class="dlg" method="dialog" data-validate>
-    <h1 id="rd-title">Revoke lea-studio?</h1>
-    <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="vh">Why</legend>
-      <label class="check"><input type="radio" name="why" checked> <span><b>I lost it, or it was stolen.</b> Its replays are refused, and the journal marks it lost.</span></label>
-      <label class="check"><input type="radio" name="why"> <span><b>I no longer use it.</b></span></label>
+    <h1 id="rd-t">Revoke lea-studio?</h1>
+    <fieldset class="choice"><legend>Why</legend>
+      <label class="opt"><input type="radio" name="why" checked><span>I lost it, or it was stolen</span><span class="explain">Its replays are refused, and the journal marks it lost</span></label>
+      <label class="opt"><input type="radio" name="why"><span>I no longer use it</span></label>
     </fieldset>
-    <ul class="consequences">
-      <li>Every token of lea-studio stops working within 5 seconds.</li>
-      <li>No session runs on it now, so no claim is released.</li>
-      <li>To use it again, sign in again with <code>baton login</code>.</li>
-    </ul>
-    <label class="field" for="rd-reason">Reason
-      <textarea id="rd-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rd-count"></textarea>
-    </label>
-    <span class="counter" id="rd-count" data-counter-for="rd-reason">10 more characters</span>
-    <div class="actions"><button class="btn" type="button" data-close>Keep device</button><button class="btn danger" type="button" data-requires="rd-reason" data-toast="lea-studio revoked. Its tokens stop working within 5 seconds.">Revoke lea-studio</button></div>
+    <ul class="consequences"><li>Every token of lea-studio stops working within 5 seconds.</li><li>No session runs on it, so no claim is released.</li><li>To use it again, sign in with <code>baton login</code>.</li></ul>
+    <label class="field">Note for the journal<textarea id="rd-reason" data-min="10" data-max="2000" aria-describedby="rd-count"></textarea><span class="counter" id="rd-count" data-counter-for="rd-reason">10 more characters</span></label>
+    <div class="actions"><button class="btn" value="cancel">Keep the device</button><button class="btn danger" value="go" data-requires="rd-reason" data-toast="lea-studio revoked. Its tokens stop working within 5 seconds.">Revoke lea-studio</button></div>
   </form>
 </dialog>
-
-<dialog id="dlg-token" aria-labelledby="rt-title">
+<dialog id="dlg-token" aria-labelledby="rt-t">
   <form class="dlg" method="dialog" data-validate>
-    <h1 id="rt-title">Revoke the device token of lea-studio?</h1>
-    <p class="lead">It stops working within 5 seconds. The device must sign in again.</p>
-    <label class="check"><input type="checkbox" id="rt-comp"> <span>It may have been copied (compromised). The journal marks the entries made with it in the period below.</span></label>
-    <label class="field" for="rt-from">Usable since <input id="rt-from" type="datetime-local" value="2026-12-18T09:00"></label>
-    <label class="field" for="rt-reason">Reason
-      <textarea id="rt-reason" data-min="10" data-max="2000" maxlength="2000" required aria-describedby="rt-count"></textarea>
-    </label>
-    <span class="counter" id="rt-count" data-counter-for="rt-reason">10 more characters</span>
-    <div class="actions"><button class="btn" type="button" data-close>Keep token</button><button class="btn danger" type="button" data-requires="rt-reason" data-toast="Token revoked. It stops working within 5 seconds.">Revoke token</button></div>
+    <h1 id="rt-t">Revoke the device token of lea-studio?</h1>
+    <ul class="consequences"><li>It stops working within 5 seconds, and the device must sign in again.</li></ul>
+    <label class="check"><input type="checkbox">It may have been copied: mark the journal entries made with it since the date below</label>
+    <label class="field">Usable since<input type="datetime-local" value="2026-12-18T09:00"></label>
+    <label class="field">Note for the journal<textarea id="rt-reason" data-min="10" data-max="2000" aria-describedby="rt-count"></textarea><span class="counter" id="rt-count" data-counter-for="rt-reason">10 more characters</span></label>
+    <div class="actions"><button class="btn" value="cancel">Keep the token</button><button class="btn danger" value="go" data-requires="rt-reason" data-toast="Token revoked. It stops working within 5 seconds.">Revoke the token</button></div>
   </form>
 </dialog>
-
-<dialog id="dlg-revoke-other" aria-labelledby="ro-title">
+<dialog id="dlg-revoke-other" aria-labelledby="ro-t">
   <form class="dlg" method="dialog" data-validate>
-    <h1 id="ro-title">Revoke Ana Ruiz’s ana-studio?</h1>
-    <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="vh">Why</legend>
-      <label class="check"><input type="radio" name="whyo" checked> <span><b>It was lost or stolen.</b> Its replays are refused, and the journal marks it lost.</span></label>
-      <label class="check"><input type="radio" name="whyo"> <span><b>It is no longer used.</b></span></label>
+    <h1 id="ro-t">Revoke Ana Ruiz’s ana-studio?</h1>
+    <fieldset class="choice"><legend>Why</legend>
+      <label class="opt"><input type="radio" name="whyo" checked><span>It was lost or stolen</span><span class="explain">Its replays are refused, and the journal marks it lost</span></label>
+      <label class="opt"><input type="radio" name="whyo"><span>It is no longer used</span></label>
     </fieldset>
-    <ul class="consequences">
-      <li>Its 2 tokens stop working within 5 seconds.</li>
-      <li>No session runs on it now, so no claim is released.</li>
-      <li>Ana is told in her inbox, with your reason. To use it again, she signs it in with <code>baton login</code>.</li>
-    </ul>
-    <label class="field" for="ro-reason">Reason (shown to Ana and kept in the organization journal)
-      <textarea id="ro-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="ro-count">Reported stolen with her bag on Dec 20</textarea>
-    </label>
-    <span class="counter" id="ro-count" data-counter-for="ro-reason">1962 left</span>
+    <ul class="consequences"><li>Its 2 tokens stop working within 5 seconds.</li><li>No session runs on it, so no claim is released.</li><li>Ana is told in her inbox, with your reason.</li></ul>
+    <label class="field">Why, shown to Ana and kept in the journal<textarea id="ro-reason" data-min="10" data-max="2000" aria-describedby="ro-count">Reported stolen with her bag on Dec 20</textarea><span class="counter" id="ro-count" data-counter-for="ro-reason">1962 left</span></label>
     <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Your reason is kept; check it and revoke when ready.</span></p>
     <div class="stepup" data-stepup-panel hidden>
       <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
-      <p>baton asks for this before actions that affect other people. Your last sign-in was at 08:10; this needs one from the last 15 minutes. Your reason is kept, and you come back here.</p>
+      <p>Actions that affect other people need a sign-in from the last 15 minutes; yours was at 08:10. Your reason is kept, and you come back here.</p>
       <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
     </div>
-    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep device</button><button class="btn danger" type="button" data-requires="ro-reason" data-stepup data-toast="ana-studio revoked. Its tokens stop working within 5 seconds; Ana is told in her inbox.">Revoke ana-studio</button></div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close>Keep the device</button><button class="btn danger" type="button" data-requires="ro-reason" data-stepup data-toast="ana-studio revoked. Its tokens stop working within 5 seconds; Ana is told.">Revoke ana-studio</button></div>
   </form>
 </dialog>
 <script src="proto.js"></script>
+<script>
+// The connect states open their sheet on load, as the page's primary action does.
+if (['connect', 'token-form', 'token-shown'].includes(document.body.dataset.current) && !new URLSearchParams(location.search).get('open')) {
+  const b = Object.assign(document.createElement('button'), {hidden: true}); b.dataset.open = 'sheet-connect'; document.body.append(b); b.click(); b.remove();
+}
+</script>
 </body>
 </html>
