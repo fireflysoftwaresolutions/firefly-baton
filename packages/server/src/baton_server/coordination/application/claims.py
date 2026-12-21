@@ -1,8 +1,11 @@
-"""Claim use cases: the procedures P1 to P13 of docs/architecture/claims.md on open claim scopes.
+"""Claim use cases: the procedures P1 to P16 of docs/architecture/claims.md on open claim scopes.
 
-Every procedure that changes a granted or waiting claim opens its scopes first (``ClaimScopes.open``: the advisory
-locks in ascending key order, then the decision time), clears due claims of its candidates (P7) and promotes
-waiters (P8) before it decides, appends one journal entry per fact, and publishes holder notices as facts.
+``ClaimService`` is a pyfly ``@service``; its methods run inside the unit of work the calling handler opened (a CQRS
+handler's ``@transactional``, the sweeper's job, or another context's command through ``CoordinationApi``). Every
+procedure that changes a granted or waiting claim takes the park key first when it needs one, then opens its scopes
+(``ClaimScopes.open``: the advisory locks in ascending key order, then the decision time), clears due claims of its
+candidates (P7) and promotes waiters (P8) before it decides, appends one journal entry per fact, and publishes holder
+notices as facts in the same transaction.
 """
 
 from __future__ import annotations
@@ -11,6 +14,9 @@ import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
+
+from pyfly.container import service
 
 from baton_protocol.paths import (
     InvalidPathError,
@@ -25,6 +31,7 @@ from baton_protocol.paths import (
 )
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.ports import (
+    ClaimFilter,
     ClaimReader,
     ClaimScope,
     ClaimScopes,
@@ -34,6 +41,7 @@ from baton_server.coordination.application.ports import (
 )
 from baton_server.coordination.domain.claims import (
     Claim,
+    ClaimEnforcement,
     ClaimPattern,
     ClaimState,
     Holder,
@@ -45,6 +53,7 @@ from baton_server.coordination.domain.events import HolderNotice, ItemLockExpire
 from baton_server.coordination.domain.policy import (
     BREAK_REASON,
     DEFAULT_WAIT,
+    MAX_HOLD_WARNING,
     MAX_PATHS_PER_CHECK,
     MAX_PATTERNS,
     MAX_WAIT,
@@ -52,28 +61,55 @@ from baton_server.coordination.domain.policy import (
     CoordinationPolicy,
     Enforcement,
 )
+from baton_server.coordination.domain.resources import parse_dataset, parse_part
 from baton_server.coordination.domain.scope import (
     Outcome,
     PathAnswer,
     PathCheck,
     RequestDecision,
+    auto_mode_for,
+    blocked,
     check_path,
+    check_resource,
     decide_request,
     due,
     lease_class_of,
-    promotions,
     scope_of,
 )
+from baton_server.coordination.domain.targets import Targets, adoptable, is_connector_host, resolve_targets
 from baton_server.journal.application.api import Journal
-from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.attribution import Attribution, DeviceLabel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, DomainError, Forbidden, NotFound, ValidationFailed
-from baton_server.shared.kernel.events import ChainRef, DomainEvent, PathMention, TextField
-from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.events import ChainRef, EntryDraft, PathMention, TextField
+from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
 
 SESSION_END_BATCH = 50
+ADOPTION_BATCH = 50
+
+
+@dataclass(frozen=True, slots=True)
+class PartSpec:
+    """A ``PartSelector`` as the contract gives it (fields by scheme)."""
+
+    scheme: str
+    id: str | None = None
+    path: tuple[str, ...] | None = None
+    sheet: str | None = None
+    range: str | None = None
+    pages: str | None = None
+    quote: Mapping[str, Any] | None = None
+    label: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetSpec:
+    namespace: str
+    name: str
+    partition: tuple[Mapping[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +122,9 @@ class ClaimSpec:
     patterns: tuple[str, ...] = ()
     branch_scope: str = "**"
     doc_uri: str | None = None
+    document: str | None = None
+    part: PartSpec | None = None
+    dataset: DatasetSpec | None = None
     named_kind: str | None = None
     named_name: str | None = None
     item_id: uuid.UUID | None = None
@@ -97,6 +136,9 @@ class ClaimSpec:
     auto: bool = False
     created_via: str = "api"
     linked_branch: str | None = None
+    session_id: uuid.UUID | None = None
+    """The session the claim is for, when the caller's token is not bound to one (it must be the member's)."""
+    lane_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +149,7 @@ class ClaimResult:
     listed: tuple[Claim, ...] = ()
     position: int | None = None
     decided_at: dt.datetime | None = None
+    possible: tuple[Claim, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +163,7 @@ class LostToken:
     claim_id: uuid.UUID
     reason: str
     successor: Claim | None
+    at: dt.datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +172,33 @@ class CheckResult:
     lost: tuple[LostToken, ...] = ()
     claimed: tuple[ClaimResult, ...] = ()
     checked_at: dt.datetime | None = None
+    enforcement: Enforcement = Enforcement.ADVISE
+
+
+@dataclass(frozen=True, slots=True)
+class Acceptance:
+    """What an accept did to the carried claims (claims.md P10 step 5)."""
+
+    claims: tuple[Claim, ...]
+    accepting_session_id: uuid.UUID | None
+    parked: tuple[Claim, ...] = ()
+    parked_until: dt.datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AdoptingSession:
+    """A session of the member in the project that adopts parked claims (P16): new, resumed or back from stale."""
+
+    id: uuid.UUID
+    host_kind: str
+    source_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class Adoption:
+    claims: tuple[Claim, ...]
+    lapsed: tuple[Claim, ...] = ()
+    remaining: int = 0
 
 
 @dataclass(slots=True)
@@ -135,13 +206,23 @@ class _Work:
     """What one transaction did in its scopes: facts to journal per chain, notices to publish."""
 
     org_id: uuid.UUID
-    events: dict[uuid.UUID | None, list[DomainEvent]] = field(default_factory=dict[uuid.UUID | None, list[DomainEvent]])
+    events: dict[uuid.UUID | None, list[EntryDraft]] = field(default_factory=dict[uuid.UUID | None, list[EntryDraft]])
     notices: list[object] = field(default_factory=list[object])
 
-    def add(self, project_id: uuid.UUID | None, event: DomainEvent) -> None:
+    def add(self, project_id: uuid.UUID | None, event: EntryDraft) -> None:
         self.events.setdefault(project_id, []).append(event)
 
 
+def holder_of(principal: Principal) -> Holder:
+    return Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
+
+
+def _connector_session(principal: Principal) -> bool:
+    """A session through the connector (claude.ai, Claude Desktop chat, Cowork, ChatGPT): no device record."""
+    return principal.session_id is not None and principal.device_label is DeviceLabel.CONNECTOR
+
+
+@service
 class ClaimService:
     def __init__(
         self,
@@ -150,7 +231,7 @@ class ClaimService:
         leases: SessionLeases,
         projects: Projects,
         journal: Journal,
-        facts: FactBus,
+        facts: FactPublisher,
         clock: DatabaseClock,
     ) -> None:
         self._scopes = scopes
@@ -161,7 +242,7 @@ class ClaimService:
         self._facts = facts
         self._clock = clock
 
-    # -- shared steps
+    # -- shared steps ----------------------------------------------------------------------------------------------
     async def _flush(self, work: _Work, attribution: Attribution) -> None:
         for project_id, events in work.events.items():
             chain = ChainRef.project(project_id) if project_id is not None else ChainRef.organization(work.org_id)
@@ -178,43 +259,84 @@ class ClaimService:
         project = await self._projects.project(org_id, project_id)
         return project.policy if project is not None else CoordinationPolicy()
 
-    async def _clear_and_promote(self, scope: ClaimScope, candidates: list[Claim], work: _Work) -> None:
-        """P3 of P1, P7 and P8: expire what is due (conditionally), then grant waiters in order."""
+    def _notice(self, work: _Work, claim: Claim, kind: str) -> None:
+        work.notices.append(
+            HolderNotice(work.org_id, claim.holder.session_id, claim.holder.member_id, claim.id, kind, claim.project_id)
+        )
+
+    async def _insert(self, scope: ClaimScope, claim: Claim) -> None:
+        await scope.insert(claim)
+        claim.stored = True
+
+    async def _clear_and_promote(
+        self,
+        scope: ClaimScope,
+        candidates: list[Claim],
+        work: _Work,
+        *,
+        ended: Sequence[Claim] = (),
+        anchor: Claim | None = None,
+    ) -> int:
+        """P7 and P8: expire what is due among ``candidates`` (conditionally, inside the scope lock), then promote
+        the scope's waiters that a claim ended here (``ended`` or just expired) may have freed; returns how many it
+        expired. ``anchor`` names the scope's queue when ``candidates`` may be empty."""
+        expired = await self._expire_due(scope, candidates, work)
+        freed = [*ended, *expired]
+        target = anchor or next(iter(candidates), None) or next(iter(freed), None)
+        if freed and target is not None:
+            await self._promote(scope, target, work, freed)
+        return len(expired)
+
+    async def _expire_due(self, scope: ClaimScope, candidates: Sequence[Claim], work: _Work) -> list[Claim]:
         now = scope.decided_at
-        for claim, reason in due(candidates, now):
+        found = due(candidates, now)
+        for claim, reason in found:
             work.add(claim.project_id, claim.expire(now=now, reason=reason))
             await scope.update(claim)
-            work.notices.append(
-                HolderNotice(
-                    work.org_id, claim.holder.session_id, claim.holder.member_id, claim.id, "expired", claim.project_id
-                )
-            )
+            self._notice(work, claim, "lapsed" if claim.lease_class is LeaseClass.PARKED else "expired")
             if claim.kind is ResourceKind.ITEM and claim.item_id is not None and claim.holder.member_id is not None:
                 work.notices.append(ItemLockExpired(work.org_id, claim.item_id, claim.id, claim.holder.member_id))
-        await self._promote(scope, candidates, work)
+        return [claim for claim, _ in found]
 
-    async def _promote(self, scope: ClaimScope, candidates: list[Claim], work: _Work) -> None:
+    async def _promote(self, scope: ClaimScope, anchor: Claim, work: _Work, freed: Sequence[Claim]) -> None:
+        """P8: every waiting claim of the scope in queue order. A waiter that overlaps a claim ended in this
+        transaction is decided on a fresh read of its own conflict candidates, the due ones expired first, never on
+        the candidates of the request or claim that ended; any other waiter is still blocked by what blocked it, so
+        it stays without a read. A waiter that stays blocks the later waiters it conflicts with (no overtaking)."""
         now = scope.decided_at
-        for waiter in promotions(candidates, now):
+        ended = list(freed)
+        still: list[Claim] = []
+        for waiter in await self._reader.queue(work.org_id, anchor):
+            if waiter.state is not ClaimState.WAITING:
+                continue
+            if expired := await self._expire_due(scope, [waiter], work):
+                ended.extend(expired)
+                continue
+            if not any(waiter.overlaps(claim) for claim in ended):
+                still.append(waiter)
+                continue
+            candidates = await scope.candidates(waiter)
+            ended.extend(await self._expire_due(scope, [claim for claim in candidates if claim.id != waiter.id], work))
+            if blocked(waiter, candidates, still, now):
+                still.append(waiter)
+                continue
             policy = await self._policy(work.org_id, waiter.project_id)
             token = await scope.next_fencing_token()
             work.add(
                 waiter.project_id,
-                waiter.grant(token=token, now=now, max_hold=policy.max_hold, lock_time=policy.lock_time, via="queue"),
+                waiter.grant(
+                    token=token,
+                    now=now,
+                    max_hold=policy.max_hold,
+                    lock_time=policy.lock_time,
+                    via="queue",
+                    connector_lease=policy.connector_claim_lease,
+                ),
             )
             await scope.update(waiter)
-            if waiter.lease_class is LeaseClass.SESSION and waiter.holder.session_id is not None:
-                await self._extend(work.org_id, waiter.holder.session_id, policy.lease_time, now, candidates)
-            work.notices.append(
-                HolderNotice(
-                    work.org_id,
-                    waiter.holder.session_id,
-                    waiter.holder.member_id,
-                    waiter.id,
-                    "granted_from_queue",
-                    waiter.project_id,
-                )
-            )
+            if waiter.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and waiter.holder.session_id:
+                await self._extend(work.org_id, waiter.holder.session_id, policy.lease_time, now, [waiter])
+            self._notice(work, waiter, "granted_from_queue")
 
     async def _extend(
         self,
@@ -228,7 +350,10 @@ class ClaimService:
         a claim granted a moment ago (a promoted waiter) is live for the decisions that follow it."""
         lease_end = await self._leases.extend(org_id, session_id, lease_time, now)
         for claim in claims:
-            if claim.lease_class is LeaseClass.SESSION and claim.holder.session_id == session_id:
+            if (
+                claim.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR)
+                and claim.holder.session_id == session_id
+            ):
                 claim.session_lease_end = lease_end
         return lease_end
 
@@ -266,6 +391,7 @@ class ClaimService:
         event = claim.event(
             "claim.token_rejected",
             {"presented_token": presented, "current_state": claim.state.value, "operation": operation},
+            writes=False,
         )
 
         async def record() -> None:
@@ -279,24 +405,26 @@ class ClaimService:
 
         return error.recording(record)
 
-    # -- P1
-    async def build(self, principal: Principal, spec: ClaimSpec) -> tuple[Claim, PathProject | None]:
-        """P1 step 1: validate and normalize outside the transaction."""
-        holder = Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
-        lease_class = lease_class_of(spec.kind)
-        if lease_class is LeaseClass.SESSION and principal.session_id is None:
-            raise ValidationFailed("A claim is held by a session; start one first.", slug=ProblemType.SESSION_REQUIRED)
-        if lease_class is LeaseClass.MEMBER and principal.member_id is None:
-            raise Forbidden("A work item lock is held by a member.")
-        if not principal.has_scope(Scope.CLAIMS) and not principal.has_scope(Scope.WORK):
-            raise Forbidden("The claims scope is required.")
+    # -- P1 --------------------------------------------------------------------------------------------------------
+    async def build(
+        self, principal: Principal, spec: ClaimSpec, *, probe: bool = False
+    ) -> tuple[Claim, PathProject | None]:
+        """P1 step 1: validate and normalize the request outside the decision. A ``probe`` is the resource of a
+        read-only check: it needs neither the claims scope nor a session."""
+        holder = await self._holder(principal, spec)
+        # The work scope locks work items (R24.1); every other claim needs the claims scope.
+        allowed = principal.has_scope(Scope.CLAIMS) or (
+            spec.kind is ResourceKind.ITEM and principal.has_scope(Scope.WORK)
+        )
+        if not probe and not allowed:
+            raise Forbidden("The claims scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
         now = await self._clock.now()
         claim = Claim(
             org_id=principal.org_id,
             id=uuid7(),
             kind=spec.kind,
             scope="",
-            lease_class=lease_class,
+            lease_class=LeaseClass.SESSION,
             holder=holder,
             mode=spec.mode,
             state=ClaimState.WAITING,
@@ -306,70 +434,32 @@ class ClaimService:
             created_via=spec.created_via,
             linked_branch=spec.linked_branch,
             reason=TextField("reason", spec.reason, principal.member_id) if spec.reason else None,
+            stored=False,
         )
         project: PathProject | None = None
         if spec.kind is ResourceKind.PATH:
-            if spec.source_id is None or not spec.patterns:
-                raise ValidationFailed(
-                    "A path claim names a source and 1 to 100 patterns.", errors=[("/patterns", "empty")]
-                )
-            if len(spec.patterns) > MAX_PATTERNS:
-                raise ValidationFailed("At most 100 patterns per claim.", slug=ProblemType.TOO_MANY_PATTERNS)
-            first = spec.patterns[0]
+            project = await self._build_path(principal, spec, claim)
+        elif spec.kind in (ResourceKind.DOC, ResourceKind.DOC_PART):
+            self._build_document(spec, claim)
+        elif spec.kind is ResourceKind.DATASET:
+            if spec.dataset is None:
+                raise ValidationFailed("A dataset claim names its dataset.", errors=[("/resource/dataset", "missing")])
             try:
-                probe = parse_pattern(first)
-            except InvalidPatternError as error:
-                raise ValidationFailed(
-                    error.detail, errors=[("/patterns/0", error.reason)], slug=ProblemType.INVALID_PATTERN
-                ) from error
-            project = await self._projects.project_of_path(principal.org_id, spec.source_id, probe.prefix_key or first)
-            if project is None:
-                raise ValidationFailed("The source is bound to no project.", errors=[("/source", "unknown")])
-            policy = project.policy
-            exempt = policy.exempt()
-            patterns: list[ClaimPattern] = []
-            for index, text in enumerate(spec.patterns):
-                try:
-                    pattern = parse_pattern(text, case_sensitive=policy.case_sensitive)
-                except InvalidPatternError as error:
-                    raise ValidationFailed(
-                        error.detail, errors=[(f"/patterns/{index}", error.reason)], slug=ProblemType.INVALID_PATTERN
-                    ) from error
-                exempt_exact = pattern.is_literal and any(p.covers_path(pattern.key[:-1]) for p in exempt)
-                if spec.auto and exempt_exact:
-                    raise ValidationFailed(
-                        "An exempt path is never claimed automatically.", errors=[(f"/patterns/{index}", "exempt")]
-                    )
-                patterns.append(ClaimPattern(pattern, exempt_exact=exempt_exact))
-            try:
-                branch = parse_pattern(spec.branch_scope, case_sensitive=policy.case_sensitive, branch=True)
-            except InvalidPatternError as error:
-                raise ValidationFailed(
-                    error.detail, errors=[("/branches", error.reason)], slug=ProblemType.INVALID_PATTERN
-                ) from error
-            claim.source_id = spec.source_id
-            claim.patterns = tuple(patterns)
-            claim.branch_scope = branch
-            claim.project_id = project.project_id
-            if project.archived:
-                raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
-            if policy.enforcement is Enforcement.ENFORCE and any(p.pattern.root_like for p in patterns):
-                role = await self._projects.role_of(principal, project.project_id)
-                if role is not ProjectRole.MAINTAINER and principal.org_role is not OrgRole.ADMIN:
-                    raise Forbidden(
-                        "A root pattern needs a maintainer in this project.",
-                        slug=ProblemType.ROOT_CLAIM_NEEDS_MAINTAINER,
-                    )
-        elif spec.kind is ResourceKind.DOC:
-            try:
-                claim.doc_uri = normalize_document_uri(spec.doc_uri or "")
+                dataset = parse_dataset(spec.dataset.namespace, spec.dataset.name, spec.dataset.partition)
             except InvalidResourceError as error:
-                raise ValidationFailed(error.detail, errors=[("/resource/uri", error.reason)]) from error
+                slug = ProblemType.CREDENTIALS_IN_ADDRESS if error.reason == "credentials-in-address" else None
+                raise ValidationFailed(error.detail, errors=[("/resource/dataset", error.reason)], slug=slug) from error
+            claim.dataset_namespace, claim.dataset_name, claim.partition = (
+                dataset.namespace,
+                dataset.name,
+                dataset.partition,
+            )
+            claim.enforcement = ClaimEnforcement.ADVISORY
         elif spec.kind is ResourceKind.NAMED:
             try:
                 claim.named_key = validate_named_resource(spec.named_kind or "", spec.named_name or "")
             except InvalidResourceError as error:
-                raise ValidationFailed(error.detail, errors=[("/resource/name", error.reason)]) from error
+                raise ValidationFailed(error.detail, errors=[("/resource/named", error.reason)]) from error
         elif spec.kind is ResourceKind.ITEM:
             if spec.item_id is None:
                 raise ValidationFailed("An item lock names its item.", errors=[("/resource/item", "missing")])
@@ -381,6 +471,16 @@ class ClaimService:
                     "An activity claim names its activity.", errors=[("/resource/activity", "missing")]
                 )
             claim.activity_id = spec.activity_id
+        claim.lease_class = lease_class_of(
+            claim.kind, git_path=claim.is_git_path, connector_session=_connector_session(principal)
+        )
+        if probe:
+            pass
+        elif claim.lease_class is LeaseClass.MEMBER:
+            if principal.member_id is None:
+                raise Forbidden("A work item lock is held by a member.")
+        elif holder.session_id is None:
+            raise ValidationFailed("A claim is held by a session; start one first.", slug=ProblemType.SESSION_REQUIRED)
         if claim.project_id is not None:
             if (
                 not principal.can_see_project(claim.project_id)
@@ -393,9 +493,118 @@ class ClaimService:
                     raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
         wait_time = spec.wait_time or DEFAULT_WAIT
         if spec.wait and not MIN_WAIT <= wait_time <= MAX_WAIT:
-            raise ValidationFailed("wait_time is 1 minute to 8 hours.", errors=[("/wait_time", "out of range")])
+            raise ValidationFailed("wait_time is 1 minute to 8 hours.", errors=[("/wait_minutes", "out of range")])
         claim.scope = scope_of(claim)
         return claim, project
+
+    async def _holder(self, principal: Principal, spec: ClaimSpec) -> Holder:
+        """The caller, or the session the request names when its token is bound to none (one of its member's)."""
+        if spec.session_id is None or spec.session_id == principal.session_id:
+            holder = holder_of(principal)
+            return Holder(
+                holder.session_id, holder.member_id, holder.service_account_id, spec.lane_id or holder.lane_id
+            )
+        if principal.session_id is not None:
+            raise Forbidden("A token bound to a session claims for that session only.")
+        owner = await self._leases.member_of(principal.org_id, spec.session_id)
+        if owner is None or owner != principal.member_id:
+            raise NotFound("session")
+        return Holder(spec.session_id, principal.member_id, principal.service_account_id, spec.lane_id)
+
+    async def _build_path(self, principal: Principal, spec: ClaimSpec, claim: Claim) -> PathProject:
+        if spec.source_id is None or not spec.patterns:
+            raise ValidationFailed(
+                "A path claim names a source and 1 to 100 patterns.", errors=[("/resource/patterns", "empty")]
+            )
+        if len(spec.patterns) > MAX_PATTERNS:
+            raise ValidationFailed("At most 100 patterns per claim.", slug=ProblemType.TOO_MANY_PATTERNS)
+        try:
+            probe = parse_pattern(spec.patterns[0])
+        except InvalidPatternError as error:
+            raise ValidationFailed(
+                error.detail, errors=[("/resource/patterns/0", error.reason)], slug=ProblemType.INVALID_PATTERN
+            ) from error
+        project = await self._projects.project_of_path(principal.org_id, spec.source_id, probe.prefix_key or "")
+        if project is None:
+            raise ValidationFailed("The source is bound to no project.", errors=[("/resource/source", "unknown")])
+        policy = project.policy
+        exempt = policy.exempt()
+        patterns: list[ClaimPattern] = []
+        for index, text in enumerate(spec.patterns):
+            try:
+                pattern = parse_pattern(text, case_sensitive=policy.case_sensitive)
+            except InvalidPatternError as error:
+                raise ValidationFailed(
+                    error.detail,
+                    errors=[(f"/resource/patterns/{index}", error.reason)],
+                    slug=ProblemType.INVALID_PATTERN,
+                ) from error
+            exempt_exact = pattern.is_literal and any(p.covers_path(pattern.key[:-1]) for p in exempt)
+            if spec.auto and exempt_exact:
+                raise ValidationFailed(
+                    "An exempt path is never claimed automatically.",
+                    errors=[(f"/resource/patterns/{index}", "exempt")],
+                )
+            patterns.append(ClaimPattern(pattern, exempt_exact=exempt_exact))
+        folder = project.source_kind != "git"
+        try:
+            branch = parse_pattern(
+                "**" if folder else spec.branch_scope, case_sensitive=policy.case_sensitive, branch=True
+            )
+        except InvalidPatternError as error:
+            raise ValidationFailed(
+                error.detail, errors=[("/resource/branches", error.reason)], slug=ProblemType.INVALID_PATTERN
+            ) from error
+        claim.source_id = spec.source_id
+        claim.patterns = tuple(patterns)
+        claim.branch_scope = branch
+        claim.project_id = project.project_id
+        claim.enforcement = ClaimEnforcement.ADVISORY if folder else ClaimEnforcement.ENFORCED
+        if project.archived:
+            raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
+        if policy.enforcement is Enforcement.ENFORCE and any(p.pattern.root_like for p in patterns):
+            role = await self._projects.role_of(principal, project.project_id)
+            if role is not ProjectRole.MAINTAINER and principal.org_role is not OrgRole.ADMIN:
+                raise Forbidden(
+                    "A root pattern needs a maintainer in this project.", slug=ProblemType.ROOT_CLAIM_NEEDS_MAINTAINER
+                )
+        return project
+
+    @staticmethod
+    def _build_document(spec: ClaimSpec, claim: Claim) -> None:
+        if spec.document is not None:
+            claim.doc_uri = spec.document
+        else:
+            try:
+                claim.doc_uri = normalize_document_uri(spec.doc_uri or "")
+            except InvalidResourceError as error:
+                slug = ProblemType.CREDENTIALS_IN_ADDRESS if "credentials" in error.detail else None
+                raise ValidationFailed(error.detail, errors=[("/resource/uri", error.reason)], slug=slug) from error
+        if spec.kind is ResourceKind.DOC_PART:
+            if spec.part is None:
+                raise ValidationFailed("A part claim names its part.", errors=[("/resource/part", "missing")])
+            part = spec.part
+            try:
+                selector = parse_part(
+                    part.scheme,
+                    id=part.id,
+                    path=part.path,
+                    sheet=part.sheet,
+                    range=part.range,
+                    pages=part.pages,
+                    quote=part.quote,
+                    label=part.label,
+                )
+            except InvalidResourceError as error:
+                raise ValidationFailed(
+                    error.detail, errors=[("/resource/part", error.reason)], slug=ProblemType.INVALID_PATTERN
+                ) from error
+            claim.part_scheme, claim.part_value, claim.part_label = (
+                selector.scheme.value,
+                selector.value,
+                selector.label,
+            )
+        claim.enforcement = ClaimEnforcement.ADVISORY
 
     async def request(self, principal: Principal, spec: ClaimSpec) -> ClaimResult:
         """P1 inside the open unit of work: lock, clear and promote, decide, write, journal."""
@@ -410,10 +619,13 @@ class ClaimService:
     async def _request_in_scope(
         self, scope: ClaimScope, claim: Claim, spec: ClaimSpec, policy: CoordinationPolicy, work: _Work
     ) -> ClaimResult:
-        now = scope.decided_at
         candidates = await scope.candidates(claim)
-        await self._clear_and_promote(scope, candidates, work)
-        decision = decide_request(claim, candidates, now=now, policy=policy, wait=spec.wait)
+        if expired := await self._expire_due(scope, candidates, work):
+            # A claim this grant stepped over ended here: its waiters go first (P1 step 3, P8), then the request
+            # is decided on what the scope holds now.
+            await self._promote(scope, claim, work, expired)
+            candidates = await scope.candidates(claim)
+        decision = decide_request(claim, candidates, now=scope.decided_at, policy=policy, wait=spec.wait)
         return await self._apply(scope, claim, spec, policy, decision, work)
 
     async def _apply(
@@ -429,10 +641,13 @@ class ClaimService:
         session_id = claim.holder.session_id
         listed = tuple(other.id for other in decision.listed)
         if decision.outcome in (Outcome.RENEWED, Outcome.COVERED):
-            assert decision.existing is not None  # noqa: S101 - set for these outcomes by decide_request
-            if decision.existing.lease_class is LeaseClass.SESSION and session_id is not None:
-                await self._extend(work.org_id, session_id, policy.lease_time, now, [decision.existing])
-            return ClaimResult(decision.outcome, decision.existing, listed=decision.listed, decided_at=now)
+            existing = decision.existing
+            assert existing is not None  # noqa: S101 - set for these outcomes by decide_request
+            if existing.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and session_id is not None:
+                await self._extend(work.org_id, session_id, policy.lease_time, now, [existing])
+            return ClaimResult(
+                decision.outcome, existing, listed=decision.listed, decided_at=now, possible=decision.possible
+            )
         if decision.outcome is Outcome.UPGRADE:
             existing = decision.existing
             assert existing is not None  # noqa: S101 - set for an upgrade by decide_request
@@ -447,16 +662,22 @@ class ClaimService:
             token = await scope.next_fencing_token()
             via = "advise_intent" if decision.outcome is Outcome.WARN else "request"
             event = claim.grant(
-                token=token, now=now, max_hold=policy.max_hold, lock_time=policy.lock_time, via=via, listed=listed
+                token=token,
+                now=now,
+                max_hold=policy.max_hold,
+                lock_time=policy.lock_time,
+                via=via,
+                listed=listed,
+                connector_lease=policy.connector_claim_lease,
             )
             work.add(claim.project_id, _with_paths(event, claim, "claimed"))
-            await scope.insert(claim)
-            if claim.lease_class is LeaseClass.SESSION and session_id is not None:
+            await self._insert(scope, claim)
+            if claim.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and session_id is not None:
                 await self._extend(work.org_id, session_id, policy.lease_time, now, [claim])
             if decision.outcome is Outcome.WARN and claim.patterns:
                 work.add(
                     claim.project_id,
-                    DomainEvent(
+                    EntryDraft(
                         "edit.inside_foreign_claim",
                         "session",
                         session_id or claim.id,
@@ -468,7 +689,9 @@ class ClaimService:
                         },
                     ),
                 )
-            return ClaimResult(decision.outcome, claim, decision.conflicts, decision.listed, decided_at=now)
+            return ClaimResult(
+                decision.outcome, claim, decision.conflicts, decision.listed, decided_at=now, possible=decision.possible
+            )
         if decision.outcome is Outcome.QUEUE:
             wait_until = now + (spec.wait_time or DEFAULT_WAIT)
             work.add(
@@ -480,35 +703,46 @@ class ClaimService:
                     blocked_by=[other.id for other in decision.blocked_by],
                 ),
             )
-            await scope.insert(claim)
-            return ClaimResult(Outcome.QUEUE, claim, decision.conflicts, decision.listed, decision.position, now)
+            await self._insert(scope, claim)
+            return ClaimResult(
+                Outcome.QUEUE, claim, decision.conflicts, decision.listed, decision.position, now, decision.possible
+            )
         reason = decision.deny_reason or "conflict"
         work.add(
             claim.project_id, claim.deny(now=now, reason=reason, conflicts=[other.id for other in decision.conflicts])
         )
-        await scope.insert(claim)
-        return ClaimResult(Outcome.DENY, claim, decision.conflicts, decision.listed, decided_at=now)
+        await self._insert(scope, claim)
+        return ClaimResult(
+            Outcome.DENY, claim, decision.conflicts, decision.listed, decided_at=now, possible=decision.possible
+        )
 
-    # -- P2
+    # -- P2 --------------------------------------------------------------------------------------------------------
     async def check(
         self,
         principal: Principal,
         *,
-        source_id: uuid.UUID,
+        source_id: uuid.UUID | None,
         branch: str | None,
         paths: Sequence[str],
         mode: Mode | None = None,
         held_tokens: Sequence[HeldToken] = (),
         auto_claim: bool = False,
         reason: str | None = None,
+        resources: Sequence[ClaimSpec] = (),
+        own_branch: str | None = None,
     ) -> CheckResult:
-        """Read-only unless ``auto_claim``: one candidate query, then the per-path test (no scope lock)."""
+        """Read-only unless ``auto_claim``: one candidate query, then the per-path test (no scope lock); resources
+        that are not paths are checked on their scope's live claims."""
         if len(paths) > MAX_PATHS_PER_CHECK:
             raise ValidationFailed("At most 10,000 paths per check.", slug=ProblemType.TOO_MANY_PATHS)
         if auto_claim and not principal.has_scope(Scope.CLAIMS):
-            raise Forbidden("auto_claim needs the claims scope.")
-        if not paths:
-            return CheckResult(())
+            raise Forbidden("auto_claim needs the claims scope.", slug=ProblemType.INSUFFICIENT_SCOPE)
+        if own_branch is not None and (auto_claim or principal.session_id is not None):
+            raise ValidationFailed(
+                "own_branch is for a check without a session and without auto_claim.",
+                errors=[("/own_branch", "only without session and auto_claim")],
+            )
+        now = await self._clock.now()
         for index, path in enumerate(paths):
             try:
                 validate_wire_path(path)
@@ -516,9 +750,39 @@ class ClaimService:
                 raise ValidationFailed(
                     error.detail, errors=[(f"/paths/{index}", error.reason)], slug=ProblemType.INVALID_PATH
                 ) from error
+        caller = holder_of(principal)
+        answers: list[PathCheck] = []
+        enforcement = Enforcement.ADVISE
+        claimed: list[ClaimResult] = []
+        if paths:
+            if source_id is None:
+                raise ValidationFailed("A check of paths names its source.", errors=[("/source", "required")])
+            path_answers, enforcement, claimed = await self._check_paths(
+                principal, source_id, branch, paths, mode, auto_claim, reason, own_branch, now
+            )
+            answers.extend(path_answers)
+        for spec in resources:
+            probe, _ = await self.build(principal, spec, probe=True)
+            candidates = await self._reader.scope_claims(principal.org_id, probe.scope, probe)
+            answers.append(check_resource(probe, candidates, caller=caller, mode=mode or probe.mode, now=now))
+        lost = await self._lost(principal, held_tokens, now)
+        return CheckResult(tuple(answers), lost, tuple(claimed), now, enforcement)
+
+    async def _check_paths(
+        self,
+        principal: Principal,
+        source_id: uuid.UUID,
+        branch: str | None,
+        paths: Sequence[str],
+        mode: Mode | None,
+        auto_claim: bool,
+        reason: str | None,
+        own_branch: str | None,
+        now: dt.datetime,
+    ) -> tuple[list[PathCheck], Enforcement, list[ClaimResult]]:
         project = await self._projects.project_of_path(principal.org_id, source_id, paths[0])
         if project is None:
-            return CheckResult(tuple(PathCheck(path, PathAnswer.OK) for path in paths))
+            return [PathCheck(path, PathAnswer.OK) for path in paths], Enforcement.ADVISE, []
         if (
             not principal.can_see_project(project.project_id)
             or await self._projects.role_of(principal, project.project_id) is None
@@ -528,11 +792,21 @@ class ClaimService:
         keys = {path: path_key(path, case_sensitive=policy.case_sensitive) for path in paths}
         prefixes = sorted({ancestor for key in keys.values() for ancestor in ancestor_keys(key)})
         candidates = await self._reader.check_candidates(principal.org_id, source_id, prefixes)
-        now = await self._clock.now()
-        caller = Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
+        own: Callable[[Claim], bool] | None = None
+        if own_branch is not None:
+            sessions, members = await self._leases.on_branch(principal.org_id, source_id, own_branch)
+
+            def on_own_branch(claim: Claim) -> bool:
+                if claim.lease_class is LeaseClass.MEMBER:
+                    return claim.holder.member_id in members
+                return claim.holder.session_id in sessions
+
+            own = on_own_branch
+
+        caller = holder_of(principal)
         branch_key = parse_pattern(branch, case_sensitive=policy.case_sensitive, branch=True).key if branch else None
         exempt = policy.exempt()
-        answers = tuple(
+        answers = [
             check_path(
                 path,
                 keys[path],
@@ -542,16 +816,14 @@ class ClaimService:
                 mode=mode or policy.auto_mode,
                 exempt=exempt,
                 now=now,
+                own=own,
             )
             for path in paths
-        )
-        lost = await self._lost(principal, held_tokens, now)
+        ]
         claimed: list[ClaimResult] = []
         if auto_claim:
             for answer in answers:
                 if answer.answer is PathAnswer.OK:
-                    from baton_server.coordination.domain.scope import auto_mode_for
-
                     spec = ClaimSpec(
                         kind=ResourceKind.PATH,
                         mode=auto_mode_for(keys[answer.path], policy),
@@ -563,39 +835,46 @@ class ClaimService:
                         reason=reason,
                     )
                     claimed.append(await self.request(principal, spec))
-        return CheckResult(answers, lost, tuple(claimed), now)
+        return answers, policy.enforcement, claimed
 
     async def _lost(self, principal: Principal, held: Sequence[HeldToken], now: dt.datetime) -> tuple[LostToken, ...]:
-        """Tokens the caller sent that are no longer current, with the reason and the new holder (R4.9, R13.5).
-
-        A presented token counts only for the caller's own claims (C-BE-13); fencing numbers are not secrets."""
+        """The caller's claims whose tokens it sent and that ended, with the reason, when, and the new holder of a
+        transferred one (R4.9, R13.5). A presented token counts only for the caller's own claims (C-BE-13): any
+        other id answers released, saying nothing about it; a claim the caller still holds is not lost."""
         lost: list[LostToken] = []
-        caller = Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
+        caller = holder_of(principal)
         for item in held:
             claim = await self._reader.get(principal.org_id, item.claim_id)
-            if claim is None or not claim.same_holder(caller):
-                lost.append(LostToken(item.claim_id, "unknown", None))
+            mine = claim is not None and (
+                claim.same_holder(caller)
+                or (caller.session_id is not None and claim.holder.session_id == caller.session_id)
+            )
+            if claim is None or not mine:
+                lost.append(LostToken(item.claim_id, "released", None, now))
                 continue
-            if claim.live(now) and claim.fencing_token == item.fencing_token:
+            if claim.live(now):
                 continue
             successor = (
                 await self._reader.get(principal.org_id, claim.successor_claim_id) if claim.successor_claim_id else None
             )
-            reason = (
-                claim.state.value
-                if claim.state is not ClaimState.GRANTED
-                else ("superseded" if claim.fencing_token != item.fencing_token else "expired")
-            )
-            lost.append(LostToken(claim.id, reason, successor))
+            reason = {
+                ClaimState.TRANSFERRED: "transferred",
+                ClaimState.BROKEN: "broken",
+                ClaimState.RELEASED: "released",
+            }.get(claim.state, "expired")
+            lost.append(LostToken(claim.id, reason, successor, claim.ended_at or now))
         return tuple(lost)
 
-    # -- P3, P4, P5, P9
+    # -- P3, P4, P5, P9 --------------------------------------------------------------------------------------------
     def _owns(self, principal: Principal, claim: Claim) -> bool:
-        caller = Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
-        if claim.same_holder(caller):
+        """The holder, or its member: a session-bound claim's member from outside any session, and a parked claim's
+        receiver from the console, the CLI or any of the receiver's sessions."""
+        if claim.same_holder(holder_of(principal)):
             return True
+        if claim.lease_class is LeaseClass.PARKED:
+            return principal.member_id is not None and principal.member_id == claim.holder.member_id
         return (
-            claim.lease_class is LeaseClass.SESSION
+            claim.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR)
             and principal.member_id is not None
             and principal.member_id == claim.holder.member_id
             and principal.session_id is None
@@ -613,7 +892,7 @@ class ClaimService:
         work = _Work(principal.org_id)
         work.add(claim.project_id, claim.release(now=scope.decided_at))
         await scope.update(claim)
-        await self._clear_and_promote(scope, candidates, work)
+        await self._clear_and_promote(scope, candidates, work, ended=[claim])
         await self._flush(work, principal.attribution())
         return claim
 
@@ -630,17 +909,72 @@ class ClaimService:
         if claim.lease_class is LeaseClass.MEMBER:
             work.add(claim.project_id, claim.renew_lock(now=now, lock_time=policy.lock_time))
             await scope.update(claim)
-            lease_end = claim.lease_end or now
-        else:
-            assert claim.holder.session_id is not None  # noqa: S101 - session-bound claims have a session
-            lease_end = await self._leases.extend(principal.org_id, claim.holder.session_id, policy.lease_time, now)
-            claim.session_lease_end = lease_end
+        elif claim.lease_class is LeaseClass.CONNECTOR:
+            assert claim.lease_end is not None  # noqa: S101 - a granted connector claim has its lease end
+            claim.lease_end = max(claim.lease_end, now + policy.connector_claim_lease)
+            claim.changed = True
+            work.add(
+                claim.project_id, claim.event("claim.renewed", {"lease_end": claim.effective_end(), "via": "request"})
+            )
+            await scope.update(claim)
+        elif claim.lease_class is LeaseClass.SESSION and claim.holder.session_id is not None:
+            claim.session_lease_end = await self._leases.extend(
+                principal.org_id, claim.holder.session_id, policy.lease_time, now
+            )
             work.add(
                 claim.project_id,
-                claim.event("claim.renewed", {"lease_end": min(lease_end, claim.hold_until or lease_end)}),
+                claim.event("claim.renewed", {"lease_end": claim.effective_end(), "via": "request"}, writes=False),
             )
         await self._flush(work, principal.attribution())
-        return claim, claim.effective_end() or lease_end
+        return claim, claim.effective_end() or now
+
+    async def renew_connector_claims(self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution) -> int:
+        """Any call of a connector session renews its connector claims that have less than half their lease left
+        (ADR 0040), each inside its scope lock; returns how many were renewed."""
+        held = await self._reader.list(
+            org_id, ClaimFilter(session_id=session_id, states=(ClaimState.GRANTED,)), PageRequest(limit=500)
+        )
+        now = await self._clock.now()
+        due_soon = [
+            claim
+            for claim in held.items
+            if claim.lease_class is LeaseClass.CONNECTOR
+            and claim.live(now)
+            and claim.lease_end is not None
+            and claim.lease_end - now < (await self._policy(org_id, claim.project_id)).connector_claim_lease / 2
+        ]
+        if not due_soon:
+            return 0
+        scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in due_soon}))
+        wanted = {claim.id for claim in due_soon}
+        work = _Work(org_id)
+        renewed = 0
+        for _, scope in sorted(scopes.items()):
+            for claim in await scope.candidates():
+                if claim.id not in wanted:
+                    continue
+                policy = await self._policy(org_id, claim.project_id)
+                entry = claim.renew_connector(now=scope.decided_at, lease=policy.connector_claim_lease)
+                if entry is None:
+                    continue
+                work.add(claim.project_id, entry)
+                await scope.update(claim)
+                renewed += 1
+        await self._flush(work, attribution)
+        return renewed
+
+    async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
+        """The latest lease end of the session's live connector claims: its stale timeout counts from it (ADR 0040)."""
+        held = await self._reader.list(
+            org_id, ClaimFilter(session_id=session_id, states=(ClaimState.GRANTED,)), PageRequest(limit=500)
+        )
+        now = await self._clock.now()
+        ends = [
+            claim.lease_end
+            for claim in held.items
+            if claim.lease_class is LeaseClass.CONNECTOR and claim.live(now) and claim.lease_end is not None
+        ]
+        return max(ends) if ends else None
 
     async def withdraw(self, principal: Principal, claim_id: uuid.UUID) -> Claim:
         """P5: the waiting session or its member; later waiters it blocked may now be granted."""
@@ -650,7 +984,7 @@ class ClaimService:
         work = _Work(principal.org_id)
         work.add(claim.project_id, claim.withdraw(now=scope.decided_at))
         await scope.update(claim)
-        await self._clear_and_promote(scope, candidates, work)
+        await self._clear_and_promote(scope, candidates, work, ended=[claim])
         await self._flush(work, principal.attribution())
         return claim
 
@@ -670,7 +1004,7 @@ class ClaimService:
             )
         role = await self._projects.role_of(principal, found.project_id) if found.project_id else None
         if role is not ProjectRole.MAINTAINER and principal.org_role is not OrgRole.ADMIN:
-            refusal = DomainEvent(
+            refusal = EntryDraft(
                 "access.refused",
                 "claim",
                 found.id,
@@ -698,9 +1032,8 @@ class ClaimService:
             raise Conflict(
                 ProblemType.CONFIRMATION_REQUIRED, "The holder is active; confirm the break with confirm_active."
             )
-        assert principal.member_id is not None or principal.service_account_id is not None  # noqa: S101 - authenticated
-        work = _Work(principal.org_id)
         by = principal.member_id or principal.service_account_id or principal.org_id
+        work = _Work(principal.org_id)
         work.add(
             claim.project_id,
             claim.break_(
@@ -708,18 +1041,23 @@ class ClaimService:
             ),
         )
         await scope.update(claim)
-        work.notices.append(
-            HolderNotice(
-                principal.org_id, claim.holder.session_id, claim.holder.member_id, claim.id, "broken", claim.project_id
-            )
-        )
-        await self._clear_and_promote(scope, candidates, work)
+        self._notice(work, claim, "broken")
+        await self._clear_and_promote(scope, candidates, work, ended=[claim])
         await self._flush(work, principal.attribution())
         return claim
 
-    # -- P7 sweeper
+    # -- P7 sweeper ------------------------------------------------------------------------------------------------
+    async def due_organizations(self) -> list[uuid.UUID]:
+        return await self._reader.due_organizations()
+
+    async def organizations(self) -> list[uuid.UUID]:
+        return await self._reader.organizations()
+
+    async def due_scopes(self, org_id: uuid.UUID, limit: int) -> list[str]:
+        return await self._reader.due_scopes(org_id, limit)
+
     async def sweep_scope(self, org_id: uuid.UUID, scope_name: str, attribution: Attribution) -> int:
-        """One scope in its own transaction: lock, re-check ``live``, expire, promote (P7, P8)."""
+        """One scope in its own transaction: lock, re-check ``live``, expire, promote (P7, P8); the entries written."""
         scope = await self._open_one(org_id, scope_name)
         candidates = await scope.candidates()
         work = _Work(org_id)
@@ -727,7 +1065,22 @@ class ClaimService:
         await self._flush(work, attribution)
         return sum(len(events) for events in work.events.values())
 
-    # -- P10 handoffs
+    async def warn_ending(self, org_id: uuid.UUID, now: dt.datetime, tick: dt.timedelta) -> int:
+        """The warning 10 minutes before a claim's maximum hold or connector lease ends (R4.6, R38.24), once: the
+        job runs once per ``tick`` on one replica and warns the claims whose end falls in this tick's window."""
+        start = now + MAX_HOLD_WARNING
+        claims = await self._reader.ending_between(org_id, start, start + tick)
+        work = _Work(org_id)
+        for claim in claims:
+            if not claim.live(now):
+                continue
+            hold_ends = claim.hold_until is not None and start <= claim.hold_until < start + tick
+            self._notice(work, claim, "max_hold_warning" if hold_ends else "lease_warning")
+        for notice in work.notices:
+            await self._facts.publish(notice)
+        return len(work.notices)
+
+    # -- P10 handoffs ----------------------------------------------------------------------------------------------
     async def carry(
         self, principal: Principal, claim_ids: Sequence[uuid.UUID], handoff_id: uuid.UUID, expires_at: dt.datetime
     ) -> list[Claim]:
@@ -743,6 +1096,8 @@ class ClaimService:
             scope = scopes[claim.scope]
             if not self._owns(principal, claim) or not claim.live(scope.decided_at):
                 raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "Only live claims of the sender are handed off.")
+            if claim.lease_class is LeaseClass.PARKED:
+                raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "A parked claim is adopted, not handed off again.")
             if claim.carried_by_handoff_id is not None and claim.carried_by_handoff_id != handoff_id:
                 raise Conflict(ProblemType.CARRIED_ELSEWHERE, "The claim is carried by another pending handoff.")
             claim.carry(handoff_id, expires_at)
@@ -761,17 +1116,112 @@ class ClaimService:
 
     async def accept(
         self,
-        principal: Principal,
+        org_id: uuid.UUID,
         claim_ids: Sequence[uuid.UUID],
         handoff_id: uuid.UUID,
         *,
-        receiver: Holder,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        calling_session_id: uuid.UUID | None,
+        named_session_id: uuid.UUID | None,
+        sender_session_id: uuid.UUID | None,
         attribution: Attribution,
-    ) -> list[Claim]:
-        """R35.6: each carried claim ends ``transferred``; the receiver gets a new claim with a new token."""
-        return await self._move(
-            principal.org_id, claim_ids, handoff_id, receiver, attribution, accept=True, release_reason="transferred"
-        )
+        lock_handoff: Callable[[dt.datetime], Awaitable[None]] | None = None,
+    ) -> Acceptance:
+        """P10 accept (R35.6, D63, D65, D66, D93): the park key of (member, project), then every carried claim's
+        scope; ``lock_handoff`` takes the handoff row at the decision time; the targets for git path claims and
+        for the other claims; each carried claim ends transferred and its successor goes to its target with a new
+        token, or parks for the member when the target is none."""
+        await self._scopes.lock_park(org_id, member_id, project_id)
+        found = [claim for claim in [await self._reader.get(org_id, claim_id) for claim_id in claim_ids] if claim]
+        scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in found})) if found else {}
+        now = next(iter(scopes.values())).decided_at if scopes else await self._clock.decision_time()
+        if lock_handoff is not None:
+            await lock_handoff(now)
+        eligible = await self._leases.eligible(org_id, member_id, project_id, now, sender_session_id)
+        targets = resolve_targets(eligible, calling=calling_session_id, named=named_session_id)
+        hosts = {session.id: session.host_kind for session in eligible}
+        work = _Work(org_id)
+        moved: list[Claim] = []
+        parked: list[Claim] = []
+        for name in sorted(scopes):
+            scope = scopes[name]
+            candidates = await scope.candidates()
+            for claim in sorted(candidates, key=lambda claim: claim.id):
+                if claim.id not in claim_ids or claim.carried_by_handoff_id != handoff_id:
+                    continue
+                if claim.state is not ClaimState.GRANTED:
+                    continue
+                if claim.due_reason(now) is not None:
+                    continue  # expired by the clearing below, never transferred
+                successor = await self._successor_on_accept(
+                    scope, claim, member_id, targets, hosts, handoff_id, work, candidates
+                )
+                (parked if successor.lease_class is LeaseClass.PARKED else moved).append(successor)
+            await self._clear_and_promote(scope, candidates, work)
+        if parked:
+            self._notice(work, parked[0], "parked")
+        await self._flush(work, attribution)
+        session = targets.other if targets.other is not None else targets.git
+        parked_until = max((claim.lease_end for claim in parked if claim.lease_end), default=None)
+        return Acceptance(tuple(moved + parked), session, tuple(parked), parked_until)
+
+    async def _successor_on_accept(
+        self,
+        scope: ClaimScope,
+        claim: Claim,
+        member_id: uuid.UUID,
+        targets: Targets,
+        hosts: Mapping[uuid.UUID, str],
+        handoff_id: uuid.UUID,
+        work: _Work,
+        candidates: list[Claim],
+    ) -> Claim:
+        now = scope.decided_at
+        policy = await self._policy(work.org_id, claim.project_id)
+        target = targets.git if claim.is_git_path else targets.other
+        if claim.lease_class is LeaseClass.MEMBER:
+            successor = claim.successor_for(
+                claim_id=uuid7(), holder=Holder(target, member_id), lease_class=LeaseClass.MEMBER, now=now
+            )
+        elif target is None:
+            successor = claim.successor_for(
+                claim_id=uuid7(), holder=Holder(None, member_id), lease_class=LeaseClass.PARKED, now=now
+            )
+        else:
+            lease_class = (
+                LeaseClass.CONNECTOR
+                if not claim.is_git_path and is_connector_host(hosts.get(target, ""))
+                else LeaseClass.SESSION
+            )
+            successor = claim.successor_for(
+                claim_id=uuid7(), holder=Holder(target, member_id), lease_class=lease_class, now=now
+            )
+        work.add(claim.project_id, claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id))
+        await scope.update(claim)
+        token = await scope.next_fencing_token()
+        if successor.lease_class is LeaseClass.PARKED:
+            work.add(
+                claim.project_id,
+                successor.park(token=token, now=now, lease_end=now + policy.max_hold, handoff_id=handoff_id),
+            )
+        else:
+            work.add(
+                claim.project_id,
+                successor.grant(
+                    token=token,
+                    now=now,
+                    max_hold=policy.max_hold,
+                    lock_time=policy.lock_time,
+                    via="handoff",
+                    connector_lease=policy.connector_claim_lease,
+                ),
+            )
+        await self._insert(scope, successor)
+        candidates.append(successor)
+        if successor.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and target is not None:
+            await self._extend(work.org_id, target, policy.lease_time, now, candidates)
+        return successor
 
     async def return_to_sender(
         self,
@@ -784,82 +1234,147 @@ class ClaimService:
         attribution: Attribution,
     ) -> list[Claim]:
         """R35.7: back to the sender's live session with a new token, else released (or expired at the window end)."""
-        return await self._move(
-            org_id,
-            claim_ids,
-            handoff_id,
-            None,
-            attribution,
-            accept=False,
-            release_reason="handoff_window" if expired else "returned",
-            sender_live=sender_live,
-        )
+        found = [claim for claim in [await self._reader.get(org_id, claim_id) for claim_id in claim_ids] if claim]
+        scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in found})) if found else {}
+        work = _Work(org_id)
+        returned: list[Claim] = []
+        for name in sorted(scopes):
+            scope = scopes[name]
+            now = scope.decided_at
+            candidates = await scope.candidates()
+            ended: list[Claim] = []
+            for claim in sorted(candidates, key=lambda claim: claim.id):
+                if claim.id not in claim_ids or claim.state is not ClaimState.GRANTED:
+                    continue
+                if claim.carried_by_handoff_id != handoff_id:
+                    continue
+                if sender_live:
+                    policy = await self._policy(org_id, claim.project_id)
+                    successor = claim.successor_for(
+                        claim_id=uuid7(), holder=claim.holder, lease_class=claim.lease_class, now=now
+                    )
+                    work.add(
+                        claim.project_id,
+                        claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id, ended_reason="returned"),
+                    )
+                    await scope.update(claim)
+                    work.add(
+                        claim.project_id,
+                        successor.grant(
+                            token=await scope.next_fencing_token(),
+                            now=now,
+                            max_hold=policy.max_hold,
+                            lock_time=policy.lock_time,
+                            via="return",
+                            connector_lease=policy.connector_claim_lease,
+                        ),
+                    )
+                    await self._insert(scope, successor)
+                    candidates.append(successor)
+                    if successor.holder.session_id is not None and successor.lease_class is not LeaseClass.MEMBER:
+                        await self._extend(org_id, successor.holder.session_id, policy.lease_time, now, candidates)
+                    returned.append(successor)
+                elif expired:
+                    work.add(claim.project_id, claim.expire(now=now, reason="handoff_window"))
+                    await scope.update(claim)
+                    ended.append(claim)
+                else:
+                    work.add(claim.project_id, claim.release(now=now, reason="returned"))
+                    await scope.update(claim)
+                    ended.append(claim)
+            await self._clear_and_promote(scope, candidates, work, ended=ended)
+        await self._flush(work, attribution)
+        return returned
 
-    async def _move(
+    # -- P16 adoption ----------------------------------------------------------------------------------------------
+    async def adopt_parked(
         self,
         org_id: uuid.UUID,
-        claim_ids: Sequence[uuid.UUID],
-        handoff_id: uuid.UUID,
-        receiver: Holder | None,
-        attribution: Attribution,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        session: AdoptingSession,
         *,
-        accept: bool,
-        release_reason: str,
-        sender_live: bool = False,
-    ) -> list[Claim]:
-        found = [await self._reader.get(org_id, claim_id) for claim_id in claim_ids]
-        claims = [claim for claim in found if claim is not None]
-        scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in claims}))
+        attribution: Attribution,
+        start: Callable[[dt.datetime], Awaitable[None]] | None = None,
+    ) -> Adoption:
+        """P16 inside the session start transaction (``start`` inserts or resumes the session row after the locks,
+        at the decision time) or after a return from stale (``start`` None): the park key, the parked claims the
+        session keeps, at most 50 of their scopes, then each claim adopted with a new token and the hold set at the
+        acceptance (D68), or expired when it lapsed."""
+        await self._scopes.lock_park(org_id, member_id, project_id)
+        parked = await self._reader.parked_of(org_id, member_id, project_id)
+        kept = adoptable(parked, host_kind=session.host_kind, source_id=session.source_id)
+        names = sorted({claim.scope for claim in kept})
+        batch, rest = names[:ADOPTION_BATCH], names[ADOPTION_BATCH:]
+        scopes = await self._scopes.open(org_id, batch) if batch else {}
+        now = next(iter(scopes.values())).decided_at if scopes else await self._clock.decision_time()
+        if start is not None:
+            await start(now)
+        wanted = {claim.id for claim in kept}
         work = _Work(org_id)
-        new_claims: list[Claim] = []
-        for claim_id in claim_ids:
-            claim = await self._current(scopes, org_id, claim_id)
-            scope = scopes[claim.scope]
-            now = scope.decided_at
-            if claim.state is not ClaimState.GRANTED or claim.carried_by_handoff_id != handoff_id:
-                continue
-            policy = await self._policy(org_id, claim.project_id)
-            holder = receiver if accept else claim.holder
-            if accept or sender_live:
-                assert holder is not None  # noqa: S101 - a receiver is given when accepting
-                lease_class = LeaseClass.MEMBER if claim.kind is ResourceKind.ITEM else LeaseClass.SESSION
-                successor = claim.successor_for(claim_id=uuid7(), holder=holder, lease_class=lease_class, now=now)
+        adopted: list[Claim] = []
+        lapsed: list[Claim] = []
+        by_handoff: dict[uuid.UUID, tuple[list[uuid.UUID], list[uuid.UUID]]] = {}
+        for name in batch:
+            scope = scopes[name]
+            candidates = await scope.candidates()
+            for claim in sorted(candidates, key=lambda claim: claim.id):
+                if claim.id not in wanted or claim.state is not ClaimState.GRANTED:
+                    continue
+                if claim.lease_class is not LeaseClass.PARKED:
+                    continue  # another session adopted it first
+                if claim.due_reason(now) is not None:
+                    lapsed.append(claim)
+                    continue  # the clearing below expires it (handoff_window) and grants its first waiter
+                policy = await self._policy(org_id, claim.project_id)
+                connector = not claim.is_git_path and is_connector_host(session.host_kind)
+                successor = claim.successor_for(
+                    claim_id=uuid7(),
+                    holder=Holder(session.id, member_id),
+                    lease_class=LeaseClass.CONNECTOR if connector else LeaseClass.SESSION,
+                    now=now,
+                )
+                handoff = claim.parked_from_handoff_id
                 work.add(
                     claim.project_id,
-                    claim.transfer(
-                        now=now,
-                        to_claim=successor.id,
-                        handoff=handoff_id,
-                        reason="transferred" if accept else "returned",
-                    ),
+                    claim.transfer(now=now, to_claim=successor.id, handoff=handoff, why="adopted"),
                 )
                 await scope.update(claim)
-                token = await scope.next_fencing_token()
                 work.add(
                     claim.project_id,
                     successor.grant(
-                        token=token,
+                        token=await scope.next_fencing_token(),
                         now=now,
                         max_hold=policy.max_hold,
                         lock_time=policy.lock_time,
-                        via="handoff" if accept else "return",
+                        via="adoption",
+                        connector_lease=policy.connector_claim_lease,
+                        hold_until=claim.lease_end,
                     ),
                 )
-                await scope.insert(successor)
-                if successor.lease_class is LeaseClass.SESSION and holder.session_id is not None:
-                    await self._extend(org_id, holder.session_id, policy.lease_time, now, [successor])
-                new_claims.append(successor)
-            else:
-                state = ClaimState.EXPIRED if release_reason == "handoff_window" else ClaimState.RELEASED
-                claim.end(now=now, state=state, reason=release_reason)
-                event_type = "claim.expired" if state is ClaimState.EXPIRED else "claim.released"
-                work.add(claim.project_id, claim.event(event_type, {"reason": release_reason}))
-                await scope.update(claim)
-            await self._clear_and_promote(scope, await scope.candidates(), work)
+                await self._insert(scope, successor)
+                candidates.append(successor)
+                adopted.append(successor)
+                if handoff is not None:
+                    old, new = by_handoff.setdefault(handoff, ([], []))
+                    old.append(claim.id)
+                    new.append(successor.id)
+            await self._clear_and_promote(scope, candidates, work)
+        for handoff, (old, new) in sorted(by_handoff.items()):
+            work.add(
+                project_id,
+                EntryDraft(
+                    "handoff.claims_adopted",
+                    "handoff",
+                    handoff,
+                    {"session": session.id, "claims": old, "new_claims": new},
+                ),
+            )
         await self._flush(work, attribution)
-        return new_claims
+        remaining = sum(1 for claim in kept if claim.scope in set(rest))
+        return Adoption(tuple(adopted), tuple(lapsed), remaining)
 
-    # -- P11
+    # -- P11 -------------------------------------------------------------------------------------------------------
     async def extend_by_move(
         self, principal: Principal, *, source_id: uuid.UUID, moves: Sequence[tuple[str, str]]
     ) -> list[uuid.UUID]:
@@ -871,7 +1386,7 @@ class ClaimService:
         policy = project.policy
         scope = await self._open_one(principal.org_id, f"path:{source_id}")
         candidates = await scope.candidates()
-        caller = Holder(principal.session_id, principal.member_id, principal.service_account_id, principal.lane_id)
+        caller = holder_of(principal)
         work = _Work(principal.org_id)
         now = scope.decided_at
         for moved_from, moved_to in moves:
@@ -912,7 +1427,7 @@ class ClaimService:
         await self._flush(work, principal.attribution())
         return extended
 
-    # -- P13
+    # -- P13 -------------------------------------------------------------------------------------------------------
     async def end_session(
         self,
         org_id: uuid.UUID,
@@ -922,13 +1437,14 @@ class ClaimService:
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
     ) -> tuple[int, int]:
-        """Release the session's granted claims and waiting requests (``session_end``) and promote waiters, scopes
-        locked before the session row is touched; returns (claims released, waiting removed)."""
+        """Release the session's granted claims (session-bound and connector) and waiting requests and promote
+        waiters, scopes locked before the session row is touched; returns (claims released, waiting removed)."""
         scopes_of_session = sorted(await self._reader.scopes_of_session(org_id, session_id))
         released = waiting = 0
         batches = [
             scopes_of_session[i : i + SESSION_END_BATCH] for i in range(0, len(scopes_of_session), SESSION_END_BATCH)
         ] or [[]]
+        ended_reason = reason if reason in ("token_revoked", "device_lost", "member_removed") else "session_end"
         for index, batch in enumerate(batches):
             opened = await self._scopes.open(org_id, batch) if batch else {}
             decided = next(iter(opened.values())).decided_at if opened else await self._clock.decision_time()
@@ -940,29 +1456,27 @@ class ClaimService:
             for name in batch:
                 scope = opened[name]
                 candidates = await scope.candidates()
+                ended: list[Claim] = []
                 for claim in candidates:
-                    if claim.holder.session_id != session_id or claim.lease_class is not LeaseClass.SESSION:
+                    if claim.holder.session_id != session_id:
+                        continue
+                    if claim.lease_class not in (LeaseClass.SESSION, LeaseClass.CONNECTOR):
                         continue
                     if claim.state is ClaimState.GRANTED and claim.carried_by_handoff_id is None:
                         work.add(claim.project_id, claim.release(now=scope.decided_at, reason="session_end"))
                         await scope.update(claim)
+                        ended.append(claim)
                         released += 1
                     elif claim.state is ClaimState.WAITING:
-                        claim.end(
-                            now=scope.decided_at,
-                            state=ClaimState.RELEASED,
-                            reason=reason
-                            if reason in ("token_revoked", "device_lost", "member_removed")
-                            else "session_end",
-                        )
-                        work.add(claim.project_id, claim.event("claim.withdrawn", {}))
+                        work.add(claim.project_id, claim.withdraw(now=scope.decided_at, reason=ended_reason))
                         await scope.update(claim)
+                        ended.append(claim)
                         waiting += 1
-                await self._clear_and_promote(scope, candidates, work)
+                await self._clear_and_promote(scope, candidates, work, ended=ended)
             await self._flush(work, attribution)
         return released, waiting
 
-    # -- P12 and P4 lock renewal
+    # -- P12 and P4 lock renewal -----------------------------------------------------------------------------------
     async def lock_item(
         self,
         principal: Principal,
@@ -995,11 +1509,13 @@ class ClaimService:
         scope = await self._open_one(principal.org_id, mine[0].scope)
         candidates = await scope.candidates()
         work = _Work(principal.org_id)
+        ended: list[Claim] = []
         for claim in candidates:
             if claim.id == mine[0].id and claim.state is ClaimState.GRANTED:
                 work.add(claim.project_id, claim.release(now=scope.decided_at, reason=reason))
                 await scope.update(claim)
-        await self._clear_and_promote(scope, candidates, work)
+                ended.append(claim)
+        await self._clear_and_promote(scope, candidates, work, ended=ended)
         await self._flush(work, principal.attribution())
         return True
 
@@ -1012,8 +1528,8 @@ class ClaimService:
         }
 
     async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
-        """After a heartbeat commits: renew the member's locks linked to the session's branch, one per transaction
-        each inside its ``item:`` scope lock, never reviving a due lock (P4)."""
+        """After a heartbeat commits: renew the member's locks linked to the session's branch, each inside its
+        ``item:`` scope lock, never reviving a due lock (P4)."""
         if principal.member_id is None:
             return 0
         policy = await self._policy(principal.org_id, project_id)
@@ -1035,12 +1551,12 @@ class ClaimService:
         return renewed
 
 
-def _with_paths(event: DomainEvent, claim: Claim, role: str) -> DomainEvent:
+def _with_paths(event: EntryDraft, claim: Claim, role: str) -> EntryDraft:
     if claim.source_id is None:
         return event
     mentions = tuple(
         PathMention(claim.source_id, pattern.text, pattern.pattern.pattern_key, role) for pattern in claim.patterns
     )
-    return DomainEvent(
+    return EntryDraft(
         event.type, event.subject_type, event.subject_id, event.payload, event.texts, event.type_version, mentions
     )

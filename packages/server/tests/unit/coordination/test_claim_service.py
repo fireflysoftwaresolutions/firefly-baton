@@ -227,11 +227,23 @@ async def test_a_handoff_carries_then_transfers_with_a_new_token() -> None:
     world.clock.advance(minutes=30)
     blocked = await world.claim(ANA, "src/a.py")
     assert blocked.outcome is Outcome.DENY, "a carried claim follows the handoff's expiry, not the sender's lease"
-    receiver = Holder(ANA.session_id, ANA.member_id)
-    (new,) = await world.service.accept(ANA, [held.claim.id], handoff, receiver=receiver, attribution=ANA.attribution())
+    world.store.add_session(ANA, "claude_code")
+    accepted = await world.service.accept(
+        ORG,
+        [held.claim.id],
+        handoff,
+        member_id=ANA.member_id or uuid.uuid4(),
+        project_id=PROJECT,
+        calling_session_id=ANA.session_id,
+        named_session_id=None,
+        sender_session_id=BEN.session_id,
+        attribution=ANA.attribution(),
+    )
+    (new,) = accepted.claims
     assert world.store.rows[held.claim.id].state is ClaimState.TRANSFERRED
     assert world.store.rows[held.claim.id].successor_claim_id == new.id
-    assert new.holder == receiver
+    assert new.holder == Holder(ANA.session_id, ANA.member_id)
+    assert accepted.accepting_session_id == ANA.session_id
     assert (new.fencing_token or 0) > (held.claim.fencing_token or 0)
     assert "claim.transferred" in world.types()
 
@@ -284,7 +296,7 @@ async def test_checks_answer_per_path_and_report_lost_tokens() -> None:
         source_id=SOURCE,
         branch="main",
         paths=["src/api/x.py", "docs/a.md", "README.md", "uv.lock"],
-        held_tokens=[HeldToken(mine.claim.id, 999)],
+        held_tokens=[HeldToken(mine.claim.id, mine.claim.fencing_token or 0)],
     )
     assert [answer.answer for answer in result.paths] == [
         PathAnswer.HELD,
@@ -292,7 +304,34 @@ async def test_checks_answer_per_path_and_report_lost_tokens() -> None:
         PathAnswer.OK,
         PathAnswer.EXEMPT,
     ]
-    assert [lost.reason for lost in result.lost] == ["superseded"]
+    assert result.lost == ()
+
+
+async def test_a_check_reports_the_callers_ended_claims_as_lost_and_nothing_about_others() -> None:
+    world = World()
+    released = await world.claim(ANA, "src/api/**")
+    await world.service.release(ANA, released.claim.id, released.claim.fencing_token)
+    expiring = await world.claim(ANA, "lib/**")
+    foreign = await world.claim(BEN, "docs/**")
+    world.store.lease_ends[ANA.session_id] = START + dt.timedelta(minutes=1)  # type: ignore[index]
+    world.clock.advance(minutes=2)
+    result = await world.service.check(
+        ANA,
+        source_id=SOURCE,
+        branch="main",
+        paths=["README.md"],
+        held_tokens=[
+            HeldToken(released.claim.id, released.claim.fencing_token or 0),
+            HeldToken(expiring.claim.id, expiring.claim.fencing_token or 0),
+            HeldToken(foreign.claim.id, foreign.claim.fencing_token or 0),
+        ],
+    )
+    assert [(lost.claim_id, lost.reason) for lost in result.lost] == [
+        (released.claim.id, "released"),
+        (expiring.claim.id, "expired"),
+        (foreign.claim.id, "released"),
+    ]
+    assert result.lost[2].successor is None
 
 
 async def test_a_check_refuses_more_than_ten_thousand_paths_and_invalid_paths() -> None:
@@ -369,3 +408,54 @@ async def test_a_waiter_promoted_inside_a_request_blocks_that_request() -> None:
     assert world.store.rows[waiting.claim.id].state is ClaimState.GRANTED
     assert late.outcome is Outcome.DENY
     assert late.conflicts[0].id == waiting.claim.id
+
+
+async def test_a_waiter_is_promoted_only_against_its_own_candidates_not_the_requests() -> None:
+    """A request on src/d1/f2 reads the waiter on src/d1/** as a candidate but not the grant on src/d1/f1 that
+    blocks it: promotion inside the request must not grant the waiter past that grant (claims.md P8)."""
+    world = World()
+    held = await world.claim(BEN, "src/d1/f1")
+    waiter = await world.claim(CAI, "src/d1/**", wait=True)
+    assert waiter.outcome is Outcome.QUEUE
+    await world.claim(ANA, "src/d1/f2")
+    assert world.store.rows[waiter.claim.id].state is ClaimState.WAITING
+    assert world.store.rows[held.claim.id].state is ClaimState.GRANTED
+
+
+async def test_a_release_grants_a_waiter_only_when_nothing_else_still_blocks_it() -> None:
+    world = World()
+    released = await world.claim(BEN, "src/d1/f1")
+    await world.claim(CAI, "src/d2/**")
+    waiter = await world.claim(ANA, "src/**", wait=True)
+    assert waiter.outcome is Outcome.QUEUE
+    await world.service.release(BEN, released.claim.id, released.claim.fencing_token)
+    assert world.store.rows[waiter.claim.id].state is ClaimState.WAITING
+
+
+async def test_a_waiter_promoted_by_a_lazy_expiry_is_listed_to_the_request_that_caused_it() -> None:
+    world = World()
+    lapsing = await world.claim(ANA, "src/a.py")
+    waiter = await world.claim(BEN, "src/a.py", mode=Mode.SHARED, wait=True)
+    assert waiter.outcome is Outcome.QUEUE
+    world.store.lease_ends[ANA.session_id] = START + dt.timedelta(minutes=1)  # type: ignore[index]
+    world.store.lease_ends[BEN.session_id] = START + dt.timedelta(hours=1)  # type: ignore[index]
+    world.clock.advance(minutes=2)
+    result = await world.claim(CAI, "src/a.py", mode=Mode.SHARED)
+    assert world.store.rows[lapsing.claim.id].state is ClaimState.EXPIRED
+    assert world.store.rows[waiter.claim.id].state is ClaimState.GRANTED
+    assert result.outcome is Outcome.GRANT
+    assert [claim.id for claim in result.listed] == [waiter.claim.id]
+
+
+async def test_a_work_only_token_locks_work_items_but_claims_nothing_else() -> None:
+    world = World()
+    worker = principal("worker")
+    worker = worker.__class__(
+        **{**{f: getattr(worker, f) for f in worker.__slots__}, "scopes": frozenset({Scope.WORK})}
+    )
+    with pytest.raises(Forbidden) as refused:
+        await world.claim(worker, "src/**")
+    assert refused.value.slug == "insufficient-scope"
+    item = uuid.uuid4()
+    lock = await world.service.lock_item(worker, item_id=item, project_id=PROJECT, branch="feat/x")
+    assert lock.claim.item_id == item

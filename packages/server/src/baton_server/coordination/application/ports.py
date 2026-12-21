@@ -12,6 +12,7 @@ from typing import Protocol
 
 from baton_server.coordination.domain.claims import Claim, ClaimState, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy
+from baton_server.coordination.domain.targets import SessionTarget
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 
@@ -49,6 +50,11 @@ class ClaimScopes(Protocol):
         """``pg_advisory_xact_lock`` of each scope's key in ascending key order, then the decision time."""
         ...
 
+    async def lock_park(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """The park key of (member, project), taken before any scope lock: a handoff accept that parks claims and a
+        session start that adopts them serialize on it (claims.md P10 and P16 step 1)."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class ClaimFilter:
@@ -82,11 +88,38 @@ class ClaimReader(Protocol):
         """The sweeper's queries of P7 (``FOR UPDATE SKIP LOCKED``), grouped by scope."""
         ...
 
+    async def due_organizations(self) -> list[uuid.UUID]:
+        """Organizations with something due for the sweeper (``baton_due_organizations()``, a definer resolver read
+        before any organization is bound)."""
+        ...
+
+    async def organizations(self) -> list[uuid.UUID]:
+        """Organizations with a live claim (the warnings job visits each)."""
+        ...
+
+    async def ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:
+        """Granted claims whose maximum hold (``hold_until``) or connector lease (``lease_end``) ends in
+        ``[start, end)``: the claims to warn 10 minutes ahead (R4.6, R38.24)."""
+        ...
+
     async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> list[Claim]: ...
     async def locks_on_branch(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID, branch: str, renew_before: dt.datetime
     ) -> list[Claim]:
         """Member-bound locks of the member linked to ``branch`` whose lease ends before ``renew_before`` (P4)."""
+        ...
+
+    async def member_locks(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> list[Claim]:
+        """Granted work item locks of the members, ordered by member, grant time and id (one query)."""
+        ...
+
+    async def scope_claims(self, org_id: uuid.UUID, scope: str, request: Claim | None = None) -> list[Claim]:
+        """The candidates ``ClaimScope.candidates`` reads, without the scope lock: a read-only check of a resource
+        that is not a path (documents, parts, datasets, named resources, items, activities)."""
+        ...
+
+    async def parked_of(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> list[Claim]:
+        """Granted parked claims of the member in the project, no row lock (P16 step 2, ``claims_parked_member_ix``)."""
         ...
 
 
@@ -107,6 +140,30 @@ class SessionLeases(Protocol):
         """True when the session is in state ``active`` (a break of an active holder needs a confirmation)."""
         ...
 
+    async def member_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
+        """The member of a session that has not ended (a request that names its session is checked against it)."""
+        ...
+
+    async def on_branch(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, branch: str
+    ) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+        """The sessions whose current branch in the source is ``branch``, and their members (the pull request
+        check's ``own_branch``, D46)."""
+        ...
+
+    async def eligible(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        at: dt.datetime,
+        exclude_session_id: uuid.UUID | None,
+    ) -> list[SessionTarget]:
+        """Sessions of the member in the project that are not ended, whose ``lease_end`` is after ``at``, other than
+        ``exclude_session_id`` (the handoff's sending session), read ``FOR SHARE`` and ordered by
+        ``last_activity_at DESC, started_at DESC, id`` (P10 step 3)."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class PathProject:
@@ -115,6 +172,8 @@ class PathProject:
     project_id: uuid.UUID
     policy: CoordinationPolicy
     archived: bool = False
+    source_kind: str = "git"
+    """``git`` or ``folder``: path claims in a folder source are advisory and every-branch (D90)."""
 
 
 class Projects(Protocol):
@@ -123,3 +182,13 @@ class Projects(Protocol):
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None: ...
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None: ...
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None: ...
+    async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The source of a project with exactly one binding (``ResourceRef.project`` names the source this way)."""
+        ...
+
+
+class Items(Protocol):
+    """Work items by the human id the API names them with, adapted from ``work.application.api``."""
+
+    async def human_ids(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+    async def ids(self, org_id: uuid.UUID, human_ids: Sequence[str]) -> Mapping[str, uuid.UUID]: ...

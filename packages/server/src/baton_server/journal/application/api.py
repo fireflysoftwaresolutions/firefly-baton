@@ -3,6 +3,9 @@
 ``Journal.record`` appends one entry per domain event to a chain whose head it locks; a command that touches two
 chains passes them together to ``record_many``, which locks the heads in sorted chain id order (ADR 0004).
 Observers (the live stream) see each batch of sealed entries inside the same transaction.
+
+``Journal`` is a pyfly ``@service``: the container injects the port beans and every ``EntryObserver`` bean (a bean
+that subclasses ``EntryObserver``), in ``@order``.
 """
 
 from __future__ import annotations
@@ -11,6 +14,8 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
+
+from pyfly.container import service
 
 from baton_server.journal.application.ports import ChainReader, EntryQuery, JournalPort, TextStore, TextView
 from baton_server.journal.domain.entries import ClientInfo, Entry, JournalPath, StoredText, seal
@@ -44,6 +49,7 @@ class TextWriter(Protocol):
         ...
 
 
+@service
 class Journal:
     def __init__(
         self,
@@ -53,14 +59,14 @@ class Journal:
         reader: ChainReader | None = None,
         texts: TextStore | None = None,
         text_writer: TextWriter | None = None,
-        observers: Sequence[EntryObserver] = (),
+        observers: list[EntryObserver] | None = None,
     ) -> None:
         self._port = port
         self._clock = clock
         self._reader = reader
         self._texts = texts
         self._text_writer = text_writer
-        self._observers = list(observers)
+        self._observers = list(observers or ())
 
     async def store_text(
         self, org_id: uuid.UUID, field: str, text: str, *, author_member_id: uuid.UUID | None, limit: int

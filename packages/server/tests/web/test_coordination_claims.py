@@ -1,0 +1,211 @@
+"""``/v1/claims`` and ``/v1/checks`` over HTTP: the controllers send their commands and queries on pyfly's buses,
+every answer validates against contracts/openapi.yaml, idempotency keys replay, a denial answers 409
+``claim-conflict`` with the conflict answer and stays recorded, and fencing refuses a stale token."""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+
+import pytest
+from pyfly.testing import PyFlyTestClient
+
+from baton_protocol.ids import encode
+from baton_server.coordination.adapters.web.controller import CheckController, ClaimController
+from baton_server.coordination.application.claims import ClaimService
+from baton_server.coordination.application.handlers import (
+    BreakClaimHandler,
+    CheckAndClaimHandler,
+    CheckPathsHandler,
+    GetClaimHandler,
+    GetClaimQueueHandler,
+    ListClaimsHandler,
+    ReleaseClaimHandler,
+    RenewClaimHandler,
+    RequestClaimHandler,
+    WithdrawClaimHandler,
+)
+from baton_server.coordination.application.ports import ClaimReader, Items, Projects
+from baton_server.coordination.application.views import ClaimViews
+from baton_server.coordination.domain.claims import ClaimState
+from baton_server.shared.kernel.principal import Scope
+from packages.server.tests.unit.coordination.builders import PROJECT, SOURCE
+from packages.server.tests.unit.coordination.fakes import MemoryItems
+from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
+from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
+
+BEANS = (
+    ClaimController,
+    CheckController,
+    RequestClaimHandler,
+    RenewClaimHandler,
+    ReleaseClaimHandler,
+    WithdrawClaimHandler,
+    BreakClaimHandler,
+    CheckPathsHandler,
+    CheckAndClaimHandler,
+    GetClaimHandler,
+    GetClaimQueueHandler,
+    ListClaimsHandler,
+)
+READER = principal("reader")
+READER = READER.__class__(**{**{f: getattr(READER, f) for f in READER.__slots__}, "scopes": frozenset({Scope.READ})})
+CALLERS = {"ana": ANA, "ben": BEN, "reader": READER}
+
+
+@dataclass
+class Web:
+    client: PyFlyTestClient
+    world: World
+
+
+@pytest.fixture
+async def web() -> AsyncIterator[Web]:
+    world = World()
+    references = FakeReferences()
+    for who, name in ((ANA, "Ana"), (BEN, "Ben"), (READER, "Rui")):
+        assert who.member_id is not None
+        references.person(who.member_id, name)
+    items = MemoryItems()
+    views = ClaimViews(references, world.store, items, world.clock)
+    overrides = {
+        ClaimService: world.service,
+        ClaimViews: views,
+        ClaimReader: world.store,
+        Projects: world.store,
+        Items: items,
+    }
+    async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
+        yield Web(client, world)
+
+
+def path_claim(*patterns: str, mode: str = "exclusive", **extra: object) -> dict[str, object]:
+    return {
+        "resource": {"kind": "path", "source": encode("src", SOURCE), "patterns": list(patterns)},
+        "mode": mode,
+    } | extra
+
+
+async def test_a_grant_answers_the_outcome_and_a_conflicting_request_409_with_the_conflict_answer(web: Web) -> None:
+    granted = answer(
+        web.client.post("/v1/claims", json=path_claim("src/api/**", reason="refund"), headers=bearer("ben")),
+        "createClaim",
+        200,
+    )
+    assert granted["outcome"] == "granted"
+    assert granted["claim"]["holder"]["member"]["display_name"] == "Ben"
+    assert granted["claim"]["lease_end"]["seconds_remaining"] == 600
+    denied = web.client.post("/v1/claims", json=path_claim("src/api/users.py"), headers=bearer("ana"))
+    problem = answer(denied, "createClaim", 409)
+    assert problem["slug"] == "claim-conflict"
+    assert [conflict["claim"] for conflict in problem["conflicts"]] == [granted["claim"]["id"]]
+    assert problem["conflicts"][0]["reason"]["framed"].startswith("[baton: text by Ben")
+    assert "Options: wait (you would be 1st)" in problem["detail"]
+    states = sorted(claim.state.value for claim in web.world.store.rows.values())
+    assert states == ["denied", "granted"], "the denial is committed although it answers 409"
+
+
+async def test_a_replayed_request_answers_its_first_outcome_without_a_second_claim(web: Web) -> None:
+    headers = bearer("ben", **{"Idempotency-Key": "k-1"})
+    first = web.client.post("/v1/claims", json=path_claim("docs/**"), headers=headers)
+    again = web.client.post("/v1/claims", json=path_claim("docs/**"), headers=headers)
+    assert answer(again, "createClaim", 200) == answer(first, "createClaim", 200)
+    assert again.headers["idempotency-replayed"] == "true"
+    assert len(web.world.store.rows) == 1
+
+
+async def test_a_stale_token_is_refused_and_the_current_one_releases_and_grants_the_waiter(web: Web) -> None:
+    held = answer(web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben")), "createClaim")
+    waiting = answer(
+        web.client.post("/v1/claims", json=path_claim("src/a.py", wait=True), headers=bearer("ana")),
+        "createClaim",
+        200,
+    )
+    assert (waiting["outcome"], waiting["claim"]["queue_position"]) == ("waiting", 1)
+    claim = held["claim"]["id"]
+    stale = web.client.post(f"/v1/claims/{claim}:release", json={"fencing_token": 999}, headers=bearer("ben"))
+    assert answer(stale, "releaseClaim", 409)["slug"] == "claim-no-longer-held"
+    token = held["claim"]["fencing_token"]
+    released = web.client.post(f"/v1/claims/{claim}:release", json={"fencing_token": token}, headers=bearer("ben"))
+    assert answer(released, "releaseClaim", 200)["state"] == "released"
+    promoted = answer(web.client.get(f"/v1/claims/{waiting['claim']['id']}", headers=bearer("ana")), "getClaim")
+    assert promoted["state"] == "granted"
+    assert promoted["fencing_token"] > token
+    assert "claim.token_rejected" in web.world.types()
+
+
+async def test_a_queue_lists_the_overlapping_waiters_in_order(web: Web) -> None:
+    held = answer(web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben")), "createClaim")
+    web.client.post("/v1/claims", json=path_claim("src/a.py", wait=True), headers=bearer("ana"))
+    queue = answer(
+        web.client.get(f"/v1/claims/{held['claim']['id']}/queue", headers=bearer("reader")), "getClaimQueue", 200
+    )
+    assert [(item["state"], item["queue_position"]) for item in queue] == [("waiting", 1)]
+    assert (
+        answer(web.client.get(f"/v1/claims/{held['claim']['id']}", headers=bearer("reader")), "getClaim")[
+            "queue_length"
+        ]
+        == 1
+    )
+
+
+async def test_a_check_answers_each_path_and_auto_claim_needs_the_claims_scope(web: Web) -> None:
+    web.client.post("/v1/claims", json=path_claim("src/api/**"), headers=bearer("ben"))
+    body = {"source": encode("src", SOURCE), "branch": "main", "paths": ["src/api/x.py", "README.md", "uv.lock"]}
+    checked = answer(web.client.post("/v1/checks", json=body, headers=bearer("ana")), "checkPaths", 200)
+    assert [result["status"] for result in checked["results"]] == ["conflict", "ok", "exempt"]
+    assert (checked["decision"], checked["enforcement"]) == ("warn", "advise")
+    refused = web.client.post("/v1/checks", json=body | {"auto_claim": True}, headers=bearer("reader"))
+    assert answer(refused, "checkPaths", 403)["slug"] == "insufficient-scope"
+    claimed = answer(
+        web.client.post("/v1/checks", json=body | {"auto_claim": True}, headers=bearer("ana")), "checkPaths"
+    )
+    assert claimed["results"][1]["granted"]["claim"].startswith("clm_")
+
+
+async def test_a_list_names_only_claims_of_projects_the_reader_may_see(web: Web) -> None:
+    web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben"))
+    listed = answer(web.client.get("/v1/claims?live=true", headers=bearer("reader")), "listClaims")
+    assert len(listed["items"]) == 1
+    assert listed["next_cursor"] is None
+    covering = answer(web.client.get("/v1/claims?covers=lib/x.py", headers=bearer("reader")), "listClaims")
+    assert covering["items"] == []
+    web.world.store.hidden_projects.add(PROJECT)
+    hidden = answer(web.client.get("/v1/claims", headers=bearer("reader")), "listClaims")
+    assert hidden["items"] == []
+    claim = next(iter(web.world.store.rows))
+    assert answer(web.client.get(f"/v1/claims/{encode('clm', claim)}", headers=bearer("reader")), "getClaim", 404)
+
+
+async def test_a_break_needs_a_maintainer_and_its_refusal_is_recorded_after_the_rollback(web: Web) -> None:
+    held = answer(web.client.post("/v1/claims", json=path_claim("src/**"), headers=bearer("ben")), "createClaim")
+    body = {"reason": "the holder is away for the week"}
+    refused = web.client.post(f"/v1/claims/{held['claim']['id']}:break", json=body, headers=bearer("ana"))
+    assert answer(refused, "breakClaim", 403)["slug"] == "forbidden"
+    assert "access.refused" in web.world.types()
+    assert next(iter(web.world.store.rows.values())).state is ClaimState.GRANTED
+
+
+async def test_parts_of_one_sheet_conflict_by_cells_and_other_schemes_are_listed_as_possible(web: Web) -> None:
+    def part(**selector: object) -> dict[str, object]:
+        return {"resource": {"kind": "doc_part", "document": "gdrive:1AbCdEf", "part": selector}, "mode": "exclusive"}
+
+    first = answer(
+        web.client.post(
+            "/v1/claims", json=part(scheme="range", sheet="Summary", range="B2:D40"), headers=bearer("ben")
+        ),
+        "createClaim",
+    )
+    assert (first["claim"]["enforcement"], first["claim"]["resource"]["part"]) == (
+        "advisory",
+        {"scheme": "range", "sheet": "Summary", "range": "B2:D40"},
+    )
+    overlapping = web.client.post(
+        "/v1/claims", json=part(scheme="range", sheet="Summary", range="D40:E41"), headers=bearer("ana")
+    )
+    assert answer(overlapping, "createClaim", 409)["slug"] == "claim-conflict"
+    other_scheme = answer(
+        web.client.post("/v1/claims", json=part(scheme="named_range", id="Totals"), headers=bearer("ana")),
+        "createClaim",
+        200,
+    )
+    assert other_scheme["outcome"] == "granted"
+    assert [entry.get("overlap") for entry in other_scheme["listed"]] == ["possible"]

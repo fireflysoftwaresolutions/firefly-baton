@@ -98,6 +98,20 @@ class CommandGateway:
         ``on_replay`` turns a stored answer into the replay's answer inside the same unit (a token-issuing
         operation revokes the token issued under the key and issues a new one)."""
         call = await self._idempotent_call(request)
+        answer, replayed = await self.run(command, render, call=call, omit=omit, on_replay=on_replay)
+        return to_response(answer, replayed=replayed)
+
+    async def run[R](
+        self,
+        command: Command[R],
+        render: Callable[[R], Answer],
+        *,
+        call: IdempotencyRequest | None,
+        omit: Iterable[str] = (),
+        on_replay: Callable[[Answer], Awaitable[Answer]] | None = None,
+    ) -> tuple[Answer, bool]:
+        """``send`` without a request, for callers that name the idempotent call themselves (the MCP tools: method
+        ``MCP``, route ``mcp:<tool>``); answers the rendered answer and whether it was a replay."""
         replayed = False
 
         async def unit() -> Answer:
@@ -129,7 +143,7 @@ class CommandGateway:
             if aftermath is not None:
                 await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(aftermath)
             raise
-        return to_response(answer, replayed=replayed)
+        return answer, replayed
 
     async def _idempotent_call(self, request: Request) -> IdempotencyRequest | None:
         key = request.headers.get("idempotency-key")

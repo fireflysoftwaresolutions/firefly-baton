@@ -169,3 +169,37 @@ async def test_a_refusal_rolls_back_and_its_aftermath_commits_in_a_second_unit(
         await gateway.send(request(None, b"{}"), Grant(WHO, "src/c.py"), created)
     assert recorded == ["claim.break_refused"]
     assert manager.outcomes() == ["rollback", "commit"]
+
+
+def mcp_call(key: str, arguments_digest: bytes) -> IdempotencyRequest:
+    return IdempotencyRequest(
+        org_id=ORG,
+        principal_id=WHO.token_id or uuid.uuid4(),
+        key=key,
+        method="MCP",
+        route="mcp:baton_claim",
+        body_sha256=arguments_digest,
+    )
+
+
+async def test_run_without_a_request_replays_the_first_answer_of_the_same_call(
+    manager: MemoryTransactionManager,
+) -> None:
+    handler, gate = GrantHandler(), MemoryGate(manager)
+    gateway = gateway_with(handler, gate)
+    first, first_replayed = await gateway.run(
+        Grant(WHO, "src/a.py"), created, call=mcp_call("m1", b"args"), omit=["secret"]
+    )
+    again, again_replayed = await gateway.run(Grant(WHO, "src/a.py"), created, call=mcp_call("m1", b"args"))
+    assert handler.runs == 1
+    assert (first_replayed, again_replayed) == (False, True)
+    assert first.body == {"id": "clm_x", "path": "src/a.py", "secret": "btn-plain-secret"}
+    assert again.body == {"id": "clm_x", "path": "src/a.py"}
+
+
+async def test_run_refuses_the_same_key_with_other_arguments(manager: MemoryTransactionManager) -> None:
+    gateway = gateway_with(GrantHandler(), MemoryGate(manager))
+    await gateway.run(Grant(WHO, "src/a.py"), created, call=mcp_call("m2", b"one"))
+    with pytest.raises(ValidationFailed) as refused:
+        await gateway.run(Grant(WHO, "src/a.py"), created, call=mcp_call("m2", b"two"))
+    assert refused.value.slug is ProblemType.IDEMPOTENCY_KEY_REUSE

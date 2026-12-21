@@ -1,5 +1,7 @@
-"""The coordination context's published interface: claims, checks, locks and the handoff and session-end effects
-other contexts need (overview, "Context map": customer and supplier through ``coordination.api``)."""
+"""The coordination context's published interface: claims, checks, locks, and the handoff, session start and
+session end effects other contexts need (overview, "Context map": customer and supplier through
+``coordination.api``). ``CoordinationApi`` is a pyfly ``@service``; its methods run in the caller's unit of work.
+"""
 
 from __future__ import annotations
 
@@ -7,8 +9,15 @@ import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
+from pyfly.container import Provider, service
+
+from baton_server.coordination.application.bodies import claim_body, conflict_body
 from baton_server.coordination.application.claims import (
+    Acceptance,
+    AdoptingSession,
+    Adoption,
     CheckResult,
     ClaimResult,
     ClaimService,
@@ -17,9 +26,19 @@ from baton_server.coordination.application.claims import (
     LostToken,
 )
 from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, SessionLeases
-from baton_server.coordination.domain.claims import Claim, ClaimState, Holder, LeaseClass, Mode, ResourceKind
+from baton_server.coordination.application.views import ClaimViews, ConflictView
+from baton_server.coordination.domain.claims import (
+    Claim,
+    ClaimEnforcement,
+    ClaimState,
+    Holder,
+    LeaseClass,
+    Mode,
+    ResourceKind,
+)
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
 from baton_server.coordination.domain.scope import Outcome, PathAnswer, PathCheck
+from baton_server.coordination.domain.targets import SessionTarget
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
@@ -27,8 +46,12 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
 
 __all__ = [
+    "Acceptance",
+    "AdoptingSession",
+    "Adoption",
     "CheckResult",
     "Claim",
+    "ClaimEnforcement",
     "ClaimFilter",
     "ClaimResult",
     "ClaimSpec",
@@ -47,6 +70,8 @@ __all__ = [
     "PathCheck",
     "ResourceKind",
     "SessionLeases",
+    "SessionTarget",
+    "claim_body",
 ]
 
 
@@ -73,11 +98,21 @@ class ItemLockView:
         )
 
 
+@service
 class CoordinationApi:
-    def __init__(self, claims: ClaimService, reader: ClaimReader, clock: DatabaseClock) -> None:
+    def __init__(
+        self,
+        claims: ClaimService,
+        reader: ClaimReader,
+        clock: DatabaseClock,
+        views: Provider[ClaimViews] | None = None,
+    ) -> None:
+        """``views`` is looked up when a read renders claims: the claim views depend, through the references, on
+        execution, which depends on this api, so the container builds this one first."""
         self.claims = claims
         self._reader = reader
         self._clock = clock
+        self._views = views
 
     # Work item locks (R24)
     async def lock_item(
@@ -97,6 +132,70 @@ class CoordinationApi:
             for item_id, claim in (await self.claims.item_locks(org_id, item_ids)).items()
         }
 
+    async def member_locks(
+        self, principal: Principal, member_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
+        """The live work item locks of each member, as the contract's ``Claim`` bodies (presence, R27.2)."""
+        now = await self._clock.now()
+        locks = [claim for claim in await self._reader.member_locks(principal.org_id, member_ids) if claim.live(now)]
+        found: dict[uuid.UUID, list[dict[str, Any]]] = {member: [] for member in member_ids}
+        for view in await self._require_views().views(principal, locks, now=now):
+            if view.claim.holder.member_id is not None:
+                found.setdefault(view.claim.holder.member_id, []).append(claim_body(view))
+        return found
+
+    # Reads for briefings, presence and team views (knowledge, execution)
+    async def claims_by_others(
+        self, principal: Principal, *, source_id: uuid.UUID, branch: str | None, limit: int
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Others' live claims in a source whose branch scope covers ``branch`` (every branch when None), as the
+        contract's ``Conflict`` bodies, at most ``limit`` of them, and how many there are (R29.4)."""
+        claims = await self._live(principal.org_id, ClaimFilter(source_id=source_id, states=(ClaimState.GRANTED,)))
+        mine = principal.session_id
+        others = [
+            claim
+            for claim in claims
+            if claim.holder.session_id != mine and (branch is None or _covers_branch(claim, branch))
+        ]
+        views = await self._require_views().views(principal, others[:limit])
+        return [conflict_body(ConflictView(view)) for view in views], len(others)
+
+    async def claims_of_sessions(
+        self, principal: Principal, session_ids: Sequence[uuid.UUID]
+    ) -> Mapping[uuid.UUID, list[dict[str, Any]]]:
+        """The live claims of each session, as the contract's ``Claim`` bodies (reportWho)."""
+        found: dict[uuid.UUID, list[dict[str, Any]]] = {session: [] for session in session_ids}
+        claims: list[Claim] = []
+        for session in dict.fromkeys(session_ids):
+            claims.extend(
+                await self._live(principal.org_id, ClaimFilter(session_id=session, states=(ClaimState.GRANTED,)))
+            )
+        for view in await self._require_views().views(principal, claims):
+            if view.claim.holder.session_id is not None:
+                found.setdefault(view.claim.holder.session_id, []).append(claim_body(view))
+        return found
+
+    async def active_claim_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        """How many live claims the project holds (the note's generated part)."""
+        return len(await self._live(org_id, ClaimFilter(project_id=project_id, states=(ClaimState.GRANTED,))))
+
+    async def _live(self, org_id: uuid.UUID, claim_filter: ClaimFilter) -> list[Claim]:
+        """Every live claim the filter selects, page after page."""
+        now = await self._clock.now()
+        found: list[Claim] = []
+        page = PageRequest(limit=500)
+        while True:
+            batch = await self._reader.list(org_id, claim_filter, page)
+            found.extend(claim for claim in batch.items if claim.live(now))
+            if batch.next_cursor is None:
+                return found
+            page = PageRequest.of(500, batch.next_cursor)
+
+    def _require_views(self) -> ClaimViews:
+        if self._views is None:
+            raise RuntimeError("coordination's api was built without its claim views")
+        return self._views.get()
+
     # Session lifecycle (execution)
     async def end_session(
         self,
@@ -110,6 +209,32 @@ class CoordinationApi:
         return await self.claims.end_session(
             org_id, session_id, reason=reason, attribution=attribution, first_batch=first_batch
         )
+
+    async def adopt_parked(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        session: AdoptingSession,
+        *,
+        attribution: Attribution,
+        start: Callable[[dt.datetime], Awaitable[None]] | None = None,
+    ) -> Adoption:
+        """P16: call it inside the session start unit with ``start`` inserting or resuming the session row (it runs
+        after the park key and the scope locks, at the decision time), or after a return from stale without."""
+        return await self.claims.adopt_parked(
+            org_id, member_id, project_id, session, attribution=attribution, start=start
+        )
+
+    async def renew_connector_claims(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution | None = None
+    ) -> int:
+        """Every call of a connector session renews its connector claims at half-life (ADR 0040)."""
+        return await self.claims.renew_connector_claims(org_id, session_id, attribution or Attribution.system(org_id))
+
+    async def connector_lease_end(self, org_id: uuid.UUID, session_id: uuid.UUID) -> dt.datetime | None:
+        """The latest lease end of the session's live connector claims (its stale timeout counts from it)."""
+        return await self.claims.connector_lease_end(org_id, session_id)
 
     async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
         return await self.claims.renew_locks_on_branch(principal, project_id=project_id, branch=branch)
@@ -126,10 +251,31 @@ class CoordinationApi:
         return await self.claims.carry(principal, claim_ids, handoff_id, expires_at)
 
     async def accept(
-        self, principal: Principal, claim_ids: Sequence[uuid.UUID], handoff_id: uuid.UUID, *, receiver: Holder
-    ) -> list[Claim]:
+        self,
+        org_id: uuid.UUID,
+        claim_ids: Sequence[uuid.UUID],
+        handoff_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        calling_session_id: uuid.UUID | None,
+        named_session_id: uuid.UUID | None,
+        sender_session_id: uuid.UUID | None,
+        attribution: Attribution,
+        lock_handoff: Callable[[dt.datetime], Awaitable[None]] | None = None,
+    ) -> Acceptance:
+        """P10 accept: the park key, the scopes, ``lock_handoff`` at the decision time, then the transfers."""
         return await self.claims.accept(
-            principal, claim_ids, handoff_id, receiver=receiver, attribution=principal.attribution()
+            org_id,
+            claim_ids,
+            handoff_id,
+            member_id=member_id,
+            project_id=project_id,
+            calling_session_id=calling_session_id,
+            named_session_id=named_session_id,
+            sender_session_id=sender_session_id,
+            attribution=attribution,
+            lock_handoff=lock_handoff,
         )
 
     async def return_to_sender(
@@ -180,3 +326,11 @@ class CoordinationApi:
 
     async def claims_of(self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest) -> Page[Claim]:
         return await self._reader.list(org_id, claim_filter, page)
+
+
+def _covers_branch(claim: Claim, branch: str) -> bool:
+    from baton_protocol.paths import covers, parse_pattern
+
+    if claim.branch_scope is None:
+        return True
+    return covers(claim.branch_scope.key, parse_pattern(branch, branch=True).key)

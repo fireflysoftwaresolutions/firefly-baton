@@ -19,9 +19,12 @@ BREAK_REASON = (10, 500)
 MAX_HOLD_WARNING = dt.timedelta(minutes=10)
 
 DEFAULT_EXEMPT = (
-    "**/*.lock", "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock", "**/uv.lock", "**/poetry.lock",
-    "**/Cargo.lock", "**/go.sum", "CHANGELOG.md", "**/.gitignore",
+    "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock", "Pipfile.lock", "Cargo.lock",
+    "go.sum", "composer.lock", "Gemfile.lock", "**/node_modules/**", "**/dist/**", "**/build/**", "**/.venv/**",
+    "**/__pycache__/**", "**/*.min.js", "**/*.map",
 )  # fmt: skip
+"""The default exempt list of a new project (R8.6, OQ-19)."""
+DEFAULT_CONNECTOR_LEASE = dt.timedelta(minutes=60)
 
 
 class Enforcement(StrEnum):
@@ -34,6 +37,7 @@ class CoordinationPolicy:
     lease_time: dt.timedelta = dt.timedelta(minutes=10)
     max_hold: dt.timedelta = dt.timedelta(hours=8)
     lock_time: dt.timedelta = dt.timedelta(hours=8)
+    connector_claim_lease: dt.timedelta = DEFAULT_CONNECTOR_LEASE
     enforcement: Enforcement = Enforcement.ADVISE
     case_sensitive: bool = False
     exempt_paths: tuple[str, ...] = DEFAULT_EXEMPT

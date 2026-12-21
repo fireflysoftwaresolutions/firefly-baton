@@ -1,0 +1,92 @@
+"""What coordination reads of other contexts, through their published APIs only (overview, "Context map").
+
+``PortfolioProjects`` answers the ``Projects`` port from ``portfolio.application.api`` (the project of a path, its
+effective policy as coordination's values, the caller's project role), and ``WorkItems`` the ``Items`` port from
+``work.application.api`` (work items by their human ids).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from pyfly.container import service
+
+from baton_server.coordination.application.ports import Items, PathProject, Projects
+from baton_server.coordination.domain.claims import Mode
+from baton_server.coordination.domain.policy import DEFAULT_CONNECTOR_LEASE, CoordinationPolicy, Enforcement
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.work.application.api import ItemDirectory
+
+
+def policy_from(values: Mapping[str, Any], version: int = 1) -> CoordinationPolicy:
+    """Coordination's part of an effective policy document (R8.1; claims.md "Limits"); absent values keep their
+    defaults."""
+    defaults = CoordinationPolicy()
+    return CoordinationPolicy(
+        lease_time=dt.timedelta(minutes=int(values.get("lease_minutes", 10))),
+        max_hold=dt.timedelta(minutes=int(values.get("max_hold_minutes", 480))),
+        lock_time=dt.timedelta(hours=int(values.get("lock_hours", 8))),
+        connector_claim_lease=dt.timedelta(
+            minutes=int(values.get("connector_claim_lease_minutes", DEFAULT_CONNECTOR_LEASE.total_seconds() // 60))
+        ),
+        enforcement=Enforcement(values.get("enforcement", defaults.enforcement.value)),
+        case_sensitive=values.get("path_case", "insensitive") == "sensitive",
+        exempt_paths=tuple(values.get("exempt_paths", defaults.exempt_paths)),
+        shared_paths=tuple(values.get("shared_paths", defaults.shared_paths)),
+        auto_mode=Mode(values.get("auto_mode", defaults.auto_mode.value)),
+        auto_claim=bool(values.get("auto_claim", defaults.auto_claim)),
+        fail_closed=values.get("fail", "open") == "closed",
+        kinds_needing_claims=tuple(values.get("kinds_needing_claims", defaults.kinds_needing_claims)),
+        policy_version=version,
+    )
+
+
+@service
+class PortfolioProjects(Projects):
+    def __init__(self, portfolio: PortfolioApi) -> None:
+        self._portfolio = portfolio
+
+    async def _policy(self, org_id: uuid.UUID, project_id: uuid.UUID) -> CoordinationPolicy:
+        effective = await self._portfolio.effective_policy(org_id, project_id)
+        return policy_from(effective.values, effective.project_version or effective.defaults_version)
+
+    async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None:
+        binding = await self._portfolio.project_of_path(org_id, source_id, path)
+        if binding is None:
+            return None
+        policy = await self._policy(org_id, binding.project_id)
+        return PathProject(binding.project_id, policy, binding.archived, binding.source_kind)
+
+    async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None:
+        found = (await self._portfolio.projects(org_id, [project_id])).get(project_id)
+        if found is None:
+            return None
+        return PathProject(project_id, await self._policy(org_id, project_id), found.archived)
+
+    async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        return (await self._portfolio.roles(principal)).get(project_id)
+
+    async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        return await self._portfolio.single_source(org_id, project_id)
+
+
+@service
+class WorkItems(Items):
+    def __init__(self, directory: ItemDirectory) -> None:
+        self._directory = directory
+
+    async def human_ids(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        if not item_ids:
+            return {}
+        found = await self._directory.item_summaries(org_id, item_ids)
+        return {item_id: summary.human_id for item_id, summary in found.items()}
+
+    async def ids(self, org_id: uuid.UUID, human_ids: Sequence[str]) -> Mapping[str, uuid.UUID]:
+        if not human_ids:
+            return {}
+        found = await self._directory.items_by_human_id(org_id, human_ids)
+        return {human_id: summary.id for human_id, summary in found.items()}

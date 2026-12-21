@@ -8,9 +8,11 @@ import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
 
+from baton_protocol.paths import ancestor_keys
 from baton_server.coordination.application.ports import ClaimFilter, PathProject
-from baton_server.coordination.domain.claims import Claim, ClaimState, LeaseClass
+from baton_server.coordination.domain.claims import Claim, ClaimState, LeaseClass, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy
+from baton_server.coordination.domain.targets import SessionTarget
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from packages.server.tests.unit.coordination.builders import PROJECT
@@ -28,12 +30,33 @@ class MemoryClaims:
         self.locked: list[list[str]] = []
         self.policy = policy or CoordinationPolicy()
         self.roles: dict[uuid.UUID, ProjectRole] = {}
+        self.hidden_projects: set[uuid.UUID] = set()
+        self.sessions: dict[uuid.UUID, tuple[uuid.UUID, SessionTarget]] = {}  # session -> (member, target)
+        self.stale_sessions: set[uuid.UUID] = set()
+        self.source_kind = "git"
+        self.branches: dict[str, set[uuid.UUID]] = {}
+        self.single_sources: dict[uuid.UUID, uuid.UUID] = {}
+
+    def add_session(self, principal: Principal, host_kind: str, *, state: str = "active") -> None:
+        """A session of the principal's member in the project, last active now."""
+        assert principal.session_id is not None
+        assert principal.member_id is not None
+        now = self.clock.current
+        self.sessions[principal.session_id] = (
+            principal.member_id,
+            SessionTarget(principal.session_id, host_kind, state, now, now),
+        )
+        self.lease_ends.setdefault(principal.session_id, now + dt.timedelta(minutes=10))
 
     def _hydrate(self, claim: Claim) -> Claim:
         loaded = copy.copy(claim)
-        if loaded.lease_class is LeaseClass.SESSION and loaded.holder.session_id is not None:
-            loaded.session_lease_end = self.lease_ends.get(loaded.holder.session_id, self.clock.current)
-            loaded.session_live = loaded.holder.session_id not in self.ended_sessions
+        session_id = loaded.holder.session_id
+        if loaded.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and session_id is not None:
+            loaded.session_lease_end = self.lease_ends.get(session_id, self.clock.current)
+            ended = session_id in self.ended_sessions
+            stale = session_id in self.stale_sessions
+            loaded.session_live = not ended and not stale
+            loaded.session_state = "ended" if ended else ("stale" if stale else "active")
         loaded.changed = False
         return loaded
 
@@ -41,6 +64,9 @@ class MemoryClaims:
     async def open(self, org_id: uuid.UUID, scopes: Sequence[str]) -> Mapping[str, MemoryScope]:
         self.locked.append(list(scopes))
         return {scope: MemoryScope(self, scope) for scope in scopes}
+
+    async def lock_park(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        self.locked.append([f"park:{member_id}:{project_id}"])
 
     # ClaimReader
     async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID) -> Claim | None:
@@ -59,8 +85,55 @@ class MemoryClaims:
         ]
 
     async def list(self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest) -> Page[Claim]:
-        rows = [self._hydrate(c) for c in self.rows.values() if c.state in claim_filter.states]
+        rows = [
+            self._hydrate(c)
+            for c in self.rows.values()
+            if c.state in claim_filter.states
+            and (claim_filter.session_id is None or c.holder.session_id == claim_filter.session_id)
+        ]
         return Page(rows[: page.limit], None)
+
+    async def member_locks(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> list[Claim]:
+        return [
+            self._hydrate(c)
+            for c in self.rows.values()
+            if c.lease_class is LeaseClass.MEMBER and c.holder.member_id in member_ids and c.state is ClaimState.GRANTED
+        ]
+
+    async def scope_claims(self, org_id: uuid.UUID, scope: str, request: Claim | None = None) -> list[Claim]:
+        return [
+            self._hydrate(c)
+            for c in self.rows.values()
+            if c.scope == scope and c.state in (ClaimState.GRANTED, ClaimState.WAITING)
+        ]
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        now = self.clock.current
+        return sorted({c.org_id for c in self.rows.values() if self._hydrate(c).due_reason(now) is not None})
+
+    async def organizations(self) -> list[uuid.UUID]:
+        return sorted({c.org_id for c in self.rows.values() if c.state is ClaimState.GRANTED})
+
+    async def ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:
+        return [
+            self._hydrate(c)
+            for c in self.rows.values()
+            if c.state is ClaimState.GRANTED
+            and (
+                (c.hold_until is not None and start <= c.hold_until < end)
+                or (c.lease_class is LeaseClass.CONNECTOR and c.lease_end is not None and start <= c.lease_end < end)
+            )
+        ]
+
+    async def parked_of(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> list[Claim]:
+        return [
+            self._hydrate(c)
+            for c in self.rows.values()
+            if c.lease_class is LeaseClass.PARKED
+            and c.holder.member_id == member_id
+            and c.project_id == project_id
+            and c.state is ClaimState.GRANTED
+        ]
 
     async def scopes_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[str]:
         return sorted(
@@ -113,15 +186,61 @@ class MemoryClaims:
     async def active(self, org_id: uuid.UUID, session_id: uuid.UUID) -> bool:
         return session_id in self.active_sessions
 
+    async def member_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
+        found = self.sessions.get(session_id)
+        return found[0] if found is not None and session_id not in self.ended_sessions else None
+
+    async def on_branch(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, branch: str
+    ) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+        sessions = set(self.branches.get(branch, set()))
+        return sessions, {self.sessions[s][0] for s in sessions if s in self.sessions}
+
+    async def eligible(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        at: dt.datetime,
+        exclude_session_id: uuid.UUID | None,
+    ) -> list[SessionTarget]:
+        found = [
+            target
+            for session_id, (member, target) in self.sessions.items()
+            if member == member_id
+            and session_id != exclude_session_id
+            and session_id not in self.ended_sessions
+            and self.lease_ends.get(session_id, at) > at
+        ]
+        return sorted(found, key=lambda t: (-t.last_activity_at.timestamp(), -t.started_at.timestamp(), t.id))
+
     # Projects
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None:
-        return PathProject(PROJECT, self.policy)
+        return PathProject(PROJECT, self.policy, source_kind=self.source_kind)
 
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None:
         return PathProject(project_id, self.policy)
 
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        if project_id in self.hidden_projects:
+            return None
         return self.roles.get(principal.member_id or uuid.UUID(int=0), ProjectRole.CONTRIBUTOR)
+
+    async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        return self.single_sources.get(project_id)
+
+
+class MemoryItems:
+    """Work items by human id."""
+
+    def __init__(self) -> None:
+        self.by_human: dict[str, uuid.UUID] = {}
+
+    async def human_ids(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {item_id: human for human, item_id in self.by_human.items() if item_id in item_ids}
+
+    async def ids(self, org_id: uuid.UUID, human_ids: Sequence[str]) -> Mapping[str, uuid.UUID]:
+        return {human: self.by_human[human] for human in human_ids if human in self.by_human}
 
 
 class MemoryScope:
@@ -139,11 +258,26 @@ class MemoryScope:
         return self._decided_at
 
     async def candidates(self, request: Claim | None = None) -> list[Claim]:
-        return [
-            self.store._hydrate(claim)
+        """As the repository's candidate query: every claim of the scope, or for a path request only the claims
+        with a pattern whose prefix key is an ancestor of one of the request's prefixes or lies under one."""
+        found = [
+            claim
             for claim in self.store.rows.values()
             if claim.scope == self._scope and claim.state in (ClaimState.GRANTED, ClaimState.WAITING)
         ]
+        if request is not None and request.kind is ResourceKind.PATH and request.patterns:
+            prefixes = {pattern.pattern.prefix_key for pattern in request.patterns}
+            ancestors = {
+                key for prefix in prefixes for key in ancestor_keys(tuple(prefix.split("/")) if prefix else ())
+            }
+
+            def matches(prefix_key: str) -> bool:
+                return prefix_key in ancestors or any(
+                    prefix_key.startswith(prefix + "/") if prefix else prefix_key > "" for prefix in prefixes
+                )
+
+            found = [claim for claim in found if any(matches(p.pattern.prefix_key) for p in claim.patterns)]
+        return [self.store._hydrate(claim) for claim in found]
 
     async def insert(self, claim: Claim) -> None:
         if claim.id in self.store.rows:
@@ -153,8 +287,13 @@ class MemoryScope:
         self.store.rows[claim.id] = copy.copy(claim)
 
     async def update(self, claim: Claim) -> None:
-        if claim.id not in self.store.rows:
+        """As the repository writes it: conditional on the version read, which it then increments."""
+        stored = self.store.rows.get(claim.id)
+        if stored is None:
             raise RuntimeError("update of a claim that was never inserted")
+        if stored.version != claim.version:
+            raise RuntimeError("the claim changed since it was read")
+        claim.version += 1
         self.store.rows[claim.id] = copy.copy(claim)
 
     async def next_fencing_token(self) -> int:

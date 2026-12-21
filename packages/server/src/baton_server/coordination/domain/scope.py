@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -24,6 +24,7 @@ from baton_server.coordination.domain.claims import (
     compatible,
 )
 from baton_server.coordination.domain.policy import MAX_WAITERS, CoordinationPolicy, Enforcement
+from baton_server.coordination.domain.resources import Overlap
 
 
 class Outcome(StrEnum):
@@ -45,6 +46,9 @@ class RequestDecision:
     position: int | None = None
     blocked_by: tuple[Claim, ...] = ()
     deny_reason: str | None = None
+    possible: tuple[Claim, ...] = ()
+    """Claims of others that possibly overlap the request (parts named by different schemes): listed with
+    ``overlap: possible``, never a conflict (ADR 0031)."""
 
 
 def due(candidates: Iterable[Claim], now: dt.datetime) -> list[tuple[Claim, str]]:
@@ -90,6 +94,11 @@ def decide_request(
     others = [claim for claim in granted if not claim.same_holder(request.holder) and claim.overlaps(request)]
     conflicts = tuple(claim for claim in others if not compatible(request.mode, claim.mode))
     listed = tuple(claim for claim in others if compatible(request.mode, claim.mode))
+    possible = tuple(
+        claim
+        for claim in granted
+        if not claim.same_holder(request.holder) and claim.overlap_with(request) is Overlap.POSSIBLE
+    )
     blockers = tuple(
         claim
         for claim in waiting
@@ -98,9 +107,9 @@ def decide_request(
         and not compatible(request.mode, claim.mode)
     )
     if not conflicts and not blockers:
-        return RequestDecision(Outcome.GRANT, listed=listed)
+        return RequestDecision(Outcome.GRANT, listed=listed, possible=possible)
     if request.auto and policy.enforcement is Enforcement.ADVISE:
-        return RequestDecision(Outcome.WARN, conflicts=conflicts or blockers, listed=listed)
+        return RequestDecision(Outcome.WARN, conflicts=conflicts or blockers, listed=listed, possible=possible)
     overlapping_waiters = [claim for claim in waiting if claim.overlaps(request)]
     if wait and len(overlapping_waiters) < MAX_WAITERS:
         return RequestDecision(
@@ -109,9 +118,12 @@ def decide_request(
             listed=listed,
             position=len(blockers) + 1,
             blocked_by=conflicts + blockers,
+            possible=possible,
         )
     reason = "queue_full" if wait else "conflict"
-    return RequestDecision(Outcome.DENY, conflicts=conflicts or blockers, listed=listed, deny_reason=reason)
+    return RequestDecision(
+        Outcome.DENY, conflicts=conflicts or blockers, listed=listed, deny_reason=reason, possible=possible
+    )
 
 
 def upgrade_allowed(claim: Claim, granted: Sequence[Claim], waiting: Sequence[Claim]) -> bool:
@@ -124,6 +136,13 @@ def upgrade_allowed(claim: Claim, granted: Sequence[Claim], waiting: Sequence[Cl
         waiter.overlaps(claim) and not waiter.same_holder(claim.holder) and waiter.mode is not Mode.INTENT
         for waiter in waiting
     )
+
+
+def blocked(waiter: Claim, candidates: Sequence[Claim], earlier: Sequence[Claim], now: dt.datetime) -> bool:
+    """P8 for one waiter: a live granted claim of another holder among the waiter's own conflict candidates, or an
+    earlier waiter still waiting, conflicts with it (no overtaking, R7.1); all its patterns must be free (R7.5)."""
+    held = (claim for claim in candidates if claim.id != waiter.id and claim.live(now))
+    return any(waiter.conflicts_with(claim) for claim in held) or any(waiter.conflicts_with(other) for other in earlier)
 
 
 def promotions(candidates: Sequence[Claim], now: dt.datetime) -> list[Claim]:
@@ -154,9 +173,12 @@ class PathAnswer(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class PathCheck:
+    """The answer for one checked path (``resource`` None) or one checked resource (its probe claim)."""
+
     path: str
     answer: PathAnswer
     claims: tuple[Claim, ...] = field(default=())
+    resource: Claim | None = None
 
 
 def branch_covered(claim: Claim, branch_key: tuple[str, ...] | None) -> bool:
@@ -176,8 +198,10 @@ def check_path(
     mode: Mode,
     exempt: Sequence[Pattern],
     now: dt.datetime,
+    own: Callable[[Claim], bool] | None = None,
 ) -> PathCheck:
-    """P2 for one path: the exempt test first, then coverage, branch, holder and mode."""
+    """P2 for one path: the exempt test first, then coverage, branch, holder and mode. ``own`` counts other claims
+    as the caller's (the pull request check's claims of sessions on its branch, D46)."""
     live = [
         claim
         for claim in candidates
@@ -188,20 +212,44 @@ def check_path(
             claim
             for claim in live
             if not claim.same_holder(caller)
+            and not (own is not None and own(claim))
             and any(p.exempt_exact and p.pattern.key[:-1] == path_key for p in claim.patterns)
             and not compatible(mode, claim.mode)
         )
         return PathCheck(path, PathAnswer.CONFLICT if exact else PathAnswer.EXEMPT, exact)
+
+    def mine(claim: Claim) -> bool:
+        return claim.same_holder(caller) or (own is not None and own(claim))
+
     covering = [claim for claim in live if any(p.pattern.covers_path(path_key) for p in claim.patterns)]
-    others = [claim for claim in covering if not claim.same_holder(caller)]
+    others = [claim for claim in covering if not mine(claim)]
     conflicts = tuple(claim for claim in others if not compatible(mode, claim.mode))
     if conflicts:
         return PathCheck(path, PathAnswer.CONFLICT, conflicts)
-    if any(claim.same_holder(caller) for claim in covering):
-        return PathCheck(path, PathAnswer.HELD, tuple(claim for claim in covering if claim.same_holder(caller)))
+    if any(mine(claim) for claim in covering):
+        return PathCheck(path, PathAnswer.HELD, tuple(claim for claim in covering if mine(claim)))
     if others:
         return PathCheck(path, PathAnswer.LISTED, tuple(others))
     return PathCheck(path, PathAnswer.OK)
+
+
+def check_resource(
+    probe: Claim, candidates: Sequence[Claim], *, caller: Holder, mode: Mode, now: dt.datetime
+) -> PathCheck:
+    """P2 for a resource that is not a path: the live claims of others on it, by overlap and mode; possible
+    overlaps of parts are listed."""
+    live = [claim for claim in candidates if claim.live(now)]
+    mine = [claim for claim in live if claim.same_holder(caller) and claim.overlaps(probe)]
+    others = [claim for claim in live if not claim.same_holder(caller)]
+    conflicts = tuple(claim for claim in others if claim.overlaps(probe) and not compatible(mode, claim.mode))
+    if conflicts:
+        return PathCheck(probe.resource_key(), PathAnswer.CONFLICT, conflicts, probe)
+    if mine:
+        return PathCheck(probe.resource_key(), PathAnswer.HELD, tuple(mine), probe)
+    listed = tuple(claim for claim in others if claim.overlap_with(probe) is not Overlap.NONE)
+    if listed:
+        return PathCheck(probe.resource_key(), PathAnswer.LISTED, listed, probe)
+    return PathCheck(probe.resource_key(), PathAnswer.OK, (), probe)
 
 
 def auto_mode_for(path_key: tuple[str, ...], policy: CoordinationPolicy) -> Mode:
@@ -212,13 +260,19 @@ def auto_mode_for(path_key: tuple[str, ...], policy: CoordinationPolicy) -> Mode
 
 
 def scope_of(claim: Claim) -> str:
-    """claims.md "Scopes and lock keys"."""
+    """claims.md "Scopes and lock keys": one per repository, document library or provider, dataset namespace, name,
+    item or activity."""
     if claim.kind is ResourceKind.PATH:
         return f"path:{claim.source_id}"
-    if claim.kind is ResourceKind.DOC:
+    if claim.kind in (ResourceKind.DOC, ResourceKind.DOC_PART):
         from baton_protocol.paths import document_authority
 
-        return f"doc:{document_authority(claim.doc_uri or '')}"
+        uri = claim.doc_uri or ""
+        if "://" not in uri:  # a provider id (gdrive:…, sharepoint:…): one scope per provider
+            return f"doc:{uri.partition(':')[0]}"
+        return f"doc:{document_authority(uri)}"
+    if claim.kind is ResourceKind.DATASET:
+        return f"dataset:{claim.dataset_namespace}"
     if claim.kind is ResourceKind.NAMED:
         return f"named:{claim.named_key}"
     if claim.kind is ResourceKind.ITEM:
@@ -226,8 +280,14 @@ def scope_of(claim: Claim) -> str:
     return f"activity:{claim.activity_id}"
 
 
-def lease_class_of(kind: ResourceKind) -> LeaseClass:
-    return LeaseClass.MEMBER if kind is ResourceKind.ITEM else LeaseClass.SESSION
+def lease_class_of(kind: ResourceKind, *, git_path: bool, connector_session: bool) -> LeaseClass:
+    """A work item lock is member-bound; a non-file claim of a connector session has the connector lease (ADR
+    0040); every other claim follows its session."""
+    if kind is ResourceKind.ITEM:
+        return LeaseClass.MEMBER
+    if connector_session and not git_path:
+        return LeaseClass.CONNECTOR
+    return LeaseClass.SESSION
 
 
 def holder_ids(claims: Iterable[Claim]) -> list[uuid.UUID]:

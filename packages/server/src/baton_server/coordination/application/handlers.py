@@ -1,0 +1,286 @@
+"""Coordination's command and query handlers on pyfly's buses.
+
+Each handler is one unit of work: commands in READ COMMITTED (the command gateway retries a serialization failure,
+a deadlock or a lock timeout around the whole unit, and the claim procedures take their own advisory locks inside
+it), queries read-only. The procedures live in ``ClaimService``; a handler resolves the request's references,
+sends it on, and answers the views of ``ClaimViews``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import replace
+
+from pyfly.container import service
+from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_handler
+from pyfly.data import Isolation, transactional
+
+from baton_protocol.paths import InvalidPathError, InvalidPatternError, covers, keys_overlap, parse_pattern, path_key
+from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.claims import ClaimService, ClaimSpec
+from baton_server.coordination.application.commands import (
+    BreakClaim,
+    CheckAndClaim,
+    CheckPaths,
+    CheckSpec,
+    GetClaim,
+    GetClaimQueue,
+    ListClaims,
+    ReleaseClaim,
+    RenewClaim,
+    RequestClaim,
+    WithdrawClaim,
+)
+from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, Items, Projects
+from baton_server.coordination.application.views import CheckView, ClaimView, ClaimViews, OutcomeView
+from baton_server.coordination.domain.claims import Claim, ClaimState, ResourceKind
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
+from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.principal import Principal
+
+
+async def _visible(projects: Projects, principal: Principal, claim: Claim) -> bool:
+    if claim.project_id is None:
+        return True
+    return (
+        principal.can_see_project(claim.project_id) and await projects.role_of(principal, claim.project_id) is not None
+    )
+
+
+async def _resolved(
+    projects: Projects, items: Items, principal: Principal, spec: ClaimSpec, human_id: str | None
+) -> ClaimSpec:
+    """A request's source from its project's single binding, and its work item from the item's human id."""
+    if spec.kind is ResourceKind.PATH and spec.source_id is None and spec.project_id is not None:
+        source = await projects.single_source(principal.org_id, spec.project_id)
+        if source is None:
+            raise ValidationFailed(
+                "The project has no single source; name the source.", errors=[("/resource/source", "required")]
+            )
+        spec = replace(spec, source_id=source)
+    if spec.kind is ResourceKind.ITEM and human_id is not None:
+        found = (await items.ids(principal.org_id, [human_id])).get(human_id)
+        if found is None:
+            raise NotFound("item")
+        spec = replace(spec, item_id=found)
+    return spec
+
+
+@command_handler
+@service
+class RequestClaimHandler(CommandHandler[RequestClaim, OutcomeView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews, projects: Projects, items: Items) -> None:
+        super().__init__()
+        self._claims = claims
+        self._views = views
+        self._projects = projects
+        self._items = items
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RequestClaim) -> OutcomeView:
+        spec = await _resolved(self._projects, self._items, command.principal, command.spec, command.item_human_id)
+        result = await self._claims.request(command.principal, spec)
+        return await self._views.outcome(command.principal, result)
+
+
+@command_handler
+@service
+class RenewClaimHandler(CommandHandler[RenewClaim, ClaimView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews) -> None:
+        super().__init__()
+        self._claims = claims
+        self._views = views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RenewClaim) -> ClaimView:
+        claim, _ = await self._claims.renew(command.principal, command.claim_id, command.fencing_token)
+        return await self._views.view(command.principal, claim)
+
+
+@command_handler
+@service
+class ReleaseClaimHandler(CommandHandler[ReleaseClaim, ClaimView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews) -> None:
+        super().__init__()
+        self._claims = claims
+        self._views = views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ReleaseClaim) -> ClaimView:
+        claim = await self._claims.release(command.principal, command.claim_id, command.fencing_token)
+        return await self._views.view(command.principal, claim)
+
+
+@command_handler
+@service
+class WithdrawClaimHandler(CommandHandler[WithdrawClaim, ClaimView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews) -> None:
+        super().__init__()
+        self._claims = claims
+        self._views = views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: WithdrawClaim) -> ClaimView:
+        claim = await self._claims.withdraw(command.principal, command.claim_id)
+        return await self._views.view(command.principal, claim)
+
+
+@command_handler
+@service
+class BreakClaimHandler(CommandHandler[BreakClaim, ClaimView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews) -> None:
+        super().__init__()
+        self._claims = claims
+        self._views = views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: BreakClaim) -> ClaimView:
+        claim = await self._claims.break_claim(
+            command.principal, command.claim_id, reason=command.reason, confirm_active=command.confirm_active
+        )
+        return await self._views.view(command.principal, claim)
+
+
+class _Checks:
+    def __init__(self, claims: ClaimService, views: ClaimViews, projects: Projects) -> None:
+        self._claims = claims
+        self._views = views
+        self._projects = projects
+
+    async def check(self, principal: Principal, check: CheckSpec, *, auto_claim: bool) -> CheckView:
+        source = check.source_id
+        if source is None and check.project_id is not None and check.paths:
+            source = await self._projects.single_source(principal.org_id, check.project_id)
+            if source is None:
+                raise ValidationFailed(
+                    "The project has no single source; name the source.", errors=[("/source", "required")]
+                )
+        result = await self._claims.check(
+            principal,
+            source_id=source,
+            branch=check.branch,
+            paths=check.paths,
+            mode=check.mode,
+            held_tokens=check.held_tokens,
+            auto_claim=auto_claim,
+            reason=check.reason,
+            resources=check.resources,
+            own_branch=check.own_branch,
+        )
+        return await self._views.check(principal, result)
+
+
+@query_handler
+@service
+class CheckPathsHandler(QueryHandler[CheckPaths, CheckView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews, projects: Projects) -> None:
+        super().__init__()
+        self._checks = _Checks(claims, views, projects)
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: CheckPaths) -> CheckView:
+        return await self._checks.check(query.principal, query.check, auto_claim=False)
+
+
+@command_handler
+@service
+class CheckAndClaimHandler(CommandHandler[CheckAndClaim, CheckView]):
+    def __init__(self, claims: ClaimService, views: ClaimViews, projects: Projects) -> None:
+        super().__init__()
+        self._checks = _Checks(claims, views, projects)
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CheckAndClaim) -> CheckView:
+        return await self._checks.check(command.principal, command.check, auto_claim=True)
+
+
+@query_handler
+@service
+class GetClaimHandler(QueryHandler[GetClaim, ClaimView]):
+    def __init__(self, reader: ClaimReader, views: ClaimViews, projects: Projects) -> None:
+        super().__init__()
+        self._reader = reader
+        self._views = views
+        self._projects = projects
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetClaim) -> ClaimView:
+        claim = await self._reader.get(query.principal.org_id, query.claim_id)
+        if claim is None or not await _visible(self._projects, query.principal, claim):
+            raise NotFound("claim")
+        return await self._views.view(query.principal, claim)
+
+
+@query_handler
+@service
+class GetClaimQueueHandler(QueryHandler[GetClaimQueue, list[ClaimView]]):
+    def __init__(self, reader: ClaimReader, views: ClaimViews, projects: Projects) -> None:
+        super().__init__()
+        self._reader = reader
+        self._views = views
+        self._projects = projects
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetClaimQueue) -> list[ClaimView]:
+        claim = await self._reader.get(query.principal.org_id, query.claim_id)
+        if claim is None or not await _visible(self._projects, query.principal, claim):
+            raise NotFound("claim")
+        waiting = [
+            waiter
+            for waiter in await self._reader.queue(query.principal.org_id, claim)
+            if waiter.id != claim.id and waiter.overlaps(claim)
+        ]
+        waiting.sort(key=lambda waiter: (waiter.queued_at or waiter.requested_at, waiter.id))
+        return await self._views.views(query.principal, waiting)
+
+
+@query_handler
+@service
+class ListClaimsHandler(QueryHandler[ListClaims, Page[ClaimView]]):
+    def __init__(self, reader: ClaimReader, views: ClaimViews, projects: Projects) -> None:
+        super().__init__()
+        self._reader = reader
+        self._views = views
+        self._projects = projects
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListClaims) -> Page[ClaimView]:
+        principal, wanted = query.principal, query.query
+        if wanted.project_id is not None and not await _visible_project(self._projects, principal, wanted.project_id):
+            raise NotFound("project")
+        claim_filter = ClaimFilter(
+            project_id=wanted.project_id,
+            session_id=wanted.holder_session_id,
+            member_id=principal.member_id if wanted.holder_me else wanted.holder_member_id,
+            kind=wanted.kind,
+            states=wanted.states or tuple(ClaimState),
+            source_id=wanted.source_id,
+        )
+        page = await self._reader.list(principal.org_id, claim_filter, wanted.page)
+        kept = [claim for claim in page.items if await _visible(self._projects, principal, claim)]
+        kept = [claim for claim in kept if _matches(claim, wanted.covers, wanted.overlaps)]
+        return Page(await self._views.views(principal, kept), page.next_cursor)
+
+
+async def _visible_project(projects: Projects, principal: Principal, project_id: uuid.UUID) -> bool:
+    return principal.can_see_project(project_id) and await projects.role_of(principal, project_id) is not None
+
+
+def _matches(claim: Claim, covering: str | None, overlapping: str | None) -> bool:
+    """listClaims' ``covers`` (a path) and ``overlaps`` (a pattern) on the patterns of path claims."""
+    if covering is None and overlapping is None:
+        return True
+    if claim.kind is not ResourceKind.PATH:
+        return False
+    try:
+        if covering is not None:
+            key = path_key(covering)
+            if not any(covers(pattern.key, key) for pattern in claim.patterns):
+                return False
+        if overlapping is not None:
+            other = parse_pattern(overlapping)
+            if not any(keys_overlap(pattern.key, other.key) for pattern in claim.patterns):
+                return False
+    except (InvalidPathError, InvalidPatternError) as error:
+        raise ValidationFailed(error.detail, errors=[("/query", error.reason)], slug=ProblemType(error.slug)) from error
+    return True

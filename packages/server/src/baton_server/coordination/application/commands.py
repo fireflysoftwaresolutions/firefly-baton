@@ -1,0 +1,124 @@
+"""Coordination's commands and queries on pyfly's CQRS buses, shared by REST, MCP and the hook endpoints (R11.3).
+
+Each message carries the caller's ``Principal`` first; its handler opens the unit of work (``@transactional``) and
+answers a view the web adapter renders as the contract's body (``adapters.web.representation``).
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+
+from pyfly.cqrs import Command, Query
+
+from baton_server.coordination.application.claims import ClaimSpec, HeldToken
+from baton_server.coordination.application.views import CheckView, ClaimView, OutcomeView
+from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKind
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal
+
+
+@dataclass(frozen=True)
+class RequestClaim(Command[OutcomeView]):
+    """createClaim (P1): granted, renewed, covered, upgraded, waiting, advised or denied. A work item is named by
+    its human id (``item_human_id``), which the handler resolves."""
+
+    principal: Principal
+    spec: ClaimSpec
+    item_human_id: str | None = None
+
+
+@dataclass(frozen=True)
+class RenewClaim(Command[ClaimView]):
+    principal: Principal
+    claim_id: uuid.UUID
+    fencing_token: int
+
+
+@dataclass(frozen=True)
+class ReleaseClaim(Command[ClaimView]):
+    principal: Principal
+    claim_id: uuid.UUID
+    fencing_token: int
+
+
+@dataclass(frozen=True)
+class WithdrawClaim(Command[ClaimView]):
+    principal: Principal
+    claim_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class BreakClaim(Command[ClaimView]):
+    principal: Principal
+    claim_id: uuid.UUID
+    reason: str
+    confirm_active: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CheckSpec:
+    """checkPaths: paths of one source (or of a project's single binding) on one branch, or other resources."""
+
+    source_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
+    branch: str | None = None
+    mode: Mode | None = None
+    paths: tuple[str, ...] = ()
+    resources: tuple[ClaimSpec, ...] = ()
+    held_tokens: tuple[HeldToken, ...] = ()
+    auto_claim: bool = False
+    reason: str | None = None
+    own_branch: str | None = None
+
+
+@dataclass(frozen=True)
+class CheckPaths(Query[CheckView]):
+    """checkPaths without ``auto_claim``: read-only (baton who, the pull request check)."""
+
+    principal: Principal
+    check: CheckSpec
+
+
+@dataclass(frozen=True)
+class CheckAndClaim(Command[CheckView]):
+    """checkPaths with ``auto_claim``: the paths answered ok are claimed in the same unit."""
+
+    principal: Principal
+    check: CheckSpec
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimQuery:
+    """listClaims' filters; ``holder`` is a member, a session, or the caller (``me``)."""
+
+    project_id: uuid.UUID | None = None
+    source_id: uuid.UUID | None = None
+    states: tuple[ClaimState, ...] = ()
+    holder_member_id: uuid.UUID | None = None
+    holder_session_id: uuid.UUID | None = None
+    holder_me: bool = False
+    kind: ResourceKind | None = None
+    covers: str | None = None
+    overlaps: str | None = None
+    page: PageRequest = field(default_factory=PageRequest)
+
+
+@dataclass(frozen=True)
+class ListClaims(Query[Page[ClaimView]]):
+    principal: Principal
+    query: ClaimQuery
+
+
+@dataclass(frozen=True)
+class GetClaim(Query[ClaimView]):
+    principal: Principal
+    claim_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class GetClaimQueue(Query[list[ClaimView]]):
+    """The waiting requests that overlap a claim, in queue order."""
+
+    principal: Principal
+    claim_id: uuid.UUID

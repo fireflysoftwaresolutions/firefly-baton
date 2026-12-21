@@ -85,7 +85,8 @@ class MemoryJournal:
     async def chains(self, org_id: uuid.UUID, page: PageRequest) -> Page[ChainSummary]:
         ordered = sorted(self.chain_refs)
         if page.after is not None:
-            ordered = [chain_id for chain_id in ordered if chain_id > page.after.id]
+            after = page.after.id
+            ordered = [chain_id for chain_id in ordered if after is not None and chain_id > after]
         rows = [self.summary(chain_id) for chain_id in ordered[: page.limit + 1]]
         return page_of(rows, page, lambda row: Cursor(None, row.id))
 

@@ -42,6 +42,27 @@ def test_a_cursor_round_trips_and_is_opaque() -> None:
         assert Cursor.decode(text) == Cursor(key, row)
 
 
+def test_a_cursor_keeps_every_key_of_a_multi_key_sort_in_order() -> None:
+    row = uuid7()
+    cursor = Cursor(("project", "2026-12-21T10:00:00Z", 7), row)
+    decoded = Cursor.decode(cursor.encode())
+    assert decoded.keys == ("project", "2026-12-21T10:00:00Z", 7)
+    assert decoded.id == row
+    assert decoded.sort_key == "project"
+
+
+def test_a_cursor_of_a_list_keyed_without_an_id_round_trips() -> None:
+    decoded = Cursor.decode(Cursor((12,), None).encode())
+    assert decoded.keys == (12,)
+    assert decoded.id is None
+
+
+def test_a_one_key_cursor_built_from_its_key_equals_its_tuple_form() -> None:
+    row = uuid7()
+    assert Cursor("2026-12-21T10:00:00Z", row) == Cursor(("2026-12-21T10:00:00Z",), row)
+    assert Cursor.decode(Cursor(None, row).encode()).keys == (None,)
+
+
 @pytest.mark.parametrize(
     "text",
     [

@@ -1,0 +1,88 @@
+"""Checks of resources and of a pull request's own branch (claims.md P2, D46), a request that names its member's
+session, the claim sweeper job (P7) and the ten-minute warnings (R4.6, R38.24)."""
+
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_server.coordination.application.claims import ClaimSpec
+from baton_server.coordination.application.jobs import WARNING_TICK, ClaimSweeper
+from baton_server.coordination.domain.claims import ClaimState, ResourceKind
+from baton_server.coordination.domain.events import HolderNotice
+from baton_server.coordination.domain.scope import PathAnswer
+from baton_server.shared.kernel.errors import NotFound
+from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
+from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
+from packages.server.tests.unit.shared.clock import START
+from packages.server.tests.unit.shared.transactions import memory_transactions
+
+CHECKER = principal("pr-check", member="bot", session=False)
+BEN_CLI = principal("ben-cli", member="ben", session=False)
+
+
+def deliverable(name: str) -> ClaimSpec:
+    return ClaimSpec(kind=ResourceKind.NAMED, named_kind="deliverable", named_name=name, project_id=PROJECT)
+
+
+async def test_a_resource_check_answers_conflict_for_another_holders_claim_and_held_for_ones_own() -> None:
+    world = World()
+    await world.service.request(BEN, deliverable("q4-report"))
+    result = await world.service.check(
+        ANA, source_id=None, branch=None, paths=(), resources=[deliverable("q4-report"), deliverable("deck")]
+    )
+    assert [answer.answer for answer in result.paths] == [PathAnswer.CONFLICT, PathAnswer.OK]
+    mine = await world.service.check(BEN, source_id=None, branch=None, paths=(), resources=[deliverable("q4-report")])
+    assert [answer.answer for answer in mine.paths] == [PathAnswer.HELD]
+
+
+async def test_the_pull_request_check_counts_claims_of_sessions_on_its_branch_as_its_own() -> None:
+    world = World()
+    await world.claim(BEN, "src/**")
+    world.store.add_session(BEN, "claude_code")
+    world.store.branches["feat/refund"] = {BEN.session_id or uuid.uuid4()}
+    paths = ["src/a.py"]
+    other_branch = await world.service.check(CHECKER, source_id=SOURCE, branch="main", paths=paths, own_branch="main")
+    own = await world.service.check(CHECKER, source_id=SOURCE, branch="main", paths=paths, own_branch="feat/refund")
+    assert [answer.answer for answer in other_branch.paths] == [PathAnswer.CONFLICT]
+    assert [answer.answer for answer in own.paths] == [PathAnswer.HELD]
+
+
+async def test_a_request_may_name_its_members_session_but_no_other() -> None:
+    world = World()
+    world.store.add_session(BEN, "claude_code")
+    spec = ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("docs/**",), session_id=BEN.session_id)
+    granted = await world.service.request(BEN_CLI, spec)
+    assert granted.claim.holder.session_id == BEN.session_id
+    world.store.add_session(ANA, "claude_code")
+    foreign = ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("lib/**",), session_id=ANA.session_id)
+    with pytest.raises(NotFound):
+        await world.service.request(BEN_CLI, foreign)
+
+
+async def test_the_sweeper_job_expires_what_is_due_and_grants_the_first_waiter() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    waiter = await world.claim(ANA, "src/a.py", wait=True)
+    world.store.lease_ends[BEN.session_id] = START + dt.timedelta(minutes=1)  # type: ignore[index]
+    world.store.lease_ends[ANA.session_id] = START + dt.timedelta(hours=1)  # type: ignore[index]
+    world.clock.advance(minutes=2)
+    with memory_transactions():
+        written = await ClaimSweeper(world.service, world.clock).sweep()
+    assert world.store.rows[held.claim.id].state is ClaimState.EXPIRED
+    assert world.store.rows[held.claim.id].ended_reason == "lease"
+    assert world.store.rows[waiter.claim.id].state is ClaimState.GRANTED
+    assert written == 2
+
+
+async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    world.store.lease_ends[BEN.session_id] = START + dt.timedelta(hours=9)  # type: ignore[index]
+    hold = world.store.rows[held.claim.id].hold_until or START
+    world.clock.current = hold - dt.timedelta(minutes=10, seconds=30)
+    assert await world.service.warn_ending(ORG, world.clock.current, WARNING_TICK) == 1
+    world.clock.advance(minutes=1)
+    assert await world.service.warn_ending(ORG, world.clock.current, WARNING_TICK) == 0
+    warned = [fact for fact in world.seen if isinstance(fact, HolderNotice) and fact.kind == "max_hold_warning"]
+    assert [fact.claim_id for fact in warned] == [held.claim.id]
