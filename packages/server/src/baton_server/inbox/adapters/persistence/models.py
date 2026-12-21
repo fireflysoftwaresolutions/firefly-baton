@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from typing import Any
 
 from pyfly.data.relational.sqlalchemy import Base, UtcDateTime
 from sqlalchemy import Computed, FetchedValue, Integer, PrimaryKeyConstraint, Text, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -58,6 +60,10 @@ class RequestModel(Base):
     """The one addressee (a member, team or agent id), which requests_addressee_ix lists."""
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    take_for: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decider_basis: Mapped[str | None] = mapped_column(Text, nullable=True)
+    passed_over: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
+    """A take request's deciders passed over: member ids, reasons (away, no_role) and dates, in order."""
 
 
 class InboxItemModel(Base):

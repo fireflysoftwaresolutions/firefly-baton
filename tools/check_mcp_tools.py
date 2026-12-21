@@ -2,7 +2,9 @@
 
 Each tool's input and output schemas reference the shared ``$defs`` of the document; the server inlines them
 when it registers a tool. This check validates each schema together with those definitions, resolves every
-``$ref`` against them, and checks that every tool has both schemas and a unique name.
+``$ref`` against them, and checks that every tool has both schemas and a unique name, and that each schema's top
+level is ``"type": "object"``: MCP hosts refuse a tool whose input or output schema is anything else, such as a bare
+``anyOf``.
 
 Usage: uv run python tools/check_mcp_tools.py [PATH]
 """
@@ -47,6 +49,17 @@ def _resolves(reference: str, document: dict[str, Any]) -> bool:
     return True
 
 
+def _top_level_type(schema: dict[str, Any]) -> str | None:
+    """What is wrong with the schema's top-level type, or None when it is exactly ``object``."""
+    declared = schema.get("type")
+    if declared == "object":
+        return None
+    if declared is None:
+        combinators = [key for key in ("anyOf", "oneOf", "allOf", "$ref") if key in schema]
+        return f"{combinators[0]} without a type" if combinators else "missing"
+    return str(declared)
+
+
 def problems(document: dict[str, Any]) -> list[str]:
     found: list[str] = []
     definitions = document.get("$defs", {})
@@ -72,6 +85,9 @@ def problems(document: dict[str, Any]) -> list[str]:
             if not isinstance(schema, dict):
                 found.append(f"{name}: {key} is missing")
                 continue
+            wrong_type = _top_level_type(cast(dict[str, Any], schema))
+            if wrong_type is not None:
+                found.append(f"{name}: {key}: the top level must be type object, it is {wrong_type}")
             try:
                 Draft202012Validator.check_schema({**schema, "$defs": definitions})
             except SchemaError as error:

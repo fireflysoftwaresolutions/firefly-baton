@@ -18,17 +18,17 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from pyfly.core import PyFlyApplication
-from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_server.app import BatonApplication, configuration_path, create_application
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
 from baton_server.identity.application.authentication import Authenticator
 from baton_server.identity.application.ports import TokenStore
 from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
+from baton_server.registry.application.api import RegistryApi
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Scope
-from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.conftest import (  # noqa: F401 - fixtures of the integration suite
     Organization,
     baton,
@@ -36,6 +36,7 @@ from packages.server.tests.integration.conftest import (  # noqa: F401 - fixture
     create_organization,
     database_factory,
 )
+from packages.server.tests.integration.units import in_unit
 from packages.server.tests.mcp.support import free_port, serving
 
 AGENT_SCOPES = frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK, Scope.PLANS, Scope.LEDGER, Scope.HANDOFFS, Scope.INBOX})
@@ -52,8 +53,9 @@ class Running:
         return self.pyfly.context.get_bean(kind)
 
     async def in_unit(self, org_id: uuid.UUID, member_id: uuid.UUID | None, work: Callable[[], Any]) -> Any:
-        with bind_transaction_settings(TransactionSettings(org_id, member_id, "req-mcp-suite")):
-            return await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(work)
+        """``work`` in one unit as a command runs it: a unit that wrote state without a journal entry gets the
+        fixture entry and its journal position (ADR 0036), as the integration suite's units do."""
+        return await in_unit(TransactionSettings(org_id, member_id, "req-mcp-suite"), work)
 
 
 @pytest.fixture(scope="module")
@@ -97,8 +99,11 @@ async def application(baton: Any, port: int) -> AsyncIterator[Running]:  # noqa:
 
 @pytest_asyncio.fixture(loop_scope="module")
 async def organization(baton: Any, application: Running) -> Organization:  # noqa: F811
-    """The integration suite's minimal organization, with its repository bound to its project as a whole."""
+    """The integration suite's minimal organization, with its repository bound to its project as a whole and this
+    release's built-in item types and registry documents loaded, as a new organization's bootstrap loads them."""
     org = await create_organization(baton)
+    registry = application.bean(RegistryApi)
+    await application.in_unit(org.id, None, lambda: registry.load_built_ins(org.id))
     async with baton.transaction("baton_app", org.id) as connection:
         await connection.execute(
             "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "

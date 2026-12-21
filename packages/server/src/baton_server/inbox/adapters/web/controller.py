@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
@@ -14,7 +16,7 @@ from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mappin
 from starlette.requests import Request
 from starlette.responses import Response
 
-from baton_server.inbox.adapters.web.models import RequestAnswer, RequestCreate, RequestDecline
+from baton_server.inbox.adapters.web.models import RequestAnswer, RequestCreate, RequestDecline, TakeInboxItemBody
 from baton_server.inbox.application.commands import (
     AnswerRequest,
     CreateRequest,
@@ -26,9 +28,11 @@ from baton_server.inbox.application.commands import (
     TakeInboxItem,
     WithdrawRequest,
 )
+from baton_server.inbox.application.step_approvals import evidence_of
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
-from baton_server.shared.web.representation import body_id, body_ids, json_answer, path_id, query_bool, query_id
+from baton_server.shared.web.representation import body_id, json_answer, path_id, query_bool, query_id
 
 READ = "hasPermission('scope:read')"
 INBOX = "hasPermission('scope:inbox')"
@@ -95,12 +99,15 @@ class InboxController:
     async def answer_request(
         self, request: Request, request_id: PathVar[str], body: Valid[Body[RequestAnswer]]
     ) -> Response:
+        kind, evidence = evidence_of(body.evidence or [])
         command = AnswerRequest(
             current_principal(),
             path_id(request_id, "req", "request"),
             body.text,
             approve=body.approve,
-            evidence=body_ids(body.evidence or [], "chk", "/evidence"),
+            evidence=evidence,
+            evidence_kind=kind,
+            accept=body.accept,
         )
         return await self._gateway.send(request, command, _versioned)
 
@@ -149,5 +156,17 @@ class InboxController:
     @post_mapping("/inbox/{inbox_item_id}:take")
     @pre_authorize(INBOX)
     async def take_inbox_item(self, request: Request, inbox_item_id: PathVar[str]) -> Response:
-        command = TakeInboxItem(current_principal(), path_id(inbox_item_id, "inb", "inbox item"))
+        body = await _optional_body(request, TakeInboxItemBody)
+        for_person = body.for_ == "person"
+        command = TakeInboxItem(current_principal(), path_id(inbox_item_id, "inb", "inbox item"), for_person)
         return await self._gateway.send(request, command, Answer)
+
+
+async def _optional_body[B: BaseModel](request: Request, model: type[B]) -> B:
+    """A JSON body the contract makes optional: none reads as the model's defaults; a malformed one is 422."""
+    raw = await request.body()
+    try:
+        return model.model_validate_json(raw) if raw.strip() else model()
+    except PydanticValidationError as invalid:
+        errors = [("/" + "/".join(str(part) for part in error["loc"]), error["msg"]) for error in invalid.errors()]
+        raise ValidationFailed("The body does not match the operation.", errors=errors) from None

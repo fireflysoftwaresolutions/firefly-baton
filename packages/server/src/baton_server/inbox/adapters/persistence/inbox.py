@@ -19,10 +19,12 @@ from typing import Any
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from sqlalchemy import Select, and_, delete, func, insert, literal_column, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from baton_server.inbox.adapters.persistence.models import InboxItemModel, RequestModel
 from baton_server.inbox.application.ports import (
     Direction,
+    DuplicateTakeRequest,
     InboxQuery,
     InboxRepository,
     MentionRepository,
@@ -31,17 +33,29 @@ from baton_server.inbox.application.ports import (
     RequestRepository,
 )
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
-from baton_server.inbox.domain.requests import Addressee, Request, RequestKind, RequestState
+from baton_server.inbox.domain.requests import (
+    Addressee,
+    DeciderBasis,
+    PassedOver,
+    PassReason,
+    Request,
+    RequestKind,
+    RequestState,
+    TakeFor,
+)
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.models import MentionModel
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
+from baton_server.shared.persistence.retryable import sqlstate
 
 FROM = "from_"
 ANSWERED_BY = "answered_by_"
 OPEN = literal_column(f"'{RequestState.OPEN.value}'")
+STEP_SUBJECT = "step:"
+"""The ``subject_ref`` prefix of a request about a run step (``step:<stp_ id>``)."""
 
 
 # -- requests -----------------------------------------------------------------------------------------------------
@@ -70,7 +84,48 @@ def _request_values(request: Request) -> dict[str, Any]:
         "answer_text_id": text_id(request.answer_text, "requests.answer_text_id"),
         "answered_at": request.answered_at,
         "created_at": request.created_at,
+        "take_for": request.take_for.value if request.take_for is not None else None,
+        "decider_basis": request.decider_basis.value if request.decider_basis is not None else None,
+        "passed_over": [
+            {
+                "member": str(passed.member_id),
+                "reason": passed.reason.value,
+                "until": passed.until.isoformat() if passed.until is not None else None,
+            }
+            for passed in request.passed_over
+        ],
     }
+
+
+def _passed_over(stored: Any) -> tuple[PassedOver, ...]:
+    return tuple(
+        PassedOver(
+            uuid.UUID(entry["member"]),
+            PassReason(entry["reason"]),
+            dt.date.fromisoformat(entry["until"]) if entry.get("until") else None,
+        )
+        for entry in stored or []
+    )
+
+
+def _accepted(row: RequestModel) -> bool | None:
+    """A take request's answer, which its state records: answered is accepted, declined is not."""
+    if row.kind != RequestKind.TAKE.value:
+        return None
+    return {RequestState.ANSWERED.value: True, RequestState.DECLINED.value: False}.get(row.state)
+
+
+TAKE_OPEN_UNIQUE = "requests_take_open_uq"
+"""One open take request per requester (a person, or an agent) and unit (R56.7)."""
+
+
+def _unique(error: IntegrityError, constraint: str) -> bool:
+    """Whether ``error`` is a unique violation (23505) of ``constraint``."""
+    cause = getattr(error.orig, "__cause__", None)
+    return sqlstate(error) == "23505" and constraint in (
+        getattr(cause, "constraint_name", None),
+        getattr(error.orig, "constraint_name", None),
+    )
 
 
 @repository
@@ -98,6 +153,10 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
                 answer_text=texts[row.answer_text_id] if row.answer_text_id is not None else None,
                 answered_at=row.answered_at,
                 version=row.version,
+                take_for=TakeFor(row.take_for) if row.take_for is not None else None,
+                decider_basis=DeciderBasis(row.decider_basis) if row.decider_basis is not None else None,
+                passed_over=_passed_over(row.passed_over),
+                accepted=_accepted(row),
             )
             for row in rows
         ]
@@ -108,9 +167,16 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
         return found[0] if found else None
 
     async def add(self, request: Request) -> None:
-        await self._require_session().execute(
-            insert(RequestModel).values(**_request_values(request), version=request.version)
-        )
+        """Insert; a second open take request of one requester and unit, stored by a concurrent unit first, fails
+        ``requests_take_open_uq`` and raises ``DuplicateTakeRequest`` (in a savepoint, so the unit goes on)."""
+        session = self._require_session()
+        try:
+            async with session.begin_nested():
+                await session.execute(insert(RequestModel).values(**_request_values(request), version=request.version))
+        except IntegrityError as error:
+            if _unique(error, TAKE_OPEN_UNIQUE):
+                raise DuplicateTakeRequest(str(request.id)) from error
+            raise
 
     async def save(self, request: Request, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
         values = {name: value for name, value in _request_values(request).items() if name not in ("org_id", "id")}
@@ -145,6 +211,74 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         requests = {request.id: request for request in await self._requests(org_id, window.items)}
         return page_of(window, lambda row: requests[row.id], sort_property="created_at")
+
+    async def open_about(self, org_id: uuid.UUID, subject_ref: str) -> Sequence[Request]:
+        """The open requests about one subject, oldest first (``requests_open_subject_ix``)."""
+        rows = list(
+            await self._require_session().scalars(
+                select(RequestModel)
+                .where(
+                    RequestModel.org_id == org_id,
+                    RequestModel.subject_ref == subject_ref,
+                    RequestModel.state == OPEN,
+                )
+                .order_by(RequestModel.created_at, RequestModel.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await self._requests(org_id, rows)
+
+    async def _open_takes(self, org_id: uuid.UUID, *criteria: Any) -> Sequence[Request]:
+        rows = list(
+            await self._require_session().scalars(
+                select(RequestModel)
+                .where(
+                    RequestModel.org_id == org_id,
+                    *criteria,
+                    RequestModel.kind == literal_column(f"'{RequestKind.TAKE.value}'"),
+                    RequestModel.state == OPEN,
+                )
+                .order_by(RequestModel.created_at, RequestModel.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await self._requests(org_id, rows)
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[Request]:
+        """One requester's open take requests in a project, a person's own (no agent) or one agent's, oldest first
+        (``requests_take_requester_ix``): what the organization's limits count."""
+        return await self._open_takes(
+            org_id,
+            RequestModel.project_id == project_id if project_id is not None else RequestModel.project_id.is_(None),
+            RequestModel.from_member_id == member_id,
+            RequestModel.from_agent_id == agent_id if agent_id is not None else RequestModel.from_agent_id.is_(None),
+        )
+
+    async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """Every open take request of a project, oldest first (``requests_take_requester_ix``): an archive withdraws
+        them."""
+        return await self._open_takes(org_id, RequestModel.project_id == project_id)
+
+    async def open_step_approvals(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """The project's open approval requests about a run step (``step:<id>``), oldest first
+        (``requests_open_approvals_ix``)."""
+        rows = list(
+            await self._require_session().scalars(
+                select(RequestModel)
+                .where(
+                    RequestModel.org_id == org_id,
+                    RequestModel.project_id == project_id,
+                    RequestModel.kind == literal_column(f"'{RequestKind.APPROVAL.value}'"),
+                    RequestModel.state == OPEN,
+                    func.starts_with(RequestModel.subject_ref, STEP_SUBJECT),
+                )
+                .order_by(RequestModel.created_at, RequestModel.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await self._requests(org_id, rows)
 
     async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> Sequence[Request]:
         """Open requests past ``due_at``, earliest first, locked and skipped by another sweeper

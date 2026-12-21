@@ -120,8 +120,10 @@ class GetHandoffHandler(QueryHandler[GetHandoff, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetHandoff) -> Body:
-        handoff = await self._handoffs.get(query.principal, query.handoff_id, reason_header=query.access_reason)
-        return await self._bodies.handoff(query.principal, handoff)
+        handoff = await self._handoffs.get(
+            query.principal, query.handoff_id, reason_header=query.access_reason, moment=query.moment
+        )
+        return await self._bodies.handoff(query.principal, handoff, moment=query.moment)
 
 
 @query_handler
@@ -134,5 +136,5 @@ class ListHandoffsHandler(QueryHandler[ListHandoffs, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListHandoffs) -> Body:
-        page = await self._handoffs.list(query.principal, query.filter)
-        return await self._bodies.page(query.principal, page)
+        page = await self._handoffs.list(query.principal, query.filter, moment=query.moment)
+        return await self._bodies.page(query.principal, page, moment=query.moment)

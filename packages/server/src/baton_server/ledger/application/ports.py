@@ -13,13 +13,15 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Protocol
 
 from baton_server.ledger.domain.accounting import ActiveInterval
 from baton_server.ledger.domain.approvals import Approval, TargetKind
 from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.findings import Citation, CitationCheck, Finding
 from baton_server.ledger.domain.refs import Direction, NodeRef, Relation
-from baton_server.ledger.domain.results import Result, ResultKind, ResultState
+from baton_server.ledger.domain.results import DatasetRef, Result, ResultKind, ResultState
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -41,6 +43,7 @@ class ResultQuery:
     sha: str | None = None
     member_id: uuid.UUID | None = None
     since: dt.datetime | None = None
+    step_id: uuid.UUID | None = None
 
 
 class ResultRepository(Protocol):
@@ -75,6 +78,13 @@ class ResultRepository(Protocol):
         """The SHAs of the session's live commit results, oldest first (``recorded_at``, then id)."""
         ...
 
+    async def newest_dataset_versions(
+        self, org_id: uuid.UUID, datasets: Collection[DatasetRef]
+    ) -> Mapping[DatasetRef, Result]:
+        """The newest live ``dataset_version`` result of each dataset (``details.dataset`` equal: namespace, name and
+        partition), newest by ``(recorded_at, id)``; datasets without one are absent (R44.5)."""
+        ...
+
 
 class CheckRepository(Protocol):
     async def add(self, check: Check) -> None: ...
@@ -85,6 +95,60 @@ class CheckRepository(Protocol):
         ...
 
     async def many(self, org_id: uuid.UUID, check_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Check]: ...
+
+
+class FindingMark(StrEnum):
+    """``listFindings``' ``mark`` filter, over the citations' latest fact check outcomes."""
+
+    SOURCE_CHANGED = "source_changed"
+    """A citation whose latest outcome is changed."""
+    SOURCE_MISSING = "source_missing"
+    """A citation whose latest outcome is gone or unreachable."""
+    UNCHECKED = "unchecked"
+    """No citation has a latest outcome."""
+
+
+@dataclass(frozen=True, slots=True)
+class FindingQuery:
+    """Filters of ``listFindings``, over the finding and its result row; rows of invisible projects never return, and
+    findings without a project only when ``projectless``. Order: the result's ``recorded_at`` descending, then id."""
+
+    visible_projects: frozenset[uuid.UUID]
+    projectless: bool = True
+    project_id: uuid.UUID | None = None
+    item_id: uuid.UUID | None = None
+    step_id: uuid.UUID | None = None
+    topic: str | None = None
+    cites: str | None = None
+    """A citation's ``target_key``: findings that cite this source (``citations_target_ix``, R44.6)."""
+    mark: FindingMark | None = None
+
+
+class FindingRepository(Protocol):
+    """Findings with their citations (``findings``, ``citations``, ``check_citation_outcomes``); a finding's result row
+    is the ``ResultRepository``'s, recorded in the same unit first."""
+
+    async def add(self, finding: Finding) -> None:
+        """The ``findings`` row and one ``citations`` row per citation; texts as their text ids."""
+        ...
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Finding | None:
+        """With its citations in ordinal order; an erased text reads as None."""
+        ...
+
+    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Finding]: ...
+    async def list(self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest) -> Page[Finding]: ...
+    async def citations(self, org_id: uuid.UUID, citation_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Citation]:
+        """Citations by id, with the finding they belong to (``finding_result_id``)."""
+        ...
+
+    async def record_check(
+        self, org_id: uuid.UUID, check_id: uuid.UUID, outcomes: Sequence[CitationCheck], latest: Sequence[Citation]
+    ) -> None:
+        """A fact check's ``check_citation_outcomes`` rows (the check row is the ``CheckRepository``'s, added first),
+        and ``latest_outcome``, ``latest_check_id`` and ``latest_checked_at`` of the citations in ``latest`` (those an
+        independent check covered)."""
+        ...
 
 
 class ApprovalRepository(Protocol):

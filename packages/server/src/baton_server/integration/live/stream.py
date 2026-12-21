@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import json
 import time
 import uuid
@@ -22,6 +23,7 @@ from baton_protocol.canonical import format_time
 from baton_protocol.ids import PREFIXES, InvalidTypeIdError, decode, encode
 from baton_server.journal.application.api import Entry
 from baton_server.shared.kernel.errors import RateLimited, Unavailable
+from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.persistence.live import LiveRow
 
@@ -121,6 +123,45 @@ def cloud_event(entry: Entry, *, source: str) -> dict[str, Any]:
             "payload": typeids(_canonical(entry.payload)),
             "attribution": attribution,
             "texts": [{"field": name, "text": encode("txt", text_id)} for name, text_id, _ in entry.text_refs],
+        },
+    }
+
+
+LEASE_WARNINGS = {"max_hold_warning": "max_hold", "lease_warning": "lease"}
+"""The holder notices that are a ``claim.lease_warning`` live event, and the ``warning`` each names."""
+
+
+def lease_warning_event(
+    *,
+    source: str,
+    now: dt.datetime,
+    claim_id: uuid.UUID,
+    warning: str,
+    ends_at: dt.datetime | None,
+    session_id: uuid.UUID | None,
+    member_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    """``io.firefly.baton.claim.lease_warning``: an event beyond the journal (no chain, sequence or trust), with ids and
+    times only; its holder is the attribution's member, so ``member=me`` finds it and the reader sees the name."""
+    return {
+        "specversion": "1.0",
+        "id": encode("lve", uuid7()),
+        "source": source,
+        "type": TYPE_PREFIX + "claim.lease_warning",
+        "subject": f"claim:{encode('clm', claim_id)}",
+        "time": format_time(now),
+        "datacontenttype": "application/json",
+        "dataschema": f"{SCHEMA_BASE}claim.lease_warning/v1.json",
+        "batonchain": None,
+        "batonseq": None,
+        "batontrust": None,
+        "data": {
+            "claim": encode("clm", claim_id),
+            "warning": warning,
+            "ends_at": format_time(ends_at) if ends_at is not None else None,
+            "session": encode("ses", session_id) if session_id is not None else None,
+            "attribution": {"member": encode("mbr", member_id)} if member_id is not None else {},
+            "texts": [],
         },
     }
 

@@ -18,6 +18,7 @@ from pyfly.data import Isolation, transactional
 from baton_protocol.paths import InvalidPathError, InvalidPatternError, covers, keys_overlap, parse_pattern, path_key
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec
+from baton_server.coordination.application.claims_map import ClaimsMap, ClaimsMapView
 from baton_server.coordination.application.commands import (
     BreakClaim,
     CheckAndClaim,
@@ -25,15 +26,24 @@ from baton_server.coordination.application.commands import (
     CheckSpec,
     GetClaim,
     GetClaimQueue,
+    GetClaimsMap,
     ListClaims,
     ReleaseClaim,
     RenewClaim,
     RequestClaim,
     WithdrawClaim,
 )
-from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, Items, Projects
-from baton_server.coordination.application.views import CheckView, ClaimView, ClaimViews, OutcomeView
+from baton_server.coordination.application.ports import ClaimFilter, ClaimHistory, ClaimReader, Items, Projects
+from baton_server.coordination.application.views import (
+    CheckView,
+    ClaimView,
+    ClaimViews,
+    OutcomeView,
+    require_history,
+)
+from baton_server.coordination.application.visibility import readable, readable_projects
 from baton_server.coordination.domain.claims import Claim, ClaimState, ResourceKind
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import Principal
@@ -197,51 +207,82 @@ class CheckAndClaimHandler(CommandHandler[CheckAndClaim, CheckView]):
 @query_handler
 @service
 class GetClaimHandler(QueryHandler[GetClaim, ClaimView]):
-    def __init__(self, reader: ClaimReader, views: ClaimViews, projects: Projects) -> None:
+    def __init__(
+        self, reader: ClaimReader, views: ClaimViews, projects: Projects, history: ClaimHistory | None = None
+    ) -> None:
         super().__init__()
         self._reader = reader
         self._views = views
         self._projects = projects
+        self._history = history
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetClaim) -> ClaimView:
-        claim = await self._reader.get(query.principal.org_id, query.claim_id)
-        if claim is None or not await _visible(self._projects, query.principal, claim):
-            raise NotFound("claim")
-        return await self._views.view(query.principal, claim)
+        claim = await _claim(self._reader, self._history, self._projects, query.principal, query.claim_id, query.moment)
+        return await self._views.view(query.principal, claim, moment=query.moment)
+
+
+async def _claim(
+    reader: ClaimReader,
+    history: ClaimHistory | None,
+    projects: Projects,
+    principal: Principal,
+    claim_id: uuid.UUID,
+    moment: AsOf | None,
+) -> Claim:
+    """The claim the reader may see, now or as of ``moment`` (404 ``did_not_exist_as_of`` when it did not exist
+    then, R51)."""
+    if moment is None:
+        claim = await reader.get(principal.org_id, claim_id)
+    else:
+        claim = await require_history(history).get(principal.org_id, claim_id, moment=moment)
+    if claim is not None and not await _visible(projects, principal, claim):
+        raise NotFound("claim")
+    if claim is None:
+        current = await reader.get(principal.org_id, claim_id) if moment is not None else None
+        if moment is not None and current is not None and await _visible(projects, principal, current):
+            raise NotFound.did_not_exist("claim", moment.committed_at)  # only to a reader who may see it now
+        raise NotFound("claim")
+    return claim
 
 
 @query_handler
 @service
 class GetClaimQueueHandler(QueryHandler[GetClaimQueue, list[ClaimView]]):
-    def __init__(self, reader: ClaimReader, views: ClaimViews, projects: Projects) -> None:
+    def __init__(
+        self, reader: ClaimReader, views: ClaimViews, projects: Projects, history: ClaimHistory | None = None
+    ) -> None:
         super().__init__()
         self._reader = reader
         self._views = views
         self._projects = projects
+        self._history = history
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetClaimQueue) -> list[ClaimView]:
-        claim = await self._reader.get(query.principal.org_id, query.claim_id)
-        if claim is None or not await _visible(self._projects, query.principal, claim):
-            raise NotFound("claim")
-        waiting = [
-            waiter
-            for waiter in await self._reader.queue(query.principal.org_id, claim)
-            if waiter.id != claim.id and waiter.overlaps(claim)
-        ]
+        org_id, moment = query.principal.org_id, query.moment
+        claim = await _claim(self._reader, self._history, self._projects, query.principal, query.claim_id, moment)
+        if moment is None:
+            queue = await self._reader.queue(org_id, claim)
+        else:
+            queue = await require_history(self._history).queue(org_id, claim, moment=moment)
+        waiting = [waiter for waiter in queue if waiter.id != claim.id and waiter.overlaps(claim)]
+        waiting = readable(waiting, await readable_projects(self._projects, query.principal, waiting, shown=[claim]))
         waiting.sort(key=lambda waiter: (waiter.queued_at or waiter.requested_at, waiter.id))
-        return await self._views.views(query.principal, waiting)
+        return await self._views.views(query.principal, waiting, moment=moment)
 
 
 @query_handler
 @service
 class ListClaimsHandler(QueryHandler[ListClaims, Page[ClaimView]]):
-    def __init__(self, reader: ClaimReader, views: ClaimViews, projects: Projects) -> None:
+    def __init__(
+        self, reader: ClaimReader, views: ClaimViews, projects: Projects, history: ClaimHistory | None = None
+    ) -> None:
         super().__init__()
         self._reader = reader
         self._views = views
         self._projects = projects
+        self._history = history
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListClaims) -> Page[ClaimView]:
@@ -256,10 +297,26 @@ class ListClaimsHandler(QueryHandler[ListClaims, Page[ClaimView]]):
             states=wanted.states or tuple(ClaimState),
             source_id=wanted.source_id,
         )
-        page = await self._reader.list(principal.org_id, claim_filter, wanted.page)
+        if query.moment is None:
+            page = await self._reader.list(principal.org_id, claim_filter, wanted.page)
+        else:
+            history = require_history(self._history)
+            page = await history.list(principal.org_id, claim_filter, wanted.page, moment=query.moment)
         kept = [claim for claim in page.items if await _visible(self._projects, principal, claim)]
         kept = [claim for claim in kept if _matches(claim, wanted.covers, wanted.overlaps)]
-        return Page(await self._views.views(principal, kept), page.next_cursor)
+        return Page(await self._views.views(principal, kept, moment=query.moment), page.next_cursor)
+
+
+@query_handler
+@service
+class GetClaimsMapHandler(QueryHandler[GetClaimsMap, ClaimsMapView]):
+    def __init__(self, claims_map: ClaimsMap) -> None:
+        super().__init__()
+        self._map = claims_map
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetClaimsMap) -> ClaimsMapView:
+        return await self._map.read(query.principal, query.request, moment=query.moment)
 
 
 async def _visible_project(projects: Projects, principal: Principal, project_id: uuid.UUID) -> bool:

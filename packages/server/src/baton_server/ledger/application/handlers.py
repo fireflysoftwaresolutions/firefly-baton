@@ -20,13 +20,17 @@ from baton_server.ledger.application.commands import (
     AccountingTime,
     ApproveResult,
     CreateTraceLink,
+    GetFinding,
     GetResult,
+    ListFindings,
     ListResults,
     RecordCheck,
+    RecordFinding,
     RecordResult,
     RejectResult,
     WalkTrace,
 )
+from baton_server.ledger.application.findings import FindingService
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import TraceService
 
@@ -168,3 +172,45 @@ class AccountingExportHandler(QueryHandler[AccountingExport, Body]):
     @transactional(read_only=True)
     async def do_handle(self, query: AccountingExport) -> Body:
         return LedgerBodies.export(await self._accounting.export(query))
+
+
+# -- findings -------------------------------------------------------------------------------------------------------
+
+
+@command_handler
+@service
+class RecordFindingHandler(CommandHandler[RecordFinding, Body]):
+    def __init__(self, findings: FindingService, bodies: LedgerBodies) -> None:
+        super().__init__()
+        self._findings = findings
+        self._bodies = bodies
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RecordFinding) -> Body:
+        return await self._bodies.finding(await self._findings.record_finding(command))
+
+
+@query_handler
+@service
+class GetFindingHandler(QueryHandler[GetFinding, Body]):
+    def __init__(self, findings: FindingService, bodies: LedgerBodies) -> None:
+        super().__init__()
+        self._findings = findings
+        self._bodies = bodies
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetFinding) -> Body:
+        return await self._bodies.finding(await self._findings.get_finding(query))
+
+
+@query_handler
+@service
+class ListFindingsHandler(QueryHandler[ListFindings, Body]):
+    def __init__(self, findings: FindingService, bodies: LedgerBodies) -> None:
+        super().__init__()
+        self._findings = findings
+        self._bodies = bodies
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListFindings) -> Body:
+        return await self._bodies.finding_page(query.principal.org_id, await self._findings.list_findings(query))

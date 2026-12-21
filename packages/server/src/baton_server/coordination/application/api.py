@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,9 +25,23 @@ from baton_server.coordination.application.claims import (
     ClaimSpec,
     HeldToken,
     LostToken,
+    MemberHandover,
 )
-from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, SessionLeases
-from baton_server.coordination.application.views import ClaimViews, ConflictView, queue_length, waiting_by_scope
+from baton_server.coordination.application.ports import (
+    ClaimCounts,
+    ClaimFilter,
+    ClaimHistory,
+    ClaimReader,
+    SessionLeases,
+)
+from baton_server.coordination.application.views import (
+    ClaimViews,
+    ConflictView,
+    queue_length,
+    require_history,
+    waiting_by_scope,
+)
+from baton_server.coordination.application.visibility import readable
 from baton_server.coordination.domain.claims import (
     Claim,
     ClaimEnforcement,
@@ -48,6 +62,7 @@ from baton_server.coordination.domain.policy import (
 )
 from baton_server.coordination.domain.scope import Outcome, PathAnswer, PathCheck
 from baton_server.coordination.domain.targets import SessionTarget
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
@@ -122,13 +137,26 @@ class CoordinationApi:
         reader: ClaimReader,
         clock: DatabaseClock,
         views: Provider[ClaimViews] | None = None,
+        counts: ClaimCounts | None = None,
+        history: ClaimHistory | None = None,
     ) -> None:
         """``views`` is looked up when a read renders claims: the claim views depend, through the references, on
-        execution, which depends on this api, so the container builds this one first."""
+        execution, which depends on this api, so the container builds this one first. ``history`` answers the
+        claims of a past read (a handoff read ``as_of``)."""
         self.claims = claims
         self._reader = reader
         self._clock = clock
         self._views = views
+        self._counts = counts
+        self._history = history
+
+    async def claims_held(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """The team view's ``now.claims_held`` of each member (R31.6), in one read: 0 for a member holding none."""
+        if self._counts is None:
+            raise RuntimeError("coordination was built without the team view's claim counts")
+        wanted = list(dict.fromkeys(member_ids))
+        found = await self._counts.held_by_members(org_id, wanted)
+        return {member: found.get(member, 0) for member in wanted}
 
     # Work item locks (R24)
     async def lock_item(
@@ -191,11 +219,13 @@ class CoordinationApi:
                 found.setdefault(view.claim.holder.session_id, []).append(claim_body(view))
         return found
 
-    async def queue_lengths(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[uuid.UUID, int]:
-        """Each claim's ``queue_length`` (``views.queue_length``), from one read of the waiting claims of their
-        scopes: what the hook's conflict answers report for the claims in the way."""
-        waiting = await waiting_by_scope(self._reader, org_id, claims)
-        return {claim.id: queue_length(claim, waiting.get(claim.scope, [])) for claim in claims}
+    async def queue_lengths(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, int]:
+        """Each claim's ``queue_length`` counting only the waiters the reader may see (D185), from one read of the
+        waiting claims of their scopes: what the hook's conflict answers report for the claims in the way."""
+        waiting = await waiting_by_scope(self._reader, principal.org_id, claims)
+        pool = [waiter for queue in waiting.values() for waiter in queue]
+        visible = await self.claims.readable_projects(principal, pool, shown=claims)
+        return {claim.id: queue_length(claim, readable(waiting.get(claim.scope, []), visible)) for claim in claims}
 
     async def active_claim_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
         """How many live claims the project holds (the note's generated part)."""
@@ -362,6 +392,35 @@ class CoordinationApi:
             park=park,
         )
 
+    async def member_claim_ids(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        """The live claims a member's removal hands over (``hand_over_member`` carries exactly these)."""
+        return await self.claims.member_claim_ids(org_id, member_id, project_ids)
+
+    async def hand_over_member(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        handoff_id: uuid.UUID,
+        *,
+        project_ids: Collection[uuid.UUID] | None,
+        expires_at: dt.datetime,
+        attribution: Attribution,
+    ) -> MemberHandover:
+        """A member's removal (R59.4, UC-22): their claims in the projects go to the receiver as the accepted
+        handoff ``handoff_id`` (stored by the caller), their waiting requests are withdrawn."""
+        return await self.claims.hand_over_member(
+            org_id,
+            member_id,
+            receiver_id,
+            handoff_id,
+            project_ids=project_ids,
+            expires_at=expires_at,
+            attribution=attribution,
+        )
+
     async def return_to_sender(
         self,
         org_id: uuid.UUID,
@@ -404,18 +463,30 @@ class CoordinationApi:
 
     # Reads
     async def claim_bodies(
-        self, principal: Principal, claim_ids: Sequence[uuid.UUID]
+        self, principal: Principal, claim_ids: Sequence[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, dict[str, Any]]:
-        """The contract's ``Claim`` bodies of these claims in any state (a handoff's carried claims), with one batch
-        read of the references they name; unknown ids are absent."""
-        claims = [
-            claim
-            for claim in [await self._reader.get(principal.org_id, claim_id) for claim_id in dict.fromkeys(claim_ids)]
-            if claim is not None
-        ]
-        if not claims:
+        """The contract's ``Claim`` bodies of these claims in any state (a handoff's carried claims) that the reader
+        may see, as they stood at ``moment`` when one is given, with one batch read of the references they name;
+        unknown ids and claims of projects the reader may not see are absent."""
+        wanted = list(dict.fromkeys(claim_ids))
+        if moment is None:
+            batch = await self._reader.many(principal.org_id, wanted)
+            found = [batch[claim_id] for claim_id in wanted if claim_id in batch]
+        else:
+            history = require_history(self._history)
+            past = [await history.get(principal.org_id, claim_id, moment=moment) for claim_id in wanted]
+            found = [claim for claim in past if claim is not None]
+        if not found:
             return {}
-        return {view.claim.id: claim_body(view) for view in await self._require_views().views(principal, claims)}
+        views = self._require_views()
+        claims = readable(found, await views.readable_projects(principal, found))
+        rendered = await views.views(principal, claims, moment=moment) if claims else []
+        return {view.claim.id: claim_body(view) for view in rendered}
+
+    async def claim_projects(self, org_id: uuid.UUID, claim_ids: Sequence[uuid.UUID]) -> frozenset[uuid.UUID]:
+        """The projects these claims belong to (claims of no project add none; unknown ids are skipped)."""
+        claims = await self._reader.many(org_id, list(claim_ids))
+        return frozenset(claim.project_id for claim in claims.values() if claim.project_id is not None)
 
     async def claim(self, org_id: uuid.UUID, claim_id: uuid.UUID) -> Claim:
         claim = await self._reader.get(org_id, claim_id)

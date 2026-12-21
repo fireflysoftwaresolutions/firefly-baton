@@ -3,9 +3,11 @@
 
 Every record keeps its whole attribution in its own columns (``shared.persistence.attribution``). A result's
 commit SHA, file path and blob hash are read from the stored generated columns of revision 0018, because ``->>``
-is not leakproof and no index on a ``details`` expression can serve a query under the tenant policy. The walk is the
-data model's hot query form: a recursive CTE whose every step is a ``LATERAL`` union of the edge's from side and
-its to side, so each side reads its own index.
+is not leakproof and no index on a ``details`` expression can serve a query under the tenant policy; for the same
+reason a dataset version stores its dataset's canonical text (``dataset_key``, revision 0033), written here with the
+result. The walk is the data model's hot query form: a recursive CTE whose every step is a ``LATERAL`` union of the
+edge's from side and its to side, so each side reads its own index. Findings keep their citations in their own
+rows; their statement and quotes are texts, and an erased one reads as None.
 """
 
 from __future__ import annotations
@@ -36,20 +38,26 @@ from sqlalchemy import (
     update,
     values,
 )
-from sqlalchemy.dialects.postgresql import Range, distinct_on
+from sqlalchemy.dialects.postgresql import JSONB, Range, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from baton_protocol.ids import decode
 from baton_server.ledger.adapters.persistence.models import (
     ActiveIntervalModel,
     ApprovalModel,
+    CheckCitationOutcomeModel,
     CheckModel,
+    CitationModel,
+    FindingModel,
     ResultModel,
     TraceEdgeModel,
 )
 from baton_server.ledger.application.ports import (
     ApprovalRepository,
     CheckRepository,
+    FindingMark,
+    FindingQuery,
+    FindingRepository,
     IntervalQuery,
     IntervalStore,
     ResultQuery,
@@ -62,9 +70,18 @@ from baton_server.ledger.application.ports import (
 from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
 from baton_server.ledger.domain.approvals import Approval, TargetKind, Verdict
 from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.findings import (
+    Citation,
+    CitationCheck,
+    CitationOutcome,
+    CitationTarget,
+    Confidence,
+    Finding,
+)
 from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType, Relation
 from baton_server.ledger.domain.results import (
     CheckOutcome,
+    DatasetRef,
     Result,
     ResultDetails,
     ResultKind,
@@ -76,7 +93,13 @@ from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
-from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
+from baton_server.shared.persistence.records import (
+    required_text_id,
+    text_fields,
+    text_id,
+    unerased_text_fields,
+    write_versioned,
+)
 
 SUPERSEDED = literal_column(f"'{ResultState.SUPERSEDED.value}'")
 RETRACTS = literal_column(f"'{Relation.RETRACTS.value}'")
@@ -117,10 +140,17 @@ def _result(row: ResultModel) -> Result:
         superseded_by_result_id=row.superseded_by_result_id,
         self_approved_single_member=row.self_approved_single_member,
         version=row.version,
+        kind_ref=row.kind_ref,
     )
 
 
+def _dataset_key(dataset: DatasetRef) -> ColumnElement[str]:
+    """The dataset's canonical text as PostgreSQL writes ``jsonb`` (``dataset_key``): equal for equal datasets."""
+    return cast(literal(dataset.to_json(), JSONB), Text)
+
+
 def _result_values(result: Result) -> dict[str, Any]:
+    dataset = result.details.dataset if result.kind is ResultKind.DATASET_VERSION else None
     return {
         **attribution_columns(result.producer),
         "org_id": result.org_id,
@@ -139,6 +169,8 @@ def _result_values(result: Result) -> dict[str, Any]:
         "superseded_by_result_id": result.superseded_by_result_id,
         "self_approved_single_member": result.self_approved_single_member,
         "recorded_at": result.recorded_at,
+        "kind_ref": result.kind_ref,
+        "dataset_key": _dataset_key(dataset) if dataset is not None else None,
     }
 
 
@@ -215,7 +247,7 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
             if query.projectless:
                 visible.append(root.project_id.is_(None))
             criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
-            for name in ("project_id", "item_id", "activity_id"):
+            for name in ("project_id", "item_id", "activity_id", "step_id"):
                 value = getattr(query, name)
                 if value is not None:
                     criteria.append(getattr(root, name) == value)
@@ -300,6 +332,29 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
             criteria.append(ResultModel.file_hash == content_hash)
         return await self._where(*criteria, order=[ResultModel.recorded_at.desc()], limit=limit)
 
+    async def newest_dataset_versions(
+        self, org_id: uuid.UUID, datasets: Collection[DatasetRef]
+    ) -> Mapping[DatasetRef, Result]:
+        """The newest live ``dataset_version`` of each dataset by ``(recorded_at, id)``: one probe of
+        ``results_dataset_ix`` per dataset (R44.5); datasets without one are absent."""
+        wanted = list(dict.fromkeys(datasets))
+        if not wanted:
+            return {}
+        key = ResultModel.dataset_key
+        statement = (
+            select(ResultModel)
+            .where(ResultModel.org_id == org_id, key.in_([_dataset_key(d) for d in wanted]), _live())
+            .ext(distinct_on(key))
+            .order_by(key, ResultModel.recorded_at.desc(), ResultModel.id)
+            .execution_options(populate_existing=True)
+        )
+        found: dict[DatasetRef, Result] = {}
+        for row in await self._require_session().scalars(statement):
+            result = _result(row)
+            if result.details.dataset is not None:
+                found[result.details.dataset] = result
+        return found
+
     async def commit_shas_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> Sequence[str]:
         """The SHAs of the session's live commit results, oldest first (``results_session_ix``)."""
         rows = await self._require_session().scalars(
@@ -336,6 +391,10 @@ class SqlChecks(Repository[CheckModel, tuple[uuid.UUID, uuid.UUID]], CheckReposi
                 output_sha256=bytes(row.output_sha256).hex() if row.output_sha256 is not None else None,
                 summary=texts[row.summary_text_id] if row.summary_text_id is not None else None,
                 ran_by=attribution_of(org_id, row, prefix=RAN_BY),
+                kind=row.kind,
+                kind_ref=row.kind_ref,
+                evidence=dict(row.evidence or {}),
+                independent=bool(row.independent),
             )
             for row in rows
         ]
@@ -352,6 +411,10 @@ class SqlChecks(Repository[CheckModel, tuple[uuid.UUID, uuid.UUID]], CheckReposi
                 output_sha256=bytes.fromhex(check.output_sha256) if check.output_sha256 is not None else None,
                 summary_text_id=text_id(check.summary, "checks.summary_text_id"),
                 ran_at=check.ran_at,
+                kind=check.kind,
+                kind_ref=check.kind_ref,
+                evidence=dict(check.evidence),
+                independent=check.independent,
             )
         )
 
@@ -406,6 +469,7 @@ class SqlApprovals(Repository[ApprovalModel, tuple[uuid.UUID, uuid.UUID]], Appro
                 created_at=row.created_at,
                 covers_version=row.covers_version,
                 evidence_check_ids=tuple(row.evidence_check_ids or ()),
+                evidence_result_ids=tuple(row.evidence_result_ids or ()),
                 reason=texts[row.reason_text_id] if row.reason_text_id is not None else None,
                 self_approved_single_member=row.self_approved_single_member,
             )
@@ -423,6 +487,7 @@ class SqlApprovals(Repository[ApprovalModel, tuple[uuid.UUID, uuid.UUID]], Appro
                 verdict=approval.verdict.value,
                 covers_version=approval.covers_version,
                 evidence_check_ids=list(approval.evidence_check_ids),
+                evidence_result_ids=list(approval.evidence_result_ids),
                 reason_text_id=text_id(approval.reason, "approvals.reason_text_id"),
                 self_approved_single_member=approval.self_approved_single_member,
                 created_at=approval.created_at,
@@ -460,6 +525,256 @@ class SqlApprovals(Repository[ApprovalModel, tuple[uuid.UUID, uuid.UUID]], Appro
             )
         )
         return {approval.id: approval for approval in await self._approvals(org_id, rows)}
+
+
+# -- findings and citations --------------------------------------------------------------------------------------
+_MISSING = (CitationOutcome.GONE.value, CitationOutcome.UNREACHABLE.value)
+
+
+def _citation(row: CitationModel, texts: Mapping[uuid.UUID, Any]) -> Citation:
+    def text(text_id_: uuid.UUID | None) -> Any:
+        return texts.get(text_id_) if text_id_ is not None else None
+
+    return Citation(
+        id=row.id,
+        finding_result_id=row.finding_result_id,
+        ordinal=row.ordinal,
+        target=CitationTarget(uri=row.target_uri, doi=row.doi, result_id=row.target_result_id),
+        retrieved_at=row.client_retrieved_at,
+        quote_sha256=bytes(row.quote_sha256).hex(),
+        exact=text(row.exact_text_id),
+        prefix=text(row.prefix_text_id),
+        suffix=text(row.suffix_text_id),
+        etag=row.etag,
+        last_modified=row.last_modified,
+        part=row.part,
+        archive_url=row.archive_url,
+        archive_at=row.client_archive_at,
+        latest_outcome=CitationOutcome(row.latest_outcome) if row.latest_outcome is not None else None,
+        latest_check_id=row.latest_check_id,
+        latest_checked_at=row.latest_checked_at,
+    )
+
+
+def _citation_values(org_id: uuid.UUID, citation: Citation) -> dict[str, Any]:
+    target = citation.target
+    return {
+        "org_id": org_id,
+        "id": citation.id,
+        "finding_result_id": citation.finding_result_id,
+        "ordinal": citation.ordinal,
+        "target_uri": target.uri,
+        "doi": target.doi,
+        "target_result_id": target.result_id,
+        "target_key": citation.target_key,
+        "part": dict(citation.part) if citation.part is not None else None,
+        "client_retrieved_at": citation.retrieved_at,
+        "etag": citation.etag,
+        "last_modified": citation.last_modified,
+        "exact_text_id": text_id(citation.exact, "citations.exact_text_id"),
+        "prefix_text_id": text_id(citation.prefix, "citations.prefix_text_id"),
+        "suffix_text_id": text_id(citation.suffix, "citations.suffix_text_id"),
+        "quote_sha256": bytes.fromhex(citation.quote_sha256),
+        "archive_url": citation.archive_url,
+        "client_archive_at": citation.archive_at,
+        "latest_outcome": citation.latest_outcome.value if citation.latest_outcome is not None else None,
+        "latest_check_id": citation.latest_check_id,
+        "latest_checked_at": citation.latest_checked_at,
+    }
+
+
+def _cited(where: ColumnElement[bool]) -> ColumnElement[bool]:
+    """A citation of the finding row in the outer query that meets ``where``."""
+    return (
+        select(CitationModel.id)
+        .where(
+            CitationModel.org_id == FindingModel.org_id,
+            CitationModel.finding_result_id == FindingModel.result_id,
+            where,
+        )
+        .exists()
+    )
+
+
+@repository
+class SqlFindings(Repository[FindingModel, tuple[uuid.UUID, uuid.UUID]], FindingRepository):
+    """Findings and their citations (R44.1, ADR 0032); a finding's result row is ``SqlResults``', written first in
+    the same unit. A fact check's outcomes are insert-only rows; the latest outcome of each citation an independent
+    check covered is kept on the citation, which the marks read."""
+
+    async def add(self, finding: Finding) -> None:
+        session = self._require_session()
+        await session.execute(
+            insert(FindingModel).values(
+                org_id=finding.org_id,
+                result_id=finding.id,
+                statement_text_id=required_text_id(finding.statement, "findings.statement_text_id"),
+                confidence=finding.confidence.value if finding.confidence is not None else None,
+                topic=finding.topic,
+                project_id=finding.project_id,
+            )
+        )
+        if finding.citations:
+            await session.execute(
+                insert(CitationModel).values([_citation_values(finding.org_id, c) for c in finding.citations])
+            )
+
+    async def _findings(self, org_id: uuid.UUID, rows: Sequence[FindingModel]) -> list[Finding]:
+        if not rows:
+            return []
+        session = self._require_session()
+        citation_rows = list(
+            await session.scalars(
+                select(CitationModel)
+                .where(
+                    CitationModel.org_id == org_id,
+                    CitationModel.finding_result_id.in_([row.result_id for row in rows]),
+                )
+                .order_by(CitationModel.finding_result_id, CitationModel.ordinal)
+            )
+        )
+        texts = await unerased_text_fields(
+            session,
+            org_id,
+            [row.statement_text_id for row in rows]
+            + [text_id_ for c in citation_rows for text_id_ in (c.exact_text_id, c.prefix_text_id, c.suffix_text_id)],
+        )
+        cited: dict[uuid.UUID, list[Citation]] = {}
+        for c in citation_rows:
+            cited.setdefault(c.finding_result_id, []).append(_citation(c, texts))
+        return [
+            Finding(
+                id=row.result_id,
+                org_id=row.org_id,
+                statement=texts.get(row.statement_text_id),
+                project_id=row.project_id,
+                confidence=Confidence(row.confidence) if row.confidence is not None else None,
+                topic=row.topic,
+                citations=cited.get(row.result_id, []),
+            )
+            for row in rows
+        ]
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Finding | None:
+        found = await self.many(org_id, [result_id])
+        return found.get(result_id)
+
+    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Finding]:
+        if not result_ids:
+            return {}
+        rows = list(
+            await self._require_session().scalars(
+                select(FindingModel).where(FindingModel.org_id == org_id, FindingModel.result_id.in_(list(result_ids)))
+            )
+        )
+        return {finding.id: finding for finding in await self._findings(org_id, rows)}
+
+    async def list(self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest) -> Page[Finding]:
+        """``listFindings``: the result's ``recorded_at`` descending, then id, in pages; findings of the visible
+        projects, and those without a project when ``projectless``."""
+        projects = list(query.visible_projects)
+        if not projects and not query.projectless:
+            return Page([], None)
+        after = position(page, ResultModel, org_id=org_id, sort_property="recorded_at")
+        visible: list[ColumnElement[bool]] = []
+        if projects:
+            visible.append(FindingModel.project_id.in_(projects))
+        if query.projectless:
+            visible.append(FindingModel.project_id.is_(None))
+        criteria: list[ColumnElement[bool]] = [FindingModel.org_id == org_id, or_(*visible)]
+        if query.project_id is not None:
+            criteria.append(FindingModel.project_id == query.project_id)
+        if query.topic is not None:
+            criteria.append(FindingModel.topic == query.topic)
+        if query.item_id is not None:
+            criteria.append(ResultModel.item_id == query.item_id)
+        if query.step_id is not None:
+            criteria.append(ResultModel.step_id == query.step_id)
+        if query.cites is not None:
+            criteria.append(_cited(CitationModel.target_key == query.cites))
+        if query.mark is FindingMark.SOURCE_CHANGED:
+            criteria.append(_cited(CitationModel.latest_outcome == CitationOutcome.CHANGED.value))
+        elif query.mark is FindingMark.SOURCE_MISSING:
+            criteria.append(_cited(CitationModel.latest_outcome.in_(_MISSING)))
+        elif query.mark is FindingMark.UNCHECKED:
+            criteria.append(~_cited(CitationModel.latest_outcome.is_not(None)))
+        if after is not None:
+            last_at, last_id = after.keys["recorded_at"], after.keys["id"]
+            criteria.append(ResultModel.recorded_at <= last_at)  # starts the index range at the cursor
+            criteria.append(
+                or_(
+                    ResultModel.recorded_at < last_at,
+                    and_(ResultModel.recorded_at == last_at, FindingModel.result_id > last_id),
+                )
+            )
+        rows = list(
+            (
+                await self._require_session().execute(
+                    select(FindingModel, ResultModel.recorded_at)
+                    .join(
+                        ResultModel,
+                        and_(ResultModel.org_id == FindingModel.org_id, ResultModel.id == FindingModel.result_id),
+                    )
+                    .where(*criteria)
+                    .order_by(ResultModel.recorded_at.desc(), FindingModel.result_id)
+                    .limit(page.limit + 1)
+                )
+            ).all()
+        )
+        kept = rows[: page.limit]
+        items = await self._findings(org_id, [row[0] for row in kept])
+        if len(rows) <= page.limit:
+            return Page(items, None)
+        last_row, last_at = kept[-1]
+        return Page(items, Cursor((last_at.isoformat(),), last_row.result_id).encode())
+
+    async def citations(self, org_id: uuid.UUID, citation_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Citation]:
+        if not citation_ids:
+            return {}
+        session = self._require_session()
+        rows = list(
+            await session.scalars(
+                select(CitationModel).where(CitationModel.org_id == org_id, CitationModel.id.in_(list(citation_ids)))
+            )
+        )
+        texts = await unerased_text_fields(
+            session, org_id, [i for c in rows for i in (c.exact_text_id, c.prefix_text_id, c.suffix_text_id)]
+        )
+        return {row.id: _citation(row, texts) for row in rows}
+
+    async def record_check(
+        self, org_id: uuid.UUID, check_id: uuid.UUID, outcomes: Sequence[CitationCheck], latest: Sequence[Citation]
+    ) -> None:
+        session = self._require_session()
+        if outcomes:
+            await session.execute(
+                insert(CheckCitationOutcomeModel).values(
+                    [
+                        {
+                            "org_id": org_id,
+                            "check_id": check_id,
+                            "citation_id": outcome.citation_id,
+                            "outcome": outcome.outcome.value,
+                            "observed_sha256": bytes.fromhex(outcome.observed_sha256)
+                            if outcome.observed_sha256 is not None
+                            else None,
+                            "http_status": outcome.http_status,
+                        }
+                        for outcome in outcomes
+                    ]
+                )
+            )
+        for citation in latest:
+            await session.execute(
+                update(CitationModel)
+                .where(CitationModel.org_id == org_id, CitationModel.id == citation.id)
+                .values(
+                    latest_outcome=citation.latest_outcome.value if citation.latest_outcome is not None else None,
+                    latest_check_id=citation.latest_check_id,
+                    latest_checked_at=citation.latest_checked_at,
+                )
+                .execution_options(synchronize_session=False)
+            )
 
 
 # -- the trace graph ----------------------------------------------------------------------------------------------

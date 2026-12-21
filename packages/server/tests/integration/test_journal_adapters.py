@@ -18,6 +18,7 @@ from baton_server.journal.adapters.persistence import (
     RetentionRepository,
     TextRepository,
 )
+from baton_server.journal.adapters.persistence.positions import SqlPositions
 from baton_server.journal.application.api import TextWriter
 from baton_server.journal.application.ports import (
     ChainReader,
@@ -31,10 +32,13 @@ from baton_server.journal.domain.entries import ClientInfo, Entry, JournalPath, 
 from baton_server.journal.domain.verification import Checkpoint, CheckpointReason
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import ChainKind, ChainRef, DomainEvent, TextField
-from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.pagination import Cursor, PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence import positions
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (JournalRepository, ChainRepository, TextRepository, CheckpointRepository, RetentionRepository)
@@ -70,7 +74,15 @@ def settings(org: Any) -> TransactionSettings:
     return TransactionSettings(org.id, org.member_id, "journal")
 
 
-async def append_one(org: Any, chain: ChainRef, event: DomainEvent, *, paths: tuple[JournalPath, ...] = ()) -> Entry:
+async def append_one(
+    org: Any,
+    chain: ChainRef,
+    event: DomainEvent,
+    *,
+    paths: tuple[JournalPath, ...] = (),
+    member_id: uuid.UUID | None = None,
+    trust: TrustLevel = TrustLevel.DEVICE_HOOK,
+) -> Entry:
     chain_id = await port.chain_id(org.id, chain)
     head = await port.lock_head(org.id, chain_id)
     entry = seal(
@@ -81,7 +93,7 @@ async def append_one(org: Any, chain: ChainRef, event: DomainEvent, *, paths: tu
         recorded_at=await clock.now(),
         project_id=org.project_id if chain.kind is ChainKind.PROJECT else None,
         attribution=Attribution(
-            org.id, TrustLevel.DEVICE_HOOK, member_id=org.member_id, agent_id=org.agent_id, device_id=org.device_id
+            org.id, trust, member_id=member_id or org.member_id, agent_id=org.agent_id, device_id=org.device_id
         ),
         text_ids=[uuid.uuid4() for _ in event.texts],
         client=ClientInfo(seq=7, time=dt.datetime(2026, 12, 21, 9, 30, tzinfo=dt.UTC), outage=True),
@@ -305,3 +317,247 @@ async def test_retention_removes_nothing_newer_than_its_cutoff_and_reports_the_p
     result = await in_unit(settings(organization), work)
     assert (result.removed, result.through_seq) == (0, 0)
     assert await in_unit(settings(organization), lambda: gateway.legal_hold(organization.id)) is False
+
+
+async def test_a_limited_reader_reads_the_projects_it_may_see_and_its_own_entries_and_trust_filters(
+    journal: ApplicationContext, organization: Any
+) -> None:
+    colleague = uuid.uuid4()
+    project, org_chain = ChainRef.project(organization.project_id), ChainRef.organization(organization.id)
+
+    in_project, own, others = [  # three commands, so three transaction times
+        await in_unit(settings(organization), lambda write=write: write())
+        for write in (
+            lambda: append_one(organization, project, claim_granted(1), member_id=colleague),
+            lambda: append_one(organization, org_chain, claim_granted(2)),  # the reader's own, in no project
+            lambda: append_one(
+                organization, org_chain, claim_granted(3), member_id=colleague, trust=TrustLevel.CONSOLE
+            ),
+        )
+    ]
+
+    async def listed(**query: Any) -> list[uuid.UUID]:
+        found = await in_unit(
+            settings(organization),
+            lambda: reader.entries(organization.id, EntryQuery(**query), PageRequest(limit=100)),
+        )
+        return [entry.id for entry in found.items if entry.id in (in_project.id, own.id, others.id)]
+
+    me = organization.member_id
+    assert await listed(readable_projects=frozenset({organization.project_id}), readable_member=me) == [
+        own.id,
+        in_project.id,
+    ]
+    assert await listed(readable_projects=frozenset(), readable_member=me) == [own.id]
+    assert await listed(readable_projects=frozenset()) == []
+    assert await listed() == [others.id, own.id, in_project.id]
+    assert await listed(trust=TrustLevel.CONSOLE.value) == [others.id]
+
+
+async def head_position(org: Any) -> int:
+    async def read() -> int:
+        async with unit_session() as session:
+            return await positions.head(session, org.id)
+
+    return await in_unit(settings(org), read, read_only=True)
+
+
+async def test_as_of_a_position_reads_entries_heads_and_checkpoints_as_they_were(
+    journal: ApplicationContext, organization: Any
+) -> None:
+    chain = ChainRef.project(organization.project_id)
+    first = await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(1)))
+    at_first = await head_position(organization)
+    second = await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(2)))
+    store = CheckpointRepository()
+
+    def checkpoint(entry: Entry, issued_at: dt.datetime) -> Checkpoint:
+        return Checkpoint(
+            organization.id,
+            uuid.uuid4(),
+            entry.chain_id,
+            ChainKind.PROJECT,
+            CheckpointReason.HOURLY,
+            1,
+            "0" * 64,
+            entry.seq,
+            entry.hash,
+            issued_at,
+            None,
+        )
+
+    covering_first = checkpoint(first, first.recorded_at)
+    covering_second = checkpoint(second, first.recorded_at)  # covers an entry the chain did not have then
+    issued_later = checkpoint(first, first.recorded_at + dt.timedelta(days=1))
+
+    async def add() -> None:
+        for made in (covering_first, covering_second, issued_later):
+            await store.add(made)
+
+    await in_unit(settings(organization), add)
+    query = EntryQuery(project_id=organization.project_id)
+
+    async def read(position: int | None) -> tuple[Any, ...]:
+        entries = await reader.entries(organization.id, query, PageRequest(limit=10), position=position)
+        chain_now = await reader.chain(organization.id, first.chain_id, position=position)
+        chains = await reader.chains(organization.id, PageRequest(limit=100), position=position)
+        listed = await store.list(organization.id, first.chain_id, PageRequest(limit=10), position=position)
+        return (
+            [entry.id for entry in entries.items],
+            chain_now.head.seq if chain_now is not None else None,
+            {summary.id: summary.head.seq for summary in chains.items}.get(first.chain_id),
+            {checkpoint.id for checkpoint in listed.items},
+        )
+
+    then = await in_unit(settings(organization), lambda: read(at_first), read_only=True, snapshot=True)
+    now = await in_unit(settings(organization), lambda: read(None), read_only=True, snapshot=True)
+    assert then == ([first.id], first.seq, first.seq, {covering_first.id})
+    assert now == (
+        [second.id, first.id],
+        second.seq,
+        second.seq,
+        {covering_first.id, covering_second.id, issued_later.id},
+    )
+    before_any = await in_unit(settings(organization), lambda: read(0), read_only=True, snapshot=True)
+    assert before_any == ([], None, None, set())
+
+
+async def test_the_extent_answers_the_head_and_the_oldest_kept_position_with_its_time(
+    baton: Any, journal: ApplicationContext, organization: Any
+) -> None:
+    chain = ChainRef.project(organization.project_id)
+    await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(1)))
+    extent = await in_unit(settings(organization), lambda: SqlPositions().extent(organization.id), read_only=True)
+    async with baton.connect() as connection:
+        expected = await connection.fetchrow(
+            "SELECT max(position) AS head, min(position) AS oldest, "
+            "(SELECT committed_at FROM baton.journal_transactions WHERE org_id = $1 ORDER BY position LIMIT 1) AS at "
+            "FROM baton.journal_transactions WHERE org_id = $1",
+            organization.id,
+        )
+    assert (extent.head, extent.oldest, extent.oldest_committed_at) == (
+        expected["head"],
+        expected["oldest"],
+        expected["at"],
+    )
+    assert extent.head > extent.oldest >= 1  # the organization's creation and the entry are two positions
+    empty = await in_unit(settings(organization), lambda: SqlPositions().extent(uuid.uuid4()), read_only=True)
+    assert (empty.head, empty.oldest, empty.oldest_committed_at) == (0, 0, None)
+
+
+# -- the commit-position order of listJournalEntries -------------------------------------------------------------
+LABEL_ENTRY = (
+    "INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, subject_id, "
+    "trust, payload, prev_hash, hash) VALUES ($1, $2, $3, now(), $4, 'label.created', 'label', $5, 'console', '{}', "
+    "$6, sha256(convert_to($5, 'UTF8')))"
+)
+
+
+async def new_chain(baton: Any, org: Any) -> uuid.UUID:
+    """A chain of its own (an initiative's), so concurrent writers never wait on one head."""
+    chain, initiative = uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.initiatives (org_id, id, slug, name) VALUES ($1, $2, $3, 'Survey of grid operators')",
+            org.id,
+            initiative,
+            f"survey-{initiative.hex[:8]}",
+        )
+        await connection.execute(
+            "INSERT INTO baton.journal_chains (org_id, id, kind, initiative_id) VALUES ($1, $2, 'initiative', $3)",
+            org.id,
+            chain,
+            initiative,
+        )
+    return chain
+
+
+async def label_entry(connection: Any, org: Any, chain: uuid.UUID) -> uuid.UUID:
+    """One label entry at the head of ``chain``, in the connection's open transaction; its id."""
+    head = await connection.fetchrow("SELECT seq, hash FROM baton.baton_journal_lock_head($1)", chain)
+    entry_id, seq = uuid.uuid4(), int(head["seq"]) + 1
+    await connection.execute(LABEL_ENTRY, org.id, chain, seq, entry_id, f"{chain}:{seq}", head["hash"])
+    return entry_id
+
+
+async def labels(org: Any, page: PageRequest, **query: Any) -> Any:
+    return await in_unit(
+        settings(org), lambda: reader.entries(org.id, EntryQuery(subject_type="label", **query), page), read_only=True
+    )
+
+
+async def test_entries_list_in_commit_order_when_a_transaction_that_began_first_commits_last(
+    baton: Any, journal: ApplicationContext, organization: Any
+) -> None:
+    first_chain, second_chain = await new_chain(baton, organization), await new_chain(baton, organization)
+    async with baton.connect("baton_app") as early, baton.connect("baton_app") as late:
+        began = early.transaction()
+        await began.start()
+        await early.execute("SELECT set_config('baton.org_id', $1, true)", str(organization.id))
+        began_first = await label_entry(early, organization, first_chain)
+        async with late.transaction():
+            await late.execute("SELECT set_config('baton.org_id', $1, true)", str(organization.id))
+            began_last = await label_entry(late, organization, second_chain)
+            committed_first = await late.fetchval("SELECT baton.baton_commit_position()")
+        committed_last = await early.fetchval("SELECT baton.baton_commit_position()")
+        await began.commit()
+    assert committed_last > committed_first
+    found = await labels(organization, PageRequest(limit=10))
+    times = {entry.id: entry.recorded_at for entry in found.items}
+    assert times[began_first] < times[began_last]  # recorded in the other order
+    assert [entry.id for entry in found.items] == [began_first, began_last]
+    assert found.next_cursor is None
+
+
+async def test_a_cursor_walks_the_positions_one_by_one_then_the_entries_without_a_position(
+    baton: Any, journal: ApplicationContext, organization: Any
+) -> None:
+    chain = await new_chain(baton, organization)
+    written = []
+    for _ in range(3):  # three commands: three positions, newest last
+        async with baton.transaction("baton_app", organization.id) as connection:
+            written.append(await label_entry(connection, organization, chain))
+    async with baton.transaction("baton_app", organization.id) as connection:  # one command, two entries
+        two = [await label_entry(connection, organization, chain) for _ in range(2)]
+    legacy_chain = await new_chain(baton, organization)
+    async with baton.connect() as connection, connection.transaction():
+        # rows written before positions existed: no transaction, recorded by the oldest kept position
+        await connection.execute("SET LOCAL session_replication_role = replica")
+        oldest = await connection.fetchval(
+            "SELECT committed_at FROM baton.journal_transactions WHERE org_id = $1 ORDER BY position LIMIT 1",
+            organization.id,
+        )
+        legacy = []
+        for seq in (1, 2):
+            entry_id = uuid.uuid4()
+            await connection.execute(
+                "INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, "
+                "subject_id, trust, payload, prev_hash, hash, txn_id) VALUES ($1, $2, $3, $4, $5, 'label.created', "
+                "'label', 'legacy', 'imported', '{}', $6, $6, NULL)",
+                organization.id,
+                legacy_chain,
+                seq,
+                oldest,
+                entry_id,
+                bytes(32),
+            )
+            legacy.append(entry_id)
+    walked: list[uuid.UUID] = []
+    page = await labels(organization, PageRequest(limit=2))
+    pages = 1
+    walked.extend(entry.id for entry in page.items)
+    while page.next_cursor is not None:
+        page = await labels(organization, PageRequest.of(2, page.next_cursor))
+        walked.extend(entry.id for entry in page.items)
+        pages += 1
+    # one transaction's entries newest sequence first; positions newest first; then the rows without a position
+    assert walked == [two[1], two[0], written[2], written[1], written[0], legacy[1], legacy[0]]
+    assert pages == 4
+    everything = await labels(organization, PageRequest(limit=500))
+    assert [entry.id for entry in everything.items] == walked
+
+
+async def test_an_entry_cursor_of_another_form_is_refused(journal: ApplicationContext, organization: Any) -> None:
+    by_time = Cursor(("2026-12-21T09:00:00+00:00",), uuid.uuid4()).encode()
+    with pytest.raises(ValidationFailed, match="cursor"):
+        await labels(organization, PageRequest.of(10, by_time))

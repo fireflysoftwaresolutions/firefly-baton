@@ -1,5 +1,9 @@
-"""Results, checks and approvals (R33): the use cases behind recordResult, recordCheck, approveResult,
+"""Results, checks and approvals (R33, R44): the use cases behind recordResult, recordCheck, approveResult,
 rejectResult, getResult and listResults, and what other contexts record through the ledger's API.
+
+Result and check kinds are registry data: each write names, or resolves to, the exact version of its kind, whose
+schema validates the details or the evidence (ADR 0032, ADR 0033). A fact check re-checks a finding's citations as its
+client observed them, and an independent one becomes each citation's latest outcome, which the marks are read from.
 
 Every method runs in the handler's ``@transactional`` unit: it checks the caller, changes the records, appends one
 journal entry per entry draft on the project's chain (the organization's for a result without a project) and
@@ -11,11 +15,13 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any, cast
 
-from pyfly.container import service
+from pyfly.container import Provider, service
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode, is_typeid
+from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry, Journal
 from baton_server.ledger.application.access import LedgerAccess, require_scope
 from baton_server.ledger.application.commands import (
@@ -26,33 +32,50 @@ from baton_server.ledger.application.commands import (
     RecordResult,
     RejectResult,
 )
+from baton_server.ledger.application.marks import MarkReader
 from baton_server.ledger.application.ports import (
     ApprovalRepository,
     CheckRepository,
     Directory,
     Execution,
+    FindingRepository,
     ResultQuery,
     ResultRepository,
     TraceEdge,
     TraceGraph,
+    WalkQuery,
 )
 from baton_server.ledger.application.views import ApprovalView, CheckView, Contribution, ResultView
-from baton_server.ledger.domain.approvals import Approval, ApprovalRules, Producer, TargetKind, Verdict, self_approved
-from baton_server.ledger.domain.checks import Check
-from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
+from baton_server.ledger.domain.approvals import (
+    Approval,
+    ApprovalRules,
+    EvidenceKind,
+    Producer,
+    TargetKind,
+    Verdict,
+    self_approved,
+)
+from baton_server.ledger.domain.checks import COMMAND_KINDS, Check, CheckKind, independent_of, safe_command
+from baton_server.ledger.domain.findings import Citation, CitationCheck, fact_check_outcome, observe
+from baton_server.ledger.domain.marks import Mark, merged
+from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType, Relation, check_edge
 from baton_server.ledger.domain.results import (
+    CheckOutcome,
+    KindDefinition,
     Result,
     ResultDetails,
     ResultKind,
     ResultLinks,
     ResultState,
     SupersedeReason,
+    pull_request_number,
 )
 from baton_server.ledger.domain.values import REASON_LIMIT, parse_enum
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.registry.application.api import RegistryApi
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -61,6 +84,18 @@ from baton_server.work.application.api import ItemDirectory
 
 SUMMARY_LIMIT = 2_000
 TEAM_VIEW_LIMIT = 5_000
+STEP_RESULTS_LIMIT = 500
+
+
+def _bad(pointer: str, message: str) -> ValidationFailed:
+    return ValidationFailed(message, errors=[(pointer, message)])
+
+
+def wire_id(value: Any, prefix: str, pointer: str) -> uuid.UUID:
+    """A TypeID the registry already checked the pattern of, as its UUID."""
+    if not isinstance(value, str) or not is_typeid(value, prefix):
+        raise _bad(pointer, f"a {prefix}_ id")
+    return decode(value, prefix)
 
 
 def chain_of(org_id: uuid.UUID, project_id: uuid.UUID | None) -> ChainRef:
@@ -87,6 +122,9 @@ class ResultService:
         items: ItemDirectory,
         execution: Execution,
         directory: Directory,
+        registry: RegistryApi,
+        findings: Provider[FindingRepository],
+        marks: MarkReader,
     ) -> None:
         self._results = results
         self._checks = checks
@@ -99,6 +137,9 @@ class ResultService:
         self._items = items
         self._execution = execution
         self._directory = directory
+        self._registry = registry
+        self._findings = findings
+        self._marks = marks
 
     # -- shared steps --------------------------------------------------------------------------------------------
 
@@ -163,35 +204,44 @@ class ResultService:
         checks = await self._checks.for_results(org_id, ids)
         approvals = await self._approvals.for_targets(org_id, TargetKind.RESULT, ids)
         items = await self._items.item_summaries(org_id, {r.item_id for r in results if r.item_id is not None})
+        marks = await self._marks.marks(org_id, results, frozenset(await self._access.roles(principal)))
         return [
             ResultView(
                 result,
                 checks.get(result.id, []),
                 [ApprovalView(a, encode("res", result.id)) for a in approvals.get(result.id, [])],
                 items[result.item_id].human_id if result.item_id is not None and result.item_id in items else None,
+                marks.get(result.id, ()),
             )
             for result in results
         ]
 
     # -- results -------------------------------------------------------------------------------------------------
 
-    async def _links(self, principal: Principal, command: RecordResult) -> tuple[ResultLinks, str | None]:
-        project_id = command.project_id
+    async def links_of(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID | None,
+        item: str | None,
+        activity_id: uuid.UUID | None,
+        step_id: uuid.UUID | None,
+    ) -> tuple[ResultLinks, str | None]:
+        """The work a new result belongs to (R33.2): its project from the item, activity or step it names."""
         item_id: uuid.UUID | None = None
-        if command.item is not None:
-            found = (await self._items.items_by_human_id(principal.org_id, [command.item])).get(command.item)
+        if item is not None:
+            found = (await self._items.items_by_human_id(principal.org_id, [item])).get(item)
             if found is None:
                 raise NotFound("item")
             item_id = found.id
             project_id = self._same_project(project_id, found.project_id, "/item")
-        if command.activity_id is not None or command.step_id is not None:
-            site = await self._execution.site(principal, activity_id=command.activity_id, step_id=command.step_id)
+        if activity_id is not None or step_id is not None:
+            site = await self._execution.site(principal, activity_id=activity_id, step_id=step_id)
             if site is None:
-                raise NotFound("activity" if command.step_id is None else "step")
+                raise NotFound("activity" if step_id is None else "step")
             project_id = self._same_project(project_id, site.project_id, "/activity")
             item_id = item_id or site.item_id
-        links = ResultLinks(project_id, command.activity_id, command.step_id, item_id)
-        return links, command.item
+        return ResultLinks(project_id, activity_id, step_id, item_id), item
 
     @staticmethod
     def _same_project(chosen: uuid.UUID | None, found: uuid.UUID | None, pointer: str) -> uuid.UUID | None:
@@ -199,23 +249,68 @@ class ResultService:
             raise ValidationFailed("The result names work of another project.", errors=[(pointer, "another project")])
         return chosen or found
 
+    async def definition(
+        self, org_id: uuid.UUID, kind: str, kind_ref: str | None, details: ResultDetails
+    ) -> KindDefinition:
+        """The kind's version the details follow (``kind_ref`` exactly, else the newest of ``kind``), validated by the
+        registry against that version's schema (422 ``schema-version-unknown``, ``schema-withdrawn`` or
+        ``validation``)."""
+        version = await self._registry.result_kind(org_id, kind=kind, kind_ref=kind_ref, details=details.to_wire())
+        return KindDefinition(version.ref, version.natural_key, version.document_like)
+
+    async def definition_of_finding(
+        self, org_id: uuid.UUID, kind_ref: str | None, details: Mapping[str, Any]
+    ) -> KindDefinition:
+        """The finding kind's version, with the statement and citations as sent validated against its schema."""
+        version = await self._registry.result_kind(
+            org_id, kind=ResultKind.FINDING.value, kind_ref=kind_ref, details=details
+        )
+        return KindDefinition(version.ref, version.natural_key, version.document_like)
+
+    async def _inputs(self, principal: Principal, result: Result) -> list[Result]:
+        """An analysis's inputs: results of the organization the caller may see (422 at the input otherwise)."""
+        if not result.details.inputs:
+            return []
+        found = await self._results.many(principal.org_id, result.details.inputs)
+        roles = await self._access.roles(principal)
+        inputs: list[Result] = []
+        for index, input_id in enumerate(result.details.inputs):
+            row = found.get(input_id)
+            if row is None or (row.project_id is not None and row.project_id not in roles):
+                raise _bad(f"/details/inputs/{index}", "not a result you may see")
+            inputs.append(row)
+        return inputs
+
     async def record_result(self, command: RecordResult) -> ResultView:
         principal = command.principal
         require_scope(principal, Scope.LEDGER)
+        if command.kind == ResultKind.FINDING.value:
+            raise _bad("/kind", "record a finding with its citations through recordFinding")
         producer = await self.acting(principal, command.session_id)
-        links, item_human_id = await self._links(principal, command)
+        links, item_human_id = await self.links_of(
+            principal,
+            project_id=command.project_id,
+            item=command.item,
+            activity_id=command.activity_id,
+            step_id=command.step_id,
+        )
         await self._access.require_contributor(principal, links.project_id, "project")
+        definition = await self.definition(principal.org_id, command.kind, command.kind_ref, command.details)
         result, events = Result.record(
             id=uuid7(),
             org_id=principal.org_id,
             kind=command.kind,
+            definition=definition,
             details=command.details,
             producer=producer,
             links=links,
             now=await self._clock.now(),
             claim=command.claim,
         )
-        recorded = await self.record(principal, result, events, producer, supersedes=command.supersedes)
+        inputs = await self._inputs(principal, result)
+        recorded = await self.record(
+            principal, result, events, producer, supersedes=command.supersedes, derived_from=inputs
+        )
         if recorded is result:
             return ResultView(result, (), (), item_human_id)
         return (await self.views(principal, [recorded]))[0]  # the live result of this natural key
@@ -229,9 +324,14 @@ class ResultService:
         *,
         supersedes: uuid.UUID | None = None,
         items: Collection[uuid.UUID] = (),
+        derived_from: Sequence[Result] = (),
+        entry_type: str = "result.recorded",
+        fact_edges: Mapping[str, Sequence[tuple[NodeRef, Relation, NodeRef]]] | None = None,
     ) -> Result:
         """Store a new result, or answer the live one with its natural key (a hook and an agent reporting one commit
-        record it once). ``items`` are further work items it is part of (a merge closes several)."""
+        record it once). ``items`` are further work items it is part of (a merge closes several); ``derived_from`` the
+        results it was made from (an analysis's inputs, ``wasDerivedFrom``); ``fact_edges`` further edges by the type of
+        the entry of ``events`` they ride on (a finding's citations on ``finding.recorded``)."""
         org_id = principal.org_id
         existing = await self._results.get_live(org_id, result.natural_key)
         if existing is not None:
@@ -246,13 +346,14 @@ class ResultService:
             drafts.extend(old.supersede(result.id, SupersedeReason.NEWER, actor=producer))
             await self._results.save(old, based_on=stored)
             links.append((result.node, Relation.WAS_DERIVED_FROM, old.node))
+        links.extend((result.node, Relation.WAS_DERIVED_FROM, source.node) for source in derived_from)
         if not await self._results.add_unless_live(result):
             winner = await self._results.get_live(org_id, result.natural_key)
             if winner is None:
                 raise NotFound("result")
             return winner
         entries = await self._record(org_id, result.project_id, drafts, producer)
-        entry_id = entry_of(entries, "result.recorded", result.id)
+        entry_id = entry_of(entries, entry_type, result.id)
         node = result.node
         for step_id, node_type in (
             (result.step_id, NodeType.STEP),
@@ -270,6 +371,8 @@ class ResultService:
             summaries = await self._items.item_summaries(org_id, part_of)
             links.extend((node, Relation.PART_OF, NodeRef.item(s.human_id)) for s in summaries.values())
         await self._edges(org_id, result.project_id, entry_id, links)
+        for fact, edges in (fact_edges or {}).items():
+            await self._edges(org_id, result.project_id, entry_of(entries, fact, result.id), edges)
         return result
 
     async def get(self, query: GetResult) -> ResultView:
@@ -308,28 +411,116 @@ class ResultService:
 
     # -- checks --------------------------------------------------------------------------------------------------
 
+    async def _checked_findings(self, principal: Principal, result: Result) -> list[uuid.UUID]:
+        """The findings a fact check of ``result`` covers: the finding itself, or those a report, deck or document
+        version was derived from (``wasDerivedFrom``, one hop)."""
+        if result.kind is ResultKind.FINDING:
+            return [result.id]
+        visible = frozenset(await self._access.roles(principal))
+        query = WalkQuery((result.node,), Direction.UP, 1, frozenset({Relation.WAS_DERIVED_FROM}), visible)
+        page = await self._graph.walk(principal.org_id, query, PageRequest.of(500, None))
+        return [decode(step.edge.to_ref.id, "res") for step in page.items if step.edge.to_ref.type is NodeType.FINDING]
+
+    async def _fact_check(
+        self, principal: Principal, result: Result, evidence: Mapping[str, Any]
+    ) -> tuple[list[CitationCheck], list[Citation], bool]:
+        """Each citation the client re-checked, against the passage it cited (``observe``); which citations they were;
+        and whether they are every citation of the findings the check covers."""
+        entries = cast("list[Mapping[str, Any]]", evidence.get("citations") or [])
+        covered = await self._checked_findings(principal, result)
+        ids = [wire_id(e.get("citation"), "cit", f"/evidence/citations/{i}/citation") for i, e in enumerate(entries)]
+        if len(set(ids)) != len(ids):
+            raise _bad("/evidence/citations", "each citation once")
+        found = await self._findings.get().citations(principal.org_id, ids)
+        observed: list[CitationCheck] = []
+        cited: list[Citation] = []
+        for index, (citation_id, entry) in enumerate(zip(ids, entries, strict=True)):
+            pointer = f"/evidence/citations/{index}"
+            citation = found.get(citation_id)
+            if citation is None or citation.finding_result_id not in covered:
+                raise _bad(f"{pointer}/citation", "not a citation of the finding this check covers")
+            observed.append(
+                observe(
+                    citation,
+                    str(entry.get("outcome")),
+                    observed_quote=cast("str | None", entry.get("observed_quote")),
+                    observed_sha256=cast("str | None", entry.get("observed_quote_sha256")),
+                    http_status=cast("int | None", entry.get("http_status")),
+                    pointer=pointer,
+                )
+            )
+            cited.append(citation)
+        everything = await self._findings.get().many(principal.org_id, covered)
+        total = {c.id for finding in everything.values() for c in finding.citations}
+        return observed, cited, total <= set(ids)
+
     async def record_check(self, command: RecordCheck) -> CheckView:
+        """A check of any kind (R44.3): its version validates the evidence; a tests check keeps its command as safe
+        words, a peer review's comments become the check's erasable summary, and a fact check's outcome follows from
+        the citations it re-checked (R44.4). Whether the runner is independent of the producer is recorded (D10)."""
         principal = command.principal
         require_scope(principal, Scope.LEDGER)
         result = await self._result(principal, command.result_id)
         ran_by = await self.acting(principal, command.session_id)
-        summary = await self._text(principal, "summary", command.summary, SUMMARY_LIMIT)
+        sent = dict(command.evidence or {})
+        if command.kind == "tests" and command.command is not None:
+            sent = {"command": command.command, **sent}
+            if command.output_sha256 is not None:
+                sent.setdefault("output_sha256", command.output_sha256)
+        if command.kind in COMMAND_KINDS and not command.command:
+            raise _bad("/command", "a tests or ci check names its command")
+        version = await self._registry.check_kind(
+            principal.org_id, kind=command.kind, kind_ref=command.kind_ref, evidence=sent
+        )
+        kind = CheckKind(version.name, version.ref, version.independent, version.applies_to)
+        kind.require_applies(result.kind.value)
+        stored = dict(sent)
+        if kind.name == "tests":
+            stored["command"] = safe_command(str(sent["command"]))
+        summary_text = command.summary
+        if "comments" in stored and kind.name == "peer_review":
+            if summary_text:
+                raise _bad("/evidence/comments", "send the review's comments as evidence.comments or summary, once")
+            summary_text = str(stored.pop("comments"))
+        outcome: CheckOutcome | str | None = command.outcome
+        observed: list[CitationCheck] = []
+        cited: list[Citation] = []
+        if kind.name == "fact_check":
+            observed, cited, covered_all = await self._fact_check(principal, result, sent)
+            outcome = fact_check_outcome(outcome, [o.outcome for o in observed], covered_all=covered_all)
+            stored = {"citations": [o.to_json() for o in observed]}
+        elif outcome is None:
+            raise _bad("/outcome", "passed, partial or failed")
+        independent = independent_of(ran_by, result.member_id, result.session_id)
+        summary = await self._text(principal, "summary", summary_text, SUMMARY_LIMIT)
+        now = await self._clock.now()
         check, drafts = Check.record(
             id=uuid7(),
             org_id=principal.org_id,
             result_id=result.id,
-            command=command.command,
-            outcome=command.outcome,
+            command=command.command or "",
+            outcome=outcome,
             output_sha256=command.output_sha256,
             summary=summary,
             ran_by=ran_by,
-            now=await self._clock.now(),
+            now=now,
+            kind=kind,
+            evidence=stored,
+            independent=independent,
+            citations=[{k: v for k, v in o.to_json().items() if k != "http_status"} for o in observed],
         )
-        stored = result.version
+        based_on = result.version
         changed = result.apply_check(check.id, check.outcome)
         await self._checks.add(check)
+        if observed:
+            latest: list[Citation] = []
+            if independent:  # a producer's own fact check neither sets nor clears a mark (D10)
+                for citation, outcome_of in zip(cited, observed, strict=True):
+                    citation.checked(outcome_of, check_id=check.id, at=now)
+                    latest.append(citation)
+            await self._findings.get().record_check(principal.org_id, check.id, observed, latest)
         if changed:
-            await self._results.save(result, based_on=stored)
+            await self._results.save(result, based_on=based_on)
         entries = await self._record(principal.org_id, result.project_id, [*drafts, *changed], ran_by)
         await self._edges(
             principal.org_id,
@@ -442,6 +633,72 @@ class ResultService:
         )
         return approval
 
+    async def step_producers(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[list[Result], list[Check]]:
+        """The step's live results in its run's project and the checks on them: who produced them never approves the
+        step (R33.6, D127)."""
+        visible = frozenset({project_id}) if project_id is not None else frozenset[uuid.UUID]()
+        page = await self._results.list(
+            org_id,
+            ResultQuery(visible_projects=visible, projectless=project_id is None, step_id=step_id),
+            PageRequest.of(STEP_RESULTS_LIMIT, None),
+        )
+        results = [r for r in page.items if r.state is not ResultState.SUPERSEDED]
+        checks = await self._checks.for_results(org_id, [r.id for r in results])
+        return results, [check for found in checks.values() for check in found]
+
+    async def step_marks(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> list[Mark]:
+        """``Step.marks`` (OQ-81): the marks of the results the step produced and of what they were derived from, as
+        an approver reads them before approving, each once."""
+        results, _ = await self.step_producers(org_id, step_id, project_id)
+        visible = frozenset({project_id}) if project_id is not None else frozenset[uuid.UUID]()
+        found = await self._marks.marks(org_id, results, visible)
+        return merged(*found.values())
+
+    @staticmethod
+    def _require_not_producer(approver: Attribution, results: Sequence[Result], checks: Sequence[Check]) -> None:
+        members = {r.member_id for r in results} | {c.ran_by_member_id for c in checks}
+        sessions = {r.session_id for r in results} | {c.ran_by_session_id for c in checks}
+        if approver.member_id in members - {None} or approver.session_id in sessions - {None}:
+            raise Conflict(
+                ProblemType.SELF_APPROVAL,
+                "You produced some of the results or checks this step approves; another member approves it.",
+            )
+
+    async def _step_evidence(
+        self,
+        principal: Principal,
+        evidence: Sequence[uuid.UUID],
+        kind: EvidenceKind,
+        requires_checks: bool | None,
+        results: Sequence[Result],
+        checks: Sequence[Check],
+    ) -> None:
+        """D124: checks of the step's results, of which those of a kind that asks for it independent (D10); or, for a
+        step that requires no check, the step's own results."""
+        if kind is EvidenceKind.RESULT:
+            if requires_checks is not False:
+                raise _bad("/evidence", "this step requires checks: name the checks it relies on")
+            own = {r.id for r in results}
+            for index, result_id in enumerate(evidence):
+                if result_id not in own:
+                    raise _bad(f"/evidence/{index}", "not a result of this step")
+            return
+        by_id = {c.id: c for c in checks}
+        kinds: dict[str, bool] = {}
+        for index, check_id in enumerate(evidence):
+            check = by_id.get(check_id)
+            if check is None:
+                raise _bad(f"/evidence/{index}", "not a check of this step's results")
+            if check.kind not in kinds:
+                version = await self._registry.check_kind(
+                    principal.org_id, kind=check.kind, kind_ref=check.kind_ref, evidence=None
+                )
+                kinds[check.kind] = version.independent
+            if kinds[check.kind] and not check.independent:
+                raise _bad(f"/evidence/{index}", "a check its producer ran does not count toward an approval (D10)")
+
     async def approve_step(
         self,
         principal: Principal,
@@ -455,12 +712,23 @@ class ResultService:
         reason: str | None,
         covers_version: int | None,
         session_id: uuid.UUID | None,
+        evidence_kind: EvidenceKind = EvidenceKind.CHECK,
+        requires_checks: bool | None = None,
+        as_person: bool = False,
     ) -> ApprovalView:
-        """Execution's ``approveStep``: R33.6 and R33.8 with the project's policy and the step's kind of work, then the
-        approval and its ``approval.recorded`` entry, with the approver's whole attribution."""
+        """A run step's approval or rejection (``approveStep``, an answered step approval request): R33.6 and R33.8
+        with the project's policy and the step's kind of work, never by a producer of the step's results or checks
+        nor their sessions (409 ``self-approval``, D127), against the evidence D124 allows, then the approval and its
+        ``approval.recorded`` entry with the approver's whole attribution. ``as_person``: a person's answer from their
+        own chat or Cowork session through the host-confirmed tool counts as theirs (ADR 0043 decision 5)."""
         require_scope(principal, Scope.LEDGER)
         approver = await self.acting(principal, session_id)
-        flagged = self_approved(approver, producer, await self._policy_rules(principal, project_id, kind_of_work))
+        rules_approver = dataclasses.replace(approver, agent_id=None) if as_person else approver
+        flagged = self_approved(rules_approver, producer, await self._policy_rules(principal, project_id, kind_of_work))
+        results, checks = await self.step_producers(principal.org_id, step_id, project_id)
+        self._require_not_producer(approver, results, checks)
+        if evidence:
+            await self._step_evidence(principal, evidence, evidence_kind, requires_checks, results, checks)
         approval, drafts = Approval.record(
             id=uuid7(),
             org_id=principal.org_id,
@@ -473,6 +741,7 @@ class ResultService:
             covers_version=covers_version,
             evidence=list(evidence),
             reason=await self._text(principal, "reason", reason, REASON_LIMIT),
+            evidence_kind=evidence_kind,
         )
         await self._approvals.add(approval)
         entries = await self._record(principal.org_id, project_id, drafts, approver)
@@ -513,10 +782,22 @@ class ResultService:
                 (ResultKind.COMMIT, ResultDetails(repository=sources[0], sha=merge_commit, branch=branch))
             )
         if pull_request is not None:
-            candidates.append((ResultKind.PULL_REQUEST, ResultDetails(url=pull_request, pr_state="merged")))
+            number = pull_request_number(pull_request)
+            if number is None:
+                raise _bad("/pull_request", "a pull or merge request URL that ends with its number")
+            details = ResultDetails(url=pull_request, number=number, pr_state="merged")
+            candidates.append((ResultKind.PULL_REQUEST, details))
         for kind, details in candidates:
+            definition = await self.definition(principal.org_id, kind.value, None, details)
             result, events = Result.record(
-                id=uuid7(), org_id=principal.org_id, kind=kind, details=details, producer=producer, links=links, now=now
+                id=uuid7(),
+                org_id=principal.org_id,
+                kind=kind,
+                definition=definition,
+                details=details,
+                producer=producer,
+                links=links,
+                now=now,
             )
             stored = await self.record(principal, result, events, producer, items=item_ids)
             recorded.append(stored.id)

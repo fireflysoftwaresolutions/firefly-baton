@@ -104,7 +104,12 @@ def _changes(values: dict[str, Any], *keys: str) -> dict[str, Any]:
 
 
 # -- projects -----------------------------------------------------------------------------------------------------
-def _project(row: ProjectModel) -> Project:
+ARCHIVED_BY = "archived_by_"
+
+
+def _project(row: ProjectModel, texts: Mapping[uuid.UUID, TextField] | None = None) -> Project:
+    """A project; ``texts`` holds its archive reason when it has one (``_projects`` reads them)."""
+    reason = (texts or {}).get(row.archived_reason_text_id) if row.archived_reason_text_id is not None else None
     return Project(
         id=row.id,
         org_id=row.org_id,
@@ -125,6 +130,12 @@ def _project(row: ProjectModel) -> Project:
         imported=row.imported,
         archived_at=row.archived_at,
         version=row.version,
+        time_zone=row.time_zone,
+        default_item_type=row.default_item_type,
+        open_to_take_default=row.open_to_take_default,
+        archived_from_status=ProjectStatus(row.archived_from_status) if row.archived_from_status is not None else None,
+        archived_reason=reason,
+        archived_by=attribution_of(row.org_id, row, prefix=ARCHIVED_BY),
     )
 
 
@@ -148,20 +159,32 @@ def _project_values(project: Project) -> dict[str, Any]:
         "imported": project.imported,
         "created_at": project.created_at,
         "archived_at": project.archived_at,
+        "time_zone": project.time_zone,
+        "default_item_type": project.default_item_type,
+        "open_to_take_default": project.open_to_take_default,
+        "archived_from_status": project.archived_from_status.value
+        if project.archived_from_status is not None
+        else None,
+        "archived_reason_text_id": text_id(project.archived_reason, "projects.archived_reason_text_id"),
+        **attribution_columns(project.archived_by, prefix=ARCHIVED_BY),
     }
 
 
 @repository
 class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], ProjectRepository):
+    async def _projects(self, org_id: uuid.UUID, rows: Sequence[ProjectModel]) -> list[Project]:
+        texts = await text_fields(self._require_session(), org_id, [row.archived_reason_text_id for row in rows])
+        return [_project(row, texts) for row in rows]
+
     async def get(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Project | None:
         row = await self._require_session().get(ProjectModel, (org_id, project_id), populate_existing=True)
-        return _project(row) if row is not None else None
+        return (await self._projects(org_id, [row]))[0] if row is not None else None
 
     async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None:
         row = await self._require_session().scalar(
             select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.key == key)
         )
-        return _project(row) if row is not None else None
+        return (await self._projects(org_id, [row]))[0] if row is not None else None
 
     async def add(self, project: Project) -> None:
         try:
@@ -209,7 +232,8 @@ class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], Project
         if not visible:
             return Page([], None)
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
-        return page_of(window, _project, sort_property="key")
+        projects = {project.id: project for project in await self._projects(org_id, list(window.items))}
+        return page_of(window, lambda row: projects[row.id], sort_property="key")
 
     async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]:
         rows = await self._require_session().execute(
@@ -221,13 +245,22 @@ class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], Project
             ProjectAccessRow(row.id, row.team_id, Visibility(row.visibility), ProjectStatus(row.status)) for row in rows
         ]
 
+    async def lock(self, org_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """The project row ``FOR UPDATE`` until the unit ends: counts taken under it (a project's milestones, at
+        most 200) cannot pass their limit together."""
+        await self._require_session().execute(
+            select(ProjectModel.id)
+            .where(ProjectModel.org_id == org_id, ProjectModel.id == project_id)
+            .with_for_update()
+        )
+
     async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]:
         if not project_ids:
             return {}
         rows = await self._require_session().scalars(
             select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.id.in_(list(project_ids)))
         )
-        return {row.id: _project(row) for row in rows}
+        return {project.id: project for project in await self._projects(org_id, list(rows))}
 
 
 # -- sources and bindings -----------------------------------------------------------------------------------------
@@ -407,6 +440,25 @@ class SqlDocumentAliases(Repository[DocumentAliasModel, tuple[uuid.UUID, uuid.UU
                 DocumentAliasModel.source_id == source_id,
                 DocumentAliasModel.uri_key == uri_key,
             )
+        )
+        return _alias(row) if row is not None else None
+
+    async def by_provider_id(
+        self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID], provider_id: str
+    ) -> DocumentAlias | None:
+        """The oldest alias of one of these libraries that pairs this provider id (``document_aliases_provider_ix``,
+        one probe per library)."""
+        if not source_ids:
+            return None
+        row = await self._require_session().scalar(
+            select(DocumentAliasModel)
+            .where(
+                DocumentAliasModel.org_id == org_id,
+                DocumentAliasModel.source_id.in_(sorted(set(source_ids))),
+                DocumentAliasModel.provider_id == provider_id,
+            )
+            .order_by(DocumentAliasModel.created_at, DocumentAliasModel.id)
+            .limit(1)
         )
         return _alias(row) if row is not None else None
 

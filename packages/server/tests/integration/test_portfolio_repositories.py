@@ -384,3 +384,23 @@ async def test_initiatives_follow_their_live_member_projects_and_list_by_name(
     assert goal.text == "g0"
     assert list(invisible.items) == []
     assert of_project == [made[0].id]
+
+
+async def test_a_project_stays_locked_until_the_unit_ends(baton: Any, portfolio: Any, organization: Any) -> None:
+    import asyncpg
+
+    async def hold() -> bool:
+        await projects.lock(organization.id, organization.project_id)
+        async with baton.connect("baton_app") as other, other.transaction():
+            await other.execute("SELECT set_config('baton.org_id', $1, true)", str(organization.id))
+            try:
+                await other.execute(
+                    "SELECT 1 FROM baton.projects WHERE org_id = $1 AND id = $2 FOR UPDATE NOWAIT",
+                    organization.id,
+                    organization.project_id,
+                )
+            except asyncpg.LockNotAvailableError:
+                return True
+        return False
+
+    assert await in_unit(settings(organization), hold) is True

@@ -46,10 +46,16 @@ class TypeTemplate:
 
 @dataclass(frozen=True, slots=True)
 class KindVersion:
-    """The exact result or check kind version a record follows."""
+    """The exact result or check kind version a record follows, with what its document decides for the record:
+    a result kind's natural key template (``None``: the result's id is its key) and whether it is a document version;
+    a check kind's independence (only a runner other than the producer counts, D10) and the result kinds it checks."""
 
     name: str
     ref: str
+    natural_key: str | None = None
+    document_like: bool = False
+    independent: bool = False
+    applies_to: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +160,13 @@ class RegistryApi:
         problems = await self.service.errors_of(org_id, document, dict(details), schema_pointer="/details_schema")
         if problems:
             raise _validation(problems, "/details", "details")
-        return KindVersion(document.ref.name, str(document.ref))
+        template = document.document.get("natural_key")
+        return KindVersion(
+            document.ref.name,
+            str(document.ref),
+            natural_key=template if isinstance(template, str) else None,
+            document_like=document.document.get("document_like") is True,
+        )
 
     async def check_kind(
         self, org_id: uuid.UUID, *, kind: str | None, kind_ref: str | None, evidence: Mapping[str, Any] | None
@@ -168,7 +180,13 @@ class RegistryApi:
             )
             if problems:
                 raise _validation(problems, "/evidence", "evidence")
-        return KindVersion(document.ref.name, str(document.ref))
+        applies_to = document.document.get("applies_to")
+        return KindVersion(
+            document.ref.name,
+            str(document.ref),
+            independent=document.document.get("independent") is True,
+            applies_to=tuple(str(kind) for kind in applies_to) if isinstance(applies_to, list) else (),
+        )
 
     # -- playbooks -----------------------------------------------------------------------------------------------
 

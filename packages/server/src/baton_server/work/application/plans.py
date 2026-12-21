@@ -118,6 +118,29 @@ class PlanService:
             raise Forbidden(f"This needs the {needed.value} role on a member project.")
         return best
 
+    async def role_on(self, principal: Principal, plan: Plan, *, needed: ProjectRole, scope: Scope) -> ProjectRole:
+        """The caller's role on the plan's project or initiative (404 invisible, 403 below ``needed``)."""
+        return await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=needed,
+            scope=scope,
+            writable=needed is not ProjectRole.VIEWER,
+        )
+
+    async def plan_by_id(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
+        return await self._d.plans.get(org_id, plan_id)
+
+    async def view(self, principal: Principal, plan: Plan) -> PlanView:
+        return await self._view(principal, plan)
+
+    async def record(self, principal: Principal, plan: Plan, events: Sequence[DomainEvent]) -> None:
+        await self._record(principal, plan, events)
+
+    async def text(self, principal: Principal, field_name: str, text: str) -> TextField:
+        return await self._text(principal, field_name, text, REASON_LIMIT)
+
     def _chain(self, plan: Plan) -> ChainRef:
         if plan.project_id is not None:
             return ChainRef.project(plan.project_id)
@@ -155,7 +178,17 @@ class PlanService:
         if plan.superseded_by_plan_id is not None:
             other = await self._d.plans.get(org_id, plan.superseded_by_plan_id)
             superseded = other.human_id if other else None
-        people = await self._people(org_id, {plan.approved_by_member_id, plan.body.author_member_id})
+        people = await self._people(
+            org_id,
+            {
+                plan.approved_by_member_id,
+                plan.body.author_member_id,
+                plan.owner_member_id,
+                plan.default_accountable_member_id,
+            },
+        )
+        milestones = await self._d.portfolio.milestone_refs(org_id, [plan.milestone_id] if plan.milestone_id else [])
+        owner = people.get(plan.owner_member_id) if plan.owner_member_id is not None else None
         return PlanView(
             plan,
             projects[plan.project_id].key if plan.project_id is not None and plan.project_id in projects else None,
@@ -163,6 +196,8 @@ class PlanService:
             people,
             superseded,
             body_version,
+            owner_active=owner is not None and not owner.former,
+            milestone=milestones.get(plan.milestone_id) if plan.milestone_id is not None else None,
         )
 
     # -- use cases -----------------------------------------------------------------------------------------------
@@ -463,7 +498,16 @@ class PlanService:
         await self._record(principal, plan, events)
         return await self._view(principal, plan)
 
-    async def supersede_plan(self, principal: Principal, ref: str, *, by: str, reason: str) -> PlanView:
+    async def supersede_plan(
+        self,
+        principal: Principal,
+        ref: str,
+        *,
+        by: str,
+        reason: str,
+        moved_items: tuple[uuid.UUID, ...] = (),
+        moved_runs: tuple[uuid.UUID, ...] = (),
+    ) -> PlanView:
         plan = await self.resolve_plan(principal.org_id, ref)
         await self._role(
             principal,
@@ -483,7 +527,7 @@ class PlanService:
         )
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         stored = plan.version
-        events = plan.supersede(by_plan_id=successor.id, reason=why)
+        events = plan.supersede(by_plan_id=successor.id, reason=why, moved_items=moved_items, moved_runs=moved_runs)
         await self._d.plans.save(plan, based_on=stored, revision=None)
         await self._record(principal, plan, events)
         return await self._view(principal, plan)

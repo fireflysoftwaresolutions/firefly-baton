@@ -1,0 +1,187 @@
+"""Distribution (ADR 0044 decision 6, R55): a deterministic preview by capability and load over people and their
+agents (an agent counting the lower of its own and its person's free capacity, H4), work left alone with why, and an
+apply of exactly what was previewed or 412 with a fresh preview."""
+
+import dataclasses
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.errors import PersonRequired, StaleVersion, ValidationFailed
+from baton_server.work.application.assignments import AssigneeSpec
+from baton_server.work.application.distribution import DistributionDeps, DistributionService, Preview
+from baton_server.work.application.services import ItemUpdate, TransitionInput
+from packages.server.tests.unit.work.test_plan_work import WHY, Plans
+from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN_PROJECT, Harness, principal
+
+DANA = CARL_IN_PROJECT
+BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000b0b")
+TODAY = dt.date(2026, 12, 21)
+AGENT_SESSION_KIND = "session"  # the kind of token an agent's session holds
+
+
+class Positions:
+    async def head(self, org_id: uuid.UUID) -> int:
+        return 7
+
+    async def commit_position(self) -> int:
+        raise AssertionError("a preview commits nothing")
+
+
+class Distribution:
+    def __init__(self, harness: Harness) -> None:
+        self.harness = harness
+        self.plans = Plans(harness)
+        self.service = DistributionService(
+            DistributionDeps(
+                plans=self.plans.service,
+                plan_work=self.plans.work,
+                work=harness.service,
+                items=harness.items,
+                assignments=harness.assignments,
+                portfolio=harness.portfolio_api,
+                directory=harness.directory,
+                journal=Journal(harness.memory, harness.clock, positions=Positions()),
+                load=harness.load,
+            )
+        )
+
+    async def plan_with(self, *titles: str, capability: str | None = None) -> tuple[str, list[str]]:
+        plan = await self.plans.plan(by=ANA)
+        items = [await self.harness.new(title, by=ANA, capability=capability) for title in titles]
+        await self.plans.work.add_work(principal(ANA), plan, items=items, runs=[], reason=WHY)
+        return plan, items
+
+
+@pytest.fixture
+async def dist() -> Distribution:
+    harness = Harness()
+    await harness.setup()
+    harness.directory.capacities = {ANA: 1, BEN: 4, DANA: 2}
+    harness.directory.capabilities = {BEN: ("research",)}
+    harness.directory.agent(BENS_AGENT, BEN, capabilities=("research", "code"), capacity=3)
+    return Distribution(harness)
+
+
+def proposed(preview: Preview) -> list[tuple[str, uuid.UUID | None]]:
+    """Each unit's title and whom it goes to: the agent when an agent, else the person."""
+    found: list[tuple[str, uuid.UUID | None]] = []
+    for proposal in preview.proposals:
+        title = proposal.unit.item.item.title if proposal.unit.item is not None else ""
+        holder = proposal.proposed
+        found.append((title, (holder.agent_id or holder.member_id) if holder is not None else None))
+    return found
+
+
+async def test_by_load_each_unit_goes_to_the_most_free_capacity_and_adds_to_its_load(dist: Distribution) -> None:
+    plan, _ = await dist.plan_with("Interview five distributors", "Draft the pricing section", "Check the survey data")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    # Ben has 4 free, his agent 3 (the lower of its 3 and Ben's 4), Dana 2, Ana 1; each proposal adds to the load,
+    # and a tie goes to fewer open units (Ben's agent before Ben, then Dana before both)
+    assert proposed(preview) == [
+        ("Interview five distributors", BEN),
+        ("Draft the pricing section", BENS_AGENT),
+        ("Check the survey data", DANA),
+    ]
+    assert preview.proposals[0].why == "free capacity 4"
+    assert (preview.position, preview.remaining, preview.can_apply, preview.message) == (7, 0, True, None)
+
+
+async def test_an_agent_counts_the_lower_of_its_own_and_its_persons_free_capacity(dist: Distribution) -> None:
+    dist.harness.directory.capacities[BEN] = 1
+    plan, _ = await dist.plan_with("Map the competitors", capability="research")
+    preview = await dist.service.preview(principal(ANA), plan, by=("capability", "load"), reassign_not_started=False)
+    [proposal] = preview.proposals
+    assert proposal.proposed is not None
+    assert proposal.proposed.member_id == BEN
+    assert proposal.why == "has research; free capacity 1"
+    frees = {(h.agent_id or h.member_id): free for h, free, _, _ in proposal.candidates}
+    assert frees == {BEN: 1, BENS_AGENT: 1}
+
+
+async def test_work_in_progress_and_assigned_work_are_left_alone_with_why(dist: Distribution) -> None:
+    plan, (started, assigned) = await dist.plan_with("Interview five distributors", "Draft the pricing section")
+    await dist.harness.service.transition_item(principal(DANA), started, TransitionInput("start", branch="feat/x"))
+    await dist.harness.service.update_item(
+        principal(ANA), assigned, ItemUpdate(assignee_member_id=DANA), based_on=1, reason=None
+    )
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    assert [(p.offered, p.why) for p in preview.proposals] == [
+        (False, "Dana is working on it."),
+        (False, "It is assigned; reassign not started work to change it."),
+    ]
+    assert preview.message == "This plan has no work to assign."
+    again = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=True)
+    assert [p.offered for p in again.proposals] == [False, True]
+
+
+async def test_someone_away_today_is_no_candidate(dist: Distribution) -> None:
+    dist.harness.directory.away(BEN, TODAY)
+    plan, _ = await dist.plan_with("Interview five distributors")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    holders = {h.member_id for h, *_ in preview.proposals[0].candidates}
+    assert BEN not in holders
+    assert preview.proposals[0].proposed is not None
+    assert preview.proposals[0].proposed.member_id == DANA
+
+
+async def test_applying_changes_exactly_the_previewed_units_as_one_change_set(dist: Distribution) -> None:
+    plan, (first, second) = await dist.plan_with("Interview five distributors", "Draft the pricing section")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    changes = [(f"item:{first}", AssigneeSpec(member_id=BEN)), (f"item:{second}", AssigneeSpec(member_id=DANA))]
+    applied = await dist.service.apply(
+        principal(ANA),
+        plan,
+        by=("load",),
+        reassign_not_started=False,
+        inputs_sha256=preview.inputs_sha256,
+        changes=changes,
+        reason="first pass of the Q1 close",
+    )
+    assert [view.item.assignee_member_id for view in applied.views] == [BEN, DANA]
+    assigned = [e.payload for e in dist.harness.entries("item.assigned") if e.payload.get("via") == "distribution"]
+    assert {p["distribution"] for p in assigned} == {str(applied.distribution)}
+    [entry] = dist.harness.entries("distribution.applied")
+    assert (entry.payload["units"], entry.payload["inputs_sha256"]) == (2, preview.inputs_sha256)
+
+
+async def test_an_apply_over_changed_inputs_answers_412_with_a_fresh_preview_and_changes_nothing(
+    dist: Distribution,
+) -> None:
+    plan, (first,) = await dist.plan_with("Interview five distributors")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    dist.harness.directory.capacities[BEN] = 1
+    with pytest.raises(StaleVersion) as stale:
+        await dist.service.apply(
+            principal(ANA),
+            plan,
+            by=("load",),
+            reassign_not_started=False,
+            inputs_sha256=preview.inputs_sha256,
+            changes=[(f"item:{first}", AssigneeSpec(member_id=BEN))],
+            reason="first pass of the Q1 close",
+        )
+    assert stale.value.extensions["fresh"].inputs_sha256 != preview.inputs_sha256
+    assert (await dist.harness.service.item(principal(ANA), first)).item.assignee_member_id is None
+
+
+async def test_an_agent_previews_but_never_applies_and_an_apply_needs_a_reason(dist: Distribution) -> None:
+    plan, (first,) = await dist.plan_with("Interview five distributors")
+    agent = dataclasses.replace(principal(ANA), agent_id=BENS_AGENT, token_kind=AGENT_SESSION_KIND)
+    preview = await dist.service.preview(agent, plan, by=("load",), reassign_not_started=False)
+    assert preview.can_apply is False
+    change = [(f"item:{first}", AssigneeSpec(member_id=BEN))]
+    with pytest.raises(PersonRequired):
+        await dist.service.apply(
+            agent, plan, by=("load",), reassign_not_started=False, inputs_sha256=preview.inputs_sha256,
+            changes=change, reason="first pass of the Q1 close",
+        )  # fmt: skip
+    with pytest.raises(ValidationFailed) as short:
+        await dist.service.apply(
+            principal(ANA), plan, by=("load",), reassign_not_started=False, inputs_sha256=preview.inputs_sha256,
+            changes=change, reason="short",
+        )  # fmt: skip
+    assert short.value.slug is ProblemType.REASON_REQUIRED

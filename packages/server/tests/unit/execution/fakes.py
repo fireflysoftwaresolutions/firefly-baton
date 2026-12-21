@@ -22,6 +22,7 @@ from baton_server.execution.domain.work import (
     ProgressRun,
     RunMessage,
     RunState,
+    StepState,
 )
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
 from baton_server.identity.domain.organization import MemberStatus
@@ -96,6 +97,15 @@ class Sessions:
 
     async def due_organizations(self) -> list[uuid.UUID]:
         return sorted({s.org_id for s in self.state.sessions.values() if s.live})
+
+    async def live_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Session]]:
+        found: dict[uuid.UUID, list[Session]] = {}
+        for session in sorted(self.state.sessions.values(), key=lambda s: (s.started_at, s.id)):
+            if session.live and session.member_id is not None and session.member_id in member_ids:
+                found.setdefault(session.member_id, []).append(copy.copy(session))
+        return found
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]:
         return [s.id for s in self.state.sessions.values() if s.device_id == device_id and s.live]
@@ -202,6 +212,22 @@ class Activities:
 class Runs:
     def __init__(self, state: MemoryExecution) -> None:
         self.state = state
+
+    async def runs_of_plan(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> list[ProgressRun]:
+        return sorted(
+            (run for run in self.state.runs.values() if run.plan_id == plan_id), key=lambda r: (r.started_at, r.id)
+        )
+
+    async def running_steps_of(
+        self, org_id: uuid.UUID, *, member_ids: Collection[uuid.UUID], agent_ids: Collection[uuid.UUID]
+    ) -> list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None]]:
+        return sorted(
+            (step.id, step.assignee_member_id, step.assignee_agent_id)
+            for run in self.state.runs.values()
+            for step in run.steps
+            if step.state is StepState.RUNNING
+            and (step.assignee_member_id in member_ids or step.assignee_agent_id in agent_ids)
+        )
 
     async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
         return self.state.runs.get(run_id)
@@ -470,6 +496,7 @@ class Identity:
         self._organization = organization
         self._now = now
         self.known_agents: dict[tuple[uuid.UUID | None, str, str], Agent] = {}
+        self.member_agents: dict[uuid.UUID, list[uuid.UUID]] = {}
         self.names: dict[uuid.UUID, str] = {}
         self.account_names: dict[uuid.UUID, str] = {}
         self.teams: dict[uuid.UUID, set[uuid.UUID]] = {}
@@ -531,6 +558,9 @@ class Identity:
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
         return frozenset(team for team, members in self.teams.items() if member_id in members)
+
+    async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return self.member_agents.get(member_id, [])
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {team: self.team_titles.get(team, "Team") for team in team_ids if team in self.teams}

@@ -77,6 +77,8 @@ class ResultModel(Base):
     kind_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    dataset_key: Mapped[str | None] = mapped_column(Text(collation="C"), nullable=True)
+    """A dataset version's dataset as jsonb's canonical text (revision 0033), which results_dataset_ix finds."""
 
 
 class CheckModel(Base):

@@ -18,6 +18,11 @@ ResultId = Annotated[str, StringConstraints(pattern=rf"^res_{ID}")]
 ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")]
 TemplateRef = Annotated[str, StringConstraints(pattern=r"^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$")]
 PlanHumanId = Annotated[str, StringConstraints(pattern=r"^P-[0-9a-z]{11,13}$")]
+MilestoneId = Annotated[str, StringConstraints(pattern=rf"^mst_{ID}")]
+LaneId = Annotated[str, StringConstraints(pattern=rf"^lan_{ID}")]
+Capability = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
+HolderId = Annotated[str, StringConstraints(pattern=rf"^(mbr|team|agt)_{ID}")]
+RoleReason = Annotated[str, StringConstraints(min_length=1, max_length=500)]
 ItemTypeName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
 Reason = Annotated[str, StringConstraints(max_length=2_000)]
 ScopeReason = Annotated[str, StringConstraints(min_length=10, max_length=2_000)]
@@ -85,6 +90,10 @@ class WorkItemCreate(BaseModel):
     reason: Reason | None = None
     template: TemplateRef | None = None
     fields: dict[str, Any] | None = None
+    plan: PlanHumanId | None = None
+    milestone: MilestoneId | None = None
+    accountable: MemberId | None = None
+    capability: Capability | None = None
 
 
 class WorkItemUpdate(BaseModel):
@@ -110,6 +119,8 @@ class WorkItemUpdate(BaseModel):
     base_version: Annotated[int, Field(ge=1)] | None = None
     reason: Reason | None = None
     fields: dict[str, Any] | None = None
+    milestone: MilestoneId | None = None
+    capability: Capability | None = None
 
 
 class ItemTransition(BaseModel):
@@ -127,8 +138,40 @@ class ItemTransition(BaseModel):
 class ItemDelegate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    to: MemberId
+    to: HolderId
     reason: ScopeReason
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class AssigneeWrite(BaseModel):
+    """Exactly one holder (``AssigneeWrite``); a lane names a step's responsible only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    member: MemberId | None = None
+    team: TeamId | None = None
+    agent: AgentId | None = None
+    lane: LaneId | None = None
+
+
+class AssignmentChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    responsible: AssigneeWrite | None = None
+    accountable: MemberId | None = None
+    consulted_add: Annotated[list[AssigneeWrite], Field(max_length=20)] | None = None
+    consulted_remove: Annotated[list[AssigneeWrite], Field(max_length=20)] | None = None
+    informed_add: Annotated[list[AssigneeWrite], Field(max_length=50)] | None = None
+    informed_remove: Annotated[list[AssigneeWrite], Field(max_length=50)] | None = None
+    reason: RoleReason | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class TakeRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    for_: Literal["self", "person"] | None = Field(default=None, alias="for")
+    note: Annotated[str, StringConstraints(min_length=1, max_length=500)] | None = None
     base_version: Annotated[int, Field(ge=1)] | None = None
 
 
@@ -219,3 +262,82 @@ class ItemTemplateMove(BaseModel):
     reason: Annotated[str, StringConstraints(min_length=10, max_length=500)]
     fields: dict[str, Any] | None = None
     base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class PlanWorkChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: Annotated[list[ItemHumanId], Field(max_length=200)] | None = None
+    runs: Annotated[list[Annotated[str, StringConstraints(pattern=rf"^run_{ID}")]], Field(max_length=50)] | None = None
+    reason: Annotated[str, StringConstraints(min_length=10, max_length=500)]
+
+
+class PlanSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    owner: MemberId | None = None
+    open_to_take: bool | None = None
+    default_accountable: MemberId | None = None
+    milestone: MilestoneId | None = None
+    reason: Annotated[str, StringConstraints(min_length=10, max_length=500)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class BoardRef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["project", "initiative", "plan", "team", "mine"]
+    id: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+
+
+class BoardMoveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: Event | None = None
+    reason: Reason | None = None
+    responsible: AssigneeWrite | None = None
+    assignment_reason: RoleReason | None = None
+    after: ItemHumanId | None = None
+    before: ItemHumanId | None = None
+    board: BoardRef | None = None
+    session: SessionId | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class BoardLimit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done"]
+    limit: Annotated[int, Field(ge=1, le=999)]
+    lane_limit: Annotated[int, Field(ge=1, le=999)] | None = None
+
+
+class BoardLimitsPut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    columns: Annotated[list[BoardLimit], Field(max_length=6)]
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class DistributionBasis(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    position: Annotated[int, Field(ge=1)]
+    by: Annotated[list[Literal["hand", "capability", "load"]], Field(min_length=1, max_length=2)]
+    reassign_not_started: bool
+    inputs_sha256: Sha256
+
+
+class DistributionChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    unit: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    responsible: AssigneeWrite
+
+
+class DistributionApplyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    basis: DistributionBasis
+    changes: Annotated[list[DistributionChange], Field(min_length=1, max_length=500)]
+    reason: Annotated[str, StringConstraints(min_length=10, max_length=500)]

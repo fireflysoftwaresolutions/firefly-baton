@@ -38,7 +38,16 @@ from baton_server.execution.domain.work import (
     Step,
 )
 from baton_server.journal.application.api import Journal
-from baton_server.shared.kernel.assignment import REASON_MAXIMUM, Actor, Assignment, HolderKind, Via, may_work_on
+from baton_server.shared.kernel.assignment import (
+    REASON_MAXIMUM,
+    Actor,
+    Assignment,
+    Holder,
+    HolderKind,
+    Via,
+    may_work_on,
+)
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
@@ -336,6 +345,61 @@ class RunService:
                 await self._tell(principal, run, step, assignment)
         return run, step
 
+    async def assign_for_distribution(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        responsible: Holder | None,
+        *,
+        reason: TextField | None,
+        distribution_id: uuid.UUID,
+    ) -> Assignment:
+        """A distribution's step change (R55, ADR 0044): the responsible it proposes, through the assignment rule
+        with ``via: distribution``, and ``step.assigned`` naming the distribution; ``reason`` is already stored."""
+        run = await self.run(principal, run_id)
+        step = run.step(step_id)
+        change = RoleChange(responsible=_assignee(responsible), via=Via.DISTRIBUTION)
+        assignment = await self._assignments.decide(principal, run, step, change)
+        if not assignment.changed:
+            return assignment
+        based_on = run.version
+        events = run.assign_step(step_id, assignment, reason=reason, distribution=distribution_id)
+        await self._runs.save(run, based_on)
+        await self._record(principal, run.project_id, events)
+        await self._tell(principal, run, step, assignment)
+        return assignment
+
+    async def hand_over_step(
+        self,
+        org_id: uuid.UUID,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        *,
+        attribution: Attribution,
+    ) -> Assignment:
+        """A removal hands one of the member's steps to who takes their work (D190): the receiver becomes
+        responsible through the assignment rule as a handoff (``via: handoff``), journaled with the removal's
+        attribution, and the people concerned are told."""
+        run = await self._runs.get(org_id, run_id)
+        if run is None:
+            raise NotFound("run")
+        step = run.step(step_id)
+        actor = await self._assignments.receiver(org_id, receiver_id)
+        change = RoleChange(responsible=AssigneeSpec(member_id=receiver_id), via=Via.HANDOFF)
+        assignment = await self._assignments.decide_as(org_id, actor, run, step, change)
+        if not assignment.changed:
+            return assignment
+        based_on = run.version
+        events = run.assign_step(step_id, assignment)
+        await self._runs.save(run, based_on)
+        if events:
+            chain = ChainRef.project(run.project_id) if run.project_id else ChainRef.organization(org_id)
+            await self._journal.record(org_id, chain, events, attribution, project_id=run.project_id)
+        await self._tell_from(None, run, step, assignment)
+        return assignment
+
     async def assign_step(
         self,
         principal: Principal,
@@ -385,10 +449,12 @@ class RunService:
             step.hold(assignment.responsible)
 
     async def _tell(self, principal: Principal, run: ProgressRun, step: Step, assignment: Assignment) -> None:
+        await self._tell_from(principal.member_id, run, step, assignment)
+
+    async def _tell_from(self, acting: uuid.UUID | None, run: ProgressRun, step: Step, assignment: Assignment) -> None:
         """R54.6: the new responsible (each member of a team), the previous one, the accountable and the informed
         people are told; an agent's person gets its entry, and nobody is told of their own change."""
         ref = encode("stp", step.id)
-        acting = principal.member_id
 
         async def notify(members: set[uuid.UUID], summary: str) -> None:
             await self._inbox.notify(
@@ -553,8 +619,18 @@ class RunService:
         session_id: uuid.UUID | None,
         state: str | None,
         owner_member_id: uuid.UUID | None,
+        step_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]:
+        """``step``: the one run that holds the step, when it passes the other filters and the reader may see it;
+        an empty page otherwise, the same for an unknown step (D191, R1.5)."""
         visible = await self._require_visible(principal, project_id)
+        if step_id is not None:
+            site = (await self._runs.step_sites(principal.org_id, [step_id])).get(step_id)
+            run = await self._runs.get(principal.org_id, site[0]) if site is not None else None
+            kept = run is not None and sees(principal, run.project_id, run.owner_member_id, visible)
+            if run is None or not kept or not _passes(run, project_id, session_id, state, owner_member_id):
+                return Page([], None)
+            return Page([run], None)
         found = await self._runs.list(
             principal.org_id,
             page,
@@ -767,3 +843,32 @@ class RunService:
         await self._messages.save(message)
         await self._record(principal, run.project_id, events)
         return message
+
+
+def _assignee(holder: Holder | None) -> AssigneeSpec | None:
+    """The request form of a holder: its lane, agent, team or person."""
+    if holder is None:
+        return None
+    if holder.kind is HolderKind.LANE:
+        return AssigneeSpec(lane_id=holder.lane_id)
+    if holder.kind is HolderKind.AGENT:
+        return AssigneeSpec(agent_id=holder.agent_id)
+    if holder.kind is HolderKind.TEAM:
+        return AssigneeSpec(team_id=holder.team_id)
+    return AssigneeSpec(member_id=holder.member_id)
+
+
+def _passes(
+    run: ProgressRun,
+    project_id: uuid.UUID | None,
+    session_id: uuid.UUID | None,
+    state: str | None,
+    owner_member_id: uuid.UUID | None,
+) -> bool:
+    """``listRuns``' other filters on one run, as the run list applies them."""
+    return (
+        (project_id is None or run.project_id == project_id)
+        and (session_id is None or run.session_id == session_id)
+        and (state is None or run.state.value == state)
+        and (owner_member_id is None or run.owner_member_id == owner_member_id)
+    )

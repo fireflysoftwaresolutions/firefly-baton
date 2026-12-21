@@ -37,11 +37,24 @@ def lesson_lines(lesson: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def recalled_lines(recalled: Mapping[str, Any]) -> list[str]:
+    """One recalled lesson (``LessonRecall``): its id and title, the anchor it matched, how it reached baton, and
+    its prevention framed with its author."""
+    lines = [
+        f"- {name(recalled.get('lesson'))} {name(recalled.get('title'), 200)} "
+        f"(matched {name(recalled.get('anchor_kind'))} {name(recalled.get('anchor'), 200)}; "
+        f"recorded via {name(recalled.get('recorded_trust'))})"
+    ]
+    if recalled.get("prevention"):
+        lines.append(f"  Prevention: {quoted(recalled['prevention'], 400)}")
+    return lines
+
+
 def recall_text(recall: Mapping[str, Any], budget: int) -> str:
-    lessons = cast("list[Mapping[str, Any]]", recall.get("lessons") or recall.get("items") or [])
+    lessons = cast("list[Mapping[str, Any]]", recall.get("lessons") or [])
     lines = Lines(budget).add(f"{len(lessons)} lessons apply." if lessons else "No lessons apply.")
     for lesson in lessons:
-        lines.extend(lesson_lines(lesson))
+        lines.extend(recalled_lines(lesson))
     return lines.text()
 
 

@@ -1,6 +1,7 @@
-"""``/v1/results``, ``/v1/trace`` and ``/v1/accounting`` over HTTP: commands and queries on pyfly's buses, every
-answer validated against contracts/openapi.yaml, idempotent records, and the ledger's refusals as the contract's
-problems (self-approval, a rejection without a reason, a stale covered version, invisible results)."""
+"""``/v1/results``, ``/v1/findings``, ``/v1/trace`` and ``/v1/accounting`` over HTTP: commands and queries on pyfly's
+buses, every answer validated against contracts/openapi.yaml, idempotent records, registry kinds, findings with their
+citations and fact checks, and the ledger's refusals as the contract's problems (self-approval, a rejection without a
+reason, a stale covered version, a finding without a citation, invisible results)."""
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -12,15 +13,19 @@ from baton_protocol.ids import encode
 from baton_server.ledger.adapters.web.controller import LedgerController
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.bodies import LedgerBodies
+from baton_server.ledger.application.findings import FindingService
 from baton_server.ledger.application.handlers import (
     AccountingEstimatesHandler,
     AccountingExportHandler,
     AccountingTimeHandler,
     ApproveResultHandler,
     CreateTraceLinkHandler,
+    GetFindingHandler,
     GetResultHandler,
+    ListFindingsHandler,
     ListResultsHandler,
     RecordCheckHandler,
+    RecordFindingHandler,
     RecordResultHandler,
     RejectResultHandler,
     WalkTraceHandler,
@@ -57,6 +62,9 @@ BEANS = (
     AccountingTimeHandler,
     AccountingEstimatesHandler,
     AccountingExportHandler,
+    RecordFindingHandler,
+    GetFindingHandler,
+    ListFindingsHandler,
 )
 
 
@@ -86,6 +94,7 @@ async def web() -> AsyncIterator[Web]:
         ResultService: harness.service,
         TraceService: harness.trace,
         AccountingService: harness.accounting,
+        FindingService: harness.finding_service,
         References: references,
     }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
@@ -165,14 +174,99 @@ def test_the_producer_cannot_approve_and_a_rejection_needs_a_reason(web: Web) ->
     assert stale.json()["slug"] == "stale-version"
 
 
-def test_registry_kinds_answer_422_until_the_registry_validates_them(web: Web) -> None:
-    created = answer(record(web), "recordResult", 201)
-    peer = web.client.post(
-        f"/v1/results/{created['id']}/checks", headers=bearer("ben"), json={"outcome": "passed", "kind": "peer_review"}
+PASSAGE = "The European market for heat pumps grew 12 percent in 2025."
+
+
+def finding(web: Web, **changes: object):
+    sent = {
+        "statement": "Heat pump sales in Europe grew by about a tenth in 2025.",
+        "confidence": "high",
+        "topic": "question:How fast is the European heat pump market growing?",
+        "project": encode("prj", web.harness.project),
+        "citations": [
+            {
+                "uri": "https://stats.example.org/heat-pumps/2025",
+                "retrieved_at": "2026-12-20T16:05:00Z",
+                "etag": '"5f2a"',
+                "selector": {"type": "TextQuoteSelector", "exact": PASSAGE, "prefix": "In its yearly review, "},
+            }
+        ],
+        **changes,
+    }
+    return web.client.post("/v1/findings", headers=bearer("ana"), json=sent)
+
+
+def test_a_finding_answers_its_citations_and_an_independent_fact_check_marks_it_source_changed(web: Web) -> None:
+    created = answer(finding(web), "recordFinding", 201)
+    (citation,) = created["citations"]
+    assert (created["result"]["kind"], created["result"]["kind_ref"]) == ("finding", "baton:result-kind/finding@1")
+    assert (citation["ordinal"], citation["quote"]["exact"], citation["etag"]) == (1, PASSAGE, '"5f2a"')
+    result_id = created["result"]["id"]
+    check = web.client.post(
+        f"/v1/results/{result_id}/checks",
+        headers=bearer("ben"),
+        json={
+            "kind": "fact_check",
+            "outcome": "failed",
+            "evidence": {"citations": [{"citation": citation["id"], "outcome": "gone", "http_status": 404}]},
+        },
     )
-    assert answer(peer, "recordCheck", 422)["errors"] == [{"pointer": "/kind", "message": "not supported yet"}]
-    dataset = record(web, kind="dataset_version", details={"tool": "dbt"})
-    assert answer(dataset, "recordResult", 422)["slug"] == "validation"
+    recorded = answer(check, "recordCheck", 201)
+    assert (recorded["kind"], recorded["independent"], recorded["command"]) == ("fact_check", True, "fact_check")
+    read = answer(web.client.get(f"/v1/findings/{result_id}", headers=bearer("cara")), "getFinding", 200)
+    assert read["citations"][0]["latest_check"] == "gone"
+    assert [(m["mark"], m["because"]) for m in read["result"]["marks"]] == [("source_missing", citation["id"])]
+    missing = web.client.get("/v1/findings?mark=source_missing", headers=bearer("cara"))
+    assert [f["result"]["id"] for f in answer(missing, "listFindings", 200)["items"]] == [result_id]
+    cited = web.client.get("/v1/findings?cites=https://stats.example.org/heat-pumps/2025", headers=bearer("cara"))
+    assert len(answer(cited, "listFindings", 200)["items"]) == 1
+
+
+def test_a_finding_without_a_citation_answers_citation_required(web: Web) -> None:
+    refused = answer(finding(web, citations=[]), "recordFinding", 422)
+    assert refused["slug"] == "citation-required"
+    wrong = finding(
+        web,
+        citations=[
+            {
+                "doi": "10.1016/j.energy.2025.01.002",
+                "retrieved_at": "2026-12-20T16:05:00Z",
+                "selector": {"type": "TextQuoteSelector", "exact": PASSAGE},
+                "quote_sha256": "0" * 64,
+            }
+        ],
+    )
+    assert answer(wrong, "recordFinding", 422)["errors"][0]["pointer"] == "/citations/0/quote_sha256"
+
+
+def test_a_result_names_its_kind_version_and_a_check_its_kind(web: Web) -> None:
+    dataset = {
+        "dataset": {"namespace": "postgres://db.acme.example:5432", "name": "sales.public.orders"},
+        "tool": "lakefs",
+        "tool_ref": "c0ffee01",
+        "row_count": 48120,
+        "schema_digest": "a" * 64,
+    }
+    created = answer(
+        record(web, "ana", kind="dataset_version", details=dataset, kind_ref="baton:result-kind/dataset_version@1"),
+        "recordResult",
+        201,
+    )
+    assert (created["kind_ref"], created["marks"]) == ("baton:result-kind/dataset_version@1", [])
+    unknown = record(
+        web, "ana", kind="dataset_version", details=dataset, kind_ref="baton:result-kind/dataset_version@7"
+    )
+    assert answer(unknown, "recordResult", 422)["slug"] == "schema-version-unknown"
+    validation = web.client.post(
+        f"/v1/results/{created['id']}/checks",
+        headers=bearer("ben"),
+        json={
+            "kind": "data_validation",
+            "outcome": "passed",
+            "evidence": {"validator": "great_expectations", "rules": [{"name": "no null ids", "outcome": "passed"}]},
+        },
+    )
+    assert answer(validation, "recordCheck", 201)["evidence"]["validator"] == "great_expectations"
 
 
 def test_a_link_and_the_walk_answer_the_trace_shapes(web: Web) -> None:

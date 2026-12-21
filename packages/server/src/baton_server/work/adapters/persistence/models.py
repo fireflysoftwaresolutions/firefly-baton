@@ -76,6 +76,13 @@ class WorkItemModel(Base):
     fields: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    milestone_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    accountable_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    capability: Mapped[str | None] = mapped_column(Text, nullable=True)
+    board_rank: Mapped[str | None] = mapped_column(Text(collation="C"), server_default=FetchedValue(), nullable=True)
+    """The shared order of the board (D150); a new item's default sorts after every other (revision 0030)."""
+    lock_renewed_by: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class WorkItemDependencyModel(Base):
@@ -155,6 +162,48 @@ class WatcherModel(Base):
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
+class WorkItemRoleModel(Base):
+    """The consulted and the informed of an item (R54.2): one holder each, a person, a team or an agent."""
+
+    __tablename__ = "work_item_roles"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "item_id", "role", "holder_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    holder_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, Computed("coalesce(member_id, team_id, agent_id)", persisted=True), primary_key=True
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    created_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class BoardWipLimitModel(Base):
+    """A board's WIP limit for one column (R57.6, D140): the board is a project, a plan or a team."""
+
+    __tablename__ = "board_wip_limits"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "scope_id", "state"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    scope_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, Computed("coalesce(project_id, plan_id, team_id)", persisted=True), primary_key=True
+    )
+    state: Mapped[str] = mapped_column(Text, primary_key=True)
+    column_limit: Mapped[int] = mapped_column(SmallInteger)
+    lane_limit: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
 class PlanModel(Base):
     __tablename__ = "plans"
     __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
@@ -179,6 +228,13 @@ class PlanModel(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    owner_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    open_to_take: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    default_accountable_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    milestone_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    settings_version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    body_drift_detected_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    body_drift_sha256: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
 
 
 class PlanRevisionModel(Base):

@@ -32,11 +32,13 @@ from baton_server.coordination.adapters.web.representation import (
     check_body,
     claim_body,
     claims_body,
+    claims_map_body,
     conflict_body,
     outcome_body,
     page_body,
 )
 from baton_server.coordination.application.claims import ClaimSpec, DatasetSpec, HeldToken, PartSpec
+from baton_server.coordination.application.claims_map import MapRequest
 from baton_server.coordination.application.commands import (
     BreakClaim,
     CheckAndClaim,
@@ -45,6 +47,7 @@ from baton_server.coordination.application.commands import (
     ClaimQuery,
     GetClaim,
     GetClaimQueue,
+    GetClaimsMap,
     ListClaims,
     ReleaseClaim,
     RenewClaim,
@@ -53,9 +56,11 @@ from baton_server.coordination.application.commands import (
 )
 from baton_server.coordination.application.views import ClaimView, OutcomeView
 from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKind
+from baton_server.coordination.domain.claims_map import DEFAULT_DEPTH
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.problems import PROBLEM_JSON, problem_body, request_id
@@ -153,9 +158,10 @@ def _states(state: str | None, live: bool | None) -> tuple[ClaimState, ...]:
 @rest_controller
 @request_mapping("/v1")
 class ClaimController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
 
     @get_mapping("/claims")
     @pre_authorize(READ)
@@ -171,6 +177,7 @@ class ClaimController:
         overlaps: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
         member = session = None
         me = holder == "me"
@@ -195,8 +202,11 @@ class ClaimController:
             overlaps=overlaps,
             page=PageRequest.of(limit, cursor),
         )
-        page = await self._queries.query(ListClaims(current_principal(), query))
-        return json_answer(page_body(page))
+        principal = current_principal()
+        page, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(ListClaims(principal, query, moment))
+        )
+        return JSONResponse(page_body(page), headers=at.headers())
 
     @post_mapping("/claims")
     @pre_authorize(CLAIMS)
@@ -216,15 +226,46 @@ class ClaimController:
 
     @get_mapping("/claims/{claim_id}")
     @pre_authorize(READ)
-    async def get_claim(self, claim_id: PathVar[str]) -> Response:
-        view = await self._queries.query(GetClaim(current_principal(), path_id(claim_id, "clm", "claim")))
-        return json_answer(claim_body(view))
+    async def get_claim(self, claim_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, found = current_principal(), path_id(claim_id, "clm", "claim")
+        view, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetClaim(principal, found, moment))
+        )
+        return JSONResponse(claim_body(view), headers=at.headers())
 
     @get_mapping("/claims/{claim_id}/queue")
     @pre_authorize(READ)
-    async def get_claim_queue(self, claim_id: PathVar[str]) -> Response:
-        views = await self._queries.query(GetClaimQueue(current_principal(), path_id(claim_id, "clm", "claim")))
-        return JSONResponse(claims_body(views))
+    async def get_claim_queue(self, claim_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, found = current_principal(), path_id(claim_id, "clm", "claim")
+        views, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetClaimQueue(principal, found, moment))
+        )
+        return JSONResponse(claims_body(views), headers=at.headers())
+
+    @get_mapping("/projects/{project_id}/claims-map")
+    @pre_authorize(READ)
+    async def get_claims_map(
+        self,
+        project_id: PathVar[str],
+        source: QueryParam[str | None] = None,
+        under: QueryParam[str | None] = None,
+        depth: QueryParam[int | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
+    ) -> Response:
+        principal = current_principal()
+        request = MapRequest(
+            project_id=path_id(project_id, "prj", "project"),
+            source_id=query_id(source, "src", "source"),
+            under=under,
+            depth=DEFAULT_DEPTH if depth is None else depth,
+            page=PageRequest.of(limit, cursor),
+        )
+        view, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetClaimsMap(principal, request, moment))
+        )
+        return JSONResponse(claims_map_body(view), headers=at.headers())
 
     @post_mapping("/claims/{claim_id}:renew")
     @pre_authorize(CLAIMS)

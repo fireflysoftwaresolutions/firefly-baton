@@ -10,9 +10,11 @@ For every call, in this order:
    and checks bucket, a write from the caller's mutations bucket; reads take none. A refusal answers 429
    ``rate-limited`` with ``retry_after``.
 4. The arguments are checked against the tool's input schema; a violation answers 422 ``validation`` with the
-   argument's pointer.
-5. The tool function sends its command or query on pyfly's buses (the REST controllers' handlers) and builds the
-   answer.
+   argument's pointer. ``as_of`` answers 422 ``validation`` at ``/as_of`` on a tool whose handlers do not read a past
+   moment yet, as the journal's reads do: an answer about the present must never pass for one about the past.
+5. A read tool first reads the organization's journal head (``HeadReader``), the position its answer includes at
+   least, for the answer's ``_meta``. The tool function sends its command or query on pyfly's buses (the REST
+   controllers' handlers) and builds the answer.
 6. The structured content is checked against the tool's output schema before it leaves: an answer that breaks the
    contract is never sent (500 with the request id; the details go to the log).
 
@@ -21,10 +23,11 @@ Every refusal is a tool result with ``isError: true`` and the REST problem.
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from typing import Any, Protocol
 
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp import types
@@ -46,6 +49,14 @@ log = get_logger(__name__)
 type ToolFunction = Callable[[ToolCall], Awaitable[ToolAnswer]]
 
 ADMIN_KIND = "admin"
+AS_OF = "as_of"
+AS_OF_NOT_ANSWERED = "as_of is not answered for this tool yet; leave it out to read the present state."
+
+
+class HeadReader(Protocol):
+    async def moment(self, principal: Principal) -> tuple[dt.datetime, int]:
+        """The database time and the organization's journal head, published as the answer's position."""
+        ...
 
 
 class ToolSet(ABC):
@@ -54,6 +65,10 @@ class ToolSet(ABC):
     @abstractmethod
     def tools(self) -> Mapping[str, ToolFunction]:
         """The tool functions by tool name."""
+
+    def answers_as_of(self) -> frozenset[str]:
+        """The tools of this set whose handlers read a past moment (R51); ``as_of`` on any other tool answers 422."""
+        return frozenset()
 
 
 def validator_of(schema: Mapping[str, Any]) -> Draft202012Validator:
@@ -64,6 +79,21 @@ def violations(validator: Draft202012Validator, value: Any) -> list[tuple[str, s
     """Every violation of the validator's schema by ``value`` as (JSON pointer, message), in pointer order."""
     errors = sorted(validator.iter_errors(value), key=lambda error: [str(p) for p in error.absolute_path])
     return [("/" + "/".join(str(part) for part in error.absolute_path), error.message) for error in errors]
+
+
+_ANSWER_VALIDATORS: dict[str, Draft202012Validator] = {}
+
+
+def require_answer_fits(spec: ToolSpec, body: Mapping[str, Any]) -> None:
+    """Refuses (``ContractBreachError``) a body the tool's output schema refuses, for a tool that must know before a
+    step it cannot undo, such as taking a session's notices; the dispatcher checks the final answer again."""
+    validator = _ANSWER_VALIDATORS.get(spec.name)
+    if validator is None:
+        validator = _ANSWER_VALIDATORS[spec.name] = validator_of(spec.output_schema)
+    found = violations(validator, dict(body))
+    if found:
+        log.error("mcp_answer_breaks_contract", tool=spec.name, pointers=[pointer for pointer, _ in found[:10]])
+        raise ContractBreachError(spec.name)
 
 
 def _client(context: Any) -> str | None:
@@ -112,12 +142,16 @@ class ToolDispatcher:
         toolsets: list[ToolSet],
         permissions: BatonPermissionEvaluator,
         buckets: BucketMap | None = None,
+        heads: Sequence[HeadReader] = (),
     ) -> None:
         self._catalog = catalog
+        self._heads = tuple(heads)
         self._permissions = permissions
         self._buckets = buckets if buckets is not None else BucketMap()
         functions: dict[str, ToolFunction] = {}
+        past: set[str] = set()
         for toolset in toolsets:
+            past |= toolset.answers_as_of()
             for tool, function in toolset.tools().items():
                 if catalog.tool(tool) is None:
                     raise ValueError(f"{type(toolset).__name__} serves {tool}, which contracts/mcp-tools.json lacks")
@@ -125,6 +159,7 @@ class ToolDispatcher:
                     raise ValueError(f"{tool} is served twice")
                 functions[tool] = function
         self._functions = functions
+        self._past = frozenset(past)
         self._inputs = {tool: validator_of(spec.input_schema) for tool, spec in self._specs()}
         self._outputs = {tool: validator_of(spec.output_schema) for tool, spec in self._specs()}
 
@@ -144,6 +179,11 @@ class ToolDispatcher:
             call = ToolCall(spec, self._authorized(spec), dict(arguments), _derived_key(context), _client(context))
             await self._take_tokens(spec, call.principal)
             self._check_arguments(spec, self._inputs[name], call.arguments)
+            if AS_OF in call.arguments and name not in self._past:
+                raise ValidationFailed(AS_OF_NOT_ANSWERED, errors=[("/as_of", "not supported")])
+            if spec.read_only:
+                for heads in self._heads[:1]:
+                    await heads.moment(call.principal)
             answer = await function(call)
         except Exception as error:  # every refusal and failure is the REST problem, as a tool error
             return refusal(problem_of(error))

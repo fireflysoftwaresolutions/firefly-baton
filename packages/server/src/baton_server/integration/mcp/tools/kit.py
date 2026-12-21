@@ -4,6 +4,9 @@
 - ``send`` runs a command through ``CommandGateway.run``: one unit with the call's idempotency key (method ``MCP``,
   route ``mcp:<tool>``), so a replay answers the first answer; an answer the REST operation sends with an error
   status (a denied claim commits its record and answers 409) becomes the tool's refusal with that problem.
+- ``ReadHeads`` reads the organization's journal head and the database time in one read-only unit before a read
+  tool runs, so a read's ``_meta`` carries the position its answer includes at least (ADR 0036); a handler that
+  publishes its own position (a write's commit position, a past moment's) replaces it.
 - ``session`` resolves the ``session`` argument as contracts/mcp.md "Sessions" says (execution's
   ``ResolveSession``: only the caller's own sessions; omitted, the only live one in the project and branch, else
   ``session-required``) and renews it once per call (``TouchSession``, R38.7).
@@ -11,6 +14,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Mapping
 from typing import Any, cast
@@ -19,10 +23,16 @@ from pyfly.container import component
 from pyfly.context.request_context import RequestContext
 from pyfly.cqrs import Command, Query, QueryBus
 from pyfly.cqrs.exceptions import QueryProcessingException
+from pyfly.data.transaction import Isolation, TransactionTemplate
 
-from baton_server.execution.application.commands import ResolveSession, TouchSession
+from baton_protocol.problems import ProblemType
+from baton_server.execution.application.commands import ResolveSession, TakeNotices, TouchSession
 from baton_server.integration.mcp.answers import AS_OF_META, POSITION_META, RefusedError
 from baton_server.integration.mcp.calls import ToolCall
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import DomainError
+from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.problems import unwrap
 
@@ -35,6 +45,23 @@ def body_of(answer: Answer) -> dict[str, Any]:
     if answer.status >= 400:
         raise RefusedError(cast("Mapping[str, Any]", answer.body))
     return cast("dict[str, Any]", answer.body if answer.body is not None else {})
+
+
+@component
+class ReadHeads:
+    """The journal head and the database's time, read together in one read-only unit."""
+
+    def __init__(self, journal: Journal, clock: DatabaseClock) -> None:
+        self._journal = journal
+        self._clock = clock
+
+    async def moment(self, principal: Principal) -> tuple[dt.datetime, int]:
+        """The database time and the organization's head position, published as the answer's position."""
+
+        async def read() -> tuple[dt.datetime, int]:
+            return await self._clock.now(), (await self._journal.extent(principal.org_id)).head
+
+        return await TransactionTemplate(isolation=Isolation.REPEATABLE_READ, read_only=True).execute(read)
 
 
 @component
@@ -72,15 +99,34 @@ class ToolKit:
         await self._gateway.run(TouchSession(call.principal, session_id), lambda body: Answer(body), call=None)
         return session_id
 
+    async def take_notices(self, call: ToolCall, session_id: uuid.UUID) -> list[dict[str, Any]]:
+        """The session's pending notices, each taken once (execution's ``TakeNotices``, never under an idempotency
+        key: a replayed call must not deliver them again)."""
+        answer, _ = await self._gateway.run(
+            TakeNotices(call.principal, session_id), lambda body: Answer(body), call=None
+        )
+        return [dict(notice) for notice in cast("list[Mapping[str, Any]]", answer.body or [])]
 
-def position_meta(as_of: str | None = None) -> dict[str, Any]:
-    """The answer's ``_meta``: the journal position it reflects and, for a past moment, the position it resolved."""
+    async def optional_session(self, call: ToolCall, *, project_id: uuid.UUID | None = None) -> uuid.UUID | None:
+        """The session as ``session`` resolves it, renewed; None when none is named and the caller has no live one
+        (for the tools a person may call outside any session, such as answering a handoff from the console's chat)."""
+        try:
+            return await self.session(call, project_id=project_id)
+        except DomainError as refused:
+            if refused.slug is ProblemType.SESSION_REQUIRED and call.get("session") is None:
+                return None
+            raise
+
+
+def position_meta() -> dict[str, Any]:
+    """The answer's ``_meta``: the journal position the unit that answered published (the position a write committed
+    at, the head a read saw) and, for a read of a past moment, the position it resolved (ADR 0036)."""
     context = RequestContext.current()
     meta: dict[str, Any] = {}
     position = context.get(POSITION_ATTRIBUTE) if context is not None else None
     if position is not None:
         meta[POSITION_META] = str(position)
-    if as_of is not None:
-        resolved = context.get(AS_OF_POSITION_ATTRIBUTE) if context is not None else None
-        meta[AS_OF_META] = str(resolved) if resolved is not None else as_of
+    resolved = context.get(AS_OF_POSITION_ATTRIBUTE) if context is not None else None
+    if resolved is not None:
+        meta[AS_OF_META] = str(resolved)
     return meta

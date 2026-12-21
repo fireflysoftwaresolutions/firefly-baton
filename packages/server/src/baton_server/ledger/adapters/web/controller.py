@@ -1,9 +1,7 @@
-"""``/v1/results``, ``/v1/trace`` and ``/v1/accounting`` (R33, R34, R36): each operation sends its command or query
-on pyfly's buses, the mutating ones through the command gateway (one unit with the idempotency key). Authorization
-follows each operation's ``x-baton-authorization``; who may approve, and what a reader may see, is the handler's.
-
-Registry kinds of revision three (``kind_ref``, check kinds other than tests and ci, a check's ``evidence``) answer
-422 until the schema registry validates them.
+"""``/v1/results``, ``/v1/findings``, ``/v1/trace`` and ``/v1/accounting`` (R33, R34, R36, R44): each operation sends
+its command or query on pyfly's buses, the mutating ones through the command gateway (one unit with the idempotency
+key). Authorization follows each operation's ``x-baton-authorization``; who may approve, and what a reader may see, is
+the handler's. Result and check kinds, and a check's evidence, are validated by the registry version they name.
 """
 
 from __future__ import annotations
@@ -20,6 +18,8 @@ from starlette.responses import Response
 from baton_server.ledger.adapters.web.models import (
     ApprovalCreate,
     CheckCreate,
+    CitationCreate,
+    FindingCreate,
     ResultCreate,
     ResultDetailsBody,
     TraceLinkCreate,
@@ -30,16 +30,22 @@ from baton_server.ledger.application.commands import (
     AccountingTime,
     ApproveResult,
     CreateTraceLink,
+    GetFinding,
     GetResult,
+    ListFindings,
     ListResults,
     RecordCheck,
+    RecordFinding,
     RecordResult,
     RejectResult,
     WalkTrace,
 )
-from baton_server.ledger.domain.results import HeldClaim, ResultDetails
+from baton_server.ledger.domain.checks import COMMAND_KINDS
+from baton_server.ledger.domain.findings import CitationTarget, NewCitation, Quote
+from baton_server.ledger.domain.results import DatasetRef, HeldClaim, ResultDetails
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import (
@@ -54,26 +60,118 @@ from baton_server.shared.web.representation import (
 
 READ = "hasPermission('scope:read')"
 LEDGER = "hasPermission('scope:ledger')"
-CHECK_KINDS = frozenset({"tests", "ci"})
+CHECK_KINDS = COMMAND_KINDS
+"""Kinds whose check runs a command (``CheckCreate.command`` is required for them)."""
 
 
-def _not_yet(pointer: str) -> ValidationFailed:
-    return ValidationFailed(
-        f"{pointer.removeprefix('/')} comes with the schema registry; leave it out for now.",
-        errors=[(pointer, "not supported yet")],
-    )
+def _dataset(value: dict[str, Any] | None) -> DatasetRef | None:
+    if value is None:
+        return None
+    try:
+        return DatasetRef.from_json(value)
+    except (KeyError, TypeError) as error:
+        raise ValidationFailed(
+            "A dataset has a namespace and a name.", errors=[("/details/dataset", "namespace and name")]
+        ) from error
 
 
 def details_of(body: ResultDetailsBody) -> ResultDetails:
-    """The domain's details from the contract's: TypeIDs to UUIDs; fields of the registry's kinds are refused."""
+    """The domain's details from the contract's: TypeIDs to UUIDs, lists to tuples, the dataset to its reference."""
     sent = body.model_dump(exclude_none=True)
-    known = set(ResultDetails.__dataclass_fields__)
-    for name in sorted(sent.keys() - known):
-        raise ValidationFailed(f"{name} is not a field of this result kind.", errors=[(f"/details/{name}", "unknown")])
     sent["repository"] = body_id(body.repository, "src", "/details/repository")
     sent["author"] = body_id(body.author, "mbr", "/details/author")
+    sent["decision"] = body_id(body.decision, "dec", "/details/decision")
     sent["parents"] = tuple(body.parents or ())
+    sent["options"] = tuple(body.options or ())
+    sent["inputs"] = body_ids(body.inputs or [], "res", "/details/inputs")
+    sent["dataset"] = _dataset(body.dataset)
     return ResultDetails(**{name: value for name, value in sent.items() if value is not None})
+
+
+def citation_of(body: CitationCreate, index: int) -> NewCitation:
+    """A citation from the contract's: exactly one target, the quote with the hash baton computes (422 when the
+    client's hash differs), the client's times and validators as sent."""
+    pointer = f"/citations/{index}"
+    try:
+        target = CitationTarget.of(uri=body.uri, doi=body.doi, result=body_id(body.result, "res", f"{pointer}/result"))
+        quote = Quote.of(
+            body.selector.exact,
+            prefix=body.selector.prefix,
+            suffix=body.selector.suffix,
+            client_sha256=body.quote_sha256,
+        )
+    except ValidationFailed as error:
+        raise ValidationFailed(
+            error.detail,
+            errors=[(f"{pointer}{e['pointer']}", e["message"]) for e in error.extensions.get("errors", [])],
+            slug=error.slug,
+        ) from error
+    return NewCitation(
+        target=target,
+        retrieved_at=body.retrieved_at,
+        quote=quote,
+        etag=body.etag,
+        last_modified=body.last_modified,
+        part=body.part,
+        archive_url=body.archive_url,
+        archive_at=body.archive_datetime,
+    )
+
+
+def result_command(principal: Principal, body: ResultCreate, *, session_id: Any = None) -> RecordResult:
+    """``recordResult``'s command from its body, for REST and the MCP tool alike."""
+    claim = None
+    if body.claim is not None:
+        claim_id = body_id(body.claim.claim, "clm", "/claim/claim")
+        if claim_id is not None:
+            claim = HeldClaim(claim_id, body.claim.fencing_token)
+    return RecordResult(
+        principal,
+        body.kind,
+        details_of(body.details),
+        project_id=body_id(body.project, "prj", "/project"),
+        activity_id=body_id(body.activity, "act", "/activity"),
+        step_id=body_id(body.step, "stp", "/step"),
+        item=body.item,
+        session_id=session_id or body_id(body.session, "ses", "/session"),
+        claim=claim,
+        supersedes=body_id(body.supersedes, "res", "/supersedes"),
+        kind_ref=body.kind_ref,
+    )
+
+
+def check_command(principal: Principal, result_id: Any, body: CheckCreate, *, session_id: Any = None) -> RecordCheck:
+    """``recordCheck``'s command from its body, for REST and the MCP tool alike."""
+    return RecordCheck(
+        principal,
+        result_id,
+        body.command,
+        body.outcome,
+        output_sha256=body.output_sha256,
+        summary=body.summary,
+        session_id=session_id or body_id(body.session, "ses", "/session"),
+        kind=body.kind or "tests",
+        kind_ref=body.kind_ref,
+        evidence=body.evidence,
+    )
+
+
+def finding_command(principal: Principal, body: FindingCreate, *, session_id: Any = None) -> RecordFinding:
+    """``recordFinding``'s command from its body, for REST and the MCP tool alike."""
+    return RecordFinding(
+        principal,
+        body.statement,
+        tuple(citation_of(citation, index) for index, citation in enumerate(body.citations)),
+        tuple(citation.model_dump(mode="json", exclude_none=True) for citation in body.citations),
+        confidence=body.confidence,
+        topic=body.topic,
+        kind_ref=body.kind_ref,
+        project_id=body_id(body.project, "prj", "/project"),
+        item=body.item,
+        step_id=body_id(body.step, "stp", "/step"),
+        activity_id=body_id(body.activity, "act", "/activity"),
+        session_id=session_id or body_id(body.session, "ses", "/session"),
+    )
 
 
 def _created(body: dict[str, Any]) -> Answer:
@@ -120,26 +218,7 @@ class LedgerController:
     @post_mapping("/results")
     @pre_authorize(LEDGER)
     async def record_result(self, request: Request, body: Valid[Body[ResultCreate]]) -> Response:
-        if body.kind_ref is not None:
-            raise _not_yet("/kind_ref")
-        claim = None
-        if body.claim is not None:
-            claim_id = body_id(body.claim.claim, "clm", "/claim/claim")
-            if claim_id is not None:
-                claim = HeldClaim(claim_id, body.claim.fencing_token)
-        command = RecordResult(
-            current_principal(),
-            body.kind,
-            details_of(body.details),
-            project_id=body_id(body.project, "prj", "/project"),
-            activity_id=body_id(body.activity, "act", "/activity"),
-            step_id=body_id(body.step, "stp", "/step"),
-            item=body.item,
-            session_id=body_id(body.session, "ses", "/session"),
-            claim=claim,
-            supersedes=body_id(body.supersedes, "res", "/supersedes"),
-        )
-        return await self._gateway.send(request, command, _created)
+        return await self._gateway.send(request, result_command(current_principal(), body), _created)
 
     @get_mapping("/results/{result_id}")
     @pre_authorize(READ)
@@ -150,23 +229,7 @@ class LedgerController:
     @post_mapping("/results/{result_id}/checks")
     @pre_authorize(LEDGER)
     async def record_check(self, request: Request, result_id: PathVar[str], body: Valid[Body[CheckCreate]]) -> Response:
-        if body.kind is not None and body.kind not in CHECK_KINDS:
-            raise _not_yet("/kind")
-        if body.kind_ref is not None:
-            raise _not_yet("/kind_ref")
-        if body.evidence is not None:
-            raise _not_yet("/evidence")
-        if body.command is None:
-            raise ValidationFailed("A tests or ci check names its command.", errors=[("/command", "required")])
-        command = RecordCheck(
-            current_principal(),
-            path_id(result_id, "res", "result"),
-            body.command,
-            body.outcome,
-            output_sha256=body.output_sha256,
-            summary=body.summary,
-            session_id=body_id(body.session, "ses", "/session"),
-        )
+        command = check_command(current_principal(), path_id(result_id, "res", "result"), body)
         return await self._gateway.send(request, command, _created)
 
     @post_mapping("/results/{result_id}:approve")
@@ -198,6 +261,44 @@ class LedgerController:
             session_id=body_id(body.session, "ses", "/session"),
         )
         return await self._gateway.send(request, command, _created)
+
+    # -- findings ------------------------------------------------------------------------------------------------
+
+    @get_mapping("/findings")
+    @pre_authorize(READ)
+    async def list_findings(
+        self,
+        project: QueryParam[str | None] = None,
+        item: QueryParam[str | None] = None,
+        step: QueryParam[str | None] = None,
+        topic: QueryParam[str | None] = None,
+        cites: QueryParam[str | None] = None,
+        mark: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+    ) -> Response:
+        query = ListFindings(
+            current_principal(),
+            PageRequest.of(limit, cursor),
+            project_id=query_id(project, "prj", "/query/project"),
+            item=item,
+            step_id=query_id(step, "stp", "/query/step"),
+            topic=topic,
+            cites=cites,
+            mark=mark,
+        )
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/findings")
+    @pre_authorize(LEDGER)
+    async def record_finding(self, request: Request, body: Valid[Body[FindingCreate]]) -> Response:
+        return await self._gateway.send(request, finding_command(current_principal(), body), _created)
+
+    @get_mapping("/findings/{result_id}")
+    @pre_authorize(READ)
+    async def get_finding(self, result_id: PathVar[str]) -> Response:
+        body = await self._queries.query(GetFinding(current_principal(), path_id(result_id, "res", "finding")))
+        return json_answer(body, version=body["result"]["version"])
 
     # -- trace ---------------------------------------------------------------------------------------------------
 

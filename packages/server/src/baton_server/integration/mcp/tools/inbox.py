@@ -1,10 +1,14 @@
-"""Requests, decisions and the inbox (contracts/mcp.md: ``baton_ask``, ``baton_answer``, ``baton_inbox``,
-``baton_request_handoff``).
+"""Requests, decisions and the inbox (contracts/mcp.md: ``baton_ask``, ``baton_answer``, ``baton_step_approve``,
+``baton_inbox``, ``baton_request_handoff``).
 
 ``baton_ask`` sends ``createRequest`` (kinds question, review, approval) or ``createDecision`` (kind decision);
 ``baton_answer`` sends ``answerRequest``, ``declineRequest`` or ``decide``; a guided decision or an approval is
-answered only by its person, which the handlers check (R37.7). ``baton_request_handoff`` is ``createRequest`` of kind
-``handoff`` about the claim (subject ``claim:<id>``). Every text a person or agent wrote reaches the model framed.
+answered only by its person, which the handlers check (R37.7). A run step's approval request (subject
+``step:<stp_ id>``) is never answered by ``baton_answer``: it answers 409 ``confirmation-required`` and changes
+nothing, and ``baton_step_approve`` answers it, destructive so the host asks the person, counted as the person's own
+answer only from their own chat or Cowork session (ADR 0043). ``baton_request_handoff`` is ``createRequest`` of kind
+``handoff`` about the claim (subject ``claim:<id>``), addressed to the person who holds it. Every text a person or
+agent wrote reaches the model framed.
 """
 
 from __future__ import annotations
@@ -14,19 +18,42 @@ from typing import Any, cast
 
 from pyfly.container import component
 
-from baton_server.execution.application.commands import CreateDecision, Decide
+from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.commands import GetClaim
+from baton_server.execution.application.commands import CreateDecision, Decide, GetDecision
 from baton_server.execution.domain.work import RunMode
-from baton_server.inbox.application.commands import AnswerRequest, CreateRequest, DeclineRequest, ListInbox
+from baton_server.inbox.application.commands import (
+    AnswerRequest,
+    CreateRequest,
+    DeclineRequest,
+    GetRequest,
+    ListInbox,
+)
+from baton_server.inbox.application.step_approvals import evidence_of
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import Lines, member_name, name, quoted
+from baton_server.integration.mcp.tools.chat import own_chat_session
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
-from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.ledger.application.api import EvidenceKind
+from baton_server.shared.kernel.errors import Conflict, ValidationFailed
 from baton_server.shared.web.representation import typeid
 
 DECISION = "decision"
 HANDOFF = "handoff"
+APPROVAL = "approval"
+STEP_SUBJECT = "step:"
+MIN_REJECTION = 10
+CHECKS = EvidenceKind.CHECK
+STEP_APPROVAL_TOOL = (
+    "A run step's approval is answered with baton_step_approve, which your host confirms with you; nothing changed."
+)
+
+
+def is_step_approval(request: Mapping[str, Any]) -> bool:
+    """A run step's approval request: kind approval about ``step:<stp_ id>`` (ADR 0043)."""
+    return request.get("kind") == APPROVAL and str(request.get("subject") or "").startswith(STEP_SUBJECT)
 
 
 def request_text(request: Mapping[str, Any]) -> str:
@@ -83,6 +110,7 @@ class InboxTools(ToolSet):
         return {
             "baton_ask": self.ask,
             "baton_answer": self.answer,
+            "baton_step_approve": self.approve_step,
             "baton_inbox": self.inbox,
             "baton_request_handoff": self.request_handoff,
         }
@@ -138,23 +166,55 @@ class InboxTools(ToolSet):
                 raise ValidationFailed(
                     "A decision is answered with its chosen option.", errors=[("/chosen", "required")]
                 )
-            decision = await self._kit.send(call, Decide(call.principal, decision_id, chosen))
+            # The tool takes no base_version: the decision is decided at the version this call reads.
+            read = await self._kit.ask(GetDecision(call.principal, decision_id))
+            command = Decide(call.principal, decision_id, chosen, base_version=int(read["version"]))
+            decision = await self._kit.send(call, command)
             return ToolAnswer(decision, decision_text(decision), position_meta())
         assert request_id is not None  # noqa: S101 - one of the two, checked above
+        if is_step_approval(await self._kit.ask(GetRequest(call.principal, request_id))):
+            raise Conflict(ProblemType.CONFIRMATION_REQUIRED, STEP_APPROVAL_TOOL)
         text = call.text("text")
-        if text is None:
-            raise ValidationFailed("An answer or a decline has its text.", errors=[("/text", "required")])
         if call.get("decline") is True:
+            if text is None:
+                raise ValidationFailed("A decline has its reason as text.", errors=[("/text", "required")])
             command: Any = DeclineRequest(call.principal, request_id, text)
         else:
             approve = call.get("approve")
+            kind, evidence = evidence_of(call.strings("evidence")) if call.strings("evidence") else (CHECKS, ())
             command = AnswerRequest(
                 call.principal,
                 request_id,
                 text,
                 approve=approve if isinstance(approve, bool) else None,
-                evidence=call.ids("evidence", "chk"),
+                evidence=evidence,
+                evidence_kind=kind,
             )
+        request = await self._kit.send(call, command)
+        return ToolAnswer(request, request_text(request), position_meta())
+
+    async def approve_step(self, call: ToolCall) -> ToolAnswer:
+        """``baton_step_approve``: the host confirmed it with the person; it counts as theirs only from their own chat
+        or Cowork session, which the step approvals check (409 ``session-not-eligible`` from any other)."""
+        session = await self._kit.session(call)
+        own_chat = await own_chat_session(self._kit, call, session)
+        approve = bool(call.get("approve"))
+        text = call.text("text")
+        if not approve and (text is None or len(text.strip()) < MIN_REJECTION):
+            raise ValidationFailed(
+                "A rejection gives its reason as text, 10 to 2,000 characters.", errors=[("/text", "reason")]
+            )
+        kind, evidence = evidence_of(call.strings("evidence")) if call.strings("evidence") else (CHECKS, ())
+        command = AnswerRequest(
+            call.principal,
+            call.required_id("request", "req"),
+            text,
+            approve=approve,
+            evidence=evidence,
+            evidence_kind=kind,
+            confirmed_tool=True,
+            session_is_own_chat=own_chat,
+        )
         request = await self._kit.send(call, command)
         return ToolAnswer(request, request_text(request), position_meta())
 
@@ -169,17 +229,20 @@ class InboxTools(ToolSet):
                 kind=call.text("kind"),
             )
         )
-        return ToolAnswer(page, inbox_text(page, call.spec.text_budget), position_meta(call.text("as_of")))
+        return ToolAnswer(page, inbox_text(page, call.spec.text_budget), position_meta())
 
     async def request_handoff(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)
         claim = call.required_id("claim", "clm")
+        # The request goes to the person who holds the claim; a claim the caller may not see answers not-found.
+        held = await self._kit.ask(GetClaim(call.principal, claim))
         request = await self._kit.send(
             call,
             CreateRequest(
                 call.principal,
                 HANDOFF,
                 str(call.get("text")),
+                to_member_id=held.claim.holder.member_id,
                 subject=f"claim:{typeid('clm', claim)}",
                 session_id=session,
             ),

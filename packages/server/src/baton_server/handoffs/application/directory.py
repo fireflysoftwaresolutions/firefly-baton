@@ -25,6 +25,7 @@ from baton_server.handoffs.application.ports import (
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from baton_server.work.application.api import ItemDirectory
 
@@ -61,6 +62,27 @@ class HandoffSessions(Sessions):
         found = await self._execution.describe(principal, "run", run_ids)
         return {key: RunFacts(key, node.member_id, node.project_id) for key, node in found.items()}
 
+    async def live_runs_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        return list(await self._execution.live_runs_of_member(org_id, member_id, project_ids))
+
+    async def hand_over_steps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        attribution: Attribution,
+    ) -> list[uuid.UUID]:
+        return await self._execution.hand_over_steps(
+            org_id, member_id=member_id, receiver_id=receiver_id, project_ids=project_ids, attribution=attribution
+        )
+
+    async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        return await self._execution.end_member_sessions(org_id, member_id)
+
 
 @service
 class HandoffItems(Items):
@@ -79,6 +101,11 @@ class HandoffItems(Items):
         found = await self._directory.item_summaries(org_id, list(item_ids))
         return {key: ItemFacts(item.id, item.human_id, item.project_id) for key, item in found.items()}
 
+    async def responsible_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        return list(await self._directory.responsible_items(org_id, member_id, project_ids))
+
 
 @service
 class HandoffProjects(Projects):
@@ -94,3 +121,6 @@ class HandoffProjects(Projects):
     async def window_hours(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> int:
         values = (await self._portfolio.effective_policy(org_id, project_id)).values
         return int(values.get("handoff_window_hours", DEFAULT_WINDOW_HOURS))
+
+    async def with_role(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return (await self._portfolio.projects_of_members(org_id, [member_id])).get(member_id, frozenset())

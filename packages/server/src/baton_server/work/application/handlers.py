@@ -11,11 +11,14 @@ from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_hand
 from pyfly.data import Isolation, transactional
 
 from baton_protocol.ids import encode
+from baton_server.shared.kernel.errors import StaleVersion, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
+from baton_server.work.application.board import BoardService
 from baton_server.work.application.bodies import (
     Body,
     WorkBodies,
     anchor_body,
+    board_limits_body,
     body_check_body,
     dependency_body,
     label_body,
@@ -24,17 +27,23 @@ from baton_server.work.application.bodies import (
 )
 from baton_server.work.application.commands import (
     AddDependency,
+    ApplyDistribution,
     ApplyReconcile,
     ApprovePlan,
+    AssignItem,
+    ChangePlanWork,
     CreateComment,
     CreateItem,
     CreateLabel,
     CreatePlan,
     DelegateItem,
     DeleteComment,
+    GetBoard,
     GetItem,
     GetPlan,
+    GetPlanWork,
     GetReconcileReport,
+    ListBoardCards,
     ListChildren,
     ListComments,
     ListDependencies,
@@ -44,18 +53,26 @@ from baton_server.work.application.commands import (
     ListPlanAnchors,
     ListPlanRevisions,
     ListPlans,
+    MoveItem,
     MoveItemTemplate,
+    PreviewDistribution,
+    PutBoardLimits,
     RemoveDependency,
+    RenewItemLock,
     ReportMerge,
     RevisePlan,
     Search,
     SupersedePlan,
+    TakeItem,
     TransitionItem,
     UpdateComment,
     UpdateItem,
+    UpdatePlanSettings,
     VerifyPlanBody,
     WatchItem,
 )
+from baton_server.work.application.distribution import DistributionService
+from baton_server.work.application.plan_work import PlanWorkService
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.services import WorkService
 from baton_server.work.domain.labels import Label
@@ -119,10 +136,65 @@ class DelegateItemHandler(_WorkHandler, CommandHandler[DelegateItem, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: DelegateItem) -> Body:
         return await self._bodies.item(
-            await self._work.delegate_item(
-                m.principal, m.ref, to_member_id=m.to_member_id, reason=m.reason, based_on=m.based_on
-            )
+            await self._work.delegate_item(m.principal, m.ref, to=m.to, reason=m.reason, based_on=m.based_on)
         )
+
+
+@command_handler
+@service
+class AssignItemHandler(_WorkHandler, CommandHandler[AssignItem, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: AssignItem) -> Body:
+        view, assignment = await self._work.assign_item(
+            m.principal,
+            m.ref,
+            m.change,
+            based_on=m.based_on,
+            confirmed_tool=m.confirmed_tool,
+            session_is_own_chat=m.session_is_own_chat,
+        )
+        return await self._bodies.assignment_result(view, assignment.warnings)
+
+
+@command_handler
+@service
+class TakeItemHandler(_WorkHandler, CommandHandler[TakeItem, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: TakeItem) -> Body:
+        outcome = await self._work.take_item(
+            m.principal, m.ref, for_person=m.for_person, note=m.note, based_on=m.based_on
+        )
+        org_id = m.principal.org_id
+        [unit] = await self._bodies.units(org_id, [outcome.view])
+        request = outcome.request
+        if request is None:
+            return {
+                "outcome": "taken",
+                "unit": unit,
+                "request": None,
+                "decider": None,
+                "passed_over": [],
+                "warnings": [w.body() for w in outcome.warnings],
+            }
+        [request_body] = await self._work.request_bodies(org_id, [request])
+        take = request_body.get("take") or {}
+        deciders = await self._bodies.member_refs(org_id, [outcome.decider] if outcome.decider else [])
+        return {
+            "outcome": "requested",
+            "unit": unit,
+            "request": request_body,
+            "decider": deciders[0] if deciders else None,
+            "passed_over": list(take.get("passed_over", [])),
+            "warnings": [],
+        }
+
+
+@command_handler
+@service
+class RenewItemLockHandler(_WorkHandler, CommandHandler[RenewItemLock, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: RenewItemLock) -> Body:
+        return await self._bodies.item(await self._work.renew_item_lock(m.principal, m.ref))
 
 
 @command_handler
@@ -256,10 +328,17 @@ class ApprovePlanHandler(_WorkHandler, CommandHandler[ApprovePlan, Body]):
 
 @command_handler
 @service
-class SupersedePlanHandler(_WorkHandler, CommandHandler[SupersedePlan, Body]):
+class SupersedePlanHandler(CommandHandler[SupersedePlan, Body]):
+    """The open items and the runs in flight move to the superseding plan with the reason (R26.9)."""
+
+    def __init__(self, plan_work: PlanWorkService, bodies: WorkBodies) -> None:
+        super().__init__()
+        self._plan_work = plan_work
+        self._bodies = bodies
+
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: SupersedePlan) -> Body:
-        return await self._bodies.plan(await self._plans.supersede_plan(m.principal, m.ref, by=m.by, reason=m.reason))
+        return await self._bodies.plan(await self._plan_work.supersede(m.principal, m.ref, by=m.by, reason=m.reason))
 
 
 @command_handler
@@ -410,3 +489,167 @@ class ListPlanAnchorsHandler(_WorkHandler, QueryHandler[ListPlanAnchors, list[Bo
     @transactional(read_only=True)
     async def do_handle(self, m: ListPlanAnchors) -> list[Body]:
         return self._anchors(await self._plans.anchors(m.principal, m.ref))
+
+
+class _PlanWorkHandler:
+    def __init__(self, plan_work: PlanWorkService, bodies: WorkBodies) -> None:
+        super().__init__()
+        self._plan_work = plan_work
+        self._bodies = bodies
+
+
+@query_handler
+@service
+class GetPlanWorkHandler(_PlanWorkHandler, QueryHandler[GetPlanWork, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetPlanWork) -> Body:
+        if m.moment is not None:
+            raise ValidationFailed(
+                "Who does what is read at the present; as_of is not kept for it.",
+                errors=[("/query/as_of", "not kept for this read")],
+            )
+        found = await self._plan_work.work(m.principal, m.ref, limit=m.limit, cursor=m.cursor)
+        return await self._bodies.plan_work(m.principal.org_id, found)
+
+
+@command_handler
+@service
+class ChangePlanWorkHandler(_PlanWorkHandler, CommandHandler[ChangePlanWork, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: ChangePlanWork) -> Body:
+        change = self._plan_work.add_work if m.add else self._plan_work.remove_work
+        found = await change(m.principal, m.ref, items=m.items, runs=m.runs, reason=m.reason)
+        return await self._bodies.plan_work(m.principal.org_id, found)
+
+
+@command_handler
+@service
+class UpdatePlanSettingsHandler(_PlanWorkHandler, CommandHandler[UpdatePlanSettings, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UpdatePlanSettings) -> Body:
+        view = await self._plan_work.update_settings(
+            m.principal,
+            m.ref,
+            owner=m.owner,
+            open_to_take=m.open_to_take,
+            default_accountable=m.default_accountable,
+            milestone=m.milestone,
+            reason=m.reason,
+            based_on=m.based_on,
+        )
+        return await self._bodies.plan(view)
+
+
+class _BoardHandler:
+    def __init__(self, board: BoardService, plans: PlanService, bodies: WorkBodies) -> None:
+        super().__init__()
+        self._board = board
+        self._plans = plans
+        self._bodies = bodies
+
+
+def _present(moment: object) -> None:
+    if moment is not None:
+        raise ValidationFailed(
+            "The board is read at the present; as_of is not kept for it.",
+            errors=[("/query/as_of", "not kept for this read")],
+        )
+
+
+@query_handler
+@service
+class GetBoardHandler(_BoardHandler, QueryHandler[GetBoard, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetBoard) -> Body:
+        _present(m.moment)
+        return await self._bodies.board(m.principal.org_id, await self._board.board(m.principal, m.filters))
+
+
+@query_handler
+@service
+class ListBoardCardsHandler(_BoardHandler, QueryHandler[ListBoardCards, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListBoardCards) -> Body:
+        _present(m.moment)
+        board, views, cursor = await self._board.cards(
+            m.principal, m.filters, lane=m.lane, state=m.state, limit=m.limit, cursor=m.cursor
+        )
+        return await self._bodies.card_page(m.principal.org_id, board, views, cursor)
+
+
+@command_handler
+@service
+class MoveItemHandler(_BoardHandler, CommandHandler[MoveItem, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: MoveItem) -> Body:
+        outcome = await self._board.move(m.principal, m.ref, m.move)
+        org_id = m.principal.org_id
+        moves = await self._board.moves_of(m.principal, outcome.view)
+        request = None
+        if outcome.take is not None and outcome.take.request is not None:
+            [request] = await self._board.request_bodies(org_id, [outcome.take.request])
+        return {
+            "item": await self._bodies.item(outcome.view),
+            "card": await self._bodies.card(org_id, outcome.view, moves),
+            "take_request": request,
+            "warnings": [{"code": code, "text": text} for code, text in outcome.warnings],
+        }
+
+
+@command_handler
+@service
+class PutBoardLimitsHandler(_BoardHandler, CommandHandler[PutBoardLimits, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: PutBoardLimits) -> Body:
+        scope_id = await self._board.scope_id(m.principal, m.kind, m.scope)
+        kind, found_id, limits, version = await self._board.put_limits(
+            m.principal, kind=m.kind, scope_id=scope_id, limits=m.limits, based_on=m.based_on
+        )
+        return board_limits_body(kind, found_id, limits, version)
+
+
+@query_handler
+@service
+class PreviewDistributionHandler(QueryHandler[PreviewDistribution, Body]):
+    def __init__(self, distribution: DistributionService, bodies: WorkBodies) -> None:
+        super().__init__()
+        self._distribution = distribution
+        self._bodies = bodies
+
+    @transactional(read_only=True)
+    async def do_handle(self, m: PreviewDistribution) -> Body:
+        _present(m.moment)
+        preview = await self._distribution.preview(
+            m.principal, m.ref, by=m.by, reassign_not_started=m.reassign_not_started
+        )
+        return await self._bodies.distribution_preview(m.principal.org_id, preview)
+
+
+@command_handler
+@service
+class ApplyDistributionHandler(CommandHandler[ApplyDistribution, Body]):
+    def __init__(self, distribution: DistributionService, bodies: WorkBodies) -> None:
+        super().__init__()
+        self._distribution = distribution
+        self._bodies = bodies
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: ApplyDistribution) -> Body:
+        try:
+            applied = await self._distribution.apply(
+                m.principal,
+                m.ref,
+                by=m.by,
+                reassign_not_started=m.reassign_not_started,
+                inputs_sha256=m.inputs_sha256,
+                changes=m.changes,
+                reason=m.reason,
+                confirmed_tool=m.confirmed_tool,
+                session_is_own_chat=m.session_is_own_chat,
+            )
+        except StaleVersion as stale:
+            fresh = stale.extensions.pop("fresh", None)
+            if fresh is not None:
+                stale.extensions["preview"] = await self._bodies.distribution_preview(m.principal.org_id, fresh)
+            raise
+        return await self._bodies.distribution_result(m.principal.org_id, applied)

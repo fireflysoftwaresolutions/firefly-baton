@@ -12,6 +12,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.ledger.application.api import EvidenceKind
 from baton_server.shared.kernel.principal import Principal
 
 type Body = dict[str, Any]
@@ -35,9 +36,17 @@ class CreateRequest(Command[Body]):
 class AnswerRequest(Command[Body]):
     principal: Principal
     request_id: uuid.UUID
-    text: str
+    text: str | None
     approve: bool | None = None
     evidence: tuple[uuid.UUID, ...] = field(default_factory=tuple[uuid.UUID, ...])
+    evidence_kind: EvidenceKind = EvidenceKind.CHECK
+    """``result`` when ``evidence`` names results (a run step that requires no check, D124)."""
+    confirmed_tool: bool = False
+    """Sent through a host-confirmed tool: ``baton_step_approve``, or ``baton_take_answer`` (ADR 0043, ADR 0044)."""
+    session_is_own_chat: bool = False
+    """The calling session is the approver's own chat or Cowork session."""
+    accept: bool | None = None
+    """A take request's answer: true accepts it (R56.4)."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +54,9 @@ class DeclineRequest(Command[Body]):
     principal: Principal
     request_id: uuid.UUID
     reason: str
+    confirmed_tool: bool = False
+    """A take request declined through the host-confirmed ``baton_take_answer``."""
+    session_is_own_chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +75,8 @@ class MarkInboxDone(Command[None]):
 class TakeInboxItem(Command[Body]):
     principal: Principal
     item_id: uuid.UUID
+    for_person: bool = False
+    """An agent takes a team's work for its person instead of itself (``TakeInboxItem.for``, D151)."""
 
 
 @dataclass(frozen=True)

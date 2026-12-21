@@ -5,6 +5,7 @@ work rules (transitions, the lock, approvers, cycles) as the contract's problems
 import dataclasses
 import datetime as dt
 import hashlib
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -14,19 +15,24 @@ from pyfly.testing import PyFlyTestClient
 from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
-from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
 from baton_server.work.adapters.web.controller import WorkController
 from baton_server.work.application import handlers
+from baton_server.work.application.board import BoardDeps, BoardService
 from baton_server.work.application.bodies import WorkBodies
+from baton_server.work.application.distribution import DistributionDeps, DistributionService
+from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.application.ports import WorkItemRepository
 from baton_server.work.application.services import WorkService
-from packages.server.tests.unit.work.fakes import MemoryPlans, RecordingInbox, RecordingPlanApprovals
+from packages.server.tests.unit.work.fakes import RecordingInbox, RecordingPlanApprovals
 from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, Harness, principal
+from packages.server.tests.unit.work.test_work_services import CARL_IN_PROJECT as DANA
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
 HANDLERS = tuple(
@@ -36,6 +42,19 @@ HANDLERS = tuple(
 )
 CALLERS = {"ana": principal(ANA), "ben": principal(BEN), "carl": principal(CARL)}
 BODY = "# Plan\n\n## R1 Export\n\nThe export streams rows.\n"
+WHY_PLAN = "the export belongs with the Q1 close"
+
+
+class Positions:
+    """The journal's head for reads at the present (the as_of reads are refused by these operations)."""
+
+    HEAD = 9
+
+    async def commit_position(self) -> int:
+        raise AssertionError("a read commits no position")
+
+    async def head(self, org_id: uuid.UUID) -> int:
+        return self.HEAD
 
 
 @dataclass
@@ -50,9 +69,9 @@ async def web() -> AsyncIterator[Web]:
     await harness.setup()
     plans = PlanService(
         PlanDeps(
-            plans=MemoryPlans(),
+            plans=harness.plans,
             search=harness.search,
-            portfolio=PortfolioApi(harness.portfolio),
+            portfolio=harness.portfolio_api,
             directory=harness.directory,
             journal=harness.journal,
             clock=harness.clock,
@@ -61,11 +80,54 @@ async def web() -> AsyncIterator[Web]:
         )
     )
     references = FakeReferences()
-    for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+    for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl"), (DANA, "Dana")):
         references.person(member, name)
+    plan_work = PlanWorkService(
+        PlanWorkDeps(
+            plans=harness.plans,
+            items=harness.items,
+            work=harness.service,
+            plan_service=plans,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            load=harness.load,
+            inbox=harness.inbox,
+        )
+    )
+    reads = StateReads(Journal(harness.memory, harness.clock, positions=Positions()))
+    board = BoardService(
+        BoardDeps(
+            items=harness.items,
+            work=harness.service,
+            plans=plans,
+            assignments=harness.assignments,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            clock=harness.clock,
+            limits=harness.board_limits,
+            load=harness.load,
+        )
+    )
+    distribution = DistributionService(
+        DistributionDeps(
+            plans=plans,
+            plan_work=plan_work,
+            work=harness.service,
+            items=harness.items,
+            assignments=harness.assignments,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            journal=Journal(harness.memory, harness.clock, positions=Positions()),
+            load=harness.load,
+        )
+    )
     overrides = {
         WorkService: harness.service,
         PlanService: plans,
+        PlanWorkService: plan_work,
+        DistributionService: distribution,
+        BoardService: board,
+        StateReads: reads,
         WorkItemRepository: harness.items,
         References: references,
         DatabaseClock: harness.clock,
@@ -325,9 +387,12 @@ async def test_an_item_moves_onto_a_newer_template_with_the_fields_it_now_requir
 
 def test_a_maintainer_delegates_an_item_with_a_reason(web: Web) -> None:
     created = answer(create(web), "createItem", 201)
-    sent = {"to": encode("mbr", CARL), "reason": "Carl owns the exports now"}
+    outsider = {"to": encode("mbr", CARL), "reason": "Carl owns the exports now"}
+    refused = web.client.post(f"/v1/items/{created['id']}:delegate", headers=bearer("ana"), json=outsider)
+    assert answer(refused, "delegateItem", 422)["person"]["id"] == encode("mbr", CARL)
+    sent = {"to": encode("mbr", DANA), "reason": "Dana owns the exports now"}
     delegated = web.client.post(f"/v1/items/{created['id']}:delegate", headers=bearer("ana"), json=sent)
-    assert answer(delegated, "delegateItem", 200)["assignee"]["member"]["id"] == encode("mbr", CARL)
+    assert answer(delegated, "delegateItem", 200)["assignee"]["member"]["id"] == encode("mbr", DANA)
     short = web.client.post(
         f"/v1/items/{created['id']}:delegate", headers=bearer("ana"), json={**sent, "reason": "why"}
     )
@@ -343,3 +408,127 @@ def test_the_scanned_application_builds_the_bodies_every_work_handler_writes(mon
     monkeypatch.setenv("PYFLY_PROFILES_ACTIVE", "test")
     application = PyFlyApplication(BatonApplication, config_path=configuration_path())
     assert application.context.container.contains_type(WorkBodies)
+
+
+def test_assigning_changes_any_role_through_the_rule_and_answers_the_warnings(web: Web) -> None:
+    created = answer(create(web, who="ana"), "createItem", 201)
+    path = f"/v1/items/{created['id']}:assign"
+    change = {"responsible": {"member": encode("mbr", BEN)}, "accountable": encode("mbr", ANA)}
+    assigned = answer(web.client.post(path, headers=bearer("ana"), json=change), "assignItem", 200)
+    item = assigned["item"]
+    assert (item["assignee"]["kind"], item["assignee"]["member"]["id"]) == ("person", encode("mbr", BEN))
+    assert (item["accountable"]["id"], assigned["step"], assigned["warnings"]) == (encode("mbr", ANA), None, [])
+    team = {"accountable": {"member": encode("mbr", ANA)}}
+    assert answer(web.client.post(path, headers=bearer("ana"), json=team), "assignItem", 422)["slug"] == "validation"
+    outsider = web.client.post(path, headers=bearer("carl"), json={"informed_add": [{"member": encode("mbr", CARL)}]})
+    assert answer(outsider, "assignItem", 403)["slug"] == "forbidden"
+    back = {"responsible": None, "reason": "I cannot take this one on"}
+    handed = answer(web.client.post(path, headers=bearer("ben"), json=back), "assignItem", 200)
+    assert handed["item"]["assignee"] is None
+
+
+def test_taking_unassigned_work_in_no_plan_takes_it_at_once(web: Web) -> None:
+    created = answer(create(web, who="ana"), "createItem", 201)
+    taken = answer(web.client.post(f"/v1/items/{created['id']}:take", headers=bearer("ben")), "takeItem", 200)
+    assert (taken["outcome"], taken["request"], taken["unit"]["responsible"]["member"]["id"]) == (
+        "taken",
+        None,
+        encode("mbr", BEN),
+    )
+
+
+def test_renewing_a_lock_needs_one_that_is_held(web: Web) -> None:
+    created = answer(create(web), "createItem", 201)
+    path = f"/v1/items/{created['id']}/lock:renew"
+    assert answer(web.client.post(path, headers=bearer("ben")), "renewItemLock", 409)["slug"] == "claim-no-longer-held"
+    start = {"event": "start", "branch": "feat/export"}
+    answer(
+        web.client.post(f"/v1/items/{created['id']}/transitions", headers=bearer("ben"), json=start),
+        "transitionItem",
+        200,
+    )
+    renewed = answer(web.client.post(path, headers=bearer("ben")), "renewItemLock", 200)
+    assert renewed["lock"]["holder"]["id"] == encode("mbr", BEN)
+
+
+def test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transition(web: Web) -> None:
+    project = encode("prj", web.harness.project)
+    first = answer(create(web, who="ana", title="Interview five distributors"), "createItem", 201)
+    second = answer(create(web, who="ana", title="Draft the pricing section"), "createItem", 201)
+    board = answer(web.client.get(f"/v1/board?project={project}&by=person", headers=bearer("ana")), "getBoard", 200)
+    assert [column["state"] for column in board["columns"]][:2] == ["backlog", "ready"]
+    [lane] = board["lanes"]
+    ready = next(cell for cell in lane["cells"] if cell["state"] == "ready")
+    assert [card["id"] for card in ready["cards"]] == [first["id"], second["id"]]
+    assert "start" in [move["event"] for move in ready["cards"][0]["moves"]]
+    limits = {"columns": [{"state": "in_progress", "limit": 1}]}
+    put = web.client.put(f"/v1/board/limits?project={project}", headers=bearer("ana"), json=limits)
+    assert answer(put, "putBoardLimits", 200)["columns"] == [{"state": "in_progress", "limit": 1, "lane_limit": None}]
+    move = {"event": "start", "board": {"kind": "project", "id": project}}
+    started = answer(
+        web.client.post(f"/v1/items/{first['id']}:move", headers=bearer("ana"), json=move), "moveItem", 200
+    )
+    assert (started["item"]["state"], started["warnings"]) == ("in_progress", [])
+    limited = answer(web.client.get(f"/v1/board?project={project}", headers=bearer("ana")), "getBoard", 200)
+    in_progress = next(column for column in limited["columns"] if column["state"] == "in_progress")
+    assert (limited["limits_version"], in_progress["limit"], in_progress["lane_limit"]) == (1, 1, None)
+    stale = web.client.put(
+        f"/v1/board/limits?project={project}", headers=bearer("ana"), json={**limits, "base_version": 7}
+    )
+    assert answer(stale, "putBoardLimits", 412)["current"]["version"] == 1
+    over = answer(web.client.post(f"/v1/items/{second['id']}:move", headers=bearer("ana"), json=move), "moveItem", 200)
+    assert over["warnings"] == [{"code": "over_wip_limit", "text": "In progress is over its limit of 1."}]
+    transitioned = [e for e in web.harness.entries("item.transitioned") if e.payload.get("wip")]
+    assert transitioned[-1].payload["wip"] == {"limit": 1, "count": 2}
+
+
+def test_a_position_only_move_changes_the_shared_rank_and_no_version(web: Web) -> None:
+    project = encode("prj", web.harness.project)
+    first = answer(create(web, who="ana", title="Interview five distributors"), "createItem", 201)
+    second = answer(create(web, who="ana", title="Draft the pricing section"), "createItem", 201)
+    move = {"before": first["id"], "board": {"kind": "project", "id": project}}
+    moved = answer(web.client.post(f"/v1/items/{second['id']}:move", headers=bearer("ana"), json=move), "moveItem", 200)
+    assert moved["item"]["version"] == second["version"]
+    board = answer(web.client.get(f"/v1/board?project={project}", headers=bearer("ana")), "getBoard", 200)
+    ready = next(cell for cell in board["lanes"][0]["cells"] if cell["state"] == "ready")
+    assert [card["id"] for card in ready["cards"]] == [second["id"], first["id"]]
+    assert [e.payload for e in web.harness.entries("item.reranked")][-1]["before"] is not None
+
+
+def test_a_distribution_previews_then_applies_exactly_the_previewed_units(web: Web) -> None:
+    plan = answer(
+        web.client.post(
+            "/v1/plans",
+            headers=bearer("ana"),
+            json={"kind": "plan", "title": "Q1 close", "body": BODY, "project": encode("prj", web.harness.project)},
+        ),
+        "createPlan",
+        201,
+    )
+    item = answer(create(web, who="ana", title="Interview five distributors"), "createItem", 201)
+    added = web.client.post(
+        f"/v1/plans/{plan['id']}/work", headers=bearer("ana"), json={"items": [item["id"]], "reason": WHY_PLAN}
+    )
+    work = answer(added, "addPlanWork", 200)
+    assert [unit["id"] for unit in work["units"]] == [item["id"]]
+    preview = answer(
+        web.client.get(f"/v1/plans/{plan['id']}/distribution?by=load", headers=bearer("ana")),
+        "previewDistribution",
+        200,
+    )
+    [unit] = preview["units"]
+    assert (unit["offered"], unit["proposed"]["kind"]) == (True, "person")
+    apply = {
+        "basis": preview["basis"],
+        "changes": [{"unit": unit["unit"]["unit"], "responsible": {"member": unit["proposed"]["member"]["id"]}}],
+        "reason": WHY_PLAN,
+    }
+    applied = answer(
+        web.client.post(f"/v1/plans/{plan['id']}/distribution", headers=bearer("ana"), json=apply),
+        "applyDistribution",
+        200,
+    )
+    assert applied["applied"] == 1
+    stale = {**apply, "basis": {**preview["basis"], "inputs_sha256": "0" * 64}}
+    refused = web.client.post(f"/v1/plans/{plan['id']}/distribution", headers=bearer("ana"), json=stale)
+    assert answer(refused, "applyDistribution", 412)["preview"]["plan"] == plan["id"]

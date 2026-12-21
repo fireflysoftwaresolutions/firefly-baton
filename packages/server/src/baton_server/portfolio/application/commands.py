@@ -45,6 +45,7 @@ class ArchiveProject(Command[Body]):
     principal: Principal
     project_id: uuid.UUID
     archived: bool = True
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -343,3 +344,48 @@ class ReportDocumentAlias(Command[Body]):
     source_id: uuid.UUID
     uri: str
     provider_id: str
+
+
+@dataclass(frozen=True)
+class ListMilestones(Query[Body]):
+    principal: Principal
+    project_id: uuid.UUID
+    state: str | None = None
+    limit: int | None = None
+    cursor: str | None = None
+
+
+@dataclass(frozen=True)
+class GetMilestone(Query[Body]):
+    principal: Principal
+    milestone_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class CreateMilestone(Command[Body]):
+    principal: Principal
+    project_id: uuid.UUID
+    name: str
+    due_date: dt.date | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True)
+class UpdateMilestone(Command[Body]):
+    principal: Principal
+    milestone_id: uuid.UUID
+    name: str | None = None
+    due_date: dt.date | None = None
+    clear_due_date: bool = False
+    description: str | None = None
+    clear_description: bool = False
+    based_on: int | None = None
+
+
+@dataclass(frozen=True)
+class TransitionMilestone(Command[Body]):
+    principal: Principal
+    milestone_id: uuid.UUID
+    event: str
+    reason: str | None = None
+    based_on: int | None = None

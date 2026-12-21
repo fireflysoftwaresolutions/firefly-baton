@@ -204,10 +204,12 @@ class BriefingService:
         )
 
         def session_entry(record: Mapping[str, Any]) -> Entry:
-            member = _str(_get(record, "member", "display_name"), "a member")
+            """The session's agent with its person first (R46.5): the person ``AgentRef.member`` names, else the
+            session's member; its place is a part of a source, the branch only for a git session."""
+            person = _get(record, "agent", "member", "display_name") or _get(record, "member", "display_name")
             host = _str(_get(record, "agent", "host_kind"), "an agent")
-            branch = _str(record.get("branch"), "no branch")
-            return ("{} with {} on {}", (member, host, branch), None)
+            place = _get(record, "place", "part", "label") or record.get("branch")
+            return ("{}'s {} on {}", (_str(person, "a member"), host, _str(place, "no place named")), None)
 
         listed("Other live sessions here", live, session_entry)
 

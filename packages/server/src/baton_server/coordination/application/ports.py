@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from baton_server.coordination.domain.claims import Claim, ClaimState, ResourceKind
+from baton_server.coordination.domain.claims_map import TouchedPath
 from baton_server.coordination.domain.policy import CoordinationPolicy
 from baton_server.coordination.domain.targets import SessionTarget
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 
@@ -74,6 +76,15 @@ class ClaimFilter:
 
 class ClaimReader(Protocol):
     async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID) -> Claim | None: ...
+    async def many(self, org_id: uuid.UUID, claim_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Claim]:
+        """Claims by id in any state, in one read where the adapter has it; unknown ids are absent."""
+        found: dict[uuid.UUID, Claim] = {}
+        for claim_id in dict.fromkeys(claim_ids):
+            claim = await self.get(org_id, claim_id)
+            if claim is not None:
+                found[claim_id] = claim
+        return found
+
     async def check_candidates(
         self, org_id: uuid.UUID, source_id: uuid.UUID, prefix_keys: Sequence[str]
     ) -> list[Claim]:
@@ -137,6 +148,54 @@ class ClaimReader(Protocol):
         ...
 
 
+class ClaimHistory(Protocol):
+    """Claims as they stood at a past moment (ADR 0036): the reads of ``ClaimReader`` that ``as_of`` answers,
+    through ``AsOfReader`` over ``claims`` and ``claim_patterns`` and their history in the open ``REPEATABLE READ
+    READ ONLY`` unit. A claim that did not exist then is None."""
+
+    async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID, *, moment: AsOf) -> Claim | None: ...
+    async def list(
+        self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest, *, moment: AsOf
+    ) -> Page[Claim]: ...
+    async def queue(self, org_id: uuid.UUID, claim: Claim, *, moment: AsOf) -> list[Claim]: ...
+    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str], *, moment: AsOf) -> list[Claim]: ...
+
+
+class ClaimCounts(Protocol):
+    """Claims held per person in one read (the team view, R31.6)."""
+
+    async def held_by_members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Granted claims each member holds: their sessions' and connector claims, their work item locks and their
+        parked claims; members holding none may be absent."""
+        ...
+
+
+class TouchedPaths(Protocol):
+    """The paths the journal names in a source of a project (``journal_paths`` of roles ``edited``, ``committed``
+    and ``moved_to``, of entries of that project), for the claims map (ADR 0046)."""
+
+    async def touched(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        *,
+        under_key: str,
+        levels: int,
+        since: dt.datetime,
+        until: dt.datetime | None,
+        recent_since: dt.datetime,
+        limit: int,
+        after_key: str | None = None,
+    ) -> list[TouchedPath]:
+        """Rows recorded after ``since`` and up to ``until`` (None: now) whose key is ``under_key`` or below it
+        (``''``: the root), grouped by their key cut ``levels`` segments below ``under_key``, in path segment order
+        (``string_to_array(key, '/') COLLATE "C"``, the order the map pages in), only the groups after
+        ``after_key`` (a page cursor) when one is given, at most ``limit``; each with its latest touch, whether a
+        path of the group goes deeper, and the latest touch after ``recent_since`` with its attribution."""
+        ...
+
+
 class SessionLeases(Protocol):
     """The sessions row a claim's lease follows (written by the coordination adapter inside the scope lock)."""
 
@@ -190,6 +249,26 @@ class PathProject:
     """``git`` or ``folder``: path claims in a folder source are advisory and every-branch (D90)."""
 
 
+@dataclass(frozen=True, slots=True)
+class SourceInfo:
+    """A source by id: its kind and the projects its live bindings name."""
+
+    id: uuid.UUID
+    kind: str
+    project_ids: frozenset[uuid.UUID]
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentHome:
+    """The registered library of the claim's project that holds a document (ADR 0031 decisions 2 and 5): its source,
+    how it compares paths, the document's key in it, and the provider id its alias pairs with that key, if learned."""
+
+    source_id: uuid.UUID
+    path_case: str
+    uri_key: str
+    provider_id: str | None
+
+
 class Projects(Protocol):
     """What coordination needs of the portfolio, adapted from ``portfolio.application.api`` by the composition root."""
 
@@ -198,6 +277,17 @@ class Projects(Protocol):
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None: ...
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project with exactly one binding (``ResourceRef.project`` names the source this way)."""
+        ...
+
+    async def document_home(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, uri: str | None = None, provider_id: str | None = None
+    ) -> DocumentHome | None:
+        """The project's library that holds a document named by exactly one of its URI and its provider id."""
+        ...
+
+    async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None: ...
+    async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The source a project's reads default to: its only source; None when it has several (or none)."""
         ...
 
 

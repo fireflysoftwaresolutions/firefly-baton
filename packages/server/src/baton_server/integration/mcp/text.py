@@ -128,3 +128,34 @@ def until(seconds: object) -> str:
     remaining = int(value.get("seconds_remaining") or 0)
     minutes = max(1, round(remaining / 60)) if remaining else 0
     return f"until {name(value.get('at'), 40)} (in {minutes} min)"
+
+
+def resource_label(claim: object, limit: int = 200) -> str:
+    """What a claim covers, as people name it: a section of a document, a dataset's partition, a named question, an
+    item, or a source's patterns; the claim's ``resource_key`` when its resource is not given."""
+    if not isinstance(claim, Mapping):
+        return "-"
+    held = cast("Mapping[str, Any]", claim)
+    resource = held.get("resource")
+    if not isinstance(resource, Mapping):
+        return name(held.get("resource_key"), limit)
+    ref = cast("Mapping[str, Any]", resource)
+    kind = ref.get("kind")
+    if kind in ("doc", "doc_part"):
+        document = name(ref.get("document") or ref.get("uri"), limit // 2)
+        part = cast("Mapping[str, Any]", ref.get("part") or {})
+        label = part.get("label") or part.get("path") or part.get("sheet") or part.get("id")
+        return f"{name(label, limit // 2)} of {document}" if kind == "doc_part" and label else document
+    if kind == "dataset":
+        dataset = cast("Mapping[str, Any]", ref.get("dataset") or {})
+        partition = dataset.get("partition")
+        named = name(f"{dataset.get('namespace') or ''}.{dataset.get('name') or ''}".strip("."), limit // 2)
+        return f"{named} ({name(partition, limit // 2)})" if partition else named
+    if kind in ("named", "item", "activity"):
+        return name(ref.get(kind), limit)
+    patterns = cast("list[Any]", ref.get("patterns") or [])
+    if patterns:
+        covered = name(", ".join(str(pattern) for pattern in patterns), limit)
+        branches = ref.get("branches")
+        return covered if branches in (None, "**") else f"{covered} on {name(branches, 60)}"
+    return name(held.get("resource_key"), limit)

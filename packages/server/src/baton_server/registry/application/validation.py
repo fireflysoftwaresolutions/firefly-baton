@@ -62,9 +62,11 @@ class Compiled(CompiledSchema):
         for error in self.validator.iter_errors(instance):
             at = pointer_of(list(error.absolute_path))
             if error.validator == "required" and isinstance(error.instance, dict):
+                # jsonschema reports each missing field apart, each error carrying the whole list: keep one per field
                 present = cast("dict[str, Any]", error.instance)
                 names = cast("list[str]", error.validator_value)
-                found += [(f"{at}/{escape(name)}", "required") for name in names if name not in present]
+                missing = [(f"{at}/{escape(name)}", "required") for name in names if name not in present]
+                found += [entry for entry in missing if entry not in found]
             else:
                 found.append((at, _cut(error.message)))
             if len(found) >= MAX_ERRORS:

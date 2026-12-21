@@ -18,6 +18,7 @@ from pyfly.context import ApplicationContext
 from baton_server.inbox.adapters.persistence.inbox import SqlInbox, SqlMentions, SqlRequests
 from baton_server.inbox.application.ports import (
     Direction,
+    DuplicateTakeRequest,
     InboxQuery,
     InboxRepository,
     MentionRepository,
@@ -26,7 +27,16 @@ from baton_server.inbox.application.ports import (
     RequestRepository,
 )
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
-from baton_server.inbox.domain.requests import Addressee, Request, RequestKind, RequestState
+from baton_server.inbox.domain.requests import (
+    Addressee,
+    DeciderBasis,
+    PassedOver,
+    PassReason,
+    Request,
+    RequestKind,
+    RequestState,
+    TakeFor,
+)
 from baton_server.journal.adapters.persistence import TextRepository
 from baton_server.journal.domain.entries import StoredText
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
@@ -163,6 +173,165 @@ async def test_a_request_keeps_its_sender_and_answerer_whole_and_lists_as_sent_o
     assert await listed(direction=Direction.SENT) == [1]
     assert await listed(direction=Direction.RECEIVED) == [4, 3, 2]
     assert await listed(state=RequestState.ANSWERED) == [1]
+
+
+def minutes(n: int) -> dt.datetime:
+    return T0 + dt.timedelta(minutes=n)
+
+
+async def other_project(baton: Any, org: Any) -> uuid.UUID:
+    project = uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO projects (org_id, id, key, name, team_id) VALUES ($1, $2, $3, 'Other', $4)",
+            org.id,
+            project,
+            f"{org.slug}/other",
+            org.team_id,
+        )
+    return project
+
+
+async def test_open_requests_are_found_by_their_subject_and_a_projects_open_step_approvals_oldest_first(
+    baton: Any, inbox_context: Any, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    elsewhere = await other_project(baton, organization)
+    ana = Attribution(organization.id, TrustLevel.CONSOLE, member_id=organization.member_id)
+    to_bea = Addressee(member_id=bea)
+    step, other_step = "step:stp_01jfxyz0000000000000000000", "step:stp_01jfxyz0000000000000000001"
+
+    async def send() -> list[Request]:
+        text = await stored(organization, "request", "Approve the step?")
+        approval = RequestKind.APPROVAL
+        made = [  # created in the opposite order of their numbers: the reads are oldest first, not by id
+            request_of(organization, 1, ana, to_bea, text, kind=approval, subject_ref=step, created_at=minutes(9)),
+            request_of(organization, 2, ana, to_bea, text, kind=approval, subject_ref=step, created_at=minutes(8)),
+            request_of(organization, 3, ana, to_bea, text, kind=RequestKind.QUESTION, subject_ref=step),
+            request_of(organization, 4, ana, to_bea, text, kind=approval, subject_ref=other_step),
+            request_of(
+                organization, 5, ana, to_bea, text, kind=approval, subject_ref=step, state=RequestState.WITHDRAWN
+            ),
+            request_of(organization, 6, ana, to_bea, text, kind=approval, subject_ref="item:T-0000000000001"),
+            request_of(organization, 7, ana, to_bea, text, kind=approval, subject_ref=step, project_id=elsewhere),
+        ]
+        for request in made:
+            await requests.add(request)
+        return made
+
+    await run(organization, send)
+
+    def numbers(found: Any) -> list[int]:
+        return [request.id.int & 0xFF for request in found]
+
+    about = await run(organization, lambda: requests.open_about(organization.id, step))
+    approvals = await run(organization, lambda: requests.open_step_approvals(organization.id, organization.project_id))
+    assert numbers(about) == [3, 7, 2, 1]  # any project's, by creation time
+    assert numbers(approvals) == [4, 2, 1]
+
+
+async def test_take_requests_keep_who_they_are_for_their_decider_and_who_was_passed_over_and_list_by_requester(
+    baton: Any, inbox_context: Any, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    elsewhere = await other_project(baton, organization)
+    ana = Attribution(organization.id, TrustLevel.CONSOLE, member_id=organization.member_id)
+    by_agent = Attribution(
+        organization.id, TrustLevel.MCP_DEVICE, member_id=organization.member_id, agent_id=organization.agent_id
+    )
+    skipped = (PassedOver(bea, PassReason.AWAY, dt.date(2027, 1, 5)), PassedOver(uuid.uuid4(), PassReason.NO_ROLE))
+
+    def take(number: int, sender: Attribution, unit: str, **changes: Any) -> Request:
+        return request_of(
+            organization,
+            number,
+            sender,
+            Addressee(member_id=bea),
+            text,
+            kind=RequestKind.TAKE,
+            subject_ref=unit,
+            take_for=TakeFor.AGENT if sender.agent_id else TakeFor.PERSON,
+            decider_basis=DeciderBasis.ACCOUNTABLE,
+            **changes,
+        )
+
+    async def send() -> list[Request]:
+        nonlocal text
+        text = await stored(organization, "request", "May I take it?")
+        made = [
+            take(1, ana, "item:T-000000000001", passed_over=skipped),
+            take(2, by_agent, "item:T-000000000002"),
+            take(3, ana, "item:T-000000000003", project_id=elsewhere),
+            take(4, ana, "item:T-000000000004", state=RequestState.DECLINED),
+        ]
+        for request in made:
+            await requests.add(request)
+        return made
+
+    text: Any = None
+    made = await run(organization, send)
+    found = await run(organization, lambda: requests.get(organization.id, made[0].id))
+    declined = await run(organization, lambda: requests.get(organization.id, made[3].id))
+    assert found is not None
+    assert declined is not None
+    assert (found.take_for, found.decider_basis, found.passed_over, found.accepted) == (
+        TakeFor.PERSON,
+        DeciderBasis.ACCOUNTABLE,
+        skipped,
+        None,
+    )
+    assert declined.accepted is False
+
+    def numbers(listed: Any) -> list[int]:
+        return [request.id.int & 0xFF for request in listed]
+
+    project = organization.project_id
+    mine = await run(
+        organization, lambda: requests.open_takes_of(organization.id, project, organization.member_id, None)
+    )
+    agents = await run(
+        organization,
+        lambda: requests.open_takes_of(organization.id, project, organization.member_id, organization.agent_id),
+    )
+    every = await run(organization, lambda: requests.open_takes_in_project(organization.id, project))
+    assert (numbers(mine), numbers(agents), numbers(every)) == ([1], [2], [1, 2])
+
+
+async def test_two_concurrent_take_requests_of_one_requester_and_unit_store_one_and_refuse_the_other(
+    baton: Any, inbox_context: Any, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    ana = Attribution(organization.id, TrustLevel.CONSOLE, member_id=organization.member_id)
+    text = await run(organization, lambda: stored(organization, "request", "May I take the survey?"))
+
+    def take(number: int) -> Request:
+        return request_of(
+            organization,
+            number,
+            ana,
+            Addressee(member_id=bea),
+            text,
+            kind=RequestKind.TAKE,
+            subject_ref="item:T-000000000031",
+            take_for=TakeFor.PERSON,
+            decider_basis=DeciderBasis.ACCOUNTABLE,
+        )
+
+    async def send(number: int) -> str:
+        try:
+            await requests.add(take(number))
+        except DuplicateTakeRequest:
+            # the savepoint keeps the unit usable: it still stores another request and commits
+            await requests.add(request_of(organization, number + 100, ana, Addressee(member_id=bea), text))
+            return "refused"
+        return "stored"
+
+    outcomes = await asyncio.gather(run(organization, lambda: send(31)), run(organization, lambda: send(32)))
+    assert sorted(outcomes) == ["refused", "stored"]
+    every = await run(organization, lambda: requests.open_takes_in_project(organization.id, organization.project_id))
+    assert [request.subject_ref for request in every] == ["item:T-000000000031"]
+    refused = 32 if outcomes[0] == "stored" else 31
+    assert await run(organization, lambda: requests.get(organization.id, uuid.UUID(int=refused + 100, version=4)))
 
 
 async def test_due_requests_are_swept_once_by_concurrent_sweepers(

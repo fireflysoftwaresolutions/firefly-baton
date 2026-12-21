@@ -1,11 +1,17 @@
-"""Results, checks and the trace (contracts/mcp.md: ``baton_result_record``, ``baton_activity_record``,
-``baton_result_check``, ``baton_trace``). ``baton_citation_check`` (a ``fact_check`` check) is served once the schema
-registry validates its kind.
+"""Results, checks, findings and the trace (contracts/mcp.md: ``baton_result_record``, ``baton_activity_record``,
+``baton_result_check``, ``baton_finding_record``, ``baton_citation_check``, ``baton_trace``).
 
-Each sends the ledger command or query of its REST operation (``recordResult``, ``recordCheck``, ``walkTrace``)
-with the arguments in the REST body models, under the same rules as the ledger controller: registry kinds
-(``kind_ref``, check kinds other than ``tests`` and ``ci``, a check's ``evidence``) answer 422 until the schema
-registry validates them. Never contents: a result names a commit, a file or a report, never what is in it (R9.7).
+Each sends the ledger command or query of its REST operation (``recordResult``, ``recordCheck``, ``recordFinding``,
+``walkTrace``), built by the ledger controller's own functions (``result_command``, ``check_command``,
+``finding_command``) from the same body models, so MCP and REST validate the same way: registry kinds
+(``kind_ref``), check kinds and a check's ``evidence`` are checked against the schema registry by the handlers.
+
+A finding is a statement with at least one citation; its quote is hashed by baton and kept as erasable text, and
+baton never fetches the source (D87, D89). ``baton_citation_check`` is a ``fact_check`` check whose evidence is what
+the caller found when they re-read each cited source. It sends no outcome: the ledger gives the check the one its
+citations give (any changed, gone or unreachable fails; all unchanged passes, or is partial when the check left some
+of the finding's citations out), so MCP and REST follow one rule. Never contents: a result
+names a document, a dataset, a file or a commit, never what is in it (R9.7).
 """
 
 from __future__ import annotations
@@ -21,19 +27,12 @@ from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import Lines, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
 from baton_server.integration.mcp.tools.support import model, present
-from baton_server.ledger.adapters.web.controller import CHECK_KINDS, details_of
-from baton_server.ledger.adapters.web.models import CheckCreate, ResultCreate
-from baton_server.ledger.application.commands import RecordCheck, RecordResult, WalkTrace
-from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.ledger.adapters.web.controller import check_command, finding_command, result_command
+from baton_server.ledger.adapters.web.models import CheckCreate, FindingCreate, ResultCreate
+from baton_server.ledger.application.commands import RecordCheck, WalkTrace
 from baton_server.shared.kernel.pagination import PageRequest
 
-
-def not_yet(pointer: str) -> ValidationFailed:
-    """What the REST operation answers for a field of the schema registry, which validates it in a later step."""
-    return ValidationFailed(
-        f"{pointer.removeprefix('/')} comes with the schema registry; leave it out for now.",
-        errors=[(pointer, "not supported yet")],
-    )
+FACT_CHECK = "fact_check"
 
 
 def result_text(result: Mapping[str, Any]) -> str:
@@ -47,12 +46,42 @@ def result_text(result: Mapping[str, Any]) -> str:
 
 
 def check_text(check: Mapping[str, Any]) -> str:
+    command = f": {name(check.get('command'), 200)}" if check.get("command") else ""
     lines = Lines(1200).add(
         f"Recorded check {name(check.get('id'))} on result {name(check.get('result'))}: "
-        f"{name(check.get('outcome'))} ({name(check.get('kind') or 'tests')}: {name(check.get('command'), 200)})."
+        f"{name(check.get('outcome'))} ({name(check.get('kind') or 'tests')}{command})."
     )
     if check.get("summary"):
         lines.add(f"Summary: {quoted(check['summary'])}")
+    return lines.text()
+
+
+def citation_line(citation: Mapping[str, Any], author: object) -> str:
+    """One citation: where it points, when it was retrieved, and its quoted passage framed with the finding's author
+    (null once erased, or where the organization keeps hashes only)."""
+    where = citation.get("uri") or citation.get("doi") or citation.get("result")
+    line = (
+        f"- [{name(citation.get('ordinal'))}] {name(citation.get('id'))} {name(where, 300)}, retrieved "
+        f"{name(citation.get('retrieved_at'), 40)}"
+    )
+    quote = citation.get("quote")
+    if isinstance(quote, Mapping) and cast("Mapping[str, Any]", quote).get("exact"):
+        line += ": " + quoted(cast("Mapping[str, Any]", quote)["exact"], 200, author=author)
+    return line
+
+
+def finding_text(finding: Mapping[str, Any], budget: int) -> str:
+    result = cast("Mapping[str, Any]", finding.get("result") or {})
+    citations = cast("list[Mapping[str, Any]]", finding.get("citations") or [])
+    confidence = f", {name(finding['confidence'])} confidence" if finding.get("confidence") else ""
+    topic = f" on {name(finding['topic'], 160)}" if finding.get("topic") else ""
+    lines = Lines(budget).add(
+        f"Recorded finding {name(result.get('id'))}{topic} ({len(citations)} citations{confidence}):"
+    )
+    statement = finding.get("statement")
+    lines.add(quoted(statement, 600))
+    author = cast("Mapping[str, Any]", statement).get("author") if isinstance(statement, Mapping) else None
+    lines.extend(citation_line(citation, author) for citation in citations)
     return lines.text()
 
 
@@ -87,68 +116,44 @@ class LedgerTools(ToolSet):
             "baton_result_record": self.record_result,
             "baton_activity_record": self.record_result,
             "baton_result_check": self.record_check,
+            "baton_finding_record": self.record_finding,
+            "baton_citation_check": self.check_citations,
             "baton_trace": self.trace,
         }
 
     async def record_result(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)
-        body = model(
-            ResultCreate,
-            present(
-                {
-                    "kind": call.get("kind"),
-                    "details": call.get("details"),
-                    "activity": call.get("activity"),
-                    "step": call.get("step"),
-                    "item": call.get("item"),
-                    "kind_ref": call.get("kind_ref"),
-                }
-            ),
-        )
-        if body.kind_ref is not None:
-            raise not_yet("/kind_ref")
-        command = RecordResult(
-            call.principal,
-            body.kind,
-            details_of(body.details),
-            activity_id=call.id("activity", "act"),
-            step_id=call.id("step", "stp"),
-            item=body.item,
-            session_id=session,
-        )
-        result = await self._kit.send(call, command)
+        fields = ("kind", "details", "activity", "step", "item", "kind_ref")
+        body = model(ResultCreate, present({key: call.get(key) for key in fields}))
+        result = await self._kit.send(call, result_command(call.principal, body, session_id=session))
         return ToolAnswer(result, result_text(result), position_meta())
 
     async def record_check(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)
-        body = model(
-            CheckCreate,
-            present(
-                {
-                    "command": call.get("command"),
-                    "outcome": call.get("outcome"),
-                    "output_sha256": call.get("output_sha256"),
-                    "kind": call.get("kind"),
-                    "kind_ref": call.get("kind_ref"),
-                    "evidence": call.get("evidence"),
-                }
-            ),
-        )
-        if body.kind is not None and body.kind not in CHECK_KINDS:
-            raise not_yet("/kind")
-        if body.kind_ref is not None:
-            raise not_yet("/kind_ref")
-        if body.evidence is not None:
-            raise not_yet("/evidence")
-        if body.command is None:
-            raise ValidationFailed("A tests or ci check names its command.", errors=[("/command", "required")])
+        fields = ("command", "outcome", "output_sha256", "kind", "kind_ref", "evidence")
+        body = model(CheckCreate, present({key: call.get(key) for key in fields}))
+        command = check_command(call.principal, call.required_id("result", "res"), body, session_id=session)
+        check = await self._kit.send(call, command)
+        return ToolAnswer(check, check_text(check), position_meta())
+
+    async def record_finding(self, call: ToolCall) -> ToolAnswer:
+        session = await self._kit.session(call)
+        fields = ("statement", "confidence", "topic", "citations", "item", "step")
+        body = model(FindingCreate, present({key: call.get(key) for key in fields}))
+        finding = await self._kit.send(call, finding_command(call.principal, body, session_id=session))
+        return ToolAnswer(finding, finding_text(finding, call.spec.text_budget), position_meta())
+
+    async def check_citations(self, call: ToolCall) -> ToolAnswer:
+        session = await self._kit.session(call)
+        citations = [dict(citation) for citation in cast("list[Mapping[str, Any]]", call.get("citations") or [])]
         command = RecordCheck(
             call.principal,
-            call.required_id("result", "res"),
-            body.command,
-            body.outcome,
-            output_sha256=body.output_sha256,
+            call.required_id("finding", "res"),
+            None,
+            None,
             session_id=session,
+            kind=FACT_CHECK,
+            evidence={"citations": citations},
         )
         check = await self._kit.send(call, command)
         return ToolAnswer(check, check_text(check), position_meta())
@@ -162,4 +167,4 @@ class LedgerTools(ToolSet):
             hops=int(call.get("hops") or 1),
         )
         page = await self._kit.ask(query)
-        return ToolAnswer(page, trace_text(page, call.spec.text_budget), position_meta(call.text("as_of")))
+        return ToolAnswer(page, trace_text(page, call.spec.text_budget), position_meta())

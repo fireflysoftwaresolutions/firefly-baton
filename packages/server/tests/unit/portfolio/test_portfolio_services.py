@@ -9,6 +9,8 @@ import pytest
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import PortfolioApi, SourceBinding
+from baton_server.portfolio.application.bodies import generated_body
+from baton_server.portfolio.application.ports import NoteFacts, unique_places
 from baton_server.portfolio.application.services import (
     PortfolioDeps,
     PortfolioService,
@@ -44,6 +46,8 @@ from packages.server.tests.unit.portfolio.fakes import (
 )
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+ARCHIVE_WHY = "the study is published and nothing is left open"
+CONSOLE_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-c0e5011e0001")
 PAYMENTS_TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
 WEB_TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000bb")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")  # lead of payments
@@ -65,6 +69,7 @@ def principal(
         member_id=member,
         org_role=role,
         step_up_until=dt.datetime(2026, 12, 21, 11, 0, tzinfo=dt.UTC) if step_up else None,
+        console_session_id=CONSOLE_SESSION,
     )
 
 
@@ -183,7 +188,7 @@ async def test_an_agent_token_without_the_work_scope_cannot_change_a_project(har
 
 async def test_an_archived_project_refuses_a_note_change(harness: Harness) -> None:
     project_id = await harness.register()
-    await harness.service.archive_project(principal(ANA), project_id)
+    await harness.service.archive_project(principal(ANA), project_id, ARCHIVE_WHY)
     with pytest.raises(Conflict) as raised:
         await harness.service.write_note_section(
             principal(BEN), project_id, SectionName.PURPOSE, "Payments.", reason="first", based_on=None
@@ -238,6 +243,24 @@ async def test_a_projects_git_repositories_are_its_git_bindings_in_the_order_the
     assert await PortfolioApi(harness.service).git_sources(ORG, payments) == git
 
 
+async def test_a_sources_reference_names_it_and_the_projects_it_is_bound_to(harness: Harness) -> None:
+    payments = await harness.register("acme/payments")
+    web = await harness.register("acme/web", team=WEB_TEAM, by=CARL)
+    library = "https://docs.example.com/research"
+    shared = await harness.service.bind_source(
+        principal(ANA), payments, url=library, kind="documents", path_prefix="pricing"
+    )
+    await harness.service.bind_source(principal(CARL), web, url=library, kind="documents", path_prefix="brand")
+    refs = await PortfolioApi(harness.service).source_refs(ORG, [shared.source.id, uuid.UUID(int=5)])
+    assert list(refs) == [shared.source.id]
+    found = refs[shared.source.id]
+    assert (found.kind, found.name, found.project_ids) == (
+        "documents",
+        shared.source.display_url,
+        frozenset({payments, web}),
+    )
+
+
 async def test_coordination_finds_the_project_of_a_path_by_the_longest_covering_prefix(harness: Harness) -> None:
     payments = await harness.register("acme/payments")
     web = await harness.register("acme/web", team=WEB_TEAM, by=CARL)
@@ -250,7 +273,7 @@ async def test_coordination_finds_the_project_of_a_path_by_the_longest_covering_
     assert found == SourceBinding(web, "git", archived=False)
     assert await api.project_of_path(ORG, source, "services/pay/a.py") == SourceBinding(payments, "git", archived=False)
     assert await api.project_of_path(ORG, source, "docs/readme.md") is None
-    await harness.service.archive_project(principal(CARL), web)
+    await harness.service.archive_project(principal(CARL), web, ARCHIVE_WHY)
     assert await api.project_of_path(ORG, source, "web/app/x") == SourceBinding(web, "git", archived=True)
 
 
@@ -283,6 +306,40 @@ async def test_a_grant_gives_an_outsider_rights_on_one_project(harness: Harness)
         "project.grant_set",
         "project.grant_removed",
     ]
+
+
+async def test_the_holders_of_a_project_role_are_its_teams_people_and_its_grants_at_least_that_role(
+    harness: Harness,
+) -> None:
+    project_id = await harness.register(visibility="team")
+    await harness.service.put_grant(principal(ANA), project_id, CARL, role="maintainer", reason=REASON)
+    api = PortfolioApi(harness.service)
+    assert await api.members_with_role(ORG, project_id, ProjectRole.MAINTAINER) == {ANA, CARL}
+    assert await api.members_with_role(ORG, project_id, ProjectRole.CONTRIBUTOR) == {ANA, BEN, CARL}
+    assert await api.members_with_role(ORG, project_id, ProjectRole.CONTRIBUTOR, among=[BEN, ROOT]) == {BEN}
+    assert await api.members_with_role(ORG, uuid.UUID(int=1), ProjectRole.VIEWER) == frozenset()
+
+
+async def test_a_teams_projects_are_the_ones_it_owns_by_key_archived_included(harness: Harness) -> None:
+    web = await harness.register("acme/web", team=WEB_TEAM, by=CARL)
+    refunds = await harness.register("acme/refunds")
+    payments = await harness.register("acme/payments")
+    await harness.service.archive_project(principal(ANA), refunds, ARCHIVE_WHY)
+    api = PortfolioApi(harness.service)
+    owned = await api.team_projects(ORG, PAYMENTS_TEAM)
+    assert [(project.id, project.archived) for project in owned] == [(payments, False), (refunds, True)]
+    assert [project.id for project in await api.team_projects(ORG, WEB_TEAM)] == [web]
+
+
+async def test_people_share_a_project_through_its_team_or_a_grant_never_through_visibility(harness: Harness) -> None:
+    payments = await harness.register(visibility="organization")
+    web = await harness.register("acme/web", team=WEB_TEAM, by=CARL, visibility="organization")
+    old = await harness.register("acme/old", team=WEB_TEAM, by=CARL)
+    await harness.service.put_grant(principal(CARL), old, BEN, role="contributor", reason=REASON)
+    await harness.service.archive_project(principal(CARL), old, ARCHIVE_WHY)
+    await harness.service.put_grant(principal(CARL), web, BEN, role="contributor", reason=REASON)
+    held = await PortfolioApi(harness.service).projects_of_members(ORG, [ANA, BEN, ROOT])
+    assert held == {ANA: frozenset({payments}), BEN: frozenset({payments, web}), ROOT: frozenset()}
 
 
 async def test_a_member_of_the_owning_team_needs_no_grant(harness: Harness) -> None:
@@ -515,3 +572,18 @@ async def test_a_reported_operation_lands_on_the_organization_chain(harness: Har
     (entry,) = harness.entries("operation.reported")
     assert harness.memory.chain_refs[entry.chain_id].kind is ChainKind.ORGANIZATION
     assert entry.payload == {"kind": "worktree_removed", "target": "feat/x", "original_member": None}
+
+
+def test_the_generated_part_names_each_place_once_and_a_session_without_one_adds_nothing() -> None:
+    document = {
+        "source": {"id": "src_1", "kind": "documents", "name": "Research"},
+        "part": {"kind": "document", "label": "Q4"},
+    }
+    branch = {
+        "source": {"id": "src_2", "kind": "git", "name": "acme/payments"},
+        "part": {"kind": "branch", "label": "main"},
+    }
+    places = unique_places([document, branch, dict(document), {"source": None, "part": None}])
+    assert places == (document, branch)
+    facts = NoteFacts(open_items=1, now_items=0, live_sessions=3, active_claims=0, places=places)
+    assert generated_body(facts)["places"] == [document, branch]

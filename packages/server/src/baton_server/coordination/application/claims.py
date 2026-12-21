@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +39,7 @@ from baton_server.coordination.application.ports import (
     Projects,
     SessionLeases,
 )
+from baton_server.coordination.application.visibility import readable_projects
 from baton_server.coordination.domain.claims import (
     Claim,
     ClaimEnforcement,
@@ -87,7 +88,7 @@ from baton_server.shared.kernel.errors import Conflict, DomainError, Forbidden, 
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, PathMention, TextField
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.pagination import MAX_LIMIT, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
 
 SESSION_END_BATCH = 50
@@ -192,6 +193,18 @@ class Acceptance:
 
 
 @dataclass(frozen=True, slots=True)
+class MemberHandover:
+    """What a member's removal did to their claims (R59.4, UC-22): the receiver's new claims (``parked`` among
+    them), the session that got the most, when the parked ones lapse, and the waiting requests withdrawn."""
+
+    claims: tuple[Claim, ...]
+    parked: tuple[Claim, ...] = ()
+    parked_until: dt.datetime | None = None
+    accepting_session_id: uuid.UUID | None = None
+    withdrawn: tuple[Claim, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class AdoptingSession:
     """A session of the member in the project that adopts parked claims (P16): new, resumed or back from stale."""
 
@@ -281,9 +294,11 @@ class ClaimService:
         project = await self._projects.project(org_id, project_id)
         return project.policy if project is not None else CoordinationPolicy()
 
-    def _notice(self, work: _Work, claim: Claim, kind: str) -> None:
+    def _notice(self, work: _Work, claim: Claim, kind: str, *, ends_at: dt.datetime | None = None) -> None:
         work.notices.append(
-            HolderNotice(work.org_id, claim.holder.session_id, claim.holder.member_id, claim.id, kind, claim.project_id)
+            HolderNotice(
+                work.org_id, claim.holder.session_id, claim.holder.member_id, claim.id, kind, claim.project_id, ends_at
+            )
         )
 
     async def _insert(self, scope: ClaimScope, claim: Claim) -> None:
@@ -406,6 +421,13 @@ class ClaimService:
                 raise NotFound("claim")
         return scope, current, candidates
 
+    async def readable_projects(
+        self, principal: Principal, claims: Sequence[Claim], *, shown: Sequence[Claim] = ()
+    ) -> frozenset[uuid.UUID]:
+        """The projects of ``claims`` the reader may see (``visibility.readable_projects`` on this service's
+        portfolio)."""
+        return await readable_projects(self._projects, principal, claims, shown=shown)
+
     async def _visible(self, principal: Principal, claim: Claim) -> bool:
         if claim.project_id is None:
             return True
@@ -474,6 +496,7 @@ class ClaimService:
             project = await self._build_path(principal, spec, claim)
         elif spec.kind in (ResourceKind.DOC, ResourceKind.DOC_PART):
             self._build_document(spec, claim)
+            await self._place_document(principal, spec, claim)
         elif spec.kind is ResourceKind.DATASET:
             if spec.dataset is None:
                 raise ValidationFailed("A dataset claim names its dataset.", errors=[("/resource/dataset", "missing")])
@@ -638,6 +661,21 @@ class ClaimService:
                 selector.label,
             )
         claim.enforcement = ClaimEnforcement.ADVISORY
+
+    async def _place_document(self, principal: Principal, spec: ClaimSpec, claim: Claim) -> None:
+        """Inside a registered library of the claim's project (ADR 0031 decisions 2 and 5), a document is compared
+        under its provider id when the library knows one, else under its key in the library (its path casefolded in
+        a case-insensitive library), and every claim of the library locks the library's one scope."""
+        if claim.project_id is None or claim.doc_uri is None:
+            return
+        if spec.document is not None:
+            home = await self._projects.document_home(principal.org_id, claim.project_id, provider_id=claim.doc_uri)
+        else:
+            home = await self._projects.document_home(principal.org_id, claim.project_id, uri=claim.doc_uri)
+        if home is None:
+            return
+        claim.source_id = home.source_id
+        claim.doc_uri = home.provider_id or (claim.doc_uri if spec.document is not None else home.uri_key)
 
     async def request(self, principal: Principal, spec: ClaimSpec) -> ClaimResult:
         """P1 inside the open unit of work: lock, clear and promote, decide, write, journal."""
@@ -1123,7 +1161,8 @@ class ClaimService:
             if not claim.live(now):
                 continue
             hold_ends = claim.hold_until is not None and start <= claim.hold_until < start + tick
-            self._notice(work, claim, "max_hold_warning" if hold_ends else "lease_warning")
+            kind = "max_hold_warning" if hold_ends else "lease_warning"
+            self._notice(work, claim, kind, ends_at=claim.hold_until if hold_ends else claim.effective_end())
         for notice in work.notices:
             await self._facts.publish(notice)
         return len(work.notices)
@@ -1176,13 +1215,16 @@ class ClaimService:
         attribution: Attribution,
         lock_handoff: Callable[[dt.datetime], Awaitable[None]] | None = None,
         park: bool = False,
+        why: str | None = None,
     ) -> Acceptance:
         """P10 accept (R35.6, D63, D65, D66, D93): the park key of (member, project), then every carried claim's
         scope; ``lock_handoff`` takes the handoff row at the decision time; the targets for git path claims and
         for the other claims; each carried claim ends transferred and its successor goes to its target with a new
-        token, or parks for the member when the target is none, and every claim parks when ``park`` (ADR 0046)."""
+        token, or parks for the member when the target is none, and every claim parks when ``park`` (ADR 0046).
+        ``why`` is ``claim.transferred``'s reason (``member_removed``; none reads as accepted)."""
         await self._scopes.lock_park(org_id, member_id, project_id)
-        found = [claim for claim in [await self._reader.get(org_id, claim_id) for claim_id in claim_ids] if claim]
+        batch = await self._reader.many(org_id, claim_ids)
+        found = [batch[claim_id] for claim_id in dict.fromkeys(claim_ids) if claim_id in batch]
         scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in found})) if found else {}
         now = next(iter(scopes.values())).decided_at if scopes else await self._clock.decision_time()
         if lock_handoff is not None:
@@ -1204,7 +1246,7 @@ class ClaimService:
                 if claim.due_reason(now) is not None:
                     continue  # expired by the clearing below, never transferred
                 successor = await self._successor_on_accept(
-                    scope, claim, member_id, targets, hosts, handoff_id, work, candidates
+                    scope, claim, member_id, targets, hosts, handoff_id, work, candidates, why=why
                 )
                 (parked if successor.lease_class is LeaseClass.PARKED else moved).append(successor)
             await self._clear_and_promote(scope, candidates, work)
@@ -1225,6 +1267,8 @@ class ClaimService:
         handoff_id: uuid.UUID,
         work: _Work,
         candidates: list[Claim],
+        *,
+        why: str | None = None,
     ) -> Claim:
         now = scope.decided_at
         policy = await self._policy(work.org_id, claim.project_id)
@@ -1246,7 +1290,7 @@ class ClaimService:
             successor = claim.successor_for(
                 claim_id=uuid7(), holder=Holder(target, member_id), lease_class=lease_class, now=now
             )
-        work.add(claim.project_id, claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id))
+        work.add(claim.project_id, claim.transfer(now=now, to_claim=successor.id, handoff=handoff_id, why=why))
         await scope.update(claim)
         token = await scope.next_fencing_token()
         if successor.lease_class is LeaseClass.PARKED:
@@ -1271,6 +1315,113 @@ class ClaimService:
         if successor.lease_class in (LeaseClass.SESSION, LeaseClass.CONNECTOR) and target is not None:
             await self._extend(work.org_id, target, policy.lease_time, now, candidates)
         return successor
+
+    async def hand_over_member(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        handoff_id: uuid.UUID,
+        *,
+        project_ids: Collection[uuid.UUID] | None,
+        expires_at: dt.datetime,
+        attribution: Attribution,
+    ) -> MemberHandover:
+        """A member's removal (R59.4, UC-22, P13): their live claims in ``project_ids`` (every project when None) go
+        to ``receiver_id`` as the accepted handoff ``handoff_id``, which the caller has stored with its expiry
+        ``expires_at`` (what a carried claim's lease follows until the accept below). The receiver's park
+        keys come first, then every scope, as in P10; the member's waiting requests are withdrawn
+        (``member_removed``), their held and parked claims are carried and then accepted per project, each ending
+        ``transferred`` with reason ``member_removed``. A claim carried by another pending handoff stays with it,
+        and a claim of no project is left to the member's session end."""
+        mine = await self._member_claims(org_id, member_id, project_ids)
+        projects = sorted({claim.project_id for claim in mine if claim.project_id is not None})
+        for project_id in projects:
+            await self._scopes.lock_park(org_id, receiver_id, project_id)
+        scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in mine})) if mine else {}
+        work = _Work(org_id)
+        withdrawn: list[Claim] = []
+        carried: dict[uuid.UUID, list[uuid.UUID]] = {}
+        wanted = {claim.id for claim in mine}
+        for name in sorted(scopes):
+            scope = scopes[name]
+            candidates = await scope.candidates()
+            ended: list[Claim] = []
+            for claim in sorted(candidates, key=lambda claim: claim.id):
+                if claim.id not in wanted or claim.project_id is None:
+                    continue
+                if claim.state is ClaimState.WAITING:
+                    work.add(claim.project_id, claim.withdraw(now=scope.decided_at, reason="member_removed"))
+                    await scope.update(claim)
+                    ended.append(claim)
+                elif claim.carried_by_handoff_id is None and claim.live(scope.decided_at):
+                    claim.carry(handoff_id, expires_at)
+                    await scope.update(claim)
+                    carried.setdefault(claim.project_id, []).append(claim.id)
+            if ended:
+                withdrawn.extend(ended)
+                await self._clear_and_promote(scope, candidates, work, ended=ended)
+        await self._flush(work, attribution)
+        moved: list[Claim] = []
+        parked: list[Claim] = []
+        sessions: list[uuid.UUID] = []
+        for project_id in projects:
+            if project_id not in carried:
+                continue
+            acceptance = await self.accept(
+                org_id,
+                carried[project_id],
+                handoff_id,
+                member_id=receiver_id,
+                project_id=project_id,
+                calling_session_id=None,
+                named_session_id=None,
+                sender_session_id=None,
+                attribution=attribution,
+                why="member_removed",
+            )
+            parked.extend(acceptance.parked)
+            moved.extend(claim for claim in acceptance.claims if claim.lease_class is not LeaseClass.PARKED)
+            if acceptance.accepting_session_id is not None:
+                sessions.append(acceptance.accepting_session_id)
+        parked_until = max((claim.lease_end for claim in parked if claim.lease_end), default=None)
+        return MemberHandover(
+            claims=tuple(moved + parked),
+            parked=tuple(parked),
+            parked_until=parked_until,
+            accepting_session_id=sessions[0] if sessions else None,
+            withdrawn=tuple(withdrawn),
+        )
+
+    async def member_claim_ids(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        """The claims ``hand_over_member`` carries: the member's live held and parked claims of a project in
+        ``project_ids`` (every project when None) that no pending handoff carries, by id."""
+        now = await self._clock.now()
+        found = await self._member_claims(org_id, member_id, project_ids)
+        return sorted(
+            claim.id
+            for claim in found
+            if claim.state is ClaimState.GRANTED
+            and claim.project_id is not None
+            and claim.carried_by_handoff_id is None
+            and claim.live(now)
+        )
+
+    async def _member_claims(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[Claim]:
+        """The member's held, parked and waiting claims, page by page, in the projects asked for."""
+        claim_filter = ClaimFilter(member_id=member_id, states=(ClaimState.GRANTED, ClaimState.WAITING))
+        found: list[Claim] = []
+        page = PageRequest(MAX_LIMIT)
+        while True:
+            batch = await self._reader.list(org_id, claim_filter, page)
+            found.extend(claim for claim in batch.items if project_ids is None or claim.project_id in project_ids)
+            if batch.next_cursor is None:
+                return found
+            page = PageRequest.of(MAX_LIMIT, batch.next_cursor)
 
     async def return_to_sender(
         self,

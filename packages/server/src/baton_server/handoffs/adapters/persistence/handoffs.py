@@ -6,6 +6,9 @@ of its stored texts and its carried claims, items and runs as ``handoff_items`` 
 ``FOR UPDATE`` and is called only after the carried claims' scope locks (claims.md P10 step 2). Lists are newest
 first, ``(created_at, id)``; pending, expiring and reminding handoffs are read with the partial indexes' state
 predicate as literals.
+
+``HandoffHistory`` reads a handoff and what it carried as of a past moment (ADR 0036) through ``AsOfReader``, with
+the filters and the order of the present lists, so a past page has a present page's cursor.
 """
 
 from __future__ import annotations
@@ -17,15 +20,16 @@ from typing import Any
 
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
-from sqlalchemy import Select, func, insert, literal_column, or_, select, text
+from sqlalchemy import ColumnElement, Select, and_, delete, func, insert, literal_column, or_, select, text
 
 from baton_server.handoffs.adapters.persistence.models import HandoffItemModel, HandoffModel
-from baton_server.handoffs.application.ports import HandoffQuery, HandoffRepository
+from baton_server.handoffs.application.ports import HandoffHistory, HandoffQuery, HandoffRepository
 from baton_server.handoffs.domain.handoffs import Evidence, Handoff, HandoffState, Receiver, ReceiverKind, SenderKind
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import write_versioned
 
 SENDER = "sender_"
@@ -99,9 +103,37 @@ def _mutable(handoff: Handoff) -> dict[str, Any]:
     }
 
 
+def _listed(columns: Any, org_id: uuid.UUID, query: HandoffQuery) -> list[ColumnElement[bool]]:
+    """``listHandoffs``' filters over ``columns``: the model's attributes for the present, a table's columns (``t.c``)
+    for the past."""
+    criteria: list[ColumnElement[bool]] = [columns.org_id == org_id]
+    sides: list[Any] = []
+    if query.sent_by_member is not None:
+        sides.append(columns.sender_member_id == query.sent_by_member)
+    if query.received_by_member is not None:
+        sides.append(columns.receiver_member_id == query.received_by_member)
+    if query.received_team_ids:
+        sides.append(columns.receiver_team_id.in_(sorted(query.received_team_ids)))
+    if sides:
+        criteria.append(or_(*sides))
+    if query.project_id is not None:
+        criteria.append(columns.project_id == query.project_id)
+    if query.state is not None:
+        criteria.append(columns.state == query.state.value)
+    if query.pending is not None:
+        criteria.append(is_pending(columns.state) if query.pending else ~is_pending(columns.state))
+    if query.visible_project_ids is not None:
+        visible: list[Any] = [columns.project_id.is_(None)]
+        if query.visible_project_ids:
+            visible.append(columns.project_id.in_(sorted(query.visible_project_ids)))
+        criteria.append(or_(*visible))
+    return criteria
+
+
 @repository
-class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], HandoffRepository):
-    """Handoffs between sessions, members, agents and teams (R35)."""
+class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], HandoffRepository, HandoffHistory):
+    """Handoffs between sessions, members, agents and teams (R35); ``get`` and ``list`` also answer as of a past
+    moment (``HandoffHistory``)."""
 
     async def _handoffs(self, org_id: uuid.UUID, rows: Sequence[HandoffModel]) -> list[Handoff]:
         if not rows:
@@ -113,6 +145,21 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
             )
         ):
             carried[handoff_id].setdefault(kind, []).append(ref_id)
+        return [_handoff(row, carried[row.id]) for row in rows]
+
+    async def _handoffs_as_of(self, org_id: uuid.UUID, rows: Sequence[HandoffModel], moment: Moment) -> list[Handoff]:
+        """Handoffs of past rows, each with what it carried as of ``moment`` (``handoff_items`` and its history)."""
+        if not rows:
+            return []
+        ids = [row.id for row in rows]
+        carried: dict[uuid.UUID, dict[str, list[uuid.UUID]]] = {row.id: {} for row in rows}
+        for item in await AsOfReader(self._require_session()).models(
+            HandoffItemModel,
+            moment,
+            lambda t: and_(t.c.org_id == org_id, t.c.handoff_id.in_(ids)),
+            order_by=lambda c: [c.handoff_id, c.kind, c.ref_id],
+        ):
+            carried[item.handoff_id].setdefault(item.kind, []).append(item.ref_id)
         return [_handoff(row, carried[row.id]) for row in rows]
 
     async def _where(
@@ -160,8 +207,15 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
         if items:
             await session.execute(insert(HandoffItemModel), items)
 
-    async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
-        found = await self._where(org_id, HandoffModel.id == handoff_id)
+    async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID, *, moment: Moment | None = None) -> Handoff | None:
+        """The handoff; as of ``moment``, the version valid then (None when it did not exist then)."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                HandoffModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == handoff_id)
+            )
+            found = await self._handoffs_as_of(org_id, [past] if past is not None else [], moment)
+        else:
+            found = await self._where(org_id, HandoffModel.id == handoff_id)
         return found[0] if found else None
 
     async def lock(self, org_id: uuid.UUID, handoff_id: uuid.UUID) -> Handoff | None:
@@ -176,44 +230,70 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
         return found[0] if found else None
 
     async def save(self, handoff: Handoff, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
-        """The mutable columns, ``WHERE version = based_on``; ``StaleVersion`` with the stored version otherwise."""
+        """The mutable columns, ``WHERE version = based_on``; ``StaleVersion`` with the stored version otherwise. The
+        claims it carries are replaced by their difference when they changed (a member's removal records the claims
+        its handover carried under the scope locks): the missing ``claim`` items deleted, the new ones inserted, the
+        others kept with their versions; the items and runs it carries never change."""
+        session = self._require_session()
         await write_versioned(
-            self._require_session(),
+            session,
             HandoffModel,
             {"org_id": handoff.org_id, "id": handoff.id},
             {**_mutable(handoff), "version": handoff.version},
             based_on=based_on,
         )
+        stored = set(
+            await session.scalars(
+                select(HandoffItemModel.ref_id).where(
+                    HandoffItemModel.org_id == handoff.org_id,
+                    HandoffItemModel.handoff_id == handoff.id,
+                    HandoffItemModel.kind == "claim",
+                )
+            )
+        )
+        wanted = set(handoff.claim_ids)
+        if gone := sorted(stored - wanted):
+            await session.execute(
+                delete(HandoffItemModel).where(
+                    HandoffItemModel.org_id == handoff.org_id,
+                    HandoffItemModel.handoff_id == handoff.id,
+                    HandoffItemModel.kind == "claim",
+                    HandoffItemModel.ref_id.in_(gone),
+                )
+            )
+        if added := sorted(wanted - stored):
+            await session.execute(
+                insert(HandoffItemModel),
+                [
+                    {"org_id": handoff.org_id, "handoff_id": handoff.id, "kind": "claim", "ref_id": ref_id}
+                    for ref_id in added
+                ],
+            )
 
-    async def list(self, org_id: uuid.UUID, query: HandoffQuery, page: PageRequest) -> Page[Handoff]:
+    async def list(
+        self, org_id: uuid.UUID, query: HandoffQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Handoff]:
         """``listHandoffs``: newest first, then id; sent, received, or both, through ``handoffs_sender_ix``,
-        ``handoffs_receiver_ix`` and ``handoffs_receiver_team_ix``."""
+        ``handoffs_receiver_ix`` and ``handoffs_receiver_team_ix``. As of ``moment``, the versions valid then, in the
+        same order and with cursors of the same form."""
+        if moment is not None:
+            past = await page_as_of(
+                self._require_session(),
+                HandoffModel,
+                moment,
+                lambda t: and_(*_listed(t.c, org_id, query)),
+                page,
+                org_id=org_id,
+                sort_property="created_at",
+                item=lambda row: row,
+                descending=True,
+            )
+            return Page(await self._handoffs_as_of(org_id, list(past.items), moment), past.next_cursor)
         order = sort("created_at")
         after = position(page, HandoffModel, org_id=org_id, sort_property="created_at")
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            criteria: list[Any] = [root.org_id == org_id]
-            sides: list[Any] = []
-            if query.sent_by_member is not None:
-                sides.append(root.sender_member_id == query.sent_by_member)
-            if query.received_by_member is not None:
-                sides.append(root.receiver_member_id == query.received_by_member)
-            if query.received_team_ids:
-                sides.append(root.receiver_team_id.in_(sorted(query.received_team_ids)))
-            if sides:
-                criteria.append(or_(*sides))
-            if query.project_id is not None:
-                criteria.append(root.project_id == query.project_id)
-            if query.state is not None:
-                criteria.append(root.state == query.state.value)
-            if query.pending is not None:
-                criteria.append(is_pending(root.state) if query.pending else ~is_pending(root.state))
-            if query.visible_project_ids is not None:
-                visible: list[Any] = [root.project_id.is_(None)]
-                if query.visible_project_ids:
-                    visible.append(root.project_id.in_(sorted(query.visible_project_ids)))
-                criteria.append(or_(*visible))
-            return statement.where(*criteria)
+            return statement.where(*_listed(root, org_id, query))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         handoffs = {handoff.id: handoff for handoff in await self._handoffs(org_id, window.items)}

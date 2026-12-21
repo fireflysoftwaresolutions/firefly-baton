@@ -24,12 +24,14 @@ from baton_protocol.ids import decode, encode
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
+from baton_server.execution.application.ports import SourceRef
 from baton_server.execution.domain.sessions import SessionState
 from packages.server.tests.unit.coordination.builders import SOURCE
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
     HOOK_BEANS,
     INSTALL,
+    PROJECT,
     Slice,
     device_caller,
 )
@@ -102,6 +104,27 @@ def test_a_cli_start_request_of_a_live_host_session_resumes_it(client: PyFlyTest
     resumed = answer(client.post("/v1/sessions", json=request, headers=bearer("ana")), "startSession", 200)
     assert resumed["resumed"] is True
     assert resumed["session"]["id"] == first["session"]["id"]
+
+
+def test_a_start_request_names_the_project_and_the_place_it_works_in(client: PyFlyTestClient, world: Slice) -> None:
+    study = uuid.uuid5(uuid.NAMESPACE_URL, "project:fee-study")
+    report = uuid.uuid5(uuid.NAMESPACE_URL, "source:fee-report")
+    world.projects.also_visible.add(study)
+    world.projects.sources[report] = SourceRef(report, "documents", "EU fee report", frozenset({PROJECT, study}))
+    request = {
+        "host_kind": "mcp:claude-ai",
+        "project": encode("prj", study),
+        "place": {"source": encode("src", report), "part": {"kind": "section", "label": "3 Fees by country"}},
+    }
+    body = answer(client.post("/v1/sessions", json=request, headers=bearer("ana")), "startSession", 201)
+    session = world.state.sessions[decode(body["session"]["id"], "ses")]
+    assert (session.project_id, session.source_id) == (study, report)
+    assert body["session"]["place"]["part"] == {"kind": "section", "label": "3 Fees by country"}
+
+
+def test_a_start_request_for_a_project_the_member_cannot_see_answers_not_found(client: PyFlyTestClient) -> None:
+    request = {"host_kind": "mcp:claude-ai", "project": encode("prj", uuid.uuid4())}
+    answer(client.post("/v1/sessions", json=request, headers=bearer("ana")), "startSession", 404)
 
 
 def test_an_event_with_a_field_the_contract_does_not_name_is_refused(client: PyFlyTestClient) -> None:
@@ -322,3 +345,12 @@ def session_caller(name: str, session_id: uuid.UUID) -> Any:
     from baton_server.identity.domain.tokens import TokenKind
 
     return dataclasses.replace(device_caller(name), session_id=session_id, token_kind=TokenKind.SESSION.value)
+
+
+def test_a_start_without_hooks_tells_the_agent_to_claim_what_it_changes(client: PyFlyTestClient) -> None:
+    request = {"host_kind": "claude-agent-sdk", "repo": {"remote": "github.com/acme/payments"}, "hooks": "none"}
+    body = answer(client.post("/v1/sessions", json=request, headers=bearer("ana")), "startSession", 201)
+    assert (
+        "changes are not checked automatically: claim the parts of shared work you will change; "
+        "for files and folders, call baton_check first"
+    ) in body["answer"]["text"].split("\n")

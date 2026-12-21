@@ -155,6 +155,9 @@ class ContextTeamViewSources(TeamViewSources):
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]:
         return await self._execution.get().last_session_line(principal, project_ids)
 
+    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
+        return await self._execution.get().live_places(org_id, project_id)
+
     async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[int, int]:
         sessions = await self._execution.get().live_session_count(org_id, project_id)
         claims = await self._coordination.get().active_claim_count(org_id, project_id)

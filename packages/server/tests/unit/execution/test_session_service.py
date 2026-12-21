@@ -310,6 +310,22 @@ async def test_a_holder_notice_reaches_the_holders_session_once() -> None:
     assert (notice.kind, notice.ref) == ("granted_from_queue", encode("clm", claim))
 
 
+async def test_a_connector_claims_lease_warning_reaches_its_members_inbox_too() -> None:
+    """ADR 0040 decision 4: ten minutes before a connector claim's lease ends, its session's next answer carries a
+    lease_warning notice and the member's inbox gets one; the maximum-hold warning stays a session notice."""
+    world = World()
+    session = (await world.start()).session
+    claim = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000c1a1a")
+    await world.api.on_holder_notice(HolderNotice(ORG, session.id, ANA, claim, "lease_warning", PROJECT.project_id))
+    await world.api.on_holder_notice(HolderNotice(ORG, session.id, ANA, claim, "max_hold_warning", PROJECT.project_id))
+    assert [(member, kind, ref) for member, kind, ref, _ in world.inbox.told] == [(ANA, "notice", encode("clm", claim))]
+    assert "10 minutes" in world.inbox.told[0][3]
+    assert [notice.kind for notice in await world.sessions.take_notices(ORG, session.id)] == [
+        "lease_warning",
+        "max_hold_warning",
+    ]
+
+
 async def test_a_heartbeat_renews_the_lock_of_an_item_the_session_researches_whatever_its_kind() -> None:
     world = World()
     session = (await world.start()).session

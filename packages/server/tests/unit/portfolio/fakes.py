@@ -2,10 +2,12 @@
 
 import copy
 import dataclasses
+import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 
 from baton_server.journal.application.api import Journal
+from baton_server.portfolio.application.milestones import MilestoneNameTaken
 from baton_server.portfolio.application.ports import (
     BoundSource,
     DuplicateRecord,
@@ -18,10 +20,12 @@ from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.corpus import AliasConflict, CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
+from baton_server.portfolio.domain.milestones import Milestone, MilestoneState
 from baton_server.portfolio.domain.notes import NoteSection, SectionName
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Project
 from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind, prefixes_overlap
+from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from packages.server.tests.unit.journal.fakes import MemoryJournal
@@ -40,6 +44,10 @@ def _after[T](rows: list[T], page: PageRequest, key: object) -> list[T]:
 class MemoryProjects:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, Project] = {}
+        self.locked: list[uuid.UUID] = []
+
+    async def lock(self, org_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        self.locked.append(project_id)
 
     async def get(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Project | None:
         row = self.rows.get(project_id)
@@ -323,6 +331,35 @@ class Person:
     former: bool = False
 
 
+@dataclasses.dataclass(frozen=True)
+class AgentRow:
+    id: uuid.UUID
+    member_id: uuid.UUID | None
+    capabilities: tuple[str, ...] = ()
+    capacity: int = 3
+    host_kind: str = "claude-cowork"
+    label: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class AwayRow:
+    away: bool
+    until: dt.date | None
+    next: tuple[dt.date, dt.date] | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class WorkFactsRow:
+    capacity: int
+    capabilities: tuple[str, ...]
+    availability: AwayRow
+
+
+@dataclasses.dataclass(frozen=True)
+class OrganizationRow:
+    time_zone: str | None
+
+
 class FakeDirectory:
     """Members and teams as the identity context answers them."""
 
@@ -331,6 +368,12 @@ class FakeDirectory:
         self.team_roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
         self.teams: dict[uuid.UUID, str] = {}
         self.default: uuid.UUID | None = None
+        self.agent_rows: dict[uuid.UUID, AgentRow] = {}
+        self.capacities: dict[uuid.UUID, int] = {}
+        self.capabilities: dict[uuid.UUID, tuple[str, ...]] = {}
+        self.away_until: dict[uuid.UUID, dt.date] = {}
+        self.limits = WorkLimits()
+        self.time_zone: str | None = None
 
     def person(self, member_id: uuid.UUID, name: str) -> None:
         self.people[member_id] = Person(member_id, name, name.lower())
@@ -353,6 +396,48 @@ class FakeDirectory:
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {tid: self.teams[tid] for tid in team_ids if tid in self.teams}
+
+    def agent(
+        self,
+        agent_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        capabilities: tuple[str, ...] = (),
+        capacity: int = 3,
+        host_kind: str = "claude-cowork",
+    ) -> None:
+        self.agent_rows[agent_id] = AgentRow(agent_id, member_id, capabilities, capacity, host_kind)
+
+    def away(self, member_id: uuid.UUID, until: dt.date) -> None:
+        self.away_until[member_id] = until
+
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, AgentRow]:
+        return {aid: self.agent_rows[aid] for aid in agent_ids if aid in self.agent_rows}
+
+    async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return [a.id for a in self.agent_rows.values() if a.member_id == member_id]
+
+    async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return {aid: self.agent_rows[aid].member_id for aid in agent_ids if aid in self.agent_rows}
+
+    async def work_facts(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, WorkFactsRow]:
+        return {
+            mid: WorkFactsRow(
+                self.capacities.get(mid, 5),
+                self.capabilities.get(mid, ()),
+                AwayRow(mid in self.away_until, self.away_until.get(mid)),
+            )
+            for mid in member_ids
+            if mid in self.people and not self.people[mid].former
+        }
+
+    async def work_limits(self, org_id: uuid.UUID) -> WorkLimits:
+        return self.limits
+
+    async def organization(self, org_id: uuid.UUID) -> OrganizationRow:
+        return OrganizationRow(self.time_zone)
 
 
 class FixedNoteFacts:
@@ -411,6 +496,15 @@ class MemoryAliases:
     async def by_uri(self, org_id: uuid.UUID, source_id: uuid.UUID, uri_key: str) -> DocumentAlias | None:
         return next((a for a in self.rows.values() if (a.source_id, a.uri_key) == (source_id, uri_key)), None)
 
+    async def by_provider_id(
+        self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID], provider_id: str
+    ) -> DocumentAlias | None:
+        found = sorted(
+            (a for a in self.rows.values() if a.source_id in source_ids and a.provider_id == provider_id),
+            key=lambda a: (a.created_at, a.id),
+        )
+        return found[0] if found else None
+
     async def add(self, alias: DocumentAlias) -> None:
         if await self.by_uri(alias.org_id, alias.source_id, alias.uri_key) is not None:
             raise AliasConflict
@@ -420,3 +514,61 @@ class MemoryAliases:
         rows = sorted((a for a in self.rows.values() if a.source_id == source_id), key=lambda a: (a.created_at, a.id))
         rows = _after(rows, page, None)
         return page_of(rows[: page.limit + 1], page, lambda a: Cursor(None, a.id))
+
+
+class MemoryMilestones:
+    """``milestones`` with its rules: one name per project after NFC, versioned saves, the next open by due date."""
+
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Milestone] = {}
+
+    async def get(self, org_id: uuid.UUID, milestone_id: uuid.UUID) -> Milestone | None:
+        return copy.deepcopy(self.rows.get(milestone_id))
+
+    async def many(self, org_id: uuid.UUID, milestone_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
+        return {mid: copy.deepcopy(self.rows[mid]) for mid in milestone_ids if mid in self.rows}
+
+    def _taken(self, milestone: Milestone) -> bool:
+        return any(
+            m.id != milestone.id and (m.project_id, m.name) == (milestone.project_id, milestone.name)
+            for m in self.rows.values()
+        )
+
+    async def add(self, milestone: Milestone) -> None:
+        if self._taken(milestone):
+            raise MilestoneNameTaken
+        self.rows[milestone.id] = copy.deepcopy(milestone)
+
+    async def save(self, milestone: Milestone, *, based_on: int) -> None:
+        if self.rows[milestone.id].version != based_on:
+            raise StaleVersion(self.rows[milestone.id].version)
+        if self._taken(milestone):
+            raise MilestoneNameTaken
+        self.rows[milestone.id] = copy.deepcopy(milestone)
+
+    def _ordered(self, project_id: uuid.UUID) -> list[Milestone]:
+        found = [m for m in self.rows.values() if m.project_id == project_id]
+        return sorted(found, key=lambda m: (m.due_date is None, m.due_date or dt.date.min, m.name, m.id))
+
+    async def list(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, state: MilestoneState | None, page: PageRequest
+    ) -> Page[Milestone]:
+        rows = [copy.deepcopy(m) for m in self._ordered(project_id) if state is None or m.state is state]
+        rows = _after(rows, page, None)
+        return page_of(rows[: page.limit + 1], page, lambda m: Cursor(None, m.id))
+
+    async def by_name(self, org_id: uuid.UUID, project_id: uuid.UUID, name: str) -> Milestone | None:
+        return next(
+            (copy.deepcopy(m) for m in self.rows.values() if (m.project_id, m.name) == (project_id, name)), None
+        )
+
+    async def count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        return sum(1 for m in self.rows.values() if m.project_id == project_id)
+
+    async def next_open(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
+        found: dict[uuid.UUID, Milestone] = {}
+        for project_id in project_ids:
+            first = next((m for m in self._ordered(project_id) if m.state is MilestoneState.OPEN), None)
+            if first is not None:
+                found[project_id] = copy.deepcopy(first)
+        return found

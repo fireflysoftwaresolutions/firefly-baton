@@ -59,6 +59,7 @@ async def test_a_decision_is_asked_with_its_options_and_decided(
                 "options": [{"letter": "A", "text": "PostgreSQL"}, {"letter": "B", "text": "DuckDB"}],
                 "recommended": "A",
                 "mode": "guided",
+                "to_member": encode("mbr", organization.member_id),
             },
         )
         decision = (asked.structured_content or {})["id"]
@@ -90,3 +91,4 @@ async def test_a_handoff_request_names_the_claim(
     assert not requested.is_error, text_of(requested)
     body = requested.structured_content or {}
     assert (body["kind"], body["subject"]) == ("handoff", f"claim:{claim}")
+    assert body["to"]["member"]["id"] == encode("mbr", organization.member_id)

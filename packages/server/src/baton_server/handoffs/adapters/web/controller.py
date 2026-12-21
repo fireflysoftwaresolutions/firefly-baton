@@ -8,14 +8,12 @@ through the command gateway (one unit with the idempotency key). ``@pre_authoriz
 
 from __future__ import annotations
 
-from typing import Any
-
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
 from pyfly.web import Body, Header, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from baton_server.coordination.application.api import HeldToken
 from baton_server.handoffs.adapters.web.models import (
@@ -39,9 +37,11 @@ from baton_server.handoffs.application.services import HandoffFilter, HandoffSpe
 from baton_server.handoffs.domain.handoffs import Evidence, HandoffState, ReceiverKind
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.versions import etag
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import CommandGateway
 from baton_server.shared.web.principal import current_principal
-from baton_server.shared.web.representation import body_id, json_answer, path_id, query_bool, query_id
+from baton_server.shared.web.representation import body_id, path_id, query_bool, query_id
 
 READ = "hasPermission('scope:read')"
 HANDOFFS = "hasPermission('scope:handoffs')"
@@ -90,9 +90,10 @@ def _state(state: str | None) -> HandoffState | None:
 @rest_controller
 @request_mapping("/v1")
 class HandoffController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
 
     @get_mapping("/handoffs")
     @pre_authorize(READ)
@@ -104,6 +105,7 @@ class HandoffController:
         pending: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
         if direction is not None and direction not in DIRECTIONS:
             raise ValidationFailed("direction is sent or received.", errors=[("/query/direction", "sent or received")])
@@ -114,7 +116,13 @@ class HandoffController:
             pending=query_bool(pending, "pending"),
             page=PageRequest.of(limit, cursor),
         )
-        return json_answer(await self._queries.query(ListHandoffs(current_principal(), handoff_filter)))
+        principal = current_principal()
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(ListHandoffs(principal, handoff_filter, moment)),
+        )
+        return JSONResponse(found, headers=at.headers())
 
     @post_mapping("/handoffs")
     @pre_authorize(HANDOFFS)
@@ -124,11 +132,20 @@ class HandoffController:
 
     @get_mapping("/handoffs/{handoff_id}")
     @pre_authorize(READ)
-    async def get_handoff(self, handoff_id: PathVar[str], x_baton_access_reason: Header[str | None] = None) -> Response:
-        found: dict[str, Any] = await self._queries.query(
-            GetHandoff(current_principal(), path_id(handoff_id, "hof", "handoff"), x_baton_access_reason)
+    async def get_handoff(
+        self,
+        handoff_id: PathVar[str],
+        x_baton_access_reason: Header[str | None] = None,
+        as_of: QueryParam[str | None] = None,
+    ) -> Response:
+        principal, wanted = current_principal(), path_id(handoff_id, "hof", "handoff")
+        found, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(GetHandoff(principal, wanted, x_baton_access_reason, moment)),
         )
-        return json_answer(found, version=int(found["version"]))
+        headers = {**at.headers(), "ETag": etag(int(found["version"]))}
+        return JSONResponse(found, headers=headers)
 
     @post_mapping("/handoffs/{handoff_id}:acknowledge")
     @pre_authorize(HANDOFFS)

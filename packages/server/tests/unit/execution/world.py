@@ -148,6 +148,11 @@ class World:
             SessionLog(self.state),
             self.views,
             self.clock,
+            inbox=self.inbox,
+            member_sessions=Sessions(self.state),
+            running_steps=Runs(self.state),
+            plan_runs=Runs(self.state),
+            identity=self.identity,
         )
 
     def types(self) -> list[str]:

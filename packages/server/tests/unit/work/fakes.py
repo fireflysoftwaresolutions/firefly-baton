@@ -7,17 +7,22 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 
 from baton_protocol.problems import ProblemType
-from baton_server.shared.kernel.errors import Conflict, StaleVersion
+from baton_server.shared.kernel.errors import Conflict, Forbidden, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.ports import (
+    BoardRow,
+    BoardScopeKind,
     DependencyRow,
     DuplicateRecord,
     ItemCounts,
     ItemQuery,
+    LoadCount,
+    MilestoneCounts,
     PlanQuery,
     SearchHit,
     TitleRow,
+    WipLimit,
 )
 from baton_server.work.domain.comments import Comment
 from baton_server.work.domain.items import WorkItem
@@ -51,7 +56,69 @@ class MemoryItems:
         return {i: copy.deepcopy(self.rows[i]) for i in item_ids if i in self.rows}
 
     async def add(self, item: WorkItem) -> None:
-        self.rows[item.id] = copy.deepcopy(item)
+        stored = copy.deepcopy(item)
+        if stored.board_rank is None:  # the column default ranks a new item after every other
+            stored.board_rank = f"z{len(self.rows):06d}"
+            item.board_rank = stored.board_rank
+        self.rows[item.id] = stored
+
+    async def set_rank(self, org_id: uuid.UUID, item_id: uuid.UUID, rank: str) -> None:
+        self.rows[item_id].board_rank = rank
+
+    async def board_rows(self, org_id: uuid.UUID, query: ItemQuery, *, limit: int) -> Sequence[BoardRow]:
+        ranked = sorted(self._matching(query), key=lambda i: (i.board_rank or "", i.id))
+        return [
+            BoardRow(
+                i.id,
+                i.state,
+                i.board_rank or "",
+                i.project_id,
+                i.plan_id,
+                i.milestone_id,
+                i.priority,
+                i.assignee_member_id,
+                i.assignee_agent_id,
+                i.assignee_team_id,
+                i.due_date,
+            )
+            for i in ranked[:limit]
+        ]
+
+    async def milestone_counts(
+        self,
+        org_id: uuid.UUID,
+        milestone_ids: Collection[uuid.UUID],
+        *,
+        today: dt.date,
+        visible_projects: Collection[uuid.UUID],
+    ) -> Mapping[uuid.UUID, MilestoneCounts]:
+        found: dict[uuid.UUID, MilestoneCounts] = {}
+        for milestone in milestone_ids:
+            items = [i for i in self.rows.values() if i.milestone_id == milestone and i.project_id in visible_projects]
+            if not items:
+                continue
+            by_state: dict[str, int] = {}
+            for i in items:
+                if i.state.open:
+                    by_state[i.state.value] = by_state.get(i.state.value, 0) + 1
+            overdue = sum(1 for i in items if i.state.open and i.due_date is not None and i.due_date < today)
+            done = sum(1 for i in items if i.state.value == "done")
+            found[milestone] = MilestoneCounts(len(items), done, by_state, overdue)
+        return found
+
+    async def open_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[WorkItem]:
+        return sorted(
+            (
+                copy.deepcopy(i)
+                for i in self.rows.values()
+                if i.state.open
+                and i.assignee_member_id in member_ids
+                and (project_ids is None or i.project_id in project_ids)
+            ),
+            key=lambda i: i.human_id,
+        )
 
     async def save(self, item: WorkItem, *, based_on: int) -> None:
         if self.rows[item.id].version != based_on:
@@ -76,9 +143,29 @@ class MemoryItems:
                 and (query.parent_id is None or i.parent_id == query.parent_id)
                 and (query.linked_branch is None or i.linked_branch == query.linked_branch)
                 and (query.text is None or query.text.lower() in (i.human_id + " " + i.title).lower())
+                and (query.plan_id is None or i.plan_id == query.plan_id)
+                and (query.milestone_id is None or i.milestone_id == query.milestone_id)
+                and (query.assignee_team_id is None or i.assignee_team_id == query.assignee_team_id)
+                and (query.assignee_agent_id is None or i.assignee_agent_id == query.assignee_agent_id)
+                and (query.accountable_member_id is None or i.accountable_member_id == query.accountable_member_id)
+                and (query.unassigned is None or (i.responsible is None) == query.unassigned)
+                and (query.priority is None or i.priority is query.priority)
+                and (query.states is None or i.state in query.states)
+                and (
+                    query.due_before is None
+                    or (i.state.open and i.due_date is not None and i.due_date < query.due_before)
+                )
+                and (
+                    query.done_since is None
+                    or i.state.open
+                    or (i.state.value == "done" and i.closed_at is not None and i.closed_at >= query.done_since)
+                )
             )
 
-        return sorted((copy.deepcopy(i) for i in self.rows.values() if keep(i)), key=lambda i: (i.created_at, i.id))
+        rows = [copy.deepcopy(i) for i in self.rows.values() if keep(i)]
+        if query.sort.value == "rank":
+            return sorted(rows, key=lambda i: (i.board_rank or "", i.id))
+        return sorted(rows, key=lambda i: (i.created_at, i.id))
 
     async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
         rows = _from_cursor(self._matching(query), page)
@@ -335,6 +422,7 @@ class FakeCoordination:
     def __init__(self) -> None:
         self.locks: dict[uuid.UUID, Lock] = {}
         self.released: list[tuple[uuid.UUID, str]] = []
+        self.renewed: list[tuple[uuid.UUID, str]] = []
 
     async def lock_item(
         self, principal: Principal, *, item_id: uuid.UUID, project_id: uuid.UUID, branch: str | None
@@ -355,6 +443,23 @@ class FakeCoordination:
 
     async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Lock]:
         return {item_id: self.locks[item_id] for item_id in item_ids if item_id in self.locks}
+
+    async def renew_lock_by_action(self, principal: Principal, *, item_id: uuid.UUID) -> bool:
+        """The holder's own action renews the lock (P4); anyone else's renews nothing."""
+        held = self.locks.get(item_id)
+        if held is None or held.holder_member_id != principal.member_id:
+            return False
+        self.renewed.append((item_id, "action"))
+        return True
+
+    async def renew_item_lock(self, principal: Principal, *, item_id: uuid.UUID) -> Lock:
+        held = self.locks.get(item_id)
+        if held is None:
+            raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "This item has no live lock to renew.")
+        if held.holder_member_id != principal.member_id:
+            raise Forbidden("Only the lock's holder, or their agent, renews it.")
+        self.renewed.append((item_id, "renew"))
+        return held
 
 
 @dataclasses.dataclass(frozen=True)
@@ -408,6 +513,110 @@ class RecordingInbox:
         )
 
 
+@dataclasses.dataclass
+class TakeRecord:
+    id: uuid.UUID
+    unit: str
+    title: str
+    project_id: uuid.UUID | None
+    from_member_id: uuid.UUID
+    from_agent_id: uuid.UUID | None
+    to: Target
+    basis: str
+    passed_over: tuple[object, ...]
+    take_for: str
+    note: str | None
+    state: str = "open"
+    reason: str | None = None
+
+
+class RecordingTakes(RecordingInbox):
+    """The inbox's take requests as work uses them: opened, counted per requester, withdrawn by unit."""
+
+    def __init__(self, handles: Mapping[str, uuid.UUID]) -> None:
+        super().__init__(handles)
+        self.takes: dict[uuid.UUID, TakeRecord] = {}
+
+    async def open_take(
+        self,
+        principal: Principal,
+        *,
+        unit: str,
+        title: str,
+        project_id: uuid.UUID | None,
+        decider: object,
+        take_for: object,
+        note: str | None,
+    ) -> TakeRecord:
+        assert principal.member_id is not None
+        record = TakeRecord(
+            uuid.uuid4(),
+            unit,
+            title,
+            project_id,
+            principal.member_id,
+            principal.agent_id,
+            Target(decider.member_id, None),  # type: ignore[attr-defined]
+            decider.basis.value,  # type: ignore[attr-defined]
+            decider.passed_over,  # type: ignore[attr-defined]
+            take_for.value,  # type: ignore[attr-defined]
+            note,
+        )
+        self.takes[record.id] = record
+        return record
+
+    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[TakeRecord]:
+        return [t for t in self.takes.values() if t.unit == unit and t.state == "open"]
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[uuid.UUID]:
+        return [
+            t.id
+            for t in self.takes.values()
+            if t.state == "open"
+            and t.project_id == project_id
+            and (t.from_member_id, t.from_agent_id) == (member_id, agent_id)
+        ]
+
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
+        open_ = [t for t in self.takes.values() if t.unit == unit and t.state == "open"]
+        for take in open_:
+            take.state, take.reason = "withdrawn", reason
+        return len(open_)
+
+    async def withdraw_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int:
+        open_ = [t for t in self.takes.values() if t.project_id == project_id and t.state == "open"]
+        for take in open_:
+            take.state, take.reason = "withdrawn", reason
+        return len(open_)
+
+    async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[TakeRecord]) -> list[dict[str, object]]:
+        return [{"id": str(r.id), "kind": "take", "subject": r.unit} for r in requests]
+
+
+class MemoryLoad:
+    """Load counted from the items the fake holds (open items whose responsible is the person or their agent)."""
+
+    def __init__(self, items: "MemoryItems") -> None:
+        self._items = items
+        self.renewals: list[tuple[uuid.UUID, str]] = []
+
+    async def load(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, visible_projects: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, LoadCount]:
+        counts: dict[uuid.UUID, int] = {}
+        for item in self._items.rows.values():
+            person = item.assignee_member_id
+            if person in member_ids and item.state.open and item.project_id in visible_projects:
+                counts[person] = counts.get(person, 0) + 1
+        return {person: LoadCount(items=count) for person, count in counts.items()}
+
+    async def record_lock_renewal(self, org_id: uuid.UUID, item_id: uuid.UUID, cause: str) -> None:
+        self.renewals.append((item_id, cause))
+        self._items.rows[item_id].lock_renewed_by = cause
+
+
 class FakeMerges:
     def __init__(self) -> None:
         self.recorded: list[tuple[str, list[uuid.UUID]]] = []
@@ -454,6 +663,19 @@ class MemoryPlans:
         self.rows[plan.id] = copy.deepcopy(plan)
         if revision is not None:
             self.revision_rows[(plan.id, revision.version)] = revision
+
+    async def save_settings(self, plan: Plan, *, based_on_settings: int) -> None:
+        stored = self.rows[plan.id]
+        if stored.settings_version != based_on_settings:
+            raise StaleVersion(stored.settings_version)
+        for name in (
+            "owner_member_id",
+            "open_to_take",
+            "default_accountable_member_id",
+            "milestone_id",
+            "settings_version",
+        ):
+            setattr(stored, name, getattr(plan, name))
 
     async def list(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest) -> Page[Plan]:
         rows = [
@@ -508,3 +730,23 @@ class ReaderSpentTime:
         self, principal: Principal, item_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, int | None]:
         return {i: self.minutes[(i, principal.member_id)] for i in item_ids if (i, principal.member_id) in self.minutes}
+
+
+class MemoryBoardLimits:
+    """``board_wip_limits``: a board's rows replaced at once; the version is the highest row version."""
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, uuid.UUID], list[WipLimit]] = {}
+
+    async def limits(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> Sequence[WipLimit]:
+        order = ["backlog", "ready", "in_progress", "blocked", "in_review", "done"]
+        rows = self.rows.get((scope_kind.value, scope_id), [])
+        return sorted(rows, key=lambda limit: order.index(limit.state.value))
+
+    async def replace(
+        self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, limits: Sequence[WipLimit]
+    ) -> int:
+        current = self.rows.get((scope_kind.value, scope_id), [])
+        version = max((limit.version for limit in current), default=0) + 1
+        self.rows[(scope_kind.value, scope_id)] = [dataclasses.replace(limit, version=version) for limit in limits]
+        return version

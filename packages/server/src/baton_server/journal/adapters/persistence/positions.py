@@ -9,7 +9,7 @@ from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository
 
 from baton_server.journal.adapters.persistence.models import JournalTransactionModel
-from baton_server.journal.application.ports import AsOf, PositionPort
+from baton_server.journal.application.ports import AsOf, JournalExtent, PositionPort
 from baton_server.shared.persistence import positions
 
 
@@ -24,3 +24,7 @@ class SqlPositions(Repository[JournalTransactionModel, tuple[uuid.UUID, int]], P
 
     async def head(self, org_id: uuid.UUID) -> int:
         return await positions.head(self._require_session(), org_id)
+
+    async def extent(self, org_id: uuid.UUID) -> JournalExtent:
+        found = await positions.extent(self._require_session(), org_id)
+        return JournalExtent(found.head, found.oldest, found.oldest_committed_at)

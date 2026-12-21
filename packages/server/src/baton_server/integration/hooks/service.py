@@ -153,6 +153,7 @@ def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
         source=short(event.get("source"), 20),
         hooks_state="active" if event.get("hooks") == "active" else "none",
         place=place_of(event.get("place")),
+        project_id=decode(project, "prj") if isinstance(project := event.get("project"), str) else None,
     )
 
 
@@ -429,7 +430,7 @@ class HookService:
         unique = _unique(conflicts)
         claims = [claim for _, claim in unique]
         holders = await self._holders.holders(principal, claims)
-        lengths = await self._coordination.queue_lengths(principal.org_id, claims)
+        lengths = await self._coordination.queue_lengths(principal, claims)
         views = [
             _conflict_view(path, claim, holders[claim.id], now, lengths.get(claim.id, 0)) for path, claim in unique
         ]
@@ -586,7 +587,9 @@ class HookService:
         if session is not None and session.project_id is not None and session.source_id is not None:
             return session.project_id, session.source_id
         resolved = await self._sessions.resolve_project(principal, remote) if remote else None
-        return (resolved.project_id, resolved.source_id) if resolved is not None else None
+        if resolved is None or resolved.source_id is None:
+            return None
+        return resolved.project_id, resolved.source_id
 
     @staticmethod
     def _session_principal(principal: Principal, session: Session | None) -> Principal:

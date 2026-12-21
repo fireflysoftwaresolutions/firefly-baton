@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
@@ -32,6 +34,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from baton_server.portfolio.adapters.web.models import (
+    ArchiveReason,
     CorpusEntryCreate,
     DeliveryPolicyPut,
     DocumentAliasCreate,
@@ -39,6 +42,9 @@ from baton_server.portfolio.adapters.web.models import (
     InitiativeCreate,
     InitiativeJoin,
     InitiativeUpdate,
+    MilestoneCreate,
+    MilestoneTransition,
+    MilestoneUpdate,
     NoteSectionUpdate,
     OperationReport,
     PolicyPut,
@@ -54,10 +60,12 @@ from baton_server.portfolio.application.commands import (
     ArchiveProject,
     BindSource,
     CreateInitiative,
+    CreateMilestone,
     CreateProject,
     DeleteProjectGrant,
     GetDeliveryPolicy,
     GetInitiative,
+    GetMilestone,
     GetNote,
     GetPolicyDefaults,
     GetProject,
@@ -68,6 +76,7 @@ from baton_server.portfolio.application.commands import (
     ListCorpusEntries,
     ListDocumentAliases,
     ListInitiatives,
+    ListMilestones,
     ListPolicyVersions,
     ListProjectGrants,
     ListProjects,
@@ -80,8 +89,10 @@ from baton_server.portfolio.application.commands import (
     ReportDocumentAlias,
     ReportOperation,
     ResolveProject,
+    TransitionMilestone,
     UnbindSource,
     UpdateInitiative,
+    UpdateMilestone,
     UpdateNoteSection,
     UpdateProject,
     WriteInitiativeContract,
@@ -135,6 +146,9 @@ def project_changes(body: ProjectUpdate) -> ProjectChanges:
         commands=kept("commands", body.commands),
         default_branch=kept("default_branch", body.default_branch),
         remote_url=kept("remote_url", body.remote_url),
+        time_zone=nullable("time_zone", body.time_zone),
+        default_item_type=nullable("default_item_type", body.default_item_type),
+        open_to_take_default=kept("open_to_take_default", body.open_to_take_default),
     )
 
 
@@ -214,13 +228,77 @@ class PortfolioController:
     @post_mapping("/projects/{project_id}:archive")
     @pre_authorize(WORK)
     async def archive_project(self, request: Request, project_id: PathVar[str]) -> Response:
-        command = ArchiveProject(current_principal(), path_id(project_id, "prj", "project"), archived=True)
+        body = await _optional_body(request, ArchiveReason)
+        command = ArchiveProject(current_principal(), path_id(project_id, "prj", "project"), True, body.reason)
         return await self._gateway.send(request, command, _versioned)
 
     @post_mapping("/projects/{project_id}:unarchive")
     @pre_authorize(WORK)
     async def unarchive_project(self, request: Request, project_id: PathVar[str]) -> Response:
-        command = ArchiveProject(current_principal(), path_id(project_id, "prj", "project"), archived=False)
+        body = await _optional_body(request, ArchiveReason)
+        command = ArchiveProject(current_principal(), path_id(project_id, "prj", "project"), False, body.reason)
+        return await self._gateway.send(request, command, _versioned)
+
+    # -- milestones ---------------------------------------------------------------------------------------------
+
+    @get_mapping("/projects/{project_id}/milestones")
+    @pre_authorize(READ)
+    async def list_milestones(
+        self,
+        project_id: PathVar[str],
+        state: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+    ) -> Response:
+        query = ListMilestones(current_principal(), path_id(project_id, "prj", "project"), state, limit, cursor)
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/projects/{project_id}/milestones")
+    @pre_authorize(WORK)
+    async def create_milestone(
+        self, request: Request, project_id: PathVar[str], body: Valid[Body[MilestoneCreate]]
+    ) -> Response:
+        command = CreateMilestone(
+            current_principal(), path_id(project_id, "prj", "project"), body.name, body.due_date, body.description
+        )
+        return await self._gateway.send(request, command, lambda answer: _versioned(answer, 201))
+
+    @get_mapping("/milestones/{milestone_id}")
+    @pre_authorize(READ)
+    async def get_milestone(self, milestone_id: PathVar[str]) -> Response:
+        body = await self._queries.query(GetMilestone(current_principal(), path_id(milestone_id, "mst", "milestone")))
+        return json_answer(body, version=body["version"])
+
+    @patch_mapping("/milestones/{milestone_id}")
+    @pre_authorize(WORK)
+    async def update_milestone(
+        self,
+        request: Request,
+        milestone_id: PathVar[str],
+        body: Valid[Body[MilestoneUpdate]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        sent = body.model_fields_set
+        command = UpdateMilestone(
+            current_principal(),
+            path_id(milestone_id, "mst", "milestone"),
+            name=body.name,
+            due_date=body.due_date,
+            clear_due_date="due_date" in sent and body.due_date is None,
+            description=body.description,
+            clear_description="description" in sent and body.description is None,
+            based_on=based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/milestones/{milestone_id}/transitions")
+    @pre_authorize(WORK)
+    async def transition_milestone(
+        self, request: Request, milestone_id: PathVar[str], body: Valid[Body[MilestoneTransition]]
+    ) -> Response:
+        command = TransitionMilestone(
+            current_principal(), path_id(milestone_id, "mst", "milestone"), body.event, body.reason, body.base_version
+        )
         return await self._gateway.send(request, command, _versioned)
 
     # -- sources and grants --------------------------------------------------------------------------------------
@@ -661,3 +739,13 @@ class PortfolioController:
             initiative_id=path_id(initiative_id, "ini", "initiative"),
         )
         return await self._gateway.send(request, command, _versioned)
+
+
+async def _optional_body[B: BaseModel](request: Request, model: type[B]) -> B:
+    """A JSON body the contract makes optional: none reads as the model's defaults; a malformed one is 422."""
+    raw = await request.body()
+    try:
+        return model.model_validate_json(raw) if raw.strip() else model()
+    except PydanticValidationError as invalid:
+        errors = [("/" + "/".join(str(part) for part in error["loc"]), error["msg"]) for error in invalid.errors()]
+        raise ValidationFailed("The body does not match the operation.", errors=errors) from None

@@ -1,5 +1,6 @@
 """In-memory ledger ports with the database's rules: version checks, one live result per natural key, the walk's
-order by (depth, created_at, id), intervals that never overlap within a session."""
+order by (depth, created_at, id), intervals that never overlap within a session, findings with their citations in
+ordinal order and the latest fact check of each citation."""
 
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 
 from baton_server.ledger.application.ports import (
+    FindingMark,
+    FindingQuery,
     IntervalQuery,
     NodeFacts,
     Planned,
@@ -23,8 +26,9 @@ from baton_server.ledger.application.ports import (
 from baton_server.ledger.domain.accounting import ActiveInterval
 from baton_server.ledger.domain.approvals import Approval, TargetKind
 from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.findings import Citation, CitationCheck, CitationOutcome, Finding
 from baton_server.ledger.domain.refs import Direction, NodeRef
-from baton_server.ledger.domain.results import Result, ResultKind, ResultState
+from baton_server.ledger.domain.results import DatasetRef, Result, ResultKind, ResultState
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
@@ -93,11 +97,27 @@ class MemoryResults:
                 and (query.sha is None or r.details.sha == query.sha)
                 and (query.member_id is None or r.member_id == query.member_id)
                 and (query.since is None or r.recorded_at >= query.since)
+                and (query.step_id is None or r.step_id == query.step_id)
             )
 
         rows = sorted((r for r in self.rows.values() if keep(r)), key=lambda r: (r.recorded_at, r.id), reverse=True)
         rows = _after(rows, page)
         return page_of(rows[: page.limit + 1], page, lambda r: Cursor((r.recorded_at.isoformat(),), r.id))
+
+    async def newest_dataset_versions(
+        self, org_id: uuid.UUID, datasets: Collection[DatasetRef]
+    ) -> Mapping[DatasetRef, Result]:
+        newest: dict[DatasetRef, Result] = {}
+        versions = [
+            r
+            for r in self.rows.values()
+            if r.org_id == org_id and r.kind is ResultKind.DATASET_VERSION and r.state is not ResultState.SUPERSEDED
+        ]
+        for row in sorted(versions, key=lambda r: (r.recorded_at, r.id)):
+            dataset = row.details.dataset
+            if dataset is not None and dataset in datasets:
+                newest[dataset] = copy.deepcopy(row)
+        return newest
 
     async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
         live = [r for r in self.rows.values() if r.org_id == org_id and r.state is not ResultState.SUPERSEDED]
@@ -123,6 +143,82 @@ class MemoryResults:
             and (content_hash is None or r.details.content_hash == content_hash)
         ]
         return sorted(found, key=lambda r: r.recorded_at, reverse=True)[:limit]
+
+
+class MemoryFindings:
+    def __init__(self, results: MemoryResults) -> None:
+        self.rows: dict[uuid.UUID, Finding] = {}
+        self.outcomes: dict[tuple[uuid.UUID, uuid.UUID], CitationCheck] = {}
+        self._results = results
+
+    async def add(self, finding: Finding) -> None:
+        if finding.id in self.rows:
+            raise ValueError("findings_pkey")
+        self.rows[finding.id] = copy.deepcopy(finding)
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Finding | None:
+        row = self.rows.get(result_id)
+        return copy.deepcopy(row) if row is not None and row.org_id == org_id else None
+
+    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Finding]:
+        return {i: copy.deepcopy(f) for i, f in self.rows.items() if i in result_ids and f.org_id == org_id}
+
+    async def list(self, org_id: uuid.UUID, query: FindingQuery, page: PageRequest) -> Page[Finding]:
+        def marked(finding: Finding) -> bool:
+            outcomes = {c.latest_outcome for c in finding.citations}
+            match query.mark:
+                case None:
+                    return True
+                case FindingMark.SOURCE_CHANGED:
+                    return CitationOutcome.CHANGED in outcomes
+                case FindingMark.SOURCE_MISSING:
+                    return bool(outcomes & {CitationOutcome.GONE, CitationOutcome.UNREACHABLE})
+                case FindingMark.UNCHECKED:
+                    return outcomes == {None}
+
+        def keep(finding: Finding) -> bool:
+            result = self._results.rows[finding.id]
+            projectless = query.projectless
+            visible = result.project_id in query.visible_projects if result.project_id is not None else projectless
+            return (
+                finding.org_id == org_id
+                and visible
+                and (query.project_id is None or result.project_id == query.project_id)
+                and (query.item_id is None or result.item_id == query.item_id)
+                and (query.step_id is None or result.step_id == query.step_id)
+                and (query.topic is None or finding.topic == query.topic)
+                and (query.cites is None or any(c.target_key == query.cites for c in finding.citations))
+                and marked(finding)
+            )
+
+        def order(finding: Finding) -> tuple[dt.datetime, uuid.UUID]:
+            return (self._results.rows[finding.id].recorded_at, finding.id)
+
+        rows = sorted((f for f in self.rows.values() if keep(f)), key=order, reverse=True)
+        rows = [copy.deepcopy(f) for f in _after(rows, page)]
+        return page_of(
+            rows[: page.limit + 1], page, lambda f: Cursor((self._results.rows[f.id].recorded_at.isoformat(),), f.id)
+        )
+
+    async def citations(self, org_id: uuid.UUID, citation_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Citation]:
+        return {
+            c.id: copy.deepcopy(c)
+            for f in self.rows.values()
+            if f.org_id == org_id
+            for c in f.citations
+            if c.id in citation_ids
+        }
+
+    async def record_check(
+        self, org_id: uuid.UUID, check_id: uuid.UUID, outcomes: Sequence[CitationCheck], latest: Sequence[Citation]
+    ) -> None:
+        for outcome in outcomes:
+            if (check_id, outcome.citation_id) in self.outcomes:
+                raise ValueError("check_citation_outcomes_pkey")
+            self.outcomes[(check_id, outcome.citation_id)] = outcome
+        for changed in latest:
+            finding = self.rows[changed.finding_result_id]
+            finding.citations = [copy.deepcopy(changed) if c.id == changed.id else c for c in finding.citations]
 
 
 class MemoryChecks:

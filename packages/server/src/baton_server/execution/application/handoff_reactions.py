@@ -3,8 +3,9 @@ adopts the claims parked for its member in its project (claims.md P16, ADR 0029,
 
 ``HandoffRuns`` reacts to ``HandoffAccepted`` in the accept transaction: each carried run still owned by the sender
 (not finished, not given to someone else meanwhile) is owned by the receiver and carried to the session that got the
-claims; when every claim parked there is no such session, the run keeps its session and its owner changes, journaled
-``run.carried`` with ``to_session`` null, and the receiver's next session carries it with ``carryRun``.
+claims; when every claim parked there is no such session, the run leaves the sender's session at once, orphaned for
+the receiver (``run.carried`` with ``to_session`` null, then ``run.state_changed`` with reason ``handoff``), so the
+sender's session end cannot orphan it again, and the receiver's next session carries it with ``carryRun``.
 
 ``ParkedClaimAdoption`` runs coordination's P16 inside the session start unit: the park key and the parked claims'
 scopes first, then the session row (``write``, at the decision time), then the adoption.
@@ -25,7 +26,7 @@ from baton_server.execution.domain.work import RunState
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
-from baton_server.shared.kernel.events import ChainRef, EntryDraft
+from baton_server.shared.kernel.events import ChainRef
 
 
 @service
@@ -41,16 +42,7 @@ class HandoffRuns:
             if run is None or run.state is RunState.DONE or run.owner_member_id != fact.from_member_id:
                 continue  # finished, or no longer the sender's: it stays as it is
             based_on = run.version
-            run.owner_member_id = fact.to_member_id
-            if fact.session_id is not None:
-                events = run.carry(to_session=fact.session_id, via="handoff")
-            else:
-                run.version += 1
-                events = [
-                    EntryDraft(
-                        "run.carried", "run", run.id, {"to_session": None, "via": "handoff", "after": run.after()}
-                    )
-                ]
+            events = run.hand_over(to_member=fact.to_member_id, to_session=fact.session_id)
             await self._runs.save(run, based_on)
             chain = ChainRef.project(run.project_id) if run.project_id else ChainRef.organization(fact.org_id)
             await self._journal.record(fact.org_id, chain, events, fact.attribution, project_id=run.project_id)

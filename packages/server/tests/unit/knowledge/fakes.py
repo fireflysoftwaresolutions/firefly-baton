@@ -152,6 +152,7 @@ class FakeTeamSources:
         self.statuses: dict[uuid.UUID, Mapping[str, Any]] = {}
         self.counts: tuple[int, int] = (0, 0)
         self.commits: list[str] = []
+        self.places: list[Mapping[str, Any]] = []
         self.asked_projects: list[Collection[uuid.UUID]] = []
 
     async def who(
@@ -187,6 +188,9 @@ class FakeTeamSources:
 
     async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[int, int]:
         return self.counts
+
+    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
+        return self.places
 
     async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]:
         return self.commits[:limit]

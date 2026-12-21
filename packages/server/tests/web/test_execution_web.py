@@ -421,3 +421,22 @@ def test_a_session_starts_and_moves_in_a_source_part_and_reads_with_it(client: P
         "/v1/sessions", json={**request, "host_session_id": "x", "place": other}, headers=bearer("ana")
     )
     assert answer(refused, "startSession", 422)["slug"] == "validation"
+
+
+def test_list_runs_finds_the_run_that_holds_a_step_and_nothing_for_an_unknown_step(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    session = session_of(client)
+    run = run_of(client, session, {"name": "desk research"}, {"name": "draft the report"})
+    other = session_of(client, host="second")
+    run_of(client, other, {"name": "fee volumes"})
+    step = run["steps"][1]["id"]
+    found = answer(client.get("/v1/runs", params={"step": step}, headers=bearer("ana")), "listRuns")
+    assert [item["id"] for item in found["items"]] == [run["id"]]
+    unknown = "stp_" + "0" * 26
+    assert answer(client.get("/v1/runs", params={"step": unknown}, headers=bearer("ana")), "listRuns")["items"] == []
+    done = answer(client.get("/v1/runs", params={"step": step, "state": "done"}, headers=bearer("ana")), "listRuns")
+    assert done["items"] == []
+    world.projects.outsiders.add(CALLERS["ben"].member_id)  # type: ignore[arg-type]
+    hidden = answer(client.get("/v1/runs", params={"step": step}, headers=bearer("ben")), "listRuns")
+    assert hidden["items"] == []

@@ -1,6 +1,8 @@
 """The handoffs context's published interface (layout.md rule 3), in the caller's unit of work: what a session's
-briefing shows of handoffs (R29.4, R35.4, R35.8) as the contract's ``Handoff`` bodies, and the acknowledgement a
-briefing shown to the receiver records (the state machine's "briefing shown")."""
+briefing shows of handoffs (R29.4, R35.4, R35.8) as the contract's ``Handoff`` bodies, the acknowledgement a
+briefing shown to the receiver records (the state machine's "briefing shown"), and the one handoff of a removed
+member's open work, built from identity's ``TeamMemberRemoved`` and ``MemberDeactivated`` in the removal's unit
+(R59.4, D146, UC-22)."""
 
 from __future__ import annotations
 
@@ -10,11 +12,13 @@ from collections.abc import Collection, Sequence
 from typing import Any
 
 from pyfly.container import service
+from pyfly.context.events import app_event_listener
 
 from baton_server.handoffs.application.bodies import HandoffBodies
 from baton_server.handoffs.application.services import HandoffService
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.handoffs.domain.handoffs import Handoff
+from baton_server.identity.domain.events import MemberDeactivated, TeamMemberRemoved
 from baton_server.shared.kernel.principal import Principal
 
 __all__ = ["Handoff", "HandoffAccepted", "HandoffsApi"]
@@ -53,3 +57,30 @@ class HandoffsApi:
         """A briefing showed these pending handoffs to their receiver: each proposed one becomes acknowledged."""
         for handoff_id in dict.fromkeys(handoff_ids):
             await self._handoffs.acknowledge(principal, handoff_id)
+
+    @app_event_listener
+    async def on_team_member_removed(self, fact: TeamMemberRemoved) -> None:
+        """A member left a team: their open work in its projects, where they keep no other role, moves to
+        ``work_to`` as the handoff the removal journaled."""
+        await self._handoffs.hand_over_removed(
+            fact.org_id,
+            member_id=fact.member_id,
+            receiver_id=fact.work_to,
+            handoff_id=fact.handoff_id,
+            project_ids=fact.project_ids,
+            end_sessions=False,
+        )
+
+    @app_event_listener
+    async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
+        """A member was deactivated: all their open work moves to the successor as the handoff the deactivation
+        journaled, then their sessions end."""
+        await self._handoffs.hand_over_removed(
+            fact.org_id,
+            member_id=fact.member_id,
+            receiver_id=fact.successor_id,
+            handoff_id=fact.handoff_id,
+            project_ids=None,
+            end_sessions=True,
+            receiver_field="/successor",
+        )

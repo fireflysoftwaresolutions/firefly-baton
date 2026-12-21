@@ -24,6 +24,7 @@ from pyfly.data.relational.upsert import insert_if_absent, upsert
 from sqlalchemy import Select, Table, and_, column, delete, func, insert, or_, select, table, text, update
 
 from baton_server.identity.adapters.persistence.models import (
+    AgentCapabilityModel,
     AgentModel,
     ConnectorRevocationModel,
     ConsoleLoginAttemptModel,
@@ -32,6 +33,8 @@ from baton_server.identity.adapters.persistence.models import (
     DeviceAuthorizationModel,
     DeviceModel,
     InvitationModel,
+    MemberAwayPeriodModel,
+    MemberCapabilityModel,
     MemberModel,
     OrganizationModel,
     ServiceAccountModel,
@@ -41,6 +44,7 @@ from baton_server.identity.adapters.persistence.models import (
 )
 from baton_server.identity.application.ports import (
     AgentRepository,
+    AwayPeriodRepository,
     ConnectorRevocationStore,
     ConsoleSessionStore,
     Delegation,
@@ -63,6 +67,7 @@ from baton_server.identity.application.ports import (
     TokenRevocationNotifier,
     TokenStore,
 )
+from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind, DeviceStatus
@@ -72,6 +77,7 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
 from baton_server.shared.persistence.notify import Channel, notify_on
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import write_versioned
 
 CLI_CLIENT_ID = "baton-cli"
@@ -179,13 +185,20 @@ def _organization_values(organization: Organization) -> dict[str, Any]:
         "idle_after_minutes": organization.idle_after_minutes,
         "member_auto_join_group": organization.member_auto_join_group,
         "privacy_notice": organization.privacy_notice,
+        "time_zone": organization.time_zone,
+        "take_requests_per_person": organization.take_requests_per_person,
+        "take_requests_per_agent": organization.take_requests_per_agent,
+        "distribution_units": organization.distribution_units,
         **{column: organization.surfaces.get(surface, False) for surface, column in _SURFACES.items()},
     }
 
 
 @repository
 class SqlOrganizations(Repository[OrganizationModel, uuid.UUID], OrganizationRepository):
-    async def get(self, org_id: uuid.UUID) -> Organization | None:
+    async def get(self, org_id: uuid.UUID, *, moment: Moment | None = None) -> Organization | None:
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(OrganizationModel, moment, lambda t: t.c.id == org_id)
+            return _mapper.project(past, Organization) if past is not None else None
         row = await self._require_session().get(OrganizationModel, org_id, populate_existing=True)
         return _mapper.project(row, Organization) if row is not None else None
 
@@ -200,6 +213,19 @@ class SqlOrganizations(Repository[OrganizationModel, uuid.UUID], OrganizationRep
         """Every organization of the database (``baton_organizations``), not only the visible one: the bootstrap
         allows the first organization only."""
         return int(await self._require_session().scalar(text("SELECT count(*) FROM baton.baton_organizations()")) or 0)
+
+    async def next_pseudonym(self, org_id: uuid.UUID) -> int:
+        """``pseudonym_counter + 1``, written and answered in one statement: two erasures never share a number.
+        The counter is not a tracked change of the organization's version."""
+        found = await self._require_session().scalar(
+            update(OrganizationModel)
+            .where(OrganizationModel.id == org_id)
+            .values(pseudonym_counter=OrganizationModel.pseudonym_counter + 1)
+            .returning(OrganizationModel.pseudonym_counter)
+        )
+        if found is None:
+            raise LookupError(f"organization {org_id} does not exist")
+        return int(found)
 
     async def list_ids(self) -> Sequence[uuid.UUID]:
         """Every organization of the deployment (``baton_organizations``), oldest id first."""
@@ -231,7 +257,12 @@ def _membership(row: TeamMemberModel) -> TeamMembership:
 
 @repository
 class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepository):
-    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None:
+    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: Moment | None = None) -> Team | None:
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).one(
+                TeamModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == team_id)
+            )
+            return _mapper.project(past, Team) if past is not None else None
         row = await self._require_session().get(TeamModel, (org_id, team_id), populate_existing=True)
         return _mapper.project(row, Team) if row is not None else None
 
@@ -256,8 +287,19 @@ class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepositor
             based_on=based_on,
         )
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Team]:
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None) -> Page[Team]:
         """By name, then id."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                TeamModel,
+                moment,
+                lambda t: t.c.org_id == org_id,
+                page,
+                org_id=org_id,
+                sort_property="name",
+                item=lambda row: _mapper.project(row, Team),
+            )
         order = sort("name", descending=False)
         after = position(page, TeamModel, org_id=org_id, sort_property="name")
         window = await self.scroll(order, after, size=page.limit, spec=bound(_org_scoped(org_id), after, order))
@@ -296,6 +338,16 @@ class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepositor
         )
         return result.rowcount == 1  # type: ignore[attr-defined]
 
+    async def lock(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None:
+        """The team, its row locked ``FOR UPDATE`` until the unit ends (the last-lead check runs under it)."""
+        row = await self._require_session().scalar(
+            select(TeamModel)
+            .where(TeamModel.org_id == org_id, TeamModel.id == team_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return _mapper.project(row, Team) if row is not None else None
+
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]:
         rows = await self._require_session().scalars(
             select(TeamMemberModel)
@@ -308,7 +360,17 @@ class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepositor
         row = await self._require_session().get(TeamMemberModel, (org_id, team_id, member_id), populate_existing=True)
         return _membership(row) if row is not None else None
 
-    async def members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamMembership]:
+    async def members(
+        self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Sequence[TeamMembership]:
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                TeamMemberModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.team_id == team_id),
+                order_by=lambda c: [c.member_id],
+            )
+            return [_membership(row) for row in past]
         rows = await self._require_session().scalars(
             select(TeamMemberModel)
             .where(TeamMemberModel.org_id == org_id, TeamMemberModel.team_id == team_id)
@@ -334,19 +396,33 @@ def _member_values(member: Member) -> dict[str, Any]:
         "created_at": member.created_at,
         "deactivated_at": member.deactivated_at,
         "merged_into_member_id": member.merged_into_member_id,
+        "capacity": member.capacity,
+        "erased_at": member.erased_at,
+        "pseudonym_no": member.pseudonym_no,
     }
 
 
 @repository
 class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRepository):
-    async def get(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
+    async def get(self, org_id: uuid.UUID, member_id: uuid.UUID, *, moment: Moment | None = None) -> Member | None:
+        if moment is not None:
+            found = await self.get_many(org_id, [member_id], moment=moment)
+            return found.get(member_id)
         row = await self._require_session().get(MemberModel, (org_id, member_id), populate_existing=True)
         return _mapper.project(row, Member) if row is not None else None
 
-    async def get_many(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Member]:
-        """One query; unknown ids are left out."""
+    async def get_many(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, Member]:
+        """One query; unknown ids are left out (and, as of ``moment``, members that did not exist then)."""
         if not member_ids:
             return {}
+        if moment is not None:
+            wanted = list(dict.fromkeys(member_ids))
+            past = await AsOfReader(self._require_session()).models(
+                MemberModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+            )
+            return {row.id: _mapper.project(row, Member) for row in past}
         rows = await self._require_session().scalars(
             select(MemberModel).where(MemberModel.org_id == org_id, MemberModel.id.in_(list(dict.fromkeys(member_ids))))
         )
@@ -424,9 +500,46 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
         status: str | None = None,
         team_id: uuid.UUID | None = None,
         name_prefix: str | None = None,
+        moment: Moment | None = None,
     ) -> Page[Member]:
         """By display name, then id (``listMembers``); ``name_prefix`` matches the start of the display name
-        case-insensitively; ``team_id`` keeps the team's members."""
+        case-insensitively; ``team_id`` keeps the team's members. As of ``moment``, the members and the team's
+        memberships as they were then."""
+        escaped = (
+            name_prefix.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            if name_prefix
+            else None
+        )
+        if moment is not None:
+            reader = AsOfReader(self._require_session())
+            memberships = (
+                reader.union(
+                    TeamMemberModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.team_id == team_id)
+                ).subquery("memberships")
+                if team_id is not None
+                else None
+            )
+
+            def then(t: Any) -> Any:
+                criteria: list[Any] = [t.c.org_id == org_id]
+                if status is not None:
+                    criteria.append(t.c.status == status)
+                if memberships is not None:
+                    criteria.append(t.c.id.in_(select(memberships.c.member_id)))
+                if escaped is not None:
+                    criteria.append(func.lower(t.c.display_name).like(escaped, escape="\\"))
+                return and_(*criteria)
+
+            return await page_as_of(
+                self._require_session(),
+                MemberModel,
+                moment,
+                then,
+                page,
+                org_id=org_id,
+                sort_property="display_name",
+                item=lambda row: _mapper.project(row, Member),
+            )
         order = sort("display_name", descending=False)
         after = position(page, MemberModel, org_id=org_id, sort_property="display_name")
 
@@ -442,13 +555,86 @@ class SqlMembers(Repository[MemberModel, tuple[uuid.UUID, uuid.UUID]], MemberRep
                         )
                     )
                 )
-            if name_prefix:
-                escaped = name_prefix.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-                criteria.append(func.lower(root.display_name).like(escaped + "%", escape="\\"))
+            if escaped is not None:
+                criteria.append(func.lower(root.display_name).like(escaped, escape="\\"))
             return statement.where(*criteria)
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         return page_of(window, lambda row: _mapper.project(row, Member), sort_property="display_name")
+
+    async def lock(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
+        """The member, its row locked ``FOR UPDATE`` until the unit ends: capabilities and away periods are counted
+        under it."""
+        row = await self._require_session().scalar(
+            select(MemberModel)
+            .where(MemberModel.org_id == org_id, MemberModel.id == member_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return _mapper.project(row, Member) if row is not None else None
+
+    async def capabilities(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, tuple[str, ...]]:
+        """Each member's capabilities, sorted (D158), in one query by the key; members with none are left out."""
+        if not member_ids:
+            return {}
+        found: dict[uuid.UUID, list[str]] = {}
+        if moment is not None:
+            wanted = sorted(set(member_ids))
+            for row in await AsOfReader(self._require_session()).models(
+                MemberCapabilityModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.member_id.in_(wanted)),
+                order_by=lambda c: [c.member_id, c.capability],
+            ):
+                found.setdefault(row.member_id, []).append(row.capability)
+            return {member_id: tuple(values) for member_id, values in found.items()}
+        for member_id, capability in await self._require_session().execute(
+            select(MemberCapabilityModel.member_id, MemberCapabilityModel.capability)
+            .where(
+                MemberCapabilityModel.org_id == org_id,
+                MemberCapabilityModel.member_id.in_(sorted(set(member_ids))),
+            )
+            .order_by(MemberCapabilityModel.member_id, MemberCapabilityModel.capability)
+        ):
+            found.setdefault(member_id, []).append(capability)
+        return {member_id: tuple(values) for member_id, values in found.items()}
+
+    async def set_capabilities(self, org_id: uuid.UUID, member_id: uuid.UUID, capabilities: Collection[str]) -> None:
+        """The person's whole set: the ones gone are deleted and the new ones inserted; those kept keep their
+        version (history tracking records the rest)."""
+        session = self._require_session()
+        wanted = set(capabilities)
+        stored = set(
+            await session.scalars(
+                select(MemberCapabilityModel.capability).where(
+                    MemberCapabilityModel.org_id == org_id, MemberCapabilityModel.member_id == member_id
+                )
+            )
+        )
+        if stored - wanted:
+            await session.execute(
+                delete(MemberCapabilityModel).where(
+                    MemberCapabilityModel.org_id == org_id,
+                    MemberCapabilityModel.member_id == member_id,
+                    MemberCapabilityModel.capability.in_(sorted(stored - wanted)),
+                )
+            )
+        if wanted - stored:
+            await session.execute(
+                insert(MemberCapabilityModel).values(
+                    [{"org_id": org_id, "member_id": member_id, "capability": c} for c in sorted(wanted - stored)]
+                )
+            )
+
+    async def erase_history(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """``baton_erase_member_history`` in the open unit: older versions take the erased row's pseudonyms, the
+        notes of the member's away periods are erased and their past versions removed (revision 0028)."""
+        found = await self._require_session().scalar(
+            text("SELECT baton.baton_erase_member_history(:member_id)"), {"member_id": member_id}
+        )
+        return int(found or 0)
 
     async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
         if not member_ids:
@@ -532,6 +718,18 @@ class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], I
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         return page_of(window, lambda row: _mapper.project(row, Invitation), sort_property="created_at")
 
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID, email: str | None) -> int:
+        """Erasure: the invitations the member accepted, and those that name their email in any case."""
+        named = [InvitationModel.member_id == member_id]
+        if email is not None:
+            named.append(func.lower(InvitationModel.email) == email.lower())
+        result = await self._require_session().execute(
+            delete(InvitationModel)
+            .where(InvitationModel.org_id == org_id, or_(*named))
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
+
     async def delete(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's delete
         result = await self._require_session().execute(
             delete(InvitationModel).where(
@@ -546,17 +744,67 @@ class SqlInvitations(Repository[InvitationModel, tuple[uuid.UUID, uuid.UUID]], I
 # -- agents -----------------------------------------------------------------------------------------------------------
 @repository
 class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentRepository):
+    """``agents`` with the surfaces its member declares, and ``agent_capabilities`` (R46.1): an agent is read with its
+    capabilities in one more query per batch, and a save replaces them by their difference, so a capability it keeps
+    keeps its version."""
+
+    async def _agents(self, org_id: uuid.UUID, rows: Sequence[AgentModel]) -> list[Agent]:
+        if not rows:
+            return []
+        capabilities: dict[uuid.UUID, list[str]] = {row.id: [] for row in rows}
+        for agent_id, capability in await self._require_session().execute(
+            select(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
+            .where(AgentCapabilityModel.org_id == org_id, AgentCapabilityModel.agent_id.in_(list(capabilities)))
+            .order_by(AgentCapabilityModel.agent_id, AgentCapabilityModel.capability)
+        ):
+            capabilities[agent_id].append(capability)
+        agents = []
+        for row in rows:
+            agent = _mapper.project(row, Agent)
+            agent.surfaces = tuple(row.surfaces or ())
+            agent.capabilities = tuple(capabilities[row.id])
+            agents.append(agent)
+        return agents
+
+    async def _write_capabilities(self, agent: Agent) -> None:
+        """The agent's capabilities as declared: the missing ones deleted, the new ones inserted."""
+        session = self._require_session()
+        stored = set(
+            await session.scalars(
+                select(AgentCapabilityModel.capability).where(
+                    AgentCapabilityModel.org_id == agent.org_id, AgentCapabilityModel.agent_id == agent.id
+                )
+            )
+        )
+        wanted = set(agent.capabilities)
+        if gone := sorted(stored - wanted):
+            await session.execute(
+                delete(AgentCapabilityModel).where(
+                    AgentCapabilityModel.org_id == agent.org_id,
+                    AgentCapabilityModel.agent_id == agent.id,
+                    AgentCapabilityModel.capability.in_(gone),
+                )
+            )
+        if added := sorted(wanted - stored):
+            await session.execute(
+                insert(AgentCapabilityModel),
+                [{"org_id": agent.org_id, "agent_id": agent.id, "capability": capability} for capability in added],
+            )
+
     async def get(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> Agent | None:
         row = await self._require_session().get(AgentModel, (org_id, agent_id), populate_existing=True)
-        return _mapper.project(row, Agent) if row is not None else None
+        found = await self._agents(org_id, [row] if row is not None else [])
+        return found[0] if found else None
 
     async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]:
         if not agent_ids:
             return {}
-        rows = await self._require_session().scalars(
-            select(AgentModel).where(AgentModel.org_id == org_id, AgentModel.id.in_(list(dict.fromkeys(agent_ids))))
+        rows = list(
+            await self._require_session().scalars(
+                select(AgentModel).where(AgentModel.org_id == org_id, AgentModel.id.in_(list(dict.fromkeys(agent_ids))))
+            )
         )
-        return {row.id: _mapper.project(row, Agent) for row in rows}
+        return {agent.id: agent for agent in await self._agents(org_id, rows)}
 
     async def find(
         self,
@@ -577,15 +825,19 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
                 AgentModel.label == label,
             )
         )
-        return _mapper.project(row, Agent) if row is not None else None
+        found = await self._agents(org_id, [row] if row is not None else [])
+        return found[0] if found else None
 
     async def add(self, agent: Agent) -> None:
-        """Insert; when a concurrent first session inserted the same identity, do nothing (``agents_identity_uq``)."""
-        await self._require_session().execute(
+        """Insert with its surfaces and capabilities; when a concurrent first session inserted the same identity, do
+        nothing (``agents_identity_uq``)."""
+        inserted = await self._require_session().execute(
             text(
                 "INSERT INTO baton.agents (org_id, id, member_id, service_account_id, host_kind, label, created_at, "
-                "version) VALUES (:org_id, :id, :member_id, :service_account_id, :host_kind, :label, :created_at, "
-                ":version) ON CONFLICT (org_id, coalesce(member_id, service_account_id), host_kind, label) DO NOTHING"
+                "version, capacity, surfaces) VALUES (:org_id, :id, :member_id, :service_account_id, :host_kind, "
+                ":label, :created_at, :version, :capacity, CAST(:surfaces AS text[])) "
+                "ON CONFLICT (org_id, coalesce(member_id, service_account_id), host_kind, label) DO NOTHING "
+                "RETURNING id"
             ),
             {
                 "org_id": agent.org_id,
@@ -596,17 +848,30 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
                 "label": agent.label,
                 "created_at": agent.created_at,
                 "version": agent.version,
+                "capacity": agent.capacity,
+                "surfaces": list(agent.surfaces),
             },
         )
+        if inserted.first() is not None and agent.capabilities:
+            await self._write_capabilities(agent)
 
     async def save(self, agent: Agent, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """The agent's label, host kind, capacity and surfaces at ``based_on`` (``StaleVersion`` otherwise), then its
+        capabilities by their difference."""
         await write_versioned(
             self._require_session(),
             AgentModel,
             {"org_id": agent.org_id, "id": agent.id},
-            {"label": agent.label, "host_kind": agent.host_kind, "version": agent.version},
+            {
+                "label": agent.label,
+                "host_kind": agent.host_kind,
+                "capacity": agent.capacity,
+                "surfaces": list(agent.surfaces),
+                "version": agent.version,
+            },
             based_on=based_on,
         )
+        await self._write_capabilities(agent)
 
     async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
         """Oldest first (``listAgents``)."""
@@ -615,7 +880,8 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
         window = await self.scroll(
             order, after, size=page.limit, spec=bound(_org_scoped(org_id, member_id=member_id), after, order)
         )
-        return page_of(window, lambda row: _mapper.project(row, Agent), sort_property="created_at")
+        agents = {agent.id: agent for agent in await self._agents(org_id, list(window.items))}
+        return page_of(window, lambda row: agents[row.id], sort_property="created_at")
 
 
 # -- devices ----------------------------------------------------------------------------------------------------------
@@ -721,6 +987,20 @@ class SqlDevices(Repository[DeviceModel, tuple[uuid.UUID, uuid.UUID]], DeviceRep
         spec = _org_scoped(org_id, member_id=member_id, status=status)
         window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
         return page_of(window, lambda row: _mapper.project(row, Device), sort_property="created_at")
+
+    async def pseudonymize_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: each of the member's devices is renamed ``former device <k>``, k from 1 in the order the devices
+        were created (then by id), in one statement."""
+        result = await self._require_session().execute(
+            text(
+                "UPDATE baton.devices d SET name = 'former device ' || n.k "
+                "FROM (SELECT id, row_number() OVER (ORDER BY created_at, id) AS k FROM baton.devices "
+                "       WHERE org_id = :org_id AND member_id = :member_id) n "
+                "WHERE d.org_id = :org_id AND d.id = n.id"
+            ),
+            {"org_id": org_id, "member_id": member_id},
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]
 
     async def touch(self, org_id: uuid.UUID, device_id: uuid.UUID, at: dt.datetime) -> None:
         """``last_seen_at`` moves forward only, so concurrent calls never set it back."""
@@ -1023,6 +1303,7 @@ def _authorization_values(authorization: DeviceAuthorization) -> dict[str, Any]:
         "device_id": authorization.device_id,
         "created_at": authorization.created_at,
         "expires_at": authorization.expires_at,
+        "used_at": authorization.used_at,
     }
 
 
@@ -1064,6 +1345,19 @@ class SqlDeviceAuthorizations(Repository[DeviceAuthorizationModel, uuid.UUID], D
             .values(values)
             .execution_options(synchronize_session=False)
         )
+
+    async def latest_by_user_code(self, user_code: str) -> DeviceAuthorization | None:
+        """The newest authorization with this user code, in any status, until the hourly cleanup removes it: the
+        approval page says used, denied, expired or locked (ADR 0046). Codes repeat only after a request ended, so
+        the newest one is the one the person typed."""
+        row = await self._require_session().scalar(
+            select(DeviceAuthorizationModel)
+            .where(DeviceAuthorizationModel.user_code == user_code)
+            .order_by(DeviceAuthorizationModel.created_at.desc(), DeviceAuthorizationModel.id.desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        return _mapper.project(row, DeviceAuthorization) if row is not None else None
 
     async def count_pending(self, at: dt.datetime) -> int:
         return int(
@@ -1277,3 +1571,134 @@ class SqlPlaceholderReferences(Repository[MemberModel, tuple[uuid.UUID, uuid.UUI
                 .values({name: into_id})
             )
         return MergeCounts(**counts)
+
+
+# -- away periods -------------------------------------------------------------------------------------------------
+def _away(row: MemberAwayPeriodModel) -> AwayPeriod:
+    return AwayPeriod(
+        org_id=row.org_id,
+        id=row.id,
+        member_id=row.member_id,
+        starts_on=row.starts_on,
+        ends_on=row.ends_on,
+        created_at=row.created_at,
+        note_text_id=row.note_text_id,
+    )
+
+
+@repository
+class SqlAwayPeriods(Repository[MemberAwayPeriodModel, tuple[uuid.UUID, uuid.UUID]], AwayPeriodRepository):
+    """``member_away_periods`` (R59.7): dates here, the note as a text; read through
+    ``member_away_periods_member_ix`` (organization, member, end, start)."""
+
+    async def add(self, period: AwayPeriod) -> None:
+        await self._require_session().execute(
+            insert(MemberAwayPeriodModel).values(
+                org_id=period.org_id,
+                id=period.id,
+                member_id=period.member_id,
+                starts_on=period.starts_on,
+                ends_on=period.ends_on,
+                note_text_id=period.note_text_id,
+                created_at=period.created_at,
+            )
+        )
+
+    async def get(self, org_id: uuid.UUID, period_id: uuid.UUID) -> AwayPeriod | None:
+        row = await self._require_session().get(MemberAwayPeriodModel, (org_id, period_id), populate_existing=True)
+        return _away(row) if row is not None else None
+
+    async def delete(self, org_id: uuid.UUID, period_id: uuid.UUID) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's delete
+        result = await self._require_session().execute(
+            delete(MemberAwayPeriodModel)
+            .where(MemberAwayPeriodModel.org_id == org_id, MemberAwayPeriodModel.id == period_id)
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount) == 1  # type: ignore[attr-defined]
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        ends_on_or_after: dt.date,
+        moment: Moment | None = None,
+    ) -> Page[AwayPeriod]:
+        """By ``starts_on`` then id, in pages: a person keeps at most 20 such periods, so the page reads them all
+        through the member's index and the cursor narrows them."""
+        if moment is not None:
+            return await page_as_of(
+                self._require_session(),
+                MemberAwayPeriodModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.member_id == member_id, t.c.ends_on >= ends_on_or_after),
+                page,
+                org_id=org_id,
+                sort_property="starts_on",
+                item=_away,
+            )
+        order = sort("starts_on", descending=False)
+        after = position(page, MemberAwayPeriodModel, org_id=org_id, sort_property="starts_on")
+        spec: Specification[MemberAwayPeriodModel] = Specification(
+            lambda root, q: q.where(
+                root.org_id == org_id, root.member_id == member_id, root.ends_on >= ends_on_or_after
+            )
+        )
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        return page_of(window, _away, sort_property="starts_on")
+
+    async def upcoming(
+        self,
+        org_id: uuid.UUID,
+        member_ids: Collection[uuid.UUID],
+        *,
+        ends_on_or_after: dt.date,
+        moment: Moment | None = None,
+    ) -> dict[uuid.UUID, list[AwayPeriod]]:
+        if not member_ids:
+            return {}
+        if moment is not None:
+            wanted = sorted(set(member_ids))
+            past: dict[uuid.UUID, list[AwayPeriod]] = {}
+            for row in await AsOfReader(self._require_session()).models(
+                MemberAwayPeriodModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.member_id.in_(wanted), t.c.ends_on >= ends_on_or_after),
+                order_by=lambda c: [c.member_id, c.starts_on, c.id],
+            ):
+                past.setdefault(row.member_id, []).append(_away(row))
+            return past
+        rows = await self._require_session().scalars(
+            select(MemberAwayPeriodModel)
+            .where(
+                MemberAwayPeriodModel.org_id == org_id,
+                MemberAwayPeriodModel.member_id.in_(sorted(set(member_ids))),
+                MemberAwayPeriodModel.ends_on >= ends_on_or_after,
+            )
+            .order_by(MemberAwayPeriodModel.member_id, MemberAwayPeriodModel.starts_on, MemberAwayPeriodModel.id)
+        )
+        found: dict[uuid.UUID, list[AwayPeriod]] = {}
+        for row in rows:
+            found.setdefault(row.member_id, []).append(_away(row))
+        return found
+
+    async def count_upcoming(self, org_id: uuid.UUID, member_id: uuid.UUID, *, ends_on_or_after: dt.date) -> int:
+        return int(
+            await self._require_session().scalar(
+                select(func.count()).where(
+                    MemberAwayPeriodModel.org_id == org_id,
+                    MemberAwayPeriodModel.member_id == member_id,
+                    MemberAwayPeriodModel.ends_on >= ends_on_or_after,
+                )
+            )
+            or 0
+        )
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        result = await self._require_session().execute(
+            delete(MemberAwayPeriodModel)
+            .where(MemberAwayPeriodModel.org_id == org_id, MemberAwayPeriodModel.member_id == member_id)
+            .execution_options(synchronize_session=False)
+        )
+        return int(result.rowcount)  # type: ignore[attr-defined]

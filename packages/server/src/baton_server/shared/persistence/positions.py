@@ -44,6 +44,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.errors import DomainError
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
+from baton_server.shared.persistence.pages import position as keyset_after
 from baton_server.shared.persistence.synchronization import POSITION, before_commit, open_unit
 
 POSITION_ATTRIBUTE = "baton.journal_position"
@@ -67,6 +69,8 @@ TRACKED: frozenset[str] = frozenset(
         "service_accounts",
         "agents",
         "agent_capabilities",
+        "member_capabilities",
+        "member_away_periods",
         "devices",
         "delegations",
         "tokens",
@@ -87,6 +91,7 @@ TRACKED: frozenset[str] = frozenset(
         "corpus_entries",
         "schema_documents",
         "item_types",
+        "milestones",
         # work
         "work_items",
         "work_item_dependencies",
@@ -94,6 +99,8 @@ TRACKED: frozenset[str] = frozenset(
         "work_item_labels",
         "comments",
         "watchers",
+        "work_item_roles",
+        "board_wip_limits",
         "plans",
         # execution
         "sessions",
@@ -101,6 +108,7 @@ TRACKED: frozenset[str] = frozenset(
         "activities",
         "progress_runs",
         "run_steps",
+        "run_step_roles",
         "step_dependencies",
         "decisions",
         # coordination
@@ -224,6 +232,33 @@ async def head(session: AsyncSession, org_id: uuid.UUID) -> int:
     return position
 
 
+@dataclass(frozen=True, slots=True)
+class Extent:
+    """What ``as_of`` can read for an organization: its head position, its oldest kept position and that position's
+    commit time (0, 0 and None before its first position)."""
+
+    head: int
+    oldest: int
+    oldest_committed_at: dt.datetime | None
+
+
+_EXTENT = text(
+    "SELECT coalesce(max(j.position), 0) AS head, coalesce(min(j.position), 0) AS oldest, "
+    "(SELECT o.committed_at FROM baton.journal_transactions o WHERE o.org_id = :org_id "
+    " ORDER BY o.position LIMIT 1) AS oldest_committed_at "
+    "FROM baton.journal_transactions j WHERE j.org_id = :org_id"
+)
+
+
+async def extent(session: AsyncSession, org_id: uuid.UUID) -> Extent:
+    """The head, the oldest kept position and its commit time, in one statement (``getMeta``'s journal block); the
+    head is published as the unit's position, as :func:`head` does."""
+    row = (await session.execute(_EXTENT, {"org_id": org_id})).one()
+    found = Extent(int(row.head), int(row.oldest), row.oldest_committed_at)
+    _publish(POSITION_ATTRIBUTE, found.head)
+    return found
+
+
 async def resolve(session: AsyncSession, org_id: uuid.UUID, as_of: int | dt.datetime) -> Resolved:
     """The position and commit time of ``as_of`` for the organization, in the open read-only snapshot.
 
@@ -331,10 +366,19 @@ class AsOfReader:
         self, model: type[Base], moment: Moment, where: Callable[[TableClause], ColumnElement[bool]]
     ) -> Select[Any]:
         """The model's columns from the current rows and the history rows valid at ``moment``."""
-        name = model.__tablename__
+        return self.union_of(model.__tablename__, self._columns(model), moment, where)
+
+    def union_of(
+        self,
+        name: str,
+        columns: tuple[tuple[str, Any], ...],
+        moment: Moment,
+        where: Callable[[TableClause], ColumnElement[bool]],
+    ) -> Select[Any]:
+        """:meth:`union` for a tracked table named by its name and the ``(column, type)`` pairs to read: how a context
+        reads, as of a moment, a table another context owns (by name only, never through its model)."""
         if name not in TRACKED and name not in INSERT_ONLY:
             raise ValueError(f"{name} keeps no versions: an as_of read cannot answer it")
-        columns = self._columns(model)
         current, history = _tables(name, columns)
         position = literal(moment.position)
         at = moment.committed_at
@@ -389,3 +433,43 @@ class AsOfReader:
         if len(found) > 1:
             raise RuntimeError(f"{model.__tablename__}: more than one version valid at one position")
         return found[0] if found else None
+
+
+async def page_as_of[M: Base, T](
+    session: AsyncSession,
+    model: type[M],
+    moment: Moment,
+    where: Callable[[TableClause], ColumnElement[bool]],
+    page: PageRequest,
+    *,
+    org_id: uuid.UUID,
+    sort_property: str,
+    item: Callable[[M], T],
+    descending: bool = False,
+) -> Page[T]:
+    """One keyset page of a tracked table as of ``moment``: the rows :meth:`AsOfReader.models` reads, ordered by
+    ``sort_property`` in the list's direction and then by id, after the cursor's row; the cursor has the form a
+    current page's has (``pages.page_of``), so a client pages the past as it pages the present."""
+    after = keyset_after(page, model, org_id=org_id, sort_property=sort_property)
+
+    def bounded(t: TableClause) -> ColumnElement[bool]:
+        if after is None:
+            return where(t)
+        last, last_id = after.keys[sort_property], after.keys["id"]
+        column = t.c[sort_property]
+        beyond = column < last if descending else column > last
+        return and_(where(t), or_(beyond, and_(column == last, t.c.id > last_id)))
+
+    def order(columns: Any) -> Sequence[Any]:
+        key = columns[sort_property]
+        return [key.desc() if descending else key.asc(), columns.id.asc()]
+
+    rows = await AsOfReader(session).models(model, moment, bounded, order_by=order, limit=page.limit + 1)
+    kept = rows[: page.limit]
+    items = [item(row) for row in kept]
+    if len(rows) <= page.limit:
+        return Page(items, None)
+    last_row = kept[-1]
+    value = getattr(last_row, sort_property)
+    key = value.isoformat() if isinstance(value, dt.date) else str(value) if isinstance(value, uuid.UUID) else value
+    return Page(items, Cursor((key,), getattr(last_row, "id")).encode())  # noqa: B009 - every paged model has an id

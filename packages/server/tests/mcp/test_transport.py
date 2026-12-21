@@ -201,6 +201,10 @@ async def test_without_a_valid_token_mcp_answers_401_with_the_problem(token: str
     assert response.status_code == 401
     assert response.headers["content-type"].startswith("application/problem+json")
     assert response.json()["slug"] == "unauthorized"
+    challenge = response.headers["www-authenticate"]
+    assert challenge.startswith("Bearer ")
+    assert 'resource_metadata="http://127.0.0.1:8080/.well-known/oauth-protected-resource/mcp"' in challenge
+    assert 'scope="baton.read baton.claims"' in challenge
 
 
 async def test_a_legacy_protocol_session_is_bound_to_the_token_that_opened_it() -> None:

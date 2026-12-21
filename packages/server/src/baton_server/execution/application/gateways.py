@@ -128,6 +128,9 @@ class IdentityDirectory(IdentityGateway):
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
         return frozenset(await self._identity.get().teams_of(org_id, member_id))
 
+    async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return await self._identity.get().agents_of(org_id, member_id)
+
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return await self._identity.get().team_names(org_id, team_ids) if team_ids else {}
 

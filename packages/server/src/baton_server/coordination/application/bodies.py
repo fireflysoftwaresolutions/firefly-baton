@@ -1,6 +1,6 @@
-"""Coordination's answers as the contract's bodies: ``Claim``, ``Conflict``, ``ClaimOutcome``, ``CheckResult`` and
-``ClaimPage``. Plain functions of the views, without a request or a web type, so REST, the MCP tools and the
-contexts that embed claims (presence) render exactly the same body (R11.3).
+"""Coordination's answers as the contract's bodies: ``Claim``, ``Conflict``, ``ClaimOutcome``, ``CheckResult``,
+``ClaimPage`` and ``ClaimsMap``. Plain functions of the views, without a request or a web type, so REST, the MCP tools
+and the contexts that embed claims (presence) render exactly the same body (R11.3).
 """
 
 from __future__ import annotations
@@ -11,8 +11,10 @@ from typing import Any
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
+from baton_server.coordination.application.claims_map import ClaimsMapView
 from baton_server.coordination.application.views import CheckView, ClaimView, ConflictView, OutcomeView
 from baton_server.coordination.domain.claims import Claim, ClaimState, ResourceKind
+from baton_server.coordination.domain.claims_map import BUILT_FROM, MapNode
 from baton_server.coordination.domain.resources import Overlap, PartScheme
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.text import frame
@@ -214,3 +216,41 @@ def page_body(page: Page[ClaimView]) -> dict[str, Any]:
 
 def claims_body(views: Sequence[ClaimView]) -> list[dict[str, Any]]:
     return [claim_body(view) for view in views]
+
+
+def _map_claim(view: ClaimView) -> dict[str, Any]:
+    """A claim on a node of the claims map: a held claim until its effective end, a waiting one until it stops
+    waiting."""
+    claim = view.claim
+    end = claim.effective_end() if claim.state is ClaimState.GRANTED else claim.wait_until
+    return {
+        "claim": encode("clm", claim.id),
+        "mode": claim.mode.value,
+        "holder": dict(view.holder),
+        "lease_end": seconds(end or view.now, view.now),
+        "queue_length": view.queue_length,
+    }
+
+
+def _map_node(node: MapNode, view: ClaimsMapView) -> dict[str, Any]:
+    return {
+        "path": node.path,
+        "kind": node.kind.value,
+        "claims": [_map_claim(view.claims[claim.id]) for claim in node.claims if claim.id in view.claims],
+        "children": node.children,
+        "recently_touched_at": format_time(node.touched_at) if node.touched_at is not None else None,
+        "recently_touched_by": dict(view.touched_by[node.key]) if node.key in view.touched_by else None,
+    }
+
+
+def claims_map_body(view: ClaimsMapView) -> dict[str, Any]:
+    """The contract's ``ClaimsMap``."""
+    return {
+        "project": encode("prj", view.project_id),
+        "source": encode("src", view.source_id),
+        "root": view.root,
+        "root_claims": [_map_claim(view.claims[claim.id]) for claim in view.root_claims if claim.id in view.claims],
+        "nodes": [_map_node(node, view) for node in view.nodes],
+        "next_cursor": view.next_cursor,
+        "built_from": BUILT_FROM,
+    }

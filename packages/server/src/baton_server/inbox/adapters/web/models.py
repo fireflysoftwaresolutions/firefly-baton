@@ -13,6 +13,8 @@ AgentId = Annotated[str, StringConstraints(pattern=rf"^agt_{ID}")]
 ProjectId = Annotated[str, StringConstraints(pattern=rf"^prj_{ID}")]
 SessionId = Annotated[str, StringConstraints(pattern=rf"^ses_{ID}")]
 CheckId = Annotated[str, StringConstraints(pattern=rf"^chk_{ID}")]
+EvidenceId = Annotated[str, StringConstraints(pattern=rf"^(chk|res)_{ID}")]
+"""A check, or for a run step that requires no check one of its results (D124)."""
 
 
 class RequestCreate(BaseModel):
@@ -32,12 +34,19 @@ class RequestCreate(BaseModel):
 class RequestAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    text: Annotated[str, StringConstraints(min_length=1, max_length=10_000)]
+    text: Annotated[str, StringConstraints(min_length=1, max_length=10_000)] | None = None
     approve: bool | None = None
-    evidence: list[CheckId] | None = None
+    evidence: Annotated[list[EvidenceId], Field(max_length=50)] | None = None
+    accept: bool | None = None
 
 
 class RequestDecline(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: Annotated[str, StringConstraints(min_length=1, max_length=2_000)]
+
+
+class TakeInboxItemBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    for_: Literal["self", "person"] | None = Field(default=None, alias="for")

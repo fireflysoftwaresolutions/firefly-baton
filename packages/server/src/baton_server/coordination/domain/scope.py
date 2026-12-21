@@ -260,13 +260,15 @@ def auto_mode_for(path_key: tuple[str, ...], policy: CoordinationPolicy) -> Mode
 
 
 def scope_of(claim: Claim) -> str:
-    """claims.md "Scopes and lock keys": one per repository, document library or provider, dataset namespace, name,
-    item or activity."""
+    """claims.md "Scopes and lock keys": one per repository, registered document library (else per document host or
+    provider), dataset namespace, name, item or activity."""
     if claim.kind is ResourceKind.PATH:
         return f"path:{claim.source_id}"
     if claim.kind in (ResourceKind.DOC, ResourceKind.DOC_PART):
         from baton_protocol.paths import document_authority
 
+        if claim.source_id is not None:  # a registered library: one scope, so its aliases never cross scopes
+            return f"doc:{claim.source_id}"
         uri = claim.doc_uri or ""
         if "://" not in uri:  # a provider id (gdrive:…, sharepoint:…): one scope per provider
             return f"doc:{uri.partition(':')[0]}"

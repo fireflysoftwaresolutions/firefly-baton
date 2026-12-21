@@ -7,15 +7,16 @@ answers 404 like an unknown one (R1.5); a visible project the caller may not cha
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from pyfly.container import service
 
 from baton_protocol.problems import ProblemType
 from baton_server.portfolio.application.ports import Directory, GrantRepository, ProjectAccessRow, ProjectRepository
 from baton_server.portfolio.domain.access import TeamRole, project_role
-from baton_server.portfolio.domain.projects import Project, Visibility
-from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
+from baton_server.shared.kernel.assignment import Channel, channel_of
+from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, ProjectRole, Scope
 
 
@@ -57,6 +58,56 @@ class ProjectAccess:
                 roles[row.id] = role
         return roles
 
+    async def members_with_role(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, among: Collection[uuid.UUID] | None
+    ) -> frozenset[uuid.UUID]:
+        """The active members whose role on the project is at least ``role``: the owning team's lead and members and
+        the members it grants a role, by the same rule as a member's own role (``project_role``). Organization admins
+        are maintainers of every project but are listed only when the project's team or a grant names them."""
+        project = await self._projects.get(org_id, project_id)
+        if project is None:
+            return frozenset()
+        grants = {grant.member_id: grant.role for grant in await self._grants.for_project(org_id, project_id)}
+        candidates = set(await self._directory.team_members(org_id, project.team_id)) | set(grants)
+        if among is not None:
+            candidates &= set(among)
+        people = await self._directory.members(org_id, candidates)
+        held: set[uuid.UUID] = set()
+        for member_id in candidates:
+            person = people.get(member_id)
+            if person is None or person.former:
+                continue
+            team_role = (await self._directory.teams_of(org_id, member_id)).get(project.team_id)
+            found = project_role(
+                org_role=None,
+                team_role=TeamRole(team_role) if team_role is not None else None,
+                grant=grants.get(member_id),
+                visibility=project.visibility,
+            )
+            if found is not None and found.at_least(role):
+                held.add(member_id)
+        return frozenset(held)
+
+    async def team_projects(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[Project]:
+        """The projects the team owns, archived ones included, by key then id."""
+        owned = [row.id for row in await self._projects.access_rows(org_id) if row.team_id == team_id]
+        found = await self._projects.many(org_id, owned) if owned else {}
+        return sorted(found.values(), key=lambda project: (project.key, str(project.id)))
+
+    async def projects_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+        """For each member, the projects that are not archived where they hold a role through the project's team or
+        a grant: the rule of ``members_with_role``, without organization-wide visibility or the admin role (D152:
+        who shares a project with a person)."""
+        rows = [row for row in await self._projects.access_rows(org_id) if row.status is not ProjectStatus.ARCHIVED]
+        held: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
+        for member_id in dict.fromkeys(member_ids):
+            teams = await self._directory.teams_of(org_id, member_id)
+            granted = {grant.project_id for grant in await self._grants.for_member(org_id, member_id)}
+            held[member_id] = frozenset(row.id for row in rows if row.team_id in teams or row.id in granted)
+        return held
+
     async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
         return frozenset(await self.roles(principal))
 
@@ -94,4 +145,15 @@ class ProjectAccess:
             team_role=TeamRole(team_role) if team_role is not None else None,
             grant=grants.get(row.id),
             visibility=row.visibility,
+        )
+
+
+def require_person(principal: Principal, *, console_path: str, command: str) -> None:
+    """Project, milestone and settings writes have no agent path (ADR 0045): a token an agent holds answers 403
+    ``person-required`` naming how the person makes the change."""
+    if channel_of(principal) is Channel.AGENT:
+        raise PersonRequired(
+            "Only a person changes projects and milestones; your person makes this change.",
+            console_path=console_path,
+            command=command,
         )

@@ -24,16 +24,20 @@ from pyfly.scheduling import scheduled
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
+from baton_server.coordination.domain.events import HolderNotice
 from baton_server.execution.application.ports import IdentityGateway, ProjectResolver, SessionFilter, SessionRepository
 from baton_server.identity.domain.events import MemberDeactivated
 from baton_server.integration.live.stream import (
+    LEASE_WARNINGS,
     TYPE_PREFIX,
     LiveSource,
     StreamHub,
     audience_of,
     cloud_event,
+    lease_warning_event,
 )
 from baton_server.journal.application.api import Entry, EntryObserver, Journal
+from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -305,3 +309,48 @@ class PresenceDigests:
             }
             await self._writer.append(LiveEvent(org_id, project_id, f"project:{project_id}", "presence.digest", event))
         return len(projects)
+
+
+@service
+class LeaseWarnings:
+    """``io.firefly.baton.claim.lease_warning`` (events.md "Live stream"): coordination's warning 10 minutes before a
+    claim's maximum hold, or before a connector claim's own lease end (ADR 0040), becomes one live event in the
+    warning job's unit, for the readers of the claim's project; a claim outside any project warns its holder only."""
+
+    def __init__(
+        self,
+        writer: LiveEventWriter,
+        identity: Provider[IdentityGateway],
+        projects: Provider[ProjectResolver],
+        clock: DatabaseClock,
+    ) -> None:
+        self._writer = writer
+        self._identity = identity
+        self._projects = projects
+        self._clock = clock
+
+    @app_event_listener
+    async def on_holder_notice(self, fact: HolderNotice) -> None:
+        warning = LEASE_WARNINGS.get(fact.kind)
+        if warning is None:
+            return
+        if fact.project_id is not None:
+            audience = f"project:{fact.project_id}"
+        elif fact.member_id is not None:
+            audience = f"member:{fact.member_id}"
+        else:
+            return  # a service account's claim outside any project has no reader to warn
+        source = f"/orgs/{(await self._identity.get().organization(fact.org_id)).slug}"
+        if fact.project_id is not None:
+            keys = await self._projects.get().keys(fact.org_id, [fact.project_id])
+            source += f"/projects/{keys.get(fact.project_id, encode('prj', fact.project_id))}"
+        event = lease_warning_event(
+            source=source,
+            now=await self._clock.now(),
+            claim_id=fact.claim_id,
+            warning=warning,
+            ends_at=fact.ends_at,
+            session_id=fact.session_id,
+            member_id=fact.member_id,
+        )
+        await self._writer.append(LiveEvent(fact.org_id, fact.project_id, audience, "claim.lease_warning", event))

@@ -2,8 +2,10 @@
 
 ``alembic upgrade head`` (run from packages/server) runs it on pyfly's primary datasource,
 ``pyfly.data.relational.url`` (``PYFLY_DATA_RELATIONAL_URL``), which must log in as ``baton_owner``; the server never
-migrates at startup. Every revision runs in one transaction under pyfly's schema lock, so two migration jobs never
-interleave.
+migrates at startup. Each revision runs in a transaction of its own (``transaction_per_migration``), all of them under
+pyfly's schema lock, so two migration jobs never interleave: a revision's locks last only as long as that revision,
+and a failed revision leaves the ones before it applied. A data revision that would hold row locks for long commits
+its batches itself, outside its revision's transaction (``op.get_context().autocommit_block()``).
 
 ``CREATE INDEX CONCURRENTLY`` cannot run inside that transaction (decision D91). After it commits, a second step
 takes the schema lock again on a connection outside any transaction and builds, concurrently, every index the
@@ -24,7 +26,7 @@ from alembic import context
 from alembic.script import ScriptDirectory
 from baton_ddl import SEARCH_PATH, ConcurrentIndex, Validation, build_concurrent_index, validate_constraint
 from pyfly.config.properties.data import RelationalProperties
-from pyfly.data.relational.migrations import migration_config, migration_connection, migration_url
+from pyfly.data.relational.migrations import migration_config, migration_url
 from pyfly.data.relational.schema import schema_lock
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -73,14 +75,22 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata, transaction_per_migration=False)
+    context.configure(connection=connection, target_metadata=target_metadata, transaction_per_migration=True)
     with context.begin_transaction():
         context.run_migrations()
 
 
 async def run_async_migrations() -> None:
-    async with migration_connection(config) as connection:
-        await connection.run_sync(do_run_migrations)
+    """The revisions on a connection outside any transaction, under the schema lock: Alembic begins and commits one
+    transaction per revision (pyfly's ``migration_connection`` would hold one transaction around all of them)."""
+    properties = RelationalProperties.from_config(migration_config(config))
+    engine = create_async_engine(migration_url(config), poolclass=NullPool, hide_parameters=properties.hide_parameters)
+    try:
+        async with engine.connect() as connection, schema_lock(connection, timeout=properties.schema.lock_timeout):
+            await connection.run_sync(do_run_migrations)
+            await connection.commit()
+    finally:
+        await engine.dispose()
 
 
 async def build_concurrent_indexes() -> None:

@@ -18,6 +18,7 @@ from sqlalchemy import (
     CHAR,
     BigInteger,
     Boolean,
+    Computed,
     FetchedValue,
     Integer,
     LargeBinary,
@@ -66,6 +67,10 @@ class SessionModel(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    place_source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    place_part_kind: Mapped[str | None] = mapped_column(Text, nullable=True)
+    place_part_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    surface: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class LaneModel(Base):
@@ -119,6 +124,9 @@ class SessionLogLineModel(Base):
     imported: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    place_source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    place_part_kind: Mapped[str | None] = mapped_column(Text, nullable=True)
+    place_part_label: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ActivityModel(Base):
@@ -165,6 +173,7 @@ class ProgressRunModel(Base):
     inputs: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class RunStepModel(Base):
@@ -196,6 +205,29 @@ class RunStepModel(Base):
     optional: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
     session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    assignee_team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    accountable_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+
+class RunStepRoleModel(Base):
+    """The consulted and the informed of a step (R28.11), as ``work_item_roles`` of an item."""
+
+    __tablename__ = "run_step_roles"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "step_id", "role", "holder_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    step_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    role: Mapped[str] = mapped_column(Text, primary_key=True)
+    member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    holder_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, Computed("coalesce(member_id, team_id, agent_id)", persisted=True), primary_key=True
+    )
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    created_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 

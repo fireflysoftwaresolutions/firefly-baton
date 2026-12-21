@@ -5,7 +5,8 @@ A record never stores free text: it stores the id of a ``texts`` row, which the 
 sets ``TextField.text_id`` before the record is written, so the record and its journal entry reference one row).
 :func:`text_id` takes that id from a ``TextField`` and refuses one that is not stored (``UnstoredTextError``, naming the
 table and column); :func:`text_fields` reads them back, read-only, through a table
-clause (the journal's ``TextRepository`` is the one writer of ``texts``). An erased text reads as an empty one.
+clause (the journal's ``TextRepository`` is the one writer of ``texts``). An erased text reads as an empty one there;
+:func:`unerased_text_fields` leaves it out, for records whose port answers an erased text as None.
 
 :func:`write_versioned` is the guarded atomic update of a versioned row: one ``UPDATE … WHERE version = :based_on``;
 when no row matched, the row's current version is read and ``StaleVersion`` (412) raised with it.
@@ -31,6 +32,7 @@ _texts = table(
     column("body"),
     column("author_member_id"),
     column("commitment"),
+    column("erased_at"),
     schema="baton",
 )
 
@@ -62,16 +64,18 @@ def required_text_id(field: TextField | None, column: str) -> uuid.UUID:
     return stored
 
 
-async def text_fields(
-    session: AsyncSession, org_id: uuid.UUID, ids: Iterable[uuid.UUID | None]
+async def _texts_of(
+    session: AsyncSession, org_id: uuid.UUID, ids: Iterable[uuid.UUID | None], *, erased: bool
 ) -> dict[uuid.UUID, TextField]:
-    """The texts of ``ids`` (None skipped) as ``TextField`` values with their id and commitment."""
     wanted = [value for value in dict.fromkeys(ids) if value is not None]
     if not wanted:
         return {}
+    criteria = [_texts.c.org_id == org_id, _texts.c.id.in_(wanted)]
+    if not erased:
+        criteria.append(_texts.c.erased_at.is_(None))
     rows = await session.execute(
         select(_texts.c.id, _texts.c.field, _texts.c.body, _texts.c.author_member_id, _texts.c.commitment).where(
-            _texts.c.org_id == org_id, _texts.c.id.in_(wanted)
+            *criteria
         )
     )
     return {
@@ -84,6 +88,20 @@ async def text_fields(
         )
         for row in rows
     }
+
+
+async def text_fields(
+    session: AsyncSession, org_id: uuid.UUID, ids: Iterable[uuid.UUID | None]
+) -> dict[uuid.UUID, TextField]:
+    """The texts of ``ids`` (None skipped) as ``TextField`` values with their id and commitment."""
+    return await _texts_of(session, org_id, ids, erased=True)
+
+
+async def unerased_text_fields(
+    session: AsyncSession, org_id: uuid.UUID, ids: Iterable[uuid.UUID | None]
+) -> dict[uuid.UUID, TextField]:
+    """As :func:`text_fields`, without the texts that were erased: their ids are absent from the answer."""
+    return await _texts_of(session, org_id, ids, erased=False)
 
 
 async def write_versioned(

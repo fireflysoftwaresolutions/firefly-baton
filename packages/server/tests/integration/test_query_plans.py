@@ -10,13 +10,26 @@ minutes to load, so the suite runs these only with ``BATON_NFR6=1`` (the perform
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import and_, literal_column, select
+from sqlalchemy.dialects.postgresql import asyncpg as asyncpg_dialect
+
+from baton_server.coordination.adapters.persistence.claims import held_statement
+from baton_server.coordination.adapters.persistence.claims_map import touched_statement
+from baton_server.coordination.adapters.persistence.models import ClaimModel
+from baton_server.execution.adapters.persistence.execution import live_of_members_statement
+from baton_server.journal.adapters.persistence.journal import earliest_statement, positioned_keys_statement
+from baton_server.journal.application.ports import EntryQuery
+from baton_server.shared.persistence.positions import AsOfReader, Resolved
 
 pytestmark = [
     pytest.mark.nfr6,
@@ -119,7 +132,8 @@ SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'grant
         """
 SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'granted' AND lease_class = 'parked'
    AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500""",
-        frozenset({"claims_parked_due_ix"}),
+        # with no parked claim in the data set both of their partial indexes are empty, and the planner takes either
+        frozenset({"claims_parked_due_ix", "claims_parked_member_ix"}),
         limit_ms=10,
     ),
     Hot(
@@ -306,6 +320,208 @@ SELECT ctid FROM baton.live_events WHERE created_at < now() - interval '1 hour' 
 ]
 
 
+@dataclass(frozen=True)
+class Built:
+    """A hot query as its adapter builds it (a SQLAlchemy statement of the loaded data's values), and what its plan
+    must show, as :class:`Hot`."""
+
+    name: str
+    statement: Callable[[dict[str, Any]], Any]
+    uses: frozenset[str]
+    limit_ms: float = 50.0
+    before: Callable[[dict[str, Any]], Any] | None = None
+    """A statement run first, whose row the statement reads as ``values["before"]`` (a read in two statements)."""
+
+
+def _entry_window(values: dict[str, Any], deep: bool) -> tuple[Any, dt.datetime]:
+    return (values["deep_after"] if deep else None), (values["deep_at"] if deep else values["head_at"])
+
+
+def entry_times(
+    query: Callable[[dict[str, Any]], EntryQuery], *, deep: bool = False
+) -> Callable[[dict[str, Any]], Any]:
+    """The first statement of a position-ordered journal page (51 keys: a page of 50 and the next one), its first
+    look back of an hour: the earliest of the newest entries; ``deep`` starts after an entry 50,000 positions below
+    the head."""
+
+    def build(values: dict[str, Any]) -> Any:
+        after, upper = _entry_window(values, deep)
+        return earliest_statement(
+            values["org_id"],
+            query(values),
+            51,
+            after=after,
+            as_of=None,
+            upper=upper,
+            since=upper - dt.timedelta(hours=1),
+        )
+
+    return build
+
+
+def entry_keys(query: Callable[[dict[str, Any]], EntryQuery], *, deep: bool = False) -> Callable[[dict[str, Any]], Any]:
+    """The second statement: the page's keys by position, from 30 seconds before the earliest time the first
+    answered (``values["before"]``, the first statement's row)."""
+
+    def build(values: dict[str, Any]) -> Any:
+        after, upper = _entry_window(values, deep)
+        earliest = values["before"][0]
+        return positioned_keys_statement(
+            values["org_id"],
+            query(values),
+            51,
+            after=after,
+            as_of=None,
+            upper=upper,
+            floor=earliest - dt.timedelta(seconds=30),
+        )
+
+    return build
+
+
+def journal_page(
+    name: str, query: Callable[[dict[str, Any]], EntryQuery], uses: frozenset[str], *, deep: bool = False
+) -> list[Built]:
+    """The two statements of a position-ordered page, each measured."""
+    return [
+        Built(f"{name}: the newest times", entry_times(query, deep=deep), uses, limit_ms=30),
+        Built(
+            f"{name}: the keys by position",
+            entry_keys(query, deep=deep),
+            uses,
+            limit_ms=30,
+            before=entry_times(query, deep=deep),
+        ),
+    ]
+
+
+def waiters_as_of(values: dict[str, Any]) -> Any:
+    """The waiting claims of the monorepo's scope as of a past position, as ``ClaimHistory.queue`` reads them."""
+    moment = values["moment"]
+    rows = (
+        AsOfReader(None)  # type: ignore[arg-type] - the statement is only built here
+        .union(
+            ClaimModel,
+            moment,
+            lambda t: and_(
+                t.c.org_id == values["org_id"],
+                t.c.scope_key == int(values["mono_scope"]),
+                t.c.state == literal_column("'waiting'"),
+            ),
+        )
+        .subquery("as_of")
+    )
+    return select(rows).order_by(rows.c.queued_at, rows.c.id)
+
+
+def claims_of_project_as_of(values: dict[str, Any]) -> Any:
+    """A page of the monorepo project's live path claims as of a past position (the claims map as of a moment)."""
+    moment = values["moment"]
+    rows = (
+        AsOfReader(None)  # type: ignore[arg-type] - the statement is only built here
+        .union(
+            ClaimModel,
+            moment,
+            lambda t: and_(
+                t.c.org_id == values["org_id"],
+                t.c.project_id == values["mono_project"],
+                t.c.source_id == values["mono_source"],
+                t.c.kind == "path",
+                t.c.state.in_(["granted", "waiting"]),
+            ),
+        )
+        .subquery("as_of")
+    )
+    return select(rows).order_by(rows.c.requested_at.desc(), rows.c.id).limit(501)
+
+
+BUILT = [
+    Built(
+        "team view: granted claims of 20 people",
+        lambda values: held_statement(values["org_id"], values["people"]),
+        frozenset({"claims_member_live_ix"}),
+        limit_ms=20,
+    ),
+    Built(
+        "team view: live sessions of 20 people",
+        lambda values: live_of_members_statement(values["org_id"], values["people"]),
+        # the live sessions are a few hundred: the planner may read them all on another partial index of live ones
+        frozenset({"sessions_live_member_ix", "sessions_lease_due_ix", "sessions_live_project_ix"}),
+        limit_ms=10,
+    ),
+    Built(
+        "claims map: journaled paths of a source, 4 levels from the root",
+        lambda values: touched_statement(
+            values["org_id"],
+            values["mono_project"],
+            values["mono_source"],
+            under_key="",
+            levels=4,
+            since=values["now"] - dt.timedelta(days=30),
+            until=None,
+            recent_since=values["now"] - dt.timedelta(days=1),
+            limit=5000,
+        ),
+        frozenset({"source_id_path_key"}),
+        limit_ms=400,
+    ),
+    Built(
+        "claims map: journaled paths under a folder, 3 levels",
+        lambda values: touched_statement(
+            values["org_id"],
+            values["mono_project"],
+            values["mono_source"],
+            under_key="src/m1",
+            levels=3,
+            since=values["now"] - dt.timedelta(days=30),
+            until=None,
+            recent_since=values["now"] - dt.timedelta(days=1),
+            limit=5000,
+        ),
+        frozenset({"source_id_path_key"}),
+        limit_ms=50,
+    ),
+    Built(
+        "claims map as of: a project's live path claims",
+        claims_of_project_as_of,
+        frozenset({"claims_as_of_ix", "claims_project_live_ix", "claims_history_project_id_ix"}),
+        limit_ms=100,
+    ),
+    Built(
+        "claim queue as of: a scope's waiters",
+        waiters_as_of,
+        frozenset({"claims_scope_live_ix", "claims_history_scope_ix"}),
+        limit_ms=20,
+    ),
+    *journal_page(
+        "journal by position: a project's newest page",
+        lambda values: EntryQuery(project_id=values["mono_project"]),
+        frozenset({"project_id_recorded_at"}),
+    ),
+    *journal_page(
+        "journal by position: a project's page 50,000 positions down",
+        lambda values: EntryQuery(project_id=values["mono_project"]),
+        frozenset({"project_id_recorded_at"}),
+        deep=True,
+    ),
+    *journal_page(
+        "journal by position: a session's newest page",
+        lambda values: EntryQuery(session_id=values["session_id"]),
+        frozenset({"session_id_recorded_at"}),
+    ),
+    *journal_page(
+        "journal by position: a reader of 60 projects and their own entries",
+        lambda values: EntryQuery(readable_projects=frozenset(values["projects"]), readable_member=values["member_id"]),
+        frozenset({"project_id_recorded_at", "member_id_recorded_at", "recorded_at_idx"}),
+    ),
+    *journal_page(
+        "journal by position: the whole organization's newest page",
+        lambda values: EntryQuery(),
+        frozenset({"recorded_at_idx", "pkey", "project_id_recorded_at", "type_recorded_at"}),
+    ),
+]
+
+
 def walk(node: dict[str, Any]) -> list[dict[str, Any]]:
     nodes = [node]
     for child in node.get("Plans", []):
@@ -317,7 +533,7 @@ def walk(node: dict[str, Any]) -> list[dict[str, Any]]:
 def nfr6(database_factory: Any) -> Any:
     database = database_factory("baton_nfr6")
 
-    async def load() -> tuple[set[str], dict[str, str]]:
+    async def load() -> tuple[set[str], dict[str, Any]]:
         async with database.connect() as connection:
             await connection.execute(DATA.read_text(encoding="utf-8"), timeout=1800)
             await connection.execute("VACUUM ANALYZE", timeout=1800)
@@ -348,6 +564,34 @@ def nfr6(database_factory: Any) -> Any:
             live_from = await connection.fetchval(
                 "SELECT min(id) + 49000 FROM baton.live_events WHERE org_id = $1", ORG
             )
+            people = [
+                row["id"]
+                for row in await connection.fetch(
+                    "SELECT id FROM baton.members WHERE org_id = $1 ORDER BY id LIMIT 20", ORG
+                )
+            ]
+            projects = [
+                row["id"] for row in await connection.fetch("SELECT id FROM baton.projects WHERE org_id = $1", ORG)
+            ]
+            mono_project = await connection.fetchval(
+                "SELECT project_id FROM baton.source_bindings WHERE org_id = $1 AND source_id = $2 LIMIT 1",
+                ORG,
+                uuid.UUID(mono["mono_src"]),
+            )
+            head = await connection.fetchrow(
+                "SELECT position, committed_at FROM baton.journal_transactions WHERE org_id = $1 "
+                "ORDER BY position DESC LIMIT 1",
+                ORG,
+            )
+            deep = await connection.fetchrow(  # an entry of the monorepo's project 50,000 positions below the head
+                "SELECT t.position, t.committed_at, e.chain_id, e.seq FROM baton.journal_transactions t "
+                "JOIN baton.journal_entries e ON e.org_id = t.org_id AND e.txn_id = t.txn_id "
+                "WHERE t.org_id = $1 AND e.project_id = $2 AND t.position <= $3 ORDER BY t.position DESC LIMIT 1",
+                ORG,
+                mono_project,
+                int(head["position"]) - 50000,
+            )
+            now = await connection.fetchval("SELECT now()")
             large = {
                 row["relname"]
                 for row in await connection.fetch(
@@ -364,6 +608,18 @@ def nfr6(database_factory: Any) -> Any:
             "some_chain": chain,
             "anc_1000": "{" + ",".join(f'"{a}"' for a in ancestors) + "}",
             "live_from": str(live_from),
+            "org_id": uuid.UUID(ORG),
+            "people": people,
+            "projects": projects,
+            "member_id": uuid.UUID(session["some_member"]),
+            "session_id": uuid.UUID(session["some_session"]),
+            "mono_project": mono_project,
+            "mono_source": uuid.UUID(mono["mono_src"]),
+            "head_at": head["committed_at"],
+            "deep_at": deep["committed_at"],
+            "deep_after": (int(deep["position"]), deep["chain_id"], int(deep["seq"])),
+            "moment": Resolved(int(deep["position"]), deep["committed_at"], int(head["position"])),
+            "now": now,
         }
 
     large, values = database.run(load())
@@ -371,7 +627,9 @@ def nfr6(database_factory: Any) -> Any:
 
 
 @pytest.mark.parametrize("hot", HOT, ids=[hot.name for hot in HOT])
-async def test_a_hot_query_uses_its_index_and_scans_no_large_table(nfr6: Any, hot: Hot) -> None:
+async def test_a_hot_query_uses_its_index_and_scans_no_large_table(
+    nfr6: Any, hot: Hot, record_property: Callable[[str, object], None]
+) -> None:
     database, values, large = nfr6
     sql = hot.sql.format(**values)
     async with database.connect() as connection, connection.transaction():
@@ -389,6 +647,56 @@ async def test_a_hot_query_uses_its_index_and_scans_no_large_table(nfr6: Any, ho
     described = [
         f"{node['Node Type']} {node.get('Index Name') or node.get('Relation Name') or ''}".strip() for node in nodes
     ]
+    record_property("execution_ms", round(plan["Execution Time"], 2))  # the junit report carries the numbers
+    assert any(any(wanted in name for name in indexes) for wanted in hot.uses), described
+    assert not scanned & large, described
+    assert plan["Execution Time"] < hot.limit_ms, (plan["Execution Time"], described)
+
+
+def plan_lines(node: dict[str, Any], depth: int = 0) -> str:
+    """The plan as indented lines with each node's rows, loops, time and conditions (for the junit report)."""
+    conditions = " ".join(f"[{key}: {node[key]}]" for key in ("Index Cond", "Filter", "Hash Cond") if key in node)
+    line = (
+        f"{'  ' * depth}{node['Node Type']} {node.get('Index Name') or node.get('Relation Name') or ''} "
+        f"rows={node.get('Actual Rows')} loops={node.get('Actual Loops')} ms={node.get('Actual Total Time')} {conditions}"
+    )
+    return "\n".join([line, *(plan_lines(child, depth + 1) for child in node.get("Plans", []))])
+
+
+def compiled(statement: Any) -> tuple[str, list[Any]]:
+    """The statement as the adapter sends it through asyncpg: its SQL and positional arguments."""
+    query = statement.compile(dialect=asyncpg_dialect.dialect(), compile_kwargs={"render_postcompile": True})
+    positions = getattr(query, "positiontup", None) or []
+    return str(query), [query.params[name] for name in positions]
+
+
+@pytest.mark.parametrize("hot", BUILT, ids=[hot.name for hot in BUILT])
+async def test_a_hot_read_as_its_adapter_builds_it_uses_its_index_and_scans_no_large_table(
+    nfr6: Any, hot: Built, record_property: Callable[[str, object], None]
+) -> None:
+    database, values, large = nfr6
+    async with database.connect() as connection, connection.transaction():
+        await connection.execute("SET LOCAL ROLE baton_app")
+        await connection.execute("SET LOCAL jit = off")
+        await connection.execute("SELECT set_config('baton.org_id', $1, true)", ORG)
+        if hot.before is not None:
+            first, first_arguments = compiled(hot.before(values))
+            values = {**values, "before": await connection.fetchrow(first, *first_arguments)}
+        sql, arguments = compiled(hot.statement(values))
+        await connection.fetch(sql, *arguments)  # warm the cache once: the bounds are for a working set in memory
+        document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *arguments))
+    plan = document[0]
+    nodes = walk(plan["Plan"])
+    indexes = {node.get("Index Name", "") for node in nodes}
+    scanned = {
+        node.get("Relation Name", "") for node in nodes if node["Node Type"] in {"Seq Scan", "Parallel Seq Scan"}
+    }
+    described = [
+        f"{node['Node Type']} {node.get('Index Name') or node.get('Relation Name') or ''}".strip() for node in nodes
+    ]
+    record_property("execution_ms", round(plan["Execution Time"], 2))  # the junit report carries the numbers
+    record_property("indexes", ", ".join(sorted(name for name in indexes if name)))
+    record_property("plan", plan_lines(plan["Plan"]))
     assert any(any(wanted in name for name in indexes) for wanted in hot.uses), described
     assert not scanned & large, described
     assert plan["Execution Time"] < hot.limit_ms, (plan["Execution Time"], described)

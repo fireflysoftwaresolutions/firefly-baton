@@ -18,13 +18,16 @@ from pyfly.container import service
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import CheckResult, ClaimResult, LostToken
-from baton_server.coordination.application.ports import ClaimReader, Items
+from baton_server.coordination.application.ports import ClaimHistory, ClaimReader, Items, Projects
+from baton_server.coordination.application.visibility import readable, readable_projects
 from baton_server.coordination.domain.claims import Claim, ClaimEnforcement, ClaimState, LeaseClass, ResourceKind
 from baton_server.coordination.domain.policy import Enforcement
 from baton_server.coordination.domain.resources import Overlap
 from baton_server.coordination.domain.scope import Outcome, PathAnswer
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.kernel.references import ReferenceBook, References
 from baton_server.shared.kernel.text import frame, sanitize_inline
@@ -138,40 +141,102 @@ def queue_length(claim: Claim, waiting: Sequence[Claim]) -> int:
     return overlapping if claim.state is ClaimState.GRANTED else overlapping + 1
 
 
-async def waiting_by_scope(reader: ClaimReader, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[str, list[Claim]]:
-    """The waiting claims of the scopes of the held and waiting ``claims``, in queue order, in one read."""
+async def waiting_by_scope(
+    reader: ClaimReader,
+    org_id: uuid.UUID,
+    claims: Sequence[Claim],
+    *,
+    history: ClaimHistory | None = None,
+    moment: AsOf | None = None,
+) -> dict[str, list[Claim]]:
+    """The waiting claims of the scopes of the held and waiting ``claims``, in queue order, in one read; as of
+    ``moment`` through ``history`` when one is given."""
     scopes = sorted({claim.scope for claim in claims if claim.state in _QUEUED})
     found: dict[str, list[Claim]] = {scope: [] for scope in scopes}
     if scopes:
-        for waiter in await reader.waiting_in_scopes(org_id, scopes):
+        if moment is None:
+            waiting = await reader.waiting_in_scopes(org_id, scopes)
+        else:
+            waiting = await require_history(history).waiting_in_scopes(org_id, scopes, moment=moment)
+        for waiter in waiting:
             found.setdefault(waiter.scope, []).append(waiter)
     return found
 
 
+def require_history(history: ClaimHistory | None) -> ClaimHistory:
+    """The claims' history for an ``as_of`` read; 422 on ``/query/as_of`` while the server has none."""
+    if history is None:
+        raise ValidationFailed(
+            "as_of is not answered for claims yet; read the present.", errors=[("/query/as_of", "not supported")]
+        )
+    return history
+
+
 @service
 class ClaimViews:
-    def __init__(self, references: References, reader: ClaimReader, items: Items, clock: DatabaseClock) -> None:
+    def __init__(
+        self,
+        references: References,
+        reader: ClaimReader,
+        items: Items,
+        clock: DatabaseClock,
+        history: ClaimHistory | None = None,
+        projects: Projects | None = None,
+    ) -> None:
+        """``projects`` decides which waiters a reader may count (D185); every application slice has it."""
         self._references = references
         self._reader = reader
         self._items = items
         self._clock = clock
+        self._history = history
+        self._projects = projects
 
     async def views(
-        self, principal: Principal, claims: Sequence[Claim], *, now: dt.datetime | None = None
+        self,
+        principal: Principal,
+        claims: Sequence[Claim],
+        *,
+        now: dt.datetime | None = None,
+        moment: AsOf | None = None,
     ) -> list[ClaimView]:
-        """Views of ``claims`` for ``principal``: one reference read, one queue read per scope, one item read."""
+        """Views of ``claims`` for ``principal``: one reference read, one queue read per scope, one item read. As of
+        ``moment``, the queues are read as they stood then and ``now`` defaults to its commit time."""
         if not claims:
             return []
-        moment = now or await self._clock.now()
+        if now is None and moment is not None:
+            now = moment.committed_at
+        at = now or await self._clock.now()
         book = await self._book(principal.org_id, claims)
-        queues = await self._queues(principal.org_id, claims)
+        queues = await self.readable_queues(principal, claims, moment=moment)
         humans = await self._items.human_ids(
             principal.org_id, [claim.item_id for claim in claims if claim.item_id is not None]
         )
-        return [self._view(principal, claim, book, queues.get(claim.scope, []), humans, moment) for claim in claims]
+        return [self._view(principal, claim, book, queues.get(claim.scope, []), humans, at) for claim in claims]
 
-    async def view(self, principal: Principal, claim: Claim, *, now: dt.datetime | None = None) -> ClaimView:
-        return (await self.views(principal, [claim], now=now))[0]
+    async def readable_queues(
+        self, principal: Principal, claims: Sequence[Claim], *, moment: AsOf | None = None
+    ) -> dict[str, list[Claim]]:
+        """The waiting claims of the scopes of ``claims`` that the reader may see: a scope of a source bound to
+        several projects holds other projects' waiters, which are neither listed nor counted (D185)."""
+        queues = await waiting_by_scope(self._reader, principal.org_id, claims, history=self._history, moment=moment)
+        waiting = [waiter for queue in queues.values() for waiter in queue]
+        visible = await readable_projects(self._projects, principal, waiting, shown=claims)
+        return {scope: readable(queue, visible) for scope, queue in queues.items()}
+
+    async def readable_projects(self, principal: Principal, claims: Sequence[Claim]) -> frozenset[uuid.UUID]:
+        """The projects of ``claims`` the reader may see (``readable_projects`` with this slice's portfolio; a slice
+        without one checks the token's project limit only)."""
+        return await readable_projects(self._projects, principal, claims, shown=claims)
+
+    async def queue_lengths(self, principal: Principal, claims: Sequence[Claim]) -> dict[uuid.UUID, int]:
+        """Each claim's ``queue_length`` as the reader may count it (``queue_length`` over ``readable_queues``)."""
+        queues = await self.readable_queues(principal, claims)
+        return {claim.id: queue_length(claim, queues.get(claim.scope, [])) for claim in claims}
+
+    async def view(
+        self, principal: Principal, claim: Claim, *, now: dt.datetime | None = None, moment: AsOf | None = None
+    ) -> ClaimView:
+        return (await self.views(principal, [claim], now=now, moment=moment))[0]
 
     async def _book(self, org_id: uuid.UUID, claims: Iterable[Claim]) -> ReferenceBook:
         listed = list(claims)
@@ -184,9 +249,6 @@ class ClaimViews:
                 if claim.reason is not None and claim.reason.author_member_id is not None
             ],
         )
-
-    async def _queues(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[str, list[Claim]]:
-        return await waiting_by_scope(self._reader, org_id, claims)
 
     def _view(
         self,
@@ -262,7 +324,7 @@ class ClaimViews:
             listed=listed,
             options=OPTIONS if blocked else (),
             would_be_position=would_be,
-            text=self.text(result.outcome, mine, conflicts, listed, would_be or result.position),
+            text=self.text(result.outcome, mine, conflicts, listed, would_be or mine.queue_position or result.position),
         )
 
     def text(

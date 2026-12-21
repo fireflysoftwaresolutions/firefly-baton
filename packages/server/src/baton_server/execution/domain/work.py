@@ -696,6 +696,26 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         self.version += 1
         return [self._event("run.state_changed", {"from": before.value, "to": "orphaned", "reason": "session_end"})]
 
+    def hand_over(self, *, to_member: uuid.UUID, to_session: uuid.UUID | None) -> list[EntryDraft]:
+        """An accepted handoff gives the run to its receiver (R35.6): carried to the session that got the claims, or,
+        when the accept gave none, out of the sender's session at once: orphaned until the receiver's next session
+        carries it, so the sender's session neither works on it nor orphans it again when it ends."""
+        if self.state is RunState.DONE:
+            raise TransitionNotAllowed("run", self.state.value, "hand_over", [])
+        self.owner_member_id = to_member
+        if to_session is not None:
+            return self.carry(to_session=to_session, via="handoff")
+        before = self.state
+        self.state = RunState.ORPHANED
+        self.version += 1
+        carried = self._event("run.carried", {"to_session": None, "via": "handoff"})
+        if before is RunState.ORPHANED:
+            return [carried]
+        return [
+            carried,
+            self._event("run.state_changed", {"from": before.value, "to": "orphaned", "reason": "handoff"}),
+        ]
+
     def carry(self, *, to_session: uuid.UUID, via: str) -> list[EntryDraft]:
         if self.state is RunState.DONE:
             raise TransitionNotAllowed("run", self.state.value, "carry", [])

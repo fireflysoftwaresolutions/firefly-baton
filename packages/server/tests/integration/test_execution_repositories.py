@@ -6,6 +6,7 @@ dependencies, decisions, run messages, status blocks, the session log, notices d
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import secrets
 import uuid
@@ -33,8 +34,11 @@ from baton_server.execution.application.ports import (
     ClientEventLog,
     DecisionRepository,
     LaneRepository,
+    MemberSessions,
     MessageRepository,
     NoticeQueue,
+    PlanRuns,
+    RunningSteps,
     RunRepository,
     SessionFilter,
     SessionLogRepository,
@@ -45,10 +49,12 @@ from baton_server.execution.domain.sessions import (
     Lane,
     LaneOutcome,
     Liveness,
+    PartKind,
     Session,
     SessionLogLine,
     SessionState,
     StatusBlock,
+    WorkPlace,
 )
 from baton_server.execution.domain.work import (
     Activity,
@@ -64,6 +70,7 @@ from baton_server.execution.domain.work import (
 )
 from baton_server.journal.adapters.persistence import TextRepository
 from baton_server.journal.domain.entries import StoredText
+from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.events import TextField
@@ -147,6 +154,9 @@ def test_the_context_binds_every_execution_port_to_its_repository(execution: App
         for port in (
             SessionRepository,
             SessionLeases,
+            MemberSessions,
+            RunningSteps,
+            PlanRuns,
             LaneRepository,
             ActivityRepository,
             RunRepository,
@@ -161,6 +171,9 @@ def test_the_context_binds_every_execution_port_to_its_repository(execution: App
     assert bound == {
         SessionRepository: SqlSessions,
         SessionLeases: SqlSessions,
+        MemberSessions: SqlSessions,
+        RunningSteps: SqlRuns,
+        PlanRuns: SqlRuns,
         LaneRepository: SqlLanes,
         ActivityRepository: SqlActivities,
         RunRepository: SqlRuns,
@@ -584,3 +597,186 @@ async def test_a_client_sequence_is_seen_once(execution: Any, organization: Any)
         ]
 
     assert await in_unit(settings(organization), work) == [True, False, True]
+
+
+async def test_a_session_and_its_log_lines_keep_their_place_and_surface(execution: Any, organization: Any) -> None:
+    section = WorkPlace(organization.source_id, PartKind.SECTION, "Results / Grid load")
+    session = dataclasses.replace(session_of(organization), place=section, surface="claude-cowork")
+    nowhere = dataclasses.replace(session_of(organization), place=None, surface=None)
+    log = SqlSessionLog()
+
+    async def work() -> tuple[Any, ...]:
+        await sessions.add(session)
+        await sessions.add(nowhere)
+        line = SessionLogLine(
+            organization.id,
+            uuid.uuid4(),
+            organization.project_id,
+            await stored(organization, "outcome", "drafted the results"),
+            T0,
+            session_id=session.id,
+            place=section,
+        )
+        await log.add(line)
+        moved = await sessions.get(organization.id, session.id)
+        assert moved is not None
+        moved.place = WorkPlace(None, PartKind.DATASET, "grid.load")  # save moves the version on
+        await sessions.save(moved)
+        page = await log.list(organization.id, PageRequest(limit=5), project_id=organization.project_id)
+        return (
+            await sessions.get(organization.id, nowhere.id),
+            await sessions.get(organization.id, session.id),
+            [item.place for item in page.items if item.id == line.id],
+        )
+
+    plain, moved, places = await in_unit(settings(organization), work)
+    assert (plain.place, plain.surface) == (None, None)
+    assert (moved.place, moved.surface) == (WorkPlace(None, PartKind.DATASET, "grid.load"), "claude-cowork")
+    assert places == [section]
+
+
+async def test_a_runs_plan_and_a_steps_team_accountable_consulted_and_informed_are_saved_as_their_difference(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    session = session_of(organization)
+    ana, team, agent = organization.member_id, organization.team_id, organization.agent_id
+    plan_id = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO plans (org_id, id, human_id, kind, project_id, title, state, body_sha256, owner_member_id) "
+            "VALUES ($1, $2, $3, 'plan', $4, 'Grid study', 'draft', sha256('plan'::bytea), $5)",
+            organization.id,
+            plan_id,
+            f"P-{plan_id.hex[:12]}",
+            organization.project_id,
+            ana,
+        )
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        run.plan_id = plan_id  # the run belongs to the plan (R26.9)
+        review = run.steps[2]
+        review.assignee_team_id, review.accountable_member_id = team, ana
+        review.consulted = frozenset({Holder.person(ana), Holder.agent(agent, person=ana)})
+        review.informed = frozenset({Holder.team(team)})
+        await runs.add(run)
+        return run
+
+    run = await in_unit(settings(organization), add)
+    assert await in_unit(settings(organization), lambda: runs.get(organization.id, run.id)) == run
+
+    review = run.steps[2]
+    review.consulted = frozenset({Holder.agent(agent, person=ana)})  # Ana leaves the consulted
+    review.informed = frozenset({Holder.team(team), Holder.person(ana)})  # and joins the informed
+    run.version = 2
+    async with baton.connect() as connection:
+        before = await connection.fetch(
+            "SELECT role, holder_id, sys_from_txn FROM baton.run_step_roles WHERE org_id = $1 AND step_id = $2",
+            organization.id,
+            review.id,
+        )
+    await in_unit(settings(organization), lambda: runs.save(run, 1))
+    reloaded = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    assert reloaded == run
+    async with baton.connect() as connection:
+        after = await connection.fetch(
+            "SELECT role, holder_id, sys_from_txn, created_by_member_id FROM baton.run_step_roles "
+            "WHERE org_id = $1 AND step_id = $2",
+            organization.id,
+            review.id,
+        )
+        removed = await connection.fetchval(
+            "SELECT count(*) FROM baton.run_step_roles_history WHERE org_id = $1 AND step_id = $2 "
+            "AND role = 'consulted' AND holder_id = $3",
+            organization.id,
+            review.id,
+            ana,
+        )
+    kept = {(row["role"], row["holder_id"]): row["sys_from_txn"] for row in before}
+    rows = {(row["role"], row["holder_id"]): row for row in after}
+    assert set(rows) == {("consulted", agent), ("informed", team), ("informed", ana)}
+    # unchanged roles keep their version; the new one is Ana's, the acting member's; the removed one is history
+    assert rows[("consulted", agent)]["sys_from_txn"] == kept[("consulted", agent)]
+    assert rows[("informed", team)]["sys_from_txn"] == kept[("informed", team)]
+    assert rows[("informed", ana)]["created_by_member_id"] == ana
+    assert removed == 1
+
+
+async def test_the_live_sessions_of_several_members_come_in_one_read_by_start_time(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    bea = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO members (org_id, id, kind, status, org_role, display_name) "
+            "VALUES ($1, $2, 'person', 'active', 'member', 'Bea')",
+            organization.id,
+            bea,
+        )
+    later = session_of(organization, started=T0 + dt.timedelta(hours=1))
+    earlier = session_of(organization, started=T0)
+    stale = dataclasses.replace(session_of(organization, started=T0 + dt.timedelta(hours=2)), state=SessionState.STALE)
+    ended = dataclasses.replace(session_of(organization), state=SessionState.ENDED, ended_at=T0)
+
+    async def add() -> None:
+        for session in (later, earlier, stale, ended):
+            await sessions.add(session)
+
+    await in_unit(settings(organization), add)
+    found = await in_unit(
+        settings(organization), lambda: sessions.live_of_members(organization.id, [organization.member_id, bea])
+    )
+    assert list(found) == [organization.member_id]  # Bea has none, so she is absent
+    assert [session.id for session in found[organization.member_id]] == [earlier.id, later.id, stale.id]
+    assert await in_unit(settings(organization), lambda: sessions.live_of_members(organization.id, [])) == {}
+
+
+async def test_running_steps_of_people_and_agents_and_a_plans_runs_come_in_one_read_each(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    ana, agent = organization.member_id, organization.agent_id
+    plan_id = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO plans (org_id, id, human_id, kind, project_id, title, state, body_sha256, owner_member_id) "
+            "VALUES ($1, $2, $3, 'plan', $4, 'Field survey', 'draft', sha256('plan'::bytea), $5)",
+            organization.id,
+            plan_id,
+            f"P-{plan_id.hex[:12]}",
+            organization.project_id,
+            ana,
+        )
+    first_session, second_session = session_of(organization), session_of(organization)
+
+    async def add() -> tuple[ProgressRun, ProgressRun]:
+        made = []
+        for session, started in ((second_session, T0 + dt.timedelta(hours=1)), (first_session, T0)):
+            await sessions.add(session)
+            run = await run_with_steps(organization, session)
+            run.plan_id, run.started_at = plan_id, started
+            design, _, review = run.steps
+            design.state, design.assignee_member_id = StepState.RUNNING, ana
+            review.state, review.assignee_agent_id = StepState.RUNNING, agent
+            await runs.add(run)
+            made.append(run)
+        return made[0], made[1]
+
+    late, early = await in_unit(settings(organization), add)
+    by_person = await in_unit(
+        settings(organization), lambda: runs.running_steps_of(organization.id, member_ids=[ana], agent_ids=[])
+    )
+    by_both = await in_unit(
+        settings(organization), lambda: runs.running_steps_of(organization.id, member_ids=[ana], agent_ids=[agent])
+    )
+    designs = sorted(run.steps[0].id for run in (late, early))
+    assert by_person == [(step, ana, None) for step in designs]  # the done build step is not running
+    assert {row[0] for row in by_both} == {step.id for run in (late, early) for step in (run.steps[0], run.steps[2])}
+    assert [row[0] for row in by_both] == sorted(row[0] for row in by_both)
+    nobody = await in_unit(
+        settings(organization), lambda: runs.running_steps_of(organization.id, member_ids=[], agent_ids=[])
+    )
+    assert nobody == []
+    of_plan = await in_unit(settings(organization), lambda: runs.runs_of_plan(organization.id, plan_id))
+    assert [run.id for run in of_plan] == [early.id, late.id]  # by start time
+    assert [len(run.steps) for run in of_plan] == [3, 3]

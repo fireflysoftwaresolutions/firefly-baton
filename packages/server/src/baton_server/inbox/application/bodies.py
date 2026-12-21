@@ -18,7 +18,7 @@ from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
 from baton_server.inbox.application.ports import Directory
 from baton_server.inbox.application.services import InboxItemView, RequestView
-from baton_server.inbox.domain.requests import TEXT_LIMIT
+from baton_server.inbox.domain.requests import TEXT_LIMIT, DeciderBasis, Request, TakeFor
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.references import ReferenceBook, References
@@ -57,6 +57,7 @@ class InboxBodies:
             org_id,
             attributions=attributions,
             members=[r.to.member_id for r in requests if r.to.member_id is not None]
+            + [passed.member_id for r in requests for passed in r.passed_over]
             + [t.author_member_id for r in requests for t in (r.text, r.answer_text) if t and t.author_member_id],
             agents=[r.to.agent_id for r in requests if r.to.agent_id is not None],
         )
@@ -88,6 +89,7 @@ class InboxBodies:
                     "answered_at": _time(request.answered_at),
                     "created_at": format_time(request.created_at),
                     "version": request.version,
+                    "take": _take(request, book) if request.is_take else None,
                 }
             )
         return bodies
@@ -121,3 +123,22 @@ class InboxBodies:
 
     async def inbox_page(self, org_id: uuid.UUID, page: Page[InboxItemView]) -> Body:
         return {"items": await self.inbox_items(org_id, page.items), "next_cursor": page.next_cursor}
+
+
+def _take(request: Request, book: ReferenceBook) -> Body:
+    """A take request's unit, for whom, why baton chose its decider and whom it passed over (R56)."""
+    passed = []
+    for over in request.passed_over:
+        member = book.member(over.member_id)
+        if member is not None:
+            passed.append({"member": member, "reason": over.reason.value, "until": _date(over.until)})
+    return {
+        "unit": request.subject_ref or "",
+        "for": (request.take_for or TakeFor.PERSON).value,
+        "decider_basis": (request.decider_basis or DeciderBasis.MAINTAINER).value,
+        "passed_over": passed,
+    }
+
+
+def _date(value: dt.date | None) -> str | None:
+    return value.isoformat() if value is not None else None

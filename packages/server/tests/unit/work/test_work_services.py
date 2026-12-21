@@ -12,11 +12,13 @@ from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from baton_server.work.application.api import ItemDirectory
+from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments
 from baton_server.work.application.services import (
     ItemFilters,
     ItemUpdate,
@@ -33,6 +35,7 @@ from packages.server.tests.unit.portfolio.fakes import (
     MemoryDeliveryPolicies,
     MemoryGrants,
     MemoryInitiatives,
+    MemoryMilestones,
     MemoryNotes,
     MemoryPolicies,
     MemoryProjects,
@@ -44,15 +47,17 @@ from packages.server.tests.unit.work.fakes import (
     FakeCoordination,
     FakeMerges,
     FakeSessions,
+    MemoryBoardLimits,
     MemoryComments,
     MemoryGraph,
     MemoryItems,
     MemoryLabels,
+    MemoryLoad,
     MemoryPlans,
     MemorySearch,
     MemoryWatches,
     ReaderSpentTime,
-    RecordingInbox,
+    RecordingTakes,
 )
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
@@ -62,7 +67,11 @@ ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")  # lead
 BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")  # member
 CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")  # other team
 SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
+CARL_IN_PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d0d0")  # Dana, a second member of the project's team
 WHY = "the customer asked for it on the call"
+
+
+DEVICE_TOKEN, SESSION_TOKEN = "device", "session"  # the kinds of token a caller holds, not secrets
 
 
 def principal(member: uuid.UUID) -> Principal:
@@ -74,6 +83,7 @@ def principal(member: uuid.UUID) -> Principal:
         surface=Surface.LOCAL,
         member_id=member,
         org_role=OrgRole.MEMBER,
+        token_kind=DEVICE_TOKEN,
     )
 
 
@@ -81,10 +91,11 @@ class Harness:
     def __init__(self) -> None:
         self.journal, self.memory, self.clock = journal()
         self.directory = FakeDirectory()
-        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl"), (CARL_IN_PROJECT, "Dana")):
             self.directory.person(member, name)
         self.directory.join(ANA, TEAM, "lead")
         self.directory.join(BEN, TEAM, "member")
+        self.directory.join(CARL_IN_PROJECT, TEAM, "member")
         self.directory.join(CARL, OTHER_TEAM, "lead")
         self.directory.teams = {TEAM: "Payments", OTHER_TEAM: "Web"}
         sources = MemorySources()
@@ -107,12 +118,25 @@ class Harness:
         self.items = MemoryItems()
         self.graph = MemoryGraph(self.items)
         self.locks = FakeCoordination()
-        self.inbox = RecordingInbox({"ben": BEN})
+        self.inbox = RecordingTakes({"ben": BEN})
         self.merges = FakeMerges()
         self.spent = ReaderSpentTime({})
         self.search = MemorySearch()
         self.labels = MemoryLabels()
         self.registry = seeded_registry(ORG, PortfolioApi(self.portfolio), self.journal, self.clock)
+        self.plans = MemoryPlans()
+        self.load = MemoryLoad(self.items)
+        self.board_limits = MemoryBoardLimits()
+        self.milestones = MemoryMilestones()
+        self.milestone_service = MilestoneService(
+            self.portfolio.deps.projects,
+            self.portfolio.access,
+            self.journal,
+            self.clock,
+            milestones=self.milestones,
+        )
+        self.portfolio_api = PortfolioApi(self.portfolio, milestones=self.milestone_service)
+        self.assignments = ItemAssignments(self.directory, self.portfolio_api, self.plans, self.locks, self.load)
         self.service = WorkService(
             WorkDeps(
                 items=self.items,
@@ -121,12 +145,15 @@ class Harness:
                 comments=MemoryComments(),
                 watches=MemoryWatches(),
                 search=self.search,
-                portfolio=PortfolioApi(self.portfolio),
+                portfolio=self.portfolio_api,
                 locks=self.locks,
                 directory=self.directory,
                 journal=self.journal,
                 clock=self.clock,
                 registry=self.registry,
+                assignments=self.assignments,
+                plans=self.plans,
+                load=self.load,
                 inbox=self.inbox,
                 merges=self.merges,
                 spent=self.spent,
@@ -234,7 +261,9 @@ async def test_done_releases_the_lock_as_item_closed(harness: Harness) -> None:
 async def test_delegating_releases_the_lock_and_puts_the_item_in_the_teammates_inbox(harness: Harness) -> None:
     human_id = await harness.new()
     await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
-    view = await harness.service.delegate_item(principal(BEN), human_id, to_member_id=ANA, reason=WHY, based_on=2)
+    view = await harness.service.delegate_item(
+        principal(BEN), human_id, to=AssigneeSpec(member_id=ANA), reason=WHY, based_on=2
+    )
     assert (view.item.assignee_member_id, view.item.state, view.lock) == (ANA, ItemState.READY, None)
     assert {"members": [ANA], "kind": "delegated_item", "ref": human_id, "group": None} in harness.inbox.notified
 
@@ -244,7 +273,9 @@ async def test_delegating_to_someone_who_cannot_see_the_project_is_refused() -> 
     await harness.setup(visibility="team")
     human_id = await harness.new()
     with pytest.raises(ValidationFailed):
-        await harness.service.delegate_item(principal(ANA), human_id, to_member_id=CARL, reason=WHY, based_on=1)
+        await harness.service.delegate_item(
+            principal(ANA), human_id, to=AssigneeSpec(member_id=CARL), reason=WHY, based_on=1
+        )
 
 
 async def test_an_expired_lock_returns_the_item_to_ready_as_a_system_entry(harness: Harness) -> None:
@@ -342,7 +373,7 @@ async def test_only_the_author_or_a_maintainer_deletes_a_comment(harness: Harnes
 async def test_a_team_assignment_reaches_every_team_member_with_one_group(harness: Harness) -> None:
     human_id = await harness.new(assignee_team_id=TEAM, by=ANA)
     team_notice = next(n for n in harness.inbox.notified if n["kind"] == "team_assignment")
-    assert team_notice["members"] == [BEN]
+    assert team_notice["members"] == sorted([BEN, CARL_IN_PROJECT])
     assert str(team_notice["group"]).endswith(f":team:{TEAM}")
     assert team_notice["ref"] == human_id
 
@@ -455,12 +486,21 @@ async def test_an_item_closed_at_creation_is_refused_outside_an_import(harness: 
 async def test_taking_a_team_assignment_assigns_the_item_to_the_taker(harness: Harness) -> None:
     human_id = await harness.new(assignee_team_id=TEAM, by=ANA)
     await harness.service.on_team_assignment_taken(
-        TeamAssignmentTaken(ORG, "item", human_id, BEN, principal(BEN).attribution())
+        TeamAssignmentTaken(ORG, "item", human_id, BEN, principal(BEN).attribution(), principal=principal(BEN))
     )
     item = (await harness.service.item(principal(ANA), human_id)).item
     assert (item.assignee_member_id, item.assignee_team_id) == (BEN, None)
     assigned = harness.entries("item.assigned")[-1]
-    assert (assigned.attribution.member_id, assigned.payload["to_member"]) == (BEN, str(BEN))
+    assert (assigned.attribution.member_id, assigned.payload["to_member"], assigned.payload["via"]) == (
+        BEN,
+        str(BEN),
+        "team_take",
+    )
+    outsider = await harness.new(assignee_team_id=TEAM, by=ANA)
+    with pytest.raises(ValidationFailed):
+        await harness.service.on_team_assignment_taken(
+            TeamAssignmentTaken(ORG, "item", outsider, BEN, principal(BEN).attribution())
+        )
 
 
 async def test_other_contexts_find_items_by_their_human_ids(harness: Harness) -> None:
@@ -488,7 +528,7 @@ async def test_an_accepted_handoff_gives_its_items_to_the_receiver_unless_reassi
     harness: Harness,
 ) -> None:
     carried = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
-    moved_on = await harness.new("Refund API", by=BEN, assignee_member_id=CARL)
+    moved_on = await harness.new("Refund API", by=BEN, assignee_member_id=CARL_IN_PROJECT)
     unassigned = await harness.new("Docs", by=BEN)
     items = {
         human_id: (await harness.service.item(principal(BEN), human_id)).item
@@ -508,6 +548,10 @@ async def test_an_accepted_handoff_gives_its_items_to_the_receiver_unless_reassi
         )
     )
     after = {human_id: (await harness.service.item(principal(ANA), human_id)).item for human_id in items}
-    assert {h: i.assignee_member_id for h, i in after.items()} == {carried: ANA, moved_on: CARL, unassigned: ANA}
+    assert {h: i.assignee_member_id for h, i in after.items()} == {
+        carried: ANA,
+        moved_on: CARL_IN_PROJECT,
+        unassigned: ANA,
+    }
     assigned = [entry for entry in harness.entries("item.assigned") if entry.attribution.member_id == ANA]
     assert [entry.payload["to_member"] for entry in assigned] == [str(ANA), str(ANA)]

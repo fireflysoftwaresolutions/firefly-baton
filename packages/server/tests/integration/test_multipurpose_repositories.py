@@ -228,6 +228,21 @@ async def test_a_uri_names_one_provider_document_of_a_source(context: Applicatio
     found, listed = await in_unit(settings(organization), read, read_only=True)
     assert found == first
     assert listed == ["sharepoint:01PRICING", "sharepoint:01MARKET"]
+    # the same provider document reached through another URI of the source: the oldest pairing answers
+    renamed = alias("sharepoint:01MARKET", 5, "sharepoint.example/renamed/market.docx")
+    await in_unit(settings(organization), lambda: aliases.add(renamed))
+    by_id = await in_unit(
+        settings(organization),
+        lambda: aliases.by_provider_id(organization.id, [organization.source_id, uuid.uuid4()], "sharepoint:01MARKET"),
+        read_only=True,
+    )
+    elsewhere = await in_unit(
+        settings(organization),
+        lambda: aliases.by_provider_id(organization.id, [uuid.uuid4()], "sharepoint:01MARKET"),
+        read_only=True,
+    )
+    assert by_id == first
+    assert elsewhere is None
 
 
 async def test_note_sections_of_kind_other_follow_the_four_kinds_by_first_write(

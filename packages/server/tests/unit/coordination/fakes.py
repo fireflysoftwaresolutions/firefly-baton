@@ -6,16 +6,19 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from baton_protocol.paths import ancestor_keys
-from baton_server.coordination.application.ports import ClaimFilter, PathProject
+from baton_protocol.problems import ProblemType
+from baton_server.coordination.application.ports import ClaimFilter, DocumentHome, PathProject, SourceInfo
 from baton_server.coordination.domain.claims import Claim, ClaimState, LeaseClass, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy
 from baton_server.coordination.domain.targets import SessionTarget
-from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.journal.application.api import AsOf, JournalExtent
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal, ProjectRole
-from packages.server.tests.unit.coordination.builders import PROJECT
+from baton_server.shared.persistence.positions import AsOfRefused
+from packages.server.tests.unit.coordination.builders import PROJECT, SOURCE, START
 from packages.server.tests.unit.shared.clock import FixedClock
 
 
@@ -36,6 +39,8 @@ class MemoryClaims:
         self.source_kind = "git"
         self.branches: dict[str, set[uuid.UUID]] = {}
         self.single_sources: dict[uuid.UUID, uuid.UUID] = {}
+        self.sources: dict[uuid.UUID, SourceInfo] = {SOURCE: SourceInfo(SOURCE, "git", frozenset({PROJECT}))}
+        self.homes: dict[str, DocumentHome] = {}
 
     def add_session(self, principal: Principal, host_kind: str, *, state: str = "active") -> None:
         """A session of the principal's member in the project, last active now."""
@@ -73,6 +78,9 @@ class MemoryClaims:
         claim = self.rows.get(claim_id)
         return self._hydrate(claim) if claim is not None else None
 
+    async def many(self, org_id: uuid.UUID, claim_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, Claim]:
+        return {claim_id: self._hydrate(self.rows[claim_id]) for claim_id in claim_ids if claim_id in self.rows}
+
     async def check_candidates(
         self, org_id: uuid.UUID, source_id: uuid.UUID, prefix_keys: Sequence[str]
     ) -> list[Claim]:
@@ -85,13 +93,20 @@ class MemoryClaims:
         ]
 
     async def list(self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest) -> Page[Claim]:
-        rows = [
-            self._hydrate(c)
-            for c in self.rows.values()
-            if c.state in claim_filter.states
-            and (claim_filter.session_id is None or c.holder.session_id == claim_filter.session_id)
-        ]
-        return Page(rows[: page.limit], None)
+        return _filtered([self._hydrate(c) for c in self.rows.values()], claim_filter, page)
+
+    async def held_by_members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, int]:
+        counts: dict[uuid.UUID, int] = {}
+        for claim in self.rows.values():
+            member = claim.holder.member_id
+            if (
+                member is not None
+                and member in member_ids
+                and claim.state is ClaimState.GRANTED
+                and self._hydrate(claim).live(self.clock.current)
+            ):
+                counts[member] = counts.get(member, 0) + 1
+        return counts
 
     async def member_locks(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> list[Claim]:
         return [
@@ -256,6 +271,18 @@ class MemoryClaims:
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return self.single_sources.get(project_id)
 
+    async def document_home(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, uri: str | None = None, provider_id: str | None = None
+    ) -> DocumentHome | None:
+        return self.homes.get(uri or provider_id or "")
+
+    async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None:
+        return self.sources.get(source_id)
+
+    async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        bound = sorted(source.id for source in self.sources.values() if project_id in source.project_ids)
+        return bound[0] if len(bound) == 1 else None
+
 
 class MemoryItems:
     """Work items by human id."""
@@ -326,3 +353,79 @@ class MemoryScope:
     async def next_fencing_token(self) -> int:
         self.store.token += 1
         return self.store.token
+
+
+def _filtered(claims: Sequence[Claim], claim_filter: ClaimFilter, page: PageRequest) -> Page[Claim]:
+    """listClaims' filters over claims in id order, a page at a time (the cursor carries the last id)."""
+    after = page.after.id if page.after is not None else None
+    rows = sorted(
+        (
+            c
+            for c in claims
+            if c.state in claim_filter.states
+            and (claim_filter.session_id is None or c.holder.session_id == claim_filter.session_id)
+            and (claim_filter.member_id is None or c.holder.member_id == claim_filter.member_id)
+            and (claim_filter.project_id is None or c.project_id == claim_filter.project_id)
+            and (claim_filter.source_id is None or c.source_id == claim_filter.source_id)
+            and (claim_filter.kind is None or c.kind is claim_filter.kind)
+            and (after is None or c.id > after)
+        ),
+        key=lambda c: c.id,
+    )
+    return page_of(rows, page, lambda c: Cursor(None, c.id))
+
+
+class MemoryPositions:
+    """The journal's positions: ``head`` is the latest; position ``n`` committed ``n`` minutes after START."""
+
+    def __init__(self, head: int = 9) -> None:
+        self.head_position = head
+
+    async def commit_position(self) -> int:
+        raise AssertionError("a read commits no position")
+
+    async def head(self, org_id: uuid.UUID) -> int:
+        return self.head_position
+
+    async def extent(self, org_id: uuid.UUID) -> JournalExtent:
+        return JournalExtent(self.head_position, 1, START + dt.timedelta(minutes=1))
+
+    async def resolve(self, org_id: uuid.UUID, as_of: int | dt.datetime) -> AsOf:
+        position = as_of if isinstance(as_of, int) else int((as_of - START).total_seconds() // 60)
+        if position > self.head_position:
+            raise AsOfRefused("past the head", slug=ProblemType.AS_OF_IN_FUTURE)
+        return AsOf(position, START + dt.timedelta(minutes=position), self.head_position)
+
+
+class MemoryClaimHistory:
+    """``ClaimHistory`` over snapshots: ``record(position)`` keeps a copy of every row as it stands, and a read as of
+    a position sees the latest snapshot at or below it (nothing before the first)."""
+
+    def __init__(self, store: MemoryClaims) -> None:
+        self.store = store
+        self.snapshots: dict[int, dict[uuid.UUID, Claim]] = {}
+
+    def record(self, position: int) -> None:
+        self.snapshots[position] = copy.deepcopy(self.store.rows)
+
+    def _at(self, moment: AsOf) -> list[Claim]:
+        kept = [position for position in self.snapshots if position <= moment.position]
+        rows = self.snapshots[max(kept)] if kept else {}
+        return [self.store._hydrate(copy.deepcopy(claim)) for claim in rows.values()]
+
+    async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID, *, moment: AsOf) -> Claim | None:
+        return next((claim for claim in self._at(moment) if claim.id == claim_id), None)
+
+    async def list(
+        self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest, *, moment: AsOf
+    ) -> Page[Claim]:
+        return _filtered(self._at(moment), claim_filter, page)
+
+    async def queue(self, org_id: uuid.UUID, claim: Claim, *, moment: AsOf) -> list[Claim]:
+        waiting = [c for c in self._at(moment) if c.scope == claim.scope and c.state is ClaimState.WAITING]
+        return sorted(waiting, key=lambda c: (c.queued_at, c.id))
+
+    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str], *, moment: AsOf) -> list[Claim]:
+        wanted = set(scopes)
+        waiting = [c for c in self._at(moment) if c.scope in wanted and c.state is ClaimState.WAITING]
+        return sorted(waiting, key=lambda c: (c.queued_at, c.id))

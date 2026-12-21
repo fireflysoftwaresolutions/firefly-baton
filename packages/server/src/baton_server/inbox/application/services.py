@@ -34,7 +34,7 @@ from baton_server.journal.application.api import Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent
 from baton_server.shared.kernel.facts import FactBus, FactPublisher
 from baton_server.shared.kernel.ids import encode, uuid7
@@ -110,7 +110,7 @@ class InboxService:
             return ChainRef.project(request.project_id)
         return ChainRef.organization(request.org_id)
 
-    async def _record(self, request: Request, events: Sequence[DomainEvent], attribution: Attribution) -> None:
+    async def record_request(self, request: Request, events: Sequence[DomainEvent], attribution: Attribution) -> None:
         await self._d.journal.record(
             request.org_id, self._chain(request), events, attribution, project_id=request.project_id
         )
@@ -119,7 +119,7 @@ class InboxService:
         found = await self._d.directory.members(org_id, {member for member in ids if member is not None})
         return {m.id: Person(m.id, m.display_name, m.former) for m in found.values()}
 
-    async def _request_view(self, request: Request) -> RequestView:
+    async def request_view(self, request: Request) -> RequestView:
         people = await self._people(
             request.org_id, [request.from_member_id, request.to.member_id, request.answered_by_member_id]
         )
@@ -296,12 +296,18 @@ class InboxService:
         item.mark_done(await self._d.clock.now())
         await self._d.inbox.save(item)
 
-    async def take(self, principal: Principal, item_id: uuid.UUID) -> InboxItemView:
-        """A team member takes a team assignment: the other copies close and the work context assigns it."""
+    async def take(self, principal: Principal, item_id: uuid.UUID, *, for_person: bool = False) -> InboxItemView:
+        """A team member takes a team assignment: the other copies close and the work context assigns it through
+        the assignment rule (``TeamAssignmentTaken``), which refuses what the rule refuses in this unit. An agent
+        takes it for itself, or with ``for_person`` for its person (D151); a person takes it for themself."""
         require_scope(principal, Scope.INBOX)
         item = await self._own(principal, item_id)
         if principal.member_id is None:
             raise NotFound("inbox item")
+        if for_person and principal.agent_id is None:
+            raise ValidationFailed(
+                "A person takes work for themself.", errors=[("/for", "a person takes for themself")]
+            )
         now = await self._d.clock.now()
         item.take(principal.member_id, now)
         await self._d.inbox.save(item)
@@ -310,9 +316,16 @@ class InboxService:
                 if other.id != item.id:
                     other.taken_elsewhere(principal.member_id, now)
                     await self._d.inbox.save(other)
+        agent = principal.agent_id if not for_person else None
         await self._d.bus.publish(
             TeamAssignmentTaken(
-                principal.org_id, item.ref_type, item.ref_id, principal.member_id, principal.attribution()
+                principal.org_id,
+                item.ref_type,
+                item.ref_id,
+                principal.member_id,
+                principal.attribution(),
+                agent,
+                principal,
             )
         )
         people = await self._people(principal.org_id, [principal.member_id])
@@ -391,7 +404,7 @@ class InboxService:
             now=now,
         )
         await self._d.requests.add(request)
-        await self._record(request, events, principal.attribution())
+        await self.record_request(request, events, principal.attribution())
         summary = f"{request.kind.value.capitalize()} request" + (f" about {subject}" if subject else "")
         await self.notify(
             org_id,
@@ -404,9 +417,9 @@ class InboxService:
             group_key=f"request:{request.id}" if to.team_id is not None else None,
             exclude=principal.member_id,
         )
-        return await self._request_view(request)
+        return await self.request_view(request)
 
-    async def _readable(self, principal: Principal, request_id: uuid.UUID) -> Request:
+    async def readable(self, principal: Principal, request_id: uuid.UUID) -> Request:
         request = await self._d.requests.get(principal.org_id, request_id)
         if request is None or principal.member_id is None:
             raise NotFound("request")
@@ -421,7 +434,7 @@ class InboxService:
 
     async def request(self, principal: Principal, request_id: uuid.UUID) -> RequestView:
         require_scope(principal, Scope.READ)
-        return await self._request_view(await self._readable(principal, request_id))
+        return await self.request_view(await self.readable(principal, request_id))
 
     async def list_requests(
         self,
@@ -447,14 +460,14 @@ class InboxService:
             project_id=project_id,
         )
         page = await self._d.requests.list(principal.org_id, query, PageRequest.of(limit, cursor))
-        return Page([await self._request_view(request) for request in page.items], page.next_cursor)
+        return Page([await self.request_view(request) for request in page.items], page.next_cursor)
 
-    async def _close_copies(self, request: Request, now: dt.datetime) -> None:
+    async def close_copies(self, request: Request, now: dt.datetime) -> None:
         for copy_ in await self._d.inbox.open_for_ref(request.org_id, "request", _request_ref(request.id)):
             copy_.mark_done(now)
             await self._d.inbox.save(copy_)
 
-    async def _tell_sender(self, request: Request, what: str) -> None:
+    async def tell_sender(self, request: Request, what: str) -> None:
         await self.notify(
             request.org_id,
             member_ids=[request.from_member_id],
@@ -467,7 +480,7 @@ class InboxService:
 
     async def answer_request(self, principal: Principal, request_id: uuid.UUID, *, text: str) -> RequestView:
         require_scope(principal, Scope.INBOX)
-        request = await self._readable(principal, request_id)
+        request = await self.readable(principal, request_id)
         answer = await self._d.journal.store_text(
             principal.org_id, "answer", text, author_member_id=principal.member_id, limit=TEXT_LIMIT
         )
@@ -477,14 +490,14 @@ class InboxService:
             answer, by=principal.attribution(), in_team=await self._in_team(principal, request), now=now
         )
         await self._d.requests.save(request, based_on=stored)
-        await self._record(request, events, principal.attribution())
-        await self._close_copies(request, now)
-        await self._tell_sender(request, "answered")
-        return await self._request_view(request)
+        await self.record_request(request, events, principal.attribution())
+        await self.close_copies(request, now)
+        await self.tell_sender(request, "answered")
+        return await self.request_view(request)
 
     async def decline_request(self, principal: Principal, request_id: uuid.UUID, *, reason: str) -> RequestView:
         require_scope(principal, Scope.INBOX)
-        request = await self._readable(principal, request_id)
+        request = await self.readable(principal, request_id)
         why = await self._d.journal.store_text(
             principal.org_id, "reason", reason, author_member_id=principal.member_id, limit=REASON_LIMIT
         )
@@ -494,20 +507,20 @@ class InboxService:
             why, by=principal.attribution(), in_team=await self._in_team(principal, request), now=now
         )
         await self._d.requests.save(request, based_on=stored)
-        await self._record(request, events, principal.attribution())
-        await self._close_copies(request, now)
-        await self._tell_sender(request, "declined")
-        return await self._request_view(request)
+        await self.record_request(request, events, principal.attribution())
+        await self.close_copies(request, now)
+        await self.tell_sender(request, "declined")
+        return await self.request_view(request)
 
     async def withdraw_request(self, principal: Principal, request_id: uuid.UUID) -> RequestView:
         require_scope(principal, Scope.INBOX)
-        request = await self._readable(principal, request_id)
+        request = await self.readable(principal, request_id)
         stored = request.version
         events = request.withdraw(by_member_id=principal.member_id)
         await self._d.requests.save(request, based_on=stored)
-        await self._record(request, events, principal.attribution())
-        await self._close_copies(request, await self._d.clock.now())
-        return await self._request_view(request)
+        await self.record_request(request, events, principal.attribution())
+        await self.close_copies(request, await self._d.clock.now())
+        return await self.request_view(request)
 
     async def expire_due(self, org_id: uuid.UUID) -> int:
         """The sweeper's job: open requests past their due time expire, and their senders hear of it."""
@@ -519,8 +532,8 @@ class InboxService:
             if not events:
                 continue
             await self._d.requests.save(request, based_on=stored)
-            await self._record(request, events, Attribution.system(org_id))
-            await self._close_copies(request, now)
-            await self._tell_sender(request, "not answered in time")
+            await self.record_request(request, events, Attribution.system(org_id))
+            await self.close_copies(request, now)
+            await self.tell_sender(request, "not answered in time")
             expired += 1
         return expired

@@ -1,13 +1,16 @@
 """Nodes and relations of the trace graph (ADR 0012): typed references ``<type>:<id>`` and W3C PROV relations.
 
 A node's id is the form the API shows: a TypeID (``session:ses_…``), a devkit human id (``item:T-…``,
-``plan:P-…``), a requirement anchor (``requirement:P-…#R4.3``) or a git object id (``commit:<sha>``,
-``file:<blob hash>``). Every edge is checked against the endpoint table of ADR 0012 before it is written, so a
-context cannot record a relation between nodes it does not connect.
+``plan:P-…``), a requirement anchor (``requirement:P-…#R4.3``), a git object id (``commit:<sha>``,
+``file:<blob hash>``), or for a cited source outside baton (a web page, a DOI) the SHA-256 of its normalized key
+(``uri:<64 hex digits>``, ADR 0032), since a URI can be longer than a node id may be. Every edge is checked against
+the endpoint table of ADR 0012 before it is written, so a context cannot record a relation between nodes it does not
+connect.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from dataclasses import dataclass
@@ -17,7 +20,7 @@ from typing import Final
 from pyfly.domain import ValueObject
 
 from baton_protocol.ids import encode, is_human_id, is_typeid
-from baton_protocol.paths import InvalidPathError, validate_wire_path
+from baton_protocol.paths import InvalidPathError, normalize_document_uri, validate_wire_path
 from baton_server.shared.kernel.errors import ValidationFailed
 
 REF_LIMIT: Final = 300
@@ -48,6 +51,9 @@ class NodeType(StrEnum):
     CLAIM = "claim"
     SERVICE_ACCOUNT = "service_account"
     PROJECT = "project"
+    FINDING = "finding"
+    CITATION = "citation"
+    URI = "uri"
 
 
 class Relation(StrEnum):
@@ -66,6 +72,9 @@ class Relation(StrEnum):
     CARRIES = "baton:carries"
     RAN_ON = "baton:ranOn"
     RETRACTS = "baton:retracts"
+    WAS_QUOTED_FROM = "wasQuotedFrom"
+    HAD_PRIMARY_SOURCE = "hadPrimarySource"
+    CITES = "baton:cites"
 
 
 class Direction(StrEnum):
@@ -78,8 +87,18 @@ class Direction(StrEnum):
 
 # Nodes a result stands for, by its kind (results.result_node picks one).
 RESULT_NODES: Final = frozenset(
-    {NodeType.RESULT, NodeType.COMMIT, NodeType.RELEASE, NodeType.DEPLOYMENT, NodeType.DOCUMENT, NodeType.FILE}
+    {
+        NodeType.RESULT,
+        NodeType.COMMIT,
+        NodeType.RELEASE,
+        NodeType.DEPLOYMENT,
+        NodeType.DOCUMENT,
+        NodeType.FILE,
+        NodeType.FINDING,
+    }
 )
+# What a citation quotes from: a source outside baton, or a result (a document, dataset version or analysis).
+SOURCE_NODES: Final = RESULT_NODES | {NodeType.URI}
 
 _TYPEID_PREFIX: Final = {
     NodeType.INITIATIVE: "ini",
@@ -101,8 +120,11 @@ _TYPEID_PREFIX: Final = {
     NodeType.CLAIM: "clm",
     NodeType.SERVICE_ACCOUNT: "sva",
     NodeType.PROJECT: "prj",
+    NodeType.FINDING: "res",
+    NodeType.CITATION: "cit",
 }
 _GIT_OBJECT: Final = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+_SHA256: Final = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT_PREFIX: Final = re.compile(r"^[0-9a-f]{7,64}$")
 _ANCHOR: Final = re.compile(r"^(R[0-9]{1,4}(\.[0-9]{1,4}){0,3}|AC-[0-9]{1,5})$")
 
@@ -137,6 +159,10 @@ _ENDPOINTS: Final[dict[Relation, tuple[tuple[frozenset[NodeType], frozenset[Node
     Relation.DECIDES: ((frozenset({NodeType.DECISION}), frozenset({NodeType.RUN, NodeType.ITEM, NodeType.PROJECT})),),
     Relation.CARRIES: ((frozenset({NodeType.HANDOFF}), frozenset({NodeType.CLAIM, NodeType.ITEM, NodeType.RUN})),),
     Relation.RAN_ON: ((frozenset({NodeType.SESSION}), frozenset({NodeType.DEVICE})),),
+    # ADR 0032: a finding cites its citations; each citation was quoted from its source; the first is the primary.
+    Relation.CITES: ((frozenset({NodeType.FINDING}), frozenset({NodeType.CITATION})),),
+    Relation.WAS_QUOTED_FROM: ((frozenset({NodeType.CITATION}), SOURCE_NODES),),
+    Relation.HAD_PRIMARY_SOURCE: ((frozenset({NodeType.FINDING}), SOURCE_NODES),),
 }
 
 # What a person may link by hand (createTraceLink); every other relation is written by the fact that makes it.
@@ -145,6 +171,16 @@ EXPLICIT_RELATIONS: Final = frozenset({Relation.USED, Relation.IMPLEMENTS, Relat
 
 def _invalid(pointer: str, message: str) -> ValidationFailed:
     return ValidationFailed(message, errors=[(pointer, "invalid node")])
+
+
+def source_key(*, uri: str | None = None, doi: str | None = None) -> str:
+    """The key of a source outside baton: its normalized URI (ADR 0031), or ``doi:`` and the DOI in lowercase (DOIs
+    are case insensitive). It is what ``citations.target_key`` holds and what a ``uri`` node is the hash of."""
+    if doi is not None:
+        return f"doi:{doi.strip().lower()}"
+    if uri is None:
+        raise ValueError("a source outside baton has a URI or a DOI")
+    return normalize_document_uri(uri)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +200,11 @@ class NodeRef(ValueObject):
         if prefix is None:
             raise ValueError(f"{node_type.value} nodes are not named by a TypeID")
         return cls(node_type, encode(prefix, record_id))
+
+    @classmethod
+    def source(cls, key: str) -> NodeRef:
+        """The ``uri`` node of a source outside baton: the SHA-256 of its key (``source_key``)."""
+        return cls(NodeType.URI, hashlib.sha256(key.encode("utf-8")).hexdigest())
 
     @classmethod
     def item(cls, human_id: str) -> NodeRef:
@@ -206,6 +247,8 @@ def _fits(node_type: NodeType, node_id: str) -> bool:
         case NodeType.REQUIREMENT:
             plan, _, anchor = node_id.partition("#")
             return is_human_id(plan, "P") and _ANCHOR.match(anchor) is not None
+        case NodeType.URI:
+            return _SHA256.match(node_id) is not None
         case _:  # commit and file: a git object id
             return _GIT_OBJECT.match(node_id) is not None
 
@@ -215,7 +258,8 @@ class WalkStart(ValueObject):
     """Where a walk starts: a node, or what the ledger resolves to result nodes first (R34.3).
 
     ``commit:<7 to 64 hex digits>`` names a commit by a prefix of its SHA; ``path:<path>`` the file results recorded
-    for a repository-relative path. Every other reference is a node as it is.
+    for a repository-relative path; ``uri:<a URI>`` or ``uri:doi:<a DOI>`` the node of that cited source (R44.6).
+    Every other reference is a node as it is.
     """
 
     node: NodeRef | None = None
@@ -234,6 +278,12 @@ class WalkStart(ValueObject):
             if _COMMIT_PREFIX.match(value) is None:
                 raise _invalid("/node", "commit:<sha> takes 7 to 64 hexadecimal digits.")
             return cls(commit_prefix=value)
+        if separator and kind == NodeType.URI.value and _SHA256.match(value) is None:
+            doi = value.removeprefix("doi:") if value.startswith("doi:") else None
+            try:
+                return cls(node=NodeRef.source(source_key(uri=None if doi else value, doi=doi)))
+            except ValueError as error:
+                raise _invalid("/node", "uri:<uri> takes an absolute URI with a host, or doi:<doi>.") from error
         return cls(node=NodeRef.parse(text))
 
 

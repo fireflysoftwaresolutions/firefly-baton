@@ -14,7 +14,7 @@ from typing import Any
 
 from pyfly.container import service
 
-from baton_server.coordination.application.ports import Items, PathProject, Projects
+from baton_server.coordination.application.ports import DocumentHome, Items, PathProject, Projects, SourceInfo
 from baton_server.coordination.domain.claims import Mode
 from baton_server.coordination.domain.policy import DEFAULT_CONNECTOR_LEASE, CoordinationPolicy, Enforcement
 from baton_server.portfolio.application.api import PortfolioApi
@@ -71,6 +71,21 @@ class PortfolioProjects(Projects):
         return (await self._portfolio.roles(principal)).get(project_id)
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        return await self._portfolio.single_source(org_id, project_id)
+
+    async def document_home(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, uri: str | None = None, provider_id: str | None = None
+    ) -> DocumentHome | None:
+        found = await self._portfolio.document_identity(org_id, project_id, uri=uri, provider_id=provider_id)
+        if found is None:
+            return None
+        return DocumentHome(found.source_id, found.path_case, found.uri_key, found.provider_id)
+
+    async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None:
+        found = (await self._portfolio.source_refs(org_id, [source_id])).get(source_id)
+        return SourceInfo(found.id, found.kind, found.project_ids) if found is not None else None
+
+    async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return await self._portfolio.single_source(org_id, project_id)
 
 

@@ -34,6 +34,12 @@ class InboxKind(StrEnum):
     SESSION_ENDED = "session_ended"
     CHANGE_NOT_APPLIED = "change_not_applied"
     NOTICE = "notice"
+    ASSIGNMENT = "assignment"
+    """Work assigned to the member, or taken from them (R54.6)."""
+    CONSULTED = "consulted"
+    INFORMED = "informed"
+    LOCK_EXPIRING = "lock_expiring"
+    """An item lock the member holds is about to expire; renewable from the inbox."""
 
 
 _ACTIONS: Final[dict[InboxKind, list[str]]] = {
@@ -42,6 +48,7 @@ _ACTIONS: Final[dict[InboxKind, list[str]]] = {
     InboxKind.APPROVAL: ["open", "approve", "reject", "done"],
     InboxKind.HANDOFF: ["open", "accept", "decline", "done"],
     InboxKind.TEAM_ASSIGNMENT: ["open", "take", "done"],
+    InboxKind.LOCK_EXPIRING: ["open", "renew", "done"],
 }
 
 

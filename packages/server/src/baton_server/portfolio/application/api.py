@@ -14,20 +14,25 @@ from typing import Any
 from pyfly.container import service
 
 from baton_server.portfolio.application.access import require_scope
-from baton_server.portfolio.application.bodies import project_body, risk_authors, risk_body
+from baton_server.portfolio.application.bodies import milestone_ref, project_body, risk_authors, risk_body
 from baton_server.portfolio.application.imports import ImportHistory, PortfolioImports
-from baton_server.portfolio.application.ports import NoteFacts
+from baton_server.portfolio.application.milestones import MilestoneService
+from baton_server.portfolio.application.ports import NoteFacts, unique_places
 from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
 from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
+from baton_server.portfolio.application.sources import DocumentIdentity, SourceService
 from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, ProjectAccessChanged, ProjectArchived
 from baton_server.portfolio.domain.initiatives import Risk
 from baton_server.portfolio.domain.notes import NoteSection, section_key
-from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
+from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility, due_cutoff, is_overdue
 from baton_server.shared.kernel.errors import Forbidden, NotFound
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 
+type Body = dict[str, Any]
+
 __all__ = [
     "BindingChanged",
+    "DocumentIdentity",
     "EffectivePolicy",
     "ImportHistory",
     "InitiativeAccess",
@@ -41,9 +46,24 @@ __all__ = [
     "ProjectInfo",
     "Resolution",
     "SourceBinding",
+    "SourceRef",
+    "due_cutoff",
+    "is_overdue",
     "risk_authors",
     "risk_body",
+    "unique_places",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRef:
+    """A source as other contexts name it: its kind, the name the portfolio shows (its display URL), and the projects
+    its live bindings name (a session's place, ADR 0044 decision 11)."""
+
+    id: uuid.UUID
+    kind: str
+    name: str
+    project_ids: frozenset[uuid.UUID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,13 +112,66 @@ class SourceBinding:
     project_id: uuid.UUID
     source_kind: str
     archived: bool
+    base_uri: str | None = None
+    """A folder's synced library (``Source.base_uri``): its claims share the library's scope (ADR 0031, D75)."""
 
 
 @service
 class PortfolioApi:
-    def __init__(self, service: PortfolioService) -> None:
+    def __init__(
+        self,
+        service: PortfolioService,
+        milestones: MilestoneService | None = None,
+        sources: SourceService | None = None,
+    ) -> None:
         self._service = service
         self._imports = PortfolioImports(service)
+        self._milestones = milestones
+        self._sources = sources
+
+    # -- milestones (R58.5) ------------------------------------------------------------------------------------------
+
+    def _milestone_service(self) -> MilestoneService:
+        if self._milestones is None:
+            raise LookupError("PortfolioApi was built without its milestones")
+        return self._milestones
+
+    async def require_milestone(self, principal: Principal, milestone_id: uuid.UUID, *, project_id: uuid.UUID) -> None:
+        """422 unless the milestone is one of the project's (an item or a plan names at most one)."""
+        await self._milestone_service().require_milestone(principal, milestone_id, project_id=project_id)
+
+    async def milestone_refs(self, org_id: uuid.UUID, milestone_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Body]:
+        """The contract's ``MilestoneRef`` bodies of these milestones; unknown ids are absent."""
+        if self._milestones is None or not milestone_ids:
+            return {}
+        found = await self._milestones.many(org_id, milestone_ids)
+        return {milestone.id: milestone_ref(milestone) for milestone in found.values()}
+
+    async def next_milestones(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Body]:
+        """Each project's next open milestone as a ``MilestoneRef`` (by due date, then name)."""
+        if self._milestones is None or not project_ids:
+            return {}
+        found = await self._milestones.next_open(org_id, project_ids)
+        return {project_id: milestone_ref(milestone) for project_id, milestone in found.items()}
+
+    async def project_time_zones(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, str | None]:
+        """Each project's own time zone (None: the organization's) for its due dates (D148)."""
+        found = await self._service.projects_by_id(org_id, project_ids)
+        return {project.id: project.time_zone for project in found.values()}
+
+    # -- documents (ADR 0031) ----------------------------------------------------------------------------------------
+
+    async def document_identity(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, uri: str | None = None, provider_id: str | None = None
+    ) -> DocumentIdentity | None:
+        """The registered documents library of the project that holds a document named by its URI or its
+        provider id, how the library compares paths, and the alias that pairs them; None when no library of the
+        project holds it (claim alias resolution, one claim scope per library)."""
+        if self._sources is None:
+            raise LookupError("PortfolioApi was built without its sources")
+        return await self._sources.document_identity(org_id, project_id, uri=uri, provider_id=provider_id)
 
     async def roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
         """Every project the caller may see and the caller's role on it (C-SN-03)."""
@@ -106,6 +179,31 @@ class PortfolioApi:
 
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._service.access.visible(principal)
+
+    async def team_projects(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[ProjectInfo]:
+        """The projects the team owns, archived ones included, by key then id (a team is archived only once none of
+        them is active, R59.1)."""
+        return [ProjectInfo.of(project, None) for project in await self._service.access.team_projects(org_id, team_id)]
+
+    async def projects_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+        """For each member, the projects that are not archived where they hold a role through the project's team or a
+        grant (never organization-wide visibility or the admin role): who shares a project with whom (D152)."""
+        return await self._service.access.projects_of_members(org_id, member_ids)
+
+    async def members_with_role(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        role: ProjectRole,
+        *,
+        among: Collection[uuid.UUID] | None = None,
+    ) -> frozenset[uuid.UUID]:
+        """The active members who hold at least ``role`` on the project through its team or a grant (step approvers,
+        R37.9; who may work in it, R54.1), restricted to ``among`` when given. Organization admins are not listed
+        unless the project's team or a grant names them."""
+        return await self._service.access.members_with_role(org_id, project_id, role, among)
 
     async def require_project(
         self,
@@ -138,7 +236,12 @@ class PortfolioApi:
         project = projects.get(binding.project_id)
         if project is None:
             return None
-        return SourceBinding(binding.project_id, source.kind.value, archived=project.status is ProjectStatus.ARCHIVED)
+        return SourceBinding(
+            binding.project_id,
+            source.kind.value,
+            archived=project.status is ProjectStatus.ARCHIVED,
+            base_uri=source.base_uri,
+        )
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         """The source of a project with exactly one binding (a resource named by its project), else None."""
@@ -150,6 +253,14 @@ class PortfolioApi:
         """The contract's ``Project`` bodies of the projects among ``project_ids`` the caller may see."""
         return {
             view.project.id: project_body(view) for view in await self._service.project_views(principal, project_ids)
+        }
+
+    async def source_refs(self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, SourceRef]:
+        """Each known source of the batch with its kind, name and bound projects; unknown ids are absent."""
+        found = await self._service.sources_with_bindings(org_id, source_ids)
+        return {
+            source.id: SourceRef(source.id, source.kind.value, source.display_url, projects)
+            for source, projects in found
         }
 
     async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:

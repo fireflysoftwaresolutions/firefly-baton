@@ -10,18 +10,22 @@ with their body, ``Page`` results from ``page_of``.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
+from baton_server.inbox.domain.events import Decider, TakeFor
+from baton_server.shared.kernel.assignment import Assignment, Holder, WorkLimits
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.domain.comments import Comment
-from baton_server.work.domain.items import Bucket, ItemState, ItemType, WorkItem
+from baton_server.work.domain.items import Bucket, ItemState, ItemType, Priority, WorkItem
 from baton_server.work.domain.labels import Label
 from baton_server.work.domain.plans import Plan, PlanKind, PlanState, Revision
 from baton_server.work.domain.search import DocumentKind, SearchDocument
@@ -39,6 +43,7 @@ class ItemSort(StrEnum):
     UPDATED = "updated"  # updated_at descending
     DUE = "due"  # due_date ascending, items without a due date last
     CREATED = "created"  # created_at descending
+    RANK = "rank"  # board_rank ascending (COLLATE "C"), then id: the board's shared order (D150)
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +71,19 @@ class ItemQuery:
     sort: ItemSort = ItemSort.PRIORITY
     template_ref: str | None = None
     """Items that follow exactly this template version (``work_items_template_ix``)."""
+    plan_id: uuid.UUID | None = None
+    milestone_id: uuid.UUID | None = None
+    assignee_team_id: uuid.UUID | None = None
+    assignee_agent_id: uuid.UUID | None = None
+    accountable_member_id: uuid.UUID | None = None
+    unassigned: bool | None = None
+    """True: items with no member, team or agent responsible; False: items with one."""
+    priority: Priority | None = None
+    due_before: dt.date | None = None
+    """Open items whose due date is before this date (``due_within_days``)."""
+    states: frozenset[ItemState] | None = None
+    done_since: dt.datetime | None = None
+    """A board's window: open items, and done items closed since this moment; canceled ones never."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +98,33 @@ class ItemCounts:
     open: int
     now: int
     done: int
+
+
+@dataclass(frozen=True, slots=True)
+class BoardRow:
+    """What a board groups of an item: its column, rank and the keys of its lanes (``board_rows``)."""
+
+    id: uuid.UUID
+    state: ItemState
+    rank: str
+    project_id: uuid.UUID | None
+    plan_id: uuid.UUID | None
+    milestone_id: uuid.UUID | None
+    priority: Priority
+    assignee_member_id: uuid.UUID | None
+    assignee_agent_id: uuid.UUID | None
+    assignee_team_id: uuid.UUID | None
+    due_date: dt.date | None
+
+
+@dataclass(frozen=True, slots=True)
+class MilestoneCounts:
+    """A milestone's items (R58.5): total, done, open per state and overdue."""
+
+    total: int = 0
+    done: int = 0
+    open_by_state: Mapping[str, int] = dataclasses.field(default_factory=dict[str, int])
+    overdue: int = 0
 
 
 class WorkItemRepository(Protocol):
@@ -146,6 +191,34 @@ class WorkItemRepository(Protocol):
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID], limit: int
     ) -> Page[WorkItem]:
         """The member's open items in bucket Now of those projects, priority first (the briefing, R29.4)."""
+        ...
+
+    async def set_rank(self, org_id: uuid.UUID, item_id: uuid.UUID, rank: str) -> None:
+        """Write ``board_rank`` only: a position-only move changes no version (``item.reranked``, D150)."""
+        ...
+
+    async def board_rows(self, org_id: uuid.UUID, query: ItemQuery, *, limit: int) -> Sequence[BoardRow]:
+        """The rows a board groups: the items the query matches in ``(board_rank, id)`` order, at most ``limit``."""
+        ...
+
+    async def milestone_counts(
+        self,
+        org_id: uuid.UUID,
+        milestone_ids: Collection[uuid.UUID],
+        *,
+        today: dt.date,
+        visible_projects: Collection[uuid.UUID],
+    ) -> Mapping[uuid.UUID, MilestoneCounts]:
+        """Each milestone's items in the visible projects (``work_items_milestone_ix``); overdue: open items due
+        before ``today``. Milestones without an item are absent."""
+        ...
+
+    async def open_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[WorkItem]:
+        """Open items of those projects (every project when None) whose responsible is one of these people or one
+        of their agents (``assignee_member_id``), by human id: the work to hand over when people leave a team or a
+        project moves."""
         ...
 
 
@@ -230,6 +303,68 @@ class PlanRepository(Protocol):
         ...
 
     async def revision(self, org_id: uuid.UUID, plan_id: uuid.UUID, version: int) -> Revision | None: ...
+    async def save_settings(self, plan: Plan, *, based_on_settings: int) -> None:
+        """Update the owner and the settings ``WHERE settings_version = based_on_settings`` (``StaleVersion`` with
+        the stored one); never the body's ``current_version`` or its approval (R26.9)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class WipLimit:
+    """A board's WIP limit of one column, optionally per lane (R57.6, D140)."""
+
+    state: ItemState
+    limit: int
+    lane_limit: int | None = None
+    version: int = 1
+
+
+class BoardScopeKind(StrEnum):
+    PROJECT = "project"
+    PLAN = "plan"
+    TEAM = "team"
+
+
+class BoardLimitRepository(Protocol):
+    """``board_wip_limits``: one row per board and column."""
+
+    async def limits(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> Sequence[WipLimit]:
+        """The board's limits in state order."""
+        ...
+
+    async def replace(
+        self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, limits: Sequence[WipLimit]
+    ) -> int:
+        """Replace the board's rows in one statement batch: rows not named are deleted; answers the new highest
+        version (``BoardLimits.version``)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class LoadCount:
+    """A person's open work they or their agents are responsible for, in the projects the reader may see."""
+
+    items: int = 0
+    steps: int = 0
+
+    @property
+    def open(self) -> int:
+        return self.items + self.steps
+
+
+class WorkLoad(Protocol):
+    """Load counted when read, never stored (D152), and the item lock's renewal cause (claims.md P4)."""
+
+    async def load(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, visible_projects: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, LoadCount]:
+        """Each person's open items and open steps (their own and their agents'); people with nothing open are
+        absent."""
+        ...
+
+    async def record_lock_renewal(self, org_id: uuid.UUID, item_id: uuid.UUID, cause: str) -> None:
+        """``work_items.lock_renewed_by``: written in the renewal's unit, no version change."""
+        ...
 
 
 class LabelRepository(Protocol):
@@ -332,6 +467,13 @@ class ItemLocks(Protocol):
     ) -> ItemLock: ...
     async def release_item_lock(self, principal: Principal, *, item_id: uuid.UUID, reason: str) -> bool: ...
     async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, ItemLock]: ...
+    async def renew_lock_by_action(self, principal: Principal, *, item_id: uuid.UUID) -> bool:
+        """In the unit of any write of the item: renews its lock when the writer holds it (claims.md P4)."""
+        ...
+
+    async def renew_item_lock(self, principal: Principal, *, item_id: uuid.UUID) -> object:
+        """``renewItemLock``: 409 ``claim-no-longer-held`` once the lock ran out, 403 for anyone but its holder."""
+        ...
 
 
 class MemberSummary(Protocol):
@@ -343,6 +485,42 @@ class MemberSummary(Protocol):
     def former(self) -> bool: ...
 
 
+class AgentFacts(Protocol):
+    """What the assignment rule reads of an agent (identity's ``Agent``): its person, capabilities and capacity."""
+
+    @property
+    def id(self) -> uuid.UUID: ...
+    @property
+    def member_id(self) -> uuid.UUID | None: ...
+    @property
+    def capabilities(self) -> tuple[str, ...]: ...
+    @property
+    def capacity(self) -> int: ...
+
+
+class Availability(Protocol):
+    @property
+    def away(self) -> bool: ...
+    @property
+    def until(self) -> dt.date | None: ...
+
+
+class PersonFacts(Protocol):
+    """Identity's ``WorkFacts``: a person's capacity, capabilities and whether they are away today."""
+
+    @property
+    def capacity(self) -> int: ...
+    @property
+    def capabilities(self) -> tuple[str, ...]: ...
+    @property
+    def availability(self) -> Availability: ...
+
+
+class OrganizationFacts(Protocol):
+    @property
+    def time_zone(self) -> str | None: ...
+
+
 class Directory(Protocol):
     """The identity context's read side (``IdentityApi``)."""
 
@@ -351,6 +529,21 @@ class Directory(Protocol):
     ) -> Mapping[uuid.UUID, MemberSummary]: ...
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, Any]:
+        """The member's teams (and its role in each)."""
+        ...
+
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, AgentFacts]: ...
+    async def work_facts(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonFacts]:
+        """Capacity, capabilities and availability of each active person, for routing work; never shown as is."""
+        ...
+
+    async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """The member's agents (a distribution's candidates beside their person)."""
+        ...
+
+    async def work_limits(self, org_id: uuid.UUID) -> WorkLimits: ...
+    async def organization(self, org_id: uuid.UUID) -> OrganizationFacts: ...
 
 
 class MentionTarget(Protocol):
@@ -360,8 +553,48 @@ class MentionTarget(Protocol):
     def team_id(self) -> uuid.UUID | None: ...
 
 
+class Addressed(Protocol):
+    @property
+    def member_id(self) -> uuid.UUID | None: ...
+
+
+class TakeRequest(Protocol):
+    """The inbox's take request as work reads it: who asked (a person, or an agent), and its current decider."""
+
+    @property
+    def id(self) -> uuid.UUID: ...
+    @property
+    def from_member_id(self) -> uuid.UUID: ...
+    @property
+    def from_agent_id(self) -> uuid.UUID | None: ...
+    @property
+    def to(self) -> Addressed: ...
+
+
 class Inbox(Protocol):
-    """The inbox context's delivery (``inbox.application.api.InboxApi``): mentions (R37.4) and notifications (R37.5)."""
+    """The inbox context's delivery (``inbox.application.api.InboxApi``): mentions (R37.4), notifications (R37.5)
+    and take requests (D139)."""
+
+    async def open_take(
+        self,
+        principal: Principal,
+        *,
+        unit: str,
+        title: str,
+        project_id: uuid.UUID | None,
+        decider: Decider,
+        take_for: TakeFor,
+        note: str | None,
+    ) -> TakeRequest: ...
+    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[TakeRequest]: ...
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[uuid.UUID]: ...
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int: ...
+    async def withdraw_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int: ...
+    async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[Any]) -> list[dict[str, Any]]:
+        """The contract's ``Request`` bodies (a take's answer carries its request)."""
+        ...
 
     async def mention(
         self,
@@ -423,3 +656,62 @@ class Sessions(Protocol):
     async def session_branch(self, principal: Principal, session_id: uuid.UUID) -> str | None:
         """The caller's own session's current branch; ``NotFound`` for a session that is not the caller's."""
         ...
+
+
+class RunStep(Protocol):
+    """Execution's ``PlanStep``: a step of one of the plan's runs, with its roles."""
+
+    @property
+    def run_id(self) -> uuid.UUID: ...
+    @property
+    def item_id(self) -> uuid.UUID | None: ...
+    @property
+    def step_id(self) -> uuid.UUID: ...
+    @property
+    def number(self) -> int: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def state(self) -> str: ...
+    @property
+    def kind_of_work(self) -> str | None: ...
+    @property
+    def estimate_minutes(self) -> int | None: ...
+    @property
+    def version(self) -> int: ...
+    @property
+    def responsible(self) -> Holder | None: ...
+    @property
+    def accountable(self) -> uuid.UUID | None: ...
+    @property
+    def consulted(self) -> frozenset[Holder]: ...
+    @property
+    def informed(self) -> frozenset[Holder]: ...
+    @property
+    def project_id(self) -> uuid.UUID | None: ...
+
+
+class RunWork(Protocol):
+    @property
+    def steps(self) -> Sequence[RunStep]: ...
+    @property
+    def run_ids(self) -> Sequence[uuid.UUID]: ...
+
+
+class PlanRuns(Protocol):
+    """The execution context's runs of a plan (``ExecutionApi``), bound when first used."""
+
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID) -> RunWork: ...
+    async def move_runs_to_plan(
+        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+    ) -> Sequence[uuid.UUID]: ...
+    async def assign_step_for_distribution(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        responsible: Holder | None,
+        *,
+        reason: TextField | None,
+        distribution_id: uuid.UUID,
+    ) -> Assignment: ...

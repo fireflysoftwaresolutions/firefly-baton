@@ -1,5 +1,5 @@
-"""The ledger's records as the contract writes them (``Result``, ``ResultCheck``, ``Approval``, ``TraceEdge``,
-``TracePage``, ``AccountingTime``, ``EstimatesReport``), shared by REST and MCP.
+"""The ledger's records as the contract writes them (``Result``, ``ResultCheck``, ``Approval``, ``Finding``,
+``Citation``, ``TraceEdge``, ``TracePage``, ``AccountingTime``, ``EstimatesReport``), shared by REST and MCP.
 
 Each answer reads the references it names in one batch (``References.book``); free text comes as
 ``AuthoredText`` with the frame agents receive. Ids are TypeIDs, details keep only the fields a kind has.
@@ -8,8 +8,8 @@ Each answer reads the references it names in one batch (``References.book``); fr
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
-from typing import Any
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, cast
 
 from pyfly.container import service
 
@@ -21,14 +21,17 @@ from baton_server.ledger.application.views import (
     EdgeView,
     EstimatesView,
     ExportView,
+    FindingView,
     NodeView,
     ResultView,
     TimeView,
     TraceView,
 )
 from baton_server.ledger.domain.accounting import Figure
-from baton_server.ledger.domain.approvals import Approval
+from baton_server.ledger.domain.approvals import Approval, EvidenceKind
 from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.findings import Citation
+from baton_server.ledger.domain.marks import Mark
 from baton_server.ledger.domain.results import Result
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.events import TextField
@@ -40,6 +43,7 @@ type Body = dict[str, Any]
 
 SUMMARY_LIMIT = 2_000
 REASON_LIMIT = 2_000
+STATEMENT_LIMIT = 2_000
 
 
 def _id(prefix: str, value: uuid.UUID | None) -> str | None:
@@ -55,13 +59,59 @@ def _authored(text: TextField | None, book: ReferenceBook, limit: int) -> Body |
 
 
 def details_body(result: Result) -> Body:
-    """The kind's fields, with the repository and the commit author as TypeIDs."""
-    body = result.details.to_json()
-    if result.details.repository is not None:
-        body["repository"] = encode("src", result.details.repository)
-    if result.details.author is not None:
-        body["author"] = encode("mbr", result.details.author)
-    return body
+    """The kind's fields as the contract names them: repository, author, inputs and decision as TypeIDs."""
+    return result.details.to_wire()
+
+
+def evidence_body(check: Check) -> Body:
+    """The kind's evidence as its schema reads it: a fact check's citations by ``cit_`` TypeID, with the hash of the
+    passage found now (never the passage)."""
+    if check.kind != "fact_check":
+        return dict(check.evidence)
+    rows = cast("list[Mapping[str, Any]]", check.evidence.get("citations") or [])
+    citations: list[Body] = []
+    for row in rows:
+        entry: Body = {"citation": encode("cit", uuid.UUID(str(row["citation"]))), "outcome": row["outcome"]}
+        if row.get("observed_sha256") is not None:
+            entry["observed_quote_sha256"] = row["observed_sha256"]
+        if row.get("http_status") is not None:
+            entry["http_status"] = row["http_status"]
+        citations.append(entry)
+    return {"citations": citations}
+
+
+def mark_body(mark: Mark) -> Body:
+    return {"mark": mark.kind.value, "because": mark.because, "since": format_time(mark.since)}
+
+
+def citation_body(citation: Citation) -> Body:
+    """``Citation``: the target, the client's retrieval report, the quote as erasable texts (null once erased or when
+    the organization keeps hashes only), the hash baton computed and the latest fact check."""
+    quote: Body | None = None
+    if citation.exact is not None:
+        quote = {"type": "TextQuoteSelector", "exact": citation.exact.text}
+        if citation.prefix is not None:
+            quote["prefix"] = citation.prefix.text
+        if citation.suffix is not None:
+            quote["suffix"] = citation.suffix.text
+    target = citation.target
+    return {
+        "id": encode("cit", citation.id),
+        "ordinal": citation.ordinal,
+        "uri": target.uri,
+        "doi": target.doi,
+        "result": _id("res", target.result_id),
+        "part": dict(citation.part) if citation.part is not None else None,
+        "retrieved_at": format_time(citation.retrieved_at),
+        "etag": citation.etag,
+        "last_modified": citation.last_modified,
+        "quote": quote,
+        "quote_sha256": citation.quote_sha256,
+        "archive_url": citation.archive_url,
+        "archive_datetime": format_time(citation.archive_at) if citation.archive_at is not None else None,
+        "latest_check": citation.latest_outcome.value if citation.latest_outcome is not None else None,
+        "latest_check_at": format_time(citation.latest_checked_at) if citation.latest_checked_at is not None else None,
+    }
 
 
 def check_body(check: Check, book: ReferenceBook) -> Body:
@@ -74,6 +124,10 @@ def check_body(check: Check, book: ReferenceBook) -> Body:
         "summary": _authored(check.summary, book, SUMMARY_LIMIT),
         "ran_by": book.attribution(_ran_by(check), check.ran_at),
         "ran_at": format_time(check.ran_at),
+        "kind": check.kind,
+        **({"kind_ref": check.kind_ref} if check.kind_ref is not None else {}),
+        "evidence": evidence_body(check),
+        "independent": check.independent,
     }
 
 
@@ -90,7 +144,10 @@ def approval_body(approval: Approval, target_ref: str, book: ReferenceBook) -> B
         "target": target_ref,
         "verdict": approval.verdict.value,
         "covers_version": approval.covers_version,
-        "evidence": [encode("chk", check) for check in approval.evidence_check_ids],
+        "evidence": [
+            encode("res" if approval.evidence_kind is EvidenceKind.RESULT else "chk", record)
+            for record in approval.evidence
+        ],
         "reason": _authored(approval.reason, book, REASON_LIMIT),
         "approver": book.attribution(approval.approver, approval.created_at),
         "self_approved_single_member": approval.self_approved_single_member,
@@ -156,7 +213,39 @@ class LedgerBodies:
             "self_approved_single_member": result.self_approved_single_member,
             "recorded_at": format_time(result.recorded_at),
             "version": result.version,
+            **({"kind_ref": result.kind_ref} if result.kind_ref is not None else {}),
+            "marks": [mark_body(mark) for mark in view.marks],
         }
+
+    async def findings(self, org_id: uuid.UUID, views: Sequence[FindingView]) -> list[Body]:
+        """``Finding``: its result, the statement as authored text, and its citations in ordinal order."""
+        authors = [v.finding.statement.author_member_id for v in views if v.finding.statement is not None]
+        book = await self._references.book(
+            org_id,
+            attributions=_attributions([v.result for v in views]),
+            members=[*_authors([v.result for v in views]), *(a for a in authors if a)],
+        )
+        bodies: list[Body] = []
+        for view in views:
+            finding = view.finding
+            statement = _authored(finding.statement, book, STATEMENT_LIMIT)
+            bodies.append(
+                {
+                    "result": self._result(view.result, book),
+                    "statement": statement or {"text": "", "author": None},
+                    "confidence": finding.confidence.value if finding.confidence is not None else None,
+                    "topic": finding.topic,
+                    "citations": [citation_body(c) for c in sorted(finding.citations, key=lambda c: c.ordinal)],
+                    "used_by": [encode("res", result_id) for result_id in view.used_by],
+                }
+            )
+        return bodies
+
+    async def finding(self, view: FindingView) -> Body:
+        return (await self.findings(view.finding.org_id, [view]))[0]
+
+    async def finding_page(self, org_id: uuid.UUID, page: Page[FindingView]) -> Body:
+        return {"items": await self.findings(org_id, page.items), "next_cursor": page.next_cursor}
 
     async def result(self, view: ResultView) -> Body:
         return (await self.results(view.result.org_id, [view]))[0]

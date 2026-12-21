@@ -16,13 +16,20 @@ from typing import Any
 from pyfly.container import service
 
 from baton_server.ledger.application.accounting import AccountingService
-from baton_server.ledger.application.bodies import LedgerBodies
+from baton_server.ledger.application.bodies import LedgerBodies, mark_body
 from baton_server.ledger.application.commands import RecordResult
 from baton_server.ledger.application.ports import IntervalQuery, IntervalStore, TraceEdge, TraceGraph
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.views import Contribution, ResultView
 from baton_server.ledger.domain.accounting import WorkContext, clip, figure
-from baton_server.ledger.domain.approvals import ApprovalRules, Producer, TargetKind, Verdict, self_approved
+from baton_server.ledger.domain.approvals import (
+    ApprovalRules,
+    EvidenceKind,
+    Producer,
+    TargetKind,
+    Verdict,
+    self_approved,
+)
 from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -35,6 +42,7 @@ EARLIEST = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
 __all__ = [
     "ApprovalRules",
     "Contribution",
+    "EvidenceKind",
     "HeldClaim",
     "LedgerApi",
     "NodeRef",
@@ -164,10 +172,16 @@ class LedgerApi:
         reason: str | None = None,
         covers_version: int | None = None,
         session_id: uuid.UUID | None = None,
+        evidence_kind: EvidenceKind = EvidenceKind.CHECK,
+        requires_checks: bool | None = None,
+        as_person: bool = False,
     ) -> dict[str, Any]:
-        """Execution's ``approveStep`` in the caller's unit: the ledger's approval rules with the step's kind of
-        work, ``approval.recorded``, and the contract's ``Approval`` body (403 ``self-approval`` for the producer).
-        ``run_id`` names the run the step belongs to; the run's missing approvals follow from the approvals rows."""
+        """``approveStep`` and an answered step approval request, in the caller's unit: the ledger's approval rules
+        with the step's kind of work, ``approval.recorded``, and the contract's ``Approval`` body. The member a
+        caller names as producer answers 403 ``self-approval``; a producer of the step's own results or checks, or
+        their session, 409 ``self-approval`` (D127). ``evidence`` is checks, or with ``evidence_kind`` result the
+        step's results where ``requires_checks`` is False (D124); ``as_person`` counts a host-confirmed chat answer
+        as the person's. ``run_id`` names the run the step belongs to."""
         view = await self._results.approve_step(
             principal,
             step_id=step_id,
@@ -179,8 +193,28 @@ class LedgerApi:
             reason=reason,
             covers_version=covers_version,
             session_id=session_id,
+            evidence_kind=evidence_kind,
+            requires_checks=requires_checks,
+            as_person=as_person,
         )
         return await self._bodies.approval(view)
+
+    async def step_producers(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
+        """The members and sessions that produced a step's live results or the checks on them: they never approve
+        the step (R33.6, D127), so its approval requests are not sent to them."""
+        results, checks = await self._results.step_producers(org_id, step_id, project_id)
+        members = {r.member_id for r in results} | {c.ran_by_member_id for c in checks}
+        sessions = {r.session_id for r in results} | {c.ran_by_session_id for c in checks}
+        return frozenset(m for m in members if m is not None), frozenset(s for s in sessions if s is not None)
+
+    async def step_marks(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> list[dict[str, Any]]:
+        """``Step.marks`` as the contract's ``ResultMark`` bodies (OQ-81, ADR 0043 decision 10): computed when read
+        from the results the step produced and what they were derived from."""
+        return [mark_body(mark) for mark in await self._results.step_marks(org_id, step_id, project_id)]
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         """The SHAs of the session's live commit results, oldest first (the session log line, R27.1)."""

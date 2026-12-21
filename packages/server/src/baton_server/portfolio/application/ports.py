@@ -17,14 +17,15 @@ Conventions every repository follows:
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
+from baton_server.portfolio.domain.milestones import Milestone, MilestoneState
 from baton_server.portfolio.domain.notes import NoteSection, SectionName
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
@@ -73,6 +74,10 @@ class ProjectRepository(Protocol):
 
     async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]: ...
     async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]: ...
+    async def lock(self, org_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        """``SELECT … FOR UPDATE`` of the project row: what a count under the project's lock waits on (its
+        milestones, at most 200)."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +122,12 @@ class DocumentAliasRepository(Protocol):
     """``document_aliases``: one provider id per URI key of a source (``document_aliases_uri_uq``)."""
 
     async def by_uri(self, org_id: uuid.UUID, source_id: uuid.UUID, uri_key: str) -> DocumentAlias | None: ...
+    async def by_provider_id(
+        self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID], provider_id: str
+    ) -> DocumentAlias | None:
+        """The alias of one of these libraries that pairs this provider id, oldest first."""
+        ...
+
     async def add(self, alias: DocumentAlias) -> None:
         """Insert; raises ``AliasConflict`` (portfolio.domain.corpus) when another request paired the URI first."""
         ...
@@ -283,6 +294,24 @@ class NoteFacts:
     active_claims: int
     branches: tuple[str, ...] = ()
     latest_commits: tuple[str, ...] = ()
+    places: tuple[Mapping[str, Any], ...] = ()
+    """Where the live sessions work, as ``WorkPlace`` bodies (a source and a part each), without repeats."""
+
+
+def unique_places(places: Iterable[Mapping[str, Any]]) -> tuple[Mapping[str, Any], ...]:
+    """The places in their first order, each once (ADR 0047): a place is its source's id and its part's kind and
+    label; a session that names none adds nothing."""
+    seen: set[tuple[object, object, object]] = set()
+    kept: list[Mapping[str, Any]] = []
+    for place in places:
+        source = place.get("source") or {}
+        part = place.get("part") or {}
+        key = (source.get("id"), part.get("kind"), part.get("label"))
+        if key == (None, None, None) or key in seen:
+            continue
+        seen.add(key)
+        kept.append(place)
+    return tuple(kept)
 
 
 class NoteFactsSource(Protocol):
@@ -317,3 +346,78 @@ class Mentions(Protocol):
         project_id: uuid.UUID | None,
         ref: str,
     ) -> None: ...
+
+
+class MilestoneRepository(Protocol):
+    """``milestones``: versioned, never deleted; a name unique in its project after NFC (``milestones_name_uq``)."""
+
+    async def get(self, org_id: uuid.UUID, milestone_id: uuid.UUID) -> Milestone | None: ...
+    async def add(self, milestone: Milestone) -> None:
+        """Raises ``MilestoneNameTaken`` when the project has a milestone of this name."""
+        ...
+
+    async def save(self, milestone: Milestone, *, based_on: int) -> None:
+        """``WHERE version = based_on`` (``StaleVersion`` with the stored one); ``MilestoneNameTaken`` on a rename."""
+        ...
+
+    async def list(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, state: MilestoneState | None, page: PageRequest
+    ) -> Page[Milestone]:
+        """Ordered by due date (none last), then name, then id."""
+        ...
+
+    async def by_name(self, org_id: uuid.UUID, project_id: uuid.UUID, name: str) -> Milestone | None: ...
+    async def count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        """Every milestone of the project, counted under the project row's lock (at most 200)."""
+        ...
+
+    async def next_open(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
+        """Each project's next open milestone by due date (none last), then name (``milestones_next_ix``)."""
+        ...
+
+    async def many(self, org_id: uuid.UUID, milestone_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]: ...
+
+
+class MilestoneCounts(Protocol):
+    """Work's counts of a milestone's items, over the projects the reader may see."""
+
+    @property
+    def total(self) -> int: ...
+    @property
+    def done(self) -> int: ...
+    @property
+    def open_by_state(self) -> Mapping[str, int]: ...
+    @property
+    def overdue(self) -> int: ...
+
+
+class MilestoneProgress(Protocol):
+    """The work context's items of milestones (bound when first used: work depends on the portfolio)."""
+
+    async def milestone_counts(
+        self, principal: Principal, milestone_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, MilestoneCounts]: ...
+    async def open_milestone_items(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, milestone_id: uuid.UUID
+    ) -> Sequence[str]:
+        """The human ids of the milestone's open items, by human id."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Blocking:
+    """What keeps a project from being archived (R58.4): held claims, item locks and running or blocked runs."""
+
+    claims: tuple[uuid.UUID, ...] = ()
+    locks: tuple[str, ...] = ()
+    runs: tuple[uuid.UUID, ...] = ()
+
+    @property
+    def empty(self) -> bool:
+        return not (self.claims or self.locks or self.runs)
+
+
+class WorkInFlight(Protocol):
+    """Coordination's held claims and locks and execution's running runs of a project (bound when first used)."""
+
+    async def blocking(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Blocking: ...

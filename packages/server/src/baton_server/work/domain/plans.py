@@ -24,7 +24,7 @@ from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.versions import require_version
-from baton_server.work.domain.values import bounded_text, require_reason
+from baton_server.work.domain.values import UNSET, Unset, bounded_text, require_reason
 
 BODY_LIMIT: Final = 200_000
 HEADING_LIMIT: Final = 300
@@ -32,6 +32,8 @@ _ID: Final = r"(R\d{1,4}(?:\.\d{1,4})?|AC-\d{1,5})"
 _HEADING: Final = re.compile(rf"^ {{0,3}}#{{1,6}}\s+{_ID}(?=[\s:.,)\-]|$)[\s:.\-]*(.*?)\s*#*\s*$")
 _BULLET: Final = re.compile(rf"^\s*(?:[-*+]|\d+[.)])\s+\*\*{_ID}\*\*[\s:.\-]*(.*?)\s*$")
 _FENCE: Final = re.compile(r"^\s{0,3}(```|~~~)")
+SETTINGS_REASON_MINIMUM: Final = 10
+SETTINGS_REASON_MAXIMUM: Final = 500
 
 
 class PlanKind(StrEnum):
@@ -122,6 +124,76 @@ class Plan(AggregateRoot[uuid.UUID]):
     """The member of the last revision that changed the body: the body's author, who may not approve it."""
     imported: bool = False
     anchors: dict[str, Anchor] = field(default_factory=dict[str, Anchor])
+    owner_member_id: uuid.UUID | None = None
+    """The one member who answers for the plan's work (R26.8); none for an ADR or a doc, which hold no work."""
+    open_to_take: bool = False
+    """People may take its unassigned work at once (R56.1)."""
+    default_accountable_member_id: uuid.UUID | None = None
+    """The accountable of its steps when they name none; the owner when unset."""
+    milestone_id: uuid.UUID | None = None
+    settings_version: int = 1
+    """The settings' own version: a settings change never touches the body's version or its approval (R26.9)."""
+
+    @property
+    def holds_work(self) -> bool:
+        """Plans, specs, spikes and bug fixes hold work; ADRs and docs do not (ADR 0044 decision 1)."""
+        return self.kind not in (PlanKind.ADR, PlanKind.DOC)
+
+    def require_work(self) -> None:
+        if not self.holds_work:
+            raise ValidationFailed(
+                f"A {self.kind.value} holds no work; only plans, specs, spikes and bug fixes do.",
+                errors=[("/plan", "holds no work")],
+            )
+        self._refuse_if_superseded("add work")
+
+    def change_settings(
+        self,
+        *,
+        based_on: int | None,
+        owner: uuid.UUID | Unset | None = UNSET,
+        open_to_take: bool | Unset = UNSET,
+        default_accountable: uuid.UUID | Unset | None = UNSET,
+        milestone: uuid.UUID | Unset | None = UNSET,
+        reason: TextField | None = None,
+    ) -> list[DomainEvent]:
+        """``updatePlanSettings``: its own version (``settings_version``), never the body's or its approval
+        (R26.9); a new owner needs a reason of 10 to 500 characters and is journaled apart (``plan.owner_changed``)."""
+        if not self.holds_work:
+            raise ValidationFailed(
+                f"A {self.kind.value} has no settings; only plans, specs, spikes and bug fixes do.",
+                errors=[("/plan", "no settings")],
+            )
+        self._refuse_if_superseded("change settings")
+        next_version = require_version(self.settings_version, based_on)
+        events: list[DomainEvent] = []
+        if isinstance(owner, uuid.UUID) and owner != self.owner_member_id:
+            why = require_reason(reason, minimum=SETTINGS_REASON_MINIMUM)
+            if len(why.text) > SETTINGS_REASON_MAXIMUM:
+                raise ValidationFailed(
+                    "A reason has at most 500 characters.", errors=[("/reason", "at most 500 characters")]
+                )
+            payload = {"from": str(self.owner_member_id) if self.owner_member_id else None, "to": str(owner)}
+            events.append(DomainEvent("plan.owner_changed", "plan", self.id, payload, (why,)))
+            self.owner_member_id = owner
+        changed: dict[str, Any] = {}
+        if not isinstance(open_to_take, Unset) and open_to_take != self.open_to_take:
+            self.open_to_take = open_to_take
+            changed["open_to_take"] = open_to_take
+        if not isinstance(default_accountable, Unset) and default_accountable != self.default_accountable_member_id:
+            self.default_accountable_member_id = default_accountable
+            changed["default_accountable"] = str(default_accountable) if default_accountable else None
+        if not isinstance(milestone, Unset) and milestone != self.milestone_id:
+            self.milestone_id = milestone
+            changed["milestone"] = str(milestone) if milestone else None
+        if not events and not changed:
+            return []
+        self.settings_version = next_version
+        names = sorted({*changed, *(["owner"] if events else [])})
+        settings = {"settings_version": next_version, "changed": names, **changed}
+        texts = (reason,) if reason is not None and not events else ()
+        events.append(DomainEvent("plan.settings_changed", "plan", self.id, settings, texts))
+        return events
 
     @classmethod
     def create(
@@ -140,7 +212,11 @@ class Plan(AggregateRoot[uuid.UUID]):
         now: dt.datetime,
         path_hint: str | None = None,
         imported: bool = False,
+        owner_member_id: uuid.UUID | None = None,
+        open_to_take: bool = False,
     ) -> tuple[Plan, Revision, list[DomainEvent]]:
+        """A plan of kind plan, spec, spike or bug fix has an owner: its creator, or the member for whom an agent
+        created it (R26.8); an ADR or a doc has none."""
         chosen = PlanKind(kind)
         if (project_id is None) == (initiative_id is None):
             raise ValidationFailed("A plan belongs to one project or one initiative.", errors=[("/project", "scope")])
@@ -164,6 +240,11 @@ class Plan(AggregateRoot[uuid.UUID]):
             last_revised_by_member_id=member_id,
             imported=imported,
         )
+        if plan.holds_work:
+            plan.owner_member_id = owner_member_id or member_id
+            plan.open_to_take = open_to_take
+            if plan.owner_member_id is None:
+                raise ValidationFailed("A plan has an owner.", errors=[("/owner", "required")])
         if chosen is not PlanKind.DOC:
             plan.anchors = {anchor: Anchor(anchor, heading, 1) for anchor, heading in parse_anchors(body.text).items()}
         revision = Revision(id, 1, body, sha, True, reason, now, member_id)
@@ -293,7 +374,16 @@ class Plan(AggregateRoot[uuid.UUID]):
         payload = {"version": version, "approval": str(approval_id)}
         return revision, [DomainEvent("plan.approved", "plan", self.id, payload)]
 
-    def supersede(self, *, by_plan_id: uuid.UUID, reason: TextField) -> list[DomainEvent]:
+    def supersede(
+        self,
+        *,
+        by_plan_id: uuid.UUID,
+        reason: TextField,
+        moved_items: tuple[uuid.UUID, ...] = (),
+        moved_runs: tuple[uuid.UUID, ...] = (),
+    ) -> list[DomainEvent]:
+        """Superseded is terminal; its open items and its running and blocked runs move to the superseding plan
+        (R26.9), which ``plan.superseded`` names."""
         if self.kind is PlanKind.DOC or self.state is PlanState.SUPERSEDED:
             state = self.state.value if self.state is not None else "doc"
             raise TransitionNotAllowed("plan", state, "supersede", [])
@@ -302,7 +392,12 @@ class Plan(AggregateRoot[uuid.UUID]):
         require_reason(reason)
         self.state = PlanState.SUPERSEDED
         self.superseded_by_plan_id = by_plan_id
-        return [DomainEvent("plan.superseded", "plan", self.id, {"by": str(by_plan_id)}, (reason,))]
+        payload = {
+            "by": str(by_plan_id),
+            "moved_items": [str(item) for item in moved_items],
+            "moved_runs": [str(run) for run in moved_runs],
+        }
+        return [DomainEvent("plan.superseded", "plan", self.id, payload, (reason,))]
 
     def check_body(self, received_sha256: str) -> list[DomainEvent]:
         """A body devkit holds against the recorded hash: drift is a body changed without a revision (R26.6)."""

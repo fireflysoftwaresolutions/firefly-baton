@@ -135,7 +135,7 @@ class WorkTools(ToolSet):
             cursor=call.text("cursor"),
         )
         page = await self._kit.ask(query)
-        return ToolAnswer(page, items_text(page, call.spec.text_budget), position_meta(call.text("as_of")))
+        return ToolAnswer(page, items_text(page, call.spec.text_budget), position_meta())
 
     async def add(self, call: ToolCall) -> ToolAnswer:
         body = model(WorkItemCreate, {key: value for key, value in call.arguments.items() if key != "idempotency_key"})
@@ -183,11 +183,11 @@ class WorkTools(ToolSet):
             text=call.text("q"),
         )
         page = await self._kit.ask(query)
-        return ToolAnswer(page, plans_text(page, call.spec.text_budget), position_meta(call.text("as_of")))
+        return ToolAnswer(page, plans_text(page, call.spec.text_budget), position_meta())
 
     async def plan(self, call: ToolCall) -> ToolAnswer:
         plan = await self._kit.ask(GetPlan(call.principal, str(call.get("plan")), call.get("version")))
-        return ToolAnswer(plan, plan_text(plan, call.spec.text_budget), position_meta(call.text("as_of")))
+        return ToolAnswer(plan, plan_text(plan, call.spec.text_budget), position_meta())
 
     async def search(self, call: ToolCall) -> ToolAnswer:
         kinds = call.text("kinds")
@@ -200,4 +200,4 @@ class WorkTools(ToolSet):
             cursor=call.text("cursor"),
         )
         page = await self._kit.ask(query)
-        return ToolAnswer(page, search_text(page, call.spec.text_budget), position_meta(call.text("as_of")))
+        return ToolAnswer(page, search_text(page, call.spec.text_budget), position_meta())

@@ -12,6 +12,12 @@ answers the result already there. Its state follows the result verification tabl
 | any non-terminal | a newer result replaces it | superseded |
 
 Approved, rejected and superseded are terminal. Details hold metadata only (R9.7): ids, hashes, URLs, counts.
+
+Kinds are registry data (ADR 0032, ADR 0033): a result names the version of its kind it follows (``kind_ref``), the
+registry validates its details against that version, and the version's natural key template decides which results
+are one (``{field}`` and ``{field.sub}`` over the stored details; no template: the result's own id). A dataset version
+is a reference to the tool that keeps it, never its data; an analysis names its inputs and the SHA-256 of its query
+or notebook, never their text (D77); a finding's statement and quotes are erasable texts kept with the finding.
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Any, Final, cast
@@ -27,18 +33,18 @@ from typing import Any, Final, cast
 from pyfly.domain import AggregateRoot, ValueObject
 
 from baton_protocol.canonical import format_time, parse_time
+from baton_protocol.ids import encode
 from baton_protocol.paths import InvalidPathError, normalize_document_uri, validate_wire_path
 from baton_server.ledger.domain.events import ResultRejected
 from baton_server.ledger.domain.refs import NodeRef, NodeType
-from baton_server.ledger.domain.values import bounded_text, parse_enum
+from baton_server.ledger.domain.values import parse_enum
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft
 
 NATURAL_KEY_LIMIT: Final = 600
-_GIT_OBJECT: Final = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
-_DIGEST: Final = re.compile(r"^[0-9a-f]{64}$")
-_CONTENT_HASH: Final = re.compile(r"^[0-9A-Za-z:+/=_-]{8,160}$")
+_PLACEHOLDER: Final = re.compile(r"\{([a-z_]+)(?:\.([a-z_]+))?\}")
+_PULL_NUMBER: Final = re.compile(r"/(?:pull|pulls|merge_requests|pull-requests|pullrequest)/([1-9][0-9]{0,9})/?$")
 
 
 class ResultKind(StrEnum):
@@ -50,6 +56,12 @@ class ResultKind(StrEnum):
     DOCUMENT_VERSION = "document_version"
     FILE = "file"
     TEST_REPORT = "test_report"
+    DATASET_VERSION = "dataset_version"
+    ANALYSIS = "analysis"
+    FINDING = "finding"
+    DECISION = "decision"
+    REPORT = "report"
+    DECK = "deck"
 
 
 class ResultSource(StrEnum):
@@ -82,42 +94,60 @@ class SupersedeReason(StrEnum):
     REWRITTEN = "rewritten"
 
 
-# The details each kind carries (R33.1): the fields its natural key needs, then the ones it may add.
-_KIND_FIELDS: Final[dict[ResultKind, tuple[frozenset[str], frozenset[str]]]] = {
-    ResultKind.COMMIT: (
-        frozenset({"repository", "sha"}),
-        frozenset({"branch", "parents", "paths_changed", "author"}),
-    ),
-    ResultKind.PULL_REQUEST: (frozenset({"url"}), frozenset({"number", "pr_state"})),
-    ResultKind.CI_RUN: (frozenset({"system", "run_id"}), frozenset({"url", "ci_outcome"})),
-    ResultKind.RELEASE_TAG: (frozenset({"repository", "tag"}), frozenset({"tag_target"})),
-    ResultKind.DEPLOYMENT: (frozenset({"environment", "deploy_version", "deployed_at"}), frozenset()),
-    ResultKind.DOCUMENT_VERSION: (frozenset({"uri", "document_version_id"}), frozenset({"content_hash"})),
-    ResultKind.FILE: (frozenset({"repository", "path", "content_hash"}), frozenset()),
-    ResultKind.TEST_REPORT: (frozenset({"digest"}), frozenset({"format", "passed", "failed", "skipped"})),
-}
-_PR_STATES: Final = frozenset({"open", "merged", "closed"})
-_CI_OUTCOMES: Final = frozenset({"passed", "failed", "canceled", "partial"})
-_REPORT_FORMATS: Final = frozenset({"junit", "pytest", "tap", "other"})
+@dataclass(frozen=True, slots=True)
+class KindDefinition(ValueObject):
+    """The registry version of a result kind a result follows, and what its document decides for the result."""
+
+    ref: str
+    natural_key: str | None = None
+    """``{field}`` and ``{field.sub}`` placeholders over the stored details; None: the result's own id is its key."""
+    document_like: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetRef(ValueObject):
+    """An OpenLineage dataset name with an optional partition (ADR 0031): where the data lives, never the data."""
+
+    namespace: str
+    name: str
+    partition: tuple[tuple[str, str], ...] = ()
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"namespace": self.namespace, "name": self.name}
+        if self.partition:
+            out["partition"] = [{"key": key, "value": value} for key, value in self.partition]
+        return out
+
+    @classmethod
+    def from_json(cls, value: Mapping[str, Any]) -> DatasetRef:
+        partition = cast("list[Mapping[str, Any]]", value.get("partition") or [])
+        return cls(
+            str(value["namespace"]),
+            str(value["name"]),
+            tuple((str(part["key"]), str(part["value"])) for part in partition),
+        )
 
 
 def _bad(field_name: str, message: str) -> ValidationFailed:
     return ValidationFailed(message, errors=[(f"/details/{field_name}", message)])
 
 
-def _short(value: str | None, name: str, maximum: int) -> None:
-    if value is not None:
-        bounded_text(value, pointer=f"/details/{name}", minimum=1, maximum=maximum)
+def pull_request_number(url: str) -> int | None:
+    """The number a pull or merge request URL ends with (GitHub, GitLab, Bitbucket, Azure DevOps), or None."""
+    found = _PULL_NUMBER.search(url.split("?", 1)[0].split("#", 1)[0])
+    return int(found.group(1)) if found is not None else None
 
 
-def _count(value: int | None, name: str) -> None:
-    if value is not None and value < 0:
-        raise _bad(name, "a count of zero or more")
+# Fields whose stored form is a UUID and whose wire form is a TypeID with this prefix.
+_ID_FIELDS: Final = {"repository": "src", "author": "mbr", "decision": "dec"}
+_TIME_FIELDS: Final = frozenset({"deployed_at", "expires_hint"})
+_TUPLE_FIELDS: Final = frozenset({"parents", "options"})
 
 
 @dataclass(frozen=True, slots=True)
 class ResultDetails(ValueObject):
-    """The kind-specific fields of ``ResultDetails`` (contracts/openapi.yaml), ids as UUIDs. No contents."""
+    """The fields of ``ResultDetails`` (contracts/openapi.yaml), ids as UUIDs. Which of them a kind has, and their
+    shapes, are its registry document's; these are only the slots. No contents."""
 
     repository: uuid.UUID | None = None
     sha: str | None = None
@@ -145,81 +175,64 @@ class ResultDetails(ValueObject):
     failed: int | None = None
     skipped: int | None = None
     digest: str | None = None
+    provider_id: str | None = None
+    document_format: str | None = None
+    dataset: DatasetRef | None = None
+    tool: str | None = None
+    tool_ref: str | None = None
+    row_count: int | None = None
+    schema_digest: str | None = None
+    checksum: str | None = None
+    checksum_algorithm: str | None = None
+    expires_hint: dt.datetime | None = None
+    inputs: tuple[uuid.UUID, ...] = ()
+    method_uri: str | None = None
+    method_sha256: str | None = None
+    language: str | None = None
+    output_digest: str | None = None
+    question: str | None = None
+    options: tuple[str, ...] = ()
+    choice: str | None = None
+    decision: uuid.UUID | None = None
 
     def present(self) -> frozenset[str]:
         return frozenset(f.name for f in fields(self) if getattr(self, f.name) not in (None, ()))
 
-    def validate_for(self, kind: ResultKind) -> None:
-        """422 for a field the kind needs and lacks, a field of another kind, or a value out of shape."""
-        required, optional = _KIND_FIELDS[kind]
-        present = self.present()
-        for name in sorted(required - present):
-            raise _bad(name, f"a {kind.value} result needs {name}")
-        for name in sorted(present - required - optional):
-            raise _bad(name, f"{name} is not a field of a {kind.value} result")
-        for name in ("sha", "tag_target"):
-            value = getattr(self, name)
-            if value is not None and _GIT_OBJECT.match(value) is None:
-                raise _bad(name, "a git object id (40 or 64 lowercase hexadecimal digits)")
-        if any(_GIT_OBJECT.match(parent) is None for parent in self.parents) or len(self.parents) > 16:
-            raise _bad("parents", "at most 16 git object ids")
-        if self.digest is not None and _DIGEST.match(self.digest) is None:
-            raise _bad("digest", "a SHA-256 in 64 lowercase hexadecimal digits")
-        if self.content_hash is not None and _CONTENT_HASH.match(self.content_hash) is None:
-            raise _bad("content_hash", "a hash of 8 to 160 characters")
-        if kind is ResultKind.FILE and self.content_hash is not None and _GIT_OBJECT.match(self.content_hash) is None:
-            raise _bad("content_hash", "a file's content hash is its git blob hash")
-        if self.url is not None and (not self.url.startswith(("https://", "http://")) or len(self.url) > 2_000):
-            raise _bad("url", "an http or https URL of at most 2,000 characters")
-        if self.pr_state is not None and self.pr_state not in _PR_STATES:
-            raise _bad("pr_state", "open, merged or closed")
-        if self.ci_outcome is not None and self.ci_outcome not in _CI_OUTCOMES:
-            raise _bad("ci_outcome", "passed, failed, canceled or partial")
-        if self.format is not None and self.format not in _REPORT_FORMATS:
-            raise _bad("format", "junit, pytest, tap or other")
-        if self.number is not None and self.number < 1:
-            raise _bad("number", "a pull request number of 1 or more")
-        if self.deployed_at is not None and self.deployed_at.tzinfo is None:
-            raise _bad("deployed_at", "a time with its offset")
+    def validate(self) -> None:
+        """What baton reads in any kind's details, beyond the kind's schema: a path it walks the trace by is a
+        repository-relative wire path, and a time keeps its offset so its canonical form is one instant."""
         if self.path is not None:
             try:
                 validate_wire_path(self.path)
             except InvalidPathError as error:
                 raise _bad("path", "a repository-relative path") from error
-        for name, maximum in (
-            ("branch", 255),
-            ("system", 60),
-            ("run_id", 200),
-            ("tag", 255),
-            ("environment", 60),
-            ("deploy_version", 120),
-            ("uri", 2_000),
-            ("document_version_id", 200),
-        ):
-            _short(getattr(self, name), name, maximum)
-        for name in ("paths_changed", "passed", "failed", "skipped"):
-            _count(getattr(self, name), name)
+        for name in sorted(_TIME_FIELDS):
+            value = cast("dt.datetime | None", getattr(self, name))
+            if value is not None and value.tzinfo is None:
+                raise _bad(name, "a time with its offset")
 
-    def natural_key(self, kind: ResultKind) -> str:
-        """The key one result of this kind has at most once while it is not superseded (``results_natural_uq``)."""
-        match kind:
-            case ResultKind.COMMIT:
-                key = f"commit:{self.repository}:{self.sha}"
-            case ResultKind.PULL_REQUEST:
-                key = f"pr:{self.url}"
-            case ResultKind.CI_RUN:
-                key = f"ci:{self.system}:{self.run_id}"
-            case ResultKind.RELEASE_TAG:
-                key = f"tag:{self.repository}:{self.tag}"
-            case ResultKind.DEPLOYMENT:
-                deployed = format_time(self.deployed_at) if self.deployed_at is not None else ""
-                key = f"deploy:{self.environment}:{self.deploy_version}:{deployed}"
-            case ResultKind.DOCUMENT_VERSION:
-                key = f"docv:{normalize_document_uri(self.uri or '')}#{self.document_version_id}"
-            case ResultKind.FILE:
-                key = f"file:{self.repository}:{self.path}:{self.content_hash}"
-            case ResultKind.TEST_REPORT:
-                key = f"test:{self.digest}"
+    def natural_key(self, kind: ResultKind, definition: KindDefinition, result_id: uuid.UUID) -> str:
+        """The key one live result has at most once (``results_natural_uq``): the template filled from the stored
+        details, a ``{uri}`` as its normalized document URI (ADR 0031); without a template, the result's own id."""
+        if definition.natural_key is None:
+            return f"{kind.value}:{result_id}"
+        stored = self.to_json()
+
+        def value_of(found: re.Match[str]) -> str:
+            name, sub = found.group(1), found.group(2)
+            value: Any = stored.get(name)
+            if sub is not None:
+                value = cast("Mapping[str, Any]", value).get(sub) if isinstance(value, Mapping) else None
+            if value is None or isinstance(value, Mapping | list):
+                raise _bad(f"{name}/{sub}" if sub else name, f"the {kind.value} key needs this field")
+            if name == "uri" and sub is None:
+                try:
+                    return normalize_document_uri(str(value))
+                except ValueError as error:
+                    raise _bad("uri", "an absolute URI with a host") from error
+            return str(value)
+
+        key = _PLACEHOLDER.sub(value_of, definition.natural_key)
         if len(key) > NATURAL_KEY_LIMIT:
             raise ValidationFailed(
                 "The result's identifying fields are longer than 600 characters together.",
@@ -236,27 +249,39 @@ class ResultDetails(ValueObject):
                 out[name] = str(value)
             elif isinstance(value, dt.datetime):
                 out[name] = format_time(value)
+            elif isinstance(value, DatasetRef):
+                out[name] = value.to_json()
             elif isinstance(value, tuple):
-                out[name] = [str(part) for part in cast("tuple[str, ...]", value)]
+                out[name] = [str(part) for part in cast("tuple[Any, ...]", value)]
             else:
                 out[name] = value
         return out
 
+    def to_wire(self) -> dict[str, Any]:
+        """The contract's form, which the kind's schema validates and readers get: ids as TypeIDs."""
+        out = self.to_json()
+        for name, prefix in _ID_FIELDS.items():
+            value = getattr(self, name)
+            if value is not None:
+                out[name] = encode(prefix, value)
+        if self.inputs:
+            out["inputs"] = [encode("res", result_id) for result_id in self.inputs]
+        return out
+
     @classmethod
     def from_json(cls, value: Mapping[str, Any]) -> ResultDetails:
+        readers: dict[str, Callable[[Any], Any]] = {
+            **{name: lambda raw: uuid.UUID(str(raw)) for name in _ID_FIELDS},
+            **{name: lambda raw: parse_time(str(raw)) for name in _TIME_FIELDS},
+            **{name: lambda raw: tuple(str(part) for part in cast("list[Any]", raw)) for name in _TUPLE_FIELDS},
+            "inputs": lambda raw: tuple(uuid.UUID(str(part)) for part in cast("list[Any]", raw)),
+            "dataset": lambda raw: DatasetRef.from_json(cast("Mapping[str, Any]", raw)),
+        }
         values: dict[str, Any] = {}
         for item in fields(cls):
-            if item.name not in value:
-                continue
-            raw = value[item.name]
-            if item.name in ("repository", "author"):
-                values[item.name] = uuid.UUID(str(raw))
-            elif item.name == "deployed_at":
-                values[item.name] = parse_time(str(raw))
-            elif item.name == "parents":
-                values[item.name] = tuple(str(parent) for parent in cast("list[Any]", raw))
-            else:
-                values[item.name] = raw
+            if item.name in value and value[item.name] is not None:
+                raw = value[item.name]
+                values[item.name] = readers[item.name](raw) if item.name in readers else raw
         return cls(**values)
 
 
@@ -314,6 +339,8 @@ class Result(AggregateRoot[uuid.UUID]):
     superseded_by_result_id: uuid.UUID | None = None
     self_approved_single_member: bool = False
     version: int = 1
+    kind_ref: str | None = None
+    """The registry version its details follow; None only for rows recorded before kinds were registry data."""
 
     @classmethod
     def record(
@@ -322,20 +349,23 @@ class Result(AggregateRoot[uuid.UUID]):
         id: uuid.UUID,
         org_id: uuid.UUID,
         kind: ResultKind | str,
+        definition: KindDefinition,
         details: ResultDetails,
         producer: Attribution,
         links: ResultLinks,
         now: dt.datetime,
         claim: HeldClaim | None = None,
     ) -> tuple[Result, list[EntryDraft]]:
-        """A new result, observed when baton saw it itself (a git hook, a device hook), reported otherwise (R33.5)."""
+        """A new result of a kind whose registry version ``definition`` names (the registry validated its details),
+        observed when baton saw it itself (a git hook, a device hook), reported otherwise (R33.5)."""
         chosen = parse_enum(ResultKind, kind, "/kind")
-        details.validate_for(chosen)
+        details.validate()
         result = cls(
             id=id,
             org_id=org_id,
             kind=chosen,
-            natural_key=details.natural_key(chosen),
+            kind_ref=definition.ref,
+            natural_key=details.natural_key(chosen, definition, id),
             source=ResultSource.OBSERVED if producer.trust.observed else ResultSource.REPORTED,
             details=details,
             recorded_at=now,
@@ -349,6 +379,7 @@ class Result(AggregateRoot[uuid.UUID]):
         )
         payload: dict[str, Any] = {
             "kind": chosen.value,
+            "kind_ref": definition.ref,
             "natural_key": result.natural_key,
             "source": result.source.value,
             "activity": _uuid(links.activity_id),
@@ -383,7 +414,8 @@ class Result(AggregateRoot[uuid.UUID]):
 
     @property
     def node(self) -> NodeRef:
-        """The trace node this result is (ADR 0012): a commit by its SHA, a file by its blob hash, others by id."""
+        """The trace node this result is (ADR 0012, ADR 0032): a commit by its SHA, a file by its blob hash, a
+        document version, report or deck as a document, a finding as a finding, others as results, by id."""
         match self.kind:
             case ResultKind.COMMIT:
                 return NodeRef(NodeType.COMMIT, self.details.sha or "")
@@ -393,8 +425,10 @@ class Result(AggregateRoot[uuid.UUID]):
                 return NodeRef.of(NodeType.RELEASE, self.id)
             case ResultKind.DEPLOYMENT:
                 return NodeRef.of(NodeType.DEPLOYMENT, self.id)
-            case ResultKind.DOCUMENT_VERSION:
+            case ResultKind.DOCUMENT_VERSION | ResultKind.REPORT | ResultKind.DECK:
                 return NodeRef.of(NodeType.DOCUMENT, self.id)
+            case ResultKind.FINDING:
+                return NodeRef.of(NodeType.FINDING, self.id)
             case _:
                 return NodeRef.of(NodeType.RESULT, self.id)
 

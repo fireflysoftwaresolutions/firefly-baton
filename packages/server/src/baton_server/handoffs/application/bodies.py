@@ -18,9 +18,9 @@ from pyfly.container import service
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
 from baton_server.coordination.application.api import CoordinationApi
-from baton_server.handoffs.application.ports import Items, People
+from baton_server.handoffs.application.ports import Items, People, Projects
 from baton_server.handoffs.domain.handoffs import CONTEXT_FIELDS, CONTEXT_LIMIT, REASON_MAX, Handoff
-from baton_server.journal.application.api import Journal, TextView
+from baton_server.journal.application.api import AsOf, Journal, TextView
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import Principal
@@ -58,7 +58,11 @@ class HandoffBodies:
         coordination: CoordinationApi,
         journal: Journal,
         clock: DatabaseClock,
+        projects: Projects,
     ) -> None:
+        """``projects`` limits a handoff's items to those of projects the reader may see: a removal handoff of
+        every project lists only what each reader may see (D185)."""
+        self._projects = projects
         self._references = references
         self._people = people
         self._items = items
@@ -66,13 +70,17 @@ class HandoffBodies:
         self._journal = journal
         self._clock = clock
 
-    async def handoff(self, principal: Principal, handoff: Handoff) -> Body:
-        return (await self.handoffs(principal, [handoff]))[0]
+    async def handoff(self, principal: Principal, handoff: Handoff, *, moment: AsOf | None = None) -> Body:
+        return (await self.handoffs(principal, [handoff], moment=moment))[0]
 
-    async def page(self, principal: Principal, page: Page[Handoff]) -> Body:
-        return {"items": await self.handoffs(principal, page.items), "next_cursor": page.next_cursor}
+    async def page(self, principal: Principal, page: Page[Handoff], *, moment: AsOf | None = None) -> Body:
+        return {"items": await self.handoffs(principal, page.items, moment=moment), "next_cursor": page.next_cursor}
 
-    async def handoffs(self, principal: Principal, handoffs: Sequence[Handoff]) -> list[Body]:
+    async def handoffs(
+        self, principal: Principal, handoffs: Sequence[Handoff], *, moment: AsOf | None = None
+    ) -> list[Body]:
+        """The bodies as the reader may see them: the claims and items of projects it may see; for a past read the
+        claims as they stood at ``moment`` and the time left counted from that moment."""
         if not handoffs:
             return []
         org_id = principal.org_id
@@ -90,9 +98,16 @@ class HandoffBodies:
         teams = await self._people.team_names(
             org_id, {h.receiver.team_id for h in handoffs if h.receiver.team_id is not None}
         )
-        claims = await self._coordination.claim_bodies(principal, [c for h in handoffs for c in h.claim_ids])
-        items = await self._items.by_id(org_id, {i for h in handoffs for i in h.item_ids})
-        now = await self._clock.now()
+        claim_ids = [c for h in handoffs for c in h.claim_ids]
+        claims = await self._coordination.claim_bodies(principal, claim_ids, moment=moment)
+        found = await self._items.by_id(org_id, {i for h in handoffs for i in h.item_ids})
+        visible = await self._projects.visible_projects(principal)
+        items = {
+            item_id: item
+            for item_id, item in found.items()
+            if item.project_id is None or (item.project_id in visible and principal.can_see_project(item.project_id))
+        }
+        now = moment.committed_at if moment is not None else await self._clock.now()
         return [self._body(h, book, teams, claims, items, texts, now) for h in handoffs]
 
     def _body(

@@ -70,6 +70,15 @@ class TouchSession(Command[Body]):
 
 
 @dataclass(frozen=True)
+class TakeNotices(Command[list[Body]]):
+    """The session's pending notices, each taken once (contracts/mcp.md, "Notices"): every MCP answer of a session
+    delivers them as the hook answers do. The session is the caller's, or 404."""
+
+    principal: Principal
+    session_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class EndSession(Command[None]):
     principal: Principal
     session_id: uuid.UUID
@@ -202,6 +211,7 @@ class ListRuns(Query[Body]):
     session_id: uuid.UUID | None = None
     state: str | None = None
     owner_member_id: uuid.UUID | None = None
+    step_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)

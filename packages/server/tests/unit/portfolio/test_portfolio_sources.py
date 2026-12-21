@@ -10,7 +10,8 @@ import uuid
 import pytest
 
 from baton_protocol.problems import ProblemType
-from baton_server.portfolio.application.sources import SourceDeps, SourceService
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.sources import DocumentIdentity, SourceDeps, SourceService
 from baton_server.portfolio.domain.corpus import CorpusEntry
 from baton_server.portfolio.domain.sources import (
     PathCase,
@@ -408,3 +409,47 @@ async def test_a_reported_alias_is_learned_once_and_a_contradiction_is_refused(h
     )
     listed = await sources.service.aliases_of(principal(CARL), library_id, PageRequest.of(None, None))
     assert [alias.id for alias in listed.items] == [learned.id, moved.id]
+
+
+async def test_a_documents_identity_is_its_library_its_key_and_its_learned_provider_id(harness: Harness) -> None:
+    sources = Sources(harness)
+    project_id = await harness.register()
+    library_id = await sources.library_source(project_id)
+    uri = f"{LIBRARY}/Q4/Report.docx"
+    await sources.service.report_alias(principal(BEN), library_id, uri=uri, provider_id="sharepoint:b!x!01A")
+    by_uri = await sources.service.document_identity(ORG, project_id, uri=uri.replace("Report", "REPORT"))
+    assert by_uri == DocumentIdentity(
+        library_id,
+        "insensitive",
+        "https://acme.sharepoint.com/sites/research/shared%20documents/q4/report.docx",
+        "sharepoint:b!x!01A",
+    )
+    by_provider = await sources.service.document_identity(ORG, project_id, provider_id="sharepoint:b!x!01A")
+    assert by_provider == by_uri
+    unpaired = await sources.service.document_identity(ORG, project_id, uri=f"{LIBRARY}/Q4/Plan.docx")
+    assert unpaired is not None
+    assert (unpaired.source_id, unpaired.provider_id) == (library_id, None)
+
+
+async def test_a_document_outside_every_library_of_the_project_has_no_identity(harness: Harness) -> None:
+    sources = Sources(harness)
+    project_id = await harness.register()
+    await sources.library_source(project_id)
+    assert (
+        await sources.service.document_identity(ORG, project_id, uri="https://acme.sharepoint.com/sites/x/a.docx")
+        is None
+    )
+    assert await sources.service.document_identity(ORG, project_id, provider_id="sharepoint:b!x!99Z") is None
+    with pytest.raises(ValidationFailed):
+        await sources.service.document_identity(ORG, project_id)
+
+
+async def test_a_folder_syncing_a_library_names_the_library_for_its_paths(harness: Harness) -> None:
+    project_id = await harness.register()
+    folder = await harness.service.bind_source(
+        principal(ANA), project_id, url="urn:baton:folder:research", kind="folder", name="Research", base_uri=LIBRARY
+    )
+    found = await PortfolioApi(harness.service).project_of_path(ORG, folder.source.id, "Q4/report.docx")
+    assert found is not None
+    assert (found.project_id, found.source_kind, found.base_uri) == (project_id, "folder", folder.source.base_uri)
+    assert found.base_uri is not None

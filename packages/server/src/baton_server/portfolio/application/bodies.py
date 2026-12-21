@@ -16,6 +16,7 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
+from baton_server.portfolio.application.milestones import MilestoneView
 from baton_server.portfolio.application.ports import BoundSource, NoteFacts
 from baton_server.portfolio.application.services import (
     InitiativeView,
@@ -30,6 +31,7 @@ from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk, Workstream
+from baton_server.portfolio.domain.milestones import Milestone
 from baton_server.portfolio.domain.notes import NoteSection
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.sources import Source
@@ -61,6 +63,7 @@ def _authors(texts: Iterable[TextField | None]) -> list[uuid.UUID]:
 
 def generated_body(facts: NoteFacts) -> Body:
     return {
+        "places": [dict(place) for place in facts.places],
         "branches": list(facts.branches),
         "open_items": facts.open_items,
         "now_items": facts.now_items,
@@ -91,6 +94,9 @@ def project_body(view: ProjectView) -> Body:
         "imported": project.imported,
         "created_at": format_time(project.created_at),
         "version": project.version,
+        "time_zone": project.time_zone,
+        "default_item_type": project.default_item_type,
+        "open_to_take_default": project.open_to_take_default,
     }
 
 
@@ -143,6 +149,39 @@ class PortfolioBodies:
     @staticmethod
     def project(view: ProjectView) -> Body:
         return project_body(view)
+
+    async def milestones(self, org_id: uuid.UUID, views: list[MilestoneView]) -> list[Body]:
+        """``Milestone`` bodies: the counts cover the items the reader may see (R58.5)."""
+        authors = [v.milestone.description.author_member_id for v in views if v.milestone.description]
+        book = await self._references.book(org_id, members=[a for a in authors if a is not None])
+        bodies: list[Body] = []
+        for view in views:
+            milestone, counts = view.milestone, view.counts
+            bodies.append(
+                {
+                    "id": encode("mst", milestone.id),
+                    "project": {"id": encode("prj", milestone.project_id), "key": view.project_key},
+                    "name": milestone.name,
+                    "description": _authored(milestone.description, book),
+                    "due_date": milestone.due_date.isoformat() if milestone.due_date is not None else None,
+                    "state": milestone.state.value,
+                    "items_done": counts.done if counts is not None else 0,
+                    "items_total": counts.total if counts is not None else 0,
+                    "open_by_state": {
+                        state: number
+                        for state, number in (counts.open_by_state.items() if counts is not None else ())
+                        if state in ("backlog", "ready", "in_progress", "blocked", "in_review")
+                    },
+                    "overdue_items": counts.overdue if counts is not None else 0,
+                    "closed_at": format_time(milestone.closed_at) if milestone.closed_at is not None else None,
+                    "created_at": format_time(milestone.created_at),
+                    "version": milestone.version,
+                }
+            )
+        return bodies
+
+    async def milestone(self, org_id: uuid.UUID, view: MilestoneView) -> Body:
+        return (await self.milestones(org_id, [view]))[0]
 
     @staticmethod
     def project_page(page: Page[ProjectView]) -> Body:
@@ -415,4 +454,14 @@ def risk_body(risk: Risk, book: ReferenceBook) -> Body:
         "status": risk.status.value,
         "mitigation": _authored(risk.mitigation, book),
         "version": risk.version,
+    }
+
+
+def milestone_ref(milestone: Milestone) -> dict[str, Any]:
+    """``MilestoneRef``: id, name, due date and state."""
+    return {
+        "id": encode("mst", milestone.id),
+        "name": milestone.name,
+        "due_date": milestone.due_date.isoformat() if milestone.due_date is not None else None,
+        "state": milestone.state.value,
     }

@@ -185,6 +185,10 @@ class TeamViewSources(Protocol):
     async def last_session_line(
         self, principal: Principal, project_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, Mapping[str, Any]]: ...
+    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Mapping[str, Any]]:
+        """The ``WorkPlace`` body of each live session of the project that names a place (ADR 0047)."""
+        ...
+
     async def live_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> tuple[int, int]:
         """``(live sessions, active claims)`` of a project, for the generated part of the note (R21.4)."""
         ...

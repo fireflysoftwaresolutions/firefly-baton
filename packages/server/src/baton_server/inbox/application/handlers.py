@@ -25,6 +25,8 @@ from baton_server.inbox.application.commands import (
     WithdrawRequest,
 )
 from baton_server.inbox.application.services import InboxService
+from baton_server.inbox.application.step_approvals import StepApprovalService
+from baton_server.inbox.application.takes import TakeRequests
 from baton_server.shared.kernel.errors import ValidationFailed
 
 
@@ -56,19 +58,57 @@ class CreateRequestHandler(CommandHandler[CreateRequest, Body]):
 @command_handler
 @service
 class AnswerRequestHandler(CommandHandler[AnswerRequest, Body]):
-    def __init__(self, inbox: InboxService, bodies: InboxBodies) -> None:
+    """A run step's approval request is answered through the step approvals (approve, evidence, ADR 0043); every
+    other request with its text."""
+
+    def __init__(
+        self, inbox: InboxService, steps: StepApprovalService, takes: TakeRequests, bodies: InboxBodies
+    ) -> None:
         super().__init__()
         self._inbox = inbox
+        self._steps = steps
+        self._takes = takes
         self._bodies = bodies
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: AnswerRequest) -> Body:
+        request = await self._inbox.readable(command.principal, command.request_id)
+        if request.is_take:
+            if command.accept is not True:
+                raise ValidationFailed(
+                    "A take request is accepted with accept true, or declined with a reason.",
+                    errors=[("/accept", "true to accept")],
+                )
+            view = await self._takes.accept(
+                command.principal,
+                request,
+                note=command.text,
+                confirmed_tool=command.confirmed_tool,
+                session_is_own_chat=command.session_is_own_chat,
+            )
+            return await self._bodies.request(view)
+        if command.accept is not None:
+            raise ValidationFailed("accept answers a take request.", errors=[("/accept", "not for this request")])
+        if request.is_step_approval:
+            view = await self._steps.answer(
+                command.principal,
+                command.request_id,
+                text=command.text,
+                approve=command.approve,
+                evidence=command.evidence,
+                evidence_kind=command.evidence_kind,
+                confirmed_tool=command.confirmed_tool,
+                session_is_own_chat=command.session_is_own_chat,
+            )
+            return await self._bodies.request(view)
         if command.approve is not None or command.evidence:
             raise ValidationFailed(
-                "approve and evidence on an answer are not defined yet; answer with text only.",
-                errors=[("/approve" if command.approve is not None else "/evidence", "not supported")],
+                "approve and evidence answer a run step's approval request; answer this one with text.",
+                errors=[("/approve" if command.approve is not None else "/evidence", "not for this request")],
                 slug=ProblemType.VALIDATION,
             )
+        if not command.text:
+            raise ValidationFailed("This request is answered with text.", errors=[("/text", "required")])
         view = await self._inbox.answer_request(command.principal, command.request_id, text=command.text)
         return await self._bodies.request(view)
 
@@ -76,13 +116,24 @@ class AnswerRequestHandler(CommandHandler[AnswerRequest, Body]):
 @command_handler
 @service
 class DeclineRequestHandler(CommandHandler[DeclineRequest, Body]):
-    def __init__(self, inbox: InboxService, bodies: InboxBodies) -> None:
+    def __init__(self, inbox: InboxService, takes: TakeRequests, bodies: InboxBodies) -> None:
         super().__init__()
         self._inbox = inbox
+        self._takes = takes
         self._bodies = bodies
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: DeclineRequest) -> Body:
+        request = await self._inbox.readable(command.principal, command.request_id)
+        if request.is_take:
+            view = await self._takes.decline(
+                command.principal,
+                request,
+                reason=command.reason,
+                confirmed_tool=command.confirmed_tool,
+                session_is_own_chat=command.session_is_own_chat,
+            )
+            return await self._bodies.request(view)
         view = await self._inbox.decline_request(command.principal, command.request_id, reason=command.reason)
         return await self._bodies.request(view)
 
@@ -123,7 +174,8 @@ class TakeInboxItemHandler(CommandHandler[TakeInboxItem, Body]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: TakeInboxItem) -> Body:
-        return await self._bodies.inbox_item(await self._inbox.take(command.principal, command.item_id))
+        view = await self._inbox.take(command.principal, command.item_id, for_person=command.for_person)
+        return await self._bodies.inbox_item(view)
 
 
 @query_handler

@@ -11,6 +11,7 @@ from baton_server.execution.application.ports import SourceRef
 from baton_server.execution.application.sessions import SessionStartRequest
 from baton_server.execution.application.views import session_ref
 from baton_server.execution.domain.sessions import (
+    EndReason,
     Liveness,
     PartKind,
     Session,
@@ -19,7 +20,7 @@ from baton_server.execution.domain.sessions import (
     surface_of,
 )
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from packages.server.tests.unit.execution.world import ORG as ORG_ID
 from packages.server.tests.unit.execution.world import PROJECT, World, device_principal, session_principal
@@ -247,3 +248,104 @@ async def test_a_log_line_keeps_and_answers_where_the_work_was_done() -> None:
     (body,) = await world.views.log_lines(ORG_ID, [line])
     assert body["place"]["part"] == {"kind": "document", "label": "Germany brief"}
     assert body["place"]["source"]["name"] == "Market survey 2026"
+
+
+# A session started for a named project (SessionStartRequest.project)
+
+
+def shared_source(world: World) -> tuple[uuid.UUID, uuid.UUID]:
+    """A source bound to the session's project and to a second project the member may see."""
+    second = uuid.uuid5(uuid.NAMESPACE_URL, "project:fee-study")
+    world.projects.also_visible.add(second)
+    return survey_source(world, PROJECT.project_id, second), second
+
+
+async def test_a_session_started_for_a_named_project_works_in_it_when_its_place_is_shared() -> None:
+    world = World()
+    source, second = shared_source(world)
+    request = SessionStartRequest(host_kind="mcp:claude-ai", place=WorkPlace(source_id=source), project_id=second)
+    started = await world.sessions.start(device_principal(), request)
+    assert (started.session.project_id, started.session.source_id) == (second, source)
+    assert started.project is not None
+    assert started.project.project_id == second
+
+
+async def test_a_session_named_for_a_project_without_a_place_or_a_repository_works_in_it() -> None:
+    world = World()
+    request = SessionStartRequest(host_kind="mcp:claude-ai", project_id=PROJECT.project_id)
+    started = await world.sessions.start(device_principal(), request)
+    assert (started.session.project_id, started.session.source_id) == (PROJECT.project_id, None)
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["invisible", "unknown"])
+async def test_a_named_project_the_member_cannot_see_is_refused_as_unknown(known: bool) -> None:
+    world = World()
+    hidden = uuid.uuid4()
+    if known:
+        survey_source(world, hidden)
+    request = SessionStartRequest(host_kind="mcp:claude-ai", project_id=hidden)
+    with pytest.raises(NotFound):
+        await world.sessions.start(device_principal(), request)
+    assert world.state.sessions == {}
+
+
+async def test_a_place_outside_the_named_project_is_refused() -> None:
+    world = World()
+    second = uuid.uuid4()
+    world.projects.also_visible.add(second)
+    source = survey_source(world, PROJECT.project_id)
+    request = SessionStartRequest(host_kind="mcp:claude-ai", place=WorkPlace(source_id=source), project_id=second)
+    with pytest.raises(ValidationFailed) as refused:
+        await world.sessions.start(device_principal(), request)
+    assert refused.value.extensions["errors"] == [{"pointer": "/place/source", "message": "not bound to the project"}]
+
+
+async def test_a_repository_bound_to_another_project_than_the_named_one_is_refused() -> None:
+    world = World()
+    second = uuid.uuid4()
+    world.projects.also_visible.add(second)
+    repository = PROJECT.source_id
+    assert repository is not None
+    world.projects.sources[repository] = SourceRef(
+        repository, "git", "acme/payments", frozenset({PROJECT.project_id})
+    )
+    request = SessionStartRequest(host_kind="claude-code", remote="github.com/acme/payments", project_id=second)
+    with pytest.raises(ValidationFailed) as refused:
+        await world.sessions.start(device_principal(), request)
+    assert refused.value.extensions["errors"] == [
+        {"pointer": "/project", "message": "the repository is a source of another project"}
+    ]
+
+
+async def test_a_repository_bound_to_the_named_project_too_starts_there() -> None:
+    world = World()
+    second = uuid.uuid4()
+    world.projects.also_visible.add(second)
+    repository = PROJECT.source_id
+    assert repository is not None
+    world.projects.sources[repository] = SourceRef(
+        repository, "git", "acme/payments", frozenset({PROJECT.project_id, second})
+    )
+    request = SessionStartRequest(host_kind="claude-code", remote="github.com/acme/payments", project_id=second)
+    started = await world.sessions.start(device_principal(), request)
+    assert (started.session.project_id, started.session.source_id) == (second, repository)
+
+
+async def test_the_project_note_reads_where_its_live_sessions_work() -> None:
+    world = World()
+    source = survey_source(world, PROJECT.project_id)
+    section = WorkPlace(source_id=source, part_kind=PartKind.SECTION, part_label="Market sizing/Germany")
+    await world.sessions.start(device_principal(), SessionStartRequest(host_kind="mcp:claude-ai", place=section))
+    await world.sessions.start(
+        device_principal(), SessionStartRequest(host_kind="mcp:chatgpt", project_id=PROJECT.project_id)
+    )
+    ended = (await world.start("host-ended")).session
+    await world.sessions.end(session_principal(ended.id), ended.id, reason=EndReason.HOST_END)
+    places = await world.api.live_places(ORG_ID, PROJECT.project_id)
+    assert places == [
+        {
+            "source": {"id": encode("src", source), "kind": "documents", "name": "Market survey 2026"},
+            "part": {"kind": "section", "label": "Market sizing/Germany"},
+        }
+    ]
+    assert await world.api.live_places(ORG_ID, uuid.uuid4()) == []

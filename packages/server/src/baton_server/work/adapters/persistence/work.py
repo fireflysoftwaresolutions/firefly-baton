@@ -12,6 +12,7 @@ queries. The search index is read only through ``baton_search_documents``.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
@@ -26,6 +27,7 @@ from sqlalchemy import (
     Table,
     Uuid,
     and_,
+    column,
     delete,
     exists,
     func,
@@ -34,13 +36,16 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    table,
     text,
     update,
 )
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+from baton_server.shared.kernel.assignment import Holder, HolderKind
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
@@ -61,8 +66,10 @@ from baton_server.work.adapters.persistence.models import (
     WorkItemDependencyModel,
     WorkItemLabelModel,
     WorkItemModel,
+    WorkItemRoleModel,
 )
 from baton_server.work.application.ports import (
+    BoardRow,
     CommentRepository,
     DependencyGraph,
     DependencyRow,
@@ -71,6 +78,7 @@ from baton_server.work.application.ports import (
     ItemQuery,
     ItemSort,
     LabelRepository,
+    MilestoneCounts,
     PlanQuery,
     PlanRepository,
     SearchHit,
@@ -150,7 +158,12 @@ def _item_text_ids(row: WorkItemModel) -> list[uuid.UUID | None]:
     return ids
 
 
-def _item(row: WorkItemModel, labels: frozenset[uuid.UUID], texts: Mapping[uuid.UUID, TextField]) -> WorkItem:
+def _item(
+    row: WorkItemModel,
+    labels: frozenset[uuid.UUID],
+    texts: Mapping[uuid.UUID, TextField],
+    roles: Sequence[tuple[str, Holder]] = (),
+) -> WorkItem:
     return WorkItem(
         id=row.id,
         org_id=row.org_id,
@@ -188,10 +201,20 @@ def _item(row: WorkItemModel, labels: frozenset[uuid.UUID], texts: Mapping[uuid.
         version=row.version,
         template_ref=row.template_ref,
         fields=dict(row.fields or {}),
+        plan_id=row.plan_id,
+        milestone_id=row.milestone_id,
+        accountable_member_id=row.accountable_member_id,
+        consulted=frozenset(holder for role, holder in roles if role == CONSULTED),
+        informed=frozenset(holder for role, holder in roles if role == INFORMED),
+        capability=row.capability,
+        board_rank=row.board_rank,
+        lock_renewed_by=row.lock_renewed_by,
     )
 
 
 def _item_values(item: WorkItem) -> dict[str, Any]:
+    """The columns an item's writes set; ``board_rank`` only when known (a new item takes the column's default,
+    which ranks it last; ``set_rank`` moves it), and ``lock_renewed_by`` never (``record_lock_renewal`` writes it)."""
     return {
         "org_id": item.org_id,
         "id": item.id,
@@ -230,6 +253,10 @@ def _item_values(item: WorkItem) -> dict[str, Any]:
         "imported": item.imported,
         "template_ref": item.template_ref,
         "fields": dict(item.fields),
+        "plan_id": item.plan_id,
+        "milestone_id": item.milestone_id,
+        "accountable_member_id": item.accountable_member_id,
+        "capability": item.capability,
     }
 
 
@@ -243,14 +270,38 @@ def _item_criteria(root: Any, org_id: uuid.UUID, query: ItemQuery) -> list[Any]:
     if initiatives:
         visible.append(and_(root.project_id.is_(None), root.initiative_id.in_(initiatives)))
     criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
-    for name in ("project_id", "initiative_id", "assignee_member_id", "parent_id", "linked_branch"):
+    for name in (
+        "project_id",
+        "initiative_id",
+        "assignee_member_id",
+        "parent_id",
+        "linked_branch",
+        "plan_id",
+        "milestone_id",
+        "assignee_team_id",
+        "assignee_agent_id",
+        "accountable_member_id",
+    ):
         value = getattr(query, name)
         if value is not None:
             criteria.append(getattr(root, name) == value)
-    for name in ("state", "bucket", "type"):
+    for name in ("state", "bucket", "type", "priority"):
         value = getattr(query, name)
         if value is not None:
             criteria.append(getattr(root, name) == value.value)
+    if query.states is not None:
+        criteria.append(root.state.in_(sorted(state.value for state in query.states)))
+    if query.unassigned is not None:
+        nobody = and_(
+            root.assignee_member_id.is_(None), root.assignee_team_id.is_(None), root.assignee_agent_id.is_(None)
+        )
+        criteria.append(nobody if query.unassigned else ~nobody)
+    if query.due_before is not None:
+        criteria += [root.due_date < query.due_before, is_open(root.state)]
+    if query.done_since is not None:  # a board's window: open items, and those done since; canceled never
+        criteria.append(
+            or_(is_open(root.state), and_(is_state(root.state, ItemState.DONE), root.closed_at >= query.done_since))
+        )
     if query.open is not None:
         criteria.append(is_open(root.state) if query.open else ~is_open(root.state))
     if query.label_id is not None:
@@ -291,9 +342,39 @@ ITEM_ORDERS = {
     ItemSort.UPDATED: sort("updated_at"),
     ItemSort.DUE: sort("due_key", descending=False),
     ItemSort.CREATED: sort("created_at"),
+    ItemSort.RANK: sort("board_rank", descending=False),
 }
 """``listItems``'s orders: priority high first, then updated descending; updated descending; due ascending with
-items without a due date last; created descending. Each ends with the id ascending."""
+items without a due date last; created descending; the board's shared rank ascending. Each ends with the id
+ascending."""
+
+CONSULTED, INFORMED = "consulted", "informed"
+_agents = table("agents", column("org_id"), column("id"), column("member_id"), schema="baton")
+"""Read-only: the person of each agent that holds an item's role (identity writes agents)."""
+_ACTING_MEMBER = literal_column("nullif(current_setting('baton.member_id', true), '')::uuid")
+"""The member the unit acts for, recorded as who added a role."""
+
+
+def _holder(row: Any, people: Mapping[uuid.UUID, uuid.UUID | None]) -> Holder:
+    if row.agent_id is not None:
+        return Holder.agent(row.agent_id, person=people.get(row.agent_id))
+    if row.team_id is not None:
+        return Holder.team(row.team_id)
+    return Holder.person(row.member_id)
+
+
+def _role_row(org_id: uuid.UUID, item_id: uuid.UUID, role: str, holder: Holder) -> dict[str, Any]:
+    kind = holder.kind
+    return {
+        "org_id": org_id,
+        "item_id": item_id,
+        "role": role,
+        "member_id": holder.member_id if kind is HolderKind.PERSON else None,
+        "team_id": holder.team_id if kind is HolderKind.TEAM else None,
+        "agent_id": holder.agent_id if kind is HolderKind.AGENT else None,
+        "created_by_member_id": _ACTING_MEMBER,
+    }
+
 
 NOW = literal_column(f"'{Bucket.NOW.value}'")
 
@@ -330,7 +411,86 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
         ):
             labels[item_id].add(label_id)
         texts = await text_fields(session, org_id, [value for row in rows for value in _item_text_ids(row)])
-        return [_item(row, frozenset(labels[row.id]), texts) for row in rows]
+        roles = await self._roles(org_id, list(labels))
+        return [_item(row, frozenset(labels[row.id]), texts, roles.get(row.id, ())) for row in rows]
+
+    async def _roles(
+        self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, list[tuple[str, Holder]]]:
+        """The consulted and the informed of each item (``work_item_roles``), an agent with its person."""
+        session = self._require_session()
+        rows = list(
+            await session.scalars(
+                select(WorkItemRoleModel)
+                .where(WorkItemRoleModel.org_id == org_id, WorkItemRoleModel.item_id.in_(item_ids))
+                .order_by(WorkItemRoleModel.item_id, WorkItemRoleModel.role, WorkItemRoleModel.holder_id)
+            )
+        )
+        agent_ids = sorted({row.agent_id for row in rows if row.agent_id is not None})
+        people: dict[uuid.UUID, uuid.UUID | None] = {}
+        if agent_ids:
+            people = {
+                row.id: row.member_id
+                for row in await session.execute(
+                    select(_agents.c.id, _agents.c.member_id).where(
+                        _agents.c.org_id == org_id, _agents.c.id.in_(agent_ids)
+                    )
+                )
+            }
+        found: dict[uuid.UUID, list[tuple[str, Holder]]] = {}
+        for row in rows:
+            found.setdefault(row.item_id, []).append((row.role, _holder(row, people)))
+        return found
+
+    async def _write_roles(self, item: WorkItem) -> None:
+        """The item's consulted and informed as their difference from the stored rows (a removed row's version
+        goes to history; a new one records the acting member), and ``watchers`` kept in step with the informed
+        people until it is dropped."""
+        session = self._require_session()
+        stored = {
+            (row.role, row.holder_id)
+            for row in await session.scalars(
+                select(WorkItemRoleModel).where(
+                    WorkItemRoleModel.org_id == item.org_id, WorkItemRoleModel.item_id == item.id
+                )
+            )
+        }
+        wanted: dict[tuple[str, uuid.UUID], Holder] = {}
+        for role, holders in ((CONSULTED, item.consulted), (INFORMED, item.informed)):
+            for holder in holders:
+                wanted[(role, holder.id)] = holder
+        for role, holder_id in sorted(stored - set(wanted)):
+            await session.execute(
+                delete(WorkItemRoleModel).where(
+                    WorkItemRoleModel.org_id == item.org_id,
+                    WorkItemRoleModel.item_id == item.id,
+                    WorkItemRoleModel.role == role,
+                    WorkItemRoleModel.holder_id == holder_id,
+                )
+            )
+            if role == INFORMED:
+                await session.execute(
+                    delete(WatcherModel).where(
+                        WatcherModel.org_id == item.org_id,
+                        WatcherModel.item_id == item.id,
+                        WatcherModel.member_id == holder_id,
+                    )
+                )
+        added = sorted(set(wanted) - stored)
+        if added:
+            await session.execute(
+                insert(WorkItemRoleModel).values(
+                    [_role_row(item.org_id, item.id, role, wanted[(role, holder_id)]) for role, holder_id in added]
+                )
+            )
+        for role, holder_id in added:
+            if role == INFORMED and wanted[(role, holder_id)].kind is HolderKind.PERSON:
+                await insert_if_absent(
+                    session,
+                    _table(WatcherModel),
+                    {"org_id": item.org_id, "item_id": item.id, "member_id": holder_id},
+                    key=("org_id", "item_id", "member_id"),
+                )
 
     async def _where(self, org_id: uuid.UUID, *criteria: Any, order: Sequence[Any] = ()) -> list[WorkItem]:
         rows = list(
@@ -378,9 +538,17 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
             )
 
     async def add(self, item: WorkItem) -> None:
-        """Insert the item with its labels."""
-        await self._require_session().execute(insert(WorkItemModel).values(**_item_values(item), version=item.version))
+        """Insert the item with its labels and roles; a new item without a rank takes the default, which ranks it
+        after every other, and the item reads it back."""
+        values = _item_values(item)
+        if item.board_rank is not None:
+            values["board_rank"] = item.board_rank
+        rank = await self._require_session().scalar(
+            insert(WorkItemModel).values(**values, version=item.version).returning(WorkItemModel.board_rank)
+        )
+        item.board_rank = rank
         await self._replace_labels(item)
+        await self._write_roles(item)
 
     async def save(self, item: WorkItem, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
         """Update the row ``WHERE version = based_on``, then replace its labels."""
@@ -392,6 +560,118 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
             based_on=based_on,
         )
         await self._replace_labels(item)
+        await self._write_roles(item)
+
+    async def set_rank(self, org_id: uuid.UUID, item_id: uuid.UUID, rank: str) -> None:
+        """``board_rank`` alone, no version change (D150); the move's unit journals ``item.reranked``."""
+        result = await self._require_session().execute(
+            update(WorkItemModel)
+            .where(WorkItemModel.org_id == org_id, WorkItemModel.id == item_id)
+            .values(board_rank=rank)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:  # type: ignore[attr-defined]
+            raise LookupError(f"work item {item_id} does not exist")
+
+    async def board_rows(self, org_id: uuid.UUID, query: ItemQuery, *, limit: int) -> Sequence[BoardRow]:
+        """The light rows a board groups, by ``(board_rank, id)``: the board indexes serve a scope with a state
+        or a window; an unfiltered column reads one range (the board adapter's ``cell``)."""
+        if not query.visible_projects and not query.visible_initiatives:
+            return []
+        rows = await self._require_session().execute(
+            select(
+                WorkItemModel.id,
+                WorkItemModel.state,
+                WorkItemModel.board_rank,
+                WorkItemModel.project_id,
+                WorkItemModel.plan_id,
+                WorkItemModel.milestone_id,
+                WorkItemModel.priority,
+                WorkItemModel.assignee_member_id,
+                WorkItemModel.assignee_agent_id,
+                WorkItemModel.assignee_team_id,
+                WorkItemModel.due_date,
+            )
+            .where(*_item_criteria(WorkItemModel, org_id, query))
+            .order_by(WorkItemModel.board_rank, WorkItemModel.id)
+            .limit(limit)
+        )
+        found: list[BoardRow] = []
+        for row in rows:
+            if row.board_rank is None:  # work_items_board_rank_ck refuses an unranked item
+                raise ValueError(f"work item {row.id} has no board rank")
+            found.append(
+                BoardRow(
+                    id=row.id,
+                    state=ItemState(row.state),
+                    rank=row.board_rank,
+                    project_id=row.project_id,
+                    plan_id=row.plan_id,
+                    milestone_id=row.milestone_id,
+                    priority=Priority(row.priority),
+                    assignee_member_id=row.assignee_member_id,
+                    assignee_agent_id=row.assignee_agent_id,
+                    assignee_team_id=row.assignee_team_id,
+                    due_date=row.due_date,
+                )
+            )
+        return found
+
+    async def milestone_counts(
+        self,
+        org_id: uuid.UUID,
+        milestone_ids: Collection[uuid.UUID],
+        *,
+        today: dt.date,
+        visible_projects: Collection[uuid.UUID],
+    ) -> Mapping[uuid.UUID, MilestoneCounts]:
+        """Each milestone's items in the visible projects by ``work_items_milestone_ix``: the total leaves canceled
+        items out; overdue are open items due before ``today``."""
+        if not milestone_ids or not visible_projects:
+            return {}
+        overdue = func.count().filter(and_(is_open(WorkItemModel.state), WorkItemModel.due_date < today))
+        rows = await self._require_session().execute(
+            select(WorkItemModel.milestone_id, WorkItemModel.state, func.count(), overdue)
+            .where(
+                WorkItemModel.org_id == org_id,
+                WorkItemModel.milestone_id.in_(sorted(set(milestone_ids))),
+                WorkItemModel.project_id.in_(sorted(visible_projects)),
+            )
+            .group_by(WorkItemModel.milestone_id, WorkItemModel.state)
+        )
+        tallies: dict[uuid.UUID, dict[str, int]] = {}
+        late: dict[uuid.UUID, int] = {}
+        for milestone_id, state, count, overdue_count in rows:
+            if milestone_id is None:  # the query names milestones, so every row has one
+                continue
+            tallies.setdefault(milestone_id, {})[state] = int(count)
+            late[milestone_id] = late.get(milestone_id, 0) + int(overdue_count)
+        canceled, done = ItemState.CANCELED.value, ItemState.DONE.value
+        return {
+            milestone_id: MilestoneCounts(
+                total=sum(count for state, count in states.items() if state != canceled),
+                done=states.get(done, 0),
+                open_by_state={state: count for state, count in states.items() if state not in (done, canceled)},
+                overdue=late.get(milestone_id, 0),
+            )
+            for milestone_id, states in tallies.items()
+            if any(state != canceled for state in states)
+        }
+
+    async def open_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[WorkItem]:
+        """Open items whose responsible is one of these people (an agent's item names its person), in those projects
+        (None: in every project), by human id (``work_items_assignee_ix``)."""
+        if not member_ids or (project_ids is not None and not project_ids):
+            return []
+        criteria: list[Any] = [
+            WorkItemModel.assignee_member_id.in_(sorted(set(member_ids))),
+            is_open(WorkItemModel.state),
+        ]
+        if project_ids is not None:
+            criteria.append(WorkItemModel.project_id.in_(sorted(set(project_ids))))
+        return await self._where(org_id, *criteria, order=[WorkItemModel.human_id])
 
     async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
         """``listItems`` in the order ``query.sort`` names (the filters of :func:`_item_criteria`)."""
@@ -718,6 +998,17 @@ def _plan_values(plan: Plan) -> dict[str, Any]:
     }
 
 
+def _plan_settings(plan: Plan) -> dict[str, Any]:
+    """The owner and the settings, versioned apart from the body (``settings_version``, R26.9)."""
+    return {
+        "owner_member_id": plan.owner_member_id,
+        "open_to_take": plan.open_to_take,
+        "default_accountable_member_id": plan.default_accountable_member_id,
+        "milestone_id": plan.milestone_id,
+        "settings_version": plan.settings_version,
+    }
+
+
 @repository
 class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepository):
     """Plans with their revisions (``plan_revisions``) and anchors (``plan_anchors``)."""
@@ -784,6 +1075,11 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
                 last_revised_by_member_id=authors.get(row.id),
                 imported=row.imported,
                 anchors=anchors[row.id],
+                owner_member_id=row.owner_member_id,
+                open_to_take=row.open_to_take,
+                default_accountable_member_id=row.default_accountable_member_id,
+                milestone_id=row.milestone_id,
+                settings_version=row.settings_version,
             )
             for row in rows
         ]
@@ -839,7 +1135,7 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
     async def add(self, plan: Plan, revision: Revision) -> None:
         """Insert the plan, its first revision and its anchors."""
         session = self._require_session()
-        await session.execute(insert(PlanModel).values(_plan_values(plan)))
+        await session.execute(insert(PlanModel).values(**_plan_values(plan), **_plan_settings(plan)))
         await session.execute(insert(PlanRevisionModel).values(_revision_values(plan.org_id, revision)))
         await self._write_anchors(plan)
 
@@ -858,6 +1154,18 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
         if revision is not None:
             await session.execute(insert(PlanRevisionModel).values(_revision_values(plan.org_id, revision)))
         await self._write_anchors(plan)
+
+    async def save_settings(self, plan: Plan, *, based_on_settings: int) -> None:
+        """The owner and the settings ``WHERE settings_version = based_on_settings`` (``StaleVersion`` with the
+        stored one): never the body's ``current_version`` nor its approval, which ``save`` writes and this leaves."""
+        await write_versioned(
+            self._require_session(),
+            PlanModel,
+            {"org_id": plan.org_id, "id": plan.id},
+            _plan_settings(plan),
+            based_on=based_on_settings,
+            version_column="settings_version",
+        )
 
     async def list(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest) -> Page[Plan]:
         """``listPlans``: ``updated_at`` descending, then id; plans of the visible projects and initiatives."""
@@ -1088,21 +1396,43 @@ class SqlComments(Repository[CommentModel, tuple[uuid.UUID, uuid.UUID]], Comment
         return page_of(window, lambda row: comments[row.id], sort_property="created_at")
 
 
+INFORMED = "informed"
+
+
 @repository
 class SqlWatchers(Repository[WatcherModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], WatchRepository):
+    """Watchers, who are the informed people of an item (ADR 0044): each write goes to ``watchers`` and to
+    ``work_item_roles`` (role ``informed``) until the release that drops ``watchers``, so the two never disagree."""
+
     async def add(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
         """False when the member already watches the item."""
-        return await insert_if_absent(
-            self._require_session(),
+        session = self._require_session()
+        added = await insert_if_absent(
+            session,
             _table(WatcherModel),
             {"org_id": org_id, "item_id": item_id, "member_id": member_id},
             key=("org_id", "item_id", "member_id"),
         )
+        await session.execute(
+            pg_insert(WorkItemRoleModel)
+            .values(org_id=org_id, item_id=item_id, role=INFORMED, member_id=member_id, created_by_member_id=member_id)
+            .on_conflict_do_nothing(index_elements=["org_id", "item_id", "role", "holder_id"])
+        )
+        return added
 
     async def remove(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
-        result = await self._require_session().execute(
+        session = self._require_session()
+        result = await session.execute(
             delete(WatcherModel).where(
                 WatcherModel.org_id == org_id, WatcherModel.item_id == item_id, WatcherModel.member_id == member_id
+            )
+        )
+        await session.execute(
+            delete(WorkItemRoleModel).where(
+                WorkItemRoleModel.org_id == org_id,
+                WorkItemRoleModel.item_id == item_id,
+                WorkItemRoleModel.role == INFORMED,
+                WorkItemRoleModel.holder_id == member_id,
             )
         )
         return result.rowcount == 1  # type: ignore[attr-defined]

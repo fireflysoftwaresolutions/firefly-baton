@@ -12,8 +12,10 @@ from dataclasses import dataclass, field
 from pyfly.cqrs import Command, Query
 
 from baton_server.coordination.application.claims import ClaimSpec, HeldToken
+from baton_server.coordination.application.claims_map import ClaimsMapView, MapRequest
 from baton_server.coordination.application.views import CheckView, ClaimView, OutcomeView
 from baton_server.coordination.domain.claims import ClaimState, Mode, ResourceKind
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
 
@@ -106,14 +108,18 @@ class ClaimQuery:
 
 @dataclass(frozen=True)
 class ListClaims(Query[Page[ClaimView]]):
+    """``moment``: read as of a past moment (``as_of``, ADR 0036); None reads the present."""
+
     principal: Principal
     query: ClaimQuery
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
 class GetClaim(Query[ClaimView]):
     principal: Principal
     claim_id: uuid.UUID
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -122,3 +128,13 @@ class GetClaimQueue(Query[list[ClaimView]]):
 
     principal: Principal
     claim_id: uuid.UUID
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class GetClaimsMap(Query[ClaimsMapView]):
+    """getClaimsMap: the tree of claimed and journaled paths of one source of a project (OQ-8, ADR 0046)."""
+
+    principal: Principal
+    request: MapRequest
+    moment: AsOf | None = None

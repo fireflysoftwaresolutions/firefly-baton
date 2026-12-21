@@ -2,8 +2,10 @@
 
 import datetime as dt
 import uuid
+from typing import cast
 
 import pytest
+from pyfly.container import Provider
 
 from baton_protocol.ids import decode, encode
 from baton_protocol.problems import ProblemType
@@ -24,8 +26,10 @@ from baton_server.ledger.application.commands import (
     RejectResult,
     WalkTrace,
 )
+from baton_server.ledger.application.findings import FindingService
 from baton_server.ledger.application.handlers import GetResultHandler, RecordResultHandler
-from baton_server.ledger.application.ports import NodeFacts, Planned, ProducingSession, WorkSite
+from baton_server.ledger.application.marks import MarkReader
+from baton_server.ledger.application.ports import FindingRepository, NodeFacts, Planned, ProducingSession, WorkSite
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import RESTRICTED_LABEL, TraceService
 from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
@@ -46,6 +50,7 @@ from packages.server.tests.unit.ledger.fakes import (
     FakeLedgerDirectory,
     MemoryApprovals,
     MemoryChecks,
+    MemoryFindings,
     MemoryGraph,
     MemoryIntervals,
     MemoryResults,
@@ -63,9 +68,21 @@ from packages.server.tests.unit.portfolio.fakes import (
     MemorySources,
     journal,
 )
+from packages.server.tests.unit.registry.fakes import seeded_registry
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.unit.work.fakes import MemoryItems, MemoryPlans
 from packages.server.tests.web.support import FakeReferences
+
+
+def given[T](value: T) -> Provider[T]:
+    """pyfly's ``Provider`` of one ready object, as the services receive it."""
+
+    class Ready:
+        def get(self) -> T:
+            return value
+
+    return cast("Provider[T]", Ready())
+
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -146,6 +163,10 @@ class Harness:
         self.members = FakeLedgerDirectory()
         self.nodes = FakeExecutionNodes()
         access = LedgerAccess(api)
+        self.findings = MemoryFindings(self.results)
+        findings = given(cast("FindingRepository", self.findings))
+        self.registry = seeded_registry(ORG, api, self.journal, self.clock)
+        marks = MarkReader(self.results, findings, self.graph)
         self.service = ResultService(
             self.results,
             self.checks,
@@ -158,6 +179,12 @@ class Harness:
             directory,
             self.execution,
             self.members,
+            self.registry,
+            findings,
+            marks,
+        )
+        self.finding_service = FindingService(
+            self.service, self.results, findings, self.graph, access, self.journal, self.clock, api, directory
         )
         self.trace = TraceService(
             self.graph,

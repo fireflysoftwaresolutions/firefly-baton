@@ -48,6 +48,7 @@ from baton_server.execution.application.commands import (
     StartActivity,
     StartLane,
     StartRun,
+    TakeNotices,
     TouchSession,
     TransitionActivity,
     TransitionStep,
@@ -63,6 +64,7 @@ from baton_server.execution.application.views import (
     calibration_body,
     heartbeat_body,
     lane_body,
+    notice_body,
 )
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import ProgressRun
@@ -237,6 +239,22 @@ class EndSessionHandler(CommandHandler[EndSession, None]):
             admin_reason=command.admin_reason,
             outcome=command.outcome,
         )
+
+
+@command_handler
+@service
+class TakeNoticesHandler(CommandHandler[TakeNotices, list[Body]]):
+    """Takes the caller's session's pending notices in the command's unit, as the hook handlers do."""
+
+    def __init__(self, sessions: SessionService) -> None:
+        super().__init__()
+        self._sessions = sessions
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: TakeNotices) -> list[Body]:
+        session = await self._sessions.own(command.principal, command.session_id)
+        notices = await self._sessions.take_notices(command.principal.org_id, session.id)
+        return [notice_body(notice) for notice in notices]
 
 
 @command_handler
@@ -471,6 +489,7 @@ class ListRunsHandler(QueryHandler[ListRuns, Body]):
             session_id=query.session_id,
             state=query.state,
             owner_member_id=query.owner_member_id,
+            step_id=query.step_id,
         )
         return page(await self._views.bodies(query.principal, list(found.items)), found.next_cursor)
 

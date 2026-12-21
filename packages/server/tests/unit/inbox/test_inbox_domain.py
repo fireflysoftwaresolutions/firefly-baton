@@ -126,6 +126,55 @@ def test_a_request_expires_only_after_its_due_time() -> None:
     assert asked.state is RequestState.EXPIRED
 
 
+def step_approval() -> Request:
+    created, _ = Request.send(
+        id=uuid.uuid4(),
+        org_id=ORG,
+        kind=RequestKind.APPROVAL,
+        project_id=None,
+        subject_ref="step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4",
+        sender=Attribution(ORG, TrustLevel.SYSTEM, member_id=ANA),
+        to=Addressee(member_id=BEN),
+        text=TextField("text", "Approve step 6. Review and approve of the market study run.", None),
+        due_at=NOW + dt.timedelta(hours=24),
+        now=NOW,
+    )
+    return created
+
+
+def test_a_step_approver_approves_without_a_note_and_a_rejection_needs_a_reason_of_ten_characters() -> None:
+    approved = step_approval()
+    assert approved.is_step_approval
+    events = approved.answer_approval(None, approve=True, by=by(BEN), as_person=False, now=NOW)
+    assert (approved.state, approved.answer_text, events[0].type) == (RequestState.ANSWERED, None, "request.answered")
+    rejected = step_approval()
+    with pytest.raises(ValidationFailed) as short:
+        rejected.answer_approval(words("too thin", BEN), approve=False, by=by(BEN), as_person=False, now=NOW)
+    assert short.value.slug == "reason-required"
+    rejected.answer_approval(
+        words("The sizing cites a 2019 source.", BEN), approve=False, by=by(BEN), as_person=False, now=NOW
+    )
+    assert rejected.state is RequestState.ANSWERED
+
+
+def test_an_agent_answers_a_step_approval_only_as_its_person_through_the_confirmed_tool() -> None:
+    asked = step_approval()
+    with pytest.raises(Forbidden):
+        asked.answer_approval(None, approve=True, by=by(BEN, AGENT), as_person=False, now=NOW)
+    with pytest.raises(Forbidden):
+        asked.answer_approval(None, approve=True, by=by(ANA), as_person=False, now=NOW)
+    asked.answer_approval(None, approve=True, by=by(BEN, AGENT), as_person=True, now=NOW)
+    assert asked.answered_by_agent_id == AGENT
+
+
+def test_baton_withdraws_a_step_approval_with_its_reason_and_an_answer_after_that_changes_nothing() -> None:
+    asked = step_approval()
+    (event,) = asked.withdraw_by_baton("step_approved")
+    assert (asked.state, event.payload) == (RequestState.WITHDRAWN, {"by": None, "reason": "step_approved"})
+    with pytest.raises(TransitionNotAllowed):
+        asked.answer_approval(None, approve=True, by=by(BEN), as_person=False, now=NOW)
+
+
 # Inbox items -------------------------------------------------------------------------------------------------------
 
 
@@ -223,3 +272,20 @@ def test_mentions_are_handles_after_an_at_sign_once_each() -> None:
 
 def test_mentions_inside_code_are_not_mentions() -> None:
     assert mention_handles("run `npm i @angular/core` then ask @ana\n```\n@nobody\n```") == ["ana"]
+
+
+def test_a_lock_about_to_expire_can_be_renewed_from_the_inbox_and_assignments_only_opened() -> None:
+    def item(kind: str) -> InboxItem:
+        return InboxItem.new(
+            org_id=ORG,
+            member_id=BEN,
+            kind=InboxKind(kind),
+            ref_type="item",
+            ref_id="T-i1jk00abcdef",
+            summary="the market sizing section",
+            project_id=None,
+            now=NOW,
+        )
+
+    assert item("lock_expiring").actions() == ["open", "renew", "done"]
+    assert [item(kind).actions() for kind in ("assignment", "consulted", "informed")] == [["open", "done"]] * 3

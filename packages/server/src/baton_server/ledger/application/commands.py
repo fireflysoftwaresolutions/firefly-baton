@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from pyfly.cqrs import Command, Query
 
 from baton_server.ledger.application.bodies import Body
+from baton_server.ledger.domain.findings import NewCitation
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -31,17 +34,60 @@ class RecordResult(Command[Body]):
     session_id: uuid.UUID | None = None
     claim: HeldClaim | None = None
     supersedes: uuid.UUID | None = None
+    kind_ref: str | None = None
+    """The result kind's registry version; None: the newest version of ``kind``."""
 
 
 @dataclass(frozen=True)
 class RecordCheck(Command[Body]):
     principal: Principal
     result_id: uuid.UUID
-    command: str
-    outcome: str
+    command: str | None
+    outcome: str | None
+    """None only for a fact check, whose outcome follows from the citations it re-checked."""
     output_sha256: str | None = None
     summary: str | None = None
     session_id: uuid.UUID | None = None
+    kind: str = "tests"
+    kind_ref: str | None = None
+    evidence: Mapping[str, Any] | None = None
+    """The kind's evidence as the contract sends it (a fact check's citations by ``cit_`` TypeID)."""
+
+
+@dataclass(frozen=True)
+class RecordFinding(Command[Body]):
+    principal: Principal
+    statement: str
+    citations: tuple[NewCitation, ...]
+    citation_wire: tuple[Mapping[str, Any], ...]
+    """Each citation as the contract sent it, which the finding kind's schema validates."""
+    confidence: str | None = None
+    topic: str | None = None
+    kind_ref: str | None = None
+    project_id: uuid.UUID | None = None
+    item: str | None = None
+    step_id: uuid.UUID | None = None
+    activity_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class GetFinding(Query[Body]):
+    principal: Principal
+    result_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ListFindings(Query[Body]):
+    principal: Principal
+    page: PageRequest
+    project_id: uuid.UUID | None = None
+    item: str | None = None
+    step_id: uuid.UUID | None = None
+    topic: str | None = None
+    cites: str | None = None
+    """A source URI, a DOI or a result's ``res_`` TypeID."""
+    mark: str | None = None
 
 
 @dataclass(frozen=True)

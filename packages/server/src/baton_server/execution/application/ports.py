@@ -100,6 +100,35 @@ class ActivityRepository(Protocol):
     ) -> Page[Activity]: ...
 
 
+class PlanRuns(Protocol):
+    """The runs of a plan in one read, with their steps (work's plans, ADR 0044)."""
+
+    async def runs_of_plan(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> list[ProgressRun]:
+        """Every run of the plan in any state, with its steps, by start time then id."""
+        ...
+
+
+class MemberSessions(Protocol):
+    """The live sessions of several members in one read (the team view, R31.6)."""
+
+    async def live_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Session]]:
+        """Each member's active, idle and stale sessions, by start time then id; members without one are absent."""
+        ...
+
+
+class RunningSteps(Protocol):
+    """The running steps several people and agents are responsible for, in one read (the team view, R31.6)."""
+
+    async def running_steps_of(
+        self, org_id: uuid.UUID, *, member_ids: Collection[uuid.UUID], agent_ids: Collection[uuid.UUID]
+    ) -> list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None]]:
+        """``(step id, assignee member, assignee agent)`` of the running steps whose assignee member or agent is
+        among those given, by step id."""
+        ...
+
+
 class RunRepository(Protocol):
     async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
         """The run with its steps."""
@@ -244,10 +273,11 @@ class SourceRef:
 
 @dataclass(frozen=True, slots=True)
 class SessionProject:
-    """The project a session works in, resolved from its repository remote and path (R2.2, R2.4)."""
+    """The project a session works in, resolved from its repository remote and path (R2.2, R2.4) or named by its
+    start; ``source_id`` is None for a named project the start gave neither a repository nor a place in."""
 
     project_id: uuid.UUID
-    source_id: uuid.UUID
+    source_id: uuid.UUID | None
     key: str
     lease_time: dt.timedelta
 
@@ -307,6 +337,10 @@ class IdentityGateway(Protocol):
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
 
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+
+    async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """The agents working for a member, live sessions or not (the team view's running steps, R31.6)."""
+        ...
 
     async def service_account_names(
         self, org_id: uuid.UUID, account_ids: Collection[uuid.UUID]

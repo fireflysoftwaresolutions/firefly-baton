@@ -15,6 +15,8 @@ from typing import Protocol
 
 from baton_server.handoffs.domain.handoffs import Handoff, HandoffState
 from baton_server.identity.application.api import HistoryOperation, HistoryRead
+from baton_server.journal.application.api import AsOf
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 
@@ -99,6 +101,16 @@ class HandoffRepository(Protocol):
         ...
 
 
+class HandoffHistory(Protocol):
+    """Handoffs as they stood at a past moment (ADR 0036), through ``AsOfReader`` over ``handoffs`` and
+    ``handoff_items`` and their history; a handoff that did not exist then is None."""
+
+    async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID, *, moment: AsOf) -> Handoff | None: ...
+    async def list(
+        self, org_id: uuid.UUID, query: HandoffQuery, page: PageRequest, *, moment: AsOf
+    ) -> Page[Handoff]: ...
+
+
 class People(Protocol):
     """Members, teams and agents (identity's ``IdentityApi`` answers it as it is)."""
 
@@ -163,12 +175,42 @@ class Sessions(Protocol):
         """Runs the caller may see; others are absent."""
         ...
 
+    async def live_runs_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        """The member's running and blocked runs in the projects (every project when None), by id: what a removal
+        hands over (R59.4, UC-22)."""
+        ...
+
+    async def hand_over_steps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        attribution: Attribution,
+    ) -> list[uuid.UUID]:
+        """A removal's steps (D190): the member's open steps in other people's runs, in the projects (every project
+        when None), go to ``receiver_id`` through the assignment rule; the steps moved."""
+        ...
+
+    async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """End every live session of a deactivated member (``member_removed``), after their claims moved."""
+        ...
+
 
 class Items(Protocol):
     """Work items by the human id the API names them with, from work's ``ItemDirectory``."""
 
     async def by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ItemFacts]: ...
     async def by_id(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemFacts]: ...
+    async def responsible_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        """The open items the member or one of their agents is responsible for, in the projects (every project when
+        None), by id."""
+        ...
 
 
 class Projects(Protocol):
@@ -178,6 +220,10 @@ class Projects(Protocol):
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None: ...
     async def window_hours(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> int:
         """The project's acceptance window (``handoff_window_hours`` of its effective policy, R35.3)."""
+        ...
+
+    async def with_role(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The projects that are not archived where the member holds a role through a team or a grant."""
         ...
 
 

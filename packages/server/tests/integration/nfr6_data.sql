@@ -5,6 +5,22 @@ SET search_path = baton, extensions, pg_catalog;
 SET session_replication_role = replica;
 SELECT setseed(0.42);
 
+-- With the triggers off, the history stamp does not run: every tracked row gets a version that began long before
+-- the data set's first journal position (removed again at the end, as revision 0027 leaves the columns).
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN SELECT c.relname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'baton' AND a.attname = 'sys_from_txn' AND NOT a.attisdropped
+              AND c.relkind IN ('r', 'p') AND c.relname NOT LIKE '%\_history' AND c.relname !~ '_y[0-9]{4}m[0-9]{2}$'
+  LOOP
+    EXECUTE format('ALTER TABLE baton.%I ALTER COLUMN sys_from_txn SET DEFAULT %L, '
+                   'ALTER COLUMN sys_from_at SET DEFAULT %L', t.relname, '00000000-0000-0000-0000-000000000000',
+                   now() - interval '400 days');
+  END LOOP;
+END $$;
+
 CREATE OR REPLACE FUNCTION pg_temp.u7(ts timestamptz) RETURNS uuid LANGUAGE sql VOLATILE AS $$
   SELECT encode(overlay(uuid_send(gen_random_uuid()) PLACING substring(int8send((extract(epoch FROM ts) * 1000)::bigint) FROM 3) FROM 1 FOR 6), 'hex')::uuid
 $$;
@@ -200,10 +216,10 @@ CREATE TEMP TABLE ch AS SELECT c.org_id, c.id AS chain_id, c.project_id, s.id AS
   FROM journal_chains c JOIN prj p ON p.org_id = c.org_id AND p.id = c.project_id JOIN src s ON s.org_id = p.org_id AND s.n = p.n
  WHERE c.org_id = '0193f000-0000-7000-8000-00000000000a';
 INSERT INTO journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, subject_id, project_id, trust, member_id, agent_id, device_id, session_id,
-                             item_id, payload, prev_hash, hash)
+                             item_id, payload, prev_hash, hash, txn_id)
 SELECT ch.org_id, ch.chain_id, x.seq, x.t, pg_temp.u7(x.t), (ARRAY['claim.granted', 'claim.released', 'edit.done', 'item.transitioned'])[1 + x.g % 4],
        'claim', 'clm_' || x.g, ch.project_id, 'device_hook', ls.member_id, NULL, NULL, ls.id, NULL, '{"k":1}',
-       sha256(convert_to(ch.chain_id::text || (x.seq - 1), 'UTF8')), sha256(convert_to(ch.chain_id::text || x.seq, 'UTF8'))
+       sha256(convert_to(ch.chain_id::text || (x.seq - 1), 'UTF8')), sha256(convert_to(ch.chain_id::text || x.seq, 'UTF8')), pg_temp.u7(x.t)
   FROM (SELECT g, now() - interval '30 days' + g * interval '1036 ms' AS t, 1 + g % 60 AS chn, (g / 60) + 1 AS seq FROM generate_series(1, 2500000) g) x
   JOIN ch ON ch.n = x.chn
   JOIN live_s ls ON ls.n = 1 + x.g % 300;
@@ -213,4 +229,22 @@ SELECT e.org_id, e.recorded_at, e.chain_id, e.seq, ch.source_id, 'src/m' || (e.s
   FROM journal_entries e JOIN ch ON ch.chain_id = e.chain_id;
 UPDATE journal_heads h SET seq = x.seq, hash = sha256(convert_to(h.chain_id::text || x.seq, 'UTF8'))
   FROM (SELECT chain_id, max(seq) seq FROM journal_entries GROUP BY chain_id) x WHERE x.chain_id = h.chain_id;
+-- one writing transaction per entry, committed 20 ms after it began, positions in commit order (ADR 0036)
+INSERT INTO journal_transactions (org_id, position, txn_id, committed_at)
+SELECT org_id, row_number() OVER (ORDER BY recorded_at, chain_id, seq), txn_id, recorded_at + interval '20 milliseconds'
+  FROM journal_entries WHERE txn_id IS NOT NULL;
+SELECT setval('baton.journal_position_seq', (SELECT max(position) FROM journal_transactions));
 RESET session_replication_role;
+
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN SELECT c.relname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+             JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'baton' AND a.attname = 'sys_from_txn' AND NOT a.attisdropped AND a.atthasdef
+              AND c.relkind IN ('r', 'p') AND c.relname NOT LIKE '%\_history' AND c.relname !~ '_y[0-9]{4}m[0-9]{2}$'
+  LOOP
+    EXECUTE format('ALTER TABLE baton.%I ALTER COLUMN sys_from_txn DROP DEFAULT, ALTER COLUMN sys_from_at DROP DEFAULT',
+                   t.relname);
+  END LOOP;
+END $$;

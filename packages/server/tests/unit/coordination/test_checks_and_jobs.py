@@ -85,7 +85,7 @@ async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> N
     world.clock.advance(minutes=1)
     assert await world.service.warn_ending(ORG, world.clock.current, WARNING_TICK) == 0
     warned = [fact for fact in world.seen if isinstance(fact, HolderNotice) and fact.kind == "max_hold_warning"]
-    assert [fact.claim_id for fact in warned] == [held.claim.id]
+    assert [(fact.claim_id, fact.ends_at) for fact in warned] == [(held.claim.id, hold)]
 
 
 async def test_the_daily_cleanup_removes_claims_ended_over_thirty_days_ago_and_keeps_the_rest() -> None:

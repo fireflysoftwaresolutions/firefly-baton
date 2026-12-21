@@ -41,12 +41,15 @@ ResultKindName = Literal[
 ]
 
 
-class SchemaRef(BaseModel):
-    model_config = ConfigDict(extra="allow")
+SchemaRef = Annotated[str, StringConstraints(pattern=r"^(baton|org):[a-z-]+/[a-z][a-z0-9_-]{0,62}@[1-9][0-9]{0,8}$")]
+"""A registry reference ``<namespace>:<kind>/<name>@<version>`` (R48.2)."""
+CitationId = Annotated[str, StringConstraints(pattern=rf"^cit_{ID}")]
+Doi = Annotated[str, StringConstraints(pattern=r"^10\.[0-9]{4,9}/\S{1,300}$")]
+Topic = Annotated[str, StringConstraints(pattern=r"^(question|topic):.{1,159}$")]
 
 
 class ResultDetailsBody(BaseModel):
-    """The kind's fields (R33.1); each kind's exact set is checked by the domain."""
+    """The contract's fields (R33.1, R44.1); each kind's exact set is its registry version's schema."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -94,7 +97,7 @@ class ResultDetailsBody(BaseModel):
     question: str | None = None
     options: list[str] | None = None
     choice: str | None = None
-    decision: str | None = None
+    decision: Annotated[str, StringConstraints(pattern=rf"^dec_{ID}")] | None = None
 
 
 class HeldToken(BaseModel):
@@ -130,6 +133,51 @@ class CheckCreate(BaseModel):
     kind: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")] | None = None
     kind_ref: SchemaRef | None = None
     evidence: dict[str, Any] | None = None
+
+
+class TextQuoteSelector(BaseModel):
+    """W3C Web Annotation ``TextQuoteSelector``; stored as erasable texts (D89)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["TextQuoteSelector"]
+    exact: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    prefix: Annotated[str, StringConstraints(max_length=64)] | None = None
+    suffix: Annotated[str, StringConstraints(max_length=64)] | None = None
+
+
+class CitationCreate(BaseModel):
+    """Exactly one of ``uri``, ``doi`` and ``result``; ``retrieved_at`` and the HTTP validators are what the client
+    reports."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    uri: Annotated[str, StringConstraints(min_length=3, max_length=2048)] | None = None
+    doi: Doi | None = None
+    result: ResultId | None = None
+    part: dict[str, Any] | None = None
+    retrieved_at: dt.datetime
+    etag: Annotated[str, StringConstraints(max_length=300)] | None = None
+    last_modified: Annotated[str, StringConstraints(max_length=100)] | None = None
+    selector: TextQuoteSelector
+    quote_sha256: Digest | None = None
+    archive_url: Annotated[str, StringConstraints(max_length=2048)] | None = None
+    archive_datetime: dt.datetime | None = None
+
+
+class FindingCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    statement: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    confidence: Literal["low", "medium", "high"] | None = None
+    topic: Topic | None = None
+    citations: Annotated[list[CitationCreate], Field(min_length=0, max_length=50)]
+    kind_ref: SchemaRef | None = None
+    project: ProjectId | None = None
+    item: ItemHumanId | None = None
+    step: StepId | None = None
+    activity: ActivityId | None = None
+    session: SessionId | None = None
 
 
 class ApprovalCreate(BaseModel):

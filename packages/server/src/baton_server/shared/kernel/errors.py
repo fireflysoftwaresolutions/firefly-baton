@@ -14,6 +14,7 @@ for the caller, and the context carries the structured facts.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any, ClassVar, cast
@@ -130,9 +131,16 @@ class NotFound(DomainError, ResourceNotFoundException):
     status = 404
     title = "Not found"
 
-    def __init__(self, kind: str) -> None:
-        super().__init__(f"No such {kind}.")
+    def __init__(self, kind: str, *, extensions: Mapping[str, Any] | None = None) -> None:
+        super().__init__(f"No such {kind}.", extensions=extensions)
         self.kind = kind
+
+    @classmethod
+    def did_not_exist(cls, kind: str, at: dt.datetime) -> NotFound:
+        """404 of an ``as_of`` read: the record did not exist at the moment asked for (``did_not_exist_as_of``, the
+        moment's commit time, RFC 3339 in UTC)."""
+        moment = at.astimezone(dt.UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        return cls(kind, extensions={"did_not_exist_as_of": moment})
 
 
 class Conflict(DomainError, ConflictException):

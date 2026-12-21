@@ -13,6 +13,7 @@ from typing import Any
 from pyfly.cqrs import Command, Query
 
 from baton_server.handoffs.application.services import HandoffFilter, HandoffSpec
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.principal import Principal
 
 type Body = dict[str, Any]
@@ -67,9 +68,12 @@ class GetHandoff(Query[Body]):
     handoff_id: uuid.UUID
     access_reason: str | None = None
     """``X-Baton-Access-Reason``: why a console admin or auditor reads another member's handoff (D135)."""
+    moment: AsOf | None = None
+    """Read the handoff as of a past moment (``as_of``, ADR 0036); None reads the present."""
 
 
 @dataclass(frozen=True)
 class ListHandoffs(Query[Body]):
     principal: Principal
     filter: HandoffFilter = field(default_factory=HandoffFilter)
+    moment: AsOf | None = None

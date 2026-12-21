@@ -121,7 +121,13 @@ async def test_an_attribution_that_kept_only_its_session_names_the_sessions_agen
     kept = Attribution(ORG, TrustLevel.DEVICE_HOOK, member_id=ANA, session_id=SESSION, lane_id=LANE)
     book = await references.book(ORG, attributions=[kept])
     body = book.attribution(kept, AT)
-    assert body["agent"] == {"id": encode("agt", AGENT), "host_kind": "claude-code", "label": "main"}
+    assert {key: body["agent"][key] for key in ("id", "host_kind", "label", "service_account")} == {
+        "id": encode("agt", AGENT),
+        "host_kind": "claude-code",
+        "label": "main",
+        "service_account": None,
+    }
+    assert body["agent"]["member"]["id"] == encode("mbr", ANA)  # the agent's person, named with it (R46.5)
     assert body["device"] == {"id": encode("dev", LAPTOP), "name": "ana-mbp", "kind": "local", "platform": "macos"}
     assert (body["session"], body["lane"]["label"], body["trust"]) == (SESSION_REF, "backend", "device_hook")
     assert identity.asked == [{"members": {ANA}, "agents": {AGENT}, "devices": {LAPTOP}, "service_accounts": set()}]

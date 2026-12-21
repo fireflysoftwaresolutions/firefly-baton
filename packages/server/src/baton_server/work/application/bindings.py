@@ -17,8 +17,19 @@ from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi
 from baton_server.ledger.application.api import LedgerApi
+from baton_server.shared.kernel.assignment import Assignment, Holder
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
-from baton_server.work.application.ports import Directory, Inbox, ItemLocks, MergeEvidence, Sessions, SpentTime
+from baton_server.work.application.ports import (
+    Directory,
+    Inbox,
+    ItemLocks,
+    MergeEvidence,
+    PlanRuns,
+    RunWork,
+    Sessions,
+    SpentTime,
+)
 
 
 @configuration
@@ -79,3 +90,33 @@ class ExecutionSessions(Sessions):
 
     async def session_branch(self, principal: Principal, session_id: uuid.UUID) -> str | None:
         return (await self._execution.get().session_facts(principal, session_id)).branch
+
+
+@component
+class ExecutionPlanRuns(PlanRuns):
+    """A plan's runs and steps through ``ExecutionApi`` (execution reads work, so it is looked up when used)."""
+
+    def __init__(self, execution: Provider[ExecutionApi]) -> None:
+        self._execution = execution
+
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID) -> RunWork:
+        return await self._execution.get().plan_steps(principal, plan_id)
+
+    async def move_runs_to_plan(
+        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+    ) -> Sequence[uuid.UUID]:
+        return await self._execution.get().move_runs_to_plan(principal, run_ids, plan_id, reason=reason)
+
+    async def assign_step_for_distribution(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        responsible: Holder | None,
+        *,
+        reason: TextField | None,
+        distribution_id: uuid.UUID,
+    ) -> Assignment:
+        return await self._execution.get().assign_step_for_distribution(
+            principal, run_id, step_id, responsible, reason=reason, distribution_id=distribution_id
+        )

@@ -3,6 +3,11 @@
 Other contexts deliver here: work and portfolio hand over mentions and notifications, the handoffs and execution
 contexts put pending handoffs and waiting decisions in their person's inbox through ``notify``, and the sweeper
 expires due requests through ``expire_due``.
+
+The execution context's playbook runs open a run step's approval requests with ``open_step_approval_requests`` when
+every exit criterion but the approvals holds (again for a step nobody could approve, when the project's access
+changes, R37.13), withdraw them with ``withdraw_step_approval_requests`` when the step leaves running, and close the
+step on ``StepApprovalAnswered`` (ADR 0042 decision 10, ADR 0043).
 """
 
 from __future__ import annotations
@@ -10,27 +15,135 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Sequence
+from typing import Any
 
 from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
 from baton_protocol.ids import encode
-from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered
-from baton_server.inbox.application.ports import MentionTarget
+from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered, MemberDeactivated
+from baton_server.inbox.application.bodies import InboxBodies
+from baton_server.inbox.application.ports import MentionTarget, StepApprovalFacts, StepApprovalState
 from baton_server.inbox.application.services import InboxService
-from baton_server.inbox.domain.events import TeamAssignmentTaken
+from baton_server.inbox.application.step_approvals import STEP_LEFT_RUNNING, StepApprovalOpening, StepApprovalService
+from baton_server.inbox.application.takes import TakeRequests
+from baton_server.inbox.domain.events import StepApprovalAnswered, TakeAccepted, TeamAssignmentTaken
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.inbox.domain.requests import (
+    Decider,
+    DeciderBasis,
+    PassedOver,
+    PassReason,
+    Request,
+    TakeFor,
+    choose_decider,
+)
 from baton_server.ledger.domain.events import ResultRejected
+from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import sanitize_inline
 
-__all__ = ["InboxApi", "InboxKind", "MentionTarget", "TeamAssignmentTaken"]
+__all__ = [
+    "Decider",
+    "DeciderBasis",
+    "InboxApi",
+    "InboxKind",
+    "MentionTarget",
+    "PassReason",
+    "PassedOver",
+    "Request",
+    "StepApprovalAnswered",
+    "StepApprovalFacts",
+    "StepApprovalOpening",
+    "StepApprovalState",
+    "TakeAccepted",
+    "TakeFor",
+    "TeamAssignmentTaken",
+    "choose_decider",
+]
 
 
 @service
 class InboxApi:
-    def __init__(self, service: InboxService) -> None:
+    def __init__(
+        self, service: InboxService, steps: StepApprovalService, takes: TakeRequests, bodies: InboxBodies
+    ) -> None:
         self.service = service
+        self.steps = steps
+        self.takes = takes
+        self._bodies = bodies
+
+    async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[Request]) -> list[dict[str, Any]]:
+        """The contract's ``Request`` bodies of these requests, in their order."""
+        views = [await self.service.request_view(request) for request in requests]
+        return await self._bodies.requests(org_id, views)
+
+    # -- take requests (D139, R56) -----------------------------------------------------------------------------------
+
+    async def open_take(
+        self,
+        principal: Principal,
+        *,
+        unit: str,
+        title: str,
+        project_id: uuid.UUID | None,
+        decider: Decider,
+        take_for: TakeFor,
+        note: str | None,
+    ) -> Request:
+        """A take request of ``unit`` (``item:<id>`` or ``step:<stp_ id>``) to the decider the unit's context chose
+        with ``choose_decider``, after it checked the limits (``require_take_limits``)."""
+        return await self.takes.open(
+            principal, unit=unit, title=title, project_id=project_id, decider=decider, take_for=take_for, note=note
+        )
+
+    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[Request]:
+        """The unit's open take requests, oldest first (``take_requests_open``, a card's ``take_requested``)."""
+        return await self.takes.open_about(org_id, unit)
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[uuid.UUID]:
+        """The open take requests one requester (a person, or one agent) has in a project (R56.7)."""
+        return await self.takes.open_of(org_id, project_id, member_id, agent_id)
+
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
+        """baton withdraws the unit's open take requests (``taken_by_other``, ``unit_closed``, ``plan_superseded``,
+        ``requester_ineligible``)."""
+        return await self.takes.withdraw(org_id, unit, reason=reason)
+
+    async def withdraw_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int:
+        """Every open take request of a project (``project_archived``)."""
+        return await self.takes.withdraw_in_project(org_id, project_id, reason=reason)
+
+    async def pass_take_on(self, org_id: uuid.UUID, request_id: uuid.UUID, decider: Decider) -> Request:
+        """Pass an open take request to the next decider (``request.passed``, R56.3)."""
+        return await self.takes.pass_on(org_id, request_id, decider)
+
+    # -- run step approvals ------------------------------------------------------------------------------------------
+
+    async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        """The trigger of a step that has every exit criterion but its approvals (R37.9): one request to each member
+        who may approve it and has none open, read through ``StepApprovalFacts``; none, and one notice to the run's
+        owner, when nobody may (D121). Idempotent: call it again whenever who may approve can have changed."""
+        return await self.steps.open_requests(org_id, step_id)
+
+    async def withdraw_step_approval_requests(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str = STEP_LEFT_RUNNING
+    ) -> int:
+        """The step left running (closed, skipped, blocked, reassigned or ended): its open approval requests are
+        withdrawn with ``reason`` (``step_left_running`` by default); answers how many."""
+        return await self.steps.withdraw_requests(org_id, step_id, reason)
+
+    @app_event_listener
+    async def on_project_access_changed(self, fact: ProjectAccessChanged) -> None:
+        """A team, visibility or grant changed: requests of approvers who no longer may approve are withdrawn."""
+        await self.steps.approvers_changed(fact.org_id, fact.project_id)
+
+    @app_event_listener
+    async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
+        """A deactivated member approves nothing: their open step approval requests are withdrawn (OQ-83)."""
+        await self.steps.member_left(fact.org_id, fact.member_id)
 
     @app_event_listener
     async def on_result_rejected(self, fact: ResultRejected) -> None:
@@ -125,7 +238,9 @@ class InboxApi:
         )
 
     async def expire_due(self, org_id: uuid.UUID) -> int:
-        return await self.service.expire_due(org_id)
+        """Expire due requests; a step approval request instead stays open while its step runs (R37.12)."""
+        expired = await self.service.expire_due(org_id)
+        return expired + await self.steps.sweep(org_id)
 
     async def open_count(self, principal: Principal) -> int:
         return await self.service.open_count(principal)

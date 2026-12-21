@@ -431,6 +431,7 @@ class ExecutionController:
         session: QueryParam[str | None] = None,
         state: QueryParam[str | None] = None,
         owner: QueryParam[str | None] = None,
+        step: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
     ) -> Response:
@@ -441,6 +442,7 @@ class ExecutionController:
             session_id=query_id(session, "ses", "session"),
             state=state,
             owner_member_id=_member(owner, "owner"),
+            step_id=query_id(step, "stp", "step"),
         )
         return json_answer(await self._queries.query(query))
 

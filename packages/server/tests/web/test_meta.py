@@ -1,6 +1,7 @@
 """``GET /v1/meta`` over HTTP: public, the contract's ``Meta``, the deployment's organization read in a unit bound to
-it, and the limits the server enforces."""
+it, the limits the server enforces, and the journal positions ``as_of`` can read with the organization's retention."""
 
+import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
 from importlib import metadata
@@ -9,6 +10,7 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 
 from baton_server.identity.application.api import IdentityApi, Organization
+from baton_server.journal.application.api import Journal, JournalExtent
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.transactions import current_transaction_settings
@@ -46,14 +48,37 @@ class Directory:
         return self.organizations[org_id]
 
 
+class Positions:
+    """The journal's extent of each organization, read only in a unit bound to it."""
+
+    def __init__(self) -> None:
+        self.extents: dict[uuid.UUID, JournalExtent] = {
+            CITY_LAB: JournalExtent(head=1204, oldest=37, oldest_committed_at=OLDEST)
+        }
+
+    async def extent(self, org_id: uuid.UUID) -> JournalExtent:
+        settings = current_transaction_settings()
+        if settings is None or settings.org_id != org_id:
+            raise NotFound("organization")
+        return self.extents.get(org_id, JournalExtent(0, 0, None))
+
+
+OLDEST = dt.datetime(2025, 11, 21, 9, 30, tzinfo=dt.UTC)
+
+
 @pytest.fixture
 def directory() -> Directory:
     return Directory(city_lab())
 
 
 @pytest.fixture
-async def client(directory: Directory) -> AsyncIterator[PyFlyTestClient]:
-    overrides = {IdentityApi: directory, DatabaseClock: FixedClock()}
+def positions() -> Positions:
+    return Positions()
+
+
+@pytest.fixture
+async def client(directory: Directory, positions: Positions) -> AsyncIterator[PyFlyTestClient]:
+    overrides = {IdentityApi: directory, DatabaseClock: FixedClock(), Journal: positions}
     async with web_client(MetaController, ServiceInformation, callers={}, overrides=overrides) as client:
         yield client
 
@@ -74,7 +99,30 @@ def test_meta_answers_without_credentials_with_the_service_its_endpoints_and_lim
             "protected_resource_metadata": f"{ORIGIN}/.well-known/oauth-protected-resource/mcp",
         },
         "limits": {"patterns_per_claim": 100, "paths_per_check": 10_000, "waiters_per_resource": 50, "page_max": 500},
+        "journal": {
+            "head_position": 1204,
+            "oldest_position": 37,
+            "oldest_as_of": "2025-11-21T09:30:00.000000Z",
+            "retention_months": 13,
+            "legal_hold": False,
+        },
     }
+
+
+def test_the_journal_block_carries_the_organizations_retention_and_legal_hold(
+    client: PyFlyTestClient, directory: Directory
+) -> None:
+    organization = directory.organizations[CITY_LAB]
+    organization.retention_months, organization.legal_hold = 24, True
+    journal = answer(client.get("/v1/meta"), "getMeta", 200)["journal"]
+    assert (journal["retention_months"], journal["legal_hold"]) == (24, True)
+
+
+def test_an_organization_without_a_journal_position_yet_answers_no_journal_block(
+    client: PyFlyTestClient, positions: Positions
+) -> None:
+    positions.extents.clear()
+    assert "journal" not in answer(client.get("/v1/meta"), "getMeta", 200)
 
 
 def test_the_organization_is_read_in_a_unit_bound_to_it(client: PyFlyTestClient, directory: Directory) -> None:
@@ -95,4 +143,6 @@ def test_a_deployment_of_several_organizations_names_none_of_them(
         org_id=uuid.uuid4(), slug="harbor-studio", name="Harbor Studio", default_team_id=uuid.uuid4(), now=START
     )
     directory.organizations[second.id] = second
-    assert answer(client.get("/v1/meta"), "getMeta", 200)["organization"] is None
+    body = answer(client.get("/v1/meta"), "getMeta", 200)
+    assert body["organization"] is None
+    assert "journal" not in body

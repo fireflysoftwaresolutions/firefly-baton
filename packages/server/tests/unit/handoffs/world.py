@@ -18,9 +18,10 @@ from baton_server.handoffs.domain.handoffs import ReceiverKind
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
-from packages.server.tests.unit.coordination.fakes import MemoryItems
+from packages.server.tests.unit.coordination.fakes import MemoryClaimHistory, MemoryItems
 from packages.server.tests.unit.coordination.test_claim_service import World as ClaimWorld
 from packages.server.tests.unit.handoffs.fakes import (
+    MemoryHandoffHistory,
     MemoryHandoffItems,
     MemoryHandoffs,
     MemoryInbox,
@@ -82,14 +83,24 @@ class World:
         self.references = FakeReferences()
         for who, name in ((ANA, "Ana"), (BEN, "Ben"), (CAI, "Cai"), (DIA, "Dia"), (ADMIN, "Ada")):
             self.references.person(member(who), name)
-        claim_views = ClaimViews(self.references, self.claims.store, MemoryItems(), self.clock)
+        self.claim_history = MemoryClaimHistory(self.claims.store)
+        claim_views = ClaimViews(
+            self.references,
+            self.claims.store,
+            MemoryItems(),
+            self.clock,
+            self.claim_history,
+            projects=self.claims.store,
+        )
         self.coordination = CoordinationApi(
             self.claims.service,
             self.claims.store,
             self.clock,
             views=cast("Provider[ClaimViews]", Views(claim_views)),
+            history=self.claim_history,
         )
         self.handoffs = MemoryHandoffs()
+        self.history = MemoryHandoffHistory(self.handoffs)
         self.people = MemoryPeople()
         self.people.member_ids |= {member(who) for who in (ANA, BEN, CAI, DIA, ADMIN)}
         self.people.teams[TEAM] = ("Payments", [member(BEN), member(CAI)])
@@ -111,8 +122,14 @@ class World:
             self.claims.facts,
             self.references,
             self.clock,
+            history=self.history,
         )
         self.live(ANA, "claude-code")
+
+    def record(self, position: int) -> None:
+        """The handoffs and the claims as they stand, for reads as of ``position``."""
+        self.history.record(position)
+        self.claim_history.record(position)
 
     async def _accepted(self, fact: HandoffAccepted) -> None:
         self.accepted.append(fact)

@@ -15,6 +15,7 @@ from pyfly.data.relational.sqlalchemy import Base, UtcDateTime
 from sqlalchemy import (
     ARRAY,
     Boolean,
+    Date,
     FetchedValue,
     Integer,
     LargeBinary,
@@ -50,6 +51,10 @@ class OrganizationModel(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    time_zone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    take_requests_per_person: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
+    take_requests_per_agent: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
+    distribution_units: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
 
 
 class TeamModel(Base):
@@ -90,6 +95,7 @@ class MemberModel(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    capacity: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
 
 
 class TeamMemberModel(Base):
@@ -154,6 +160,7 @@ class AgentModel(Base):
     surfaces: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    capacity: Mapped[int] = mapped_column(SmallInteger, server_default=FetchedValue())
 
 
 class RunnerEnvironmentModel(Base):
@@ -312,6 +319,7 @@ class DeviceAuthorizationModel(Base):
     device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    used_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class ConsoleLoginAttemptModel(Base):
@@ -324,6 +332,22 @@ class ConsoleLoginAttemptModel(Base):
     return_to: Mapped[str | None] = mapped_column(Text, nullable=True)
     max_age_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    organization_slug: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ConsolePendingSignInModel(Base):
+    """A sign-in with its identity and no organization yet (D160): no tenant policy, like the attempts."""
+
+    __tablename__ = "console_pending_sign_ins"
+    __table_args__ = (PrimaryKeyConstraint("id_hash"), {"schema": "baton"})
+
+    id_hash: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    oidc_issuer: Mapped[str] = mapped_column(Text)
+    oidc_subject: Mapped[str] = mapped_column(Text)
+    auth_time: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    return_to: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
 
 
 class ConsoleSessionModel(Base):
@@ -373,3 +397,52 @@ class AgentCapabilityModel(Base):
     capability: Mapped[str] = mapped_column(Text, primary_key=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class MemberCapabilityModel(Base):
+    __tablename__ = "member_capabilities"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "member_id", "capability"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    capability: Mapped[str] = mapped_column(Text, primary_key=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class MemberAwayPeriodModel(Base):
+    __tablename__ = "member_away_periods"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    starts_on: Mapped[dt.date] = mapped_column(Date)
+    ends_on: Mapped[dt.date] = mapped_column(Date)
+    note_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class PersonConfirmationModel(Base):
+    """A device token's person-only write waiting for its person's approval (ADR 0047, D169): not tracked."""
+
+    __tablename__ = "person_confirmations"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    device_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    operation: Mapped[str] = mapped_column(Text)
+    method: Mapped[str] = mapped_column(Text)
+    path: Mapped[str] = mapped_column(Text)
+    query_sha256: Mapped[bytes] = mapped_column(LargeBinary)
+    body_sha256: Mapped[bytes] = mapped_column(LargeBinary)
+    summary_text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    state: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    decided_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    used_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)

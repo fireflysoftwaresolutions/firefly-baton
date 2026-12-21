@@ -10,8 +10,8 @@ from baton_server.coordination.domain.claims import ClaimState, LeaseClass, Reso
 from baton_server.execution.application.handoff_reactions import HandoffRuns, ParkedClaimAdoption
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
-from baton_server.execution.domain.sessions import Session
-from baton_server.execution.domain.work import RunMode
+from baton_server.execution.domain.sessions import EndReason, Session
+from baton_server.execution.domain.work import RunMode, RunState
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
@@ -85,15 +85,40 @@ async def test_an_accepted_handoff_gives_its_run_to_the_receiver_and_the_session
     assert payload["after"]["owner"] == str(BEN)  # type: ignore[index]
 
 
-async def test_when_every_claim_parked_the_run_changes_owner_and_keeps_its_session() -> None:
+def state_changes(world: World) -> list[dict[str, object]]:
+    return [
+        dict(entry.payload)
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == "run.state_changed"
+    ]
+
+
+async def test_a_run_handed_over_without_a_session_waits_orphaned_for_the_receivers_next_session() -> None:
     world = World()
-    run_id, session_id = await a_run(world)
+    run_id, _ = await a_run(world)
     version = world.state.runs[run_id].version
     await reactions(world).on_handoff_accepted(accepted(run_id, None))
     run = world.state.runs[run_id]
-    assert (run.owner_member_id, run.session_id, run.version) == (BEN, session_id, version + 1)
+    assert (run.owner_member_id, run.state, run.version) == (BEN, RunState.ORPHANED, version + 1)
     (payload,) = carried_entries(world)
-    assert payload["to_session"] is None
+    assert (payload["to_session"], payload["after"]["state"]) == (None, "orphaned")  # type: ignore[index]
+    (changed,) = state_changes(world)
+    assert (changed["from"], changed["to"], changed["reason"]) == ("running", "orphaned", "handoff")
+    assert changed["after"]["owner"] == str(BEN)  # type: ignore[index]
+
+
+async def test_the_senders_session_end_leaves_a_run_handed_over_without_a_session_to_the_receiver() -> None:
+    world = World()
+    run_id, session_id = await a_run(world)
+    await reactions(world).on_handoff_accepted(accepted(run_id, None))
+    await world.sessions.end(session_principal(session_id), session_id, reason=EndReason.HOST_END)
+    run = world.state.runs[run_id]
+    assert (run.owner_member_id, run.state) == (BEN, RunState.ORPHANED)
+    assert [change["reason"] for change in state_changes(world)] == ["handoff"]
+    bens = (await world.sessions.start(device_principal(BEN), SessionStartRequest(host_kind="claude-code"))).session
+    carried = await world.runs.carry_run(session_principal(bens.id, BEN), run_id, bens.id)
+    assert (carried.session_id, carried.state) == (bens.id, RunState.RUNNING)
 
 
 async def test_a_run_given_to_someone_else_meanwhile_stays_as_it_is() -> None:

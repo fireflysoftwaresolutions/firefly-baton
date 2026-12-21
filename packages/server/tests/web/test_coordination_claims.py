@@ -26,9 +26,11 @@ from baton_server.coordination.application.handlers import (
 from baton_server.coordination.application.ports import ClaimReader, Items, Projects
 from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import ClaimState
+from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.principal import Scope
+from baton_server.shared.web.as_of import StateReads
 from packages.server.tests.unit.coordination.builders import PROJECT, SOURCE
-from packages.server.tests.unit.coordination.fakes import MemoryItems
+from packages.server.tests.unit.coordination.fakes import MemoryItems, MemoryPositions
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
@@ -72,6 +74,7 @@ async def web() -> AsyncIterator[Web]:
         ClaimReader: world.store,
         Projects: world.store,
         Items: items,
+        StateReads: StateReads(Journal(world.journal_store, world.clock, positions=MemoryPositions())),
     }
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, world)

@@ -1,6 +1,9 @@
 """Sessions, status blocks, the briefing and activities (contracts/mcp.md: ``baton_session_end``,
 ``baton_status_post``, ``baton_briefing``, ``baton_activity_start``, ``baton_activity_end``) and ``baton_session``,
-which opens a session (``startSession`` with the MCP request) or resumes the one ``resume`` names.
+which opens a session (``startSession`` with the MCP request) or resumes the one ``resume`` names. The request names
+the project and the place the caller gives (a source and a part of it); a session in a project without a place or
+a repository works in the project's first bound source, and execution keeps the named project even when that source
+is bound to other projects too.
 
 Each acts in the session the ``session`` argument names (or the only live one, contracts/mcp.md "Sessions") and
 sends execution's command or query of its REST operation (``endSession``, ``postStatusBlock``, ``getBriefing``,
@@ -10,8 +13,9 @@ at most 2,000 characters).
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from pyfly.container import component
 
@@ -32,16 +36,20 @@ from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import BRIEFING_LIMIT, Lines, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
+from baton_server.integration.mcp.tools.projects import project_id
+from baton_server.portfolio.application.commands import ListBindings
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.web.commands import Answer
-from baton_server.shared.web.representation import body_id, typeid
+from baton_server.shared.web.representation import typeid
 
 SESSION_TOKEN_FIELD = "session_token"  # noqa: S105 - the name of the field that holds a secret
 # What the hosts of mcp-auth.md call themselves; any other client is "other" (agent mcp:<host>, R38.6).
 HOSTS = (("claude-code", "claude-code"), ("codex", "codex"), ("chatgpt", "chatgpt"), ("openai", "chatgpt"),
          ("vscode", "vscode"), ("visual studio code", "vscode"), ("claude", "claude-ai"))  # fmt: skip
+# The briefing line of contracts/mcp.md "Briefing for hosts without hooks", word for word.
 HOOKLESS = (
-    "Edits are not checked automatically in this host: call baton_check before editing and baton_claim for what "
-    "you will change."
+    "Changes are not checked automatically in this host: before you change shared work (a document, a sheet, a dataset "
+    "or a file), claim the parts you will change with baton_claim; for files and folders, call baton_check first."
 )
 
 
@@ -106,9 +114,15 @@ class SessionTools(ToolSet):
             body["agent_label"] = call.text("agent_label")
         if repo:
             body["repo"] = dict(repo)
-        project = body_id(call.text("project"), "prj", "/project") if call.text("project") else None
+        project = await project_id(self._kit, call)
         if project is not None:
             body["project"] = typeid("prj", project)
+        place = call.mapping("place")
+        if place:
+            body["place"] = dict(place)
+        elif project is not None and not repo:
+            # A session without a repository or a place works in a source of the named project.
+            body["place"] = {"source": await self._source_of(call, project)}
         started = await self._kit.send(
             call, StartSession(call.principal, body), lambda value: Answer(value), omit=(SESSION_TOKEN_FIELD,)
         )
@@ -116,6 +130,16 @@ class SessionTools(ToolSet):
         hook_text = str(answer.get("text") or "") if isinstance(answer, Mapping) else None
         opened = {key: started[key] for key in ("session", "briefing", "resumed", "lost_claims") if key in started}
         return ToolAnswer(opened, opened_text(opened, hook_text), position_meta())
+
+    async def _source_of(self, call: ToolCall, project: uuid.UUID) -> str:
+        """The project's first bound source, in the order portfolio lists them; a project without one cannot hold a
+        session's place."""
+        bindings = cast("list[Mapping[str, Any]]", await self._kit.ask(ListBindings(call.principal, project)))
+        if not bindings:
+            raise ValidationFailed(
+                "The project has no source to work in yet; bind one first.", errors=[("/project", "no source")]
+            )
+        return str(cast("Mapping[str, Any]", bindings[0]["source"])["id"])
 
     async def end(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)
@@ -134,7 +158,7 @@ class SessionTools(ToolSet):
         session = await self._kit.session(call)
         briefing = await self._kit.ask(GetBriefing(call.principal, session))
         text = Lines(BRIEFING_LIMIT).extend(str(briefing.get("text") or "").split("\n")).text()
-        return ToolAnswer(briefing, text, position_meta(call.text("as_of")))
+        return ToolAnswer(briefing, text, position_meta())
 
     async def start_activity(self, call: ToolCall) -> ToolAnswer:
         session = await self._kit.session(call)

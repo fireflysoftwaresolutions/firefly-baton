@@ -100,9 +100,18 @@ def test_every_tool_has_a_title_and_the_three_hints(catalog: Catalog) -> None:
         assert listed.annotations.open_world_hint is False, tool.name
 
 
-def test_the_destructive_tools_are_the_ones_that_give_up_or_move_what_someone_holds(catalog: Catalog) -> None:
+def test_the_destructive_tools_give_up_or_move_what_someone_holds_or_give_a_persons_answer(catalog: Catalog) -> None:
     destructive = {tool.name for tool in catalog.tools if tool.listed().annotations.destructive_hint}  # type: ignore[union-attr]
-    assert destructive == {"baton_release", "baton_handoff", "baton_handoff_respond", "baton_session_end"}
+    assert destructive == {
+        "baton_release",
+        "baton_handoff",
+        "baton_handoff_respond",
+        "baton_session_end",
+        "baton_step_approve",
+        "baton_take_answer",
+        "baton_assign",
+        "baton_distribute_apply",
+    }
 
 
 def test_status_links_the_board_and_board_is_for_the_app_only(catalog: Catalog) -> None:

@@ -432,6 +432,7 @@ def principal(token_kind: str | None, *, console: bool = False) -> Principal:
         ("admin", False, Channel.PERSON),
         ("session", False, Channel.AGENT),
         ("oauth", False, Channel.AGENT),
+        ("connector", False, Channel.AGENT),
         ("delegated", False, Channel.AGENT),
         ("service", False, Channel.AGENT),
         (None, False, Channel.AGENT),
@@ -439,6 +440,22 @@ def principal(token_kind: str | None, *, console: bool = False) -> Principal:
 )
 def test_tokens_an_agent_holds_act_as_the_agent(token_kind: str | None, console: bool, expected: Channel) -> None:
     assert channel_of(principal(token_kind, console=console)) is expected
+
+
+def test_a_device_credential_at_mcp_acts_as_the_agent_never_the_person() -> None:
+    device = principal("device")
+    at_mcp = Principal(
+        org_id=device.org_id,
+        kind=device.kind,
+        scopes=device.scopes,
+        trust=TrustLevel.MCP_DEVICE,
+        surface=device.surface,
+        member_id=device.member_id,
+        agent_id=device.agent_id,
+        session_id=device.session_id,
+        token_kind="device",  # noqa: S106 - a token kind, not a secret
+    )
+    assert (channel_of(device), channel_of(at_mcp)) == (Channel.PERSON, Channel.AGENT)
 
 
 def test_a_confirmed_tool_counts_as_the_person_only_from_their_own_chat() -> None:
@@ -740,5 +757,56 @@ def test_the_organizations_limit_replaces_the_default() -> None:
         ProblemType.RATE_LIMITED,
         lambda: require_take_limits(
             as_person(ANA), open_for_unit=[], open_in_project=two, limits=WorkLimits(take_requests_per_person=2)
+        ),
+    )
+
+
+# An accepted handoff (R54.7): work in progress changes hands by handing it over
+
+
+def test_an_accepted_handoff_moves_locked_work_to_the_receiver_with_no_reason_and_keeps_the_lock() -> None:
+    locked = item(Holder.person(BEN), lock_holder=BEN)
+    result = decide(as_person(CARLA), locked, Change(responsible=person(CARLA), via=Via.HANDOFF))
+    assert (result.responsible, result.previous_responsible, result.via) == (
+        Holder.person(CARLA),
+        Holder.person(BEN),
+        Via.HANDOFF,
+    )
+    assert (result.reason, result.release_lock) == (None, False)
+
+
+def test_an_accepted_handoff_moves_a_step_a_live_session_runs() -> None:
+    running = step(Holder.person(BEN), running_session=OTHER_SESSION)
+    result = decide(as_person(CARLA), running, Change(responsible=person(CARLA), via=Via.HANDOFF))
+    assert result.responsible == Holder.person(CARLA)
+
+
+def test_an_accepting_agent_takes_the_work_for_its_person() -> None:
+    result = decide(
+        as_agent(CARLA, BEN_AGENT), item(Holder.person(BEN)), Change(responsible=person(CARLA), via=Via.HANDOFF)
+    )
+    assert result.responsible == Holder.person(CARLA)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        Change(responsible=person(ANA), via=Via.HANDOFF),
+        Change(responsible=person(CARLA), consulted_add=(person(ANA),), via=Via.HANDOFF),
+        Change(responsible=None, via=Via.HANDOFF),
+    ],
+    ids=["to someone else", "with other roles", "to nobody"],
+)
+def test_a_handoff_gives_the_receiver_the_work_and_nothing_else(change: Change) -> None:
+    refused(ProblemType.FORBIDDEN, lambda: decide(as_person(CARLA), item(Holder.person(BEN), lock_holder=BEN), change))
+
+
+def test_a_handoff_receiver_who_may_not_work_in_the_project_is_refused() -> None:
+    refused(
+        ProblemType.VALIDATION,
+        lambda: decide(
+            as_person(CARLA),
+            item(Holder.person(BEN)),
+            Change(responsible=person(CARLA, may_work=False), via=Via.HANDOFF),
         ),
     )

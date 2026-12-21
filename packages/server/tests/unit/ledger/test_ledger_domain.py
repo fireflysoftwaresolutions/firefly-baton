@@ -33,6 +33,8 @@ from baton_server.ledger.domain.events import ResultRejected
 from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, WalkStart, check_edge
 from baton_server.ledger.domain.results import (
     CheckOutcome,
+    DatasetRef,
+    KindDefinition,
     Result,
     ResultDetails,
     ResultKind,
@@ -56,6 +58,14 @@ OTHER_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000002")
 AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
 SHA = "3cff637466e3a1b2c3d4e5f60718293a4b5c6d7e"
 NOW = dt.datetime(2026, 12, 21, 10, 0, tzinfo=dt.UTC)
+# What the built-in kinds' registry documents decide (contracts/schemas/result-kinds/).
+COMMIT = KindDefinition("baton:result-kind/commit@1", "commit:{repository}:{sha}")
+TEST_REPORT = KindDefinition("baton:result-kind/test_report@1", "test:{digest}")
+DEPLOYMENT = KindDefinition("baton:result-kind/deployment@1", "deploy:{environment}:{deploy_version}:{deployed_at}")
+REPORT = KindDefinition("baton:result-kind/report@1", "report:{uri}#{document_version_id}", document_like=True)
+DATASET = KindDefinition(
+    "baton:result-kind/dataset_version@1", "dsv:{dataset.namespace}/{dataset.name}@{tool}:{tool_ref}"
+)
 
 
 def producer(trust: TrustLevel = TrustLevel.DEVICE_HOOK, *, session: uuid.UUID | None = ANAS_SESSION) -> Attribution:
@@ -67,6 +77,7 @@ def commit(trust: TrustLevel = TrustLevel.GIT_HOOK, *, session: uuid.UUID | None
         id=uuid.UUID(int=7),
         org_id=ORG,
         kind="commit",
+        definition=COMMIT,
         details=ResultDetails(repository=REPO, sha=SHA, branch="feat/refunds"),
         producer=producer(trust, session=session),
         links=ResultLinks(),
@@ -83,6 +94,7 @@ def test_a_commit_seen_by_a_git_hook_is_observed_and_keyed_by_repository_and_sha
         id=uuid.UUID(int=7),
         org_id=ORG,
         kind="commit",
+        definition=COMMIT,
         details=ResultDetails(repository=REPO, sha=SHA),
         producer=producer(TrustLevel.GIT_HOOK),
         links=ResultLinks(item_id=uuid.UUID(int=9)),
@@ -95,6 +107,7 @@ def test_a_commit_seen_by_a_git_hook_is_observed_and_keyed_by_repository_and_sha
     )
     assert events[0].type == "result.recorded"
     assert events[0].payload["details"] == {"repository": str(REPO), "sha": SHA}
+    assert (result.kind_ref, events[0].payload["kind_ref"]) == (COMMIT.ref, COMMIT.ref)
     assert events[0].payload["item"] == str(uuid.UUID(int=9))
 
 
@@ -102,32 +115,65 @@ def test_a_result_an_agent_reports_through_a_connector_is_reported() -> None:
     assert commit(TrustLevel.MCP_CONNECTOR).source is ResultSource.REPORTED
 
 
-def test_details_of_another_kind_are_refused() -> None:
+def test_a_dataset_version_is_keyed_by_its_dataset_and_the_tools_own_version() -> None:
+    orders = DatasetRef("postgres://db.acme.example:5432", "sales.public.orders")
+    result, _ = Result.record(
+        id=uuid.UUID(int=7),
+        org_id=ORG,
+        kind="dataset_version",
+        definition=DATASET,
+        details=ResultDetails(
+            dataset=orders, tool="lakefs", tool_ref="c0ffee12", row_count=48_120, schema_digest="a" * 64
+        ),
+        producer=producer(),
+        links=ResultLinks(),
+        now=NOW,
+    )
+    assert result.natural_key == "dsv:postgres://db.acme.example:5432/sales.public.orders@lakefs:c0ffee12"
+    assert str(result.node) == f"result:{encode('res', uuid.UUID(int=7))}"
+
+
+def test_a_field_the_kinds_key_needs_and_lacks_is_refused_at_its_pointer() -> None:
     with pytest.raises(ValidationFailed) as refused:
         Result.record(
             id=uuid.UUID(int=7),
             org_id=ORG,
-            kind="commit",
-            details=ResultDetails(repository=REPO, sha=SHA, url="https://ci.example/1"),
+            kind="dataset_version",
+            definition=DATASET,
+            details=ResultDetails(tool="lakefs", tool_ref="c0ffee12"),
             producer=producer(),
             links=ResultLinks(),
             now=NOW,
         )
-    assert refused.value.extensions["errors"][0]["pointer"] == "/details/url"
+    assert refused.value.extensions["errors"][0]["pointer"] == "/details/dataset/namespace"
 
 
-def test_a_result_kind_without_its_identifying_fields_is_refused() -> None:
-    with pytest.raises(ValidationFailed) as refused:
-        Result.record(
-            id=uuid.UUID(int=7),
-            org_id=ORG,
-            kind="ci_run",
-            details=ResultDetails(system="github"),
-            producer=producer(),
-            links=ResultLinks(),
-            now=NOW,
-        )
-    assert refused.value.extensions["errors"][0]["pointer"] == "/details/run_id"
+def test_a_report_is_a_document_keyed_by_its_normalized_uri_and_a_kind_without_a_template_by_its_id() -> None:
+    report, _ = Result.record(
+        id=uuid.UUID(int=7),
+        org_id=ORG,
+        kind="report",
+        definition=REPORT,
+        details=ResultDetails(
+            uri="HTTPS://Docs.Example.com/Market-Study#intro", document_version_id="v4", content_hash="b" * 64
+        ),
+        producer=producer(),
+        links=ResultLinks(),
+        now=NOW,
+    )
+    assert report.natural_key == "report:https://docs.example.com/Market-Study#v4"
+    assert report.node.type is NodeType.DOCUMENT
+    decision, _ = Result.record(
+        id=uuid.UUID(int=8),
+        org_id=ORG,
+        kind="decision",
+        definition=KindDefinition("baton:result-kind/decision@1"),
+        details=ResultDetails(question="Which vendor?", options=("Acme", "Globex"), choice="Acme"),
+        producer=producer(),
+        links=ResultLinks(),
+        now=NOW,
+    )
+    assert decision.natural_key == f"decision:{uuid.UUID(int=8)}"
 
 
 def test_a_newer_check_replaces_the_state_and_journals_the_change() -> None:
@@ -203,6 +249,7 @@ def test_a_commit_is_its_sha_in_the_trace_graph_and_a_test_report_its_result_id(
         id=uuid.UUID(int=7),
         org_id=ORG,
         kind=ResultKind.TEST_REPORT,
+        definition=TEST_REPORT,
         details=ResultDetails(digest="a" * 64, passed=10, failed=0),
         producer=producer(),
         links=ResultLinks(),
@@ -221,7 +268,19 @@ def test_details_survive_their_stored_form() -> None:
         environment="prod", deploy_version="26.12.0", deployed_at=dt.datetime(2026, 12, 21, 9, 30, tzinfo=dt.UTC)
     )
     assert ResultDetails.from_json(details.to_json()) == details
-    assert details.natural_key(ResultKind.DEPLOYMENT) == "deploy:prod:26.12.0:2026-12-21T09:30:00.000000Z"
+    key = details.natural_key(ResultKind.DEPLOYMENT, DEPLOYMENT, uuid.UUID(int=7))
+    assert key == "deploy:prod:26.12.0:2026-12-21T09:30:00.000000Z"
+    analysis = ResultDetails(
+        inputs=(uuid.UUID(int=31),),
+        method_uri="https://notebooks.example.com/churn.ipynb",
+        method_sha256="c" * 64,
+        output_digest="d" * 64,
+        dataset=DatasetRef("s3://acme-data", "sales/2026/", (("region", "eu"),)),
+        decision=uuid.UUID(int=41),
+    )
+    assert ResultDetails.from_json(analysis.to_json()) == analysis
+    assert analysis.to_wire()["inputs"] == [encode("res", uuid.UUID(int=31))]
+    assert analysis.to_wire()["decision"] == encode("dec", uuid.UUID(int=41))
 
 
 # -- checks ------------------------------------------------------------------------------------------------------

@@ -14,7 +14,11 @@ from typing import Any
 from pyfly.cqrs import Command, Query
 
 from baton_server.shared.kernel.principal import Principal
+from baton_server.work.application.assignments import AssigneeSpec, RoleChange
+from baton_server.work.application.board import BoardFilters, BoardMove
+from baton_server.work.application.ports import BoardScopeKind, WipLimit
 from baton_server.work.application.services import ItemFilters, ItemUpdate, NewItem, TransitionInput
+from baton_server.work.domain.values import UNSET
 
 type Body = dict[str, Any]
 
@@ -55,9 +59,40 @@ class TransitionItem(Command[Body]):
 class DelegateItem(Command[Body]):
     principal: Principal
     ref: str
-    to_member_id: uuid.UUID
+    to: AssigneeSpec
     reason: str
     based_on: int | None = None
+
+
+@dataclass(frozen=True)
+class AssignItem(Command[Body]):
+    """``assignItem`` and the MCP ``baton_assign`` (host-confirmed from the person's own chat, ADR 0044)."""
+
+    principal: Principal
+    ref: str
+    change: RoleChange
+    based_on: int | None = None
+    confirmed_tool: bool = False
+    session_is_own_chat: bool = False
+
+
+@dataclass(frozen=True)
+class TakeItem(Command[Body]):
+    """``takeItem`` and the MCP ``baton_take``: taken at once, or a take request (R56)."""
+
+    principal: Principal
+    ref: str
+    for_person: bool = False
+    note: str | None = None
+    based_on: int | None = None
+
+
+@dataclass(frozen=True)
+class RenewItemLock(Command[Body]):
+    """``renewItemLock`` and ``baton task renew``."""
+
+    principal: Principal
+    ref: str
 
 
 @dataclass(frozen=True)
@@ -272,3 +307,104 @@ class ListPlanRevisions(Query[Body]):
 class ListPlanAnchors(Query[list[Body]]):
     principal: Principal
     ref: str
+
+
+@dataclass(frozen=True)
+class GetPlanWork(Query[Body]):
+    """``getPlanWork`` and ``baton_plan_work``: Who does what (R26.10)."""
+
+    principal: Principal
+    ref: str
+    limit: int | None = None
+    cursor: str | None = None
+    markdown: bool = False
+    moment: Any = None
+    """The journal's ``AsOf`` of an ``as_of`` read; None reads the present."""
+
+
+@dataclass(frozen=True)
+class ChangePlanWork(Command[Body]):
+    """``addPlanWork`` (``add`` true) and ``removePlanWork``."""
+
+    principal: Principal
+    ref: str
+    items: tuple[str, ...]
+    runs: tuple[uuid.UUID, ...]
+    reason: str
+    add: bool = True
+
+
+@dataclass(frozen=True)
+class UpdatePlanSettings(Command[Body]):
+    principal: Principal
+    ref: str
+    owner: Any = UNSET
+    open_to_take: Any = UNSET
+    default_accountable: Any = UNSET
+    milestone: Any = UNSET
+    reason: str | None = None
+    based_on: int | None = None
+
+
+@dataclass(frozen=True)
+class GetBoard(Query[Body]):
+    """``getBoard`` and ``baton_work_board`` (ADR 0045)."""
+
+    principal: Principal
+    filters: BoardFilters
+    moment: Any = None
+
+
+@dataclass(frozen=True)
+class ListBoardCards(Query[Body]):
+    principal: Principal
+    filters: BoardFilters
+    lane: str
+    state: str
+    limit: int | None = None
+    cursor: str | None = None
+    moment: Any = None
+
+
+@dataclass(frozen=True)
+class MoveItem(Command[Body]):
+    """``moveItem`` and ``baton_board_move``."""
+
+    principal: Principal
+    ref: str
+    move: BoardMove
+
+
+@dataclass(frozen=True)
+class PutBoardLimits(Command[Body]):
+    principal: Principal
+    kind: BoardScopeKind
+    scope: str
+    limits: tuple[WipLimit, ...]
+    based_on: int | None = None
+
+
+@dataclass(frozen=True)
+class PreviewDistribution(Query[Body]):
+    """``previewDistribution`` and ``baton_distribute``: any reader of the plan, agents included."""
+
+    principal: Principal
+    ref: str
+    by: tuple[str, ...]
+    reassign_not_started: bool = False
+    moment: Any = None
+
+
+@dataclass(frozen=True)
+class ApplyDistribution(Command[Body]):
+    """``applyDistribution`` and the host-confirmed ``baton_distribute_apply``."""
+
+    principal: Principal
+    ref: str
+    by: tuple[str, ...]
+    reassign_not_started: bool
+    inputs_sha256: str
+    changes: tuple[tuple[str, AssigneeSpec], ...]
+    reason: str
+    confirmed_tool: bool = False
+    session_is_own_chat: bool = False

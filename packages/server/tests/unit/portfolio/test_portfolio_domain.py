@@ -116,7 +116,12 @@ def test_a_change_bumps_the_version_and_lists_only_what_changed() -> None:
     assert current.version == 2
     assert current.priority.value == "high"
     assert events[0].type == "project.changed"
-    assert events[0].payload == {"changed": ["milestone", "priority"], "priority": "high", "milestone": "beta"}
+    assert events[0].payload == {
+        "changed": ["milestone", "priority"],
+        "priority": "high",
+        "milestone": "beta",
+        "previous": {"milestone": None, "priority": "normal"},
+    }
 
 
 def test_a_change_against_an_old_version_is_refused_with_the_current_version() -> None:
@@ -138,7 +143,7 @@ def test_clearing_the_milestone_is_a_change_while_leaving_it_out_is_not() -> Non
         "priority"
     ]
     events = current.change(ProjectChanges(milestone=None), based_on=2)
-    assert events[0].payload == {"changed": ["milestone"], "milestone": None}
+    assert events[0].payload == {"changed": ["milestone"], "milestone": None, "previous": {"milestone": "beta"}}
 
 
 def test_an_archived_project_accepts_no_change_except_unarchive() -> None:

@@ -26,6 +26,7 @@ from baton_server.shared.kernel.assignment import (
     Assignment,
     Candidate,
     Change,
+    Channel,
     Holder,
     HolderKind,
     How,
@@ -99,6 +100,19 @@ class StepAssignments:
         resolved = await self.change(principal, run.project_id, change, actor=actor)
         return decide(actor, unit, resolved)
 
+    async def decide_as(
+        self, org_id: uuid.UUID, actor: Actor, run: ProgressRun, step: Step, change: RoleChange
+    ) -> Assignment:
+        """The rule for a change baton makes on someone's behalf (a removal's handover): ``actor`` is given."""
+        unit = await self.unit(org_id, run, step)
+        resolved = await self.change_in(org_id, run.project_id, change, actor=actor)
+        return decide(actor, unit, resolved)
+
+    async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Actor:
+        """Who takes a removed member's work, acting as the person (a handover is never an agent's change)."""
+        teams = frozenset(await self._identity.teams_of(org_id, member_id))
+        return Actor(member_id=member_id, channel=Channel.PERSON, team_ids=teams)
+
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return await self._identity.team_members(org_id, team_id)
 
@@ -146,6 +160,11 @@ class StepAssignments:
     async def change(
         self, principal: Principal, project_id: uuid.UUID | None, change: RoleChange, *, actor: Actor
     ) -> Change:
+        return await self.change_in(principal.org_id, project_id, change, actor=actor)
+
+    async def change_in(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, change: RoleChange, *, actor: Actor
+    ) -> Change:
         named = [
             spec
             for spec in (
@@ -157,8 +176,8 @@ class StepAssignments:
         ]
         if not isinstance(change.accountable, Unchanged) and change.accountable is not None:
             named.append(AssigneeSpec(member_id=change.accountable))
-        candidates = await self._candidates(principal, project_id, named, actor=actor)
-        removed = await self._holders(principal.org_id, [*change.consulted_remove, *change.informed_remove])
+        candidates = await self._candidates(org_id, project_id, named, actor=actor)
+        removed = await self._holders(org_id, [*change.consulted_remove, *change.informed_remove])
         responsible: Candidate | Unchanged | None = UNCHANGED
         if change.responsible is None or isinstance(change.responsible, AssigneeSpec):
             responsible = candidates[change.responsible] if change.responsible is not None else None
@@ -203,9 +222,8 @@ class StepAssignments:
         return holders
 
     async def _candidates(
-        self, principal: Principal, project_id: uuid.UUID | None, specs: Sequence[AssigneeSpec], *, actor: Actor
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, specs: Sequence[AssigneeSpec], *, actor: Actor
     ) -> dict[AssigneeSpec, Candidate]:
-        org_id = principal.org_id
         holders = await self._holders(org_id, specs)
         teams = await self._identity.team_names(org_id, {h.team_id for h in holders.values() if h.team_id})
         for holder in holders.values():

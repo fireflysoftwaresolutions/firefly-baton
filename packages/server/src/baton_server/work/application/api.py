@@ -16,9 +16,9 @@ from typing import Any
 from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
-from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.coordination.domain.events import ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.handoffs.domain.events import HandoffAccepted
-from baton_server.inbox.domain.events import TeamAssignmentTaken
+from baton_server.inbox.domain.events import TakeAccepted, TeamAssignmentTaken
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
@@ -28,6 +28,7 @@ from baton_server.work.application.ports import (
     ItemCounts,
     ItemLocks,
     ItemQuery,
+    MilestoneCounts,
     PlanRepository,
     SearchIndex,
     WorkItemRepository,
@@ -113,6 +114,14 @@ class ItemDirectory:
             item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
             for item in found.values()
         }
+
+    async def responsible_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None = None
+    ) -> Sequence[uuid.UUID]:
+        """The open items whose responsible is the member or one of their agents, in those projects (every project
+        when None), by id: what a handoff carries when someone leaves a team or is deactivated (R59.4)."""
+        found = await self._items.open_of(org_id, [member_id], project_ids)
+        return sorted({item.id for item in found})
 
     async def plans_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, PlanSummary]:
         found = await self._plans.many_by_human_id(org_id, human_ids)
@@ -250,6 +259,48 @@ class WorkApi:
     @app_event_listener
     async def on_handoff_accepted(self, fact: HandoffAccepted) -> None:
         await self.service.on_handoff_accepted(fact)
+
+    @app_event_listener
+    async def on_item_lock_expiring(self, fact: ItemLockExpiring) -> None:
+        """An hour before a lock runs out: the holder's ``lock_expiring`` notice with the renew action."""
+        await self.service.on_item_lock_expiring(fact)
+
+    @app_event_listener
+    async def on_item_lock_renewed(self, fact: ItemLockRenewed) -> None:
+        """What renewed an item's lock, on the item (``lock_renewed_by``), in the renewal's unit."""
+        await self.service.on_item_lock_renewed(fact)
+
+    @app_event_listener
+    async def on_take_accepted(self, fact: TakeAccepted) -> None:
+        """An accepted take request of an item assigns it through the rule in the answer's unit."""
+        await self.service.on_take_accepted(fact)
+
+    async def milestone_counts(
+        self, principal: Principal, milestone_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, MilestoneCounts]:
+        """A milestone's items over the projects the reader may see: total, done, open per state, overdue."""
+        if not milestone_ids:
+            return {}
+        visible = await self._portfolio.visible_projects(principal)
+        today = (await self.service.now()).date()
+        return await self._items.milestone_counts(
+            principal.org_id, milestone_ids, today=today, visible_projects=visible
+        )
+
+    async def open_milestone_items(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, milestone_id: uuid.UUID
+    ) -> list[str]:
+        """The human ids of the milestone's open items (closing it with open items needs a reason naming them)."""
+        query = ItemQuery(visible_projects=frozenset({project_id}), milestone_id=milestone_id, open=True)
+        found: list[str] = []
+        cursor: str | None = None
+        while True:
+            page = await self._items.list(org_id, query, PageRequest.of(500, cursor))
+            found += [item.human_id for item in page.items]
+            if page.next_cursor is None or len(found) >= OPEN_ITEMS_LIMIT:
+                break
+            cursor = page.next_cursor
+        return sorted(found)
 
     async def index(self, org_id: uuid.UUID, document: SearchDocument) -> None:
         await self._search.upsert(org_id, document)

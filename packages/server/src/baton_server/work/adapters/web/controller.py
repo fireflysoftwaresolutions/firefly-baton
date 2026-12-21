@@ -10,8 +10,11 @@ An item names its template version and carries the template's typed fields; the 
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Any
 
+from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
@@ -29,9 +32,11 @@ from pyfly.web import (
     request_mapping,
 )
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import PlainTextResponse, Response
 
+from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import (
@@ -44,8 +49,13 @@ from baton_server.shared.web.representation import (
     query_id,
 )
 from baton_server.work.adapters.web.models import (
+    AssigneeWrite,
+    AssignmentChange,
+    BoardLimitsPut,
+    BoardMoveBody,
     CommentWrite,
     DependencyCreate,
+    DistributionApplyBody,
     ItemDelegate,
     ItemTemplateMove,
     ItemTransition,
@@ -55,24 +65,36 @@ from baton_server.work.adapters.web.models import (
     PlanBodyCheck,
     PlanCreate,
     PlanRevise,
+    PlanSettingsUpdate,
     PlanSupersede,
+    PlanWorkChange,
     ReconcileApply,
+    TakeRequestCreate,
     WorkItemCreate,
     WorkItemUpdate,
 )
+from baton_server.work.application.assignments import AssigneeSpec, RoleChange
+from baton_server.work.application.board import BoardFilters, BoardMove
+from baton_server.work.application.bodies import board_markdown, plan_work_markdown
 from baton_server.work.application.commands import (
     AddDependency,
+    ApplyDistribution,
     ApplyReconcile,
     ApprovePlan,
+    AssignItem,
+    ChangePlanWork,
     CreateComment,
     CreateItem,
     CreateLabel,
     CreatePlan,
     DelegateItem,
     DeleteComment,
+    GetBoard,
     GetItem,
     GetPlan,
+    GetPlanWork,
     GetReconcileReport,
+    ListBoardCards,
     ListChildren,
     ListComments,
     ListDependencies,
@@ -82,24 +104,34 @@ from baton_server.work.application.commands import (
     ListPlanAnchors,
     ListPlanRevisions,
     ListPlans,
+    MoveItem,
     MoveItemTemplate,
+    PreviewDistribution,
+    PutBoardLimits,
     RemoveDependency,
+    RenewItemLock,
     ReportMerge,
     RevisePlan,
     Search,
     SupersedePlan,
+    TakeItem,
     TransitionItem,
     UpdateComment,
     UpdateItem,
+    UpdatePlanSettings,
     VerifyPlanBody,
     WatchItem,
 )
+from baton_server.work.application.distribution import parse_by
+from baton_server.work.application.ports import BoardScopeKind, WipLimit
 from baton_server.work.application.services import ItemFilters, ItemUpdate, NewItem, TransitionInput
+from baton_server.work.domain.items import ItemState
 from baton_server.work.domain.values import UNSET
 
 READ = "hasPermission('scope:read')"
 WORK = "hasPermission('scope:work')"
 PLANS = "hasPermission('scope:plans')"
+INBOX = "hasPermission('scope:inbox')"
 
 
 _TEMPLATE = re.compile(r"^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$")
@@ -142,6 +174,139 @@ def new_item(body: WorkItemCreate) -> NewItem:
         reason=body.reason,
         template=body.template,
         fields=dict(body.fields or {}),
+        plan=body.plan,
+        milestone_id=body_id(body.milestone, "mst", "/milestone"),
+        accountable_member_id=body_id(body.accountable, "mbr", "/accountable"),
+        capability=body.capability,
+    )
+
+
+def board_filters(
+    request: Request,
+    project: str | None,
+    initiative: str | None,
+    plan_board: str | None,
+    team: str | None,
+    mine: str | None,
+    by: str | None,
+) -> BoardFilters:
+    """``getBoard``'s address: the scope, the grouping and the R57.4 filters (labels repeat)."""
+    query = request.query_params
+    responsible = query.get("responsible")
+    responsible_id: tuple[str, uuid.UUID] | None = None
+    if responsible is not None and responsible not in ("me", "unassigned"):
+        prefix = responsible.split("_", 1)[0]
+        if prefix not in ("mbr", "agt", "team"):
+            raise ValidationFailed(
+                "responsible is me, unassigned or a holder's id.", errors=[("/query/responsible", "holder")]
+            )
+        found = query_id(responsible, prefix, "responsible")
+        if found is None:
+            raise ValidationFailed("responsible is a holder's id.", errors=[("/query/responsible", "holder")])
+        responsible_id = (prefix, found)
+    accountable = query.get("accountable")
+    due = query.get("due_within_days")
+    done = query.get("done_days")
+    per_cell = query.get("per_cell")
+    return BoardFilters(
+        project_id=query_id(project, "prj", "project"),
+        initiative_id=query_id(initiative, "ini", "initiative"),
+        plan_board=plan_board,
+        team_id=query_id(team, "team", "team"),
+        mine=query_bool(mine, "mine") or False,
+        by=by or "none",
+        plan=query.get("plan"),
+        milestone_id=query_id(query.get("milestone"), "mst", "milestone"),
+        type=query.get("type"),
+        labels=tuple(query.getlist("label")),
+        priority=query.get("priority"),
+        bucket=query.get("bucket"),
+        responsible=responsible if responsible in ("me", "unassigned") else None,
+        responsible_id=responsible_id,
+        accountable=query_id(accountable, "mbr", "accountable") if accountable not in (None, "me") else None,
+        accountable_me=accountable == "me",
+        overdue=query_bool(query.get("overdue"), "overdue"),
+        due_within_days=_int(due, "due_within_days", 0, 365),
+        blocked=query_bool(query.get("blocked"), "blocked"),
+        q=query.get("q"),
+        hidden=tuple(part for part in (query.get("columns") or "").split(",") if part),
+        show_canceled=query_bool(query.get("show_canceled"), "show_canceled") or False,
+        done_days=_int(done, "done_days", 1, 90) or 14,
+        per_cell=_int(per_cell, "per_cell", 1, 100) or 50,
+    )
+
+
+def _int(value: str | None, name: str, low: int, high: int) -> int | None:
+    if value is None:
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        raise ValidationFailed(f"{name} is a number.", errors=[(f"/query/{name}", "a number")]) from None
+    if not low <= number <= high:
+        raise ValidationFailed(f"{name} is {low} to {high}.", errors=[(f"/query/{name}", "range")])
+    return number
+
+
+def _board_id(kind: str, value: str) -> str:
+    if kind == "team":
+        found = body_id(value, "team", "/board/id")
+        return str(found)
+    return value
+
+
+def _plan_work_change(plan_id: str, body: PlanWorkChange, *, add: bool) -> ChangePlanWork:
+    if not body.items and not body.runs:
+        raise ValidationFailed("Name the items or the runs to change.", errors=[("/items", "items or runs")])
+    return ChangePlanWork(
+        current_principal(),
+        plan_id,
+        tuple(body.items or ()),
+        tuple(body_ids(body.runs or [], "run", "/runs")),
+        body.reason,
+        add=add,
+    )
+
+
+def holder_spec(value: AssigneeWrite | str, pointer: str) -> AssigneeSpec:
+    """One holder of a request: an ``AssigneeWrite`` object, or a ``mbr_``, ``team_`` or ``agt_`` id."""
+    if isinstance(value, str):
+        prefix = value.split("_", 1)[0]
+        field = {"mbr": "member_id", "team": "team_id", "agt": "agent_id"}.get(prefix)
+        if field is None:
+            raise ValidationFailed("Name a member, a team or an agent.", errors=[(pointer, "not a holder")])
+        return AssigneeSpec(**{field: body_id(value, prefix, pointer)})
+    if value.lane is not None:
+        raise ValidationFailed("A lane is responsible only for a step.", errors=[(f"{pointer}/lane", "steps only")])
+    return AssigneeSpec(
+        member_id=body_id(value.member, "mbr", f"{pointer}/member"),
+        team_id=body_id(value.team, "team", f"{pointer}/team"),
+        agent_id=body_id(value.agent, "agt", f"{pointer}/agent"),
+    )
+
+
+def role_change(body: AssignmentChange) -> RoleChange:
+    """``AssignmentChange``: absent roles stay; ``responsible: null`` hands the work back, ``accountable: null``
+    leaves the item with nobody accountable."""
+    sent = body.model_fields_set
+    responsible: AssigneeSpec | Unchanged | None = UNCHANGED
+    if "responsible" in sent:
+        responsible = holder_spec(body.responsible, "/responsible") if body.responsible is not None else None
+    accountable: uuid.UUID | Unchanged | None = UNCHANGED
+    if "accountable" in sent:
+        accountable = body_id(body.accountable, "mbr", "/accountable")
+
+    def specs(values: list[AssigneeWrite] | None, pointer: str) -> tuple[AssigneeSpec, ...]:
+        return tuple(holder_spec(value, f"{pointer}/{n}") for n, value in enumerate(values or []))
+
+    return RoleChange(
+        responsible=responsible,
+        accountable=accountable,
+        consulted_add=specs(body.consulted_add, "/consulted_add"),
+        consulted_remove=specs(body.consulted_remove, "/consulted_remove"),
+        informed_add=specs(body.informed_add, "/informed_add"),
+        informed_remove=specs(body.informed_remove, "/informed_remove"),
+        reason=body.reason,
     )
 
 
@@ -169,15 +334,18 @@ def item_update(body: WorkItemUpdate) -> ItemUpdate:
         external_refs=list(body.external_refs) if body.external_refs is not None else UNSET,
         links=[(link.kind, link.ref) for link in body.links] if body.links is not None else UNSET,
         fields=dict(body.fields) if body.fields is not None else UNSET,
+        milestone_id=given("milestone", body_id(body.milestone, "mst", "/milestone")),
+        capability=given("capability", body.capability),
     )
 
 
 @rest_controller
 @request_mapping("/v1")
 class WorkController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
 
     # -- items ---------------------------------------------------------------------------------------------------
 
@@ -287,10 +455,228 @@ class WorkController:
     @post_mapping("/items/{item_id}:delegate")
     @pre_authorize(WORK)
     async def delegate_item(self, request: Request, item_id: PathVar[str], body: Valid[Body[ItemDelegate]]) -> Response:
-        to = body_id(body.to, "mbr", "/to")
-        assert to is not None  # noqa: S101 - required by the body model
-        command = DelegateItem(current_principal(), item_id, to, body.reason, body.base_version)
+        command = DelegateItem(
+            current_principal(), item_id, holder_spec(body.to, "/to"), body.reason, body.base_version
+        )
         return await self._gateway.send(request, command, _versioned)
+
+    @get_mapping("/plans/{plan_id}/work")
+    @pre_authorize(READ)
+    async def get_plan_work(
+        self,
+        plan_id: PathVar[str],
+        format: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
+    ) -> Response:
+        if format not in (None, "json", "markdown"):
+            raise ValidationFailed("format is json or markdown.", errors=[("/query/format", "json or markdown")])
+        principal = current_principal()
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(GetPlanWork(principal, plan_id, limit, cursor, moment=moment)),
+        )
+        if format == "markdown":
+            return PlainTextResponse(plan_work_markdown(body), media_type="text/markdown", headers=at.headers())
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
+
+    @post_mapping("/plans/{plan_id}/work")
+    @pre_authorize(PLANS)
+    async def add_plan_work(
+        self, request: Request, plan_id: PathVar[str], body: Valid[Body[PlanWorkChange]]
+    ) -> Response:
+        return await self._gateway.send(request, _plan_work_change(plan_id, body, add=True), Answer)
+
+    @post_mapping("/plans/{plan_id}/work:remove")
+    @pre_authorize(PLANS)
+    async def remove_plan_work(
+        self, request: Request, plan_id: PathVar[str], body: Valid[Body[PlanWorkChange]]
+    ) -> Response:
+        return await self._gateway.send(request, _plan_work_change(plan_id, body, add=False), Answer)
+
+    @patch_mapping("/plans/{plan_id}/settings")
+    @pre_authorize(PLANS)
+    async def update_plan_settings(
+        self,
+        request: Request,
+        plan_id: PathVar[str],
+        body: Valid[Body[PlanSettingsUpdate]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        sent = body.model_fields_set
+        command = UpdatePlanSettings(
+            current_principal(),
+            plan_id,
+            owner=body_id(body.owner, "mbr", "/owner") if "owner" in sent and body.owner else UNSET,
+            open_to_take=body.open_to_take if "open_to_take" in sent and body.open_to_take is not None else UNSET,
+            default_accountable=body_id(body.default_accountable, "mbr", "/default_accountable")
+            if "default_accountable" in sent
+            else UNSET,
+            milestone=body_id(body.milestone, "mst", "/milestone") if "milestone" in sent else UNSET,
+            reason=body.reason,
+            based_on=based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, Answer)
+
+    @get_mapping("/board")
+    @pre_authorize(READ)
+    async def get_board(
+        self,
+        request: Request,
+        project: QueryParam[str | None] = None,
+        initiative: QueryParam[str | None] = None,
+        plan_board: QueryParam[str | None] = None,
+        team: QueryParam[str | None] = None,
+        mine: QueryParam[str | None] = None,
+        by: QueryParam[str | None] = None,
+        format: QueryParam[str | None] = None,
+        as_of: QueryParam[str | None] = None,
+    ) -> Response:
+        principal = current_principal()
+        filters = board_filters(request, project, initiative, plan_board, team, mine, by)
+        body, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetBoard(principal, filters, moment))
+        )
+        if format == "markdown":
+            return PlainTextResponse(board_markdown(body), media_type="text/markdown", headers=at.headers())
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
+
+    @get_mapping("/board/cards")
+    @pre_authorize(READ)
+    async def list_board_cards(
+        self,
+        request: Request,
+        lane: QueryParam[str],
+        state: QueryParam[str],
+        project: QueryParam[str | None] = None,
+        initiative: QueryParam[str | None] = None,
+        plan_board: QueryParam[str | None] = None,
+        team: QueryParam[str | None] = None,
+        mine: QueryParam[str | None] = None,
+        by: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
+    ) -> Response:
+        principal = current_principal()
+        filters = board_filters(request, project, initiative, plan_board, team, mine, by)
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(
+                ListBoardCards(principal, filters, lane, state, limit, cursor, moment=moment)
+            ),
+        )
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
+
+    @put_mapping("/board/limits")
+    @pre_authorize(WORK)
+    async def put_board_limits(
+        self,
+        request: Request,
+        body: Valid[Body[BoardLimitsPut]],
+        project: QueryParam[str | None] = None,
+        plan_board: QueryParam[str | None] = None,
+        team: QueryParam[str | None] = None,
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        named = [(BoardScopeKind.PROJECT, project), (BoardScopeKind.PLAN, plan_board), (BoardScopeKind.TEAM, team)]
+        given = [(kind, value) for kind, value in named if value is not None]
+        if len(given) != 1:
+            raise ValidationFailed("Name one board: project, plan_board or team.", errors=[("/query/project", "one")])
+        kind, scope = given[0]
+        limits = tuple(WipLimit(ItemState(column.state), column.limit, column.lane_limit) for column in body.columns)
+        command = PutBoardLimits(current_principal(), kind, scope, limits, based_on(if_match, body.base_version))
+        return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/items/{item_id}:move")
+    @pre_authorize(WORK)
+    async def move_item(self, request: Request, item_id: PathVar[str], body: Valid[Body[BoardMoveBody]]) -> Response:
+        sent = body.model_fields_set
+        responsible: AssigneeSpec | Unchanged | None = UNCHANGED
+        if "responsible" in sent:
+            responsible = holder_spec(body.responsible, "/responsible") if body.responsible is not None else None
+        move = BoardMove(
+            event=body.event,
+            reason=body.reason,
+            responsible=responsible,
+            assignment_reason=body.assignment_reason,
+            after=body.after,
+            before=body.before,
+            board_kind=body.board.kind if body.board is not None else None,
+            board_id=_board_id(body.board.kind, body.board.id) if body.board is not None else None,
+            session_id=body_id(body.session, "ses", "/session"),
+            base_version=body.base_version,
+        )
+        return await self._gateway.send(request, MoveItem(current_principal(), item_id, move), Answer)
+
+    @get_mapping("/plans/{plan_id}/distribution")
+    @pre_authorize(READ)
+    async def preview_distribution(
+        self,
+        plan_id: PathVar[str],
+        by: QueryParam[str | None] = None,
+        reassign_not_started: QueryParam[str | None] = None,
+    ) -> Response:
+        query = PreviewDistribution(
+            current_principal(),
+            plan_id,
+            parse_by(by),
+            query_bool(reassign_not_started, "reassign_not_started") or False,
+        )
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/plans/{plan_id}/distribution")
+    @pre_authorize(WORK)
+    async def apply_distribution(
+        self, request: Request, plan_id: PathVar[str], body: Valid[Body[DistributionApplyBody]]
+    ) -> Response:
+        changes = tuple(
+            (change.unit, holder_spec(change.responsible, f"/changes/{n}/responsible"))
+            for n, change in enumerate(body.changes)
+        )
+        command = ApplyDistribution(
+            current_principal(),
+            plan_id,
+            tuple(sorted(set(body.basis.by))),
+            body.basis.reassign_not_started,
+            body.basis.inputs_sha256,
+            changes,
+            body.reason,
+        )
+        return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/items/{item_id}:assign")
+    @pre_authorize(WORK)
+    async def assign_item(
+        self,
+        request: Request,
+        item_id: PathVar[str],
+        body: Valid[Body[AssignmentChange]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = AssignItem(current_principal(), item_id, role_change(body), based_on(if_match, body.base_version))
+        return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/items/{item_id}:take")
+    @pre_authorize(INBOX)
+    async def take_item(self, request: Request, item_id: PathVar[str]) -> Response:
+        body = await _optional_body(request, TakeRequestCreate)
+        command = TakeItem(current_principal(), item_id, body.for_ == "person", body.note, body.base_version)
+        return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/items/{item_id}/lock:renew")
+    @pre_authorize(WORK)
+    async def renew_item_lock(self, request: Request, item_id: PathVar[str]) -> Response:
+        return await self._gateway.send(request, RenewItemLock(current_principal(), item_id), _versioned)
 
     @get_mapping("/items/{item_id}/changelog")
     @pre_authorize(READ)
@@ -543,3 +929,13 @@ class WorkController:
         self, request: Request, plan_id: PathVar[str], body: Valid[Body[PlanBodyCheck]]
     ) -> Response:
         return await self._gateway.send(request, VerifyPlanBody(current_principal(), plan_id, body.sha256), Answer)
+
+
+async def _optional_body[B: BaseModel](request: Request, model: type[B]) -> B:
+    """A JSON body the contract makes optional: none reads as the model's defaults; a malformed one is 422."""
+    raw = await request.body()
+    try:
+        return model.model_validate_json(raw) if raw.strip() else model()
+    except PydanticValidationError as invalid:
+        errors = [("/" + "/".join(str(part) for part in error["loc"]), error["msg"]) for error in invalid.errors()]
+        raise ValidationFailed("The body does not match the operation.", errors=errors) from None

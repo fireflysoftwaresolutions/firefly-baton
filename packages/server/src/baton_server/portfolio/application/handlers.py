@@ -16,10 +16,12 @@ from baton_server.portfolio.application.commands import (
     ArchiveProject,
     BindSource,
     CreateInitiative,
+    CreateMilestone,
     CreateProject,
     DeleteProjectGrant,
     GetDeliveryPolicy,
     GetInitiative,
+    GetMilestone,
     GetNote,
     GetPolicyDefaults,
     GetProject,
@@ -30,6 +32,7 @@ from baton_server.portfolio.application.commands import (
     ListCorpusEntries,
     ListDocumentAliases,
     ListInitiatives,
+    ListMilestones,
     ListPolicyVersions,
     ListProjectGrants,
     ListProjects,
@@ -42,16 +45,20 @@ from baton_server.portfolio.application.commands import (
     ReportDocumentAlias,
     ReportOperation,
     ResolveProject,
+    TransitionMilestone,
     UnbindSource,
     UpdateInitiative,
+    UpdateMilestone,
     UpdateNoteSection,
     UpdateProject,
     WriteInitiativeContract,
     WriteRisk,
 )
+from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.application.services import PortfolioService
 from baton_server.portfolio.application.sources import SourceService
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk
+from baton_server.portfolio.domain.milestones import MilestoneChanges
 from baton_server.shared.kernel.pagination import PageRequest
 
 
@@ -133,9 +140,8 @@ class UpdateProjectHandler(_PortfolioHandler, CommandHandler[UpdateProject, Body
 class ArchiveProjectHandler(_PortfolioHandler, CommandHandler[ArchiveProject, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: ArchiveProject) -> Body:
-        return self._bodies.project(
-            await (self._p.archive_project if m.archived else self._p.unarchive_project)(m.principal, m.project_id)
-        )
+        change = self._p.archive_project if m.archived else self._p.unarchive_project
+        return self._bodies.project(await change(m.principal, m.project_id, m.reason))
 
 
 @command_handler
@@ -501,3 +507,69 @@ class ReportDocumentAliasHandler(_SourceHandler, CommandHandler[ReportDocumentAl
     async def do_handle(self, m: ReportDocumentAlias) -> Body:
         alias = await self._s.report_alias(m.principal, m.source_id, uri=m.uri, provider_id=m.provider_id)
         return await self._bodies.alias(alias)
+
+
+class _MilestoneHandler:
+    def __init__(self, milestones: MilestoneService, bodies: PortfolioBodies) -> None:
+        super().__init__()
+        self._m = milestones
+        self._bodies = bodies
+
+
+@query_handler
+@service
+class ListMilestonesHandler(_MilestoneHandler, QueryHandler[ListMilestones, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListMilestones) -> Body:
+        page = await self._m.list(m.principal, m.project_id, state=m.state, limit=m.limit, cursor=m.cursor)
+        return {
+            "items": await self._bodies.milestones(m.principal.org_id, list(page.items)),
+            "next_cursor": page.next_cursor,
+        }
+
+
+@query_handler
+@service
+class GetMilestoneHandler(_MilestoneHandler, QueryHandler[GetMilestone, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetMilestone) -> Body:
+        return await self._bodies.milestone(m.principal.org_id, await self._m.get(m.principal, m.milestone_id))
+
+
+@command_handler
+@service
+class CreateMilestoneHandler(_MilestoneHandler, CommandHandler[CreateMilestone, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: CreateMilestone) -> Body:
+        view = await self._m.create(
+            m.principal, m.project_id, name=m.name, due_date=m.due_date, description=m.description
+        )
+        return await self._bodies.milestone(m.principal.org_id, view)
+
+
+@command_handler
+@service
+class UpdateMilestoneHandler(_MilestoneHandler, CommandHandler[UpdateMilestone, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UpdateMilestone) -> Body:
+        description = await self._m.description(m.principal, m.description)
+        changes = MilestoneChanges(
+            name=m.name,
+            due_date=m.due_date,
+            clear_due_date=m.clear_due_date,
+            description=description,
+            clear_description=m.clear_description,
+        )
+        view = await self._m.update(m.principal, m.milestone_id, changes, based_on=m.based_on)
+        return await self._bodies.milestone(m.principal.org_id, view)
+
+
+@command_handler
+@service
+class TransitionMilestoneHandler(_MilestoneHandler, CommandHandler[TransitionMilestone, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: TransitionMilestone) -> Body:
+        view = await self._m.transition(
+            m.principal, m.milestone_id, event=m.event, reason=m.reason, based_on=m.based_on
+        )
+        return await self._bodies.milestone(m.principal.org_id, view)

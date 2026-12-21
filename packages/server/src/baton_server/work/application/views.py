@@ -41,6 +41,12 @@ class ItemView:
     watching: bool = False
     spent_minutes: int | None = None
     parent_human_id: str | None = None
+    plan: tuple[str, str] | None = None
+    """The plan that holds the item: its human id and title."""
+    milestone: dict[str, Any] | None = None
+    """The item's milestone as a ``MilestoneRef`` body."""
+    overdue: bool = False
+    take_requests_open: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +95,9 @@ class PlanView:
     superseded_by_human_id: str | None = None
     body_version: int | None = None
     """The version whose body ``plan.body`` holds when a past version was asked for."""
+    owner_active: bool = True
+    milestone: dict[str, Any] | None = None
+    """The settings' milestone as a ``MilestoneRef`` body."""
 
 
 @dataclass(frozen=True, slots=True)

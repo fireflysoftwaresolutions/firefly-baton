@@ -33,7 +33,10 @@ from baton_server.shared.kernel.principal import Principal
 type Body = dict[str, Any]
 
 BRIEFING_TEXT_LIMIT = 2000
-HOOKLESS = "edits are not checked automatically: call baton_check before editing"
+HOOKLESS = (
+    "changes are not checked automatically: claim the parts of shared work you will change; "
+    "for files and folders, call baton_check first"
+)  # hooks.md, R11.5, word for word
 
 
 @dataclass(frozen=True)

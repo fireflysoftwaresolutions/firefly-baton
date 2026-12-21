@@ -11,6 +11,7 @@ after the commit: indexes built concurrently and constraints validated without a
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -37,6 +38,20 @@ def execute(script: str) -> None:
     if not driver.is_in_transaction():
         raise RuntimeError("migrations must run inside a transaction")
     adapted.run_async(lambda connection: connection.execute(SEARCH_PATH + script))
+
+
+def execute_outside_transaction(statement: str) -> None:
+    """Run one ``statement`` (a ``CALL`` of a procedure that commits its batches) on the migration's connection
+    outside any transaction: inside ``op.get_context().autocommit_block()``, alone in its message, since PostgreSQL
+    runs several statements of one message as one transaction."""
+    bind = op.get_bind()
+    adapted = bind.connection.dbapi_connection
+    if adapted is None:
+        raise RuntimeError("the migration connection has no driver connection")
+    driver = adapted.driver_connection
+    if driver.is_in_transaction():
+        raise RuntimeError("a statement that commits its own batches runs outside the revision's transaction")
+    adapted.run_async(lambda connection: connection.execute(statement))
 
 
 def forward_only() -> None:
@@ -85,6 +100,106 @@ def foreign_keys(table: str, references: Iterable[tuple[str, str]], *, deferred:
         f"  FOREIGN KEY (org_id, {column}) REFERENCES baton.{target} (org_id, id){timing};\n"
         for column, target in references
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """A column a revision adds to a tracked table: its type, and what only the state table carries (``NOT NULL``,
+    its default, its checks). The history table gets the type alone: an old version never had the column, so it is
+    null there, and a copy must never be refused by a constraint the state table adds later."""
+
+    name: str
+    type: str
+    constraints: str = ""
+
+
+def tracked_columns(table: str, columns: Iterable[Column]) -> str:
+    """Add ``columns`` to the tracked ``table`` and to ``<table>_history``, so the trigger that copies an ended
+    version (``baton_history_copy``, which fills the history row by column name) keeps every column."""
+    statements = []
+    for column in columns:
+        extra = f" {column.constraints}" if column.constraints else ""
+        statements.append(f"ALTER TABLE baton.{table} ADD COLUMN {column.name} {column.type}{extra};\n")
+        statements.append(f"ALTER TABLE baton.{table}_history ADD COLUMN {column.name} {column.type};\n")
+    return "".join(statements)
+
+
+_INLINE_CHECK = re.compile(r"^(?P<head>.*?)\s*CONSTRAINT\s+(?P<name>\w+)\s+CHECK\s*(?P<check>\(.*\))\s*$", re.DOTALL)
+
+
+class ValidatedLater:
+    """The constraints a revision adds to tables that hold rows already: each is added ``NOT VALID`` (new rows are
+    checked at once, under a brief lock and without a scan) and kept in :attr:`validations`, which the revision
+    declares in its ``VALIDATIONS``, so env.py validates it after the commit, scanning under ``SHARE UPDATE
+    EXCLUSIVE`` while reads and writes go on. A new table needs none of this: it holds no rows to scan."""
+
+    def __init__(self) -> None:
+        self.validations: list[Validation] = []
+
+    def check(self, table: str, name: str, expression: str) -> str:
+        self.validations.append(Validation(table, name))
+        return f"ALTER TABLE baton.{table} ADD CONSTRAINT {name} CHECK ({expression}) NOT VALID;\n"
+
+    def _column(self, table: str, column: Column) -> tuple[str, str]:
+        """The column's ``ADD COLUMN`` without its check, and the check as a constraint of its own."""
+        found = _INLINE_CHECK.match(column.constraints)
+        if found is None:
+            extra = f" {column.constraints}" if column.constraints else ""
+            return f"ALTER TABLE baton.{table} ADD COLUMN {column.name} {column.type}{extra};\n", ""
+        head = f" {found['head']}" if found["head"] else ""
+        added = f"ALTER TABLE baton.{table} ADD COLUMN {column.name} {column.type}{head};\n"
+        return added, self.check(table, found["name"], found["check"][1:-1])
+
+    def columns(self, table: str, columns: Iterable[Column]) -> str:
+        """:func:`tracked_columns` with each column's ``CONSTRAINT … CHECK`` added ``NOT VALID`` after it (``NOT
+        NULL`` with a constant default stays inline: it scans nothing)."""
+        statements = []
+        for column in columns:
+            added, checked = self._column(table, column)
+            statements.append(added)
+            statements.append(f"ALTER TABLE baton.{table}_history ADD COLUMN {column.name} {column.type};\n")
+            statements.append(checked)
+        return "".join(statements)
+
+    def plain_columns(self, table: str, columns: Iterable[Column]) -> str:
+        """The same for a table without history."""
+        return "".join("".join(self._column(table, column)) for column in columns)
+
+    def foreign_keys(self, table: str, references: Iterable[tuple[str, str]], *, deferred: bool = False) -> str:
+        """:func:`foreign_keys`, each added ``NOT VALID`` and validated after the commit."""
+        timing = " DEFERRABLE INITIALLY DEFERRED" if deferred else ""
+        statements = []
+        for column, target in references:
+            name = f"{table}_{column}_fk"
+            self.validations.append(Validation(table, name))
+            statements.append(
+                f"ALTER TABLE baton.{table} ADD CONSTRAINT {name}\n"
+                f"  FOREIGN KEY (org_id, {column}) REFERENCES baton.{target} (org_id, id){timing} NOT VALID;\n"
+            )
+        return "".join(statements)
+
+    def reference(self, table: str, name: str, columns: str, target: str, target_columns: str) -> str:
+        """A foreign key of other columns, added ``NOT VALID`` and validated after the commit."""
+        self.validations.append(Validation(table, name))
+        return (
+            f"ALTER TABLE baton.{table} ADD CONSTRAINT {name}\n"
+            f"  FOREIGN KEY {columns} REFERENCES baton.{target} {target_columns} NOT VALID;\n"
+        )
+
+
+def tracked_tables(tables: Iterable[tuple[str, tuple[str, ...], tuple[str, ...]]]) -> str:
+    """``baton_track_history(table, excluded, lists)`` for each new state table (revision 0027 has the helper), then
+    the monthly partitions of the new history tables for this month and the next three, as the daily job keeps them:
+    a history table without the current month's partition would refuse the first ended version."""
+
+    def array(values: tuple[str, ...]) -> str:
+        return "ARRAY[" + ", ".join(f"'{value}'" for value in values) + "]::text[]" if values else "'{}'::text[]"
+
+    calls = "".join(
+        f"SELECT baton.baton_track_history('{table}', {array(excluded)}, {array(lists)});\n"
+        for table, excluded, lists in tables
+    )
+    return calls + "SELECT baton.baton_journal_ensure_partitions(3);\n" if calls else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,3 +317,177 @@ async def validate_constraint(connection: Any, validation: Validation) -> None:
         raise RuntimeError(f"baton.{validation.table} has no constraint {validation.constraint}")
     if not valid:
         await connection.execute(f"ALTER TABLE baton.{validation.table} VALIDATE CONSTRAINT {validation.constraint}")
+
+
+_UUID7 = (
+    "encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) placing "
+    "substring(int8send((extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3) FROM 1 FOR 6), 52, 1), 53, 1), "
+    "'hex')::uuid"
+)
+
+PLANS_AND_TEAMS_BACKFILL = r"""
+-- No SET clause: a procedure with one cannot commit. Every name is qualified; the functions it calls set their own
+-- path. Owned by baton_owner and callable by it only; session_user must be baton_owner for the backfill flag.
+-- Replaced, not created: a run that failed after this revision's transaction committed left it behind.
+CREATE OR REPLACE PROCEDURE baton.baton_backfill_plans_and_teams(p_batch integer)
+  LANGUAGE plpgsql SECURITY INVOKER AS $backfill$
+DECLARE
+  o uuid;
+  done integer;
+  missing bigint;
+  low integer;
+  unranked uuid[];
+  last_item uuid;
+  last_member uuid;
+  next_item uuid;
+  next_member uuid;
+  last_id uuid;
+  next_id uuid;
+BEGIN
+  IF p_batch IS NULL OR p_batch < 1 THEN
+    RAISE EXCEPTION 'a backfill batch holds at least one row' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  FOR o IN SELECT baton.baton_organizations() LOOP
+    -- 1. board ranks, in the order the item list had (read once, kept across the batches' commits)
+    PERFORM set_config('baton.org_id', o::text, true);
+    unranked := ARRAY(SELECT i.id FROM baton.work_items i WHERE i.org_id = o AND i.board_rank IS NULL
+                       ORDER BY i.priority_rank, i.created_at, i.id);
+    COMMIT;
+    low := 0;
+    WHILE low < coalesce(cardinality(unranked), 0) LOOP
+      PERFORM set_config('baton.history_backfill', 'on', true);
+      PERFORM set_config('baton.org_id', o::text, true);
+      -- the ranking is materialized: as a join's inner side it would be rescanned, and nextval called again, per row
+      WITH ranked AS MATERIALIZED (
+        SELECT ordered.id, baton.baton_next_board_rank() AS rank
+          FROM (SELECT u.id FROM unnest(unranked[low + 1 : low + p_batch]) WITH ORDINALITY AS u (id, n)
+                 ORDER BY u.n) ordered)
+      UPDATE baton.work_items w SET board_rank = ranked.rank
+        FROM ranked
+       WHERE w.org_id = o AND w.id = ranked.id AND w.board_rank IS NULL;
+      COMMIT;
+      low := low + p_batch;
+    END LOOP;
+
+    -- 2. watchers as informed people, by key
+    last_item := '00000000-0000-0000-0000-000000000000';
+    last_member := '00000000-0000-0000-0000-000000000000';
+    LOOP
+      PERFORM set_config('baton.history_backfill', 'on', true);
+      PERFORM set_config('baton.org_id', o::text, true);
+      next_item := NULL;
+      SELECT b.item_id, b.member_id INTO next_item, next_member
+        FROM (SELECT w.item_id, w.member_id FROM baton.watchers w
+               WHERE w.org_id = o AND (w.item_id, w.member_id) > (last_item, last_member)
+               ORDER BY w.item_id, w.member_id LIMIT p_batch) b
+       ORDER BY b.item_id DESC, b.member_id DESC LIMIT 1;
+      EXIT WHEN next_item IS NULL;
+      INSERT INTO baton.work_item_roles (org_id, item_id, role, member_id, created_at, sys_from_txn, sys_from_at)
+      SELECT w.org_id, w.item_id, 'informed', w.member_id, w.created_at, w.sys_from_txn, w.sys_from_at
+        FROM baton.watchers w
+       WHERE w.org_id = o AND (w.item_id, w.member_id) > (last_item, last_member)
+         AND (w.item_id, w.member_id) <= (next_item, next_member)
+      ON CONFLICT (org_id, item_id, role, holder_id) DO NOTHING;
+      last_item := next_item;
+      last_member := next_member;
+      COMMIT;
+    END LOOP;
+
+    -- 3. to 5. a project's milestone text, plan owners and archived projects: a few rows per project
+    PERFORM set_config('baton.history_backfill', 'on', true);
+    PERFORM set_config('baton.org_id', o::text, true);
+    INSERT INTO baton.milestones (org_id, id, project_id, name, sys_from_txn, sys_from_at)
+    SELECT p.org_id, @UUID7@, p.id, left(normalize(btrim(p.milestone), NFC), 100), p.sys_from_txn, p.sys_from_at
+      FROM baton.projects p
+     WHERE p.org_id = o AND nullif(btrim(p.milestone), '') IS NOT NULL
+    ON CONFLICT (org_id, project_id, name) DO NOTHING;
+    UPDATE baton.plans p
+       SET owner_member_id = coalesce(
+             (SELECT r.member_id FROM baton.plan_revisions r
+               WHERE r.org_id = o AND r.plan_id = p.id AND r.member_id IS NOT NULL
+               ORDER BY r.version LIMIT 1),
+             p.approved_by_member_id,
+             (SELECT m.id FROM baton.members m
+               WHERE m.org_id = o AND m.kind = 'person' AND m.status = 'active' AND m.org_role = 'admin'
+               ORDER BY m.id LIMIT 1))
+     WHERE p.org_id = o AND p.kind NOT IN ('adr', 'doc') AND p.owner_member_id IS NULL;
+    UPDATE baton.projects p SET archived_from_status = 'active'
+     WHERE p.org_id = o AND p.status = 'archived' AND p.archived_from_status IS NULL;
+    COMMIT;
+
+    -- 6. lessons' recording and import times, by id
+    last_id := '00000000-0000-0000-0000-000000000000';
+    LOOP
+      PERFORM set_config('baton.history_backfill', 'on', true);
+      PERFORM set_config('baton.org_id', o::text, true);
+      next_id := NULL;
+      SELECT b.id INTO next_id
+        FROM (SELECT l.id FROM baton.lessons l
+               WHERE l.org_id = o AND l.id > last_id AND l.imported_at IS NULL
+                 AND (l.imported OR l.recorded_at <> l.created_at)
+               ORDER BY l.id LIMIT p_batch) b
+       ORDER BY b.id DESC LIMIT 1;
+      EXIT WHEN next_id IS NULL;
+      UPDATE baton.lessons l
+         SET recorded_at = CASE WHEN l.imported THEN l.first_seen::timestamp AT TIME ZONE 'UTC' ELSE l.created_at END,
+             imported_at = CASE WHEN l.imported THEN l.created_at END
+       WHERE l.org_id = o AND l.id > last_id AND l.id <= next_id AND l.imported_at IS NULL
+         AND (l.imported OR l.recorded_at <> l.created_at);
+      last_id := next_id;
+      COMMIT;
+    END LOOP;
+
+    -- 7. dataset versions' dataset key, by id
+    last_id := '00000000-0000-0000-0000-000000000000';
+    LOOP
+      PERFORM set_config('baton.history_backfill', 'on', true);
+      PERFORM set_config('baton.org_id', o::text, true);
+      next_id := NULL;
+      SELECT b.id INTO next_id
+        FROM (SELECT r.id FROM baton.results r
+               WHERE r.org_id = o AND r.id > last_id AND r.kind = 'dataset_version' AND r.dataset_key IS NULL
+                 AND r.details ? 'dataset'
+               ORDER BY r.id LIMIT p_batch) b
+       ORDER BY b.id DESC LIMIT 1;
+      EXIT WHEN next_id IS NULL;
+      UPDATE baton.results r SET dataset_key = (r.details -> 'dataset')::text
+       WHERE r.org_id = o AND r.id > last_id AND r.id <= next_id AND r.kind = 'dataset_version'
+         AND r.dataset_key IS NULL AND r.details ? 'dataset';
+      last_id := next_id;
+      COMMIT;
+    END LOOP;
+
+    -- every step, checked once more in one transaction
+    PERFORM set_config('baton.org_id', o::text, true);
+    SELECT count(*) INTO missing FROM baton.work_items i WHERE i.org_id = o AND i.board_rank IS NULL;
+    IF missing > 0 THEN
+      RAISE EXCEPTION 'organization %: % work items without a board rank', o, missing;
+    END IF;
+    SELECT count(*) INTO missing FROM baton.watchers w
+     WHERE w.org_id = o AND NOT EXISTS (
+       SELECT 1 FROM baton.work_item_roles r
+        WHERE r.org_id = o AND r.item_id = w.item_id AND r.role = 'informed' AND r.member_id = w.member_id);
+    IF missing > 0 THEN
+      RAISE EXCEPTION 'organization %: % watchers not copied as informed', o, missing;
+    END IF;
+    SELECT count(*) INTO missing FROM baton.projects p
+     WHERE p.org_id = o AND nullif(btrim(p.milestone), '') IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM baton.milestones m
+                        WHERE m.org_id = o AND m.project_id = p.id
+                          AND m.name = left(normalize(btrim(p.milestone), NFC), 100));
+    IF missing > 0 THEN
+      RAISE EXCEPTION 'organization %: % project milestones not created', o, missing;
+    END IF;
+    SELECT count(*) INTO missing FROM baton.plans p
+     WHERE p.org_id = o AND p.kind NOT IN ('adr', 'doc') AND p.owner_member_id IS NULL;
+    IF missing > 0 THEN
+      RAISE EXCEPTION 'organization %: % plans without an owner (no author, approver or active admin)', o, missing;
+    END IF;
+    COMMIT;
+  END LOOP;
+END $backfill$;
+REVOKE ALL ON PROCEDURE baton.baton_backfill_plans_and_teams(integer) FROM PUBLIC;
+""".replace("@UUID7@", _UUID7)
+"""``baton_backfill_plans_and_teams(batch)``: what revisions 0029 to 0033 added, filled for the rows that existed
+before them, a batch per transaction (revision 0035, and the contract revision of the next release runs it again
+before its checks). Created, called outside a transaction and dropped by the revision that runs it."""

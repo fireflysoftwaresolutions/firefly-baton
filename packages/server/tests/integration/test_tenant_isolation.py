@@ -129,6 +129,12 @@ BEGIN
   INSERT INTO document_aliases (org_id, id, source_id, uri_key, provider_id, reported_by_member_id)
     VALUES (o, gen_random_uuid(), src, 'sharepoint.example/report.docx', 'sharepoint:01ABC', m1);
   INSERT INTO agent_capabilities (org_id, agent_id, capability) VALUES (o, agent, 'research');
+  INSERT INTO member_capabilities (org_id, member_id, capability) VALUES (o, m1, 'research');
+  INSERT INTO member_away_periods (org_id, id, member_id, starts_on, ends_on, note_text_id) VALUES (o, gen_random_uuid(), m1, current_date, current_date + 3, t1);
+  INSERT INTO milestones (org_id, id, project_id, name, due_date) VALUES (o, gen_random_uuid(), prj, 'Beta', current_date + 30);
+  INSERT INTO work_item_roles (org_id, item_id, role, member_id, created_by_member_id) VALUES (o, wi, 'consulted', m1, m1);
+  INSERT INTO board_wip_limits (org_id, project_id, state, column_limit) VALUES (o, prj, 'in_progress', 3);
+  INSERT INTO run_step_roles (org_id, step_id, role, team_id, created_by_member_id) VALUES (o, step, 'informed', team, m1);
   INSERT INTO watch_client_events (org_id, device_id, client_seq) VALUES (o, device, 1);
   INSERT INTO initiative_sections (org_id, initiative_id, section, text_id) VALUES (o, ini, 'links', t1);
   INSERT INTO approvals (org_id, id, target_kind, target_id, verdict, approver_member_id) VALUES (o, gen_random_uuid(), 'result', res, 'approved', m1);

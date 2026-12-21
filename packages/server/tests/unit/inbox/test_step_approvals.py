@@ -1,0 +1,246 @@
+"""Run step approval requests (R37.9 to R37.13, D115, D121, D123, D124, D127, ADR 0043): who gets them, how they are
+answered from the console or a confirmed chat, when baton withdraws them, and that they never expire while the step
+runs. The run is a market study whose sixth step, "Review and approve", waits for its approval."""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_protocol.problems import ProblemType
+from baton_server.inbox.application.ports import StepApprovalState
+from baton_server.inbox.domain.events import StepApprovalAnswered
+from baton_server.inbox.domain.inbox import InboxKind
+from baton_server.inbox.domain.requests import Request, RequestState
+from baton_server.ledger.application.api import EvidenceKind, Verdict
+from baton_server.portfolio.domain.events import ProjectAccessChanged
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Conflict, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.principal import Principal, Surface
+from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, Harness, principal
+
+STEP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000006")
+RUN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2a0000000001")
+CHECK = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-c4ec00000001")
+REPORT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2e9000000001")
+SUBJECT = f"step:{encode('stp', STEP)}"
+
+
+@pytest.fixture
+async def harness() -> Harness:
+    built = Harness()
+    await built.setup()
+    built.facts.steps[STEP] = state(built)
+    built.ledger.producers[STEP] = {BEN}  # Ben wrote the report the step approves
+    answered: list[StepApprovalAnswered] = []
+
+    async def remember(fact: StepApprovalAnswered) -> None:
+        answered.append(fact)
+
+    built.bus.subscribe(StepApprovalAnswered, remember)
+    built.answered = answered  # type: ignore[attr-defined]
+    return built
+
+
+def state(harness: Harness, **changes: object) -> StepApprovalState:
+    found = StepApprovalState(
+        step_id=STEP,
+        run_id=RUN,
+        project_id=harness.project,
+        owner_member_id=BEN,
+        label="6. Review and approve",
+        role="contributor",
+        requester_member_id=BEN,
+        kind_of_work="research",
+        requires_checks=True,
+        approvals_needed=1,
+        running=True,
+    )
+    return dataclasses.replace(found, **changes)
+
+
+def console(member: uuid.UUID) -> Principal:
+    return dataclasses.replace(
+        principal(member), trust=TrustLevel.CONSOLE, surface=Surface.CONSOLE, console_session_id=uuid.UUID(int=77)
+    )
+
+
+def requests(harness: Harness) -> list[Request]:
+    return sorted(harness.requests.rows.values(), key=lambda r: str(r.to.member_id))
+
+
+# -- opening ---------------------------------------------------------------------------------------------------
+
+
+async def test_each_member_who_may_approve_gets_one_request_from_the_runs_owner_never_a_producer(
+    harness: Harness,
+) -> None:
+    opening = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    assert opening.approvers == {ANA}  # Ben holds the role too, but produced the report
+    (asked,) = requests(harness)
+    assert (asked.kind.value, asked.subject_ref, asked.to.member_id) == ("approval", SUBJECT, ANA)
+    assert (asked.sender.member_id, asked.sender.trust) == (BEN, TrustLevel.SYSTEM)
+    assert asked.text.text == "Approve step 6. Review and approve of the run."
+    (item,) = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.APPROVAL]
+    assert (item.member_id, item.ref_id, item.actions()) == (
+        ANA,
+        encode("req", asked.id),
+        ["open", "approve", "reject", "done"],
+    )
+    again = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    assert (again.opened, len(harness.requests.rows)) == ((), 1)
+
+
+async def test_the_member_who_started_the_run_approves_a_requester_step_even_as_its_assignee(
+    harness: Harness,
+) -> None:
+    harness.facts.steps[STEP] = state(harness, role="requester", requester_member_id=CARL)
+    opening = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    assert opening.approvers == {CARL}
+
+
+async def test_when_nobody_may_approve_no_request_opens_and_the_owner_is_told_once(harness: Harness) -> None:
+    harness.facts.steps[STEP] = state(harness, role="maintainer")
+    harness.ledger.producers[STEP] = {ANA}  # the only maintainer produced the report
+    first = await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    assert (first.nobody, harness.requests.rows) == (True, {})
+    notices = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert [(n.member_id, n.ref_id) for n in notices] == [(BEN, encode("stp", STEP))]
+
+
+# -- answers -----------------------------------------------------------------------------------------------------
+
+
+async def opened(harness: Harness) -> Request:
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    (asked,) = requests(harness)
+    return asked
+
+
+async def test_the_approver_approves_in_the_console_against_checks_and_the_step_hears_of_it(harness: Harness) -> None:
+    asked = await opened(harness)
+    view = await harness.steps.answer(
+        console(ANA), asked.id, text=None, approve=True, evidence=[CHECK], evidence_kind=EvidenceKind.CHECK
+    )
+    assert (view.request.state, view.request.answer_text) == (RequestState.ANSWERED, None)
+    (recorded,) = harness.ledger.approvals
+    assert (recorded["verdict"], recorded["evidence"], recorded["run_id"]) == (Verdict.APPROVED, [CHECK], RUN)
+    assert recorded["requires_checks"] is True
+    (fact,) = harness.answered  # type: ignore[attr-defined]
+    assert (fact.step_id, fact.approved, fact.approvals_needed) == (STEP, True, 1)
+
+
+async def test_the_last_approval_withdraws_the_steps_other_requests_and_an_answer_to_one_changes_nothing(
+    harness: Harness,
+) -> None:
+    harness.ledger.producers[STEP] = set()
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    ana, ben = requests(harness)
+    await harness.steps.answer(console(ANA), ana.id, text="Sources hold up.", approve=True, evidence=[CHECK])
+    stored = harness.requests.rows[ben.id]
+    assert stored.state is RequestState.WITHDRAWN
+    withdrawn = [e for e in harness.entries("request.withdrawn") if e.subject_id == str(ben.id)]
+    assert withdrawn[0].payload["reason"] == "step_approved"
+    with pytest.raises(TransitionNotAllowed):
+        await harness.steps.answer(console(BEN), ben.id, text=None, approve=True, evidence=[CHECK])
+
+
+async def test_a_rejection_needs_a_reason_and_withdraws_the_others_as_the_step_leaves_running(
+    harness: Harness,
+) -> None:
+    harness.ledger.producers[STEP] = set()
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    ana, ben = requests(harness)
+    with pytest.raises(ValidationFailed) as short:
+        await harness.steps.answer(console(ANA), ana.id, text="no", approve=False, evidence=[])
+    assert short.value.slug == "reason-required"
+    reason = "The market size cites a 2019 source; update it."
+    await harness.steps.answer(console(ANA), ana.id, text=reason, approve=False, evidence=[])
+    assert harness.ledger.approvals[0]["verdict"] is Verdict.REJECTED
+    assert harness.ledger.approvals[0]["reason"] == reason
+    assert harness.requests.rows[ben.id].state is RequestState.WITHDRAWN
+
+
+async def test_only_the_console_or_the_approvers_own_chat_through_the_confirmed_tool_answers(harness: Harness) -> None:
+    asked = await opened(harness)
+    coding = principal(ANA, agent=BENS_AGENT)
+    with pytest.raises(Conflict) as cli:
+        await harness.steps.answer(coding, asked.id, text=None, approve=True, evidence=[CHECK])
+    assert cli.value.slug is ProblemType.SESSION_NOT_ELIGIBLE
+    with pytest.raises(Conflict) as other_session:
+        await harness.steps.answer(
+            coding, asked.id, text=None, approve=True, evidence=[CHECK], confirmed_tool=True, session_is_own_chat=False
+        )
+    assert other_session.value.slug is ProblemType.SESSION_NOT_ELIGIBLE
+    assert harness.requests.rows[asked.id].state is RequestState.OPEN
+    view = await harness.steps.answer(
+        coding, asked.id, text=None, approve=True, evidence=[CHECK], confirmed_tool=True, session_is_own_chat=True
+    )
+    assert view.request.answered_by_agent_id == BENS_AGENT
+    assert harness.ledger.approvals[0]["as_person"] is True
+
+
+async def test_a_producer_answers_self_approval_and_the_request_stays_open(harness: Harness) -> None:
+    harness.ledger.producers[STEP] = set()
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    harness.ledger.producers[STEP] = {BEN}  # Ben recorded a result in the step meanwhile
+    _, ben = requests(harness)
+    with pytest.raises(Conflict) as refused:
+        await harness.steps.answer(console(BEN), ben.id, text=None, approve=True, evidence=[CHECK])
+    assert refused.value.slug is ProblemType.SELF_APPROVAL
+    assert harness.requests.rows[ben.id].state is RequestState.OPEN
+
+
+async def test_a_step_that_requires_no_check_is_approved_against_its_results(harness: Harness) -> None:
+    harness.facts.steps[STEP] = state(harness, requires_checks=False)
+    asked = await opened(harness)
+    await harness.steps.answer(
+        console(ANA), asked.id, text=None, approve=True, evidence=[REPORT], evidence_kind=EvidenceKind.RESULT
+    )
+    assert (harness.ledger.approvals[0]["evidence_kind"], harness.ledger.approvals[0]["requires_checks"]) == (
+        EvidenceKind.RESULT,
+        False,
+    )
+
+
+# -- withdrawals and due times -----------------------------------------------------------------------------------
+
+
+async def test_a_step_that_leaves_running_withdraws_its_requests(harness: Harness) -> None:
+    asked = await opened(harness)
+    assert await harness.api.withdraw_step_approval_requests(principal(ANA).org_id, STEP) == 1
+    assert harness.requests.rows[asked.id].state is RequestState.WITHDRAWN
+    (entry,) = harness.entries("request.withdrawn")
+    assert entry.payload == {"by": None, "reason": "step_left_running"}
+
+
+async def test_an_approver_who_loses_the_role_has_the_request_withdrawn(harness: Harness) -> None:
+    harness.ledger.producers[STEP] = set()
+    await harness.api.open_step_approval_requests(principal(ANA).org_id, STEP)
+    _, ben = requests(harness)
+    harness.facts.steps[STEP] = state(harness, role="maintainer")  # only Ana, the team's lead, holds it
+    await harness.api.on_project_access_changed(ProjectAccessChanged(principal(ANA).org_id, harness.project))
+    assert harness.requests.rows[ben.id].state is RequestState.WITHDRAWN
+    (entry,) = harness.entries("request.withdrawn")
+    assert (entry.subject_id, entry.payload["reason"]) == (str(ben.id), "approver_ineligible")
+    assert [r.state for r in requests(harness)] == [RequestState.OPEN, RequestState.WITHDRAWN]
+
+
+async def test_past_its_due_time_a_step_approval_stays_open_while_the_step_runs_and_the_owner_hears_once(
+    harness: Harness,
+) -> None:
+    asked = await opened(harness)
+    harness.clock.advance(minutes=60 * 25)
+    org = principal(ANA).org_id
+    assert await harness.api.expire_due(org) == 0
+    assert await harness.api.expire_due(org) == 0
+    assert harness.requests.rows[asked.id].state is RequestState.OPEN
+    overdue = [i for i in harness.inbox.rows.values() if i.kind is InboxKind.NOTICE]
+    assert [(n.member_id, n.ref_id) for n in overdue] == [(BEN, encode("req", asked.id))]
+    harness.facts.steps[STEP] = state(harness, running=False)
+    assert await harness.api.expire_due(org) == 1
+    assert harness.requests.rows[asked.id].state is RequestState.WITHDRAWN

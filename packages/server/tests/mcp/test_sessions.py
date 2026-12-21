@@ -4,6 +4,7 @@ hooks", "Resources")."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -19,8 +20,8 @@ from packages.server.tests.mcp.support import HOSTILE, VERSIONS, connected, path
 pytestmark = pytest.mark.asyncio(loop_scope="module")
 
 HOOKLESS = (
-    "Edits are not checked automatically in this host: call baton_check before editing and baton_claim for what "
-    "you will change."
+    "Changes are not checked automatically in this host: before you change shared work (a document, a sheet, a dataset "
+    "or a file), claim the parts you will change with baton_claim; for files and folders, call baton_check first."
 )
 
 
@@ -99,3 +100,67 @@ async def test_the_briefing_resource_serves_the_callers_session_only(
     assert len(content.text) <= 2000
     assert foreign.value.code == unknown.value.code == types.INVALID_PARAMS
     assert str(foreign.value.error.message).startswith("Unknown resource")
+
+
+async def shared_folder(baton: Any, org: Organization, *keys: str) -> list[uuid.UUID]:
+    """A shared folder of documents whose subfolder named by each key is bound to a new project, in that order."""
+    folder, projects = uuid.uuid4(), [uuid.uuid4() for _ in keys]
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO sources (org_id, id, kind, normalized_url, display_url) VALUES ($1, $2, 'folder', $3, $3)",
+            org.id,
+            folder,
+            f"drive.example.com/{org.slug}/{folder.hex[:8]}",
+        )
+        for project, key in zip(projects, keys, strict=True):
+            await connection.execute(
+                "INSERT INTO projects (org_id, id, key, name, team_id) VALUES ($1, $2, $3, $4, $5)",
+                org.id,
+                project,
+                f"{org.slug}/{key}",
+                key.replace("-", " ").capitalize(),
+                org.team_id,
+            )
+            await connection.execute(
+                "INSERT INTO source_bindings (org_id, id, project_id, source_id, path_prefix, prefix_range) "
+                "VALUES ($1, $2, $3, $4, $5, textrange($5 || '/', $5 || '0', '[)'))",
+                org.id,
+                uuid.uuid4(),
+                project,
+                folder,
+                key,
+            )
+    return projects
+
+
+async def test_a_session_opened_in_a_project_works_in_that_project(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    """The folder of the market study is shared with the pricing project: a session opened in the market study works
+    there, never in the pricing project and never without a project."""
+    _, study = await shared_folder(baton, organization, "pricing", "market-study")
+    token = await issue(organization)
+    async with connected(application.url, token, "2026-07-28") as client:
+        opened = await client.call_tool("baton_session", {"project": encode("prj", study)})
+    assert not opened.is_error, text_of(opened)
+    project = (opened.structured_content or {})["session"]["project"]
+    assert project is not None
+    assert project["id"] == encode("prj", study)
+
+
+async def test_a_session_works_in_the_place_it_names(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    place = {
+        "source": encode("src", organization.source_id),
+        "part": {"kind": "folder", "label": "Market sizing/Germany"},
+    }
+    token = await issue(organization)
+    async with connected(application.url, token, "2026-07-28") as client:
+        opened = await client.call_tool(
+            "baton_session", {"project": encode("prj", organization.project_id), "place": place}
+        )
+    assert not opened.is_error, text_of(opened)
+    session = (opened.structured_content or {})["session"]
+    assert (session["place"]["source"]["id"], session["place"]["part"]) == (place["source"], place["part"])
+    assert session["project"]["id"] == encode("prj", organization.project_id)

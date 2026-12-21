@@ -11,6 +11,8 @@ from baton_server.ledger.application.ports import NodeFacts, TraceEdge
 from baton_server.ledger.domain.accounting import Figure, Group, ScopeKind
 from baton_server.ledger.domain.approvals import Approval
 from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.findings import Finding
+from baton_server.ledger.domain.marks import Mark
 from baton_server.ledger.domain.refs import NodeRef
 from baton_server.ledger.domain.results import Result
 
@@ -33,6 +35,16 @@ class ResultView:
     checks: Sequence[Check] = ()
     approvals: Sequence[ApprovalView] = ()
     item_human_id: str | None = None
+    marks: Sequence[Mark] = ()
+    """Computed when read (R44.4, R44.5): never stored."""
+
+
+@dataclass(frozen=True, slots=True)
+class FindingView:
+    result: ResultView
+    finding: Finding
+    used_by: Sequence[uuid.UUID] = ()
+    """Results derived from it (reports, decks, deliverables), sorted by id."""
 
 
 @dataclass(frozen=True, slots=True)

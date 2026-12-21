@@ -48,6 +48,19 @@ class SourceDeps:
 
 
 @dataclass(frozen=True, slots=True)
+class DocumentIdentity:
+    """Where a document lives among a project's registered libraries (ADR 0031 decisions 2 and 5): the documents
+    source that holds it, how that library compares paths (``sensitive`` or ``insensitive``), the document's key in
+    the library (its URI normalized, its path casefolded in a case-insensitive library), and the provider id the
+    library's alias pairs with that key, when one was learned."""
+
+    source_id: uuid.UUID
+    path_case: str
+    uri_key: str
+    provider_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class CorpusListing:
     version: int
     page: Page[CorpusEntry]
@@ -191,6 +204,33 @@ class SourceService:
         await self._d.aliases.add(alias)
         await self._record(principal, project_id, [alias.learned()])
         return alias
+
+    async def document_identity(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, uri: str | None = None, provider_id: str | None = None
+    ) -> DocumentIdentity | None:
+        """The project's documents library that holds the document a URI or a provider id names, in the order the
+        libraries were bound (the first that holds it); None when none does or the provider id is unknown."""
+        if (uri is None) == (provider_id is None):
+            raise ValidationFailed("Name the document by its URI or its provider id.", errors=[("/uri", "one of")])
+        libraries = [
+            bound.source
+            for bound in await self._d.bindings.live_for_project(org_id, project_id)
+            if bound.source.kind is SourceKind.DOCUMENTS
+        ]
+        if provider_id is not None:
+            alias = await self._d.aliases.by_provider_id(org_id, [source.id for source in libraries], provider_id)
+            if alias is None:
+                return None
+            source = next(source for source in libraries if source.id == alias.source_id)
+            return DocumentIdentity(source.id, source.path_case.value, alias.uri_key, alias.provider_id)
+        for source in libraries:
+            try:
+                key = alias_key(source, uri or "")
+            except ValidationFailed:
+                continue
+            alias = await self._d.aliases.by_uri(org_id, source.id, key)
+            return DocumentIdentity(source.id, source.path_case.value, key, alias.provider_id if alias else None)
+        return None
 
     async def aliases_of(self, principal: Principal, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
         """``listDocumentAliases``."""

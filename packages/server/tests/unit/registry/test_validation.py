@@ -35,6 +35,15 @@ def test_errors_carry_rfc_6901_pointers_in_a_stable_order() -> None:
     assert errors[2][1] == "required"
 
 
+def test_each_missing_required_field_is_one_error_at_its_pointer() -> None:
+    schema = {"type": "object", "required": ["dataset", "tool", "tool_ref", "row_count"]}
+    assert compile_schema(schema, {}).errors({"tool": "lakefs"}) == [
+        ("/dataset", "required"),
+        ("/row_count", "required"),
+        ("/tool_ref", "required"),
+    ]
+
+
 def test_a_valid_instance_has_no_errors() -> None:
     assert compile_schema({"type": "string", "maxLength": 3}, {}).errors("abc") == []
 

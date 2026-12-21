@@ -173,7 +173,7 @@ def test_a_superseded_plan_is_terminal() -> None:
     assert (spec.state, spec.superseded_by_plan_id, events[0].payload) == (
         PlanState.SUPERSEDED,
         other,
-        {"by": str(other)},
+        {"by": str(other), "moved_items": [], "moved_runs": []},
     )
     with pytest.raises(TransitionNotAllowed):
         spec.revise(body=body("x"), reason=reason("late"), title=None, based_on=spec.version, member_id=ANA, now=NOW)

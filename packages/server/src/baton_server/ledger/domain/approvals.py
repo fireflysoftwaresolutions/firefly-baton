@@ -38,6 +38,13 @@ class Verdict(StrEnum):
     REJECTED = "rejected"
 
 
+class EvidenceKind(StrEnum):
+    """What an approval relies on: checks, or for a run step that requires no check the results it produced (D124)."""
+
+    CHECK = "check"
+    RESULT = "result"
+
+
 @dataclass(frozen=True, slots=True)
 class Producer(ValueObject):
     """Who made what is being approved: the member it was done for and the session that did it."""
@@ -95,6 +102,16 @@ class Approval(AggregateRoot[uuid.UUID]):
     evidence_check_ids: tuple[uuid.UUID, ...] = field(default_factory=tuple[uuid.UUID, ...])
     reason: TextField | None = None
     self_approved_single_member: bool = False
+    evidence_result_ids: tuple[uuid.UUID, ...] = field(default_factory=tuple[uuid.UUID, ...])
+    """For a run step that requires no check: the results it produced (D124); then ``evidence_check_ids`` is empty."""
+
+    @property
+    def evidence_kind(self) -> EvidenceKind:
+        return EvidenceKind.RESULT if self.evidence_result_ids else EvidenceKind.CHECK
+
+    @property
+    def evidence(self) -> tuple[uuid.UUID, ...]:
+        return self.evidence_result_ids or self.evidence_check_ids
 
     @property
     def approver_member_id(self) -> uuid.UUID:
@@ -126,11 +143,14 @@ class Approval(AggregateRoot[uuid.UUID]):
         covers_version: int | None = None,
         evidence: Sequence[uuid.UUID] = (),
         reason: TextField | None = None,
+        evidence_kind: EvidenceKind = EvidenceKind.CHECK,
     ) -> tuple[Approval, list[EntryDraft]]:
         if len(evidence) > EVIDENCE_LIMIT:
-            raise ValidationFailed("An approval names at most 50 checks.", errors=[("/evidence", "too many")])
+            raise ValidationFailed(
+                "An approval names at most 50 pieces of evidence.", errors=[("/evidence", "too many")]
+            )
         if len(set(evidence)) != len(evidence):
-            raise ValidationFailed("The evidence names a check twice.", errors=[("/evidence", "duplicates")])
+            raise ValidationFailed("The evidence names one record twice.", errors=[("/evidence", "duplicates")])
         if reason is not None and len(reason.text) > REASON_LIMIT:
             raise ValidationFailed("A reason is at most 2,000 characters.", errors=[("/reason", "too long")])
         if verdict is Verdict.REJECTED:
@@ -147,7 +167,8 @@ class Approval(AggregateRoot[uuid.UUID]):
             approver=approver,
             created_at=now,
             covers_version=covers_version,
-            evidence_check_ids=tuple(evidence),
+            evidence_check_ids=tuple(evidence) if evidence_kind is EvidenceKind.CHECK else (),
+            evidence_result_ids=tuple(evidence) if evidence_kind is EvidenceKind.RESULT else (),
             reason=reason if reason is not None and reason.text else None,
             self_approved_single_member=flagged,
         )
@@ -156,7 +177,8 @@ class Approval(AggregateRoot[uuid.UUID]):
             "target": str(target_id),
             "verdict": verdict.value,
             "covers_version": covers_version,
-            "evidence": [str(check) for check in evidence],
+            "evidence": [str(record) for record in evidence],
+            "evidence_kind": evidence_kind.value,
             "self_approved_single_member": flagged,
         }
         texts = (approval.reason,) if approval.reason is not None else ()

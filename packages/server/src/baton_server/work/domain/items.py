@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from pyfly.domain import AggregateRoot, ValueObject
 
 from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.assignment import Assignment, Holder, Via
 from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.principal import ProjectRole
@@ -34,6 +35,18 @@ SECTION_LIMIT: Final = 20_000
 
 
 _TYPE_KEY: Final = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+_CAPABILITY: Final = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def valid_capability(value: str | None, pointer: str = "/capability") -> str | None:
+    """A capability the unit names for its agents (R46.2): the agents' vocabulary, 1 to 40 lowercase letters, digits
+    and ``_``, starting with a letter."""
+    if value is not None and not _CAPABILITY.match(value):
+        raise ValidationFailed(
+            "A capability is 1 to 40 lowercase letters, digits and '_', starting with a letter.",
+            errors=[(pointer, "not a capability")],
+        )
+    return value
 
 
 class ItemType(str):
@@ -244,6 +257,9 @@ class ItemChanges:
     links: Sequence[ItemLink] | Unset = UNSET
     fields: Mapping[str, Any] | Unset = UNSET
     """The item's typed field values after the change, already valid against its template version."""
+    milestone_id: uuid.UUID | Unset | None = UNSET
+    """A milestone of the item's project, which the application checked."""
+    capability: str | Unset | None = UNSET
     sections: Sequence[str] | None = None
     """The description sections the item's template declares; devkit's for its type when ``None``."""
 
@@ -264,6 +280,8 @@ class ItemChanges:
                 "parent_id",
                 "initiative_id",
                 "external_refs",
+                "milestone_id",
+                "capability",
             )
         )
 
@@ -323,7 +341,17 @@ def _check_depth(item_id: uuid.UUID, parent_id: uuid.UUID | None, depth: int) ->
         raise ValidationFailed("Items nest at most 5 levels.", errors=[("/parent", "too deep")])
 
 
-_PAYLOAD_VALUES: Final = ("priority", "bucket", "due_date", "estimate_minutes", "external_refs", "links", "labels")
+_PAYLOAD_VALUES: Final = (
+    "priority",
+    "bucket",
+    "due_date",
+    "estimate_minutes",
+    "external_refs",
+    "links",
+    "labels",
+    "milestone_id",
+    "capability",
+)
 
 
 @dataclass(slots=True, eq=False)
@@ -363,6 +391,37 @@ class WorkItem(AggregateRoot[uuid.UUID]):
     """The template version the item follows (R41.5); it changes only through ``move_template``."""
     fields: dict[str, Any] = field(default_factory=dict[str, Any])
     """Values of the template's typed fields by name, valid against ``template_ref``."""
+    plan_id: uuid.UUID | None = None
+    """The one plan that holds the item (R26.9); it changes through the plan's work, never ``updateItem``."""
+    milestone_id: uuid.UUID | None = None
+    accountable_member_id: uuid.UUID | None = None
+    """The one person who answers for the item, or nobody (R54.2)."""
+    consulted: frozenset[Holder] = frozenset()
+    informed: frozenset[Holder] = frozenset()
+    """The informed people are the item's watchers (ADR 0044 decision 3)."""
+    capability: str | None = None
+    """The capability an agent needs to be responsible (R46.2); people are assigned any work."""
+    board_rank: str | None = None
+    """The shared order of the board (D150); ``None`` until stored, which ranks a new item last."""
+    lock_renewed_by: str | None = None
+    """What renewed the item's lock last (claims.md P4); written by the renewal, never by the item's own changes."""
+
+    @property
+    def responsible(self) -> Holder | None:
+        """Who does the item (R54.1): an agent with its person, a team until someone takes it, or a person."""
+        if self.assignee_agent_id is not None:
+            return Holder.agent(self.assignee_agent_id, person=self.assignee_member_id)
+        if self.assignee_team_id is not None:
+            return Holder.team(self.assignee_team_id)
+        if self.assignee_member_id is not None:
+            return Holder.person(self.assignee_member_id)
+        return None
+
+    def hold(self, responsible: Holder | None) -> None:
+        """An agent keeps its person beside it (``assignee_member_id``), so every read names the person."""
+        self.assignee_member_id = responsible.member_id if responsible is not None else None
+        self.assignee_agent_id = responsible.agent_id if responsible is not None else None
+        self.assignee_team_id = responsible.team_id if responsible is not None else None
 
     # -- creation ------------------------------------------------------------------------------------------------
 
@@ -401,6 +460,10 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         template_ref: str | None = None,
         fields: Mapping[str, Any] | None = None,
         sections: Sequence[str] | None = None,
+        plan_id: uuid.UUID | None = None,
+        milestone_id: uuid.UUID | None = None,
+        accountable_member_id: uuid.UUID | None = None,
+        capability: str | None = None,
     ) -> tuple[WorkItem, list[DomainEvent]]:
         if not actor.contributor:
             raise Forbidden("Contributors and maintainers add work items.")
@@ -443,6 +506,10 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             imported=imported,
             template_ref=template_ref,
             fields=dict(fields or {}),
+            plan_id=plan_id,
+            milestone_id=milestone_id,
+            accountable_member_id=accountable_member_id,
+            capability=valid_capability(capability),
         )
         if len(item.links) > 50:
             raise ValidationFailed("At most 50 links.", errors=[("/links", "too many")])
@@ -455,6 +522,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             "parent": _uuid(parent_id),
             "version": 1,
             "template": template_ref,
+            "plan": _uuid(plan_id),
             "original_time": original_time,
             "original_member": str(original_member) if original_member is not None else None,
         }
@@ -541,6 +609,25 @@ class WorkItem(AggregateRoot[uuid.UUID]):
 
     def allowed_events(self) -> list[str]:
         return sorted(event.value for event, sources in _FROM.items() if self.state in sources)
+
+    def may(self, event: ItemEvent, actor: Actor, lock_holder: uuid.UUID | None) -> bool:
+        """Whether ``actor`` may run ``event`` now: the moves a board offers its reader (R57.9)."""
+        if self.state not in _FROM[event]:
+            return False
+        try:
+            self._authorize(event, actor, lock_holder)
+        except Forbidden:
+            return False
+        return True
+
+    @staticmethod
+    def target_of(event: ItemEvent) -> ItemState:
+        """The state an event leads to (``unblock`` returns to the state before the block; ready on the board)."""
+        return _TO.get(event, ItemState.READY)
+
+    @staticmethod
+    def needs_reason(event: ItemEvent) -> bool:
+        return event in _NEEDS_REASON
 
     def _authorize(self, event: ItemEvent, actor: Actor, lock_holder: uuid.UUID | None) -> None:
         if actor.is_system:
@@ -723,36 +810,46 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             DomainEvent("item.reconciled", "item", self.id, {"fix": "lock_missing", "merge_commit": None}),
         ]
 
-    def delegate(
+    def assign(
         self,
+        assignment: Assignment,
         *,
-        to_member_id: uuid.UUID,
-        actor: Actor,
-        lock_holder: uuid.UUID | None,
-        reason: TextField,
         based_on: int | None,
         now: dt.datetime,
+        reason: TextField | None = None,
+        distribution: uuid.UUID | None = None,
+        request: uuid.UUID | None = None,
     ) -> TransitionOutcome:
-        """The holder or a maintainer names a teammate; the holder's lock is released (R24.5)."""
-        next_version = require_version(self.version, based_on)
-        if not (actor.holds(lock_holder) or actor.maintainer):
-            raise Forbidden("The lock holder or a maintainer delegates an item.")
-        require_reason(reason)
+        """Apply who does the item as the assignment rule decided it (``assignItem`` and every other path): the
+        responsible in ``item.assigned`` (``item.delegated`` for a delegation), the other roles in
+        ``item.roles_changed``, the reason in ``texts``. When the work changes hands under its holder's lock, the
+        lock goes and an item in progress returns to ready (R24.5, R54.7). A closed item is reopened first."""
+        if not assignment.changed:
+            return TransitionOutcome([])
+        if assignment.responsible_changed and not self.state.open:
+            raise TransitionNotAllowed("item", self.state.value, "assign", ["reopen"])
+        self.version = require_version(self.version, based_on)
         source = self.state
-        lock = LockAction.RELEASE if lock_holder is not None else None
+        lock = LockAction.RELEASE if assignment.release_lock else None
         if lock is not None and self.state is ItemState.IN_PROGRESS:
             self.state = ItemState.READY
-        self.assignee_member_id = to_member_id
-        self.assignee_team_id = None
-        self.assignee_agent_id = None
-        self.version = next_version
+        self.hold(assignment.responsible)
+        self.accountable_member_id = assignment.accountable
+        self.consulted = assignment.consulted
+        self.informed = assignment.informed
         self.updated_at = now
-        payload = {"version": self.version, "to_member": str(to_member_id), "to_team": None, "to_agent": None}
-        events = [DomainEvent("item.delegated", "item", self.id, payload, (reason,))]
+        texts = (reason,) if reason is not None else ()
+        events: list[DomainEvent] = []
+        if assignment.responsible_changed:
+            kind = "item.delegated" if assignment.via is Via.DELEGATE else "item.assigned"
+            payload = assignment.assigned_payload(version=self.version, distribution=distribution, request=request)
+            events.append(DomainEvent(kind, "item", self.id, payload, texts))
+        roles = assignment.roles_payload(version=self.version, distribution=distribution)
+        if roles is not None:
+            events.append(DomainEvent("item.roles_changed", "item", self.id, roles, () if events else texts))
         if self.state is not source:
-            events.append(
-                DomainEvent("item.transitioned", "item", self.id, self._transition_payload("delegate", source))
-            )
+            via = "delegate" if assignment.via is Via.DELEGATE else ItemEvent.RELEASE.value
+            events.append(DomainEvent("item.transitioned", "item", self.id, self._transition_payload(via, source)))
         return TransitionOutcome(events, lock)
 
     # -- changes -------------------------------------------------------------------------------------------------
@@ -766,7 +863,11 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         based_on: int | None,
         now: dt.datetime,
         reason: TextField | None = None,
+        assignment: Assignment | None = None,
     ) -> list[DomainEvent]:
+        """``updateItem``: the fields named change in one version. Who does the item changes only by an
+        ``assignment`` the rule decided (the deprecated assignee fields), applied in the same version; the assignee
+        fields of ``changes`` are for baton's own paths (an accepted handoff, the importer)."""
         if not actor.contributor:
             raise Forbidden("Contributors and maintainers change work items.")
         if (
@@ -805,20 +906,32 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             old = {c.text.text_id for c in self.criteria}
             new_texts.extend(c.text for c in updates["criteria"] if c.text.text_id not in old)
         old_assignee = (self.assignee_member_id, self.assignee_team_id, self.assignee_agent_id)
+        if assignment is not None and assignment.changed:
+            if assignment.responsible_changed and not self.state.open:
+                raise TransitionNotAllowed("item", self.state.value, "assign", ["reopen"])
+            self.hold(assignment.responsible)
+            self.accountable_member_id = assignment.accountable
+            self.consulted = assignment.consulted
+            self.informed = assignment.informed
         for name in changed:
             setattr(self, name, updates[name])
         if "parent_id" in changed:
             self.depth = updates["depth"]
         self.version = next_version
         self.updated_at = now
+        if assignment is not None and assignment.responsible_changed:
+            changed = sorted({*changed, "assignee_member_id"})
         wire = [_WIRE.get(name, name) for name in changed if name != "depth"]
         payload: dict[str, Any] = {"version": self.version, "changed": sorted(dict.fromkeys(wire))}
         for name in _PAYLOAD_VALUES:
             if name in changed:
-                payload[name] = _payload_value(name, getattr(self, name))
+                payload[_WIRE.get(name, name)] = _payload_value(name, getattr(self, name))
         texts = (*new_texts, reason) if reason is not None else tuple(new_texts)
         events = [DomainEvent("item.changed", "item", self.id, payload, texts)]
-        if (self.assignee_member_id, self.assignee_team_id, self.assignee_agent_id) != old_assignee:
+        if assignment is not None and assignment.responsible_changed:
+            assigned = assignment.assigned_payload(version=self.version)
+            events.append(DomainEvent("item.assigned", "item", self.id, assigned, (reason,) if reason else ()))
+        elif (self.assignee_member_id, self.assignee_team_id, self.assignee_agent_id) != old_assignee:
             events.append(
                 DomainEvent(
                     "item.assigned",
@@ -852,10 +965,19 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             updates["bucket"] = parse_enum(Bucket, changes.bucket, "/bucket")
         if not isinstance(changes.priority, Unset):
             updates["priority"] = parse_enum(Priority, changes.priority, "/priority")
-        for name in ("assignee_member_id", "assignee_team_id", "assignee_agent_id", "due_date", "initiative_id"):
+        for name in (
+            "assignee_member_id",
+            "assignee_team_id",
+            "assignee_agent_id",
+            "due_date",
+            "initiative_id",
+            "milestone_id",
+        ):
             value = getattr(changes, name)
             if not isinstance(value, Unset):
                 updates[name] = value
+        if not isinstance(changes.capability, Unset):
+            updates["capability"] = valid_capability(changes.capability)
         if not isinstance(changes.description, Unset):
             merged: dict[str, TextField | None] = dict(self.description)
             merged.update(changes.description)
@@ -886,6 +1008,7 @@ _WIRE: Final = {
     "assignee_agent_id": "assignee",
     "parent_id": "parent",
     "initiative_id": "initiative",
+    "milestone_id": "milestone",
 }
 
 
@@ -896,6 +1019,8 @@ def _estimate(minutes: int | None) -> int | None:
 
 
 def _payload_value(name: str, value: Any) -> Any:
+    if name == "milestone_id":
+        return _uuid(value)
     if name == "due_date":
         return value.isoformat() if value is not None else None
     if name in ("priority", "bucket"):

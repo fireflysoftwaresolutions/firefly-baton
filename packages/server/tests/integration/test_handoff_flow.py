@@ -23,7 +23,7 @@ from pyfly.context import ApplicationContext
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
 from baton_server.coordination.application.api import CoordinationApi, HeldToken
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec
-from baton_server.coordination.application.ports import PathProject
+from baton_server.coordination.application.ports import DocumentHome, PathProject, SourceInfo
 from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import ClaimState, LeaseClass, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy
@@ -106,6 +106,19 @@ class GitProject:
         return ProjectRole.CONTRIBUTOR
 
     async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        return self._org.source_id
+
+    async def document_home(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, *, uri: str | None = None, provider_id: str | None = None
+    ) -> DocumentHome | None:
+        return None  # the project has no library: its one source is a repository
+
+    async def source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> SourceInfo | None:
+        if source_id != self._org.source_id:
+            return None
+        return SourceInfo(source_id, "git", frozenset({self._org.project_id}))
+
+    async def default_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
         return self._org.source_id
 
 

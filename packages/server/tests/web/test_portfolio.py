@@ -16,10 +16,12 @@ from baton_protocol.ids import encode
 from baton_server.portfolio.adapters.web.controller import PortfolioController
 from baton_server.portfolio.application import handlers
 from baton_server.portfolio.application.bodies import PortfolioBodies
+from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.application.services import PortfolioService
 from baton_server.portfolio.application.sources import SourceService
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
+from packages.server.tests.unit.portfolio.fakes import MemoryMilestones
 from packages.server.tests.unit.portfolio.test_portfolio_services import (
     ANA,
     BEN,
@@ -62,7 +64,15 @@ async def web() -> AsyncIterator[Web]:
     references = FakeReferences()
     for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl"), (ROOT, "Root")):
         references.person(member, name)
-    overrides = {PortfolioService: harness.service, SourceService: Sources(harness).service, References: references}
+    milestones = MilestoneService(
+        harness.projects, harness.service.access, harness.journal, harness.clock, milestones=MemoryMilestones()
+    )
+    overrides = {
+        PortfolioService: harness.service,
+        SourceService: Sources(harness).service,
+        MilestoneService: milestones,
+        References: references,
+    }
     async with web_client(
         PortfolioController, PortfolioBodies, *HANDLERS, callers=CALLERS, overrides=overrides
     ) as client:
@@ -107,10 +117,13 @@ def test_an_update_needs_its_version_and_archiving_closes_the_project(web: Web) 
     )
     body = answer(changed, "updateProject", 200)
     assert (body["status"], body["milestone"], changed.headers["etag"]) == ("paused", "Q1 close", '"2"')
-    archived = answer(web.client.post(f"{path}:archive", headers=bearer("ana")), "archiveProject", 200)
+    unexplained = web.client.post(f"{path}:archive", headers=bearer("ana"))
+    assert answer(unexplained, "archiveProject", 422)["slug"] == "reason-required"
+    why = {"reason": "the study is published and nothing is left open"}
+    archived = answer(web.client.post(f"{path}:archive", headers=bearer("ana"), json=why), "archiveProject", 200)
     assert archived["status"] == "archived"
-    again = answer(web.client.post(f"{path}:unarchive", headers=bearer("ana")), "unarchiveProject", 200)
-    assert again["status"] != "archived"
+    again = web.client.post(f"{path}:unarchive", headers=bearer("ana"), json=why)
+    assert answer(again, "unarchiveProject", 200)["status"] == "paused"
 
 
 def test_sources_bind_once_per_prefix_and_unbind(web: Web) -> None:
@@ -323,3 +336,23 @@ def test_an_initiative_spans_projects_with_workstreams_contracts_and_risks(web: 
 def test_a_project_of_another_kind_of_id_is_unknown(web: Web) -> None:
     unknown = web.client.get(f"/v1/projects/{encode('ini', uuid.uuid4())}", headers=bearer("ana"))
     assert answer(unknown, "getProject", 404)["slug"] == "not-found"
+
+
+def test_milestones_are_created_read_listed_changed_and_closed_over_http(web: Web) -> None:
+    project = answer(register(web), "createProject", 201)
+    path = f"/v1/projects/{project['id']}/milestones"
+    created = answer(
+        web.client.post(path, headers=bearer("ana"), json={"name": "Q1 close", "due_date": "2027-03-31"}),
+        "createMilestone",
+        201,
+    )
+    assert (created["name"], created["state"], created["items_total"]) == ("Q1 close", "open", 0)
+    listed = answer(web.client.get(path, headers=bearer("ben")), "listMilestones", 200)
+    assert [m["id"] for m in listed["items"]] == [created["id"]]
+    one = f"/v1/milestones/{created['id']}"
+    read = web.client.get(one, headers=bearer("ben"))
+    assert answer(read, "getMilestone", 200)["project"]["key"] == "acme/payments"
+    changed = web.client.patch(one, headers=bearer("ana", **{"If-Match": '"1"'}), json={"name": "Q1 books"})
+    assert answer(changed, "updateMilestone", 200)["name"] == "Q1 books"
+    closed = web.client.post(f"{one}/transitions", headers=bearer("ana"), json={"event": "close", "base_version": 2})
+    assert answer(closed, "transitionMilestone", 200)["state"] == "done"

@@ -353,12 +353,11 @@ async def test_every_tracked_table_keeps_a_history_with_its_columns(baton: Any) 
         columns.setdefault(row["relname"], []).append((row["attname"], row["type"]))
     histories = {name.removesuffix("_history") for name in columns if name.endswith("_history")}
     assert histories == TRACKED
-    for table in TRACKED:
-        assert columns[f"{table}_history"] == [
-            *columns[table],
-            ("sys_to_txn", "uuid"),
-            ("sys_to_at", "timestamp with time zone"),
-        ], table
+    ended = [("sys_to_txn", "uuid"), ("sys_to_at", "timestamp with time zone")]
+    for table in TRACKED:  # columns added later follow sys_to_at in the history table, in the table's order
+        history = columns[f"{table}_history"]
+        assert [column for column in history if column not in ended] == columns[table], table
+        assert [column for column in history if column in ended] == ended, table
     found = {(row["relname"], row["tgname"]) for row in triggers}
     for table in TRACKED:
         for suffix in ("stamp", "copy", "copy_delete", "require_position", "require_position_update"):

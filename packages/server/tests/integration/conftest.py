@@ -205,8 +205,8 @@ async def journal_unit(connection: asyncpg.Connection, org_id: uuid.UUID) -> int
     return int(await connection.fetchval("SELECT baton.baton_commit_position()") or 0)
 
 
-def prepare_database(cluster: Cluster, prefix: str) -> BatonDatabase:
-    """Create, install and migrate a database as a deployment does."""
+def prepare_database(cluster: Cluster, prefix: str, revision: str = "head") -> BatonDatabase:
+    """Create, install and migrate a database as a deployment does (to ``revision``, head by default)."""
     name = f"{prefix}_{secrets.token_hex(5)}"
     asyncio.run(
         _superuser_script(cluster, "postgres", f"CREATE DATABASE \"{name}\" TEMPLATE template0 ENCODING 'UTF8'")
@@ -215,14 +215,19 @@ def prepare_database(cluster: Cluster, prefix: str) -> BatonDatabase:
     passwords = "; ".join(f"ALTER ROLE {role} PASSWORD '{cluster.role_password}'" for role in LOGIN_ROLES)
     asyncio.run(_superuser_script(cluster, name, passwords))
     database = BatonDatabase(cluster, name)
-    migrate(database)
+    migrate(database, revision)
     return database
 
 
-def migrate(database: BatonDatabase) -> subprocess.CompletedProcess[str]:
-    """``alembic upgrade head`` from packages/server as baton_owner: the command a deployment's migration job runs."""
+def migrate(
+    database: BatonDatabase, revision: str = "head", *, arguments: tuple[str, ...] = ()
+) -> subprocess.CompletedProcess[str]:
+    """``alembic upgrade head`` from packages/server as baton_owner: the command a deployment's migration job runs
+    (``revision`` stops at an earlier one, for a test that writes the rows a past release left behind; ``arguments``
+    are ``-x`` values a revision reads, such as ``backfill_batch=1``)."""
+    extra = [item for argument in arguments for item in ("-x", argument)]
     completed = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        [sys.executable, "-m", "alembic", *extra, "upgrade", revision],
         cwd=SERVER_PACKAGE,
         env={**os.environ, "PYFLY_DATA_RELATIONAL_URL": database.url("baton_owner", driver="asyncpg")},
         capture_output=True,
@@ -235,14 +240,14 @@ def migrate(database: BatonDatabase) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.fixture(scope="session")
-def database_factory(cluster: Cluster) -> Iterator[Callable[[str], BatonDatabase]]:
+def database_factory(cluster: Cluster) -> Iterator[Callable[..., BatonDatabase]]:
     """A new installed and migrated database, for tests that need one of their own (data sets, races). Every
     database the session made is dropped when it ends, so a long-lived cluster (``BATON_TEST_POSTGRES_URL``) does not
     fill up run after run."""
     made: list[BatonDatabase] = []
 
-    def make(prefix: str) -> BatonDatabase:
-        database = prepare_database(cluster, prefix)
+    def make(prefix: str, revision: str = "head") -> BatonDatabase:
+        database = prepare_database(cluster, prefix, revision)
         made.append(database)
         return database
 
@@ -252,7 +257,7 @@ def database_factory(cluster: Cluster) -> Iterator[Callable[[str], BatonDatabase
 
 
 @pytest.fixture(scope="session")
-def baton(database_factory: Callable[[str], BatonDatabase]) -> BatonDatabase:
+def baton(database_factory: Callable[..., BatonDatabase]) -> BatonDatabase:
     """The suite's shared database. Tests write only rows of organizations they create, so they never collide."""
     return database_factory("baton_it")
 

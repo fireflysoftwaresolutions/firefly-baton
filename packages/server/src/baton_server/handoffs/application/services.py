@@ -23,6 +23,7 @@ from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.api import Acceptance, ClaimState, CoordinationApi, HeldToken
 from baton_server.handoffs.application.ports import (
+    HandoffHistory,
     HandoffQuery,
     HandoffRepository,
     Inbox,
@@ -47,8 +48,8 @@ from baton_server.handoffs.domain.handoffs import (
     window_of,
 )
 from baton_server.identity.application.api import HistoryOperation
-from baton_server.journal.application.api import Journal
-from baton_server.shared.kernel.attribution import Attribution
+from baton_server.journal.application.api import AsOf, Journal
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
@@ -137,7 +138,9 @@ class HandoffService:
         facts: FactPublisher,
         references: References,
         clock: DatabaseClock,
+        history: HandoffHistory | None = None,
     ) -> None:
+        self._history = history
         self._handoffs = handoffs
         self._coordination = coordination
         self._people = people
@@ -165,13 +168,39 @@ class HandoffService:
     async def _visible_project(self, principal: Principal, project_id: uuid.UUID) -> bool:
         return principal.can_see_project(project_id) and project_id in await self._projects.visible_projects(principal)
 
-    async def _found(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
-        handoff = await self._handoffs.get(principal.org_id, handoff_id)
-        if handoff is None:
+    async def _found(self, principal: Principal, handoff_id: uuid.UUID, moment: AsOf | None = None) -> Handoff:
+        """The handoff now, or as of ``moment`` (404 ``did_not_exist_as_of`` when it did not exist then but the
+        caller may see it now)."""
+        if moment is None:
+            handoff = await self._handoffs.get(principal.org_id, handoff_id)
+        else:
+            handoff = await self._require_history().get(principal.org_id, handoff_id, moment=moment)
+        if (
+            handoff is not None
+            and handoff.project_id is not None
+            and not await self._visible_project(principal, handoff.project_id)
+        ):
             raise NotFound("handoff")
-        if handoff.project_id is not None and not await self._visible_project(principal, handoff.project_id):
+        if handoff is None:
+            current = await self._handoffs.get(principal.org_id, handoff_id) if moment is not None else None
+            if moment is not None and current is not None and await self._may_see_now(principal, current):
+                raise NotFound.did_not_exist("handoff", moment.committed_at)
             raise NotFound("handoff")
         return handoff
+
+    async def _may_see_now(self, principal: Principal, handoff: Handoff) -> bool:
+        """A party of the handoff who may still see its project: the only reader its ``did_not_exist_as_of`` hint
+        reaches (ADR 0036 rule 5)."""
+        if handoff.project_id is not None and not await self._visible_project(principal, handoff.project_id):
+            return False
+        return await self._party(principal, handoff)
+
+    def _require_history(self) -> HandoffHistory:
+        if self._history is None:
+            raise ValidationFailed(
+                "as_of is not answered for handoffs yet; read the present.", errors=[("/query/as_of", "not supported")]
+            )
+        return self._history
 
     async def _party(self, principal: Principal, handoff: Handoff) -> bool:
         """Its sender, its receiver (a member of a receiving team) and the member who decided it."""
@@ -183,13 +212,18 @@ class HandoffService:
         return handoff.is_receiver(member, team_ids=await self._teams(principal))
 
     async def _readable(
-        self, principal: Principal, handoff_id: uuid.UUID, *, reason_header: str | None = None
+        self,
+        principal: Principal,
+        handoff_id: uuid.UUID,
+        *,
+        reason_header: str | None = None,
+        moment: AsOf | None = None,
     ) -> Handoff:
         """The parties read a handoff (ADR 0029, "Visibility"). Another member's handoff is read only from the
         console, by an admin or an auditor, with a reason that is journaled as a history read (D135, D51); a token
         an agent holds reads only its own member's handoffs. Anyone else, and any handoff of a project the caller
         may not see, finds it unknown (404, R1.5)."""
-        handoff = await self._found(principal, handoff_id)
+        handoff = await self._found(principal, handoff_id, moment)
         if await self._party(principal, handoff):
             return handoff
         subject = handoff.sender.member_id
@@ -475,6 +509,129 @@ class HandoffService:
 
     # -- the receiver's answers ----------------------------------------------------------------------------------
 
+    async def hand_over_removed(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        handoff_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        end_sessions: bool,
+        receiver_field: str = "/work_to",
+    ) -> Handoff:
+        """The one handoff of a removed member's open work (R59.4, D146, UC-22), in the removal's unit, under the id
+        identity journaled: accepted at once for ``receiver_id``. ``project_ids`` are the team's projects (a
+        project where the member keeps a role through another team or a grant keeps their work) or None for a
+        deactivation (every project). It carries the member's live claims and item locks (moved by coordination
+        with reason ``member_removed``, parked for the receiver without an eligible session), their open items and
+        their running and blocked runs (moved by work and execution on ``HandoffAccepted``), and the steps they hold
+        in other people's runs go to the receiver through the assignment rule (D190); their waiting requests are
+        withdrawn. The receiver needs a role in every project of the claims and items (``receiver_field`` names the
+        request field that chose them). A deactivated member's sessions end afterwards (``end_sessions``), because a
+        session end releases the claims it still holds. The receiver hears of it when it carries anything."""
+        moving: list[uuid.UUID] | None = None
+        if project_ids is not None:
+            kept = await self._projects.with_role(org_id, member_id)
+            moving = sorted(project for project in dict.fromkeys(project_ids) if project not in kept)
+        claim_ids = await self._coordination.member_claim_ids(org_id, member_id, moving)
+        items = await self._items.responsible_items(org_id, member_id, moving)
+        runs = await self._sessions.live_runs_of(org_id, member_id, moving)
+        await self._receiver_may_take(org_id, receiver_id, claim_ids, items, receiver_field)
+        project_id = moving[0] if moving is not None and len(moving) == 1 else None
+        now = await self._clock.now()
+        window = window_of(await self._projects.window_hours(org_id, project_id))
+        attribution = Attribution.system(org_id)
+        sender = Attribution(org_id=org_id, trust=TrustLevel.SYSTEM, member_id=member_id)
+        handoff, proposed = Handoff.propose(
+            id=handoff_id,
+            org_id=org_id,
+            project_id=project_id,
+            sender_kind=SenderKind.MEMBER,
+            sender=sender,
+            receiver=Receiver(ReceiverKind.MEMBER, member_id=receiver_id),
+            context={},
+            evidence=(),
+            claim_ids=claim_ids,
+            item_ids=items,
+            run_ids=runs,
+            now=now,
+            window=window,
+        )
+        await self._handoffs.add(handoff)
+        await self._record(handoff, proposed, attribution)
+        handover = await self._coordination.hand_over_member(
+            org_id,
+            member_id,
+            receiver_id,
+            handoff_id,
+            project_ids=moving,
+            expires_at=handoff.expires_at,
+            attribution=attribution,
+        )
+        parked = {claim.id for claim in handover.parked}
+        # The claims the handover carried under the scope locks, not the ids read before them.
+        handoff.claim_ids = tuple(
+            sorted(claim.predecessor_claim_id for claim in handover.claims if claim.predecessor_claim_id is not None)
+        )
+        accepted = handoff.accept(
+            by_member_id=receiver_id,
+            now=now,
+            session_id=handover.accepting_session_id,
+            new_claims=[claim.id for claim in handover.claims if claim.id not in parked],
+            parked_claims=sorted(parked),
+            parked_until=handover.parked_until,
+        )
+        await self._handoffs.save(handoff, based_on=handoff.version - 1)
+        await self._record(handoff, accepted, attribution)
+        await self._facts.publish(
+            HandoffAccepted(
+                org_id=org_id,
+                handoff_id=handoff.id,
+                project_id=project_id,
+                from_member_id=member_id,
+                to_member_id=receiver_id,
+                session_id=handover.accepting_session_id,
+                item_ids=handoff.item_ids,
+                run_ids=handoff.run_ids,
+                attribution=attribution,
+            )
+        )
+        await self._sessions.hand_over_steps(
+            org_id, member_id=member_id, receiver_id=receiver_id, project_ids=moving, attribution=attribution
+        )
+        if end_sessions:
+            await self._sessions.end_member_sessions(org_id, member_id)
+        if handoff.claim_ids or handoff.item_ids or handoff.run_ids:
+            await self._inbox.notify(
+                org_id,
+                member_ids=[receiver_id],
+                kind="notice",
+                ref_type=HANDOFF,
+                ref_id=_ref(handoff.id),
+                summary="The open work of a member who left was handed over to you: open the handoff to see it.",
+                project_id=project_id,
+            )
+        return handoff
+
+    async def _receiver_may_take(
+        self,
+        org_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        claim_ids: Sequence[uuid.UUID],
+        item_ids: Sequence[uuid.UUID],
+        receiver_field: str,
+    ) -> None:
+        """Who takes a removed member's work holds a role in every project its claims and items belong to, so the
+        handover never hands work into a project its receiver may not see; 422 at the field that named them."""
+        needed = set(await self._coordination.claim_projects(org_id, claim_ids))
+        needed |= {item.project_id for item in (await self._items.by_id(org_id, item_ids)).values() if item.project_id}
+        if needed - await self._projects.with_role(org_id, receiver_id):
+            raise ValidationFailed(
+                "Who takes the work needs a role in every project the work belongs to.",
+                errors=[(receiver_field, "no role in a project of the work")],
+            )
+
     async def acknowledge(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
         require_scope(principal, Scope.HANDOFFS)
         handoff, member = await self._receiving(principal, handoff_id, "acknowledges")
@@ -631,13 +788,24 @@ class HandoffService:
 
     # -- reads ---------------------------------------------------------------------------------------------------
 
-    async def get(self, principal: Principal, handoff_id: uuid.UUID, *, reason_header: str | None = None) -> Handoff:
-        """``reason_header`` is ``X-Baton-Access-Reason``, needed for another member's handoff (D135)."""
+    async def get(
+        self,
+        principal: Principal,
+        handoff_id: uuid.UUID,
+        *,
+        reason_header: str | None = None,
+        moment: AsOf | None = None,
+    ) -> Handoff:
+        """``reason_header`` is ``X-Baton-Access-Reason``, needed for another member's handoff (D135); ``moment``
+        reads the handoff as it stood then (``as_of``, ADR 0036)."""
         require_scope(principal, Scope.READ)
-        return await self._readable(principal, handoff_id, reason_header=reason_header)
+        return await self._readable(principal, handoff_id, reason_header=reason_header, moment=moment)
 
-    async def list(self, principal: Principal, handoff_filter: HandoffFilter) -> Page[Handoff]:
-        """The handoffs the caller sent or receives (its teams' included), in projects it may see."""
+    async def list(
+        self, principal: Principal, handoff_filter: HandoffFilter, *, moment: AsOf | None = None
+    ) -> Page[Handoff]:
+        """The handoffs the caller sent or receives (its teams' included), in projects it may see; as of ``moment``
+        when one is given."""
         require_scope(principal, Scope.READ)
         if principal.member_id is None:
             return Page([], None)
@@ -657,6 +825,8 @@ class HandoffService:
             pending=handoff_filter.pending,
             visible_project_ids=visible,
         )
+        if moment is not None:
+            return await self._require_history().list(principal.org_id, query, handoff_filter.page, moment=moment)
         return await self._handoffs.list(principal.org_id, query, handoff_filter.page)
 
     async def since(

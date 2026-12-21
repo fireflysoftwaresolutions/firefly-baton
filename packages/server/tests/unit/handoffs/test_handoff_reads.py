@@ -31,7 +31,13 @@ OTHER_PROJECT = uuid.uuid5(uuid.NAMESPACE_URL, "project:field-study")
 
 def standup(world: World) -> HandoffsApi:
     bodies = HandoffBodies(
-        world.references, world.people, world.items, world.coordination, world.claims.journal, world.clock
+        world.references,
+        world.people,
+        world.items,
+        world.coordination,
+        world.claims.journal,
+        world.clock,
+        world.projects,
     )
     return HandoffsApi(world.service, bodies)
 

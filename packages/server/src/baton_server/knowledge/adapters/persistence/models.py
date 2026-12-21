@@ -64,6 +64,16 @@ class LessonModel(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    recorded_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    """When the lesson was recorded where it began: its creation here, or the devkit record's first day."""
+    imported_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    recorded_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    recorded_by_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    recorded_by_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recorded_by_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    recorded_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    recorded_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    recorded_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class LessonRecallMarkModel(Base):

@@ -56,6 +56,10 @@ class ProjectUpdate(BaseModel):
     remote_url: Url | None = None
     base_version: Annotated[int, Field(ge=1)] | None = None
     reason: Reason | None = None
+    time_zone: Annotated[str, StringConstraints(min_length=1, max_length=60)] | None = None
+    default_item_type: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,39}$")] | None = None
+    open_to_take_default: bool | None = None
+    work_to: Annotated[str, StringConstraints(pattern=r"^mbr_[0-9a-hjkmnp-tv-z]{26}$")] | None = None
 
 
 class SourceBind(BaseModel):
@@ -214,3 +218,36 @@ class RiskWrite(BaseModel):
     mitigation: Text | None = None
     base_version: Annotated[int, Field(ge=1)] | None = None
     reason: Reason | None = None
+
+
+class ArchiveReason(BaseModel):
+    """``ArchiveReason``: optional in the body, required by the rule (422 ``reason-required`` without it)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Annotated[str, StringConstraints(max_length=500)] | None = None
+
+
+class MilestoneCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    due_date: dt.date | None = None
+    description: Annotated[str, StringConstraints(min_length=1, max_length=2_000)] | None = None
+
+
+class MilestoneUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
+    due_date: dt.date | None = None
+    description: Annotated[str, StringConstraints(min_length=1, max_length=2_000)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class MilestoneTransition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: Literal["close", "cancel", "reopen"]
+    reason: Annotated[str, StringConstraints(min_length=10, max_length=500)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None

@@ -20,6 +20,7 @@ from pyfly.kernel.exceptions import DataIntegrityException
 
 from baton_server.identity.adapters.persistence.identity import (
     SqlAgents,
+    SqlAwayPeriods,
     SqlConnectorRevocations,
     SqlConsoleSessions,
     SqlDelegations,
@@ -36,6 +37,7 @@ from baton_server.identity.adapters.persistence.identity import (
 )
 from baton_server.identity.application.ports import (
     AgentRepository,
+    AwayPeriodRepository,
     ConnectorRevocationStore,
     ConsoleSessionStore,
     DelegationRepository,
@@ -54,6 +56,7 @@ from baton_server.identity.application.ports import (
     TokenRevocationNotifier,
     TokenStore,
 )
+from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind
@@ -80,6 +83,7 @@ REPOSITORIES = (
     SqlLoginAttempts,
     SqlConnectorRevocations,
     SqlPlaceholderReferences,
+    SqlAwayPeriods,
 )
 T0 = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
 
@@ -115,6 +119,7 @@ def test_the_context_binds_every_identity_port_to_its_repository(identity: Appli
         LoginAttemptStore: SqlLoginAttempts,
         ConnectorRevocationStore: SqlConnectorRevocations,
         PlaceholderReferences: SqlPlaceholderReferences,
+        AwayPeriodRepository: SqlAwayPeriods,
     }
     assert {port: type(identity.get_bean(port)) for port in ports} == ports
 
@@ -342,6 +347,32 @@ async def test_concurrent_first_sessions_of_one_identity_create_one_agent(identi
     )
     assert found is not None
     assert [agent.host_kind for agent in page.items] == ["claude-code", "codex"]  # oldest first (listAgents)
+
+
+async def test_an_agents_capabilities_and_surfaces_are_stored_and_read_back_by_every_read(
+    identity: Any, organization: Any
+) -> None:
+    agents = SqlAgents()
+    agent = await in_unit(settings(organization), lambda: agents.get(organization.id, organization.agent_id))
+    assert agent is not None
+    assert (agent.capabilities, agent.surfaces) == ((), ())
+    agent.capabilities, agent.surfaces, agent.version = ("literature_review", "code"), ("terminal", "desktop"), 2
+    await in_unit(settings(organization), lambda: agents.save(agent, 1))
+    one = await in_unit(settings(organization), lambda: agents.get(organization.id, agent.id))
+    many = await in_unit(settings(organization), lambda: agents.get_many(organization.id, [agent.id]))
+    page = await in_unit(
+        settings(organization),
+        lambda: agents.list(organization.id, PageRequest(limit=10), member_id=organization.member_id),
+    )
+    assert one is not None
+    assert (one.capabilities, one.surfaces, one.version) == (("code", "literature_review"), ("terminal", "desktop"), 2)
+    assert many[agent.id].capabilities == one.capabilities
+    assert [(listed.capabilities, listed.surfaces) for listed in page.items] == [(one.capabilities, one.surfaces)]
+    one.capabilities, one.version = ("code", "data_analysis"), 3  # one dropped, one added, one kept
+    await in_unit(settings(organization), lambda: agents.save(one, 2))
+    again = await in_unit(settings(organization), lambda: agents.get(organization.id, agent.id))
+    assert again is not None
+    assert again.capabilities == ("code", "data_analysis")
 
 
 async def test_a_connector_device_derives_its_connector_auth_and_only_moves_last_seen_forward(
@@ -712,3 +743,356 @@ async def test_a_placeholders_references_are_counted_and_moved_but_its_journal_e
     assert (counted.items, counted.lessons, counted.imported_records) == (2, 0, 0)
     assert moved == counted
     assert after.items == 0
+
+
+async def test_capacities_and_a_device_approvals_use_are_kept_and_the_latest_approval_is_found_in_any_state(
+    identity: Any, organization: Any
+) -> None:
+    members, agents, store = SqlMembers(), SqlAgents(), SqlDeviceAuthorizations()
+
+    async def set_capacities() -> None:
+        member = await members.get(organization.id, organization.member_id)
+        agent = await agents.get(organization.id, organization.agent_id)
+        assert member is not None
+        assert agent is not None
+        assert (member.capacity, agent.capacity) == (5, 3)  # the defaults
+        member.set_capacity(8)
+        agent.set_capacity(2)
+        await members.save(member, member.version - 1)
+        await agents.save(agent, agent.version - 1)
+
+    await in_unit(settings(organization), set_capacities)
+    member = await in_unit(settings(organization), lambda: members.get(organization.id, organization.member_id))
+    agent = await in_unit(settings(organization), lambda: agents.get(organization.id, organization.agent_id))
+    assert (member.capacity if member else None, agent.capacity if agent else None) == (8, 2)
+
+    code = "".join(secrets.choice("BCDFGHJKLMNPQRSTVWXZ") for _ in range(4)) + "-GHJK"
+    authorization = DeviceAuthorization(
+        uuid.uuid4(),
+        sha(secrets.token_hex(8)),
+        code,
+        "ana-mbp",
+        "macos",
+        sha("install"),
+        T0,
+        T0 + dt.timedelta(minutes=10),
+    )
+    resolver = TransactionSettings.resolver("device")
+    await in_unit(resolver, lambda: store.add(authorization))
+    authorization.status = DeviceLoginStatus.CONSUMED
+    authorization.used_at = T0 + dt.timedelta(minutes=2)
+    await in_unit(resolver, lambda: store.save(authorization))
+    latest = await in_unit(resolver, lambda: store.latest_by_user_code(code))
+    assert latest is not None
+    assert (latest.id, latest.status, latest.used_at) == (
+        authorization.id,
+        DeviceLoginStatus.CONSUMED,
+        T0 + dt.timedelta(minutes=2),
+    )
+    assert await in_unit(resolver, lambda: store.pending_by_user_code(code)) is None
+    assert await in_unit(resolver, lambda: store.latest_by_user_code("ZZZZ-ZZZZ")) is None
+
+
+async def test_a_persons_capabilities_are_replaced_as_a_set_and_read_for_many_people_at_once(
+    baton: Any, identity: Any, organization: Any
+) -> None:
+    members = SqlMembers()
+    bea = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO members (org_id, id, kind, status, org_role, display_name) "
+            "VALUES ($1, $2, 'person', 'active', 'member', 'Bea')",
+            organization.id,
+            bea,
+        )
+    ana = organization.member_id
+    await in_unit(
+        settings(organization), lambda: members.set_capabilities(organization.id, ana, ["writing", "research"])
+    )
+    await in_unit(settings(organization), lambda: members.set_capabilities(organization.id, bea, ["data_analysis"]))
+    async with baton.connect() as connection:
+        before = await connection.fetchval(
+            "SELECT sys_from_txn FROM baton.member_capabilities "
+            "WHERE org_id = $1 AND member_id = $2 AND capability = 'research'",
+            organization.id,
+            ana,
+        )
+    await in_unit(
+        settings(organization), lambda: members.set_capabilities(organization.id, ana, ["research", "statistics"])
+    )
+    found = await in_unit(
+        settings(organization), lambda: members.capabilities(organization.id, [ana, bea, uuid.uuid4()])
+    )
+    assert found == {ana: ("research", "statistics"), bea: ("data_analysis",)}
+    async with baton.connect() as connection:
+        after = await connection.fetchval(
+            "SELECT sys_from_txn FROM baton.member_capabilities "
+            "WHERE org_id = $1 AND member_id = $2 AND capability = 'research'",
+            organization.id,
+            ana,
+        )
+        gone = await connection.fetchval(
+            "SELECT count(*) FROM baton.member_capabilities_history WHERE org_id = $1 AND member_id = $2 "
+            "AND capability = 'writing'",
+            organization.id,
+            ana,
+        )
+    assert after == before  # a capability kept is not rewritten
+    assert gone == 1
+    assert await in_unit(settings(organization), lambda: members.capabilities(organization.id, [])) == {}
+
+
+def away(org: Any, number: int, starts: int, ends: int) -> AwayPeriod:
+    day = dt.date(2027, 1, 1)
+    return AwayPeriod(
+        org_id=org.id,
+        id=uuid.UUID(int=number, version=4),
+        member_id=org.member_id,
+        starts_on=day + dt.timedelta(days=starts),
+        ends_on=day + dt.timedelta(days=ends),
+        created_at=T0,
+    )
+
+
+async def test_away_periods_are_listed_from_a_day_counted_found_for_many_and_removed(
+    identity: Any, organization: Any
+) -> None:
+    periods = SqlAwayPeriods()
+    # ids in the opposite order of the dates: the lists are by start, not by id
+    made = [
+        away(organization, 4, 1, 3),
+        away(organization, 3, 10, 12),
+        away(organization, 2, 20, 20),
+        away(organization, 1, -9, -5),
+    ]
+
+    async def add() -> None:
+        for period in made:
+            await periods.add(period)
+
+    await in_unit(settings(organization), add)
+    today = dt.date(2027, 1, 2)
+    pages, cursor = [], None
+    while True:
+        page = await in_unit(
+            settings(organization),
+            lambda cursor=cursor: periods.list(
+                organization.id, organization.member_id, PageRequest.of(2, cursor), ends_on_or_after=today
+            ),
+        )
+        pages.append([period.id.int & 0xFF for period in page.items])
+        if page.next_cursor is None:
+            break
+        cursor = page.next_cursor
+    assert pages == [[4, 3], [2]]  # the period that ended before the day is left out
+    upcoming = await in_unit(
+        settings(organization),
+        lambda: periods.upcoming(organization.id, [organization.member_id, uuid.uuid4()], ends_on_or_after=today),
+    )
+    assert {member: [p.id.int & 0xFF for p in found] for member, found in upcoming.items()} == {
+        organization.member_id: [4, 3, 2]
+    }
+    count = await in_unit(
+        settings(organization),
+        lambda: periods.count_upcoming(organization.id, organization.member_id, ends_on_or_after=today),
+    )
+    assert count == 3
+    assert await in_unit(settings(organization), lambda: periods.get(organization.id, made[0].id)) == made[0]
+    assert await in_unit(settings(organization), lambda: periods.delete(organization.id, made[0].id)) is True
+    assert await in_unit(settings(organization), lambda: periods.delete(organization.id, made[0].id)) is False
+    removed = await in_unit(
+        settings(organization), lambda: periods.delete_for_member(organization.id, organization.member_id)
+    )
+    assert removed == 3
+
+
+async def test_erasure_takes_a_pseudonym_renames_devices_drops_invitations_and_reaches_away_periods_and_history(
+    baton: Any, identity: Any, organization: Any
+) -> None:
+    from baton_server.journal.adapters.persistence import TextRepository
+    from baton_server.journal.domain.entries import StoredText
+    from baton_server.shared.kernel.events import TextField
+
+    organizations, members, devices = SqlOrganizations(), SqlMembers(), SqlDevices()
+    invitations, periods, texts = SqlInvitations(), SqlAwayPeriods(), TextRepository()
+    bea = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO members (org_id, id, kind, status, org_role, display_name, email) "
+            "VALUES ($1, $2, 'person', 'active', 'member', 'Bea', 'Bea@Example.test')",
+            organization.id,
+            bea,
+        )
+        for name in ("bea-laptop", "bea-desktop"):
+            await connection.execute(
+                "INSERT INTO devices (org_id, id, member_id, kind, name, platform) "
+                "VALUES ($1, $2, $3, 'local', $4, 'linux')",
+                organization.id,
+                uuid.uuid4(),
+                bea,
+                name,
+            )
+        for email, member in (("bea@example.test", None), ("other@example.test", None), ("accepted@example.test", bea)):
+            await connection.execute(
+                "INSERT INTO invitations (org_id, id, email, invited_by, expires_at, member_id) "
+                "VALUES ($1, $2, $3, $4, now() + interval '7 days', $5)",
+                organization.id,
+                uuid.uuid4(),
+                email,
+                organization.member_id,
+                member,
+            )
+
+    async def mark_away() -> uuid.UUID:
+        note = StoredText.commit(uuid.uuid4(), TextField("note", "at the clinic", bea))
+        await texts.add(organization.id, note)
+        period = away(organization, 9, 1, 2)
+        period.member_id, period.note_text_id = bea, note.id
+        await periods.add(period)
+        return note.id
+
+    note_id = await in_unit(settings(organization), mark_away)
+    await in_unit(settings(organization), lambda: members.set_capabilities(organization.id, bea, ["statistics"]))
+
+    async def erase() -> tuple[int, ...]:
+        first = await organizations.next_pseudonym(organization.id)
+        second = await organizations.next_pseudonym(organization.id)
+        member = await members.get(organization.id, bea)
+        assert member is not None
+        member.erase(pseudonym_no=second, now=T0)
+        await members.save(member, member.version - 1)
+        renamed = await devices.pseudonymize_for_member(organization.id, bea)
+        dropped = await invitations.delete_for_member(organization.id, bea, "bea@example.test")
+        away_removed = await periods.delete_for_member(organization.id, bea)
+        await members.set_capabilities(organization.id, bea, [])
+        rewritten = await members.erase_history(organization.id, bea)
+        return first, second, renamed, dropped, away_removed, rewritten
+
+    first, second, renamed, dropped, away_removed, rewritten = await in_unit(settings(organization), erase)
+    assert (second - first, renamed, dropped, away_removed) == (1, 2, 2, 1)
+    assert rewritten >= 2  # the away note erased and the period's past version removed, at least
+    erased = await in_unit(settings(organization), lambda: members.get(organization.id, bea))
+    assert erased is not None
+    assert (erased.display_name, erased.email, erased.pseudonym_no, erased.erased_at is not None) == (
+        f"former member {second}",
+        None,
+        second,
+        True,
+    )
+    async with baton.connect() as connection:
+        names = await connection.fetch(
+            "SELECT name FROM baton.devices WHERE org_id = $1 AND member_id = $2 ORDER BY created_at, id",
+            organization.id,
+            bea,
+        )
+        note = await connection.fetchrow(
+            "SELECT body, erased_at FROM baton.texts WHERE org_id = $1 AND id = $2", organization.id, note_id
+        )
+        history = await connection.fetchval(
+            "SELECT (SELECT count(*) FROM baton.member_away_periods_history WHERE org_id = $1 AND member_id = $2) "
+            "+ (SELECT count(*) FROM baton.member_capabilities_history WHERE org_id = $1 AND member_id = $2)",
+            organization.id,
+            bea,
+        )
+        left = await connection.fetch(
+            "SELECT email FROM baton.invitations WHERE org_id = $1 AND (member_id = $2 OR email IS NOT NULL)",
+            organization.id,
+            bea,
+        )
+    assert [row["name"] for row in names] == ["former device 1", "former device 2"]
+    assert (note["body"], note["erased_at"] is not None, history) == (None, True, 0)
+    assert [row["email"] for row in left] == ["other@example.test"]
+
+
+async def test_a_member_and_a_team_stay_locked_until_the_unit_ends(
+    baton: Any, identity: Any, organization: Any
+) -> None:
+    members, teams = SqlMembers(), SqlTeams()
+
+    async def hold() -> tuple[bool, bool]:
+        member = await members.lock(organization.id, organization.member_id)
+        team = await teams.lock(organization.id, organization.team_id)
+        assert member is not None
+        assert team is not None
+        blocked = []
+        async with baton.connect("baton_app") as other, other.transaction():
+            await other.execute("SELECT set_config('baton.org_id', $1, true)", str(organization.id))
+            for table, key in (("members", organization.member_id), ("teams", organization.team_id)):
+                try:
+                    async with other.transaction():  # a savepoint per probe: a refused lock aborts only it
+                        await other.execute(
+                            f"SELECT 1 FROM baton.{table} WHERE org_id = $1 AND id = $2 FOR UPDATE NOWAIT",  # noqa: S608
+                            organization.id,
+                            key,
+                        )
+                    blocked.append(False)
+                except asyncpg.LockNotAvailableError:
+                    blocked.append(True)
+        return blocked[0], blocked[1]
+
+    assert await in_unit(settings(organization), hold) == (True, True)
+    assert await in_unit(settings(organization), lambda: members.lock(organization.id, uuid.uuid4())) is None
+
+
+async def test_identity_reads_as_of_a_position_answer_the_state_then(
+    baton: Any, identity: Any, organization: Any
+) -> None:
+    from baton_server.shared.persistence.positions import Resolved
+
+    teams, members, organizations = SqlTeams(), SqlMembers(), SqlOrganizations()
+    await in_unit(
+        settings(organization), lambda: members.set_capabilities(organization.id, organization.member_id, ["research"])
+    )
+    async with baton.connect() as connection:
+        then = await connection.fetchrow(
+            "SELECT position, committed_at FROM baton.journal_transactions WHERE org_id = $1 "
+            "ORDER BY position DESC LIMIT 1",
+            organization.id,
+        )
+    moment = Resolved(int(then["position"]), then["committed_at"], int(then["position"]))
+    async with baton.transaction("baton_app", organization.id) as connection:  # later changes
+        await connection.execute(
+            "UPDATE baton.teams SET name = 'Platform', version = version + 1 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            organization.team_id,
+        )
+        await connection.execute(
+            "UPDATE baton.members SET capacity = 9, version = version + 1 WHERE org_id = $1 AND id = $2",
+            organization.id,
+            organization.member_id,
+        )
+        await connection.execute(
+            "UPDATE baton.organizations SET take_requests_per_person = 4, version = version + 1 WHERE id = $1",
+            organization.id,
+        )
+    await in_unit(
+        settings(organization), lambda: members.set_capabilities(organization.id, organization.member_id, ["writing"])
+    )
+
+    async def read(at: Any) -> tuple[Any, ...]:
+        team = await teams.get(organization.id, organization.team_id, moment=at)
+        listed = await teams.list(organization.id, PageRequest(limit=10), moment=at)
+        member = await members.get(organization.id, organization.member_id, moment=at)
+        found = await members.list(organization.id, PageRequest(limit=10), team_id=None, moment=at)
+        org = await organizations.get(organization.id, moment=at)
+        capabilities = await members.capabilities(organization.id, [organization.member_id], moment=at)
+        return (
+            team.name if team else None,
+            [t.name for t in listed.items],
+            member.capacity if member else None,
+            [m.id for m in found.items],
+            org.take_requests_per_person if org else None,
+            capabilities,
+        )
+
+    past = await in_unit(settings(organization), lambda: read(moment), read_only=True, snapshot=True)
+    now = await in_unit(settings(organization), lambda: read(None), read_only=True, snapshot=True)
+    assert past == ("Core", ["Core"], 5, [organization.member_id], 10, {organization.member_id: ("research",)})
+    assert now == ("Platform", ["Platform"], 9, [organization.member_id], 4, {organization.member_id: ("writing",)})
+    before_any = Resolved(0, then["committed_at"], int(then["position"]))
+    nothing = await in_unit(
+        settings(organization),
+        lambda: teams.get(organization.id, organization.team_id, moment=before_any),
+        read_only=True,
+    )
+    assert nothing is None

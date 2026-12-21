@@ -19,6 +19,7 @@ from baton_server.journal.domain.entries import StoredText
 from baton_server.ledger.adapters.persistence.ledger import (
     SqlApprovals,
     SqlChecks,
+    SqlFindings,
     SqlIntervals,
     SqlResults,
     SqlTraceGraph,
@@ -26,6 +27,9 @@ from baton_server.ledger.adapters.persistence.ledger import (
 from baton_server.ledger.application.ports import (
     ApprovalRepository,
     CheckRepository,
+    FindingMark,
+    FindingQuery,
+    FindingRepository,
     IntervalQuery,
     IntervalStore,
     ResultQuery,
@@ -37,9 +41,20 @@ from baton_server.ledger.application.ports import (
 from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
 from baton_server.ledger.domain.approvals import Approval, TargetKind, Verdict
 from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.findings import (
+    Citation,
+    CitationCheck,
+    CitationOutcome,
+    CitationTarget,
+    Confidence,
+    Finding,
+    quote_sha256,
+)
 from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType, Relation
 from baton_server.ledger.domain.results import (
     CheckOutcome,
+    DatasetRef,
+    KindDefinition,
     Result,
     ResultDetails,
     ResultKind,
@@ -53,10 +68,17 @@ from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
 from packages.server.tests.integration.units import in_unit, slice_of
 
-REPOSITORIES = (SqlResults, SqlChecks, SqlApprovals, SqlTraceGraph, SqlIntervals)
+REPOSITORIES = (SqlResults, SqlChecks, SqlApprovals, SqlTraceGraph, SqlIntervals, SqlFindings)
 T0 = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+# What the built-in kinds' registry documents decide (contracts/schemas/result-kinds/).
+COMMIT = KindDefinition("baton:result-kind/commit@1", "commit:{repository}:{sha}")
+FILE = KindDefinition("baton:result-kind/file@1", "file:{repository}:{path}:{content_hash}")
+DATASET = KindDefinition(
+    "baton:result-kind/dataset_version@1", "dsv:{dataset.namespace}/{dataset.name}@{tool}:{tool_ref}"
+)
 
 results = SqlResults()
+findings = SqlFindings()
 checks = SqlChecks()
 approvals = SqlApprovals()
 graph = SqlTraceGraph()
@@ -68,6 +90,30 @@ texts = TextRepository()
 async def ledger(baton: Any) -> AsyncIterator[ApplicationContext]:
     async with slice_of(baton, *REPOSITORIES, TextRepository, pool_size=4) as context:
         yield context
+
+
+KINDS = (
+    ("result-kind", "commit"),
+    ("result-kind", "file"),
+    ("result-kind", "dataset_version"),
+    ("result-kind", "finding"),
+    ("check-kind", "fact_check"),
+)
+
+
+@pytest.fixture(autouse=True)
+async def registered_kinds(baton: Any, organization: Any) -> None:
+    """The registry versions the results and checks below follow, as the registry stores them for an organization."""
+    async with baton.transaction("baton_app", organization.id) as connection:
+        for kind, name in KINDS:
+            await connection.execute(
+                "INSERT INTO baton.schema_documents (org_id, ref, namespace, kind, name, version, title, document, "
+                "digest) VALUES ($1, $2, 'baton', $3, $4, 1, $4, '{}', sha256('{}'::bytea))",
+                organization.id,
+                f"baton:{kind}/{name}@1",
+                kind,
+                name,
+            )
 
 
 def settings(org: Any) -> TransactionSettings:
@@ -99,6 +145,36 @@ async def session_in(baton: Any, org: Any) -> uuid.UUID:
     return session_id
 
 
+async def step_in(baton: Any, org: Any, session_id: uuid.UUID) -> uuid.UUID:
+    run_id, step_id, goal = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with baton.transaction("baton_app", org.id) as connection:
+        await connection.execute(
+            "INSERT INTO texts (org_id, id, field, author_member_id, body, salt, commitment) "
+            "VALUES ($1, $2, 'goal', $3, 'a goal', $4, $5)",
+            org.id,
+            goal,
+            org.member_id,
+            b"s" * 16,
+            b"c" * 32,
+        )
+        await connection.execute(
+            "INSERT INTO progress_runs (org_id, id, session_id, owner_member_id, goal_text_id, mode) "
+            "VALUES ($1, $2, $3, $4, $5, 'auto')",
+            org.id,
+            run_id,
+            session_id,
+            org.member_id,
+            goal,
+        )
+        await connection.execute(
+            "INSERT INTO run_steps (org_id, id, run_id, number, name) VALUES ($1, $2, $3, 1, 'collect')",
+            org.id,
+            step_id,
+            run_id,
+        )
+    return step_id
+
+
 def producer_of(org: Any, session_id: uuid.UUID | None = None, **changes: Any) -> Attribution:
     values: dict[str, Any] = {
         "org_id": org.id,
@@ -119,11 +195,13 @@ def sha_of(number: int) -> str:
 
 def commit(org: Any, number: int, *, repository: uuid.UUID | None = None, at: int = 0, **changes: Any) -> Result:
     details = ResultDetails(repository=repository or org.source_id, sha=changes.pop("sha", sha_of(number)))
+    result_id = uuid.UUID(int=number, version=4)
     values: dict[str, Any] = {
-        "id": uuid.UUID(int=number, version=4),
+        "id": result_id,
         "org_id": org.id,
         "kind": ResultKind.COMMIT,
-        "natural_key": details.natural_key(ResultKind.COMMIT),
+        "kind_ref": COMMIT.ref,
+        "natural_key": details.natural_key(ResultKind.COMMIT, COMMIT, result_id),
         "source": ResultSource.OBSERVED,
         "details": details,
         "recorded_at": T0 + dt.timedelta(minutes=at or number),
@@ -136,17 +214,38 @@ def commit(org: Any, number: int, *, repository: uuid.UUID | None = None, at: in
 
 def a_file(org: Any, number: int, path: str, content_hash: str) -> Result:
     details = ResultDetails(repository=org.source_id, path=path, content_hash=content_hash)
+    result_id = uuid.UUID(int=number, version=4)
     return Result(
-        id=uuid.UUID(int=number, version=4),
+        id=result_id,
         org_id=org.id,
         kind=ResultKind.FILE,
-        natural_key=details.natural_key(ResultKind.FILE),
+        kind_ref=FILE.ref,
+        natural_key=details.natural_key(ResultKind.FILE, FILE, result_id),
         source=ResultSource.OBSERVED,
         details=details,
         recorded_at=T0 + dt.timedelta(minutes=number),
         project_id=org.project_id,
         producer=producer_of(org),
     )
+
+
+def dataset_version(org: Any, number: int, dataset: DatasetRef, *, at: int, **changes: Any) -> Result:
+    details = ResultDetails(dataset=dataset, tool="lakefs", tool_ref=f"commit-{number}")
+    result_id = uuid.UUID(int=number, version=4)
+    values: dict[str, Any] = {
+        "id": result_id,
+        "org_id": org.id,
+        "kind": ResultKind.DATASET_VERSION,
+        "kind_ref": DATASET.ref,
+        "natural_key": details.natural_key(ResultKind.DATASET_VERSION, DATASET, result_id),
+        "source": ResultSource.REPORTED,
+        "details": details,
+        "recorded_at": T0 + dt.timedelta(minutes=at),
+        "project_id": org.project_id,
+        "producer": producer_of(org),
+    }
+    values.update(changes)
+    return Result(**values)
 
 
 async def add_all(org: Any, *made: Result) -> list[bool]:
@@ -163,6 +262,7 @@ def test_the_context_binds_every_ledger_port_to_its_repository(ledger: Applicati
         ApprovalRepository: SqlApprovals,
         TraceGraph: SqlTraceGraph,
         IntervalStore: SqlIntervals,
+        FindingRepository: SqlFindings,
     }
     assert {port: type(ledger.get_bean(port)) for port in ports} == ports
 
@@ -176,7 +276,12 @@ async def test_a_natural_key_has_one_live_result_and_a_superseded_one_makes_room
     again = dataclasses.replace(first, id=uuid.uuid4())
     assert await add_all(organization, first, again) == [True, False]
     found = await run(organization, lambda: results.get(organization.id, first.id))
-    assert (found.producer, found.details, found.fencing_token) == (producer, first.details, 7)
+    assert (found.producer, found.details, found.fencing_token, found.kind_ref) == (
+        producer,
+        first.details,
+        7,
+        COMMIT.ref,
+    )
     found.state, found.superseded_by_result_id, found.version = ResultState.SUPERSEDED, again.id, 2
 
     async def supersede() -> bool:  # as the service does: the old row names its successor before it is inserted
@@ -195,9 +300,10 @@ async def test_results_are_listed_newest_first_within_what_the_reader_may_see_an
 ) -> None:
     session_id = await session_in(baton, organization)
     helper = uuid.uuid4()
+    step_id = await step_in(baton, organization, session_id)
     made = [
         commit(organization, 1, producer=producer_of(organization, session_id, on_behalf_of=helper)),
-        commit(organization, 2, project_id=None),
+        commit(organization, 2, project_id=None, step_id=step_id),
         commit(organization, 3, producer=producer_of(organization, member_id=None, on_behalf_of=helper)),
         dataclasses.replace(
             a_file(organization, 4, "src/app.py", sha_of(40)), recorded_at=T0 + dt.timedelta(minutes=3)
@@ -226,6 +332,7 @@ async def test_results_are_listed_newest_first_within_what_the_reader_may_see_an
     assert await listed(sha=sha_of(2)) == [[2]]
     assert await listed(member_id=helper) == [[3]]  # whom it acted for only when no member made it (1 is Ana's)
     assert await listed(since=T0 + dt.timedelta(minutes=3)) == [[3, 4]]
+    assert await listed(step_id=step_id) == [[2]]
     nothing = ResultQuery(visible_projects=frozenset(), projectless=False)
     assert (await run(organization, lambda: results.list(organization.id, nothing, PageRequest()))).items == []
 
@@ -295,6 +402,22 @@ async def test_checks_and_approvals_keep_who_ran_and_approved_them_and_list_newe
             )
             for n, outcome in enumerate((CheckOutcome.FAILED, CheckOutcome.PASSED))
         ]
+        # a check of a registry kind: its kind key where the command goes, its evidence, and independent
+        made_checks.append(
+            Check(
+                uuid.uuid4(),
+                organization.id,
+                result.id,
+                "fact_check",
+                CheckOutcome.PARTIAL,
+                T0 + dt.timedelta(minutes=2),
+                ran_by=ran_by,
+                kind="fact_check",
+                kind_ref="baton:check-kind/fact_check@1",
+                evidence={"citations_checked": 1, "citations_total": 2},
+                independent=True,
+            )
+        )
         for check in made_checks:
             await checks.add(check)
         made_approvals = [
@@ -311,6 +434,18 @@ async def test_checks_and_approvals_keep_who_ran_and_approved_them_and_list_newe
             )
             for n, verdict in enumerate((Verdict.REJECTED, Verdict.APPROVED))
         ]
+        made_approvals.append(  # a step that requires no check is approved against the results it produced (D124)
+            Approval(
+                uuid.uuid4(),
+                organization.id,
+                TargetKind.STEP,
+                result.id,
+                Verdict.APPROVED,
+                producer_of(organization, session_id, trust=TrustLevel.CONSOLE),
+                T0 + dt.timedelta(minutes=3),
+                evidence_result_ids=(result.id,),
+            )
+        )
         for approval in made_approvals:
             await approvals.add(approval)
         return made_checks, made_approvals
@@ -323,13 +458,22 @@ async def test_checks_and_approvals_keep_who_ran_and_approved_them_and_list_newe
             await checks.many(organization.id, [made_checks[1].id]),
             await approvals.for_targets(organization.id, TargetKind.RESULT, [result.id]),
             await approvals.for_targets(organization.id, TargetKind.ITEM, [result.id]),
+            await approvals.for_targets(organization.id, TargetKind.STEP, [result.id]),
         )
 
-    by_result, many, by_target, other_kind = await run(organization, reads)
-    newest = by_result[result.id][0]
-    assert [c.id for c in by_result[result.id]] == [made_checks[1].id, made_checks[0].id]
+    by_result, many, by_target, other_kind, by_step = await run(organization, reads)
+    fact, newest = by_result[result.id][0], by_result[result.id][1]
+    assert [c.id for c in by_result[result.id]] == [made_checks[2].id, made_checks[1].id, made_checks[0].id]
+    assert (fact.kind, fact.kind_ref, fact.evidence, fact.independent, fact.command) == (
+        "fact_check",
+        "baton:check-kind/fact_check@1",
+        {"citations_checked": 1, "citations_total": 2},
+        True,
+        "fact_check",
+    )
+    assert (newest.kind, newest.independent, newest.evidence) == ("tests", False, {})
     assert (newest.ran_by, newest.summary.text, newest.output_sha256) == (ran_by, "run 1", "ab" * 32)
-    assert (by_result[result.id][1].ran_by, many[made_checks[1].id].outcome) == (None, CheckOutcome.PASSED)
+    assert (by_result[result.id][2].ran_by, many[made_checks[1].id].outcome) == (None, CheckOutcome.PASSED)
     assert [a.verdict for a in by_target[result.id]] == [Verdict.APPROVED, Verdict.REJECTED]
     rejected = by_target[result.id][1]
     assert (rejected.reason.text, rejected.evidence_check_ids, rejected.approver) == (
@@ -338,6 +482,265 @@ async def test_checks_and_approvals_keep_who_ran_and_approved_them_and_list_newe
         made_approvals[0].approver,
     )
     assert other_kind == {}
+    assert [(a.evidence_result_ids, a.evidence_check_ids) for a in by_step[result.id]] == [((result.id,), ())]
+
+
+async def test_the_newest_live_version_of_each_dataset_is_found_by_the_dataset_alone(
+    ledger: Any, organization: Any
+) -> None:
+    orders = DatasetRef("s3://lake", "sales.orders")
+    december = DatasetRef("s3://lake", "sales.orders", (("day", "2026-12-20"),))  # a partition is another dataset
+    customers = DatasetRef("s3://lake", "crm.customers")  # never versioned
+    replaced = dataset_version(organization, 4, orders, at=5)
+    await add_all(
+        organization,
+        dataset_version(organization, 1, orders, at=1),
+        dataset_version(organization, 2, orders, at=3),
+        dataset_version(organization, 3, december, at=2),
+        replaced,
+    )
+    replaced.state, replaced.version = ResultState.SUPERSEDED, 2  # the newest one was superseded: no longer live
+    await run(organization, lambda: results.save(replaced, based_on=1))
+
+    found = await run(
+        organization, lambda: results.newest_dataset_versions(organization.id, [orders, december, customers])
+    )
+    assert {dataset: result.id.int & 0xFF for dataset, result in found.items()} == {orders: 2, december: 3}
+    assert found[december].details.dataset == december
+    assert await run(organization, lambda: results.newest_dataset_versions(organization.id, [])) == {}
+
+
+FINDING = KindDefinition("baton:result-kind/finding@1")
+
+
+async def finding_in(
+    org: Any,
+    number: int,
+    *,
+    at: int,
+    targets: list[CitationTarget],
+    project_id: uuid.UUID | bool | None = True,
+    topic: str | None = None,
+    step_id: uuid.UUID | None = None,
+    quotes: bool = True,
+) -> Finding:
+    """A finding's result row and its finding, as the ledger records them in one unit."""
+    result_id = uuid.UUID(int=number, version=4)
+    project = org.project_id if project_id is True else project_id or None
+    details = ResultDetails()
+    result = Result(
+        id=result_id,
+        org_id=org.id,
+        kind=ResultKind.FINDING,
+        kind_ref=FINDING.ref,
+        natural_key=details.natural_key(ResultKind.FINDING, FINDING, result_id),
+        source=ResultSource.REPORTED,
+        details=details,
+        recorded_at=T0 + dt.timedelta(minutes=at),
+        project_id=project,
+        step_id=step_id,
+        producer=producer_of(org),
+    )
+
+    async def record() -> Finding:
+        await results.add_unless_live(result)
+        made = Finding(
+            id=result_id,
+            org_id=org.id,
+            statement=await stored(org, "statement", f"finding {number}"),
+            project_id=project,
+            confidence=Confidence.MEDIUM,
+            topic=topic,
+        )
+        for ordinal, target in enumerate(targets, start=1):
+            passage = f"passage {number}.{ordinal}"
+            made.citations.append(
+                Citation(
+                    id=uuid.UUID(int=number * 100 + ordinal, version=4),
+                    finding_result_id=result_id,
+                    ordinal=ordinal,
+                    target=target,
+                    retrieved_at=T0 - dt.timedelta(days=ordinal),
+                    quote_sha256=quote_sha256(passage),
+                    exact=await stored(org, "quote", passage) if quotes else None,
+                    prefix=await stored(org, "quote", "before") if quotes else None,
+                    suffix=None,
+                    etag='"v1"' if ordinal == 1 else None,
+                    part={"kind": "section", "label": "Results"} if ordinal == 1 else None,
+                    archive_url="https://web.archive.org/web/2026/x" if ordinal == 1 else None,
+                    archive_at=T0 if ordinal == 1 else None,
+                )
+            )
+        await findings.add(made)
+        return made
+
+    return await run(org, record)
+
+
+REPORT = CitationTarget.of(uri="https://example.org/energy/report-2026.pdf")
+PAPER = CitationTarget.of(doi="10.1016/j.energy.2025.01.002")
+
+
+async def test_a_finding_keeps_its_citations_in_order_and_an_erased_quote_reads_as_none(
+    baton: Any, ledger: Any, organization: Any
+) -> None:
+    dataset = dataset_version(organization, 50, DatasetRef("s3://lake", "grid.load"), at=1)
+    await add_all(organization, dataset)
+    by_result = CitationTarget.of(result=dataset.id)
+    made = await finding_in(organization, 1, at=2, targets=[REPORT, PAPER, by_result], topic="question:grid load")
+
+    found = await run(organization, lambda: findings.get(organization.id, made.id))
+    assert (found.statement.text, found.confidence, found.topic, found.project_id) == (
+        "finding 1",
+        Confidence.MEDIUM,
+        "question:grid load",
+        organization.project_id,
+    )
+    assert [(c.ordinal, c.target, c.target_key) for c in found.citations] == [
+        (1, REPORT, "https://example.org/energy/report-2026.pdf"),
+        (2, PAPER, "doi:10.1016/j.energy.2025.01.002"),
+        (3, by_result, f"result:{dataset.id}"),
+    ]
+    first = found.citations[0]
+    assert (first.exact.text, first.prefix.text, first.suffix, first.quote_sha256) == (
+        "passage 1.1",
+        "before",
+        None,
+        quote_sha256("passage 1.1"),
+    )
+    assert (first.etag, first.part, first.archive_url, first.archive_at, first.retrieved_at) == (
+        '"v1"',
+        {"kind": "section", "label": "Results"},
+        "https://web.archive.org/web/2026/x",
+        T0,
+        T0 - dt.timedelta(days=1),
+    )
+
+    async with baton.transaction("baton_app", organization.id) as connection:  # the quote is erased (D89)
+        await connection.execute(
+            "UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $1 AND id = $2",
+            organization.id,
+            stored_quote_id(made),
+        )
+    erased = await run(organization, lambda: findings.get(organization.id, made.id))
+    assert (erased.citations[0].exact, erased.citations[0].prefix.text, erased.statement.text) == (
+        None,
+        "before",
+        "finding 1",
+    )
+    citation_ids = [c.id for c in made.citations[1:]]
+    by_id = await run(organization, lambda: findings.citations(organization.id, [*citation_ids, uuid.uuid4()]))
+    assert {cid: (c.finding_result_id, c.ordinal) for cid, c in by_id.items()} == {
+        citation_ids[0]: (made.id, 2),
+        citation_ids[1]: (made.id, 3),
+    }
+    many = await run(organization, lambda: findings.many(organization.id, [made.id, uuid.uuid4()]))
+    assert list(many) == [made.id]
+    assert await run(organization, lambda: findings.get(organization.id, uuid.uuid4())) is None
+
+
+def stored_quote_id(finding: Finding) -> uuid.UUID:
+    exact = finding.citations[0].exact
+    assert exact is not None, "the first citation keeps its quote"
+    assert exact.text_id is not None, "the quote is a stored text"
+    return exact.text_id
+
+
+async def fact_check(org: Any, number: int, result_id: uuid.UUID, outcomes: list[CitationCheck]) -> uuid.UUID:
+    check = Check(
+        uuid.UUID(int=number, version=4),
+        org.id,
+        result_id,
+        "fact_check",
+        CheckOutcome.FAILED,
+        T0 + dt.timedelta(hours=1, minutes=number),
+        ran_by=producer_of(org, trust=TrustLevel.DEVICE_CLI),
+        kind="fact_check",
+        independent=True,
+    )
+
+    async def record() -> None:
+        await checks.add(check)
+        finding = await findings.get(org.id, result_id)
+        assert finding is not None, "the finding was recorded"
+        latest = []
+        for observed in outcomes:
+            citation = finding.citation(observed.citation_id)
+            assert citation is not None, "the check covers the finding's citations"
+            citation.checked(observed, check_id=check.id, at=check.ran_at)
+            latest.append(citation)
+        await findings.record_check(org.id, check.id, outcomes, latest)
+
+    await run(org, record)
+    return check.id
+
+
+async def test_a_fact_check_keeps_each_outcome_and_moves_the_latest_of_the_citations_it_covered(
+    baton: Any, ledger: Any, organization: Any
+) -> None:
+    made = await finding_in(organization, 1, at=1, targets=[REPORT, PAPER])
+    first = made.citations[0]
+    observed = quote_sha256("passage now")
+    check_id = await fact_check(
+        organization, 900, made.id, [CitationCheck(first.id, CitationOutcome.CHANGED, observed, 200)]
+    )
+
+    found = await run(organization, lambda: findings.get(organization.id, made.id))
+    assert [(c.latest_outcome, c.latest_check_id) for c in found.citations] == [
+        (CitationOutcome.CHANGED, check_id),
+        (None, None),
+    ]
+    assert found.citations[0].latest_checked_at == T0 + dt.timedelta(hours=1, minutes=900)
+    async with baton.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT citation_id, outcome, observed_sha256, http_status FROM baton.check_citation_outcomes "
+            "WHERE org_id = $1 AND check_id = $2",
+            organization.id,
+            check_id,
+        )
+    assert [tuple(row) for row in rows] == [(first.id, "changed", bytes.fromhex(observed), 200)]
+
+
+async def test_findings_are_listed_newest_first_within_what_the_reader_may_see_and_filtered(
+    baton: Any, ledger: Any, organization: Any
+) -> None:
+    session_id = await session_in(baton, organization)
+    step_id = await step_in(baton, organization, session_id)
+    changed = await finding_in(organization, 1, at=1, targets=[REPORT, PAPER], topic="topic:load")
+    missing = await finding_in(organization, 2, at=2, targets=[PAPER], step_id=step_id)
+    await finding_in(organization, 3, at=3, targets=[REPORT], project_id=None, topic="topic:load")
+    await finding_in(organization, 4, at=3, targets=[PAPER], quotes=False)
+    await fact_check(organization, 901, changed.id, [CitationCheck(changed.citations[0].id, CitationOutcome.CHANGED)])
+    await fact_check(
+        organization, 902, missing.id, [CitationCheck(missing.citations[0].id, CitationOutcome.UNREACHABLE)]
+    )
+    visible = FindingQuery(visible_projects=frozenset({organization.project_id}))
+
+    async def listed(**filters: Any) -> list[list[int]]:
+        query = dataclasses.replace(visible, **filters)
+        pages, cursor = [], None
+        while True:
+            page = await run(
+                organization, lambda cursor=cursor: findings.list(organization.id, query, PageRequest.of(2, cursor))
+            )
+            pages.append([finding.id.int & 0xFF for finding in page.items])
+            if page.next_cursor is None:
+                return pages
+            cursor = page.next_cursor
+
+    assert await listed() == [[3, 4], [2, 1]]  # 3 and 4 share their time: the id breaks the tie
+    assert await listed(projectless=False) == [[4, 2], [1]]
+    assert await listed(project_id=organization.project_id) == [[4, 2], [1]]
+    assert await listed(topic="topic:load") == [[3, 1]]
+    assert await listed(step_id=step_id) == [[2]]
+    assert await listed(cites=REPORT.key) == [[3, 1]]
+    assert await listed(mark=FindingMark.SOURCE_CHANGED) == [[1]]
+    assert await listed(mark=FindingMark.SOURCE_MISSING) == [[2]]
+    assert await listed(mark=FindingMark.UNCHECKED) == [[3, 4]]
+    nothing = FindingQuery(visible_projects=frozenset(), projectless=False)
+    assert (await run(organization, lambda: findings.list(organization.id, nothing, PageRequest()))).items == []
+    found = await run(organization, lambda: findings.list(organization.id, visible, PageRequest.of(1, None)))
+    assert [c.ordinal for c in found.items[0].citations] == [1]  # listed findings come with their citations
 
 
 def node(name: str) -> NodeRef:

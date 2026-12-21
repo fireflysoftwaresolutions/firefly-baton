@@ -26,10 +26,13 @@ from baton_server.inbox.application.handlers import (
 )
 from baton_server.inbox.application.ports import Directory as DirectoryPort
 from baton_server.inbox.application.services import InboxService
+from baton_server.inbox.application.step_approvals import StepApprovalService
+from baton_server.inbox.application.takes import TakeRequests
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.kernel.references import References
 from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, ORG, TEAM, Harness
+from packages.server.tests.unit.inbox.test_step_approvals import STEP, state
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
 CONTROLLER_BEANS = (
@@ -53,6 +56,7 @@ def caller(
     scopes: frozenset[Scope] = ALL_SCOPES,
     agent: uuid.UUID | None = None,
     trust: TrustLevel = TrustLevel.DEVICE_CLI,
+    console_session: uuid.UUID | None = None,
 ) -> Principal:
     return Principal(
         org_id=ORG,
@@ -64,11 +68,13 @@ def caller(
         org_role=OrgRole.MEMBER,
         agent_id=agent,
         token_id=member,
+        console_session_id=console_session,
     )
 
 
 CALLERS = {
     "ana": caller(ANA, trust=TrustLevel.CONSOLE),
+    "ana-console": caller(ANA, trust=TrustLevel.CONSOLE, console_session=uuid.UUID(int=77)),
     "ben": caller(BEN),
     "bens-agent": caller(BEN, agent=BENS_AGENT, trust=TrustLevel.MCP_DEVICE),
     "carl": caller(CARL),
@@ -91,7 +97,13 @@ async def web() -> AsyncIterator[Web]:
     for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
         references.person(member, name)
     references.agents[BENS_AGENT] = "claude-code"
-    overrides = {InboxService: harness.service, References: references, DirectoryPort: harness.directory}
+    overrides = {
+        InboxService: harness.service,
+        StepApprovalService: harness.steps,
+        TakeRequests: harness.takes,
+        References: references,
+        DirectoryPort: harness.directory,
+    }
     async with web_client(*CONTROLLER_BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness, references)
 
@@ -167,13 +179,15 @@ def test_only_the_addressee_answers_and_only_the_sender_withdraws(web: Web) -> N
     assert answer(again, "declineRequest", 409)["slug"] == "transition-not-allowed"
 
 
-def test_an_answer_with_approve_or_evidence_is_refused_until_they_are_defined(web: Web) -> None:
+def test_approve_and_evidence_answer_only_a_run_steps_approval_request(web: Web) -> None:
     created = answer(ask(web, kind="approval"), "createRequest", 201)
     refused = web.client.post(
         f"/v1/requests/{created['id']}:answer", headers=bearer("ben"), json={"text": "ok", "approve": True}
     )
     body = answer(refused, "answerRequest", 422)
-    assert body["errors"] == [{"pointer": "/approve", "message": "not supported"}]
+    assert body["errors"] == [{"pointer": "/approve", "message": "not for this request"}]
+    silent = web.client.post(f"/v1/requests/{created['id']}:answer", headers=bearer("ben"), json={})
+    assert answer(silent, "answerRequest", 422)["errors"] == [{"pointer": "/text", "message": "required"}]
 
 
 def test_a_body_outside_the_contract_is_a_validation_problem(web: Web) -> None:
@@ -216,3 +230,27 @@ def test_a_page_reads_its_references_once(web: Web) -> None:
     assert len(page["items"]) == 2
     assert page["next_cursor"] is not None
     assert web.references.reads == before + 1
+
+
+async def test_a_step_approval_request_is_approved_from_the_console_and_refused_to_a_coding_session(web: Web) -> None:
+    web.harness.facts.steps[STEP] = state(web.harness)
+    web.harness.ledger.producers[STEP] = {BEN}
+    (request_id,) = (await web.harness.api.open_step_approval_requests(ORG, STEP)).opened
+    path = f"/v1/requests/{encode('req', request_id)}:answer"
+    check = encode("chk", uuid.UUID(int=9))
+    both = {"approve": True, "evidence": [check, encode("res", uuid.UUID(int=8))]}
+    mixed = web.client.post(path, headers=bearer("ana-console"), json=both)
+    assert answer(mixed, "answerRequest", 422)["errors"][0]["pointer"] == "/evidence"
+    coding = web.client.post(path, headers=bearer("ana"), json={"approve": True, "evidence": [check]})
+    assert answer(coding, "answerRequest", 409)["slug"] == "session-not-eligible"
+    approved = answer(
+        web.client.post(path, headers=bearer("ana-console"), json={"approve": True, "evidence": [check]}),
+        "answerRequest",
+        200,
+    )
+    assert (approved["state"], approved["subject"], approved["answer"]) == (
+        "answered",
+        f"step:{encode('stp', STEP)}",
+        None,
+    )
+    assert approved["from"]["trust"] == "system"

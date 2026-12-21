@@ -21,6 +21,7 @@ The MCP dispatcher checks the principal and the tool's scopes again on every cal
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any, cast
 
@@ -41,6 +42,7 @@ from baton_server.integration.mcp.oauth.metadata import metadata_url
 from baton_server.integration.mcp.oauth.scopes import oauth_scopes_for
 from baton_server.integration.mcp.oauth.tokens import ConnectorJwtAuthentication, TokenRefusedError, looks_like_jwt
 from baton_server.integration.mcp.settings import McpProperties
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized, Unavailable
 from baton_server.shared.kernel.principal import CallerAuthenticator, Principal, Scope
 from baton_server.shared.web.principal import security_context_for
@@ -50,6 +52,7 @@ from baton_server.shared.web.security import AUTHENTICATION_ORDER, checked_reque
 MCP_PREFIX = "/mcp"
 MCP_AUTHENTICATION_ORDER = AUTHENTICATION_ORDER - 20
 ADMIN_KIND = "admin"
+MCP_DEVICE_KINDS = frozenset({"device", "session"})
 ADMIN_REFUSED = "Admin tokens are not accepted at /mcp."
 DEFAULT_BODY_LIMIT = 65536
 ENDED = frozenset({ProblemType.TOKEN_EXPIRED, ProblemType.TOKEN_REVOKED, ProblemType.DEVICE_REVOKED})
@@ -142,6 +145,10 @@ class McpAuthenticationFilter(OncePerRequestFilter):
             principal = await self._authenticator.authenticate_bearer(presented, request_id)
             if principal.token_kind == ADMIN_KIND:
                 raise Forbidden(ADMIN_REFUSED)
+            if principal.token_kind in MCP_DEVICE_KINDS:
+                # An MCP call with a device or session credential is the trust level mcp_device (events.md): whoever
+                # calls at /mcp is an agent, so a device credential never counts as its person here (D169).
+                return dataclasses.replace(principal, trust=TrustLevel.MCP_DEVICE)
             return principal
         jwts = self._jwts
         if not looks_like_jwt(presented) or jwts is None or not jwts.configured:

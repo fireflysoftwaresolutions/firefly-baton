@@ -16,6 +16,9 @@ Who may change what:
 - **Anyone who sees an item** adds or removes only themselves as informed by watching it (R25.4).
 - **A take** makes the taker responsible for unassigned work open to take, or for a team's work when they are in
   the team (R56.1); everything else is a take request, which the decider accepts as someone who answers for it.
+- **An accepted handoff** gives its receiver the work it carried, work in progress included (R54.7): the change
+  makes the receiver's person responsible and nothing else, needs no reason (the handoff is the record) and keeps an
+  item's lock, which the handoff carries.
 - **An agent** (a token an agent holds) takes or asks for itself or its person, assigns every role of the steps of
   a run its own session owns (R28.12), moves work between its person and that person's agents, and moves the cards of
   its own set of work (itself, its person, its person's agents, a team of its person, nobody); anything else is 403
@@ -36,6 +39,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import (
     Conflict,
     Forbidden,
@@ -81,6 +85,7 @@ class Via(StrEnum):
     HAND_BACK = "hand_back"
     CREW = "crew"
     WATCH = "watch"
+    HANDOFF = "handoff"
 
 
 _TAKES: Final = frozenset({Via.TAKE, Via.TEAM_TAKE})
@@ -213,7 +218,8 @@ def channel_of(principal: Principal, *, confirmed_tool: bool = False, session_is
     """The person's console session, device CLI and admin token act as the person; every other token (a session, a
     connector, a delegated or a service token) is one an agent holds, deny by default (R46.7). A destructive MCP tool
     the host confirms with the person counts as the person only from the person's own chat or Cowork session; from
-    any other session it answers 409 ``session-not-eligible`` (ADR 0043, ADR 0044 decision 7)."""
+    any other session it answers 409 ``session-not-eligible`` (ADR 0043, ADR 0044 decision 7). At ``/mcp`` a device
+    credential (trust ``mcp_device``) is one an agent holds: it never counts as the person (D169, ADR 0047)."""
     if confirmed_tool:
         if not session_is_own_chat:
             raise Conflict(
@@ -221,7 +227,7 @@ def channel_of(principal: Principal, *, confirmed_tool: bool = False, session_is
                 "This tool counts as your own answer only from your own chat or Cowork session.",
             )
         return Channel.CONFIRMED_CHAT
-    if principal.kind is PrincipalKind.SERVICE_ACCOUNT:
+    if principal.kind is PrincipalKind.SERVICE_ACCOUNT or principal.trust is TrustLevel.MCP_DEVICE:
         return Channel.AGENT
     if principal.console_session_id is not None or principal.token_kind in _PERSON_TOKEN_KINDS:
         return Channel.PERSON
@@ -513,10 +519,20 @@ def _require_shape(unit: Unit, change: Change) -> None:
 
 
 def _authorize(actor: Actor, unit: Unit, change: Change, result: Assignment) -> None:
-    if actor.is_agent:
+    if change.via is Via.HANDOFF:
+        _authorize_handoff(actor, change, result)
+    elif actor.is_agent:
         _authorize_agent(actor, unit, change, result)
     else:
         _authorize_person(actor, unit, change, result)
+
+
+def _authorize_handoff(actor: Actor, change: Change, result: Assignment) -> None:
+    """The receiver of an accepted handoff (or an agent accepting for its person) becomes responsible: nothing else."""
+    target, member = change.responsible, actor.member_id
+    receives = member is not None and isinstance(target, Candidate) and target.holder == Holder.person(member)
+    if not receives or result.roles_changed:
+        raise Forbidden("An accepted handoff gives its receiver the work it carried, and nothing else.")
 
 
 def _authorize_person(actor: Actor, unit: Unit, change: Change, result: Assignment) -> None:
@@ -630,8 +646,8 @@ def _own_set(actor: Actor, holder: Holder | None) -> bool:
 
 
 def _require_free(actor: Actor, unit: Unit, change: Change, result: Assignment) -> None:
-    if not result.responsible_changed:
-        return
+    if not result.responsible_changed or change.via is Via.HANDOFF:
+        return  # handing over is how work in progress changes hands (R54.7)
     if unit.kind is UnitKind.STEP and unit.running_session is not None:
         raise WorkInProgress(
             "A live session runs this step: a handoff of its run, or the step going unverified, moves it.",
@@ -650,7 +666,7 @@ def _replaces_responsible(actor: Actor, change: Change, result: Assignment) -> b
     """Whether the change takes the work from someone: not a take (its request is the reason), not a move between a
     person and their own agents, and not the responsible moving their work to a team they belong to (R54.4)."""
     before, after = result.previous_responsible, result.responsible
-    if not result.responsible_changed or before is None or change.via in _TAKES:
+    if not result.responsible_changed or before is None or change.via in _TAKES or change.via is Via.HANDOFF:
         return False
     if after is not None and before.member_id is not None and after.of_person(before.member_id):
         return False
@@ -711,6 +727,8 @@ def _releases_lock(actor: Actor, unit: Unit, result: Assignment) -> bool:
     it (R24.5, R54.7); moving it between the holder and the holder's own agents keeps it."""
     if unit.kind is not UnitKind.ITEM or unit.lock_holder is None or not result.responsible_changed:
         return False
+    if result.via is Via.HANDOFF:
+        return False  # the handoff carries the lock to its receiver
     after = result.responsible
     return not (after is not None and after.of_person(unit.lock_holder))
 

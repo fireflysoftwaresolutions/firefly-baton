@@ -2,6 +2,7 @@
 validates against contracts/openapi.yaml, an idempotency key replays the first answer, the read answers its ETag,
 and the refusals carry the contract's problem slugs and members."""
 
+import datetime as dt
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 
@@ -22,8 +23,11 @@ from baton_server.handoffs.application.handlers import (
     WithdrawHandoffHandler,
 )
 from baton_server.handoffs.application.services import HandoffService
+from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.principal import Scope
+from baton_server.shared.web.as_of import StateReads
 from packages.server.tests.unit.coordination.builders import PROJECT
+from packages.server.tests.unit.coordination.fakes import MemoryPositions
 from packages.server.tests.unit.handoffs.world import (
     ADMIN,
     ANA,
@@ -63,9 +67,16 @@ class Web:
 async def web() -> AsyncIterator[Web]:
     world = World()
     bodies = HandoffBodies(
-        world.references, world.people, world.items, world.coordination, world.claims.journal, world.clock
+        world.references,
+        world.people,
+        world.items,
+        world.coordination,
+        world.claims.journal,
+        world.clock,
+        world.projects,
     )
-    overrides = {HandoffService: world.service, HandoffBodies: bodies}
+    reads = StateReads(Journal(world.claims.journal_store, world.clock, positions=MemoryPositions()))
+    overrides = {HandoffService: world.service, HandoffBodies: bodies, StateReads: reads}
     async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, world)
 
@@ -106,6 +117,24 @@ async def test_the_read_answers_the_handoffs_version_as_its_etag_and_hides_it_fr
     assert answer(web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("dia")), "getHandoff", 404)
     unknown = web.client.get(f"/v1/handoffs/{encode('hof', PROJECT)}", headers=bearer("ben"))
     assert answer(unknown, "getHandoff", 404)["slug"] == "not-found"
+
+
+async def test_as_of_reads_a_handoff_and_the_list_as_they_stood_then(web: Web) -> None:
+    web.world.history.record(2)
+    created = answer(web.client.post("/v1/handoffs", json=to_ben(), headers=bearer("ana")), "createHandoff", 201)
+    web.world.history.record(3)
+    accepted = web.client.post(f"/v1/handoffs/{created['id']}:accept", json={}, headers=bearer("ben"))
+    assert answer(accepted, "acceptHandoff", 200)["state"] == "accepted"
+
+    past = web.client.get(f"/v1/handoffs/{created['id']}", params={"as_of": "3"}, headers=bearer("ben"))
+    assert answer(past, "getHandoff", 200)["state"] == "proposed"
+    assert (past.headers["baton-as-of"], past.headers["baton-journal-position"]) == ("2026-12-21T10:03:00.000000Z", "3")
+    listed = answer(web.client.get("/v1/handoffs", params={"as_of": "3"}, headers=bearer("ben")), "listHandoffs")
+    assert [handoff["state"] for handoff in listed["items"]] == ["proposed"]
+    before = web.client.get(f"/v1/handoffs/{created['id']}", params={"as_of": "2"}, headers=bearer("ben"))
+    assert answer(before, "getHandoff", 404)["did_not_exist_as_of"] == "2026-12-21T10:02:00.000000Z"
+    hidden = web.client.get(f"/v1/handoffs/{created['id']}", params={"as_of": "2"}, headers=bearer("dia"))
+    assert "did_not_exist_as_of" not in answer(hidden, "getHandoff", 404)
 
 
 async def test_a_console_admin_reads_another_members_handoff_with_the_access_reason_header(web: Web) -> None:
@@ -248,3 +277,34 @@ async def test_a_claim_of_someone_else_is_refused_with_claim_no_longer_held(web:
     refused = web.client.post("/v1/handoffs", json=body, headers=bearer("ana"))
     assert answer(refused, "createHandoff", 409)["slug"] == "claim-no-longer-held"
     assert web.world.claims.store.rows[bens.claim.id].carried_by_handoff_id is None, "Ben's claim is not carried"
+
+
+async def test_a_party_who_lost_the_project_gets_no_hint_that_the_handoff_existed(web: Web) -> None:
+    """ADR 0036 rule 5: the did_not_exist_as_of hint reaches only a reader who may see the handoff now."""
+    web.world.history.record(2)
+    body = to_ben(project=encode("prj", PROJECT))
+    created = answer(web.client.post("/v1/handoffs", json=body, headers=bearer("ana")), "createHandoff", 201)
+    web.world.projects.visible.discard(PROJECT)  # Ben no longer sees the project
+    now = answer(web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("ben")), "getHandoff", 404)
+    assert "did_not_exist_as_of" not in now
+    before = web.client.get(f"/v1/handoffs/{created['id']}", params={"as_of": "2"}, headers=bearer("ben"))
+    assert "did_not_exist_as_of" not in answer(before, "getHandoff", 404)
+
+
+async def test_a_past_read_shows_the_handoffs_claims_as_they_stood_then(web: Web) -> None:
+    held = await held_claim(web, "src/api/**")
+    body = to_ben(claims=[held], project=encode("prj", PROJECT))
+    created = answer(web.client.post("/v1/handoffs", json=body, headers=bearer("ana")), "createHandoff", 201)
+    web.world.record(3)
+    web.world.clock.advance(hours=2)
+    accepted = web.client.post(f"/v1/handoffs/{created['id']}:accept", json={}, headers=bearer("ben"))
+    answer(accepted, "acceptHandoff", 200)
+    web.world.record(4)
+    now = answer(web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("ana")), "getHandoff")
+    past = web.client.get(f"/v1/handoffs/{created['id']}", params={"as_of": "3"}, headers=bearer("ana"))
+    then = answer(past, "getHandoff")
+    assert [claim["state"] for claim in now["claims"]] == ["transferred"]
+    assert [(claim["state"], claim["carried_by"]) for claim in then["claims"]] == [("granted", created["id"])]
+    moment = dt.datetime.fromisoformat(past.headers["baton-as-of"])
+    expires = dt.datetime.fromisoformat(created["expires_at"]["at"])
+    assert then["expires_at"]["seconds_remaining"] == int((expires - moment).total_seconds())

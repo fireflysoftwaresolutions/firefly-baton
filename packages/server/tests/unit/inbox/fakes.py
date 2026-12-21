@@ -6,12 +6,23 @@ import copy
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from typing import Any
 
-from baton_server.inbox.application.ports import Direction, InboxQuery, MentionTarget, RequestQuery
+from baton_protocol.ids import encode
+from baton_protocol.problems import ProblemType
+from baton_server.inbox.application.ports import (
+    Direction,
+    DuplicateTakeRequest,
+    InboxQuery,
+    MentionTarget,
+    RequestQuery,
+    StepApprovalState,
+)
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.requests import Request
-from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from baton_server.shared.kernel.principal import Principal
 from packages.server.tests.unit.portfolio.fakes import FakeDirectory
 
 
@@ -52,6 +63,15 @@ class MemoryRequests:
         return copy.deepcopy(self.rows.get(request_id))
 
     async def add(self, request: Request) -> None:
+        """``requests_take_open_uq``: one open take request per requester (person, or agent) and unit."""
+        if request.is_take and any(
+            r.is_take
+            and r.state.value == "open"
+            and r.subject_ref == request.subject_ref
+            and (r.from_member_id, r.from_agent_id) == (request.from_member_id, request.from_agent_id)
+            for r in self.rows.values()
+        ):
+            raise DuplicateTakeRequest
         self.rows[request.id] = copy.deepcopy(request)
 
     async def save(self, request: Request, *, based_on: int) -> None:
@@ -78,6 +98,36 @@ class MemoryRequests:
 
         rows = sorted((copy.deepcopy(r) for r in self.rows.values() if keep(r)), key=lambda r: (r.created_at, r.id))
         return page_of(_after(rows[::-1], page)[: page.limit + 1], page, lambda r: Cursor((None,), r.id))
+
+    async def open_about(self, org_id: uuid.UUID, subject_ref: str) -> Sequence[Request]:
+        found = [r for r in self.rows.values() if r.state.value == "open" and r.subject_ref == subject_ref]
+        return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[Request]:
+        found = [
+            r
+            for r in self.rows.values()
+            if r.state.value == "open"
+            and r.is_take
+            and r.project_id == project_id
+            and r.from_member_id == member_id
+            and r.from_agent_id == agent_id
+        ]
+        return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
+
+    async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        found = [r for r in self.rows.values() if r.state.value == "open" and r.is_take and r.project_id == project_id]
+        return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
+
+    async def open_step_approvals(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        found = [
+            r
+            for r in self.rows.values()
+            if r.state.value == "open" and r.is_step_approval and r.project_id == project_id
+        ]
+        return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
 
     async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> Sequence[Request]:
         return [copy.deepcopy(r) for r in self.rows.values() if r.state.value == "open" and r.due_at <= now][:limit]
@@ -145,3 +195,33 @@ class MemoryMentions:
         self, org_id: uuid.UUID, source_type: str, source_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, Sequence[MentionTarget]]:
         return {sid: self.rows.get((source_type, sid), []) for sid in source_ids}
+
+
+class StepFacts:
+    """The playbook runs' step approval facts, as a test sets them."""
+
+    def __init__(self) -> None:
+        self.steps: dict[uuid.UUID, StepApprovalState] = {}
+
+    async def step_approval(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalState | None:
+        return self.steps.get(step_id)
+
+
+class StepLedger:
+    """The ledger's step approvals: a producer of the step answers 409 self-approval, as ``LedgerApi`` does."""
+
+    def __init__(self) -> None:
+        self.producers: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self.approvals: list[dict[str, Any]] = []
+
+    async def approve_step(self, principal: Principal, **recorded: Any) -> Mapping[str, Any]:
+        if principal.member_id in self.producers.get(recorded["step_id"], set()):
+            raise Conflict(ProblemType.SELF_APPROVAL, "You produced this step's results.")
+        approval_id = uuid.UUID(int=len(self.approvals) + 1)
+        self.approvals.append({"by": principal.member_id, **recorded})
+        return {"id": encode("apr", approval_id)}
+
+    async def step_producers(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
+        return frozenset(self.producers.get(step_id, set())), frozenset()

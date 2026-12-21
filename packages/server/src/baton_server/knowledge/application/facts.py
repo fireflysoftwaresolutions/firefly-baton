@@ -7,7 +7,7 @@ import uuid
 from pyfly.container import service
 
 from baton_server.knowledge.application.ports import TeamViewSources
-from baton_server.portfolio.application.api import NoteFacts
+from baton_server.portfolio.application.api import NoteFacts, unique_places
 from baton_server.work.application.api import WorkApi
 
 LATEST_COMMITS = 5
@@ -28,4 +28,5 @@ class ProjectNoteFacts:
         live_sessions, active_claims = await self._sources.live_counts(org_id, project_id)
         branches = tuple(sorted(await self._work.open_branches(org_id, project_id))[:BRANCHES])
         commits = tuple(await self._sources.latest_commits(org_id, project_id, LATEST_COMMITS))
-        return NoteFacts(counts.open, counts.now, live_sessions, active_claims, branches, commits)
+        places = unique_places(await self._sources.live_places(org_id, project_id))
+        return NoteFacts(counts.open, counts.now, live_sessions, active_claims, branches, commits, places)

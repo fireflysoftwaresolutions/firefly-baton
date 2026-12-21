@@ -19,7 +19,8 @@ class ItemLockExpired:
 
 @dataclass(frozen=True, slots=True)
 class HolderNotice:
-    """Something happened to a holder's claim that its session hears about once, in its next answer (ADR 0007)."""
+    """Something happened to a holder's claim that its session hears about once, in its next answer (ADR 0007).
+    ``ends_at``: when the claim runs out, for the warnings ahead of its maximum hold or its connector lease."""
 
     org_id: uuid.UUID
     session_id: uuid.UUID | None
@@ -27,6 +28,7 @@ class HolderNotice:
     claim_id: uuid.UUID
     kind: str
     project_id: uuid.UUID | None = None
+    ends_at: dt.datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

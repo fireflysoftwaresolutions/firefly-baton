@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +19,8 @@ from baton_server.handoffs.application.ports import (
 from baton_server.handoffs.domain.handoffs import Handoff
 from baton_server.identity.application.api import HistoryOperation, HistoryRead
 from baton_server.identity.domain.history import permit_history_read
+from baton_server.journal.application.api import AsOf
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal, ProjectRole
@@ -200,12 +202,40 @@ class MemoryPeople:
         return {agent: self.agents[agent] for agent in agent_ids if agent in self.agents}
 
 
+class MemoryHandoffHistory:
+    """``HandoffHistory`` over snapshots: ``record(position)`` keeps a copy of every handoff as it stands; a read
+    as of a position sees the latest snapshot at or below it."""
+
+    def __init__(self, store: MemoryHandoffs) -> None:
+        self.store = store
+        self.snapshots: dict[int, dict[uuid.UUID, Handoff]] = {}
+
+    def record(self, position: int) -> None:
+        self.snapshots[position] = copy.deepcopy(self.store.rows)
+
+    def _at(self, moment: AsOf) -> MemoryHandoffs:
+        kept = [position for position in self.snapshots if position <= moment.position]
+        past = MemoryHandoffs()
+        past.rows = copy.deepcopy(self.snapshots[max(kept)]) if kept else {}
+        return past
+
+    async def get(self, org_id: uuid.UUID, handoff_id: uuid.UUID, *, moment: AsOf) -> Handoff | None:
+        return await self._at(moment).get(org_id, handoff_id)
+
+    async def list(self, org_id: uuid.UUID, query: HandoffQuery, page: PageRequest, *, moment: AsOf) -> Page[Handoff]:
+        return await self._at(moment).list(org_id, query, page)
+
+
 class MemorySessions:
     """Sessions by id with their member and project; a caller owns the sessions of its member."""
 
     def __init__(self) -> None:
         self.sessions: dict[uuid.UUID, SessionFacts] = {}
         self.run_rows: dict[uuid.UUID, RunFacts] = {}
+        self.ended_members: list[uuid.UUID] = []
+        self.on_end: Callable[[uuid.UUID], None] | None = None
+        self.held_steps: dict[uuid.UUID, uuid.UUID] = {}  # step -> member, in other people's runs
+        self.handed_steps: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []  # (step, from, to)
 
     async def own(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts | None:
         found = self.sessions.get(session_id)
@@ -224,10 +254,42 @@ class MemorySessions:
     async def runs(self, principal: Principal, run_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, RunFacts]:
         return {key: self.run_rows[key] for key in run_ids if key in self.run_rows}
 
+    async def live_runs_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        return sorted(
+            run.id
+            for run in self.run_rows.values()
+            if run.owner_member_id == member_id and (project_ids is None or run.project_id in project_ids)
+        )
+
+    async def hand_over_steps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        attribution: Attribution,
+    ) -> list[uuid.UUID]:
+        moved = sorted(step for step, member in self.held_steps.items() if member == member_id)
+        for step in moved:
+            self.held_steps[step] = receiver_id
+            self.handed_steps.append((step, member_id, receiver_id))
+        return moved
+
+    async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Records the end; ``on_end`` sees the state at that moment (what a session end would release)."""
+        self.ended_members.append(member_id)
+        if self.on_end is not None:
+            self.on_end(member_id)
+        return sum(1 for session in self.sessions.values() if session.member_id == member_id)
+
 
 class MemoryHandoffItems:
     def __init__(self) -> None:
         self.items: dict[uuid.UUID, ItemFacts] = {}
+        self.responsible: dict[uuid.UUID, uuid.UUID] = {}
 
     def add(self, human_id: str, project_id: uuid.UUID | None) -> uuid.UUID:
         item_id = uuid.uuid5(uuid.NAMESPACE_URL, f"item:{human_id}")
@@ -240,11 +302,21 @@ class MemoryHandoffItems:
     async def by_id(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemFacts]:
         return {key: self.items[key] for key in item_ids if key in self.items}
 
+    async def responsible_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        return sorted(
+            item_id
+            for item_id, responsible in self.responsible.items()
+            if responsible == member_id and (project_ids is None or self.items[item_id].project_id in project_ids)
+        )
+
 
 class MemoryProjects:
     def __init__(self, *projects: uuid.UUID) -> None:
         self.visible: set[uuid.UUID] = set(projects)
         self.window = 16
+        self.roles: dict[uuid.UUID, set[uuid.UUID]] = {}
 
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return frozenset(self.visible)
@@ -254,6 +326,9 @@ class MemoryProjects:
 
     async def window_hours(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> int:
         return self.window
+
+    async def with_role(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return frozenset(self.roles.get(member_id, ()))
 
 
 @dataclass(frozen=True, slots=True)

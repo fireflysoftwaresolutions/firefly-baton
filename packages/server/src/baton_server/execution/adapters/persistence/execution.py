@@ -46,6 +46,7 @@ from baton_server.execution.adapters.persistence.models import (
     ProgressRunModel,
     RunMessageModel,
     RunStepModel,
+    RunStepRoleModel,
     SessionLogLineModel,
     SessionModel,
     StatusBlockModel,
@@ -56,8 +57,11 @@ from baton_server.execution.application.ports import (
     ClientEventLog,
     DecisionRepository,
     LaneRepository,
+    MemberSessions,
     MessageRepository,
     NoticeQueue,
+    PlanRuns,
+    RunningSteps,
     RunRepository,
     SessionFilter,
     SessionLogRepository,
@@ -69,10 +73,12 @@ from baton_server.execution.domain.sessions import (
     Lane,
     LaneOutcome,
     Liveness,
+    PartKind,
     Session,
     SessionLogLine,
     SessionState,
     StatusBlock,
+    WorkPlace,
 )
 from baton_server.execution.domain.work import (
     Activity,
@@ -88,6 +94,7 @@ from baton_server.execution.domain.work import (
     Step,
     StepState,
 )
+from baton_server.shared.kernel.assignment import Holder, HolderKind
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.models import SessionNoticeModel
@@ -109,6 +116,10 @@ _approvals = table(
     column("created_at"),
     schema="baton",
 )
+_agents = table("agents", column("org_id"), column("id"), column("member_id"), schema="baton")
+"""Read-only: the person of each agent that holds a step's role (identity writes agents)."""
+_ACTING_MEMBER = literal_column("nullif(current_setting('baton.member_id', true), '')::uuid")
+"""The member the unit acts for (its transaction settings), recorded as who added a role."""
 _intervals = table(
     "active_intervals", column("org_id"), column("activity_id"), column("period", TSTZRANGE), schema="baton"
 )
@@ -128,8 +139,30 @@ _mapper.register_projection(
         "state": lambda row: SessionState(row.state),
         "end_reason": lambda row: _enum_or_none(EndReason, row.end_reason),
         "client_seq_high": lambda row: int(row.client_seq_high),
+        "place": lambda row: _place(row),
     },
 )
+
+
+def _place(row: Any) -> WorkPlace | None:
+    """A session's or a log line's place (ADR 0044 decision 11); None when neither its source nor its part is known."""
+    if row.place_source_id is None and row.place_part_kind is None:
+        return None
+    return WorkPlace(
+        source_id=row.place_source_id,
+        part_kind=PartKind(row.place_part_kind) if row.place_part_kind is not None else None,
+        part_label=row.place_part_label,
+    )
+
+
+def _place_values(place: WorkPlace | None) -> dict[str, Any]:
+    return {
+        "place_source_id": place.source_id if place is not None else None,
+        "place_part_kind": place.part_kind.value if place is not None and place.part_kind is not None else None,
+        "place_part_label": place.part_label if place is not None else None,
+    }
+
+
 _mapper.register_projection(
     LaneModel,
     Lane,
@@ -171,6 +204,8 @@ def _session_values(session: Session) -> dict[str, Any]:
         "end_reason": session.end_reason.value if session.end_reason is not None else None,
         "forked_from_session_id": session.forked_from_session_id,
         "client_seq_high": session.client_seq_high,
+        "surface": session.surface,
+        **_place_values(session.place),
     }
 
 
@@ -178,9 +213,47 @@ def _key(model: Any) -> dict[str, Any]:
     return {"org_id": model.org_id, "id": model.id}
 
 
+def live_of_members_statement(org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> Select[SessionModel]:
+    """The sessions of the members that have not ended (active, idle, stale), by member, start time and id, on
+    ``sessions_live_member_ix`` (its predicate as a literal, so every plan may use it)."""
+    return (
+        select(SessionModel)
+        .where(
+            SessionModel.org_id == org_id,
+            SessionModel.member_id.in_(list(member_ids)),
+            SessionModel.state != literal_column(f"'{SessionState.ENDED.value}'"),
+        )
+        .order_by(SessionModel.member_id, SessionModel.started_at, SessionModel.id)
+    )
+
+
+def running_steps_statement(
+    org_id: uuid.UUID, member_ids: Sequence[uuid.UUID], agent_ids: Sequence[uuid.UUID]
+) -> Select[uuid.UUID, uuid.UUID | None, uuid.UUID | None]:
+    """Running steps whose responsible person or agent is among those given, by step id: one bitmap of
+    ``run_steps_assignee_ix`` and ``run_steps_agent_ix`` (the open-step predicate as a literal state)."""
+    sides: list[Any] = []
+    if member_ids:
+        sides.append(RunStepModel.assignee_member_id.in_(list(member_ids)))
+    if agent_ids:
+        sides.append(RunStepModel.assignee_agent_id.in_(list(agent_ids)))
+    return (
+        select(RunStepModel.id, RunStepModel.assignee_member_id, RunStepModel.assignee_agent_id)
+        .where(
+            RunStepModel.org_id == org_id,
+            RunStepModel.state == literal_column(f"'{StepState.RUNNING.value}'"),
+            or_(*sides) if sides else literal_column("false"),
+        )
+        .order_by(RunStepModel.id)
+    )
+
+
 @repository
-class SqlSessions(Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], SessionRepository, SessionLeases):
-    """``SessionRepository`` and coordination's ``SessionLeases``: the one writer of ``sessions``."""
+class SqlSessions(
+    Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], SessionRepository, SessionLeases, MemberSessions
+):
+    """``SessionRepository``, ``MemberSessions`` and coordination's ``SessionLeases``: the one writer of
+    ``sessions``."""
 
     async def get(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None:
         row = await self._require_session().get(SessionModel, (org_id, session_id), populate_existing=True)
@@ -305,6 +378,19 @@ class SqlSessions(Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], Session
                 if session_id not in found:
                     found.append(session_id)
         return found[:limit]
+
+    async def live_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Session]]:
+        """Each member's sessions that have not ended, by start time then id, in one read; members without one are
+        absent."""
+        if not member_ids:
+            return {}
+        found: dict[uuid.UUID, list[Session]] = {}
+        for row in await self._require_session().scalars(live_of_members_statement(org_id, sorted(set(member_ids)))):
+            if row.member_id is not None:
+                found.setdefault(row.member_id, []).append(_mapper.project(row, Session))
+        return found
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]:
         rows = await self._require_session().scalars(
@@ -691,6 +777,8 @@ def _step_values(run: ProgressRun, step: Step) -> dict[str, Any]:
         "assignee_member_id": step.assignee_member_id,
         "assignee_agent_id": step.assignee_agent_id,
         "assignee_lane_id": step.assignee_lane_id,
+        "assignee_team_id": step.assignee_team_id,
+        "accountable_member_id": step.accountable_member_id,
         "scope_patterns": list(step.scope_patterns),
         "evidence": _evidence_json(step.evidence),
         "skip_reason_text_id": text_id(step.skip_reason, "run_steps.skip_reason_text_id"),
@@ -700,6 +788,97 @@ def _step_values(run: ProgressRun, step: Step) -> dict[str, Any]:
         "active_minutes": _minutes(step.active_minutes),
         "version": step.version,
     }
+
+
+CONSULTED, INFORMED = "consulted", "informed"
+
+
+def _holder(row: Any, people: dict[uuid.UUID, uuid.UUID | None]) -> Holder:
+    if row.agent_id is not None:
+        return Holder.agent(row.agent_id, person=people.get(row.agent_id))
+    if row.team_id is not None:
+        return Holder.team(row.team_id)
+    return Holder.person(row.member_id)
+
+
+async def _step_roles(
+    session: Any, org_id: uuid.UUID, step_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[str, Holder]]]:
+    """The consulted and the informed of each step (``run_step_roles``), an agent with its person."""
+    if not step_ids:
+        return {}
+    rows = list(
+        await session.scalars(
+            select(RunStepRoleModel)
+            .where(RunStepRoleModel.org_id == org_id, RunStepRoleModel.step_id.in_(list(step_ids)))
+            .order_by(RunStepRoleModel.step_id, RunStepRoleModel.role, RunStepRoleModel.holder_id)
+        )
+    )
+    agent_ids = sorted({row.agent_id for row in rows if row.agent_id is not None})
+    people: dict[uuid.UUID, uuid.UUID | None] = {}
+    if agent_ids:
+        people = {
+            row.id: row.member_id
+            for row in await session.execute(
+                select(_agents.c.id, _agents.c.member_id).where(_agents.c.org_id == org_id, _agents.c.id.in_(agent_ids))
+            )
+        }
+    found: dict[uuid.UUID, list[tuple[str, Holder]]] = {}
+    for row in rows:
+        found.setdefault(row.step_id, []).append((row.role, _holder(row, people)))
+    return found
+
+
+def _role_row(org_id: uuid.UUID, step_id: uuid.UUID, role: str, holder: Holder) -> dict[str, Any]:
+    kind = holder.kind
+    return {
+        "org_id": org_id,
+        "step_id": step_id,
+        "role": role,
+        "member_id": holder.member_id if kind is HolderKind.PERSON else None,
+        "team_id": holder.team_id if kind is HolderKind.TEAM else None,
+        "agent_id": holder.agent_id if kind is HolderKind.AGENT else None,
+        "created_by_member_id": _ACTING_MEMBER,
+    }
+
+
+async def _write_step_roles(session: Any, org_id: uuid.UUID, steps: Sequence[Step]) -> None:
+    """The steps' consulted and informed as their difference from the stored rows: removed rows deleted (their
+    versions kept by history), new ones inserted with the acting member as who added them."""
+    if not steps:
+        return
+    stored = {
+        (row.step_id, row.role, row.holder_id)
+        for row in await session.scalars(
+            select(RunStepRoleModel).where(
+                RunStepRoleModel.org_id == org_id, RunStepRoleModel.step_id.in_([step.id for step in steps])
+            )
+        )
+    }
+    wanted: dict[tuple[uuid.UUID, str, uuid.UUID], Holder] = {}
+    for step in steps:
+        for role, holders in ((CONSULTED, step.consulted), (INFORMED, step.informed)):
+            for holder in holders:
+                wanted[(step.id, role, holder.id)] = holder
+    for step_id, role, holder_id in sorted(stored - set(wanted)):
+        await session.execute(
+            delete(RunStepRoleModel).where(
+                RunStepRoleModel.org_id == org_id,
+                RunStepRoleModel.step_id == step_id,
+                RunStepRoleModel.role == role,
+                RunStepRoleModel.holder_id == holder_id,
+            )
+        )
+    added = sorted(set(wanted) - stored)
+    if added:
+        await session.execute(
+            insert(RunStepRoleModel).values(
+                [
+                    _role_row(org_id, step_id, role, wanted[(step_id, role, holder_id)])
+                    for step_id, role, holder_id in added
+                ]
+            )
+        )
 
 
 def _run_values(run: ProgressRun) -> dict[str, Any]:
@@ -717,12 +896,14 @@ def _run_values(run: ProgressRun) -> dict[str, Any]:
         "started_at": run.started_at,
         "ended_at": run.ended_at,
         "actual_active_minutes": _minutes(run.actual_active_minutes),
+        "plan_id": run.plan_id,
     }
 
 
 @repository
-class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepository):
-    """Progress runs with their steps and step dependencies; a run and its steps are written together."""
+class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepository, RunningSteps, PlanRuns):
+    """Progress runs with their steps and step dependencies; a run and its steps are written together. Also
+    ``RunningSteps`` (the team view's running steps) and ``PlanRuns`` (a plan's runs)."""
 
     async def _runs(self, org_id: uuid.UUID, models: Sequence[ProgressRunModel]) -> list[ProgressRun]:
         if not models:
@@ -776,6 +957,7 @@ class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepo
                 if step.evidence is not None and step.evidence.get("text_id")
             ],
         )
+        roles = await _step_roles(session, org_id, step_ids)
         numbers = {step.id: step.number for step in steps}
         by_run: dict[uuid.UUID, list[Step]] = {}
         for step in steps:
@@ -792,6 +974,10 @@ class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepo
                     assignee_member_id=step.assignee_member_id,
                     assignee_agent_id=step.assignee_agent_id,
                     assignee_lane_id=step.assignee_lane_id,
+                    assignee_team_id=step.assignee_team_id,
+                    accountable_member_id=step.accountable_member_id,
+                    consulted=frozenset(holder for role, holder in roles.get(step.id, ()) if role == CONSULTED),
+                    informed=frozenset(holder for role, holder in roles.get(step.id, ()) if role == INFORMED),
                     scope_patterns=tuple(step.scope_patterns),
                     evidence=Evidence(
                         glyph=evidence["glyph"],
@@ -829,6 +1015,7 @@ class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepo
                 if model.actual_active_minutes is not None
                 else None,
                 version=model.version,
+                plan_id=model.plan_id,
             )
             for model in models
         ]
@@ -866,6 +1053,29 @@ class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepo
             )
         )
         return {run.session_id: run for run in await self._runs(org_id, models)}
+
+    async def running_steps_of(
+        self, org_id: uuid.UUID, *, member_ids: Collection[uuid.UUID], agent_ids: Collection[uuid.UUID]
+    ) -> list[tuple[uuid.UUID, uuid.UUID | None, uuid.UUID | None]]:
+        """``(step id, assignee member, assignee agent)`` of the running steps of those people and agents, by step
+        id, in one read (:func:`running_steps_statement`)."""
+        if not member_ids and not agent_ids:
+            return []
+        rows = await self._require_session().execute(
+            running_steps_statement(org_id, sorted(set(member_ids)), sorted(set(agent_ids)))
+        )
+        return [(row[0], row[1], row[2]) for row in rows]
+
+    async def runs_of_plan(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> list[ProgressRun]:
+        """Every run of the plan, any state, with its steps, by start time then id (``progress_runs_plan_ix``)."""
+        models = list(
+            await self._require_session().scalars(
+                select(ProgressRunModel)
+                .where(ProgressRunModel.org_id == org_id, ProgressRunModel.plan_id == plan_id)
+                .order_by(ProgressRunModel.started_at, ProgressRunModel.id)
+            )
+        )
+        return await self._runs(org_id, models)
 
     async def step_sites(
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
@@ -958,6 +1168,7 @@ class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepo
                     StepDependencyModel.depends_on == depends_on,
                 )
             )
+        await _write_step_roles(session, run.org_id, run.steps)
         if wanted - stored:
             await session.execute(
                 insert(StepDependencyModel),
@@ -1340,6 +1551,7 @@ class SqlSessionLog(Repository[SessionLogLineModel, tuple[uuid.UUID, uuid.UUID]]
                 commits=list(line.commits),
                 at=line.at,
                 imported=line.imported,
+                **_place_values(line.place),
             )
         )
 
@@ -1386,6 +1598,7 @@ class SqlSessionLog(Repository[SessionLogLineModel, tuple[uuid.UUID, uuid.UUID]]
                 branch=model.branch,
                 commits=tuple(model.commits),
                 imported=model.imported,
+                place=_place(model),
             ),
             sort_property="at",
         )

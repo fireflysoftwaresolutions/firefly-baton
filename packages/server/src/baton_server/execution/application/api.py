@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,7 +30,12 @@ from baton_server.execution.application.imports import SessionLogImports
 from baton_server.execution.application.ports import (
     ActivityRepository,
     DecisionRepository,
+    IdentityGateway,
+    InboxGateway,
     LaneRepository,
+    MemberSessions,
+    PlanRuns,
+    RunningSteps,
     RunRepository,
     SessionFilter,
     SessionLogRepository,
@@ -61,15 +66,27 @@ from baton_server.execution.domain.sessions import (
     WorkPlace,
     surface_of,
 )
-from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage, RunMode, Step
+from baton_server.execution.domain.work import (
+    Activity,
+    Decision,
+    Notice,
+    ProgressRun,
+    RunMessage,
+    RunMode,
+    RunState,
+    Step,
+    StepState,
+)
 from baton_server.identity.domain.events import (
     DeviceCompromised,
     DeviceRevoked,
-    MemberDeactivated,
     SessionTokensRevoked,
 )
+from baton_server.shared.kernel.assignment import Assignment, Holder
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal
 
@@ -109,6 +126,12 @@ __all__ = [
     "WorkPlace",
     "surface_of",
 ]
+
+CONNECTOR_LEASE_WARNING = (
+    "A claim your chat session holds runs out in 10 minutes unless the session calls baton again; ask your agent "
+    "to renew it if you are still working on it."
+)
+"""The inbox entry of a connector claim's lease warning (ADR 0040 decision 4)."""
 
 _NOTICE_TEXT = {
     "granted_from_queue": ("granted_from_queue", "baton: your waiting claim was granted from the queue"),
@@ -194,6 +217,61 @@ class NodeView:
     ended_at: dt.datetime | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PersonNow:
+    """What the team view shows of one person now (R31.6): the running steps they or one of their agents are
+    responsible for, by id, and each of their agents' live sessions as ``SessionRef`` bodies (agents without a live
+    session are absent). Never measured time (R36.1)."""
+
+    member_id: uuid.UUID
+    steps_running: tuple[uuid.UUID, ...] = ()
+    sessions_by_agent: Mapping[uuid.UUID, tuple[dict[str, Any], ...]] = field(
+        default_factory=dict[uuid.UUID, tuple[dict[str, Any], ...]]
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PlanStep:
+    """One step of a plan's runs as work's plans read it (who does what, distributions, ADR 0044)."""
+
+    run_id: uuid.UUID
+    item_id: uuid.UUID | None
+    step_id: uuid.UUID
+    number: int
+    name: str
+    state: str
+    kind_of_work: str | None
+    estimate_minutes: int | None
+    version: int
+    responsible: Holder | None
+    accountable: uuid.UUID | None
+    consulted: frozenset[Holder]
+    informed: frozenset[Holder]
+    project_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class PlanWork:
+    """A plan's steps, and the ids of its runs in any state (runs with no step included)."""
+
+    steps: tuple[PlanStep, ...]
+    run_ids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OpenStep:
+    """An open step a person is responsible for (the hand-over preview, R59.4)."""
+
+    step_id: uuid.UUID
+    run_id: uuid.UUID
+    name: str
+    member_id: uuid.UUID
+
+
+_OPEN_STEPS = (StepState.PENDING, StepState.RUNNING, StepState.BLOCKED, StepState.UNVERIFIED)
+_IN_FLIGHT = (RunState.RUNNING.value, RunState.BLOCKED.value)
+
+
 @service
 class ExecutionApi:
     def __init__(
@@ -210,8 +288,18 @@ class ExecutionApi:
         views: Representations,
         clock: DatabaseClock,
         imports: SessionLogImports | None = None,
+        inbox: InboxGateway | None = None,
+        member_sessions: MemberSessions | None = None,
+        running_steps: RunningSteps | None = None,
+        plan_runs: PlanRuns | None = None,
+        identity: IdentityGateway | None = None,
     ) -> None:
+        self._plan_runs = plan_runs
+        self._identity = identity
         self._imports = imports
+        self._inbox = inbox
+        self._member_sessions = member_sessions
+        self._running_steps = running_steps
         self._statuses = statuses
         self._session_log = session_log
         self.sessions = sessions
@@ -234,6 +322,18 @@ class ExecutionApi:
         await self.sessions.add_notice(
             fact.org_id, fact.session_id, kind_text[0], kind_text[1], encode("clm", fact.claim_id)
         )
+        if fact.kind == "lease_warning" and fact.member_id is not None and self._inbox is not None:
+            # Only a connector claim's own lease warns ahead (ADR 0040 decision 4): its chat may be idle, so the
+            # member hears it in the inbox as well as in the session's next answer.
+            await self._inbox.notify(
+                fact.org_id,
+                member_ids=[fact.member_id],
+                kind="notice",
+                ref_type="claim",
+                ref_id=encode("clm", fact.claim_id),
+                summary=CONNECTOR_LEASE_WARNING,
+                project_id=fact.project_id,
+            )
 
     @app_event_listener
     async def on_device_revoked(self, fact: DeviceRevoked) -> None:
@@ -251,10 +351,211 @@ class ExecutionApi:
     async def on_tokens_revoked(self, fact: SessionTokensRevoked) -> None:
         await self.sessions.end_sessions(fact.org_id, fact.session_ids, EndReason.TOKEN_REVOKED)
 
-    @app_event_listener
-    async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
-        ids = await self.sessions.live_of_member(fact.org_id, fact.member_id)
-        await self.sessions.end_sessions(fact.org_id, ids, EndReason.MEMBER_REMOVED)
+    # -- work's plans -------------------------------------------------------------------------------------------
+
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID) -> PlanWork:
+        """The steps of the plan's runs the caller may see, with their roles, and the ids of those runs."""
+        if self._plan_runs is None:
+            raise RuntimeError("execution was built without the runs of a plan")
+        visible = await self.sessions.visible_projects(principal)
+        runs = [
+            run
+            for run in await self._plan_runs.runs_of_plan(principal.org_id, plan_id)
+            if sees(principal, run.project_id, run.owner_member_id, visible)
+        ]
+        steps = tuple(
+            PlanStep(
+                run_id=run.id,
+                item_id=run.item_id,
+                step_id=step.id,
+                number=step.number,
+                name=step.name,
+                state=step.state.value,
+                kind_of_work=step.kind_of_work,
+                estimate_minutes=step.estimate_minutes,
+                version=step.version,
+                responsible=step.responsible,
+                accountable=run.accountable_of(step),
+                consulted=step.consulted,
+                informed=step.informed,
+                project_id=run.project_id,
+            )
+            for run in runs
+            for step in run.steps
+        )
+        return PlanWork(steps, tuple(run.id for run in runs))
+
+    async def move_runs_to_plan(
+        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+    ) -> list[uuid.UUID]:
+        """Runs into a plan, or out of one (None), in the caller's unit (addPlanWork, removePlanWork, supersedePlan):
+        the runs moved, in the order given; a run already there is left alone. The plan's own entry
+        (``plan.work_added``, ``plan.work_removed``, ``plan.superseded``) records the move and ``reason``, so the
+        runs write none of their own. A run the caller may not see answers 404."""
+        moved: list[uuid.UUID] = []
+        for run_id in dict.fromkeys(run_ids):
+            run = await self.runs.run(principal, run_id)
+            if run.plan_id == plan_id:
+                continue
+            based_on = run.version
+            run.plan_id = plan_id
+            run.version += 1
+            await self._run_rows.save(run, based_on)
+            moved.append(run.id)
+        return moved
+
+    async def runs_in_flight(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """The project's running and blocked runs, by id: archiving refuses while there is one (ADR 0045)."""
+        found: list[uuid.UUID] = []
+        cursor: str | None = None
+        while True:
+            page = await self._run_rows.list(
+                org_id, PageRequest.of(500, cursor), project_id=project_id, states=_IN_FLIGHT
+            )
+            found.extend(run.id for run in page.items)
+            if page.next_cursor is None:
+                return sorted(found)
+            cursor = page.next_cursor
+
+    async def assign_step_for_distribution(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        responsible: Holder | None,
+        *,
+        reason: TextField | None,
+        distribution_id: uuid.UUID,
+    ) -> Assignment:
+        """A distribution's change of one step's responsible, through the assignment rule (``via:
+        distribution``); ``step.assigned`` names the distribution."""
+        return await self.runs.assign_for_distribution(
+            principal, run_id, step_id, responsible, reason=reason, distribution_id=distribution_id
+        )
+
+    async def open_steps_of(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> list[OpenStep]:
+        """The open steps (pending, running, blocked, unverified) each member is responsible for, themselves or
+        through one of their agents or lanes (ADR 0045), in the projects, by run then step number: open steps live
+        only in running and blocked runs."""
+        wanted = set(member_ids)
+        found: list[tuple[uuid.UUID, int, OpenStep]] = []
+        for project_id in sorted(set(project_ids)):
+            cursor: str | None = None
+            while True:
+                page = await self._run_rows.list(
+                    org_id, PageRequest.of(500, cursor), project_id=project_id, states=_IN_FLIGHT
+                )
+                for run in page.items:
+                    for step in run.steps:
+                        responsible = step.responsible
+                        person = responsible.member_id if responsible is not None else None
+                        if step.state in _OPEN_STEPS and person is not None and person in wanted:
+                            found.append((run.id, step.number, OpenStep(step.id, run.id, step.name, person)))
+                if page.next_cursor is None:
+                    break
+                cursor = page.next_cursor
+        return [open_step for _, _, open_step in sorted(found, key=lambda row: (row[0], row[1]))]
+
+    async def hand_over_steps(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID,
+        receiver_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        attribution: Attribution,
+    ) -> list[uuid.UUID]:
+        """A removal's steps (D190): the open steps the member holds in other people's running and blocked runs, in
+        the projects (every project when None), go to ``receiver_id`` through the assignment rule as a handoff; the
+        runs the member owns move with the handoff itself. Answers the steps moved, by run then step number."""
+        runs: list[ProgressRun] = []
+        for project_id in sorted(project_ids) if project_ids is not None else [None]:
+            cursor: str | None = None
+            while True:
+                page = await self._run_rows.list(
+                    org_id, PageRequest.of(500, cursor), project_id=project_id, states=_IN_FLIGHT
+                )
+                runs.extend(page.items)
+                if page.next_cursor is None:
+                    break
+                cursor = page.next_cursor
+        moved: list[uuid.UUID] = []
+        for run in sorted({run.id: run for run in runs}.values(), key=lambda run: run.id):
+            if run.owner_member_id == member_id:
+                continue
+            held = [
+                step
+                for step in sorted(run.steps, key=lambda step: step.number)
+                if step.state in _OPEN_STEPS and step.responsible is not None and step.responsible.of_person(member_id)
+            ]
+            for step in held:
+                await self.runs.hand_over_step(org_id, run.id, step.id, receiver_id, attribution=attribution)
+                moved.append(step.id)
+        return moved
+
+    async def team_now(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, PersonNow]:
+        """The team view's ``now`` and ``agents`` of each member (reportTeam, R31.6): two reads for the whole team.
+        The caller has checked the reader may see the team; it renders the agents it lists."""
+        if self._member_sessions is None or self._running_steps is None:
+            raise RuntimeError("execution was built without the team view's reads")
+        wanted = list(dict.fromkeys(member_ids))
+        sessions = await self._member_sessions.live_of_members(org_id, wanted)
+        by_member: dict[uuid.UUID, dict[uuid.UUID, list[dict[str, Any]]]] = {member: {} for member in wanted}
+        agent_member: dict[uuid.UUID, uuid.UUID] = {}
+        for member, live in sessions.items():
+            for session in live:
+                by_member[member].setdefault(session.agent_id, []).append(session_ref(session))
+                agent_member[session.agent_id] = member
+        if self._identity is not None:
+            for member in wanted:  # an agent with no live session can still hold a running step
+                for agent in await self._identity.agents_of(org_id, member):
+                    agent_member.setdefault(agent, member)
+        running: dict[uuid.UUID, list[uuid.UUID]] = {member: [] for member in wanted}
+        for step_id, step_member, step_agent in await self._running_steps.running_steps_of(
+            org_id, member_ids=wanted, agent_ids=sorted(agent_member)
+        ):
+            owner = step_member if step_member in running else agent_member.get(step_agent) if step_agent else None
+            if owner is not None:
+                running[owner].append(step_id)
+        return {
+            member: PersonNow(
+                member,
+                tuple(sorted(set(running[member]))),
+                {agent: tuple(bodies) for agent, bodies in by_member[member].items()},
+            )
+            for member in wanted
+        }
+
+    async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """A deactivated member's live sessions end (``member_removed``). The handoffs context calls it from
+        ``MemberDeactivated`` once the member's claims have moved to the successor, because a session end releases
+        the claims it holds (claims.md P13)."""
+        ids = await self.sessions.live_of_member(org_id, member_id)
+        return await self.sessions.end_sessions(org_id, ids, EndReason.MEMBER_REMOVED)
+
+    async def live_runs_of_member(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[uuid.UUID]:
+        """The member's running and blocked runs, in the projects (every project when None), by id: what a removal
+        hands over with the member's other open work (R59.4, UC-22)."""
+        found: set[uuid.UUID] = set()
+        for project_id in sorted(project_ids) if project_ids is not None else [None]:
+            cursor: str | None = None
+            while True:
+                page = await self._run_rows.list(
+                    org_id,
+                    PageRequest.of(500, cursor),
+                    project_id=project_id,
+                    states=(RunState.RUNNING.value, RunState.BLOCKED.value),
+                    owner_member_id=member_id,
+                )
+                found.update(run.id for run in page.items)
+                if page.next_cursor is None:
+                    break
+                cursor = page.next_cursor
+        return sorted(found)
 
     # -- references ----------------------------------------------------------------------------------------------
 
@@ -600,6 +901,22 @@ class ExecutionApi:
             count += len(page.items)
             if page.next_cursor is None:
                 return count
+            cursor = page.next_cursor
+
+    async def live_places(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[dict[str, Any]]:
+        """Where the project's live sessions work (the note's generated part, ``NoteGenerated.places``, ADR 0047): the
+        ``WorkPlace`` body of each live session that names a place, in the sessions' order."""
+        places: list[WorkPlace] = []
+        cursor: str | None = None
+        while True:
+            page = await self._session_rows.list(
+                org_id, SessionFilter(project_id=project_id), PageRequest.of(500, cursor)
+            )
+            places.extend(
+                session.place for session in page.items if session.place is not None and not session.place.empty
+            )
+            if page.next_cursor is None:
+                return await self._views.places(org_id, places)
             cursor = page.next_cursor
 
     async def import_session_line(

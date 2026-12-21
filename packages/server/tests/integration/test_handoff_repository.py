@@ -14,12 +14,14 @@ import pytest
 from pyfly.context import ApplicationContext
 
 from baton_server.handoffs.adapters.persistence.handoffs import SqlHandoffs
-from baton_server.handoffs.application.ports import HandoffQuery, HandoffRepository
+from baton_server.handoffs.application.ports import HandoffHistory, HandoffQuery, HandoffRepository
 from baton_server.handoffs.domain.handoffs import Evidence, Handoff, HandoffState, Receiver, ReceiverKind, SenderKind
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence import positions
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 T0 = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
@@ -77,6 +79,7 @@ async def add_all(org: Any, *made: Handoff) -> None:
 
 def test_the_context_binds_the_handoff_port_to_its_repository(handoff_context: ApplicationContext) -> None:
     assert type(handoff_context.get_bean(HandoffRepository)) is SqlHandoffs
+    assert type(handoff_context.get_bean(HandoffHistory)) is SqlHandoffs  # as_of reads are injected too
 
 
 async def test_a_handoff_keeps_its_sender_context_evidence_and_carried_records_and_moves_by_version(
@@ -223,3 +226,114 @@ async def test_the_sweeper_and_the_briefing_read_due_pending_and_accepted_handof
     due = await in_unit(TransactionSettings.resolver("sweeper"), handoffs.due_organizations)
     assert organization.id in due
     assert other_organization.id not in due
+
+
+async def position_now(baton: Any, org: Any) -> int:
+    async with baton.connect() as connection:
+        return int(
+            await connection.fetchval("SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", org.id)
+        )
+
+
+async def as_of(org: Any, position: int, read: Any) -> Any:
+    async def snapshot() -> Any:
+        async with unit_session() as session:
+            moment = await positions.resolve(session, org.id, position)
+        return await read(moment)
+
+    return await in_unit(settings(org), snapshot, snapshot=True)
+
+
+async def test_a_handoff_and_its_lists_read_as_of_a_position_as_they_stood_then(
+    baton: Any, handoff_context: Any, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    item_id = uuid.uuid4()
+    first = handoff_of(organization, 11, Receiver(ReceiverKind.MEMBER, member_id=bea), item_ids=(item_id,))
+    await add_all(organization, first)
+    proposed = await position_now(baton, organization)
+
+    async def accept() -> None:
+        locked = await handoffs.lock(organization.id, first.id)
+        assert locked is not None
+        locked.state, locked.decided_at, locked.decided_by_member_id, locked.version = (
+            HandoffState.ACCEPTED,
+            T0,
+            bea,
+            2,
+        )
+        await handoffs.save(locked, based_on=1)
+
+    await run(organization, accept)
+    accepted = await position_now(baton, organization)
+    second = handoff_of(organization, 12, Receiver(ReceiverKind.MEMBER, member_id=bea))
+    await add_all(organization, second)
+    received = HandoffQuery(received_by_member=bea)
+
+    async def read(moment: Any) -> tuple[Any, ...]:
+        found = await handoffs.get(organization.id, first.id, moment=moment)
+        later = await handoffs.get(organization.id, second.id, moment=moment)
+        page = await handoffs.list(organization.id, received, PageRequest(limit=1), moment=moment)
+        return found, later, page
+
+    then, missing, page_then = await as_of(organization, proposed, read)
+    assert then is not None
+    assert (then.state, then.item_ids, then.version) == (HandoffState.PROPOSED, (item_id,), 1)
+    assert missing is None  # the second did not exist then
+    assert [handoff.id for handoff in page_then.items] == [first.id]
+    assert page_then.next_cursor is None
+    _, _, page_accepted = await as_of(organization, accepted, read)
+    assert [(handoff.id, handoff.state) for handoff in page_accepted.items] == [(first.id, HandoffState.ACCEPTED)]
+    _, _, page_now = await as_of(organization, await position_now(baton, organization), read)
+    assert [handoff.id for handoff in page_now.items] == [second.id]  # newest first, a page of one
+    assert page_now.next_cursor is not None
+    rest = await as_of(
+        organization,
+        await position_now(baton, organization),
+        lambda moment: handoffs.list(organization.id, received, PageRequest.of(1, page_now.next_cursor), moment=moment),
+    )
+    assert [handoff.id for handoff in rest.items] == [first.id]
+
+
+async def test_a_save_replaces_the_carried_claims_by_their_difference_and_keeps_the_rest(
+    baton: Any, handoff_context: Any, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    kept, ended, item_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    made = handoff_of(
+        organization, 21, Receiver(ReceiverKind.MEMBER, member_id=bea), claim_ids=(kept, ended), item_ids=(item_id,)
+    )
+    await add_all(organization, made)
+    async with baton.connect() as connection:
+        before = await connection.fetchval(
+            "SELECT sys_from_txn FROM baton.handoff_items WHERE org_id = $1 AND handoff_id = $2 AND ref_id = $3",
+            organization.id,
+            made.id,
+            kept,
+        )
+    carried = uuid.uuid4()
+
+    async def accept() -> None:
+        locked = await handoffs.lock(organization.id, made.id)
+        assert locked is not None
+        locked.state, locked.decided_at, locked.decided_by_member_id, locked.version = (
+            HandoffState.ACCEPTED,
+            T0,
+            bea,
+            2,
+        )
+        locked.claim_ids = tuple(sorted((kept, carried)))  # the handover carried these under the scope locks
+        await handoffs.save(locked, based_on=1)
+
+    await run(organization, accept)
+    found = await run(organization, lambda: handoffs.get(organization.id, made.id))
+    assert found is not None
+    assert (set(found.claim_ids), found.item_ids, found.state) == ({kept, carried}, (item_id,), HandoffState.ACCEPTED)
+    async with baton.connect() as connection:
+        after = await connection.fetchval(
+            "SELECT sys_from_txn FROM baton.handoff_items WHERE org_id = $1 AND handoff_id = $2 AND ref_id = $3",
+            organization.id,
+            made.id,
+            kept,
+        )
+    assert after == before  # the claim it still carries kept its version

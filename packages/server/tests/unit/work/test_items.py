@@ -6,6 +6,19 @@ import uuid
 import pytest
 
 from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.assignment import Actor as Actor_
+from baton_server.shared.kernel.assignment import (
+    Assignment,
+    Candidate,
+    Change,
+    Channel,
+    Holder,
+    How,
+    Unit,
+    UnitKind,
+    Via,
+    decide,
+)
 from baton_server.shared.kernel.errors import (
     Conflict,
     Forbidden,
@@ -385,17 +398,31 @@ def test_leaving_a_field_out_keeps_it() -> None:
     assert work.due_date == dt.date(2027, 1, 1)
 
 
-def test_delegating_names_a_teammate_and_releases_the_holders_lock() -> None:
+def _decided(work: WorkItem, to: Holder | None, *, lock_holder: uuid.UUID | None, via: Via) -> Assignment:
+    unit = Unit(UnitKind.ITEM, How("/items/x"), responsible=work.responsible, lock_holder=lock_holder)
+    candidate = Candidate(to, teammate=True) if to is not None else None
+    return decide(
+        Actor_(ANA, Channel.PERSON, maintainer=True), unit, Change(responsible=candidate, reason=WHY, via=via)
+    )
+
+
+def test_handing_work_over_under_the_holders_lock_releases_it_and_returns_the_item_to_ready() -> None:
     work = started()
-    outcome = work.delegate(to_member_id=BEN, actor=contributor, lock_holder=ANA, reason=text(WHY), based_on=2, now=NOW)
+    assignment = _decided(work, Holder.person(BEN), lock_holder=ANA, via=Via.DELEGATE)
+    outcome = work.assign(assignment, based_on=2, now=NOW, reason=text(WHY))
     assert (work.assignee_member_id, work.state, outcome.lock) == (BEN, ItemState.READY, LockAction.RELEASE)
-    assert outcome.events[0].type == "item.delegated"
-    with pytest.raises(Forbidden):
-        work.delegate(
-            to_member_id=ANA,
-            actor=Actor(uuid.uuid4(), ProjectRole.CONTRIBUTOR),
-            lock_holder=None,
-            reason=text(WHY),
-            based_on=3,
-            now=NOW,
-        )
+    assert [event.type for event in outcome.events] == ["item.delegated", "item.transitioned"]
+    assert (outcome.events[0].payload["to_member"], outcome.events[0].payload["via"]) == (str(BEN), "delegate")
+    assert outcome.events[1].payload["event"] == "delegate"
+
+
+def test_an_agent_holds_work_with_its_person_and_a_closed_item_is_reopened_first() -> None:
+    work = item()
+    agent = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
+    assignment = _decided(work, Holder.agent(agent, person=BEN), lock_holder=None, via=Via.ASSIGN)
+    outcome = work.assign(assignment, based_on=1, now=NOW)
+    assert (work.assignee_agent_id, work.assignee_member_id, outcome.lock) == (agent, BEN, None)
+    assert (outcome.events[0].payload["to_agent"], outcome.events[0].payload["to_member"]) == (str(agent), str(BEN))
+    work.transition(ItemEvent.CANCEL, actor=contributor, lock_holder=None, based_on=2, now=NOW, reason=text(WHY))
+    with pytest.raises(TransitionNotAllowed):
+        work.assign(_decided(work, Holder.person(ANA), lock_holder=None, via=Via.ASSIGN), based_on=3, now=NOW)

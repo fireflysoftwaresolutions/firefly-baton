@@ -2,14 +2,20 @@
 
 import datetime as dt
 import uuid
+from typing import cast
 
 import pytest
+from pyfly.container import Provider
 
 from baton_protocol.ids import encode
 from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered
 from baton_server.inbox.application.api import InboxApi
+from baton_server.inbox.application.bodies import InboxBodies
+from baton_server.inbox.application.ports import StepApprovalFacts
 from baton_server.inbox.application.services import InboxDeps, InboxService
-from baton_server.inbox.domain.events import TeamAssignmentTaken
+from baton_server.inbox.application.step_approvals import StepApprovalService
+from baton_server.inbox.application.takes import TakeRequests
+from baton_server.inbox.domain.events import TakeAccepted, TeamAssignmentTaken
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import RequestState
 from baton_server.journal.application.api import Entry
@@ -20,7 +26,14 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, NotFound
 from baton_server.shared.kernel.facts import FactBus
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
-from packages.server.tests.unit.inbox.fakes import Directory, MemoryInbox, MemoryMentions, MemoryRequests
+from packages.server.tests.unit.inbox.fakes import (
+    Directory,
+    MemoryInbox,
+    MemoryMentions,
+    MemoryRequests,
+    StepFacts,
+    StepLedger,
+)
 from packages.server.tests.unit.portfolio.fakes import (
     FixedNoteFacts,
     MemoryBindings,
@@ -33,6 +46,18 @@ from packages.server.tests.unit.portfolio.fakes import (
     MemorySources,
     journal,
 )
+from packages.server.tests.web.support import FakeReferences
+
+
+def given[T](value: T) -> Provider[T]:
+    """pyfly's ``Provider`` of one ready object, as the services receive it."""
+
+    class Ready:
+        def get(self) -> T:
+            return value
+
+    return cast("Provider[T]", Ready())
+
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -93,18 +118,31 @@ class Harness:
             self.taken.append(fact)
 
         self.bus.subscribe(TeamAssignmentTaken, remember)
-        self.service = InboxService(
-            InboxDeps(
-                requests=MemoryRequests(),
-                inbox=self.inbox,
-                mentions=self.mentions,
-                directory=self.directory,
-                portfolio=PortfolioApi(self.portfolio),
-                journal=self.journal,
-                clock=self.clock,
-                bus=self.bus,
-            )
+        self.requests = MemoryRequests()
+        deps = InboxDeps(
+            requests=self.requests,
+            inbox=self.inbox,
+            mentions=self.mentions,
+            directory=self.directory,
+            portfolio=PortfolioApi(self.portfolio),
+            journal=self.journal,
+            clock=self.clock,
+            bus=self.bus,
         )
+        self.service = InboxService(deps)
+        self.facts, self.ledger = StepFacts(), StepLedger()
+        self.steps = StepApprovalService(deps, self.service, given(cast("StepApprovalFacts", self.facts)), self.ledger)
+        self.takes = TakeRequests(deps, self.service)
+        self.accepted: list[TakeAccepted] = []
+
+        async def accepted(fact: TakeAccepted) -> None:
+            self.accepted.append(fact)
+
+        self.bus.subscribe(TakeAccepted, accepted)
+        self.references = FakeReferences()
+        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+            self.references.person(member, name)
+        self.api = InboxApi(self.service, self.steps, self.takes, InboxBodies(self.references, self.directory))
         self.project = uuid.UUID(int=0)
 
     async def setup(self, visibility: str = "organization") -> None:
@@ -304,7 +342,7 @@ async def test_the_author_is_not_notified_of_their_own_mention(harness: Harness)
 
 async def test_a_rejected_result_lands_in_its_producers_inbox(harness: Harness) -> None:
     result_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-7e5017000001")
-    await InboxApi(harness.service).on_result_rejected(
+    await harness.api.on_result_rejected(
         ResultRejected(
             org_id=ORG,
             result_id=result_id,
@@ -326,7 +364,7 @@ async def test_a_rejected_result_lands_in_its_producers_inbox(harness: Harness) 
 
 
 async def test_closing_a_reference_ends_every_open_copy_and_names_who_took_it(harness: Harness) -> None:
-    api = InboxApi(harness.service)
+    api = harness.api
     for member in (ANA, BEN):
         await api.notify(
             ORG,
@@ -346,7 +384,7 @@ async def test_closing_a_reference_ends_every_open_copy_and_names_who_took_it(ha
 
 async def test_a_new_device_lands_in_its_members_inbox_with_its_host_and_network_sanitized(harness: Harness) -> None:
     device_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-de0000000001")
-    await InboxApi(harness.service).on_device_registered(
+    await harness.api.on_device_registered(
         DeviceRegistered(
             org_id=ORG,
             member_id=ANA,
@@ -372,7 +410,7 @@ async def test_a_new_device_lands_in_its_members_inbox_with_its_host_and_network
 async def test_a_connector_token_ending_in_seven_days_lands_in_its_members_inbox(harness: Harness) -> None:
     device_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-de0000000002")
     ends = dt.datetime(2026, 12, 28, 9, 30, tzinfo=dt.UTC)
-    await InboxApi(harness.service).on_connector_token_expiring(
+    await harness.api.on_connector_token_expiring(
         ConnectorTokenExpiring(org_id=ORG, member_id=BEN, device_id=device_id, token_id=uuid.uuid4(), expires_at=ends)
     )
     [item] = (await harness.service.list_inbox(principal(BEN), limit=None, cursor=None)).items

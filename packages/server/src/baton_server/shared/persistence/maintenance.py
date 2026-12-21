@@ -12,7 +12,10 @@ in ``claims_history``; the coordination context runs that cleanup with its journ
 
 Journal partitions are created three months ahead and dropped once retention left them empty, through the
 security-definer functions; the journal's own retention (a checkpoint, then ``baton_journal_apply_retention`` per
-chain) is the journal context's job, through its ``RetentionGateway``.
+chain) is the journal context's job, through its ``RetentionGateway``. History rows and journal positions follow each
+organization's own retention (``baton_history_apply_retention``, ADR 0036): history partitions hold every
+organization's month, so the daily job removes one organization's ended versions in batches, and the month is dropped
+once every organization emptied it; nothing is removed under a legal hold.
 
 The methods carry their schedules (pyfly ``@scheduled`` with a cluster lock, so one replica runs each tick), and
 :class:`MaintenanceJobs` is a ``@service`` bean; each batch is one pyfly unit (``TransactionTemplate``) with the
@@ -57,6 +60,8 @@ CLEANUPS: tuple[Cleanup, ...] = (
     Cleanup("active_intervals", "last_event_at", JOURNAL_RETENTION),
     Cleanup("device_authorizations", "expires_at", timedelta(days=1), per_organization=False),
     Cleanup("console_login_attempts", "created_at", timedelta(minutes=10), per_organization=False),
+    Cleanup("console_pending_sign_ins", "expires_at", timedelta(0), per_organization=False),
+    Cleanup("person_confirmations", "expires_at", timedelta(days=1)),
 )
 
 _ORGANIZATIONS = text("SELECT baton.baton_organizations()")
@@ -65,6 +70,8 @@ _JOURNAL_CUTOFF = text(
     "FROM baton.organizations o WHERE o.id = :org_id"
 )
 _ENSURE_PARTITIONS = text("SELECT baton.baton_journal_ensure_partitions(:months_ahead)")
+_LEGAL_HOLD = text("SELECT o.legal_hold FROM baton.organizations o WHERE o.id = :org_id")
+_HISTORY_RETENTION = text("SELECT baton.baton_history_apply_retention(:org_id, :batch_size)")
 _DROP_EMPTY_PARTITIONS = text("SELECT baton.baton_journal_drop_empty_partitions()")
 
 
@@ -120,6 +127,38 @@ class MaintenanceJobs:
         created = await _in_unit(system, ensure)
         dropped = await _in_unit(system, drop)
         return created, dropped
+
+    @scheduled(cron="47 3 * * *", lock=True)
+    async def remove_expired_history(self) -> int:
+        """Each organization's history rows and journal positions older than its retention, a batch per unit until
+        a batch removes nothing; an organization under a legal hold keeps them (the definer function refuses)."""
+        removed = 0
+        organizations = await _in_unit(
+            TransactionSettings.resolver("history-retention"), self._organizations, read_only=True
+        )
+        for org_id in organizations:
+            settings = TransactionSettings.system(org_id, "history-retention")
+
+            async def held(org_id: uuid.UUID = org_id) -> bool:
+                async with unit_session() as session:
+                    return bool((await session.execute(_LEGAL_HOLD, {"org_id": org_id})).scalar_one_or_none())
+
+            if await _in_unit(settings, held, read_only=True):
+                continue
+            while True:
+
+                async def batch(org_id: uuid.UUID = org_id) -> int:
+                    async with unit_session() as session:
+                        result = await session.execute(
+                            _HISTORY_RETENTION, {"org_id": org_id, "batch_size": self._batch_size}
+                        )
+                        return int(result.scalar_one())
+
+                deleted = await _in_unit(settings, batch)
+                removed += deleted
+                if deleted == 0:
+                    break
+        return removed
 
     async def _clean(self, cleanups: list[Cleanup]) -> int:
         removed = 0

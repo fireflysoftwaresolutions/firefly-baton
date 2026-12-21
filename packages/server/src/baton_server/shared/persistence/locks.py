@@ -10,7 +10,9 @@ command"; claims.md, "Scopes and lock keys"):
 4. the live lock, ``hashtextextended('baton:live', 0)``, last (the live event writer, at commit).
 
 The work item dependency lock, ``hashtextextended('baton:deps:' || org_id, 0)``, is taken before the dependency
-rows it guards. Keys are computed by PostgreSQL, so they are the keys ``claims_scope_key_ck`` checks.
+rows it guards; a board's limits lock, ``hashtextextended('baton:board:' || org_id || ':' || scope_id, 0)``, before
+its limit rows, which a board with no limits yet does not have to lock. Keys are computed by PostgreSQL, so they are
+the keys ``claims_scope_key_ck`` checks.
 
 pyfly has no advisory-lock API for a business transaction (its ``PostgresAdvisoryLock`` is a session lock for
 scheduled jobs), so the locks are statements on the unit's session: a repository passes ``self._require_session()``,
@@ -42,6 +44,10 @@ _LOCK_PARK = text(
     "CAST(:member_id AS text) || ':' || CAST(:project_id AS text), 0))"
 )
 _LOCK_DEPENDENCIES = text("SELECT pg_advisory_xact_lock(hashtextextended('baton:deps:' || CAST(:org_id AS text), 0))")
+_LOCK_BOARD = text(
+    "SELECT pg_advisory_xact_lock(hashtextextended('baton:board:' || CAST(:org_id AS text) || ':' || "
+    "CAST(:scope_id AS text), 0))"
+)
 _LOCK_LIVE = text("SELECT pg_advisory_xact_lock(hashtextextended('baton:live', 0))")
 
 MAX_SCOPES = 50
@@ -94,6 +100,12 @@ async def lock_park(session: AsyncSession, org_id: uuid.UUID, member_id: uuid.UU
 async def lock_dependencies(session: AsyncSession, org_id: uuid.UUID) -> None:
     """The organization's work item dependency lock (edges cross projects, so one key per organization)."""
     await session.execute(_LOCK_DEPENDENCIES, {"org_id": _uuid(org_id, "org_id")})
+
+
+async def lock_board(session: AsyncSession, org_id: uuid.UUID, scope_id: uuid.UUID) -> None:
+    """A board's limits lock (a project's, a plan's or a team's): two replacements of one board's limits take turns,
+    the first ones too."""
+    await session.execute(_LOCK_BOARD, {"org_id": _uuid(org_id, "org_id"), "scope_id": _uuid(scope_id, "scope_id")})
 
 
 async def lock_live(session: AsyncSession) -> None:

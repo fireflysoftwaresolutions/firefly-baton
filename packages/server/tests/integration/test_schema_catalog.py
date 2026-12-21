@@ -22,6 +22,7 @@ ORGANIZATION_PREDICATE = "(id = (NULLIF(current_setting('baton.org_id'::text, tr
 NO_TENANT_POLICY = {
     "device_authorizations",  # rows exist before an organization is known
     "console_login_attempts",  # the same, for console sign-in
+    "console_pending_sign_ins",  # a sign-in before its person chose an organization (D160)
     "alembic_version",  # the schema version, read at startup
 }
 
@@ -32,6 +33,9 @@ REFERENCE_EXCEPTIONS = {
     ("mentions", "source_id"),
     ("handoff_items", "ref_id"),
     ("requests", "addressee_id"),  # generated from to_member_id, to_team_id and to_agent_id, each with its key
+    ("work_item_roles", "holder_id"),  # generated from member_id, team_id and agent_id, each with its key
+    ("run_step_roles", "holder_id"),  # the same, for a step
+    ("board_wip_limits", "scope_id"),  # generated from project_id, plan_id and team_id, each with its key
     ("idempotency_keys", "principal_id"),
     # attribution of the journal, the trace graph, search documents and import records
     ("journal_entries", "activity_id"),
@@ -119,6 +123,18 @@ REFERENCE_EXCEPTIONS = {
     ("corpus_entries", "added_by_lane_id"),
     ("corpus_entries", "added_by_service_account_id"),
     ("corpus_entries", "added_by_on_behalf_member_id"),
+    ("projects", "archived_by_agent_id"),
+    ("projects", "archived_by_device_id"),
+    ("projects", "archived_by_session_id"),
+    ("projects", "archived_by_lane_id"),
+    ("projects", "archived_by_service_account_id"),
+    ("projects", "archived_by_on_behalf_member_id"),
+    ("lessons", "recorded_by_agent_id"),
+    ("lessons", "recorded_by_device_id"),
+    ("lessons", "recorded_by_session_id"),
+    ("lessons", "recorded_by_lane_id"),
+    ("lessons", "recorded_by_service_account_id"),
+    ("lessons", "recorded_by_on_behalf_member_id"),
     # transactions, not rows: an entry names its transaction, whose position row retention prunes (ADR 0036)
     ("journal_entries", "txn_id"),
     ("journal_transactions", "txn_id"),
@@ -131,6 +147,7 @@ DEFINER_FUNCTIONS = {
     ("baton_resolve_console_session", "baton_resolver"),
     ("baton_organization_by_slug", "baton_resolver"),
     ("baton_organizations", "baton_resolver"),
+    ("baton_sign_in_memberships", "baton_resolver"),
     ("baton_due_organizations", "baton_resolver"),
     ("baton_search_documents", "baton_search"),
     ("baton_search_titles", "baton_search"),
@@ -145,6 +162,7 @@ DEFINER_FUNCTIONS = {
     ("baton_commit_position", "baton_owner"),
     ("baton_history_copy", "baton_owner"),
     ("baton_erase_member_history", "baton_owner"),
+    ("baton_history_apply_retention", "baton_owner"),
 }
 
 JOURNAL_TABLES = ("journal_chains", "journal_heads", "journal_entries", "journal_paths", "journal_checkpoints")
@@ -202,6 +220,7 @@ async def test_lookup_roles_read_through_select_only_policies(baton: Any) -> Non
             "requests",
             "journal_heads",
             "journal_checkpoints",
+            "members",  # a pending sign-in's memberships across organizations (baton_sign_in_memberships)
         },
         "search_read": {"search_documents", "journal_paths"},
     }

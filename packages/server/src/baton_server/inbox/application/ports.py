@@ -13,11 +13,13 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.requests import Request, RequestState
+from baton_server.ledger.application.api import EvidenceKind, Verdict
 from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal
 
 
 class Direction(StrEnum):
@@ -37,12 +39,39 @@ class RequestQuery:
     project_id: uuid.UUID | None = None
 
 
+class DuplicateTakeRequest(Exception):  # noqa: N818 - named for the refusal, as the kernel's errors are
+    """Another open take request of the same requester and unit was stored first (``requests_take_open_uq``): the
+    repository's ``add`` raises it in place of the unique violation, so a race answers as the limit does."""
+
+
 class RequestRepository(Protocol):
     async def get(self, org_id: uuid.UUID, request_id: uuid.UUID) -> Request | None: ...
-    async def add(self, request: Request) -> None: ...
+    async def add(self, request: Request) -> None:
+        """Insert; a second open take request of one requester and unit raises ``DuplicateTakeRequest``."""
+        ...
+
     async def save(self, request: Request, *, based_on: int) -> None: ...
     async def list(self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest) -> Page[Request]:
         """Newest first by ``(created_at, id)``; with no direction, both sent and received."""
+        ...
+
+    async def open_about(self, org_id: uuid.UUID, subject_ref: str) -> Sequence[Request]:
+        """The open requests about one subject (a run step's approval requests, ``step:<stp_ id>``), oldest first."""
+        ...
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[Request]:
+        """The open take requests one requester sent in a project: a person's own (no agent) or one agent's
+        (``requests_take_requester_ix``), oldest first."""
+        ...
+
+    async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """Every open take request of a project, oldest first (an archive withdraws them)."""
+        ...
+
+    async def open_step_approvals(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """The project's open requests of kind approval whose subject is a run step, oldest first."""
         ...
 
     async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> Sequence[Request]:
@@ -133,3 +162,70 @@ class Directory(Protocol):
         ...
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+
+
+# -- run step approvals (D115, ADR 0042 decision 10, ADR 0043) ------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class StepApprovalState:
+    """What the inbox needs of a run step that waits for its approvals, as the execution context's playbook runs
+    know it: who may approve (a project role, or ``requester`` for the member who started the run), what counts as
+    evidence (checks, or the step's results where it requires no check, D124) and how many approvals are missing."""
+
+    step_id: uuid.UUID
+    run_id: uuid.UUID
+    project_id: uuid.UUID | None
+    owner_member_id: uuid.UUID
+    """The run's owner: the ``from`` of the requests baton opens, with trust system, and who gets their notices."""
+    label: str
+    """The step as the run names it (``6. Review and approve``), sanitized into fixed words."""
+    role: str
+    """``requester`` or a project role (``maintainer``, ``contributor``)."""
+    requester_member_id: uuid.UUID | None
+    kind_of_work: str | None
+    requires_checks: bool
+    approvals_needed: int
+    """Approvals still missing; 0 once the step has them."""
+    running: bool
+
+
+class StepApprovalFacts(Protocol):
+    """The execution context's playbook runs, which own each step's approval facts (bound by the playbook-runs
+    step; resolved only when a step approval request exists or is opened)."""
+
+    async def step_approval(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalState | None:
+        """The step's approval facts; None for a step that is not a playbook run's step."""
+        ...
+
+
+class StepLedger(Protocol):
+    """The ledger context's step approvals (``ledger.application.api.LedgerApi``)."""
+
+    async def approve_step(
+        self,
+        principal: Principal,
+        *,
+        step_id: uuid.UUID,
+        run_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        producer_member_id: uuid.UUID | None,
+        producer_session_id: uuid.UUID | None,
+        verdict: Verdict,
+        evidence: Sequence[uuid.UUID],
+        reason: str | None,
+        covers_version: int | None,
+        session_id: uuid.UUID | None,
+        evidence_kind: EvidenceKind,
+        requires_checks: bool | None,
+        as_person: bool,
+    ) -> Mapping[str, Any]:
+        """The approval or rejection as the contract's ``Approval``; 409 ``self-approval`` for a producer."""
+        ...
+
+    async def step_producers(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
+        """The members and sessions that produced the step's results or the checks on them."""
+        ...

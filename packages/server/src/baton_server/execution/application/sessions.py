@@ -7,6 +7,7 @@ are the database's (``DatabaseClock``), never the process clock.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -83,6 +84,9 @@ class SessionStartRequest:
     hooks_state: str = "unknown"
     forked_from: uuid.UUID | None = None
     place: WorkPlace | None = None
+    project_id: uuid.UUID | None = None
+    """The project the session is started for: one the member may see; its place and its repository are sources of
+    it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +189,8 @@ class SessionService(ConsoleSessionStarter):
             raise Forbidden("The claims scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
         now = await self._clock.now()
         project = await self._projects.resolve(principal, request.remote, request.path) if request.remote else None
+        if request.project_id is not None:
+            project = await self._named(principal, request.project_id, project)
         place, project = await self._place(principal, request.place, project)
         if request.host_session_id is not None:
             existing = await self._sessions.find_live(
@@ -236,11 +242,31 @@ class SessionService(ConsoleSessionStarter):
         token = await self._issue(principal, session)
         return StartedSession(session, token, False, project, adoption)
 
+    async def _named(self, principal: Principal, project_id: uuid.UUID, found: SessionProject | None) -> SessionProject:
+        """The project a start names: unknown and invisible projects answer the same 404 (R1.5); a repository remote
+        the start also sends must be a source of it."""
+        if project_id not in await self._projects.visible(principal):
+            raise NotFound("project")
+        source_id = found.source_id if found is not None else None
+        if found is not None and found.project_id != project_id:
+            ref = None
+            if found.source_id is not None:
+                ref = (await self._projects.source_refs(principal.org_id, [found.source_id])).get(found.source_id)
+            if ref is None or project_id not in ref.project_ids:
+                raise ValidationFailed(
+                    "The repository is not a source of the named project.",
+                    errors=[("/project", "the repository is a source of another project")],
+                )
+        keys = await self._projects.keys(principal.org_id, [project_id])
+        lease_time = await self._projects.lease_time(principal.org_id, project_id)
+        return SessionProject(project_id, source_id, keys.get(project_id, ""), lease_time)
+
     async def _place(
         self, principal: Principal, place: WorkPlace | None, project: SessionProject | None
     ) -> tuple[WorkPlace | None, SessionProject | None]:
-        """A session's place names a source of its project (ADR 0044 decision 11). A session that found no project
-        from a repository remote works in the one visible project its place's source is bound to, if there is one."""
+        """A session's place names a source of its project (ADR 0044 decision 11), which becomes the session's source
+        when its project came without one. A session that found no project from a repository remote or a named
+        project works in the one visible project its place's source is bound to, if there is one."""
         if place is None or place.source_id is None:
             return place, project
         ref = await self._source(principal, place.source_id)
@@ -250,6 +276,8 @@ class SessionService(ConsoleSessionStarter):
                     "The place's source is not a source of the session's project.",
                     errors=[("/place/source", "not bound to the project")],
                 )
+            if project.source_id is None:
+                project = dataclasses.replace(project, source_id=ref.id)
             return place, project
         visible = ref.project_ids & await self._projects.visible(principal)
         if len(visible) != 1:

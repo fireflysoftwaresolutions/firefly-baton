@@ -17,9 +17,11 @@ from typing import Any
 
 from pyfly.container import component, service
 
+from baton_protocol.ids import encode
+from baton_protocol.problems import ProblemType
 from baton_server.identity.application.api import require_recent_sign_in
 from baton_server.journal.application.api import ClientInfo, Journal
-from baton_server.portfolio.application.access import ProjectAccess, require_scope
+from baton_server.portfolio.application.access import ProjectAccess, require_person, require_scope
 from baton_server.portfolio.application.ports import (
     BindingRepository,
     BoundSource,
@@ -38,6 +40,7 @@ from baton_server.portfolio.application.ports import (
     ProjectQuery,
     ProjectRepository,
     SourceRepository,
+    WorkInFlight,
 )
 from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
@@ -76,7 +79,7 @@ from baton_server.portfolio.domain.sources import (
 )
 from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, parse_enum
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.facts import FactBus, FactPublisher
 from baton_server.shared.kernel.ids import uuid7
@@ -179,6 +182,7 @@ class PortfolioDeps:
     progress: InitiativeProgressSource | None = None
     mentions: Mentions | None = None
     bus: FactPublisher = field(default_factory=FactBus)
+    in_flight: WorkInFlight | None = None
 
 
 def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list[DomainEvent]:
@@ -301,8 +305,16 @@ class PortfolioService:
         reason: str | None = None,
     ) -> ProjectView:
         project, role = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        require_person(principal, console_path=f"/projects/{project.key}/settings", command="baton project set")
         if not isinstance(changes.team_id, Unset):
             await self._require_team(principal.org_id, changes.team_id)
+        narrowed = not isinstance(changes.visibility, Unset) and changes.visibility == "team"
+        if narrowed and project.visibility.value == "organization" and not (reason and len(reason.strip()) >= 10):
+            raise ValidationFailed(
+                "Narrowing a project to its team needs a reason of at least 10 characters.",
+                errors=[("/reason", "at least 10 characters")],
+                slug=ProblemType.REASON_REQUIRED,
+            )
         stored = project.version
         events = project.change(changes, based_on=based_on)
         why = await self._optional_text(principal, "reason", reason, REASON_LIMIT)
@@ -312,16 +324,51 @@ class PortfolioService:
             await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project.id))
         return await self._view(principal, project, role)
 
-    async def archive_project(self, principal: Principal, project_id: uuid.UUID) -> ProjectView:
-        return await self._set_archived(principal, project_id, archived=True)
+    async def archive_project(
+        self, principal: Principal, project_id: uuid.UUID, reason: str | None = None
+    ) -> ProjectView:
+        return await self._set_archived(principal, project_id, archived=True, reason=reason)
 
-    async def unarchive_project(self, principal: Principal, project_id: uuid.UUID) -> ProjectView:
-        return await self._set_archived(principal, project_id, archived=False)
+    async def unarchive_project(
+        self, principal: Principal, project_id: uuid.UUID, reason: str | None = None
+    ) -> ProjectView:
+        return await self._set_archived(principal, project_id, archived=False, reason=reason)
 
-    async def _set_archived(self, principal: Principal, project_id: uuid.UUID, *, archived: bool) -> ProjectView:
+    async def _set_archived(
+        self, principal: Principal, project_id: uuid.UUID, *, archived: bool, reason: str | None
+    ) -> ProjectView:
+        """A reason of 10 to 500 characters; archiving refuses work in flight with 409 ``work-in-flight`` naming
+        it (held claims, item locks, running or blocked runs) and changes nothing (R58.4, D145); never through a
+        token an agent holds."""
         project, role = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        require_person(principal, console_path=f"/projects/{project.key}/settings", command="baton project archive")
+        if reason is None or not 10 <= len(reason.strip()) <= 500:
+            raise ValidationFailed(
+                "Archiving or unarchiving a project needs a reason of 10 to 500 characters.",
+                errors=[("/reason", "10 to 500 characters")],
+                slug=ProblemType.REASON_REQUIRED,
+            )
+        if archived and not project.archived and self._d.in_flight is not None:
+            blocking = await self._d.in_flight.blocking(principal.org_id, project_id)
+            if not blocking.empty:
+                raise Conflict(
+                    ProblemType.WORK_IN_FLIGHT,
+                    "The project has work in flight: release its claims and locks and finish or hand over its runs.",
+                    extensions={
+                        "blocking": {
+                            "claims": [encode("clm", claim) for claim in blocking.claims],
+                            "locks": list(blocking.locks),
+                            "runs": [encode("run", run) for run in blocking.runs],
+                        }
+                    },
+                )
+        why = await self._text(principal, "reason", reason, 500)
         stored = project.version
-        events = project.archive(await self._d.clock.now()) if archived else project.unarchive()
+        events = (
+            project.archive(await self._d.clock.now(), reason=why, by=principal.attribution())
+            if archived
+            else project.unarchive(reason=why)
+        )
         await self._d.projects.save(project, based_on=stored)
         await self._record(principal, ChainRef.project(project.id), events, project_id=project.id)
         await self._d.bus.publish(ProjectArchived(principal.org_id, project.id, archived))
@@ -378,6 +425,18 @@ class PortfolioService:
         """The project's git repositories, in the order they were bound (the first is where its merges land)."""
         bound = await self._d.bindings.live_for_project(org_id, project_id)
         return [b.source.id for b in bound if b.source.kind is SourceKind.GIT]
+
+    async def sources_with_bindings(
+        self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]
+    ) -> list[tuple[Source, frozenset[uuid.UUID]]]:
+        """Each known source with the projects its live bindings name, in the order asked; unknown ids are left out."""
+        found: list[tuple[Source, frozenset[uuid.UUID]]] = []
+        for source_id in dict.fromkeys(source_ids):
+            source = await self._d.sources.get(org_id, source_id)
+            if source is not None:
+                bindings = await self._d.bindings.live_for_source(org_id, source_id)
+                found.append((source, frozenset(binding.project_id for binding in bindings)))
+        return found
 
     async def bind_source(
         self,

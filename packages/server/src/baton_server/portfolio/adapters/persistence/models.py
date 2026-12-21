@@ -12,9 +12,9 @@ import uuid
 from typing import Any
 
 from pyfly.data.relational.sqlalchemy import Base, UtcDateTime
-from sqlalchemy import ARRAY, Boolean, Date, FetchedValue, Integer, PrimaryKeyConstraint, Text, Uuid
+from sqlalchemy import ARRAY, Boolean, Date, FetchedValue, Integer, PrimaryKeyConstraint, Text, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 
 from baton_server.shared.persistence.types import TextRange
 
@@ -63,6 +63,20 @@ class ProjectModel(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    time_zone: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_item_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    open_to_take_default: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    archived_from_status: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archived_reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    archived_by_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    archived_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class SourceBindingModel(Base):
@@ -118,6 +132,7 @@ class NoteSectionModel(Base):
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class InitiativeModel(Base):
@@ -307,3 +322,24 @@ class CorpusEntryModel(Base):
     added_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class MilestoneModel(Base):
+    __tablename__ = "milestones"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    name: Mapped[str] = mapped_column(Text)
+    due_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    description_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    state: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    closed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+    # The list's sort key (due date, none last), never stored: what a page's cursor carries.
+    due_key: Mapped[dt.date] = column_property(func.coalesce(due_date, dt.date(9999, 12, 31)))

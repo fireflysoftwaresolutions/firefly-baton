@@ -32,7 +32,7 @@ from baton_server.execution.application.ports import (
 )
 from baton_server.execution.domain.calibration import Calibration
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock, WorkPlace
-from baton_server.execution.domain.work import Activity, Decision, ProgressRun, RunMessage, Step
+from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage, Step
 from baton_server.identity.application.api import Agent, Device, MemberSummary
 from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -293,6 +293,11 @@ class Representations:
         names = await self.names(org_id, members=[block.text.author_member_id])
         return status_body(block, names)
 
+    async def places(self, org_id: uuid.UUID, places: Sequence[WorkPlace]) -> list[dict[str, Any]]:
+        """``WorkPlace`` bodies, their sources read once for the batch."""
+        names = await self.names(org_id, sources=[place.source_id for place in places])
+        return [body for body in (names.place(place) for place in places) if body is not None]
+
     async def log_lines(self, org_id: uuid.UUID, lines: Sequence[SessionLogLine]) -> list[dict[str, Any]]:
         sessions = await self._sessions.many(org_id, {line.session_id for line in lines if line.session_id})
         names = await self.names(
@@ -451,6 +456,17 @@ def session_body(session: Session, names: Names, extras: SessionExtras, now: dt.
         "latest_status": status_body(status, names) if status is not None else None,
         "run": {"id": encode("run", run.id), "headline": run.headline()} if run is not None else None,
         "claims_held": extras.claims.get(session.id, 0),
+    }
+
+
+def notice_body(notice: Notice) -> dict[str, Any]:
+    """The contract's ``Notice``."""
+    return {
+        "id": encode("ntc", notice.id),
+        "kind": notice.kind,
+        "summary": notice.summary,
+        "ref": notice.ref,
+        "created_at": format_time(notice.created_at),
     }
 
 
