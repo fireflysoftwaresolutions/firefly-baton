@@ -1,0 +1,975 @@
+"""Projects, sources and their bindings, project grants, note sections, initiatives with their workstreams,
+contracts and risks, and the coordination and delivery policies on PostgreSQL (data-model.md, "Portfolio"), as
+pyfly ``@repository`` classes, one per port and each the one writer of its tables.
+
+Every list pages by keyset in its ``x-baton-sort`` order. ``save(record, based_on=n)`` is a guarded update that
+raises ``StaleVersion``; ``add`` turns the unique keys a caller chooses (project key, initiative slug) into
+``DuplicateRecord``, a version stored meanwhile (note sections, policies) into ``StaleVersion``, and the binding
+exclusion constraint into ``BindingOverlap``. Texts are referenced by id and read back as ``TextField`` values.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any
+
+from pyfly.container import repository
+from pyfly.data.relational.sqlalchemy import Repository, Specification
+from pyfly.data.relational.upsert import insert_if_absent, upsert
+from sqlalchemy import Select, Table, and_, any_, delete, exists, func, insert, literal, or_, select, update
+from sqlalchemy.exc import IntegrityError
+
+from baton_server.portfolio.adapters.persistence.models import (
+    DeliveryPolicyModel,
+    InitiativeContractModel,
+    InitiativeModel,
+    InitiativeProjectModel,
+    InitiativeRiskModel,
+    NoteSectionModel,
+    PolicyModel,
+    ProjectGrantModel,
+    ProjectModel,
+    SourceBindingModel,
+    SourceModel,
+)
+from baton_server.portfolio.application.ports import (
+    BindingRepository,
+    BoundSource,
+    DeliveryPolicyRepository,
+    DuplicateRecord,
+    GrantRepository,
+    InitiativeQuery,
+    InitiativeRepository,
+    NoteRepository,
+    PolicyRepository,
+    ProjectAccessRow,
+    ProjectQuery,
+    ProjectRepository,
+    SourceRepository,
+)
+from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
+from baton_server.portfolio.domain.initiatives import (
+    ContractKind,
+    Initiative,
+    InitiativeContract,
+    InitiativeStatus,
+    Level,
+    Risk,
+    RiskStatus,
+    Workstream,
+    WorkstreamState,
+)
+from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.portfolio.domain.projects import Priority, Project, ProjectStatus, Visibility
+from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind
+from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import ProjectRole
+from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
+from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
+from baton_server.shared.persistence.retryable import sqlstate
+
+NIL = uuid.UUID(int=0)
+SECTION_ORDER = (SectionName.PURPOSE, SectionName.CURRENT_STATE, SectionName.DECISIONS_GOTCHAS, SectionName.LINKS)
+
+
+def _table(model: type[Any]) -> Table:
+    table = model.__table__
+    if not isinstance(table, Table):
+        raise TypeError(f"{model.__name__} is not mapped to a table")
+    return table
+
+
+def _unique(error: IntegrityError, constraint: str) -> bool:
+    """Whether ``error`` is a unique violation (23505) of ``constraint``."""
+    cause = getattr(error.orig, "__cause__", None)
+    return sqlstate(error) == "23505" and constraint in (
+        getattr(cause, "constraint_name", None),
+        getattr(error.orig, "constraint_name", None),
+    )
+
+
+def _changes(values: dict[str, Any], *keys: str) -> dict[str, Any]:
+    return {name: value for name, value in values.items() if name not in keys}
+
+
+# -- projects -----------------------------------------------------------------------------------------------------
+def _project(row: ProjectModel) -> Project:
+    return Project(
+        id=row.id,
+        org_id=row.org_id,
+        key=row.key,
+        name=row.name,
+        team_id=row.team_id,
+        visibility=Visibility(row.visibility),
+        created_at=row.created_at,
+        status=ProjectStatus(row.status),
+        priority=Priority(row.priority),
+        milestone=row.milestone,
+        due_date=row.due_date,
+        tags=list(row.tags),
+        stack=list(row.stack),
+        commands=dict(row.commands),
+        remote_url=row.remote_url,
+        default_branch=row.default_branch,
+        imported=row.imported,
+        archived_at=row.archived_at,
+        version=row.version,
+    )
+
+
+def _project_values(project: Project) -> dict[str, Any]:
+    return {
+        "org_id": project.org_id,
+        "id": project.id,
+        "key": project.key,
+        "name": project.name,
+        "team_id": project.team_id,
+        "visibility": project.visibility.value,
+        "status": project.status.value,
+        "priority": project.priority.value,
+        "milestone": project.milestone,
+        "due_date": project.due_date,
+        "tags": list(project.tags),
+        "stack": list(project.stack),
+        "commands": dict(project.commands),
+        "remote_url": project.remote_url,
+        "default_branch": project.default_branch,
+        "imported": project.imported,
+        "created_at": project.created_at,
+        "archived_at": project.archived_at,
+    }
+
+
+@repository
+class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], ProjectRepository):
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Project | None:
+        row = await self._require_session().get(ProjectModel, (org_id, project_id), populate_existing=True)
+        return _project(row) if row is not None else None
+
+    async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None:
+        row = await self._require_session().scalar(
+            select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.key == key)
+        )
+        return _project(row) if row is not None else None
+
+    async def add(self, project: Project) -> None:
+        try:
+            await self._require_session().execute(
+                insert(ProjectModel).values(**_project_values(project), version=project.version)
+            )
+        except IntegrityError as error:
+            if _unique(error, "projects_key_uq"):
+                raise DuplicateRecord("/key") from error
+            raise
+
+    async def save(self, project: Project, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        await write_versioned(
+            self._require_session(),
+            ProjectModel,
+            {"org_id": project.org_id, "id": project.id},
+            {**_changes(_project_values(project), "org_id", "id", "created_at"), "version": project.version},
+            based_on=based_on,
+        )
+
+    async def list(self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest) -> Page[Project]:
+        """Ordered by ``(key, id)``; ``text`` matches key or name case-insensitively, ``tag`` one tag exactly."""
+        order = sort("key", descending=False)
+        after = position(page, ProjectModel, org_id=org_id, sort_property="key")
+        visible = list(query.visible)
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id, root.id.in_(visible)]
+            if query.status is not None:
+                criteria.append(root.status == query.status.value)
+            if query.team_id is not None:
+                criteria.append(root.team_id == query.team_id)
+            if query.tag is not None:
+                criteria.append(literal(query.tag) == any_(root.tags))
+            if query.text:
+                pattern = "%" + query.text.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                criteria.append(
+                    or_(
+                        func.lower(root.key).like(pattern, escape="\\"),
+                        func.lower(root.name).like(pattern, escape="\\"),
+                    )
+                )
+            return statement.where(*criteria)
+
+        if not visible:
+            return Page([], None)
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        return page_of(window, _project, sort_property="key")
+
+    async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]:
+        rows = await self._require_session().execute(
+            select(ProjectModel.id, ProjectModel.team_id, ProjectModel.visibility, ProjectModel.status)
+            .where(ProjectModel.org_id == org_id)
+            .order_by(ProjectModel.id)
+        )
+        return [
+            ProjectAccessRow(row.id, row.team_id, Visibility(row.visibility), ProjectStatus(row.status)) for row in rows
+        ]
+
+    async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]:
+        if not project_ids:
+            return {}
+        rows = await self._require_session().scalars(
+            select(ProjectModel).where(ProjectModel.org_id == org_id, ProjectModel.id.in_(list(project_ids)))
+        )
+        return {row.id: _project(row) for row in rows}
+
+
+# -- sources and bindings -----------------------------------------------------------------------------------------
+def _source(row: SourceModel) -> Source:
+    return Source(
+        id=row.id,
+        org_id=row.org_id,
+        kind=SourceKind(row.kind),
+        normalized_url=row.normalized_url,
+        display_url=row.display_url,
+        created_at=row.created_at,
+    )
+
+
+@repository
+class SqlSources(Repository[SourceModel, tuple[uuid.UUID, uuid.UUID]], SourceRepository):
+    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None:
+        row = await self._require_session().get(SourceModel, (org_id, source_id), populate_existing=True)
+        return _source(row) if row is not None else None
+
+    async def find(self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str) -> Source | None:
+        row = await self._require_session().scalar(
+            select(SourceModel).where(
+                SourceModel.org_id == org_id,
+                SourceModel.kind == kind.value,
+                SourceModel.normalized_url == normalized_url,
+            )
+        )
+        return _source(row) if row is not None else None
+
+    async def ensure(self, source: Source) -> Source:
+        """Insert the source or, when its ``(kind, normalized_url)`` exists, return the stored one
+        (``sources_url_uq``; concurrent first uses agree on one row)."""
+        await insert_if_absent(
+            self._require_session(),
+            _table(SourceModel),
+            {
+                "org_id": source.org_id,
+                "id": source.id,
+                "kind": source.kind.value,
+                "normalized_url": source.normalized_url,
+                "display_url": source.display_url,
+                "created_at": source.created_at,
+            },
+            key=("org_id", "kind", "normalized_url"),
+        )
+        stored = await self.find(source.org_id, source.kind, source.normalized_url)
+        if stored is None:
+            raise LookupError("the source row was not stored")
+        return stored
+
+
+def _prefix_range(prefix: str) -> Any:
+    """``'' → '(,)'``; ``'a/b' → '[a/b/,a/b0)'``: every path under the prefix, in the C collation."""
+    if prefix == "":
+        return func.baton.textrange(None, None, "()")
+    return func.baton.textrange(prefix + "/", prefix + "0", "[)")
+
+
+def _binding(row: SourceBindingModel, normalized_url: str) -> Binding:
+    return Binding(
+        id=row.id,
+        org_id=row.org_id,
+        project_id=row.project_id,
+        source_id=row.source_id,
+        path_prefix=row.path_prefix,
+        created_at=row.created_at,
+        normalized_url=normalized_url,
+        unbound_at=row.unbound_at,
+    )
+
+
+def _with_source() -> Select[*tuple[Any, ...]]:
+    return select(SourceBindingModel, SourceModel).join(
+        SourceModel,
+        and_(SourceModel.org_id == SourceBindingModel.org_id, SourceModel.id == SourceBindingModel.source_id),
+    )
+
+
+@repository
+class SqlBindings(Repository[SourceBindingModel, tuple[uuid.UUID, uuid.UUID]], BindingRepository):
+    async def get(self, org_id: uuid.UUID, binding_id: uuid.UUID) -> Binding | None:
+        row = (
+            await self._require_session().execute(
+                _with_source().where(SourceBindingModel.org_id == org_id, SourceBindingModel.id == binding_id)
+            )
+        ).first()
+        return _binding(row[0], row[1].normalized_url) if row is not None else None
+
+    async def live_for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[BoundSource]:
+        """Live bindings of a project with their sources, ordered by ``(created_at, id)``."""
+        rows = await self._require_session().execute(
+            _with_source()
+            .where(
+                SourceBindingModel.org_id == org_id,
+                SourceBindingModel.project_id == project_id,
+                SourceBindingModel.unbound_at.is_(None),
+            )
+            .order_by(SourceBindingModel.created_at, SourceBindingModel.id)
+        )
+        return [BoundSource(_binding(row[0], row[1].normalized_url), _source(row[1])) for row in rows]
+
+    async def live_for_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Sequence[Binding]:
+        rows = await self._require_session().execute(
+            _with_source()
+            .where(
+                SourceBindingModel.org_id == org_id,
+                SourceBindingModel.source_id == source_id,
+                SourceBindingModel.unbound_at.is_(None),
+            )
+            .order_by(SourceBindingModel.path_prefix, SourceBindingModel.id)
+        )
+        return [_binding(row[0], row[1].normalized_url) for row in rows]
+
+    async def add(self, binding: Binding) -> None:
+        """``BindingOverlap`` when ``source_bindings_disjoint`` refuses the prefix (23P01)."""
+        try:
+            await self._require_session().execute(
+                insert(SourceBindingModel).values(
+                    org_id=binding.org_id,
+                    id=binding.id,
+                    project_id=binding.project_id,
+                    source_id=binding.source_id,
+                    path_prefix=binding.path_prefix,
+                    prefix_range=_prefix_range(binding.path_prefix),
+                    created_at=binding.created_at,
+                    unbound_at=binding.unbound_at,
+                )
+            )
+        except IntegrityError as error:
+            if sqlstate(error) == "23P01":
+                raise BindingOverlap() from error
+            raise
+
+    async def save(self, binding: Binding) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Stores ``unbound_at``."""
+        await self._require_session().execute(
+            update(SourceBindingModel)
+            .where(SourceBindingModel.org_id == binding.org_id, SourceBindingModel.id == binding.id)
+            .values(unbound_at=binding.unbound_at)
+            .execution_options(synchronize_session=False)
+        )
+
+
+# -- grants and notes ---------------------------------------------------------------------------------------------
+def _grant(row: ProjectGrantModel) -> ProjectGrant:
+    return ProjectGrant(
+        org_id=row.org_id,
+        project_id=row.project_id,
+        member_id=row.member_id,
+        role=ProjectRole(row.role),
+        granted_by=row.granted_by,
+        granted_at=row.granted_at,
+    )
+
+
+@repository
+class SqlGrants(Repository[ProjectGrantModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], GrantRepository):
+    async def for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[ProjectGrant]:
+        """In ``listProjectGrants`` order: ``(granted_at, member)``."""
+        rows = await self._require_session().scalars(
+            select(ProjectGrantModel)
+            .where(ProjectGrantModel.org_id == org_id, ProjectGrantModel.project_id == project_id)
+            .order_by(ProjectGrantModel.granted_at, ProjectGrantModel.member_id)
+        )
+        return [_grant(row) for row in rows]
+
+    async def for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[ProjectGrant]:
+        rows = await self._require_session().scalars(
+            select(ProjectGrantModel)
+            .where(ProjectGrantModel.org_id == org_id, ProjectGrantModel.member_id == member_id)
+            .order_by(ProjectGrantModel.project_id)
+        )
+        return [_grant(row) for row in rows]
+
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> ProjectGrant | None:
+        row = await self._require_session().get(
+            ProjectGrantModel, (org_id, project_id, member_id), populate_existing=True
+        )
+        return _grant(row) if row is not None else None
+
+    async def put(self, grant: ProjectGrant) -> None:
+        """Insert or replace the grant of ``(project, member)``."""
+        await upsert(
+            self._require_session(),
+            _table(ProjectGrantModel),
+            {
+                "org_id": grant.org_id,
+                "project_id": grant.project_id,
+                "member_id": grant.member_id,
+                "role": grant.role.value,
+                "granted_by": grant.granted_by,
+                "granted_at": grant.granted_at,
+            },
+            key=("org_id", "project_id", "member_id"),
+        )
+
+    async def remove(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        result = await self._require_session().execute(
+            delete(ProjectGrantModel).where(
+                ProjectGrantModel.org_id == org_id,
+                ProjectGrantModel.project_id == project_id,
+                ProjectGrantModel.member_id == member_id,
+            )
+        )
+        return result.rowcount == 1  # type: ignore[attr-defined]
+
+
+UPDATED_BY = "updated_by_"
+CREATED_BY = "created_by_"
+
+
+def _writer_columns(section: NoteSection) -> dict[str, Any]:
+    """The writer's attribution, with the member the section names when it has no attribution (the text's author)."""
+    columns = attribution_columns(section.updated_by, prefix=UPDATED_BY)
+    if columns["updated_by_member_id"] is None:
+        columns["updated_by_member_id"] = section.updated_by_member_id
+    return columns
+
+
+@repository
+class SqlNotes(Repository[NoteSectionModel, tuple[uuid.UUID, uuid.UUID, str]], NoteRepository):
+    async def _sections(self, org_id: uuid.UUID, rows: Sequence[NoteSectionModel]) -> list[NoteSection]:
+        texts = await text_fields(self._require_session(), org_id, [row.text_id for row in rows])
+        return [
+            NoteSection(
+                org_id=row.org_id,
+                project_id=row.project_id,
+                section=SectionName(row.section),
+                text=texts[row.text_id],
+                version=row.version,
+                updated_at=row.updated_at,
+                updated_by=attribution_of(org_id, row, prefix=UPDATED_BY),
+            )
+            for row in rows
+        ]
+
+    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
+        """The sections written so far, in the order purpose, current state, decisions and gotchas, links."""
+        rows = list(
+            await self._require_session().scalars(
+                select(NoteSectionModel).where(
+                    NoteSectionModel.org_id == org_id, NoteSectionModel.project_id == project_id
+                )
+            )
+        )
+        found = await self._sections(org_id, rows)
+        return sorted(found, key=lambda section: SECTION_ORDER.index(section.section))
+
+    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
+        row = await self._require_session().get(
+            NoteSectionModel, (org_id, project_id, section.value), populate_existing=True
+        )
+        found = await self._sections(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add(self, section: NoteSection) -> None:
+        """``StaleVersion`` with the stored version when the section was written meanwhile."""
+        session = self._require_session()
+        wrote = await insert_if_absent(
+            session,
+            _table(NoteSectionModel),
+            {
+                "org_id": section.org_id,
+                "project_id": section.project_id,
+                "section": section.section.value,
+                "text_id": required_text_id(section.text, "note_sections.text_id"),
+                "version": section.version,
+                "updated_at": section.updated_at,
+                **_writer_columns(section),
+            },
+            key=("org_id", "project_id", "section"),
+        )
+        if not wrote:
+            stored = await session.scalar(
+                select(NoteSectionModel.version).where(
+                    NoteSectionModel.org_id == section.org_id,
+                    NoteSectionModel.project_id == section.project_id,
+                    NoteSectionModel.section == section.section.value,
+                )
+            )
+            raise StaleVersion(int(stored or 0))
+
+    async def save(self, section: NoteSection, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        await write_versioned(
+            self._require_session(),
+            NoteSectionModel,
+            {"org_id": section.org_id, "project_id": section.project_id, "section": section.section.value},
+            {
+                "text_id": required_text_id(section.text, "note_sections.text_id"),
+                "version": section.version,
+                "updated_at": section.updated_at,
+                **_writer_columns(section),
+            },
+            based_on=based_on,
+        )
+
+
+# -- initiatives --------------------------------------------------------------------------------------------------
+def _initiative(row: InitiativeModel, texts: Mapping[uuid.UUID, TextField]) -> Initiative:
+    def text(value: uuid.UUID | None) -> TextField | None:
+        return texts.get(value) if value is not None else None
+
+    return Initiative(
+        id=row.id,
+        org_id=row.org_id,
+        slug=row.slug,
+        name=row.name,
+        created_at=row.created_at,
+        status=InitiativeStatus(row.status),
+        goal=text(row.goal_text_id),
+        scope_in=text(row.scope_in_text_id),
+        scope_out=text(row.scope_out_text_id),
+        current_state=text(row.current_state_text_id),
+        imported=row.imported,
+        version=row.version,
+    )
+
+
+def _initiative_values(initiative: Initiative) -> dict[str, Any]:
+    return {
+        "org_id": initiative.org_id,
+        "id": initiative.id,
+        "slug": initiative.slug,
+        "name": initiative.name,
+        "status": initiative.status.value,
+        "goal_text_id": text_id(initiative.goal, "initiatives.goal_text_id"),
+        "scope_in_text_id": text_id(initiative.scope_in, "initiatives.scope_in_text_id"),
+        "scope_out_text_id": text_id(initiative.scope_out, "initiatives.scope_out_text_id"),
+        "current_state_text_id": text_id(initiative.current_state, "initiatives.current_state_text_id"),
+        "imported": initiative.imported,
+        "created_at": initiative.created_at,
+    }
+
+
+def _workstream_values(workstream: Workstream) -> dict[str, Any]:
+    return {
+        "org_id": workstream.org_id,
+        "initiative_id": workstream.initiative_id,
+        "project_id": workstream.project_id,
+        "workstream_owner_member_id": workstream.owner_member_id,
+        "workstream_state": workstream.state.value,
+        "next_step_text_id": text_id(workstream.next_step, "initiative_projects.next_step_text_id"),
+        "joined_at": workstream.joined_at,
+        "left_at": workstream.left_at,
+    }
+
+
+def _contract_values(contract: InitiativeContract) -> dict[str, Any]:
+    return {
+        "org_id": contract.org_id,
+        "id": contract.id,
+        "initiative_id": contract.initiative_id,
+        "kind": contract.kind.value,
+        "name": contract.name,
+        "version_label": contract.version_label,
+        "owner_project_id": contract.owner_project_id,
+        "description_text_id": text_id(contract.description, "initiative_contracts.description_text_id"),
+        "created_at": contract.created_at,
+    }
+
+
+def _risk_values(risk: Risk) -> dict[str, Any]:
+    return {
+        "org_id": risk.org_id,
+        "id": risk.id,
+        "initiative_id": risk.initiative_id,
+        "title": risk.title,
+        "likelihood": risk.likelihood.value,
+        "impact": risk.impact.value,
+        "status": risk.status.value,
+        "mitigation_text_id": text_id(risk.mitigation, "initiative_risks.mitigation_text_id"),
+        "created_at": risk.created_at,
+    }
+
+
+@repository
+class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], InitiativeRepository):
+    """Initiatives with their workstreams (``initiative_projects``), contracts and risks."""
+
+    async def _initiatives(self, org_id: uuid.UUID, rows: Sequence[InitiativeModel]) -> list[Initiative]:
+        texts = await text_fields(
+            self._require_session(),
+            org_id,
+            [
+                value
+                for row in rows
+                for value in (row.goal_text_id, row.scope_in_text_id, row.scope_out_text_id, row.current_state_text_id)
+            ],
+        )
+        return [_initiative(row, texts) for row in rows]
+
+    async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
+        row = await self._require_session().get(InitiativeModel, (org_id, initiative_id), populate_existing=True)
+        found = await self._initiatives(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add(self, initiative: Initiative) -> None:
+        """``DuplicateRecord("/slug")`` when the slug is taken."""
+        try:
+            await self._require_session().execute(
+                insert(InitiativeModel).values(**_initiative_values(initiative), version=initiative.version)
+            )
+        except IntegrityError as error:
+            if _unique(error, "initiatives_slug_uq"):
+                raise DuplicateRecord("/slug") from error
+            raise
+
+    async def save(self, initiative: Initiative, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        await write_versioned(
+            self._require_session(),
+            InitiativeModel,
+            {"org_id": initiative.org_id, "id": initiative.id},
+            {**_changes(_initiative_values(initiative), "org_id", "id", "created_at"), "version": initiative.version},
+            based_on=based_on,
+        )
+
+    async def list(self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest) -> Page[Initiative]:
+        """Initiatives with a live member project among the visible ones, by ``(name, id)`` (``listInitiatives``)."""
+        if not query.visible:
+            return Page([], None)
+        order = sort("name", descending=False)
+        after = position(page, InitiativeModel, org_id=org_id, sort_property="name")
+        visible = list(query.visible)
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            member = exists().where(
+                InitiativeProjectModel.org_id == root.org_id,
+                InitiativeProjectModel.initiative_id == root.id,
+                InitiativeProjectModel.left_at.is_(None),
+                InitiativeProjectModel.project_id.in_([query.project_id] if query.project_id is not None else visible),
+                InitiativeProjectModel.project_id.in_(visible),
+            )
+            criteria: list[Any] = [root.org_id == org_id, member]
+            if query.status is not None:
+                criteria.append(root.status == query.status)
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        found = {initiative.id: initiative for initiative in await self._initiatives(org_id, window.items)}
+        return page_of(window, lambda row: found[row.id], sort_property="name")
+
+    async def _workstreams(self, org_id: uuid.UUID, rows: Sequence[InitiativeProjectModel]) -> list[Workstream]:
+        texts = await text_fields(self._require_session(), org_id, [row.next_step_text_id for row in rows])
+        return [
+            Workstream(
+                org_id=row.org_id,
+                initiative_id=row.initiative_id,
+                project_id=row.project_id,
+                joined_at=row.joined_at,
+                owner_member_id=row.workstream_owner_member_id,
+                state=WorkstreamState(row.workstream_state),
+                next_step=texts.get(row.next_step_text_id) if row.next_step_text_id is not None else None,
+                left_at=row.left_at,
+                version=row.version,
+            )
+            for row in rows
+        ]
+
+    async def workstreams(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Workstream]:
+        """Every workstream, members and those that left, ordered by ``joined_at``."""
+        rows = list(
+            await self._require_session().scalars(
+                select(InitiativeProjectModel)
+                .where(InitiativeProjectModel.org_id == org_id, InitiativeProjectModel.initiative_id == initiative_id)
+                .order_by(InitiativeProjectModel.joined_at, InitiativeProjectModel.project_id)
+            )
+        )
+        return await self._workstreams(org_id, rows)
+
+    async def workstream(self, org_id: uuid.UUID, initiative_id: uuid.UUID, project_id: uuid.UUID) -> Workstream | None:
+        row = await self._require_session().get(
+            InitiativeProjectModel, (org_id, initiative_id, project_id), populate_existing=True
+        )
+        found = await self._workstreams(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add_workstream(self, workstream: Workstream) -> None:
+        await self._require_session().execute(
+            insert(InitiativeProjectModel).values(**_workstream_values(workstream), version=workstream.version)
+        )
+
+    async def save_workstream(self, workstream: Workstream, *, based_on: int) -> None:
+        await write_versioned(
+            self._require_session(),
+            InitiativeProjectModel,
+            {
+                "org_id": workstream.org_id,
+                "initiative_id": workstream.initiative_id,
+                "project_id": workstream.project_id,
+            },
+            {
+                **_changes(_workstream_values(workstream), "org_id", "initiative_id", "project_id", "joined_at"),
+                "version": workstream.version,
+            },
+            based_on=based_on,
+        )
+
+    async def memberships(self, org_id: uuid.UUID) -> Sequence[tuple[uuid.UUID, uuid.UUID]]:
+        """Every live ``(initiative_id, project_id)`` membership."""
+        rows = await self._require_session().execute(
+            select(InitiativeProjectModel.initiative_id, InitiativeProjectModel.project_id)
+            .where(InitiativeProjectModel.org_id == org_id, InitiativeProjectModel.left_at.is_(None))
+            .order_by(InitiativeProjectModel.initiative_id, InitiativeProjectModel.project_id)
+        )
+        return [(row[0], row[1]) for row in rows]
+
+    async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """Initiatives the project is a live member of."""
+        rows = await self._require_session().scalars(
+            select(InitiativeProjectModel.initiative_id)
+            .where(
+                InitiativeProjectModel.org_id == org_id,
+                InitiativeProjectModel.project_id == project_id,
+                InitiativeProjectModel.left_at.is_(None),
+            )
+            .order_by(InitiativeProjectModel.initiative_id)
+        )
+        return list(rows)
+
+    async def _contracts(self, org_id: uuid.UUID, rows: Sequence[InitiativeContractModel]) -> list[InitiativeContract]:
+        texts = await text_fields(self._require_session(), org_id, [row.description_text_id for row in rows])
+        return [
+            InitiativeContract(
+                id=row.id,
+                org_id=row.org_id,
+                initiative_id=row.initiative_id,
+                kind=ContractKind(row.kind),
+                name=row.name,
+                version_label=row.version_label,
+                owner_project_id=row.owner_project_id,
+                created_at=row.created_at,
+                description=texts.get(row.description_text_id) if row.description_text_id is not None else None,
+                version=row.version,
+            )
+            for row in rows
+        ]
+
+    async def contracts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeContract]:
+        rows = list(
+            await self._require_session().scalars(
+                select(InitiativeContractModel)
+                .where(InitiativeContractModel.org_id == org_id, InitiativeContractModel.initiative_id == initiative_id)
+                .order_by(InitiativeContractModel.created_at, InitiativeContractModel.id)
+            )
+        )
+        return await self._contracts(org_id, rows)
+
+    async def contract(self, org_id: uuid.UUID, contract_id: uuid.UUID) -> InitiativeContract | None:
+        row = await self._require_session().get(InitiativeContractModel, (org_id, contract_id), populate_existing=True)
+        found = await self._contracts(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add_contract(self, contract: InitiativeContract) -> None:
+        await self._require_session().execute(
+            insert(InitiativeContractModel).values(**_contract_values(contract), version=contract.version)
+        )
+
+    async def save_contract(self, contract: InitiativeContract, *, based_on: int) -> None:
+        await write_versioned(
+            self._require_session(),
+            InitiativeContractModel,
+            {"org_id": contract.org_id, "id": contract.id},
+            {**_changes(_contract_values(contract), "org_id", "id", "created_at"), "version": contract.version},
+            based_on=based_on,
+        )
+
+    async def _risks(self, org_id: uuid.UUID, rows: Sequence[InitiativeRiskModel]) -> list[Risk]:
+        texts = await text_fields(self._require_session(), org_id, [row.mitigation_text_id for row in rows])
+        return [
+            Risk(
+                id=row.id,
+                org_id=row.org_id,
+                initiative_id=row.initiative_id,
+                title=row.title,
+                likelihood=Level(row.likelihood),
+                impact=Level(row.impact),
+                created_at=row.created_at,
+                status=RiskStatus(row.status),
+                mitigation=texts.get(row.mitigation_text_id) if row.mitigation_text_id is not None else None,
+                version=row.version,
+            )
+            for row in rows
+        ]
+
+    async def risks(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Risk]:
+        rows = list(
+            await self._require_session().scalars(
+                select(InitiativeRiskModel)
+                .where(InitiativeRiskModel.org_id == org_id, InitiativeRiskModel.initiative_id == initiative_id)
+                .order_by(InitiativeRiskModel.created_at, InitiativeRiskModel.id)
+            )
+        )
+        return await self._risks(org_id, rows)
+
+    async def risk(self, org_id: uuid.UUID, risk_id: uuid.UUID) -> Risk | None:
+        row = await self._require_session().get(InitiativeRiskModel, (org_id, risk_id), populate_existing=True)
+        found = await self._risks(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add_risk(self, risk: Risk) -> None:
+        await self._require_session().execute(
+            insert(InitiativeRiskModel).values(**_risk_values(risk), version=risk.version)
+        )
+
+    async def save_risk(self, risk: Risk, *, based_on: int) -> None:
+        await write_versioned(
+            self._require_session(),
+            InitiativeRiskModel,
+            {"org_id": risk.org_id, "id": risk.id},
+            {**_changes(_risk_values(risk), "org_id", "id", "created_at"), "version": risk.version},
+            based_on=based_on,
+        )
+
+
+# -- policies -----------------------------------------------------------------------------------------------------
+def _reason_id(reason: TextField | None) -> uuid.UUID:
+    """A stored policy version always has its reason (``reason_text_id`` is required)."""
+    if reason is None:
+        raise ValueError("a stored policy version has its reason")
+    return required_text_id(reason, "policies.reason_text_id")
+
+
+def _scope_of(project_id: uuid.UUID | None) -> Any:
+    return PolicyModel.project_id.is_(None) if project_id is None else PolicyModel.project_id == project_id
+
+
+@repository
+class SqlPolicies(Repository[PolicyModel, tuple[uuid.UUID, uuid.UUID]], PolicyRepository):
+    """Coordination policy versions; version 1 (the R8.1 defaults) is implicit, so stored rows start at 2."""
+
+    async def _versions(self, org_id: uuid.UUID, rows: Sequence[PolicyModel]) -> list[PolicyVersion]:
+        texts = await text_fields(self._require_session(), org_id, [row.reason_text_id for row in rows])
+        return [
+            PolicyVersion(
+                org_id=row.org_id,
+                project_id=row.project_id,
+                version=row.version,
+                document=row.document,
+                created_at=row.created_at,
+                id=row.id,
+                reason=texts.get(row.reason_text_id),
+                created_by=attribution_of(org_id, row, prefix=CREATED_BY),
+                stored=True,
+            )
+            for row in rows
+        ]
+
+    async def current(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> PolicyVersion | None:
+        """The highest stored version of the organization defaults (``None``) or of a project's overrides."""
+        row = await self._require_session().scalar(
+            select(PolicyModel)
+            .where(PolicyModel.org_id == org_id, _scope_of(project_id))
+            .order_by(PolicyModel.version.desc())
+            .limit(1)
+        )
+        found = await self._versions(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add(self, version: PolicyVersion) -> None:
+        """Insert a version; ``StaleVersion`` with the stored version when ``(project, version)`` was stored
+        meanwhile. The insert runs in a savepoint, so the unit can still read what is stored after a refusal."""
+        session = self._require_session()
+        try:
+            async with session.begin_nested():
+                await session.execute(
+                    insert(PolicyModel).values(
+                        org_id=version.org_id,
+                        id=version.id if version.id is not None else uuid.uuid4(),
+                        project_id=version.project_id,
+                        version=version.version,
+                        document=dict(version.document),
+                        reason_text_id=_reason_id(version.reason),
+                        created_at=version.created_at,
+                        **attribution_columns(version.created_by, prefix=CREATED_BY),
+                    )
+                )
+        except IntegrityError as error:
+            if _unique(error, "policies_version_uq"):
+                current = await self.current(version.org_id, version.project_id)
+                raise StaleVersion(current.version if current is not None else 1) from error
+            raise
+
+    async def versions(self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest) -> Page[PolicyVersion]:
+        """Stored versions, newest first (``listPolicyVersions``)."""
+        order = sort("version")
+        after = position(page, PolicyModel, org_id=org_id, sort_property="version")
+        spec: Specification[PolicyModel] = Specification(
+            lambda root, q: q.where(root.org_id == org_id, _scope_of(project_id))
+        )
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        found = {row.id: row for row in window.items}
+        versions = {item.id: item for item in await self._versions(org_id, list(found.values()))}
+        return page_of(window, lambda row: versions[row.id], sort_property="version")
+
+
+@repository
+class SqlDeliveryPolicies(Repository[DeliveryPolicyModel, tuple[uuid.UUID, uuid.UUID]], DeliveryPolicyRepository):
+    """Delivery policies of a project or an initiative; no implicit version (404 until the first write)."""
+
+    async def current(
+        self, org_id: uuid.UUID, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+    ) -> DeliveryPolicy | None:
+        owner = (
+            DeliveryPolicyModel.project_id == project_id
+            if project_id is not None
+            else DeliveryPolicyModel.initiative_id == initiative_id
+        )
+        row = await self._require_session().scalar(
+            select(DeliveryPolicyModel)
+            .where(DeliveryPolicyModel.org_id == org_id, owner)
+            .order_by(DeliveryPolicyModel.version.desc())
+            .limit(1)
+        )
+        if row is None:
+            return None
+        texts = await text_fields(self._require_session(), org_id, [row.reason_text_id])
+        return DeliveryPolicy(
+            id=row.id,
+            org_id=row.org_id,
+            project_id=row.project_id,
+            initiative_id=row.initiative_id,
+            version=row.version,
+            document=row.document,
+            sha256=document_sha256(row.document),
+            created_at=row.created_at,
+            reason=texts.get(row.reason_text_id),
+            imported=row.imported,
+        )
+
+    async def add(self, policy: DeliveryPolicy) -> None:
+        """Insert a version; ``StaleVersion`` when it was stored meanwhile."""
+        try:
+            await self._require_session().execute(
+                insert(DeliveryPolicyModel).values(
+                    org_id=policy.org_id,
+                    id=policy.id,
+                    project_id=policy.project_id,
+                    initiative_id=policy.initiative_id,
+                    version=policy.version,
+                    document=dict(policy.document),
+                    reason_text_id=_reason_id(policy.reason),
+                    imported=policy.imported,
+                    created_at=policy.created_at,
+                )
+            )
+        except IntegrityError as error:
+            if _unique(error, "delivery_policies_version_uq"):
+                raise StaleVersion(policy.version) from error
+            raise

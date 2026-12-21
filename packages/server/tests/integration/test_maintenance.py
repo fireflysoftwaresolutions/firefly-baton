@@ -12,27 +12,16 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from pyfly.core.config import Config
-from pyfly.data.relational.datasource_registry import DataSourceRegistry
-from pyfly.data.relational.sqlalchemy.transaction_manager import SqlAlchemyTransactionManager
-from pyfly.data.transaction import TransactionTemplate
 
 from baton_server.shared.persistence.maintenance import CLEANUPS, MaintenanceJobs
-from baton_server.shared.persistence.settings import TransactionSettingsCustomizer
-from baton_server.shared.persistence.unit_of_work import PostgresUnitOfWork
+from packages.server.tests.integration.units import slice_of
 
 
 @pytest.fixture
-async def jobs(baton: Any) -> AsyncIterator[MaintenanceJobs]:
-    config = Config(
-        {"pyfly": {"data": {"relational": {"url": baton.url("baton_app", driver="asyncpg"), "pool": {"size": 3}}}}}
-    )
-    registry = DataSourceRegistry(config)
-    registry.add_customizer(TransactionSettingsCustomizer())
-    yield MaintenanceJobs(
-        PostgresUnitOfWork(TransactionTemplate(SqlAlchemyTransactionManager(registry.primary))), batch_size=2
-    )
-    await registry.close()
+async def jobs(baton: Any, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[MaintenanceJobs]:
+    monkeypatch.setattr(MaintenanceJobs, "BATCH_SIZE", 2)  # batches of two rows, so every cleanup loops
+    async with slice_of(baton, MaintenanceJobs, pool_size=3) as context:
+        yield context.get_bean(MaintenanceJobs)
 
 
 def sha(value: object) -> bytes:

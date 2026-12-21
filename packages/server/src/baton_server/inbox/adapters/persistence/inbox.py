@@ -1,0 +1,355 @@
+"""Requests, inbox items and mentions on PostgreSQL (data-model.md, "Handoffs and inbox"), as pyfly
+``@repository`` classes, one per port and each the one writer of its table.
+
+A request keeps its sender and its answerer whole (``from_*`` and ``answered_by_*``, through
+``shared.persistence.attribution``). Lists are newest first, ``(created_at, id)`` as ``x-baton-sort`` declares, and
+read their indexes in order: a member's sent requests (``requests_from_ix``), what it, its teams and its agents
+received (``requests_addressee_ix`` on the one addressee), and its inbox (``inbox_items_member_ix``, or
+``inbox_items_open_ix`` for open items). ``mentions`` is shared: the work context reads a comment's mentions, and
+this context alone writes them.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any
+
+from pyfly.container import repository
+from pyfly.data.relational.sqlalchemy import Repository, Specification
+from sqlalchemy import Select, and_, delete, func, insert, literal_column, or_, select, update
+
+from baton_server.inbox.adapters.persistence.models import InboxItemModel, RequestModel
+from baton_server.inbox.application.ports import (
+    Direction,
+    InboxQuery,
+    InboxRepository,
+    MentionRepository,
+    MentionTarget,
+    RequestQuery,
+    RequestRepository,
+)
+from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.inbox.domain.requests import Addressee, Request, RequestKind, RequestState
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
+from baton_server.shared.persistence.models import MentionModel
+from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
+
+FROM = "from_"
+ANSWERED_BY = "answered_by_"
+OPEN = literal_column(f"'{RequestState.OPEN.value}'")
+
+
+# -- requests -----------------------------------------------------------------------------------------------------
+def _sender(org_id: uuid.UUID, row: RequestModel) -> Attribution:
+    sender = attribution_of(org_id, row, prefix=FROM)
+    if sender is None:
+        raise ValueError(f"request {row.id} has no trust: every request is written with its whole sender")
+    return sender
+
+
+def _request_values(request: Request) -> dict[str, Any]:
+    return {
+        **attribution_columns(request.sender, prefix=FROM),
+        **attribution_columns(request.answered_by, prefix=ANSWERED_BY),
+        "org_id": request.org_id,
+        "id": request.id,
+        "kind": request.kind.value,
+        "project_id": request.project_id,
+        "subject_ref": request.subject_ref,
+        "to_member_id": request.to.member_id,
+        "to_team_id": request.to.team_id,
+        "to_agent_id": request.to.agent_id,
+        "text_id": required_text_id(request.text, "requests.text_id"),
+        "due_at": request.due_at,
+        "state": request.state.value,
+        "answer_text_id": text_id(request.answer_text, "requests.answer_text_id"),
+        "answered_at": request.answered_at,
+        "created_at": request.created_at,
+    }
+
+
+@repository
+class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], RequestRepository):
+    """Requests between members, teams and agents (R37)."""
+
+    async def _requests(self, org_id: uuid.UUID, rows: Sequence[RequestModel]) -> list[Request]:
+        texts = await text_fields(
+            self._require_session(), org_id, [*(row.text_id for row in rows), *(row.answer_text_id for row in rows)]
+        )
+        return [
+            Request(
+                id=row.id,
+                org_id=row.org_id,
+                kind=RequestKind(row.kind),
+                project_id=row.project_id,
+                subject_ref=row.subject_ref,
+                sender=_sender(org_id, row),
+                to=Addressee(member_id=row.to_member_id, team_id=row.to_team_id, agent_id=row.to_agent_id),
+                text=texts[row.text_id],
+                due_at=row.due_at,
+                created_at=row.created_at,
+                state=RequestState(row.state),
+                answered_by=attribution_of(org_id, row, prefix=ANSWERED_BY),
+                answer_text=texts[row.answer_text_id] if row.answer_text_id is not None else None,
+                answered_at=row.answered_at,
+                version=row.version,
+            )
+            for row in rows
+        ]
+
+    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID) -> Request | None:
+        row = await self._require_session().get(RequestModel, (org_id, request_id), populate_existing=True)
+        found = await self._requests(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def add(self, request: Request) -> None:
+        await self._require_session().execute(
+            insert(RequestModel).values(**_request_values(request), version=request.version)
+        )
+
+    async def save(self, request: Request, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        values = {name: value for name, value in _request_values(request).items() if name not in ("org_id", "id")}
+        await write_versioned(
+            self._require_session(),
+            RequestModel,
+            {"org_id": request.org_id, "id": request.id},
+            {**values, "version": request.version},
+            based_on=based_on,
+        )
+
+    async def list(self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest) -> Page[Request]:
+        """``listRequests``: newest first; sent by the member, received by it, its teams or its agents, or both."""
+        order = sort("created_at")
+        after = position(page, RequestModel, org_id=org_id, sort_property="created_at")
+        addressees = sorted({query.member_id, *query.team_ids, *query.agent_ids})
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            sent = root.from_member_id == query.member_id
+            received = root.addressee_id.in_(addressees)
+            sides = {Direction.SENT: sent, Direction.RECEIVED: received}
+            criteria: list[Any] = [
+                root.org_id == org_id,
+                sides[query.direction] if query.direction is not None else or_(sent, received),
+            ]
+            if query.state is not None:
+                criteria.append(root.state == query.state.value)
+            if query.project_id is not None:
+                criteria.append(root.project_id == query.project_id)
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        requests = {request.id: request for request in await self._requests(org_id, window.items)}
+        return page_of(window, lambda row: requests[row.id], sort_property="created_at")
+
+    async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> Sequence[Request]:
+        """Open requests past ``due_at``, earliest first, locked and skipped by another sweeper
+        (``requests_open_due_ix``)."""
+        rows = list(
+            await self._require_session().scalars(
+                select(RequestModel)
+                .where(RequestModel.org_id == org_id, RequestModel.state == OPEN, RequestModel.due_at <= now)
+                .order_by(RequestModel.due_at, RequestModel.id)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await self._requests(org_id, rows)
+
+
+# -- inbox items --------------------------------------------------------------------------------------------------
+def _item(row: InboxItemModel) -> InboxItem:
+    return InboxItem(
+        id=row.id,
+        org_id=row.org_id,
+        member_id=row.member_id,
+        kind=InboxKind(row.kind),
+        ref_type=row.ref_type,
+        ref_id=row.ref_id,
+        project_id=row.project_id,
+        summary=row.summary,
+        created_at=row.created_at,
+        group_key=row.group_key,
+        taken_by_member_id=row.taken_by_member_id,
+        done_at=row.done_at,
+    )
+
+
+@repository
+class SqlInbox(Repository[InboxItemModel, tuple[uuid.UUID, uuid.UUID]], InboxRepository):
+    """Each member's inbox (R37.5): personal state, so items carry no version."""
+
+    async def _where(self, *criteria: Any, order: Sequence[Any] = ()) -> list[InboxItem]:
+        rows = await self._require_session().scalars(
+            select(InboxItemModel)
+            .where(*criteria)
+            .order_by(*order, InboxItemModel.id)
+            .execution_options(populate_existing=True)
+        )
+        return [_item(row) for row in rows]
+
+    async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> InboxItem | None:
+        found = await self._where(InboxItemModel.org_id == org_id, InboxItemModel.id == item_id)
+        return found[0] if found else None
+
+    async def add(self, item: InboxItem) -> None:
+        await self._require_session().execute(
+            insert(InboxItemModel).values(
+                org_id=item.org_id,
+                id=item.id,
+                member_id=item.member_id,
+                kind=item.kind.value,
+                ref_type=item.ref_type,
+                ref_id=item.ref_id,
+                project_id=item.project_id,
+                group_key=item.group_key,
+                summary=item.summary,
+                created_at=item.created_at,
+                taken_by_member_id=item.taken_by_member_id,
+                done_at=item.done_at,
+            )
+        )
+
+    async def save(self, item: InboxItem) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Stores ``taken_by_member_id`` and ``done_at``."""
+        result = await self._require_session().execute(
+            update(InboxItemModel)
+            .where(InboxItemModel.org_id == item.org_id, InboxItemModel.id == item.id)
+            .values(taken_by_member_id=item.taken_by_member_id, done_at=item.done_at)
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:  # type: ignore[attr-defined]
+            raise LookupError(f"inbox item {item.id} does not exist")
+
+    async def list(self, org_id: uuid.UUID, query: InboxQuery, page: PageRequest) -> Page[InboxItem]:
+        """``listInbox``: newest first, then id (``x-baton-sort``); open items through ``inbox_items_open_ix``,
+        others through ``inbox_items_member_ix``. Items of projects outside ``visible_projects`` are left out."""
+        order = sort("created_at")
+        after = position(page, InboxItemModel, org_id=org_id, sort_property="created_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id, root.member_id == query.member_id]
+            if query.done is not None:
+                criteria.append(root.done_at.is_not(None) if query.done else root.done_at.is_(None))
+            if query.kind is not None:
+                criteria.append(root.kind == query.kind.value)
+            if query.project_id is not None:
+                criteria.append(root.project_id == query.project_id)
+            if query.visible_projects is not None:
+                visible: list[Any] = [root.project_id.is_(None)]
+                if query.visible_projects:
+                    visible.append(root.project_id.in_(sorted(query.visible_projects)))
+                criteria.append(or_(*visible))
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        return page_of(window, _item, sort_property="created_at")
+
+    async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:
+        """The open items of one team fan-out, oldest first (``inbox_items_group_ix``)."""
+        return await self._where(
+            InboxItemModel.org_id == org_id,
+            InboxItemModel.group_key == group_key,
+            InboxItemModel.done_at.is_(None),
+            order=[InboxItemModel.created_at],
+        )
+
+    async def open_for_ref(self, org_id: uuid.UUID, ref_type: str, ref_id: str) -> Sequence[InboxItem]:
+        """Open items pointing at one record, oldest first."""
+        return await self._where(
+            InboxItemModel.org_id == org_id,
+            InboxItemModel.ref_type == ref_type,
+            InboxItemModel.ref_id == ref_id,
+            InboxItemModel.done_at.is_(None),
+            order=[InboxItemModel.created_at],
+        )
+
+    async def has_open(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, kind: InboxKind, ref_type: str, ref_id: str
+    ) -> bool:
+        """Whether the member has an open item of this kind for this record (``inbox_items_open_ix``)."""
+        found = await self._require_session().scalar(
+            select(InboxItemModel.id)
+            .where(
+                InboxItemModel.org_id == org_id,
+                InboxItemModel.member_id == member_id,
+                InboxItemModel.done_at.is_(None),
+                InboxItemModel.kind == kind.value,
+                InboxItemModel.ref_type == ref_type,
+                InboxItemModel.ref_id == ref_id,
+            )
+            .limit(1)
+        )
+        return found is not None
+
+    async def open_count(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """The member's open items (``inbox_items_open_ix``)."""
+        count = await self._require_session().scalar(
+            select(func.count()).where(
+                InboxItemModel.org_id == org_id,
+                InboxItemModel.member_id == member_id,
+                InboxItemModel.done_at.is_(None),
+            )
+        )
+        return int(count or 0)
+
+
+# -- mentions -----------------------------------------------------------------------------------------------------
+@repository
+class SqlMentions(Repository[MentionModel, tuple[uuid.UUID, uuid.UUID]], MentionRepository):
+    """``mentions`` of comments, note sections, plan revisions, handoffs and items, as of each source's latest
+    text; this repository is their one writer."""
+
+    async def replace(
+        self, org_id: uuid.UUID, source_type: str, source_id: uuid.UUID, targets: Sequence[MentionTarget]
+    ) -> None:
+        """Delete the source's mentions and insert ``targets`` once each, in the given order."""
+        session = self._require_session()
+        await session.execute(
+            delete(MentionModel).where(
+                MentionModel.org_id == org_id,
+                MentionModel.source_type == source_type,
+                MentionModel.source_id == source_id,
+            )
+        )
+        for member_id, team_id in dict.fromkeys((target.member_id, target.team_id) for target in targets):
+            # one statement each: clock_timestamp() then orders them as written (a mention names a few people)
+            await session.execute(
+                insert(MentionModel).values(
+                    org_id=org_id,
+                    id=uuid.uuid4(),
+                    source_type=source_type,
+                    source_id=source_id,
+                    member_id=member_id,
+                    team_id=team_id,
+                    created_at=func.clock_timestamp(),
+                )
+            )
+
+    async def for_sources(
+        self, org_id: uuid.UUID, source_type: str, source_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[MentionTarget]]:
+        """Each source's mentions in the order they were written (``mentions_source_ix``); sources without one are
+        left out."""
+        if not source_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(MentionModel.source_id, MentionModel.member_id, MentionModel.team_id)
+            .where(
+                and_(
+                    MentionModel.org_id == org_id,
+                    MentionModel.source_type == source_type,
+                    MentionModel.source_id.in_(sorted(source_ids)),
+                )
+            )
+            .order_by(MentionModel.source_id, MentionModel.created_at, MentionModel.id)
+        )
+        found: dict[uuid.UUID, list[MentionTarget]] = {}
+        for source_id, member_id, team_id in rows:
+            found.setdefault(source_id, []).append(MentionTarget(member_id=member_id, team_id=team_id))
+        return found

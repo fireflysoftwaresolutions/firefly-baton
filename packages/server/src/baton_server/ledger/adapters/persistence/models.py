@@ -1,0 +1,157 @@
+"""Entity models of the ledger context's tables (data-model.md, "Ledger").
+
+One pyfly ``Base`` model per table, column for column, with ``UtcDateTime`` for every ``timestamptz``; the
+migrations own the DDL (``ddl-auto: none``), and the repositories of this package map the models to the
+domain with pyfly's ``Mapper``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from typing import Any
+
+from pyfly.data.relational.sqlalchemy import Base, UtcDateTime
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    Boolean,
+    Computed,
+    FetchedValue,
+    Integer,
+    LargeBinary,
+    PrimaryKeyConstraint,
+    Text,
+    Uuid,
+)
+from sqlalchemy.dialects.postgresql import JSONB, TSTZRANGE, Range
+from sqlalchemy.orm import Mapped, mapped_column
+
+
+class ResultModel(Base):
+    __tablename__ = "results"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    kind: Mapped[str] = mapped_column(Text)
+    natural_key: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    step_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    claim_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    fencing_token: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    details: Mapped[Any] = mapped_column(JSONB)
+    superseded_by_result_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    self_approved_single_member: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    recorded_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    commit_sha: Mapped[str | None] = mapped_column(
+        Text(collation="C"),
+        Computed("CASE WHEN kind = 'commit' THEN details ->> 'sha' END", persisted=True),
+        nullable=True,
+    )
+    file_path: Mapped[str | None] = mapped_column(
+        Text(collation="C"),
+        Computed("CASE WHEN kind = 'file' THEN details ->> 'path' END", persisted=True),
+        nullable=True,
+    )
+    file_hash: Mapped[str | None] = mapped_column(
+        Text(collation="C"),
+        Computed("CASE WHEN kind = 'file' THEN details ->> 'content_hash' END", persisted=True),
+        nullable=True,
+    )
+
+
+class CheckModel(Base):
+    __tablename__ = "checks"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    result_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    command_safe: Mapped[str] = mapped_column(Text)
+    outcome: Mapped[str] = mapped_column(Text)
+    output_sha256: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    summary_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    ran_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ran_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    ran_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ApprovalModel(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    target_kind: Mapped[str] = mapped_column(Text)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    verdict: Mapped[str] = mapped_column(Text)
+    covers_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    evidence_check_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), server_default=FetchedValue())
+    reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approver_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    approver_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approver_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    self_approved_single_member: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    approver_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approver_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    approver_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approver_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approver_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    approver_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TraceEdgeModel(Base):
+    __tablename__ = "trace_edges"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    from_type: Mapped[str] = mapped_column(Text)
+    from_id: Mapped[str] = mapped_column(Text)
+    relation: Mapped[str] = mapped_column(Text)
+    to_type: Mapped[str] = mapped_column(Text)
+    to_id: Mapped[str] = mapped_column(Text)
+    plan_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    entry_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class ActiveIntervalModel(Base):
+    __tablename__ = "active_intervals"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    session_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    agent_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    step_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    period: Mapped[Range[dt.datetime]] = mapped_column(TSTZRANGE)
+    last_event_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())

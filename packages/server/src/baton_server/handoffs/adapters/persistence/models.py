@@ -47,6 +47,13 @@ class HandoffModel(Base):
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     claims_parked_until: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sender_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sender_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sender_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sender_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sender_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sender_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sender_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class HandoffItemModel(Base):

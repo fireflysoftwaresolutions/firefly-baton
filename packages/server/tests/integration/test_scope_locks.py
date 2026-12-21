@@ -1,5 +1,5 @@
-"""Advisory locks: claim scopes in ascending key order, the dependency lock, the live lock, the decision time and
-the database clock.
+"""Advisory locks: the park key, claim scopes in ascending key order, the dependency lock, the live lock, the
+decision time and the database clock, in units of a started pyfly context (no retry, so a deadlock would show).
 """
 
 from __future__ import annotations
@@ -11,56 +11,53 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from pyfly.core.config import Config
-from pyfly.data.relational.datasource_registry import DataSourceRegistry
-from pyfly.data.relational.sqlalchemy.transaction_manager import SqlAlchemyTransactionManager
-from pyfly.data.transaction import TransactionTemplate
+from pyfly.context import ApplicationContext
 from sqlalchemy import text
 
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
 from baton_server.shared.persistence.locks import ScopeLocks
-from baton_server.shared.persistence.retry import RetryPolicy, sqlstate
-from baton_server.shared.persistence.session import ambient_session
-from baton_server.shared.persistence.settings import TransactionSettingsCustomizer
-from baton_server.shared.persistence.unit_of_work import PostgresUnitOfWork
+from baton_server.shared.persistence.retryable import sqlstate
+from baton_server.shared.persistence.statements import unit_session
+from packages.server.tests.integration.units import in_unit, slice_of
 
 
 @pytest.fixture
-async def unit_of_work(baton: Any) -> AsyncIterator[PostgresUnitOfWork]:
-    config = Config(
-        {"pyfly": {"data": {"relational": {"url": baton.url("baton_app", driver="asyncpg"), "pool": {"size": 25}}}}}
-    )
-    registry = DataSourceRegistry(config)
-    registry.add_customizer(TransactionSettingsCustomizer())
-    yield PostgresUnitOfWork(
-        TransactionTemplate(SqlAlchemyTransactionManager(registry.primary)), retry=RetryPolicy(delays=())
-    )
-    await registry.close()
+async def data(baton: Any) -> AsyncIterator[ApplicationContext]:
+    async with slice_of(baton, pool_size=25) as context:
+        yield context
 
 
-async def test_scope_keys_are_the_keys_the_claims_table_accepts(
-    unit_of_work: PostgresUnitOfWork, organization: Any
-) -> None:
+async def run(settings: TransactionSettings, work: Any) -> Any:
+    return await in_unit(settings, work, retried=False)
+
+
+async def execute(sql: str, **values: Any) -> Any:
+    async with unit_session() as session:
+        return (await session.execute(text(sql), values)).scalar()
+
+
+async def test_scope_keys_are_the_keys_the_claims_table_accepts(data: ApplicationContext, organization: Any) -> None:
     scopes = [f"path:{organization.source_id}", "named:deploy:prod", f"item:{uuid.uuid4()}"]
 
     async def work() -> tuple[dict[str, int], dict[str, int]]:
         locked = await ScopeLocks().lock(organization.id, scopes)
-        rows = await ambient_session().execute(
-            text(
-                "SELECT s, hashtextextended('baton:claim-scope:' || :org || ':' || s, 0) "
-                "FROM unnest(CAST(:s AS text[])) s"
-            ),
-            {"org": str(organization.id), "s": scopes},
-        )
+        async with unit_session() as session:
+            rows = await session.execute(
+                text(
+                    "SELECT s, hashtextextended('baton:claim-scope:' || :org || ':' || s, 0) "
+                    "FROM unnest(CAST(:s AS text[])) s"
+                ),
+                {"org": str(organization.id), "s": scopes},
+            )
         return locked.keys, {row[0]: row[1] for row in rows}
 
-    keys, expected = await unit_of_work.run(TransactionSettings.system(organization.id, "t"), work)
+    keys, expected = await run(TransactionSettings.system(organization.id, "t"), work)
     assert keys == expected
 
 
 async def test_a_scope_stays_locked_until_its_transaction_ends(
-    baton: Any, unit_of_work: PostgresUnitOfWork, organization: Any
+    baton: Any, data: ApplicationContext, organization: Any
 ) -> None:
     scope = f"path:{organization.source_id}"
     observed: dict[str, bool] = {}
@@ -72,25 +69,23 @@ async def test_a_scope_stays_locked_until_its_transaction_ends(
             observed["during"] = await other.fetchval("SELECT pg_try_advisory_xact_lock($1)", key)
         return key
 
-    key = await unit_of_work.run(TransactionSettings.system(organization.id, "t"), work)
+    key = await run(TransactionSettings.system(organization.id, "t"), work)
     async with baton.connect("baton_app") as other:
         observed["after"] = await other.fetchval("SELECT pg_try_advisory_xact_lock($1)", key)
     assert observed == {"during": False, "after": True}
 
 
-async def test_requests_naming_scopes_in_any_order_never_deadlock(
-    unit_of_work: PostgresUnitOfWork, organization: Any
-) -> None:
+async def test_requests_naming_scopes_in_any_order_never_deadlock(data: ApplicationContext, organization: Any) -> None:
     scopes = [f"named:pair:{organization.id}:{n}" for n in range(6)]
     failures: list[str | None] = []
 
     async def request(order: list[str]) -> None:
         async def work() -> None:
             await ScopeLocks().lock(organization.id, order)
-            await ambient_session().execute(text("SELECT pg_sleep(0.001)"))
+            await execute("SELECT pg_sleep(0.001)")
 
         try:
-            await unit_of_work.run(TransactionSettings.system(organization.id, "pair"), work)
+            await run(TransactionSettings.system(organization.id, "pair"), work)
         except Exception as error:
             failures.append(sqlstate(error))
 
@@ -111,7 +106,7 @@ async def blocked_on_an_advisory_lock(baton: Any) -> None:
 
 
 async def test_the_decision_time_is_read_after_the_locks_are_held(
-    baton: Any, unit_of_work: PostgresUnitOfWork, organization: Any
+    baton: Any, data: ApplicationContext, organization: Any
 ) -> None:
     scope = f"named:decision:{organization.id}"
     first_holds = asyncio.Event()
@@ -122,7 +117,7 @@ async def test_the_decision_time_is_read_after_the_locks_are_held(
         await ScopeLocks().lock(organization.id, [scope])
         first_holds.set()
         await release.wait()
-        times["released"] = (await ambient_session().execute(text("SELECT clock_timestamp()"))).scalar()
+        times["released"] = await execute("SELECT clock_timestamp()")
 
     async def waiter() -> None:
         times["started"] = await PostgresDatabaseClock().now()
@@ -131,17 +126,36 @@ async def test_the_decision_time_is_read_after_the_locks_are_held(
         times["clock"] = await PostgresDatabaseClock().decision_time()
 
     settings = TransactionSettings.system(organization.id, "decision")
-    holding = asyncio.create_task(unit_of_work.run(settings, holder))
+    holding = asyncio.create_task(run(settings, holder))
     await first_holds.wait()
-    waiting = asyncio.create_task(unit_of_work.run(settings, waiter))
+    waiting = asyncio.create_task(run(settings, waiter))
     await blocked_on_an_advisory_lock(baton)
     release.set()
     await asyncio.gather(holding, waiting)
     assert times["started"] < times["released"] <= times["decided"] <= times["clock"]
 
 
+async def test_the_park_key_of_a_member_and_project_is_held_until_the_transaction_ends(
+    baton: Any, data: ApplicationContext, organization: Any
+) -> None:
+    key_sql = "SELECT pg_try_advisory_xact_lock(hashtextextended('baton:park:' || $1 || ':' || $2 || ':' || $3, 0))"
+    ids = (str(organization.id), str(organization.member_id), str(organization.project_id))
+
+    async def work() -> list[bool]:
+        await ScopeLocks().lock_park(organization.id, organization.member_id, organization.project_id)
+        async with baton.connect("baton_app") as other:
+            return [
+                await other.fetchval(key_sql, *ids),
+                await other.fetchval(key_sql, ids[0], ids[1], str(uuid.uuid4())),  # another project: free
+            ]
+
+    assert await run(TransactionSettings.system(organization.id, "t"), work) == [False, True]
+    async with baton.connect("baton_app") as other:
+        assert await other.fetchval(key_sql, *ids) is True
+
+
 async def test_the_dependency_and_live_locks_are_held_on_their_keys(
-    baton: Any, unit_of_work: PostgresUnitOfWork, organization: Any
+    baton: Any, data: ApplicationContext, organization: Any
 ) -> None:
     async def work() -> list[bool]:
         await ScopeLocks().lock_dependencies(organization.id)
@@ -154,20 +168,20 @@ async def test_the_dependency_and_live_locks_are_held_on_their_keys(
                 await other.fetchval("SELECT pg_try_advisory_xact_lock(hashtextextended('baton:live', 0))"),
             ]
 
-    assert await unit_of_work.run(TransactionSettings.system(organization.id, "t"), work) == [False, False]
+    assert await run(TransactionSettings.system(organization.id, "t"), work) == [False, False]
 
 
 async def test_the_clock_reads_transaction_time_and_the_moving_clock(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    data: ApplicationContext, organization: Any
 ) -> None:
     clock = PostgresDatabaseClock()
 
     async def work() -> tuple[Any, Any, Any, Any]:
         first_now, first_decision = await clock.now(), await clock.decision_time()
-        await ambient_session().execute(text("SELECT pg_sleep(0.01)"))
+        await execute("SELECT pg_sleep(0.01)")
         return first_now, await clock.now(), first_decision, await clock.decision_time()
 
-    now_a, now_b, decided_a, decided_b = await unit_of_work.run(TransactionSettings.system(organization.id, "t"), work)
+    now_a, now_b, decided_a, decided_b = await run(TransactionSettings.system(organization.id, "t"), work)
     assert now_a == now_b
     assert now_a.tzinfo is not None
     assert decided_a < decided_b

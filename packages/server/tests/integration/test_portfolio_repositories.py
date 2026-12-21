@@ -1,0 +1,378 @@
+"""The portfolio context's repositories against its ports, in units of a started pyfly context, on the real schema:
+projects with their unique key and visible list, sources found or created once, bindings whose prefixes the database
+keeps disjoint, grants, note sections and policies whose versions are checked, and initiatives with their workstreams.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import datetime as dt
+import secrets
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from pyfly.context import ApplicationContext
+
+from baton_server.journal.adapters.persistence import TextRepository
+from baton_server.journal.domain.entries import StoredText
+from baton_server.portfolio.adapters.persistence.portfolio import (
+    SqlBindings,
+    SqlDeliveryPolicies,
+    SqlGrants,
+    SqlInitiatives,
+    SqlNotes,
+    SqlPolicies,
+    SqlProjects,
+    SqlSources,
+)
+from baton_server.portfolio.application.ports import (
+    BindingRepository,
+    DeliveryPolicyRepository,
+    DuplicateRecord,
+    GrantRepository,
+    InitiativeQuery,
+    InitiativeRepository,
+    NoteRepository,
+    PolicyRepository,
+    ProjectQuery,
+    ProjectRepository,
+    SourceRepository,
+)
+from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
+from baton_server.portfolio.domain.initiatives import Initiative, Workstream, WorkstreamState
+from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.portfolio.domain.projects import Project, Visibility
+from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind
+from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
+from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import ProjectRole
+from baton_server.shared.kernel.transactions import TransactionSettings
+from packages.server.tests.integration.units import in_unit, slice_of
+
+REPOSITORIES = (
+    SqlProjects,
+    SqlSources,
+    SqlBindings,
+    SqlGrants,
+    SqlNotes,
+    SqlInitiatives,
+    SqlPolicies,
+    SqlDeliveryPolicies,
+)
+T0 = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+
+projects = SqlProjects()
+texts = TextRepository()
+
+
+@pytest.fixture
+async def portfolio(baton: Any) -> AsyncIterator[ApplicationContext]:
+    async with slice_of(baton, *REPOSITORIES, pool_size=4) as context:
+        yield context
+
+
+def settings(org: Any) -> TransactionSettings:
+    return TransactionSettings(org.id, org.member_id, "portfolio")
+
+
+async def stored(org: Any, field: str, body: str) -> TextField:
+    text = StoredText.commit(uuid.uuid4(), TextField(field, body, org.member_id))
+    await texts.add(org.id, text)
+    return TextField(field, body, org.member_id, text_id=text.id, commitment=text.commitment)
+
+
+def project_of(org: Any, key: str, *, name: str = "Repo") -> Project:
+    return Project(uuid.uuid4(), org.id, key, name, org.team_id, Visibility.ORGANIZATION, T0, tags=["api"])
+
+
+def test_the_context_binds_every_portfolio_port_to_its_repository(portfolio: ApplicationContext) -> None:
+    ports = {
+        ProjectRepository: SqlProjects,
+        SourceRepository: SqlSources,
+        BindingRepository: SqlBindings,
+        GrantRepository: SqlGrants,
+        NoteRepository: SqlNotes,
+        InitiativeRepository: SqlInitiatives,
+        PolicyRepository: SqlPolicies,
+        DeliveryPolicyRepository: SqlDeliveryPolicies,
+    }
+    assert {port: type(portfolio.get_bean(port)) for port in ports} == ports
+
+
+async def test_a_project_key_is_unique_and_the_save_checks_its_version(portfolio: Any, organization: Any) -> None:
+    project = project_of(organization, f"{organization.slug}/api")
+    await in_unit(settings(organization), lambda: projects.add(project))
+    with pytest.raises(DuplicateRecord):
+        await in_unit(settings(organization), lambda: projects.add(project_of(organization, project.key)))
+    project.name, project.version = "API", 2
+    await in_unit(settings(organization), lambda: projects.save(project, based_on=1))
+    with pytest.raises(StaleVersion):
+        await in_unit(settings(organization), lambda: projects.save(project, based_on=1))
+    found = await in_unit(settings(organization), lambda: projects.get_by_key(organization.id, project.key))
+    assert found == project
+
+
+async def test_projects_list_only_visible_ones_by_key_matching_text_and_tag(portfolio: Any, organization: Any) -> None:
+    made = [
+        project_of(organization, f"{organization.slug}/{name}", name=name.title()) for name in ("web", "core", "docs")
+    ]
+    made[2].tags = ["handbook"]
+
+    async def add() -> None:
+        for project in made:
+            await projects.add(project)
+
+    await in_unit(settings(organization), add)
+    visible = frozenset({made[0].id, made[1].id, made[2].id})
+    first = await in_unit(
+        settings(organization), lambda: projects.list(organization.id, ProjectQuery(visible), PageRequest(limit=2))
+    )
+    rest = await in_unit(
+        settings(organization),
+        lambda: projects.list(organization.id, ProjectQuery(visible), PageRequest.of(2, first.next_cursor)),
+    )
+    hidden = await in_unit(
+        settings(organization),
+        lambda: projects.list(organization.id, ProjectQuery(frozenset({made[0].id})), PageRequest(limit=10)),
+    )
+    by_text = await in_unit(
+        settings(organization),
+        lambda: projects.list(organization.id, ProjectQuery(visible, text="COR"), PageRequest(limit=10)),
+    )
+    by_tag = await in_unit(
+        settings(organization),
+        lambda: projects.list(organization.id, ProjectQuery(visible, tag="handbook"), PageRequest(limit=10)),
+    )
+    assert [p.name for p in [*first.items, *rest.items]] == ["Core", "Docs", "Web"]
+    assert [p.id for p in hidden.items] == [made[0].id]
+    assert [p.name for p in by_text.items] == ["Core"]
+    assert [p.name for p in by_tag.items] == ["Docs"]
+
+
+async def test_concurrent_first_uses_of_a_source_agree_on_one_row(portfolio: Any, organization: Any) -> None:
+    sources = SqlSources()
+    url = f"github.com/{organization.slug}/{secrets.token_hex(4)}"
+
+    def source() -> Source:
+        return Source(uuid.uuid4(), organization.id, SourceKind.GIT, url, f"https://{url}", T0)
+
+    found = await asyncio.gather(*(in_unit(settings(organization), lambda: sources.ensure(source())) for _ in range(4)))
+    assert len({item.id for item in found}) == 1
+
+
+async def test_bindings_of_one_source_never_overlap(portfolio: Any, organization: Any) -> None:
+    bindings = SqlBindings()
+    other = project_of(organization, f"{organization.slug}/other")
+    await in_unit(settings(organization), lambda: projects.add(other))
+
+    def binding(project: uuid.UUID, prefix: str, minute: int) -> Binding:  # created a minute apart: one order
+        return Binding(
+            uuid.uuid4(), organization.id, project, organization.source_id, prefix, T0 + dt.timedelta(minutes=minute)
+        )
+
+    await in_unit(settings(organization), lambda: bindings.add(binding(organization.project_id, "services/api", 0)))
+    await in_unit(settings(organization), lambda: bindings.add(binding(other.id, "services/web", 1)))
+    with pytest.raises(BindingOverlap):
+        await in_unit(settings(organization), lambda: bindings.add(binding(other.id, "services", 2)))
+    live = await in_unit(
+        settings(organization), lambda: bindings.live_for_source(organization.id, organization.source_id)
+    )
+    assert [b.path_prefix for b in live] == ["services/api", "services/web"]
+    assert {b.normalized_url for b in live} == {f"github.com/{organization.slug}/repo"}
+    live[0].unbound_at = T0 + dt.timedelta(days=1)
+    await in_unit(settings(organization), lambda: bindings.save(live[0]))
+    await in_unit(settings(organization), lambda: bindings.add(binding(other.id, "services/api/v2", 3)))  # free again
+    of_project = await in_unit(settings(organization), lambda: bindings.live_for_project(organization.id, other.id))
+    assert [bound.binding.path_prefix for bound in of_project] == ["services/web", "services/api/v2"]
+
+
+async def test_a_grant_is_put_replaced_and_removed(portfolio: Any, organization: Any) -> None:
+    grants = SqlGrants()
+    grant = ProjectGrant(
+        organization.id,
+        organization.project_id,
+        organization.member_id,
+        ProjectRole.CONTRIBUTOR,
+        organization.member_id,
+        T0,
+    )
+    await in_unit(settings(organization), lambda: grants.put(grant))
+    upgraded = ProjectGrant(
+        organization.id,
+        organization.project_id,
+        organization.member_id,
+        ProjectRole.MAINTAINER,
+        organization.member_id,
+        T0,
+    )
+    await in_unit(settings(organization), lambda: grants.put(upgraded))
+    found = await in_unit(settings(organization), lambda: grants.for_project(organization.id, organization.project_id))
+    removed = await in_unit(
+        settings(organization), lambda: grants.remove(organization.id, organization.project_id, organization.member_id)
+    )
+    assert found == [upgraded]
+    assert removed is True
+
+
+async def test_a_note_section_written_meanwhile_is_a_stale_version(portfolio: Any, organization: Any) -> None:
+    notes = SqlNotes()
+    writer = Attribution(
+        organization.id,
+        TrustLevel.CONSOLE,
+        member_id=organization.member_id,
+        device_label=DeviceLabel.WEB_CONSOLE,
+    )
+
+    async def section(body: str, version: int) -> NoteSection:
+        return NoteSection(
+            organization.id,
+            organization.project_id,
+            SectionName.PURPOSE,
+            await stored(organization, "note", body),
+            version,
+            T0,
+            updated_by=writer,
+        )
+
+    first = await in_unit(settings(organization), lambda: section("why", 1))
+    await in_unit(settings(organization), lambda: notes.add(first))
+    with pytest.raises(StaleVersion) as raised:
+        await in_unit(settings(organization), lambda: notes.add(first))  # version 1 is stored already
+    assert raised.value.current_version == 1
+    links = await in_unit(settings(organization), lambda: section("links", 1))
+    links.section = SectionName.LINKS
+    await in_unit(settings(organization), lambda: notes.add(links))
+    found = await in_unit(settings(organization), lambda: notes.sections(organization.id, organization.project_id))
+    assert [s.section for s in found] == [SectionName.PURPOSE, SectionName.LINKS]
+    assert (found[0].text.text, found[0].updated_by) == ("why", writer)
+
+
+async def test_policy_versions_list_newest_first_and_a_taken_version_is_stale(
+    portfolio: Any, organization: Any
+) -> None:
+    policies = SqlPolicies()
+    creator = Attribution(
+        organization.id, TrustLevel.DEVICE_CLI, member_id=organization.member_id, agent_id=organization.agent_id
+    )
+
+    async def version(n: int) -> PolicyVersion:
+        return PolicyVersion(
+            organization.id,
+            organization.project_id,
+            n,
+            {"enforcement": "advise", "n": n},
+            T0,
+            id=uuid.uuid4(),
+            reason=await stored(organization, "reason", f"v{n}"),
+            created_by=creator,
+            stored=True,
+        )
+
+    async def add_all() -> None:
+        for n in (2, 3, 4):
+            await policies.add(await version(n))
+
+    await in_unit(settings(organization), add_all)
+    current = await in_unit(settings(organization), lambda: policies.current(organization.id, organization.project_id))
+    first = await in_unit(
+        settings(organization),
+        lambda: policies.versions(organization.id, organization.project_id, PageRequest(limit=2)),
+    )
+    rest = await in_unit(
+        settings(organization),
+        lambda: policies.versions(organization.id, organization.project_id, PageRequest.of(2, first.next_cursor)),
+    )
+    defaults = await in_unit(settings(organization), lambda: policies.current(organization.id, None))
+    assert (current.version, current.created_by) == (4, creator)
+    assert [v.version for v in [*first.items, *rest.items]] == [4, 3, 2]
+    assert defaults is None
+    with pytest.raises(StaleVersion):
+        # another writer's version 4, under its own id: the version is taken
+        await in_unit(settings(organization), lambda: policies.add(dataclasses.replace(current, id=uuid.uuid4())))
+
+
+async def test_a_delivery_policy_reads_back_with_the_digest_of_its_document(portfolio: Any, organization: Any) -> None:
+    delivery = SqlDeliveryPolicies()
+    document = {"versioning": "calver", "gate": "local-ci"}
+
+    async def add() -> DeliveryPolicy:
+        policy = DeliveryPolicy(
+            uuid.uuid4(),
+            organization.id,
+            organization.project_id,
+            None,
+            1,
+            document,
+            document_sha256(document),
+            T0,
+            await stored(organization, "reason", "first"),
+            False,
+        )
+        await delivery.add(policy)
+        return policy
+
+    policy = await in_unit(settings(organization), add)
+    found = await in_unit(
+        settings(organization), lambda: delivery.current(organization.id, project_id=organization.project_id)
+    )
+    assert found == policy
+
+
+async def test_initiatives_follow_their_live_member_projects_and_list_by_name(
+    portfolio: Any, organization: Any
+) -> None:
+    initiatives = SqlInitiatives()
+
+    async def add() -> list[Initiative]:
+        made = [
+            Initiative(
+                uuid.uuid4(),
+                organization.id,
+                f"init-{n}-{secrets.token_hex(3)}",
+                name,
+                T0,
+                goal=await stored(organization, "goal", f"g{n}"),
+            )
+            for n, name in enumerate(("Billing", "Atlas"))
+        ]
+        for initiative in made:
+            await initiatives.add(initiative)
+            await initiatives.add_workstream(
+                Workstream(organization.id, initiative.id, organization.project_id, T0, state=WorkstreamState.ACTIVE)
+            )
+        return made
+
+    made = await in_unit(settings(organization), add)
+    with pytest.raises(DuplicateRecord):
+        await in_unit(
+            settings(organization),
+            lambda: initiatives.add(Initiative(uuid.uuid4(), organization.id, made[0].slug, "Again", T0)),
+        )
+    visible = frozenset({organization.project_id})
+    listed = await in_unit(
+        settings(organization),
+        lambda: initiatives.list(organization.id, InitiativeQuery(visible), PageRequest(limit=10)),
+    )
+    invisible = await in_unit(
+        settings(organization),
+        lambda: initiatives.list(organization.id, InitiativeQuery(frozenset({uuid.uuid4()})), PageRequest(limit=10)),
+    )
+    stream = await in_unit(
+        settings(organization), lambda: initiatives.workstream(organization.id, made[1].id, organization.project_id)
+    )
+    stream.left_at, stream.version = T0 + dt.timedelta(days=2), 2
+    await in_unit(settings(organization), lambda: initiatives.save_workstream(stream, based_on=1))
+    of_project = await in_unit(
+        settings(organization), lambda: initiatives.initiatives_of_project(organization.id, organization.project_id)
+    )
+    assert [i.name for i in listed.items] == ["Atlas", "Billing"]
+    assert listed.items[1].goal.text == "g0"
+    assert list(invisible.items) == []
+    assert of_project == [made[0].id]

@@ -172,9 +172,20 @@ def migrate(database: BatonDatabase) -> subprocess.CompletedProcess[str]:
 
 
 @pytest.fixture(scope="session")
-def database_factory(cluster: Cluster) -> Callable[[str], BatonDatabase]:
-    """A new installed and migrated database, for tests that need one of their own (data sets, races)."""
-    return lambda prefix: prepare_database(cluster, prefix)
+def database_factory(cluster: Cluster) -> Iterator[Callable[[str], BatonDatabase]]:
+    """A new installed and migrated database, for tests that need one of their own (data sets, races). Every
+    database the session made is dropped when it ends, so a long-lived cluster (``BATON_TEST_POSTGRES_URL``) does not
+    fill up run after run."""
+    made: list[BatonDatabase] = []
+
+    def make(prefix: str) -> BatonDatabase:
+        database = prepare_database(cluster, prefix)
+        made.append(database)
+        return database
+
+    yield make
+    for database in reversed(made):
+        asyncio.run(_superuser_script(cluster, "postgres", f'DROP DATABASE IF EXISTS "{database.name}" WITH (FORCE)'))
 
 
 @pytest.fixture(scope="session")

@@ -1,4 +1,4 @@
-"""The journal context's PostgreSQL adapters against its ports, through the unit of work, on the real schema."""
+"""The journal context's repositories against its ports, in units of a started pyfly context, on the real schema."""
 
 from __future__ import annotations
 
@@ -9,44 +9,61 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from pyfly.core.config import Config
-from pyfly.data.relational.datasource_registry import DataSourceRegistry
-from pyfly.data.relational.sqlalchemy.transaction_manager import SqlAlchemyTransactionManager
-from pyfly.data.transaction import TransactionTemplate
+from pyfly.context import ApplicationContext
 
 from baton_server.journal.adapters.persistence import (
-    PostgresChainReader,
-    PostgresCheckpointStore,
-    PostgresJournalPort,
-    PostgresRetentionGateway,
-    PostgresTextStore,
-    PostgresTextWriter,
+    ChainRepository,
+    CheckpointRepository,
+    JournalRepository,
+    RetentionRepository,
+    TextRepository,
 )
-from baton_server.journal.application.ports import EntryQuery
+from baton_server.journal.application.api import TextWriter
+from baton_server.journal.application.ports import (
+    ChainReader,
+    CheckpointStore,
+    EntryQuery,
+    JournalPort,
+    RetentionGateway,
+    TextStore,
+)
 from baton_server.journal.domain.entries import ClientInfo, Entry, JournalPath, StoredText, recompute_hash, seal
 from baton_server.journal.domain.verification import Checkpoint, CheckpointReason
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.events import ChainKind, ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
 from baton_server.shared.persistence.clock import PostgresDatabaseClock
-from baton_server.shared.persistence.settings import TransactionSettingsCustomizer
-from baton_server.shared.persistence.unit_of_work import PostgresUnitOfWork
+from packages.server.tests.integration.units import in_unit, slice_of
 
-port = PostgresJournalPort()
-reader = PostgresChainReader()
+REPOSITORIES = (JournalRepository, ChainRepository, TextRepository, CheckpointRepository, RetentionRepository)
+
+port = JournalRepository()
+reader = ChainRepository()
 clock = PostgresDatabaseClock()
 
 
 @pytest.fixture
-async def unit_of_work(baton: Any) -> AsyncIterator[PostgresUnitOfWork]:
-    config = Config(
-        {"pyfly": {"data": {"relational": {"url": baton.url("baton_app", driver="asyncpg"), "pool": {"size": 4}}}}}
-    )
-    registry = DataSourceRegistry(config)
-    registry.add_customizer(TransactionSettingsCustomizer())
-    yield PostgresUnitOfWork(TransactionTemplate(SqlAlchemyTransactionManager(registry.primary)))
-    await registry.close()
+async def journal(baton: Any) -> AsyncIterator[ApplicationContext]:
+    async with slice_of(baton, *REPOSITORIES, PostgresDatabaseClock, pool_size=4) as context:
+        yield context
+
+
+async def test_the_context_binds_every_journal_port_to_its_repository(journal: ApplicationContext) -> None:
+    bound = {
+        port_type: type(journal.get_bean(port_type))
+        for port_type in (JournalPort, ChainReader, TextWriter, TextStore, CheckpointStore, RetentionGateway)
+    }
+    assert bound == {
+        JournalPort: JournalRepository,
+        ChainReader: ChainRepository,
+        TextWriter: TextRepository,
+        TextStore: TextRepository,
+        CheckpointStore: CheckpointRepository,
+        RetentionGateway: RetentionRepository,
+    }
+    assert isinstance(journal.get_bean(DatabaseClock), PostgresDatabaseClock)
 
 
 def settings(org: Any) -> TransactionSettings:
@@ -79,21 +96,19 @@ def claim_granted(n: int, *, reason: str | None = None, author: uuid.UUID | None
     return DomainEvent("claim.granted", "claim", uuid.uuid4(), {"mode": "exclusive", "n": n, "at": None}, texts)
 
 
-async def test_a_chain_is_created_once_with_its_genesis_head(
-    unit_of_work: PostgresUnitOfWork, organization: Any
-) -> None:
+async def test_a_chain_is_created_once_with_its_genesis_head(journal: ApplicationContext, organization: Any) -> None:
     async def work() -> tuple[uuid.UUID, uuid.UUID, Any]:
         first = await port.chain_id(organization.id, ChainRef.project(organization.project_id))
         again = await port.chain_id(organization.id, ChainRef.project(organization.project_id))
         return first, again, await port.lock_head(organization.id, first)
 
-    first, again, head = await unit_of_work.run(settings(organization), work)
+    first, again, head = await in_unit(settings(organization), work)
     assert first == again
     assert (head.seq, head.hash, head.first_retained_seq) == (0, "0" * 64, 1)
 
 
 async def test_appended_entries_read_back_with_the_content_their_hash_was_computed_from(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    journal: ApplicationContext, organization: Any
 ) -> None:
     chain = ChainRef.organization(organization.id)
     path = JournalPath(organization.source_id, "src/App.py", "src/app.py", "edited")
@@ -104,7 +119,7 @@ async def test_appended_entries_read_back_with_the_content_their_hash_was_comput
             await append_one(organization, chain, claim_granted(2)),
         ]
 
-    written = await unit_of_work.run(settings(organization), work)
+    written = await in_unit(settings(organization), work)
 
     async def read() -> tuple[Any, Any, list[Any]]:
         stored = await reader.entry(organization.id, written[0].id)
@@ -112,7 +127,7 @@ async def test_appended_entries_read_back_with_the_content_their_hash_was_comput
         walked = [item async for item in reader.walk(organization.id, written[0].chain_id, 1, 2)]
         return stored, head, walked
 
-    stored, head, walked = await unit_of_work.run(settings(organization), read, read_only=True, snapshot=True)
+    stored, head, walked = await in_unit(settings(organization), read, read_only=True, snapshot=True)
     assert stored is not None
     assert stored.content() == written[0].content()
     assert (head.seq, head.hash) == (2, written[1].hash)
@@ -123,33 +138,33 @@ async def test_appended_entries_read_back_with_the_content_their_hash_was_comput
 
 
 async def test_the_texts_of_an_entry_are_stored_beside_it_and_readable_until_erased(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    journal: ApplicationContext, organization: Any
 ) -> None:
     chain = ChainRef.organization(organization.id)
-    entry = await unit_of_work.run(
+    entry = await in_unit(
         settings(organization),
         lambda: append_one(organization, chain, claim_granted(3, reason="why", author=organization.member_id)),
     )
     text_id = entry.text_refs[0][1]
-    texts = PostgresTextStore()
-    before = await unit_of_work.run(settings(organization), lambda: texts.bodies(organization.id, [text_id]))
-    erased = await unit_of_work.run(
-        settings(organization), lambda: PostgresRetentionGateway().erase_texts(organization.id, organization.member_id)
+    texts = TextRepository()
+    before = await in_unit(settings(organization), lambda: texts.bodies(organization.id, [text_id]))
+    erased = await in_unit(
+        settings(organization), lambda: RetentionRepository().erase_texts(organization.id, organization.member_id)
     )
-    after = await unit_of_work.run(settings(organization), lambda: texts.bodies(organization.id, [text_id]))
+    after = await in_unit(settings(organization), lambda: texts.bodies(organization.id, [text_id]))
     assert (before[text_id].body, before[text_id].erased) == ("why", False)
     assert erased >= 1
     assert (after[text_id].body, after[text_id].erased) == (None, True)
 
 
-async def test_a_text_written_on_its_own_is_found_by_id(unit_of_work: PostgresUnitOfWork, organization: Any) -> None:
+async def test_a_text_written_on_its_own_is_found_by_id(journal: ApplicationContext, organization: Any) -> None:
     stored = StoredText.commit(uuid.uuid4(), TextField("note", "a note", organization.member_id))
 
     async def work() -> Any:
-        await PostgresTextWriter().add(organization.id, stored)
-        return await PostgresTextStore().bodies(organization.id, [stored.id, uuid.uuid4()])
+        await TextRepository().add(organization.id, stored)
+        return await TextRepository().bodies(organization.id, [stored.id, uuid.uuid4()])
 
-    found = await unit_of_work.run(settings(organization), work)
+    found = await in_unit(settings(organization), work)
     assert list(found) == [stored.id]
     assert (found[stored.id].field, found[stored.id].body, found[stored.id].author_member_id) == (
         "note",
@@ -159,33 +174,31 @@ async def test_a_text_written_on_its_own_is_found_by_id(unit_of_work: PostgresUn
 
 
 async def test_entries_list_newest_first_with_filters_and_a_cursor(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    journal: ApplicationContext, organization: Any
 ) -> None:
     chain = ChainRef.project(organization.project_id)
     path = JournalPath(organization.source_id, "docs/readme.md", "docs/readme.md", "edited")
 
     # four commands, so four transaction times
     written = [
-        await unit_of_work.run(
+        await in_unit(
             settings(organization),
             lambda n=n: append_one(organization, chain, claim_granted(n), paths=(path,) if n == 2 else ()),
         )
         for n in range(4)
     ]
     query = EntryQuery(project_id=organization.project_id)
-    first = await unit_of_work.run(
-        settings(organization), lambda: reader.entries(organization.id, query, PageRequest(limit=3))
-    )
-    second = await unit_of_work.run(
+    first = await in_unit(settings(organization), lambda: reader.entries(organization.id, query, PageRequest(limit=3)))
+    second = await in_unit(
         settings(organization), lambda: reader.entries(organization.id, query, PageRequest.of(3, first.next_cursor))
     )
-    by_path = await unit_of_work.run(
+    by_path = await in_unit(
         settings(organization),
         lambda: reader.entries(
             organization.id, EntryQuery(path_key="docs/readme.md", source_id=organization.source_id), PageRequest()
         ),
     )
-    by_type = await unit_of_work.run(
+    by_type = await in_unit(
         settings(organization),
         lambda: reader.entries(
             organization.id, EntryQuery(project_id=organization.project_id, type_prefixes=("item",)), PageRequest()
@@ -199,13 +212,13 @@ async def test_entries_list_newest_first_with_filters_and_a_cursor(
 
 
 async def test_concurrent_appends_to_one_chain_take_turns_on_the_head(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    journal: ApplicationContext, organization: Any
 ) -> None:
     chain = ChainRef.organization(organization.id)
-    await unit_of_work.run(settings(organization), lambda: port.chain_id(organization.id, chain))
+    await in_unit(settings(organization), lambda: port.chain_id(organization.id, chain))
     await asyncio.gather(
         *(
-            unit_of_work.run(settings(organization), lambda n=n: append_one(organization, chain, claim_granted(n)))
+            in_unit(settings(organization), lambda n=n: append_one(organization, chain, claim_granted(n)))
             for n in range(12)
         )
     )
@@ -215,17 +228,17 @@ async def test_concurrent_appends_to_one_chain_take_turns_on_the_head(
         walked = [item.seq async for item in reader.walk(organization.id, chain_id, 1, 1000)]
         return await reader.head(organization.id, chain_id), walked
 
-    head, seqs = await unit_of_work.run(settings(organization), head_and_seqs, read_only=True, snapshot=True)
+    head, seqs = await in_unit(settings(organization), head_and_seqs, read_only=True, snapshot=True)
     assert seqs == list(range(1, head.seq + 1))
     assert head.seq >= 12
 
 
 async def test_checkpoints_are_stored_listed_and_record_their_sink_once(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    journal: ApplicationContext, organization: Any
 ) -> None:
     chain = ChainRef.organization(organization.id)
-    entry = await unit_of_work.run(settings(organization), lambda: append_one(organization, chain, claim_granted(9)))
-    store = PostgresCheckpointStore()
+    entry = await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(9)))
+    store = CheckpointRepository()
     checkpoints = [
         Checkpoint(
             organization.id,
@@ -251,21 +264,19 @@ async def test_checkpoints_are_stored_listed_and_record_their_sink_once(
             organization.id, entry.chain_id, PageRequest(limit=1)
         )
 
-    latest, page = await unit_of_work.run(settings(organization), work)
+    latest, page = await in_unit(settings(organization), work)
     assert latest == checkpoints[1]
     assert [checkpoint.id for checkpoint in page.items] == [checkpoints[1].id]
     assert page.next_cursor is not None
     with pytest.raises(Exception, match="no sink to record"):
-        await unit_of_work.run(
-            settings(organization), lambda: store.record_sink(organization.id, checkpoints[1].id, "again")
-        )
+        await in_unit(settings(organization), lambda: store.record_sink(organization.id, checkpoints[1].id, "again"))
 
 
 async def test_retention_removes_nothing_newer_than_its_cutoff_and_reports_the_prefix(
-    unit_of_work: PostgresUnitOfWork, organization: Any
+    journal: ApplicationContext, organization: Any
 ) -> None:
     chain = ChainRef.organization(organization.id)
-    entry = await unit_of_work.run(settings(organization), lambda: append_one(organization, chain, claim_granted(5)))
+    entry = await in_unit(settings(organization), lambda: append_one(organization, chain, claim_granted(5)))
     checkpoint = Checkpoint(
         organization.id,
         uuid.uuid4(),
@@ -279,14 +290,14 @@ async def test_retention_removes_nothing_newer_than_its_cutoff_and_reports_the_p
         dt.datetime(2026, 12, 21, tzinfo=dt.UTC),
         None,
     )
-    gateway = PostgresRetentionGateway()
+    gateway = RetentionRepository()
 
     async def work() -> Any:
-        await PostgresCheckpointStore().add(checkpoint)
+        await CheckpointRepository().add(checkpoint)
         return await gateway.apply_retention(
             organization.id, entry.chain_id, before=entry.recorded_at - dt.timedelta(days=400), checkpoint=checkpoint
         )
 
-    result = await unit_of_work.run(settings(organization), work)
+    result = await in_unit(settings(organization), work)
     assert (result.removed, result.through_seq) == (0, 0)
-    assert await unit_of_work.run(settings(organization), lambda: gateway.legal_hold(organization.id)) is False
+    assert await in_unit(settings(organization), lambda: gateway.legal_hold(organization.id)) is False

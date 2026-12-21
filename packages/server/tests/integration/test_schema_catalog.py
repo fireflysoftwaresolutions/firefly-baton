@@ -31,6 +31,7 @@ REFERENCE_EXCEPTIONS = {
     ("approvals", "target_id"),
     ("mentions", "source_id"),
     ("handoff_items", "ref_id"),
+    ("requests", "addressee_id"),  # generated from to_member_id, to_team_id and to_agent_id, each with its key
     ("idempotency_keys", "principal_id"),
     # attribution of the journal, the trace graph, search documents and import records
     ("journal_entries", "activity_id"),
@@ -56,6 +57,50 @@ REFERENCE_EXCEPTIONS = {
     ("results", "claim_id"),
     ("claims", "predecessor_claim_id"),
     ("claims", "successor_claim_id"),
+    # Attribution columns: a record's whole principal, like the journal's (data-model.md, Conventions)
+    ("handoffs", "sender_agent_id"),
+    ("handoffs", "sender_device_id"),
+    ("handoffs", "sender_lane_id"),
+    ("handoffs", "sender_service_account_id"),
+    ("handoffs", "sender_on_behalf_member_id"),
+    ("requests", "from_device_id"),
+    ("requests", "from_lane_id"),
+    ("requests", "from_service_account_id"),
+    ("requests", "from_on_behalf_member_id"),
+    ("requests", "answered_by_device_id"),
+    ("requests", "answered_by_session_id"),
+    ("requests", "answered_by_lane_id"),
+    ("requests", "answered_by_service_account_id"),
+    ("requests", "answered_by_on_behalf_member_id"),
+    ("comments", "device_id"),
+    ("comments", "lane_id"),
+    ("comments", "service_account_id"),
+    ("comments", "on_behalf_member_id"),
+    ("note_sections", "updated_by_agent_id"),
+    ("note_sections", "updated_by_device_id"),
+    ("note_sections", "updated_by_session_id"),
+    ("note_sections", "updated_by_lane_id"),
+    ("note_sections", "updated_by_service_account_id"),
+    ("note_sections", "updated_by_on_behalf_member_id"),
+    ("policies", "created_by_agent_id"),
+    ("policies", "created_by_device_id"),
+    ("policies", "created_by_session_id"),
+    ("policies", "created_by_lane_id"),
+    ("policies", "created_by_service_account_id"),
+    ("policies", "created_by_on_behalf_member_id"),
+    ("plan_revisions", "lane_id"),
+    ("plan_revisions", "service_account_id"),
+    ("plan_revisions", "on_behalf_member_id"),
+    ("approvals", "approver_device_id"),
+    ("approvals", "approver_lane_id"),
+    ("approvals", "approver_service_account_id"),
+    ("approvals", "approver_on_behalf_member_id"),
+    ("checks", "ran_by_agent_id"),
+    ("checks", "ran_by_device_id"),
+    ("checks", "ran_by_lane_id"),
+    ("checks", "ran_by_on_behalf_member_id"),
+    ("results", "service_account_id"),
+    ("results", "on_behalf_member_id"),
 }
 
 DEFINER_FUNCTIONS = {
@@ -277,7 +322,14 @@ async def test_every_versioned_table_checks_its_version(baton: Any) -> None:
 async def test_framework_tables_live_in_schema_pyfly_and_hold_no_credential(baton: Any) -> None:
     async with baton.connect() as connection:
         names = await connection.fetch("SELECT tablename FROM pg_tables WHERE schemaname = 'pyfly' ORDER BY 1")
-        assert [row["tablename"] for row in names] == ["pyfly_mcp_session_admission", "pyfly_mcp_sessions"]
+        assert [row["tablename"] for row in names] == [
+            "pyfly_mcp_session_admission",
+            "pyfly_mcp_sessions",
+            "pyfly_outbox_consumers",
+            "pyfly_outbox_dead_letters",
+            "pyfly_outbox_deliveries",
+            "pyfly_outbox_events",
+        ]
         suspicious = await connection.fetch(
             "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'pyfly' "
             "AND column_name ~* '(token|secret|authorization|password|bearer)'"

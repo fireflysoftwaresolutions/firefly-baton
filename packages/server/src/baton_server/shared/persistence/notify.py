@@ -10,8 +10,9 @@ import enum
 import re
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from baton_server.shared.persistence.session import ambient_session
+from baton_server.shared.persistence.statements import unit_session
 
 
 class Channel(enum.StrEnum):
@@ -26,10 +27,21 @@ _PAYLOAD = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 _NOTIFY = text("SELECT pg_notify(:channel, :payload)")
 
 
-async def notify(channel: Channel, payload: str) -> None:
-    """Queue a notification on ``channel`` in the ambient transaction; it is sent when the transaction commits."""
+def _checked(channel: Channel, payload: str) -> dict[str, str]:
     if not isinstance(channel, Channel):
         raise ValueError(f"unknown NOTIFY channel {channel!r}")
     if not _PAYLOAD.match(payload):
         raise ValueError("a NOTIFY payload is an organization id, optionally ':' and one id: no data")
-    await ambient_session().execute(_NOTIFY, {"channel": channel.value, "payload": payload})
+    return {"channel": channel.value, "payload": payload}
+
+
+async def notify_on(session: AsyncSession, channel: Channel, payload: str) -> None:
+    """Queue a notification on ``channel`` in ``session``'s transaction (a repository passes its own)."""
+    await session.execute(_NOTIFY, _checked(channel, payload))
+
+
+async def notify(channel: Channel, payload: str) -> None:
+    """Queue a notification on ``channel`` in the open unit; it is sent when the transaction commits."""
+    values = _checked(channel, payload)
+    async with unit_session() as session:
+        await session.execute(_NOTIFY, values)

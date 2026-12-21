@@ -1,0 +1,1480 @@
+"""Sessions, lanes, activities, progress runs with their steps, decisions, run messages, status blocks, the session
+log, session notices and client events on PostgreSQL (data-model.md, "Execution"), as pyfly ``@repository`` classes.
+
+One class per port, each the one writer of its table. :class:`SqlSessions` also implements coordination's
+``SessionLeases``, so the lease a claim procedure extends goes through the same writer as the heartbeat. Versioned
+rows are written with a guarded update (shared.persistence.records). Texts are referenced by id and read back as
+``TextField`` values. Fields the domain derives are computed here and never written: an activity's active time from
+its active intervals (the ledger writes them), a step's approval from the run's decisions.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Sequence
+from decimal import Decimal
+from typing import Any
+
+from pyfly.container import repository
+from pyfly.data import Mapper
+from pyfly.data.relational.sqlalchemy import Repository, Specification
+from pyfly.data.relational.upsert import insert_if_absent
+from sqlalchemy import (
+    Select,
+    Table,
+    and_,
+    column,
+    delete,
+    func,
+    insert,
+    literal_column,
+    or_,
+    select,
+    table,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import TSTZRANGE, distinct_on
+
+from baton_server.coordination.application.api import SessionLeases, SessionTarget
+from baton_server.execution.adapters.persistence.models import (
+    ActivityModel,
+    ClientEventModel,
+    DecisionModel,
+    LaneModel,
+    ProgressRunModel,
+    RunMessageModel,
+    RunStepModel,
+    SessionLogLineModel,
+    SessionModel,
+    StatusBlockModel,
+    StepDependencyModel,
+)
+from baton_server.execution.application.ports import (
+    ActivityRepository,
+    ClientEventLog,
+    DecisionRepository,
+    LaneRepository,
+    MessageRepository,
+    NoticeQueue,
+    RunRepository,
+    SessionFilter,
+    SessionLogRepository,
+    SessionRepository,
+    StatusRepository,
+)
+from baton_server.execution.domain.sessions import (
+    EndReason,
+    Lane,
+    LaneOutcome,
+    Liveness,
+    Session,
+    SessionLogLine,
+    SessionState,
+    StatusBlock,
+)
+from baton_server.execution.domain.work import (
+    Activity,
+    ActivityState,
+    Decision,
+    DecisionState,
+    Evidence,
+    Notice,
+    ProgressRun,
+    RunMessage,
+    RunMode,
+    RunState,
+    Step,
+    StepState,
+)
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.persistence.models import SessionNoticeModel
+from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
+
+LIVE = (SessionState.ACTIVE.value, SessionState.IDLE.value, SessionState.STALE.value)
+OPEN_ACTIVITY = (ActivityState.RUNNING.value, ActivityState.PAUSED.value)
+LIVE_RUN = (RunState.RUNNING.value, RunState.BLOCKED.value)
+
+# Read-only: claims (coordination writes them) and active intervals (the ledger writes them).
+_claims = table("claims", column("org_id"), column("holder_session_id"), column("state"), schema="baton")
+_approvals = table(
+    "approvals",
+    column("org_id"),
+    column("target_kind"),
+    column("target_id"),
+    column("verdict"),
+    column("created_at"),
+    schema="baton",
+)
+_intervals = table(
+    "active_intervals", column("org_id"), column("activity_id"), column("period", TSTZRANGE), schema="baton"
+)
+
+
+def _enum_or_none[E](kind: type[E], value: str | None) -> E | None:
+    return kind(value) if value is not None else None  # type: ignore[call-arg]
+
+
+_mapper = Mapper()
+_mapper.register_projection(
+    SessionModel,
+    Session,
+    transforms={
+        "liveness": lambda row: Liveness(row.liveness),
+        "trust": lambda row: TrustLevel(row.trust),
+        "state": lambda row: SessionState(row.state),
+        "end_reason": lambda row: _enum_or_none(EndReason, row.end_reason),
+        "client_seq_high": lambda row: int(row.client_seq_high),
+    },
+)
+_mapper.register_projection(
+    LaneModel,
+    Lane,
+    transforms={
+        "scope_patterns": lambda row: tuple(row.scope_patterns),
+        "outcome": lambda row: _enum_or_none(LaneOutcome, row.outcome),
+    },
+)
+
+
+def _session_values(session: Session) -> dict[str, Any]:
+    return {
+        "org_id": session.org_id,
+        "id": session.id,
+        "member_id": session.member_id,
+        "service_account_id": session.service_account_id,
+        "on_behalf_member_id": session.on_behalf_member_id,
+        "agent_id": session.agent_id,
+        "device_id": session.device_id,
+        "project_id": session.project_id,
+        "source_id": session.source_id,
+        "host_kind": session.host_kind,
+        "host_session_id": session.host_session_id,
+        "host_detected": session.host_detected,
+        "host_version": session.host_version,
+        "hooks_state": session.hooks_state,
+        "liveness": session.liveness.value,
+        "enforcement_cap": session.enforcement_cap,
+        "trust": session.trust.value,
+        "branch": session.branch,
+        "state": session.state.value,
+        "started_at": session.started_at,
+        "last_heartbeat_at": session.last_heartbeat_at,
+        "last_activity_at": session.last_activity_at,
+        "lease_end": session.lease_end,
+        "stale_since": session.stale_since,
+        "turn_started_at": session.turn_started_at,
+        "ended_at": session.ended_at,
+        "end_reason": session.end_reason.value if session.end_reason is not None else None,
+        "forked_from_session_id": session.forked_from_session_id,
+        "client_seq_high": session.client_seq_high,
+    }
+
+
+def _key(model: Any) -> dict[str, Any]:
+    return {"org_id": model.org_id, "id": model.id}
+
+
+@repository
+class SqlSessions(Repository[SessionModel, tuple[uuid.UUID, uuid.UUID]], SessionRepository, SessionLeases):
+    """``SessionRepository`` and coordination's ``SessionLeases``: the one writer of ``sessions``."""
+
+    async def get(self, org_id: uuid.UUID, session_id: uuid.UUID) -> Session | None:
+        row = await self._require_session().get(SessionModel, (org_id, session_id), populate_existing=True)
+        return _mapper.project(row, Session) if row is not None else None
+
+    async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]:
+        """The sessions of ``session_ids`` in one query; unknown ids are left out."""
+        if not session_ids:
+            return {}
+        rows = await self._require_session().scalars(
+            select(SessionModel).where(
+                SessionModel.org_id == org_id, SessionModel.id.in_(list(dict.fromkeys(session_ids)))
+            )
+        )
+        return {row.id: _mapper.project(row, Session) for row in rows}
+
+    async def find_live(
+        self, org_id: uuid.UUID, device_id: uuid.UUID | None, host_kind: str, host_session_id: str
+    ) -> Session | None:
+        """The live session of a host session on a device (``sessions_host_uq``)."""
+        row = await self._require_session().scalar(
+            select(SessionModel).where(
+                SessionModel.org_id == org_id,
+                SessionModel.device_id.is_(None) if device_id is None else SessionModel.device_id == device_id,
+                SessionModel.host_kind == host_kind,
+                SessionModel.host_session_id == host_session_id,
+                SessionModel.state != SessionState.ENDED.value,
+            )
+        )
+        return _mapper.project(row, Session) if row is not None else None
+
+    async def add(self, session: Session) -> None:
+        await self._require_session().execute(
+            insert(SessionModel).values(**_session_values(session), version=session.version)
+        )
+
+    async def save(self, session: Session) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Write the session over the row at ``session.version`` and move the version on."""
+        values = _session_values(session)
+        await write_versioned(
+            self._require_session(),
+            SessionModel,
+            _key(session),
+            {**values, "version": session.version + 1},
+            based_on=session.version,
+        )
+        session.version += 1
+
+    async def heartbeat(self, session: Session) -> None:
+        """One update of ``last_heartbeat_at``, ``last_activity_at``, ``lease_end`` (never shrinking) and ``state``."""
+        await self._require_session().execute(
+            update(SessionModel)
+            .where(SessionModel.org_id == session.org_id, SessionModel.id == session.id)
+            .values(
+                last_heartbeat_at=session.last_heartbeat_at,
+                last_activity_at=session.last_activity_at,
+                lease_end=func.greatest(SessionModel.lease_end, session.lease_end),
+                state=session.state.value,
+                stale_since=session.stale_since,
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+    async def list(self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest) -> Page[Session]:
+        """Newest first by ``(started_at, id)``."""
+        order = sort("started_at")
+        after = position(page, SessionModel, org_id=org_id, sort_property="started_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id]
+            for name, value in (
+                ("project_id", session_filter.project_id),
+                ("member_id", session_filter.member_id),
+                ("device_id", session_filter.device_id),
+            ):
+                if value is not None:
+                    criteria.append(getattr(root, name) == value)
+            states = [state.value for state in session_filter.states]
+            if session_filter.ended_since is not None:
+                criteria.append(
+                    or_(
+                        root.state.in_(states), and_(root.state == "ended", root.ended_at >= session_filter.ended_since)
+                    )
+                )
+            elif states:
+                criteria.append(root.state.in_(states))
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        return page_of(window, lambda row: _mapper.project(row, Session), sort_property="started_at")
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        """Organizations with a due lease, a stale heartbeat or a stale end (``baton_due_organizations``, a definer
+        resolver: the sweeper reads it before it binds each organization)."""
+        rows = await self._require_session().scalars(text("SELECT baton.baton_due_organizations()"))
+        return list(rows)
+
+    async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
+        """Live sessions whose idle, stale or end timer may have run out: the lease ended
+        (``sessions_lease_due_ix``), the heartbeat stopped (``sessions_heartbeat_ix``), or stale long enough
+        (``sessions_stale_ix``); the domain decides each one. Rows are locked ``FOR UPDATE SKIP LOCKED``, so
+        replicas sweeping at once take different sessions."""
+        session = self._require_session()
+        found: list[uuid.UUID] = []
+        for statement in (
+            select(SessionModel.id).where(
+                SessionModel.org_id == org_id, SessionModel.state != "ended", SessionModel.lease_end <= at
+            ),
+            select(SessionModel.id).where(
+                SessionModel.org_id == org_id,
+                SessionModel.state.in_(("active", "idle")),
+                SessionModel.liveness == Liveness.HEARTBEAT.value,
+                SessionModel.last_heartbeat_at < at - dt.timedelta(seconds=90),
+            ),
+            select(SessionModel.id).where(
+                SessionModel.org_id == org_id, SessionModel.state == "active", SessionModel.last_activity_at <= at
+            ),
+            select(SessionModel.id).where(SessionModel.org_id == org_id, SessionModel.state == "stale"),
+        ):
+            locked = statement.order_by(SessionModel.id).limit(limit).with_for_update(skip_locked=True)
+            for session_id in await session.scalars(locked):
+                if session_id not in found:
+                    found.append(session_id)
+        return found[:limit]
+
+    async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]:
+        rows = await self._require_session().scalars(
+            select(SessionModel.id)
+            .where(SessionModel.org_id == org_id, SessionModel.device_id == device_id, SessionModel.state != "ended")
+            .order_by(SessionModel.id)
+        )
+        return list(rows)
+
+    async def live_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]:
+        rows = await self._require_session().scalars(
+            select(SessionModel.id)
+            .where(SessionModel.org_id == org_id, SessionModel.member_id == member_id, SessionModel.state != "ended")
+            .order_by(SessionModel.id)
+        )
+        return list(rows)
+
+    async def claims_held(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Granted claims per session (``claims_session_live_ix``); sessions with none are left out."""
+        if not session_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(_claims.c.holder_session_id, func.count())
+            .where(
+                _claims.c.org_id == org_id,
+                _claims.c.holder_session_id.in_(list(dict.fromkeys(session_ids))),
+                _claims.c.state == "granted",
+            )
+            .group_by(_claims.c.holder_session_id)
+        )
+        return {row[0]: int(row[1]) for row in rows}
+
+    # -- SessionLeases (coordination) ------------------------------------------------------------------------------
+    async def extend(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, lease_time: dt.timedelta, at: dt.datetime
+    ) -> dt.datetime:
+        """``lease_end = GREATEST(lease_end, at + lease_time)``; returns the lease end."""
+        lease_end = await self._require_session().scalar(
+            update(SessionModel)
+            .where(SessionModel.org_id == org_id, SessionModel.id == session_id)
+            .values(lease_end=func.greatest(SessionModel.lease_end, at + lease_time))
+            .returning(SessionModel.lease_end)
+            .execution_options(synchronize_session=False)
+        )
+        if lease_end is None:
+            raise LookupError(f"session {session_id} does not exist")
+        return lease_end
+
+    async def end(self, org_id: uuid.UUID, session_id: uuid.UUID, at: dt.datetime) -> None:
+        """``lease_end = at, state = 'ended'``, run by the first batch of a session end after its scope locks."""
+        await self._require_session().execute(
+            update(SessionModel)
+            .where(SessionModel.org_id == org_id, SessionModel.id == session_id)
+            .values(lease_end=at, state=SessionState.ENDED.value, ended_at=func.coalesce(SessionModel.ended_at, at))
+            .execution_options(synchronize_session=False)
+        )
+
+    async def eligible(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        at: dt.datetime,
+        exclude_session_id: uuid.UUID | None,
+    ) -> list[SessionTarget]:
+        """Sessions of the member in the project, not ended, whose lease runs past ``at``, other than
+        ``exclude_session_id``, read ``FOR SHARE`` (P10 step 3; ``sessions_live_member_ix``)."""
+        criteria: list[Any] = [
+            SessionModel.org_id == org_id,
+            SessionModel.member_id == member_id,
+            SessionModel.project_id == project_id,
+            SessionModel.state != SessionState.ENDED.value,
+            SessionModel.lease_end > at,
+        ]
+        if exclude_session_id is not None:
+            criteria.append(SessionModel.id != exclude_session_id)
+        rows = await self._require_session().execute(
+            select(
+                SessionModel.id,
+                SessionModel.host_kind,
+                SessionModel.state,
+                SessionModel.last_activity_at,
+                SessionModel.started_at,
+            )
+            .where(*criteria)
+            .order_by(SessionModel.last_activity_at.desc(), SessionModel.started_at.desc(), SessionModel.id)
+            .with_for_update(read=True)
+        )
+        return [SessionTarget(row.id, row.host_kind, row.state, row.last_activity_at, row.started_at) for row in rows]
+
+    async def active(self, org_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        state = await self._require_session().scalar(
+            select(SessionModel.state).where(SessionModel.org_id == org_id, SessionModel.id == session_id)
+        )
+        return state == SessionState.ACTIVE.value
+
+    async def member_of(self, org_id: uuid.UUID, session_id: uuid.UUID) -> uuid.UUID | None:
+        """The member of a session that has not ended; None for an ended or unknown session, or one without a
+        member (a service account's)."""
+        return await self._require_session().scalar(
+            select(SessionModel.member_id).where(
+                SessionModel.org_id == org_id,
+                SessionModel.id == session_id,
+                SessionModel.state != literal_column(f"'{SessionState.ENDED.value}'"),
+            )
+        )
+
+    async def on_branch(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, branch: str
+    ) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
+        """Sessions not ended whose current branch in the source is ``branch``, and their members (the live
+        sessions of the organization, ``sessions_live_member_ix``)."""
+        rows = await self._require_session().execute(
+            select(SessionModel.id, SessionModel.member_id).where(
+                SessionModel.org_id == org_id,
+                SessionModel.state != literal_column(f"'{SessionState.ENDED.value}'"),
+                SessionModel.source_id == source_id,
+                SessionModel.branch == branch,
+            )
+        )
+        sessions: set[uuid.UUID] = set()
+        members: set[uuid.UUID] = set()
+        for session_id, member_id in rows:
+            sessions.add(session_id)
+            if member_id is not None:
+                members.add(member_id)
+        return sessions, members
+
+
+def _lane_values(lane: Lane) -> dict[str, Any]:
+    return {
+        "org_id": lane.org_id,
+        "id": lane.id,
+        "session_id": lane.session_id,
+        "label": lane.label,
+        "agent_type": lane.agent_type,
+        "host_agent_id": lane.host_agent_id,
+        "step_id": lane.step_id,
+        "scope_patterns": list(lane.scope_patterns),
+        "started_at": lane.started_at,
+        "ended_at": lane.ended_at,
+        "outcome": lane.outcome.value if lane.outcome is not None else None,
+    }
+
+
+@repository
+class SqlLanes(Repository[LaneModel, tuple[uuid.UUID, uuid.UUID]], LaneRepository):
+    async def get(self, org_id: uuid.UUID, lane_id: uuid.UUID) -> Lane | None:
+        row = await self._require_session().get(LaneModel, (org_id, lane_id), populate_existing=True)
+        return _mapper.project(row, Lane) if row is not None else None
+
+    async def find_live(self, org_id: uuid.UUID, session_id: uuid.UUID, host_agent_id: str) -> Lane | None:
+        """The live lane of a host sub-agent (``lanes_host_uq``)."""
+        row = await self._require_session().scalar(
+            select(LaneModel).where(
+                LaneModel.org_id == org_id,
+                LaneModel.session_id == session_id,
+                LaneModel.host_agent_id == host_agent_id,
+                LaneModel.ended_at.is_(None),
+            )
+        )
+        return _mapper.project(row, Lane) if row is not None else None
+
+    async def add(self, lane: Lane) -> None:
+        await self._require_session().execute(insert(LaneModel).values(_lane_values(lane)))
+
+    async def save(self, lane: Lane) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        values = _lane_values(lane)
+        await self._require_session().execute(
+            update(LaneModel)
+            .where(LaneModel.org_id == lane.org_id, LaneModel.id == lane.id)
+            .values({name: value for name, value in values.items() if name not in ("org_id", "id")})
+            .execution_options(synchronize_session=False)
+        )
+
+    async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Lane]:
+        return (await self.live_of_sessions(org_id, [session_id])).get(session_id, [])
+
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Lane]]:
+        """The live lanes of each session, by start; sessions without one are left out."""
+        if not session_ids:
+            return {}
+        rows = await self._require_session().scalars(
+            select(LaneModel)
+            .where(
+                LaneModel.org_id == org_id,
+                LaneModel.session_id.in_(list(dict.fromkeys(session_ids))),
+                LaneModel.ended_at.is_(None),
+            )
+            .order_by(LaneModel.session_id, LaneModel.started_at, LaneModel.id)
+        )
+        found: dict[uuid.UUID, list[Lane]] = {}
+        for row in rows:
+            found.setdefault(row.session_id, []).append(_mapper.project(row, Lane))
+        return found
+
+    async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]:
+        if not lane_ids:
+            return {}
+        rows = await self._require_session().scalars(
+            select(LaneModel).where(LaneModel.org_id == org_id, LaneModel.id.in_(list(dict.fromkeys(lane_ids))))
+        )
+        return {row.id: _mapper.project(row, Lane) for row in rows}
+
+
+def _activity_values(activity: Activity) -> dict[str, Any]:
+    return {
+        "org_id": activity.org_id,
+        "id": activity.id,
+        "session_id": activity.session_id,
+        "lane_id": activity.lane_id,
+        "item_id": activity.item_id,
+        "step_id": activity.step_id,
+        "title": activity.title,
+        "state": activity.state.value,
+        "started_at": activity.started_at,
+        "paused_at": activity.paused_at,
+        "ended_at": activity.ended_at,
+    }
+
+
+def _active_ms() -> Any:
+    """The milliseconds of the activity's active intervals (the ledger records them; 0 without any)."""
+    length = func.upper(_intervals.c.period) - func.lower(_intervals.c.period)
+    return (
+        select(func.coalesce(func.sum(func.extract("epoch", length) * 1000), 0))
+        .where(_intervals.c.org_id == ActivityModel.org_id, _intervals.c.activity_id == ActivityModel.id)
+        .scalar_subquery()
+    )
+
+
+def _activity(row: Any) -> Activity:
+    model: ActivityModel = row[0]
+    return Activity(
+        org_id=model.org_id,
+        id=model.id,
+        session_id=model.session_id,
+        item_id=model.item_id,
+        title=model.title,
+        started_at=model.started_at,
+        lane_id=model.lane_id,
+        step_id=model.step_id,
+        state=ActivityState(model.state),
+        paused_at=model.paused_at,
+        ended_at=model.ended_at,
+        active_ms=int(row.active_ms),
+        resumed_at=None,
+    )
+
+
+def _activities() -> Select[*tuple[Any, ...]]:
+    return select(ActivityModel, _active_ms().label("active_ms"))
+
+
+@repository
+class SqlActivities(Repository[ActivityModel, tuple[uuid.UUID, uuid.UUID]], ActivityRepository):
+    async def get(self, org_id: uuid.UUID, activity_id: uuid.UUID) -> Activity | None:
+        row = (
+            await self._require_session().execute(
+                _activities().where(ActivityModel.org_id == org_id, ActivityModel.id == activity_id)
+            )
+        ).first()
+        return _activity(row) if row is not None else None
+
+    async def add(self, activity: Activity) -> None:
+        await self._require_session().execute(insert(ActivityModel).values(_activity_values(activity)))
+
+    async def save(self, activity: Activity) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        values = _activity_values(activity)
+        await self._require_session().execute(
+            update(ActivityModel)
+            .where(ActivityModel.org_id == activity.org_id, ActivityModel.id == activity.id)
+            .values({name: value for name, value in values.items() if name not in ("org_id", "id")})
+            .execution_options(synchronize_session=False)
+        )
+
+    async def many(self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Activity]:
+        if not activity_ids:
+            return {}
+        rows = (
+            await self._require_session().execute(
+                _activities().where(
+                    ActivityModel.org_id == org_id, ActivityModel.id.in_(list(dict.fromkeys(activity_ids)))
+                )
+            )
+        ).all()
+        return {row[0].id: _activity(row) for row in rows}
+
+    async def current_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, Activity]:
+        """The newest running or paused activity of each session (``activities_session_ix``)."""
+        if not session_ids:
+            return {}
+        rows = (
+            await self._require_session().execute(
+                _activities()
+                .where(
+                    ActivityModel.org_id == org_id,
+                    ActivityModel.session_id.in_(list(dict.fromkeys(session_ids))),
+                    ActivityModel.state.in_(OPEN_ACTIVITY),
+                )
+                .order_by(ActivityModel.session_id, ActivityModel.started_at.desc(), ActivityModel.id)
+                .ext(distinct_on(ActivityModel.session_id))
+            )
+        ).all()
+        return {row[0].session_id: _activity(row) for row in rows}
+
+    async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]:
+        """Running and paused activities of the session (``activities_session_ix``)."""
+        rows = (
+            await self._require_session().execute(
+                _activities()
+                .where(
+                    ActivityModel.org_id == org_id,
+                    ActivityModel.session_id == session_id,
+                    ActivityModel.state.in_(OPEN_ACTIVITY),
+                )
+                .order_by(ActivityModel.started_at, ActivityModel.id)
+            )
+        ).all()
+        return [_activity(row) for row in rows]
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        item_id: uuid.UUID | None = None,
+        session_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
+    ) -> Page[Activity]:
+        """Newest first by ``(started_at, id)`` (``activities_item_ix`` for an item)."""
+        order = sort("started_at")
+        after = position(page, ActivityModel, org_id=org_id, sort_property="started_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id]
+            if item_id is not None:
+                criteria.append(root.item_id == item_id)
+            if session_id is not None:
+                criteria.append(root.session_id == session_id)
+            if states:
+                criteria.append(root.state.in_(list(states)))
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        rows = (
+            await self._require_session().execute(
+                _activities().where(ActivityModel.org_id == org_id, ActivityModel.id.in_([m.id for m in window.items]))
+            )
+        ).all()
+        by_id = {row[0].id: _activity(row) for row in rows}
+        return page_of(window, lambda model: by_id[model.id], sort_property="started_at")
+
+
+def _evidence_json(evidence: Evidence | None) -> dict[str, Any] | None:
+    if evidence is None:
+        return None
+    return {
+        "glyph": evidence.glyph,
+        "text_id": str(text_id(evidence.text, "run_steps.evidence")) if evidence.text is not None else None,
+        "result_ids": [str(result) for result in evidence.results],
+    }
+
+
+def _minutes(value: float | None) -> Decimal | None:
+    """Active minutes as the column keeps them: one decimal (``numeric(10,1)``)."""
+    return Decimal(str(round(value, 1))) if value is not None else None
+
+
+def _step_values(run: ProgressRun, step: Step) -> dict[str, Any]:
+    return {
+        "org_id": run.org_id,
+        "id": step.id,
+        "run_id": run.id,
+        "number": step.number,
+        "name": step.name,
+        "kind_of_work": step.kind_of_work,
+        "estimate_minutes": step.estimate_minutes,
+        "state": step.state.value,
+        "assignee_member_id": step.assignee_member_id,
+        "assignee_agent_id": step.assignee_agent_id,
+        "assignee_lane_id": step.assignee_lane_id,
+        "scope_patterns": list(step.scope_patterns),
+        "evidence": _evidence_json(step.evidence),
+        "skip_reason_text_id": text_id(step.skip_reason, "run_steps.skip_reason_text_id"),
+        "needs_recheck": step.needs_recheck,
+        "started_at": step.started_at,
+        "closed_at": step.closed_at,
+        "active_minutes": _minutes(step.active_minutes),
+        "version": step.version,
+    }
+
+
+def _run_values(run: ProgressRun) -> dict[str, Any]:
+    return {
+        "org_id": run.org_id,
+        "id": run.id,
+        "session_id": run.session_id,
+        "owner_member_id": run.owner_member_id,
+        "project_id": run.project_id,
+        "goal_text_id": required_text_id(run.goal, "progress_runs.goal_text_id"),
+        "mode": run.mode.value,
+        "kind_of_work": run.kind_of_work,
+        "estimate_minutes": run.estimate_minutes,
+        "state": run.state.value,
+        "started_at": run.started_at,
+        "ended_at": run.ended_at,
+        "actual_active_minutes": _minutes(run.actual_active_minutes),
+    }
+
+
+@repository
+class SqlRuns(Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepository):
+    """Progress runs with their steps and step dependencies; a run and its steps are written together."""
+
+    async def _runs(self, org_id: uuid.UUID, models: Sequence[ProgressRunModel]) -> list[ProgressRun]:
+        if not models:
+            return []
+        session = self._require_session()
+        run_ids = [model.id for model in models]
+        steps = list(
+            await session.scalars(
+                select(RunStepModel)
+                .where(RunStepModel.org_id == org_id, RunStepModel.run_id.in_(run_ids))
+                .order_by(RunStepModel.run_id, RunStepModel.number)
+            )
+        )
+        step_ids = [step.id for step in steps]
+        dependencies: dict[uuid.UUID, list[uuid.UUID]] = {}
+        if step_ids:
+            for edge in await session.scalars(
+                select(StepDependencyModel).where(
+                    StepDependencyModel.org_id == org_id, StepDependencyModel.step_id.in_(step_ids)
+                )
+            ):
+                dependencies.setdefault(edge.step_id, []).append(edge.depends_on)
+        approvals: dict[uuid.UUID, bool] = {}
+        for approves, state in await session.execute(
+            select(DecisionModel.approves_step_ids, DecisionModel.state).where(
+                DecisionModel.org_id == org_id, DecisionModel.run_id.in_(run_ids)
+            )
+        ):
+            for step_id in approves:
+                approvals[step_id] = approvals.get(step_id, False) or state == DecisionState.TAKEN.value
+        if step_ids:  # approveStep's verdicts (the ledger's approvals): the latest of each step counts
+            for step_id, verdict in await session.execute(
+                select(_approvals.c.target_id, _approvals.c.verdict)
+                .where(
+                    _approvals.c.org_id == org_id,
+                    _approvals.c.target_kind == "step",
+                    _approvals.c.target_id.in_(step_ids),
+                )
+                .order_by(_approvals.c.target_id, _approvals.c.created_at.desc())
+                .ext(distinct_on(_approvals.c.target_id))
+            ):
+                approvals[step_id] = approvals.get(step_id, False) or verdict == "approved"
+        texts = await text_fields(
+            session,
+            org_id,
+            [model.goal_text_id for model in models]
+            + [step.skip_reason_text_id for step in steps]
+            + [
+                uuid.UUID(step.evidence["text_id"])
+                for step in steps
+                if step.evidence is not None and step.evidence.get("text_id")
+            ],
+        )
+        numbers = {step.id: step.number for step in steps}
+        by_run: dict[uuid.UUID, list[Step]] = {}
+        for step in steps:
+            evidence = step.evidence
+            by_run.setdefault(step.run_id, []).append(
+                Step(
+                    id=step.id,
+                    number=step.number,
+                    name=step.name,
+                    kind_of_work=step.kind_of_work,
+                    estimate_minutes=step.estimate_minutes,
+                    depends_on=tuple(sorted(numbers[other] for other in dependencies.get(step.id, []))),
+                    state=StepState(step.state),
+                    assignee_member_id=step.assignee_member_id,
+                    assignee_agent_id=step.assignee_agent_id,
+                    assignee_lane_id=step.assignee_lane_id,
+                    scope_patterns=tuple(step.scope_patterns),
+                    evidence=Evidence(
+                        glyph=evidence["glyph"],
+                        text=texts.get(uuid.UUID(evidence["text_id"])) if evidence.get("text_id") else None,
+                        results=tuple(uuid.UUID(result) for result in evidence.get("result_ids", [])),
+                    )
+                    if evidence is not None
+                    else None,
+                    skip_reason=texts.get(step.skip_reason_text_id) if step.skip_reason_text_id else None,
+                    needs_recheck=step.needs_recheck,
+                    needs_approval=step.id in approvals,
+                    approved=approvals.get(step.id, False),
+                    started_at=step.started_at,
+                    closed_at=step.closed_at,
+                    active_minutes=float(step.active_minutes) if step.active_minutes is not None else None,
+                    version=step.version,
+                )
+            )
+        return [
+            ProgressRun(
+                org_id=model.org_id,
+                id=model.id,
+                session_id=model.session_id,
+                owner_member_id=model.owner_member_id,
+                goal=texts[model.goal_text_id],
+                started_at=model.started_at,
+                project_id=model.project_id,
+                mode=RunMode(model.mode),
+                kind_of_work=model.kind_of_work,
+                estimate_minutes=model.estimate_minutes,
+                state=RunState(model.state),
+                steps=by_run.get(model.id, []),
+                ended_at=model.ended_at,
+                actual_active_minutes=float(model.actual_active_minutes)
+                if model.actual_active_minutes is not None
+                else None,
+                version=model.version,
+            )
+            for model in models
+        ]
+
+    async def get(self, org_id: uuid.UUID, run_id: uuid.UUID) -> ProgressRun | None:
+        model = await self._require_session().get(ProgressRunModel, (org_id, run_id), populate_existing=True)
+        runs = await self._runs(org_id, [model] if model is not None else [])
+        return runs[0] if runs else None
+
+    async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None:
+        """The session's running or blocked run (``progress_runs_live_uq``)."""
+        model = await self._require_session().scalar(
+            select(ProgressRunModel).where(
+                ProgressRunModel.org_id == org_id,
+                ProgressRunModel.session_id == session_id,
+                ProgressRunModel.state.in_(LIVE_RUN),
+            )
+        )
+        runs = await self._runs(org_id, [model] if model is not None else [])
+        return runs[0] if runs else None
+
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ProgressRun]:
+        """The running or blocked run of each session (``progress_runs_live_uq``)."""
+        if not session_ids:
+            return {}
+        models = list(
+            await self._require_session().scalars(
+                select(ProgressRunModel).where(
+                    ProgressRunModel.org_id == org_id,
+                    ProgressRunModel.session_id.in_(list(dict.fromkeys(session_ids))),
+                    ProgressRunModel.state.in_(LIVE_RUN),
+                )
+            )
+        )
+        return {run.session_id: run for run in await self._runs(org_id, models)}
+
+    async def step_sites(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, str | None, int | None]]:
+        """Each step's ``(run_id, project_id, kind_of_work, estimate_minutes)``: the step's own kind and estimate,
+        the run's project."""
+        if not step_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(
+                RunStepModel.id,
+                RunStepModel.run_id,
+                ProgressRunModel.project_id,
+                RunStepModel.kind_of_work,
+                RunStepModel.estimate_minutes,
+            )
+            .join(
+                ProgressRunModel,
+                and_(ProgressRunModel.org_id == RunStepModel.org_id, ProgressRunModel.id == RunStepModel.run_id),
+            )
+            .where(RunStepModel.org_id == org_id, RunStepModel.id.in_(list(dict.fromkeys(step_ids))))
+        )
+        return {row[0]: (row[1], row[2], row[3], row[4]) for row in rows}
+
+    async def finished(
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_ids: Collection[uuid.UUID],
+        run_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        start: dt.datetime,
+        end: dt.datetime,
+        limit: int = 500,
+    ) -> list[ProgressRun]:
+        """Runs done in ``[start, end)``, oldest first (``progress_runs_calibration_ix`` for a project)."""
+        criteria: list[Any] = [
+            ProgressRunModel.org_id == org_id,
+            ProgressRunModel.state == RunState.DONE.value,
+            ProgressRunModel.ended_at >= start,
+            ProgressRunModel.ended_at < end,
+        ]
+        if project_ids:
+            criteria.append(ProgressRunModel.project_id.in_(list(project_ids)))
+        if run_id is not None:
+            criteria.append(ProgressRunModel.id == run_id)
+        if kind_of_work is not None:
+            criteria.append(ProgressRunModel.kind_of_work == kind_of_work)
+        models = list(
+            await self._require_session().scalars(
+                select(ProgressRunModel)
+                .where(*criteria)
+                .order_by(ProgressRunModel.ended_at, ProgressRunModel.id)
+                .limit(limit)
+            )
+        )
+        return await self._runs(org_id, models)
+
+    async def _write_steps(self, run: ProgressRun, existing: set[uuid.UUID]) -> None:
+        session = self._require_session()
+        for step in run.steps:
+            values = _step_values(run, step)
+            if step.id in existing:
+                await session.execute(
+                    update(RunStepModel)
+                    .where(RunStepModel.org_id == run.org_id, RunStepModel.id == step.id)
+                    .values({name: value for name, value in values.items() if name not in ("org_id", "id", "run_id")})
+                    .execution_options(synchronize_session=False)
+                )
+            else:
+                await session.execute(insert(RunStepModel).values(values))
+        by_number = {step.number: step.id for step in run.steps}
+        wanted = {(step.id, by_number[number]) for step in run.steps for number in step.depends_on}
+        step_ids = [step.id for step in run.steps]
+        stored: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        if step_ids:
+            stored = {
+                (edge.step_id, edge.depends_on)
+                for edge in await session.scalars(
+                    select(StepDependencyModel).where(
+                        StepDependencyModel.org_id == run.org_id, StepDependencyModel.step_id.in_(step_ids)
+                    )
+                )
+            }
+        for step_id, depends_on in sorted(stored - wanted):
+            await session.execute(
+                delete(StepDependencyModel).where(
+                    StepDependencyModel.org_id == run.org_id,
+                    StepDependencyModel.step_id == step_id,
+                    StepDependencyModel.depends_on == depends_on,
+                )
+            )
+        if wanted - stored:
+            await session.execute(
+                insert(StepDependencyModel),
+                [
+                    {"org_id": run.org_id, "step_id": step_id, "depends_on": depends_on}
+                    for step_id, depends_on in sorted(wanted - stored)
+                ],
+            )
+
+    async def add(self, run: ProgressRun) -> None:
+        await self._require_session().execute(insert(ProgressRunModel).values(**_run_values(run), version=run.version))
+        await self._write_steps(run, set())
+
+    async def save(self, run: ProgressRun, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Write the run and its steps; ``StaleVersion`` when the run moved since ``based_on``."""
+        session = self._require_session()
+        values = _run_values(run)
+        await write_versioned(
+            session,
+            ProgressRunModel,
+            _key(run),
+            {**{k: v for k, v in values.items() if k not in ("org_id", "id")}, "version": run.version},
+            based_on=based_on,
+        )
+        existing = set(
+            await session.scalars(
+                select(RunStepModel.id).where(RunStepModel.org_id == run.org_id, RunStepModel.run_id == run.id)
+            )
+        )
+        await self._write_steps(run, existing)
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        session_id: uuid.UUID | None = None,
+        member_id: uuid.UUID | None = None,
+        project_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
+        owner_member_id: uuid.UUID | None = None,
+    ) -> Page[ProgressRun]:
+        """Newest first by ``(started_at, id)``; ``member_id`` and ``owner_member_id`` both name the owner."""
+        order = sort("started_at")
+        after = position(page, ProgressRunModel, org_id=org_id, sort_property="started_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id]
+            if session_id is not None:
+                criteria.append(root.session_id == session_id)
+            for owner in {member_id, owner_member_id} - {None}:
+                criteria.append(root.owner_member_id == owner)
+            if project_id is not None:
+                criteria.append(root.project_id == project_id)
+            if states:
+                criteria.append(root.state.in_(list(states)))
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        runs = {run.id: run for run in await self._runs(org_id, window.items)}
+        return page_of(window, lambda model: runs[model.id], sort_property="started_at")
+
+    async def calibration(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
+    ) -> list[tuple[int, float, uuid.UUID]]:
+        """``(estimate_minutes, actual_active_minutes, owner)`` of the latest done runs that have both, newest
+        first (``progress_runs_calibration_ix``)."""
+        rows = await self._require_session().execute(
+            select(
+                ProgressRunModel.estimate_minutes,
+                ProgressRunModel.actual_active_minutes,
+                ProgressRunModel.owner_member_id,
+            )
+            .where(
+                ProgressRunModel.org_id == org_id,
+                ProgressRunModel.project_id.is_(None)
+                if project_id is None
+                else ProgressRunModel.project_id == project_id,
+                ProgressRunModel.kind_of_work.is_(None)
+                if kind_of_work is None
+                else ProgressRunModel.kind_of_work == kind_of_work,
+                ProgressRunModel.state == RunState.DONE.value,
+                ProgressRunModel.estimate_minutes.is_not(None),
+                ProgressRunModel.actual_active_minutes.is_not(None),
+            )
+            .order_by(ProgressRunModel.ended_at.desc(), ProgressRunModel.id)
+            .limit(limit)
+        )
+        return [
+            (int(estimate), float(actual), owner)
+            for estimate, actual, owner in rows
+            if estimate is not None and actual is not None
+        ]
+
+
+def _decision_values(decision: Decision) -> dict[str, Any]:
+    return {
+        "org_id": decision.org_id,
+        "id": decision.id,
+        "run_id": decision.run_id,
+        "project_id": decision.project_id,
+        "question_text_id": required_text_id(decision.question, "decisions.question_text_id"),
+        "options": [{"letter": letter, "text": label} for letter, label in decision.options],
+        "recommended": decision.recommended,
+        "mode": decision.mode.value,
+        "addressee_member_id": decision.addressee_member_id,
+        "approves_step_ids": list(decision.approves_step_ids),
+        "state": decision.state.value,
+        "chosen": decision.chosen,
+        "automatic": decision.automatic,
+        "decided_by_member_id": decision.decided_by_member_id,
+        "decided_at": decision.decided_at,
+        "asked_by_session_id": decision.asked_by_session_id,
+        "asked_by_lane_id": decision.asked_by_lane_id,
+        "created_at": decision.created_at,
+    }
+
+
+@repository
+class SqlDecisions(Repository[DecisionModel, tuple[uuid.UUID, uuid.UUID]], DecisionRepository):
+    async def _decisions(self, org_id: uuid.UUID, models: Sequence[DecisionModel]) -> list[Decision]:
+        texts = await text_fields(self._require_session(), org_id, [model.question_text_id for model in models])
+        return [
+            Decision(
+                org_id=model.org_id,
+                id=model.id,
+                question=texts[model.question_text_id],
+                options=tuple((option["letter"], option["text"]) for option in model.options),
+                recommended=model.recommended,
+                mode=RunMode(model.mode),
+                created_at=model.created_at,
+                run_id=model.run_id,
+                project_id=model.project_id,
+                addressee_member_id=model.addressee_member_id,
+                approves_step_ids=tuple(model.approves_step_ids),
+                state=DecisionState(model.state),
+                chosen=model.chosen,
+                automatic=model.automatic,
+                decided_by_member_id=model.decided_by_member_id,
+                decided_at=model.decided_at,
+                asked_by_session_id=model.asked_by_session_id,
+                asked_by_lane_id=model.asked_by_lane_id,
+                version=model.version,
+            )
+            for model in models
+        ]
+
+    async def many(self, org_id: uuid.UUID, decision_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Decision]:
+        if not decision_ids:
+            return {}
+        models = list(
+            await self._require_session().scalars(
+                select(DecisionModel).where(
+                    DecisionModel.org_id == org_id, DecisionModel.id.in_(list(dict.fromkeys(decision_ids)))
+                )
+            )
+        )
+        return {decision.id: decision for decision in await self._decisions(org_id, models)}
+
+    async def get(self, org_id: uuid.UUID, decision_id: uuid.UUID) -> Decision | None:
+        model = await self._require_session().get(DecisionModel, (org_id, decision_id), populate_existing=True)
+        found = await self._decisions(org_id, [model] if model is not None else [])
+        return found[0] if found else None
+
+    async def add(self, decision: Decision) -> None:
+        await self._require_session().execute(
+            insert(DecisionModel).values(**_decision_values(decision), version=decision.version)
+        )
+
+    async def save(self, decision: Decision, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        values = _decision_values(decision)
+        await write_versioned(
+            self._require_session(),
+            DecisionModel,
+            _key(decision),
+            {**{k: v for k, v in values.items() if k not in ("org_id", "id")}, "version": decision.version},
+            based_on=based_on,
+        )
+
+    async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID) -> int:
+        return int(
+            await self._require_session().scalar(
+                select(func.count()).where(
+                    DecisionModel.org_id == org_id,
+                    DecisionModel.run_id == run_id,
+                    DecisionModel.state == DecisionState.OPEN.value,
+                )
+            )
+            or 0
+        )
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        run_id: uuid.UUID | None = None,
+        addressee_member_id: uuid.UUID | None = None,
+        project_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
+    ) -> Page[Decision]:
+        """Newest first by ``(created_at, id)``."""
+        order = sort("created_at")
+        after = position(page, DecisionModel, org_id=org_id, sort_property="created_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id]
+            if run_id is not None:
+                criteria.append(root.run_id == run_id)
+            if addressee_member_id is not None:
+                criteria.append(root.addressee_member_id == addressee_member_id)
+            if project_id is not None:
+                criteria.append(root.project_id == project_id)
+            if states:
+                criteria.append(root.state.in_(list(states)))
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        decisions = {decision.id: decision for decision in await self._decisions(org_id, window.items)}
+        return page_of(window, lambda model: decisions[model.id], sort_property="created_at")
+
+
+def _message_values(message: RunMessage) -> dict[str, Any]:
+    return {
+        "org_id": message.org_id,
+        "id": message.id,
+        "run_id": message.run_id,
+        "kind": message.kind,
+        "from_session_id": message.from_session_id,
+        "from_lane_id": message.from_lane_id,
+        "from_member_id": message.from_member_id,
+        "to_lane_id": message.to_lane_id,
+        "to_member_id": message.to_member_id,
+        "in_reply_to": message.in_reply_to,
+        "text_id": required_text_id(message.text, "run_messages.text_id"),
+        "created_at": message.created_at,
+        "acknowledged_at": message.acknowledged_at,
+    }
+
+
+@repository
+class SqlRunMessages(Repository[RunMessageModel, tuple[uuid.UUID, uuid.UUID]], MessageRepository):
+    async def _messages(self, org_id: uuid.UUID, models: Sequence[RunMessageModel]) -> list[RunMessage]:
+        texts = await text_fields(self._require_session(), org_id, [model.text_id for model in models])
+        return [
+            RunMessage(
+                org_id=model.org_id,
+                id=model.id,
+                run_id=model.run_id,
+                kind=model.kind,
+                text=texts[model.text_id],
+                created_at=model.created_at,
+                from_session_id=model.from_session_id,
+                from_lane_id=model.from_lane_id,
+                from_member_id=model.from_member_id,
+                to_lane_id=model.to_lane_id,
+                to_member_id=model.to_member_id,
+                in_reply_to=model.in_reply_to,
+                acknowledged_at=model.acknowledged_at,
+            )
+            for model in models
+        ]
+
+    async def get(self, org_id: uuid.UUID, message_id: uuid.UUID) -> RunMessage | None:
+        model = await self._require_session().get(RunMessageModel, (org_id, message_id), populate_existing=True)
+        found = await self._messages(org_id, [model] if model is not None else [])
+        return found[0] if found else None
+
+    async def add(self, message: RunMessage) -> None:
+        await self._require_session().execute(insert(RunMessageModel).values(_message_values(message)))
+
+    async def save(self, message: RunMessage) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """A message changes only when it is acknowledged."""
+        await self._require_session().execute(
+            update(RunMessageModel)
+            .where(RunMessageModel.org_id == message.org_id, RunMessageModel.id == message.id)
+            .values(acknowledged_at=message.acknowledged_at)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def of_run(
+        self,
+        org_id: uuid.UUID,
+        run_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        unacknowledged: bool = False,
+        to_lane_id: uuid.UUID | None = None,
+    ) -> Page[RunMessage]:
+        """Oldest first by ``(created_at, id)``: a conversation reads in order (``run_messages_unacked_ix`` for the
+        unacknowledged ones of a lane)."""
+        order = sort("created_at", descending=False)
+        after = position(page, RunMessageModel, org_id=org_id, sort_property="created_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id, root.run_id == run_id]
+            if unacknowledged:
+                criteria.append(root.acknowledged_at.is_(None))
+            if to_lane_id is not None:
+                criteria.append(root.to_lane_id == to_lane_id)
+            return statement.where(*criteria)
+
+        spec: Specification[RunMessageModel] = Specification(apply)
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        messages = {message.id: message for message in await self._messages(org_id, window.items)}
+        return page_of(window, lambda model: messages[model.id], sort_property="created_at")
+
+
+@repository
+class SqlStatusBlocks(Repository[StatusBlockModel, tuple[uuid.UUID, uuid.UUID]], StatusRepository):
+    async def add(self, block: StatusBlock) -> None:
+        await self._require_session().execute(
+            insert(StatusBlockModel).values(
+                org_id=block.org_id,
+                id=block.id,
+                session_id=block.session_id,
+                project_id=block.project_id,
+                text_id=required_text_id(block.text, "status_blocks.text_id"),
+                posted_at=block.posted_at,
+            )
+        )
+
+    async def _blocks(self, org_id: uuid.UUID, statement: Select[Any]) -> list[StatusBlock]:
+        session = self._require_session()
+        models = list(await session.scalars(statement))
+        texts = await text_fields(session, org_id, [model.text_id for model in models])
+        return [
+            StatusBlock(
+                org_id=model.org_id,
+                id=model.id,
+                session_id=model.session_id,
+                project_id=model.project_id,
+                text=texts[model.text_id],
+                posted_at=model.posted_at,
+            )
+            for model in models
+        ]
+
+    async def latest(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StatusBlock]:
+        """The newest block of each session (``status_blocks_session_ix``, one index probe per session)."""
+        if not session_ids:
+            return {}
+        newest = (
+            select(StatusBlockModel)
+            .where(StatusBlockModel.org_id == org_id, StatusBlockModel.session_id.in_(list(dict.fromkeys(session_ids))))
+            .order_by(StatusBlockModel.session_id, StatusBlockModel.posted_at.desc(), StatusBlockModel.id.desc())
+            .ext(distinct_on(StatusBlockModel.session_id))
+        )
+        return {block.session_id: block for block in await self._blocks(org_id, newest)}
+
+    async def latest_of_projects(
+        self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, StatusBlock]:
+        """The newest block of each project (``status_blocks_project_ix``); projects without one are left out."""
+        if not project_ids:
+            return {}
+        newest = (
+            select(StatusBlockModel)
+            .where(StatusBlockModel.org_id == org_id, StatusBlockModel.project_id.in_(list(dict.fromkeys(project_ids))))
+            .order_by(StatusBlockModel.project_id, StatusBlockModel.posted_at.desc(), StatusBlockModel.id.desc())
+            .ext(distinct_on(StatusBlockModel.project_id))
+        )
+        return {block.project_id: block for block in await self._blocks(org_id, newest) if block.project_id is not None}
+
+
+@repository
+class SqlSessionLog(Repository[SessionLogLineModel, tuple[uuid.UUID, uuid.UUID]], SessionLogRepository):
+    async def add(self, line: SessionLogLine) -> None:
+        await self._require_session().execute(
+            insert(SessionLogLineModel).values(
+                org_id=line.org_id,
+                id=line.id,
+                project_id=line.project_id,
+                session_id=line.session_id,
+                member_id=line.member_id,
+                device_id=line.device_id,
+                agent_id=line.agent_id,
+                branch=line.branch,
+                outcome_text_id=required_text_id(line.outcome, "session_log_lines.outcome_text_id"),
+                commits=list(line.commits),
+                at=line.at,
+                imported=line.imported,
+            )
+        )
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        project_id: uuid.UUID | None = None,
+        member_id: uuid.UUID | None = None,
+        since: dt.datetime | None = None,
+        until: dt.datetime | None = None,
+    ) -> Page[SessionLogLine]:
+        """Newest first by ``(at, id)`` (``session_log_lines_project_ix`` for a project)."""
+        order = sort("at")
+        after = position(page, SessionLogLineModel, org_id=org_id, sort_property="at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            criteria: list[Any] = [root.org_id == org_id]
+            if project_id is not None:
+                criteria.append(root.project_id == project_id)
+            if member_id is not None:
+                criteria.append(root.member_id == member_id)
+            if since is not None:
+                criteria.append(root.at >= since)
+            if until is not None:
+                criteria.append(root.at < until)
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        texts = await text_fields(self._require_session(), org_id, [model.outcome_text_id for model in window.items])
+        return page_of(
+            window,
+            lambda model: SessionLogLine(
+                org_id=model.org_id,
+                id=model.id,
+                project_id=model.project_id,
+                outcome=texts[model.outcome_text_id],
+                at=model.at,
+                session_id=model.session_id,
+                member_id=model.member_id,
+                device_id=model.device_id,
+                agent_id=model.agent_id,
+                branch=model.branch,
+                commits=tuple(model.commits),
+                imported=model.imported,
+            ),
+            sort_property="at",
+        )
+
+
+@repository
+class SqlNotices(Repository[SessionNoticeModel, tuple[uuid.UUID, uuid.UUID]], NoticeQueue):
+    """Session notices: delivered once, oldest first; kept 7 days after for the cleanup."""
+
+    async def add(self, notice: Notice) -> None:
+        await self._require_session().execute(
+            insert(SessionNoticeModel).values(
+                org_id=notice.org_id,
+                id=notice.id,
+                session_id=notice.session_id,
+                kind=notice.kind,
+                payload={"summary": notice.summary, "ref": notice.ref},
+                created_at=notice.created_at,
+            )
+        )
+
+    async def pending(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
+        """The session's undelivered notices, counted without taking them."""
+        return int(
+            await self._require_session().scalar(
+                select(func.count()).where(
+                    SessionNoticeModel.org_id == org_id,
+                    SessionNoticeModel.session_id == session_id,
+                    SessionNoticeModel.delivered_at.is_(None),
+                )
+            )
+            or 0
+        )
+
+    async def take(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> list[Notice]:
+        """Mark the session's undelivered notices delivered and return them, oldest first; concurrent takers skip
+        each other's rows, so each notice is delivered once."""
+        session = self._require_session()
+        pending = (
+            select(SessionNoticeModel.id)
+            .where(
+                SessionNoticeModel.org_id == org_id,
+                SessionNoticeModel.session_id == session_id,
+                SessionNoticeModel.delivered_at.is_(None),
+            )
+            .order_by(SessionNoticeModel.created_at, SessionNoticeModel.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        taken = list(
+            await session.scalars(
+                update(SessionNoticeModel)
+                .where(SessionNoticeModel.org_id == org_id, SessionNoticeModel.id.in_(pending))
+                .values(delivered_at=func.now())
+                .returning(SessionNoticeModel)
+                .execution_options(synchronize_session=False)
+            )
+        )
+        taken.sort(key=lambda row: (row.created_at, row.id))
+        return [
+            Notice(
+                org_id=row.org_id,
+                id=row.id,
+                session_id=row.session_id,
+                kind=row.kind,
+                summary=row.payload.get("summary", ""),
+                created_at=row.created_at,
+                ref=row.payload.get("ref"),
+            )
+            for row in taken
+        ]
+
+
+@repository
+class SqlClientEvents(Repository[ClientEventModel, tuple[uuid.UUID, uuid.UUID, int]], ClientEventLog):
+    async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
+        """Record a client sequence; False when it was recorded before (replays are idempotent)."""
+        wrote = await insert_if_absent(
+            self._require_session(),
+            cast_table(ClientEventModel),
+            {"org_id": org_id, "session_id": session_id, "client_seq": client_seq, "kind": kind},
+            key=("org_id", "session_id", "client_seq"),
+        )
+        return wrote
+
+
+def cast_table(model: type[Any]) -> Table:
+    table_ = model.__table__
+    if not isinstance(table_, Table):
+        raise TypeError(f"{model.__name__} is not mapped to a table")
+    return table_

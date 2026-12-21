@@ -1,16 +1,17 @@
 """The idempotency store: every mutating endpoint is idempotent by key (ADR 0014; data-model.md, "Live events,
-notices, idempotency keys").
+notices, idempotency keys"), as a pyfly ``@repository`` implementing the kernel's ``IdempotencyGate``.
 
-Inside the mutation's transaction, :meth:`IdempotencyStore.begin` inserts the key row (``ON CONFLICT DO NOTHING``).
-A conflict means a previous or concurrent call: ``SELECT … FOR UPDATE`` waits for a concurrent holder to commit,
-then the request must match the stored method, route and body hash (422 ``idempotency-key-reuse`` otherwise) and
-the stored answer is replayed. :meth:`IdempotencyStore.complete` writes the answer before the commit.
+Inside the mutation's unit, :meth:`IdempotencyKeyRepository.begin` inserts the key row with pyfly's
+``insert_if_absent`` (``ON CONFLICT DO NOTHING``, or a replacement of a key older than 24 hours, which counts as
+absent). A conflict means a previous or concurrent call: the row is read ``FOR UPDATE``, which waits for a
+concurrent holder to commit, then the request must match the stored method, route and body hash (422
+``idempotency-key-reuse`` otherwise) and the stored answer is replayed. :meth:`IdempotencyKeyRepository.complete`
+writes the answer before the commit.
 
 A stored answer never holds a secret (C-DB-05, DB-5): the caller names the fields that carry one (the token of
 ``startSession``, ``pollDeviceToken``, ``rotateToken``, ``exchangeToken``, ``createServiceAccountToken``) and they are
 removed at every depth; only headers worth replaying are kept; and an answer that still holds a value shaped like a
-baton token is refused instead of stored, because the WAL and the backups would keep it. What a replay of such a
-call answers is the API's to decide. Keys older than 24 hours count as absent.
+baton token is refused instead of stored, because the WAL and the backups would keep it.
 """
 
 from __future__ import annotations
@@ -19,14 +20,17 @@ import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import text
+from pyfly.container import repository
+from pyfly.data.relational.sqlalchemy import Repository
+from pyfly.data.relational.upsert import insert_if_absent
+from sqlalchemy import Table, func, select, update
 
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.errors import ValidationFailed
-from baton_server.shared.persistence.session import ambient_session
+from baton_server.shared.kernel.idempotency import IdempotencyGate, IdempotencyRequest, StoredResponse
+from baton_server.shared.persistence.models import IdempotencyKeyModel
 
 KEY_LIFETIME_HOURS = 24
 
@@ -35,85 +39,54 @@ REPLAYED_HEADERS = frozenset({"location", "etag", "content-type", "content-locat
 
 _TOKEN_SHAPE = re.compile(r"btn_(dev|ses|run|del|svc|con|adm)_[0-9A-Za-z]{43}_[0-9A-Za-z]{6}")
 
-_INSERT = text(
-    "INSERT INTO baton.idempotency_keys (org_id, principal_id, key, method, route, body_sha256) "
-    "VALUES (:org_id, :principal_id, :key, :method, :route, :body_sha256) "
-    "ON CONFLICT (org_id, principal_id, key) DO NOTHING RETURNING 1"
-)
-_LOCK = text(
-    "SELECT method, route, body_sha256, status_code, response_body, response_headers, "
-    "created_at < now() - make_interval(hours => :hours) AS expired "
-    "FROM baton.idempotency_keys WHERE org_id = :org_id AND principal_id = :principal_id AND key = :key FOR UPDATE"
-)
-_RESTART = text(
-    "UPDATE baton.idempotency_keys SET method = :method, route = :route, body_sha256 = :body_sha256, "
-    "status_code = NULL, response_body = NULL, response_headers = NULL, created_at = now() "
-    "WHERE org_id = :org_id AND principal_id = :principal_id AND key = :key"
-)
-_COMPLETE = text(
-    "UPDATE baton.idempotency_keys SET status_code = :status_code, response_body = CAST(:body AS jsonb), "
-    "response_headers = CAST(:headers AS jsonb) "
-    "WHERE org_id = :org_id AND principal_id = :principal_id AND key = :key AND method = :method AND route = :route "
-    "AND body_sha256 = :body_sha256 AND status_code IS NULL"
-)
+_KEY = ("org_id", "principal_id", "key")
+_TABLE = cast(Table, IdempotencyKeyModel.__table__)
 
 
-@dataclass(frozen=True, slots=True)
-class IdempotencyRequest:
-    """One mutating call: who sent it (token or console session id), its key, and what it asked for."""
-
-    org_id: uuid.UUID
-    principal_id: uuid.UUID
-    key: str
-    method: str
-    route: str  # the route template, not the concrete path
-    body_sha256: bytes
-
-    def parameters(self) -> dict[str, Any]:
-        return {
-            "org_id": self.org_id,
-            "principal_id": self.principal_id,
-            "key": self.key,
-            "method": self.method,
-            "route": self.route,
-            "body_sha256": self.body_sha256,
-        }
+def _expired() -> Any:
+    return IdempotencyKeyModel.created_at < func.now() - func.make_interval(0, 0, 0, 0, KEY_LIFETIME_HOURS)
 
 
-@dataclass(frozen=True, slots=True)
-class StoredResponse:
-    status_code: int
-    body: Any
-    headers: Mapping[str, str] = field(default_factory=dict)
+def _checked(request: IdempotencyRequest) -> None:
+    if (
+        not 1 <= len(request.key) <= 200
+        or not request.key.isascii()
+        or not request.key.isprintable()
+        or " " in request.key
+    ):
+        raise ValidationFailed(
+            "An idempotency key is 1 to 200 visible ASCII characters.", errors=[("/Idempotency-Key", "invalid")]
+        )
+    if len(request.body_sha256) != 32:
+        raise ValueError("body_sha256 must be a SHA-256 digest")
 
 
-class IdempotencyStore:
-    """Idempotency keys in the ambient transaction of the mutation they guard."""
+@repository
+class IdempotencyKeyRepository(Repository[IdempotencyKeyModel, tuple[uuid.UUID, uuid.UUID, str]], IdempotencyGate):
+    """Idempotency keys in the unit of the mutation they guard."""
 
     async def begin(self, request: IdempotencyRequest) -> StoredResponse | None:
         """None when the call is new (run it, then :meth:`complete`); the stored answer when it is a repeat."""
-        if (
-            not 1 <= len(request.key) <= 200
-            or not request.key.isascii()
-            or not request.key.isprintable()
-            or " " in request.key
-        ):
-            raise ValidationFailed(
-                "An idempotency key is 1 to 200 visible ASCII characters.", errors=[("/Idempotency-Key", "invalid")]
-            )
-        if len(request.body_sha256) != 32:
-            raise ValueError("body_sha256 must be a SHA-256 digest")
-        session = ambient_session()
-        values = request.parameters()
+        _checked(request)
+        session = self._require_session()
+        values = {
+            **request.parameters(),
+            "status_code": None,
+            "response_body": None,
+            "response_headers": None,
+            "created_at": func.now(),
+        }
         for _ in range(2):  # the row a concurrent holder rolled back is gone: insert again, once
-            if (await session.execute(_INSERT, values)).first() is not None:
+            if await insert_if_absent(session, _TABLE, values, key=_KEY, replace_where=_expired()):
                 return None
-            stored = (await session.execute(_LOCK, {**values, "hours": KEY_LIFETIME_HOURS})).first()
+            stored = await session.scalar(
+                select(IdempotencyKeyModel)
+                .where(*(getattr(IdempotencyKeyModel, name) == getattr(request, name) for name in _KEY))
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
             if stored is None:
                 continue
-            if stored.expired:
-                await session.execute(_RESTART, values)
-                return None
             if (stored.method, stored.route, bytes(stored.body_sha256)) != (
                 request.method,
                 request.route,
@@ -137,19 +110,18 @@ class IdempotencyStore:
         """Store the answer of a new call, with every field named in ``secret_fields`` removed."""
         body = _without(response.body, frozenset(secret_fields))
         headers = {name: value for name, value in response.headers.items() if name.lower() in REPLAYED_HEADERS}
-        encoded_body, encoded_headers = json.dumps(body, sort_keys=True), json.dumps(headers, sort_keys=True)
-        if _TOKEN_SHAPE.search(encoded_body) or _TOKEN_SHAPE.search(encoded_headers):
+        if _TOKEN_SHAPE.search(json.dumps(body)) or _TOKEN_SHAPE.search(json.dumps(headers)):
             raise ValueError(
                 "refusing to store an idempotent answer that holds a secret: name its field in secret_fields"
             )
-        updated = await ambient_session().execute(
-            _COMPLETE,
-            {
-                **request.parameters(),
-                "status_code": response.status_code,
-                "body": encoded_body,
-                "headers": encoded_headers,
-            },
+        updated = await self._require_session().execute(
+            update(IdempotencyKeyModel)
+            .where(
+                *(getattr(IdempotencyKeyModel, name) == value for name, value in request.parameters().items()),
+                IdempotencyKeyModel.status_code.is_(None),
+            )
+            .values(status_code=response.status_code, response_body=body, response_headers=headers)
+            .execution_options(synchronize_session=False)
         )
         if updated.rowcount != 1:  # type: ignore[attr-defined]
             raise RuntimeError("complete() needs the key row begin() inserted in this transaction")

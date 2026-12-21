@@ -115,6 +115,22 @@ SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'grant
         limit_ms=10,
     ),
     Hot(
+        "sweeper: parked claim lapse",
+        """
+SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'granted' AND lease_class = 'parked'
+   AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500""",
+        frozenset({"claims_parked_due_ix"}),
+        limit_ms=10,
+    ),
+    Hot(
+        "adoption of parked claims (P16)",
+        """
+SELECT id, scope FROM baton.claims WHERE org_id = '{org}' AND holder_member_id = '{some_member}'
+   AND project_id = '{some_project}' AND state = 'granted' AND lease_class = 'parked'""",
+        frozenset({"claims_parked_member_ix"}),
+        limit_ms=5,
+    ),
+    Hot(
         "sweeper: waiters past their wait",
         """
 SELECT id, scope_key FROM baton.claims WHERE org_id = '{org}' AND state = 'waiting' AND wait_until <= now()
@@ -145,6 +161,23 @@ SELECT id, human_id, title FROM baton.work_items WHERE org_id = '{org}' AND assi
    AND state NOT IN ('done', 'canceled') AND project_id = '{some_project}' AND bucket = 'now' LIMIT 6""",
         frozenset({"work_items_assignee_ix"}),
         limit_ms=10,
+    ),
+    Hot(
+        "board: a project's open items in priority order (listItems)",
+        """
+SELECT id, human_id, title FROM baton.work_items WHERE org_id = '{org}' AND project_id = '{some_project}'
+   AND state NOT IN ('done', 'canceled') ORDER BY priority_rank, updated_at DESC, id LIMIT 50""",
+        frozenset({"work_items_rank_ix"}),
+        limit_ms=10,
+    ),
+    Hot(
+        "project item counts",
+        """
+SELECT count(*) FILTER (WHERE state NOT IN ('done', 'canceled')),
+       count(*) FILTER (WHERE state NOT IN ('done', 'canceled') AND bucket = 'now'),
+       count(*) FILTER (WHERE state IN ('done'))
+  FROM baton.work_items WHERE org_id = '{org}' AND project_id = '{some_project}'""",
+        frozenset({"work_items_project_ix"}),
     ),
     Hot(
         "briefing: decisions of seven days",

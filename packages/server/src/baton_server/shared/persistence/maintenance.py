@@ -10,23 +10,26 @@ Journal partitions are created three months ahead and dropped once retention lef
 security-definer functions; the journal's own retention (a checkpoint, then ``baton_journal_apply_retention`` per
 chain) is the journal context's job, through its ``RetentionGateway``.
 
-The methods carry their schedules (pyfly ``@scheduled`` with a cluster lock, so one replica runs each tick); the
-application registers :class:`MaintenanceJobs` as a bean for them to run.
+The methods carry their schedules (pyfly ``@scheduled`` with a cluster lock, so one replica runs each tick), and
+:class:`MaintenanceJobs` is a ``@service`` bean; each batch is one pyfly unit (``TransactionTemplate``) with the
+organization bound, so the tenant customizer sets it after ``BEGIN``.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 
+from pyfly.container import service
+from pyfly.data.transaction import TransactionTemplate
 from pyfly.scheduling import scheduled
 from sqlalchemy import text
 
-from baton_server.shared.kernel.transactions import TransactionSettings
-from baton_server.shared.persistence.session import ambient_session
-from baton_server.shared.persistence.unit_of_work import PostgresUnitOfWork
+from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+from baton_server.shared.persistence.statements import unit_session
 
 JOURNAL_RETENTION = None
 """The retention of a cleanup that follows the organization's journal retention (``retention_months``)."""
@@ -70,10 +73,18 @@ def _delete_batch(cleanup: Cleanup) -> str:
     )
 
 
+async def _in_unit[T](settings: TransactionSettings, work: Callable[[], Awaitable[T]], *, read_only: bool = False) -> T:
+    with bind_transaction_settings(settings):
+        async with TransactionTemplate().transaction(read_only=read_only):
+            return await work()
+
+
+@service
 class MaintenanceJobs:
-    def __init__(self, unit_of_work: PostgresUnitOfWork, *, batch_size: int = 5000) -> None:
-        self._unit_of_work = unit_of_work
-        self._batch_size = batch_size
+    BATCH_SIZE = 5000
+
+    def __init__(self) -> None:
+        self._batch_size = self.BATCH_SIZE
 
     @scheduled(fixed_delay=timedelta(minutes=1), lock=True)
     async def remove_expired_live_events(self) -> int:
@@ -94,16 +105,16 @@ class MaintenanceJobs:
         DROP take ACCESS EXCLUSIVE on the parent with a 500 ms lock timeout, and a busy month waits a day)."""
 
         async def ensure() -> int:
-            return int(
-                (await ambient_session().execute(_ENSURE_PARTITIONS, {"months_ahead": months_ahead})).scalar_one()
-            )
+            async with unit_session() as session:
+                return int((await session.execute(_ENSURE_PARTITIONS, {"months_ahead": months_ahead})).scalar_one())
 
         async def drop() -> int:
-            return int((await ambient_session().execute(_DROP_EMPTY_PARTITIONS)).scalar_one())
+            async with unit_session() as session:
+                return int((await session.execute(_DROP_EMPTY_PARTITIONS)).scalar_one())
 
         system = TransactionSettings.resolver("journal-partitions")
-        created = await self._unit_of_work.run(system, ensure)
-        dropped = await self._unit_of_work.run(system, drop)
+        created = await _in_unit(system, ensure)
+        dropped = await _in_unit(system, drop)
         return created, dropped
 
     async def _clean(self, cleanups: list[Cleanup]) -> int:
@@ -111,7 +122,7 @@ class MaintenanceJobs:
         global_settings = TransactionSettings.resolver("cleanup")
         for cleanup in (c for c in cleanups if not c.per_organization):
             removed += await self._clean_table(global_settings, cleanup, None)
-        organizations = await self._unit_of_work.run(global_settings, self._organizations, read_only=True)
+        organizations = await _in_unit(global_settings, self._organizations, read_only=True)
         for org_id in organizations:
             settings = TransactionSettings.system(org_id, "cleanup")
             for cleanup in (c for c in cleanups if c.per_organization):
@@ -119,7 +130,8 @@ class MaintenanceJobs:
         return removed
 
     async def _organizations(self) -> list[uuid.UUID]:
-        return [row[0] for row in await ambient_session().execute(_ORGANIZATIONS)]
+        async with unit_session() as session:
+            return [row[0] for row in await session.execute(_ORGANIZATIONS)]
 
     async def _clean_table(self, settings: TransactionSettings, cleanup: Cleanup, org_id: uuid.UUID | None) -> int:
         statement = text(_delete_batch(cleanup))
@@ -127,21 +139,21 @@ class MaintenanceJobs:
         while True:
 
             async def batch() -> int:
-                session = ambient_session()
                 cutoff = await self._cutoff(cleanup, org_id)
                 if cutoff is None:
                     return 0
-                result = await session.execute(statement, {"cutoff": cutoff, "batch_size": self._batch_size})
+                async with unit_session() as session:
+                    result = await session.execute(statement, {"cutoff": cutoff, "batch_size": self._batch_size})
                 return int(result.rowcount)  # type: ignore[attr-defined]
 
-            deleted = await self._unit_of_work.run(settings, batch)
+            deleted = await _in_unit(settings, batch)
             removed += deleted
             if deleted < self._batch_size:
                 return removed
 
     async def _cutoff(self, cleanup: Cleanup, org_id: uuid.UUID | None) -> dt.datetime | None:
-        session = ambient_session()
-        if cleanup.keep is None:
-            return (await session.execute(_JOURNAL_CUTOFF, {"org_id": org_id})).scalar_one_or_none()
-        now: dt.datetime = (await session.execute(text("SELECT now()"))).scalar_one()
+        async with unit_session() as session:
+            if cleanup.keep is None:
+                return (await session.execute(_JOURNAL_CUTOFF, {"org_id": org_id})).scalar_one_or_none()
+            now: dt.datetime = (await session.execute(text("SELECT now()"))).scalar_one()
         return now - cleanup.keep

@@ -1,0 +1,1184 @@
+"""Work items with their labels and dependencies, plans with their revisions and anchors, labels, comments,
+watchers and the search index on PostgreSQL (data-model.md, "Work" and "Search"), as pyfly ``@repository``
+classes, one per port and each the one writer of its tables.
+
+Lists page by keyset in their ``x-baton-sort`` order; the item list's priority and due orders sort on the
+model's computed keys (``priority_rank``, ``due_key``). ``save(record, based_on=n)`` is a guarded update that
+raises ``StaleVersion``. Texts are referenced by id and read back as ``TextField`` values. Open and closed
+states are written as literals, so the planner matches the partial indexes (``state NOT IN ('done',
+'canceled')``) whatever the parameters. Hierarchies and the dependency graph are walked with bounded recursive
+queries. The search index is read only through ``baton_search_documents``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any
+
+from pyfly.container import repository
+from pyfly.data import Order
+from pyfly.data.relational.sqlalchemy import Repository, Specification
+from pyfly.data.relational.upsert import insert_if_absent, upsert
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    Table,
+    Uuid,
+    and_,
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    literal_column,
+    or_,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
+
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
+from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
+from baton_server.shared.persistence.locks import lock_dependencies
+from baton_server.shared.persistence.models import MentionModel, SearchDocumentModel
+from baton_server.shared.persistence.pages import bound, page_of, position, properties_of, sort, sort_by
+from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
+from baton_server.shared.persistence.retryable import sqlstate
+from baton_server.work.adapters.persistence.models import (
+    CommentModel,
+    LabelModel,
+    PlanAnchorModel,
+    PlanModel,
+    PlanRevisionModel,
+    WatcherModel,
+    WorkItemDependencyModel,
+    WorkItemLabelModel,
+    WorkItemModel,
+)
+from baton_server.work.application.ports import (
+    CommentRepository,
+    DependencyGraph,
+    DependencyRow,
+    DuplicateRecord,
+    ItemCounts,
+    ItemQuery,
+    ItemSort,
+    LabelRepository,
+    PlanQuery,
+    PlanRepository,
+    SearchHit,
+    SearchIndex,
+    TitleRow,
+    WatchRepository,
+    WorkItemRepository,
+)
+from baton_server.work.domain.comments import Comment
+from baton_server.work.domain.items import (
+    Bucket,
+    Criterion,
+    ItemLink,
+    ItemState,
+    ItemType,
+    LinkKind,
+    Priority,
+    WorkItem,
+)
+from baton_server.work.domain.labels import Label, label_key
+from baton_server.work.domain.plans import Anchor, Plan, PlanKind, PlanState, Revision
+from baton_server.work.domain.search import DocumentKind, SearchDocument
+
+CLOSED = tuple(state.value for state in ItemState if not state.open)
+MAX_DEPTH = 4
+"""The deepest level an item may sit at (``work_items.depth``); walks stop one level below it."""
+REACH_LIMIT = 10_000
+"""Rows a dependency walk reads at most (R25.1)."""
+SEARCH_LIMIT = 100
+"""The matches ``baton_search_documents`` returns at most; ``offset`` pages inside them."""
+
+
+def _table(model: type[Any]) -> Table:
+    table = model.__table__
+    if not isinstance(table, Table):
+        raise TypeError(f"{model.__name__} is not mapped to a table")
+    return table
+
+
+def _unique(error: IntegrityError, constraint: str) -> bool:
+    """Whether ``error`` is a unique violation (23505) of ``constraint``."""
+    cause = getattr(error.orig, "__cause__", None)
+    return sqlstate(error) == "23505" and constraint in (
+        getattr(cause, "constraint_name", None),
+        getattr(error.orig, "constraint_name", None),
+    )
+
+
+def _changes(values: dict[str, Any], *keys: str) -> dict[str, Any]:
+    return {name: value for name, value in values.items() if name not in keys}
+
+
+def _words(*values: str) -> list[ColumnElement[Any]]:
+    return [literal_column(f"'{value}'") for value in values]  # enum values (lowercase words), never input
+
+
+def is_open(state: Any) -> ColumnElement[bool]:
+    """``state NOT IN ('done', 'canceled')`` with literals: the predicate of the partial work item indexes."""
+    return state.not_in(_words(*CLOSED))
+
+
+def is_state(state: Any, *states: ItemState) -> ColumnElement[bool]:
+    return state.in_(_words(*(value.value for value in states)))
+
+
+def _contains(value: str) -> str:
+    """A ``LIKE`` pattern (escape ``\\``) matching ``value`` anywhere, case already folded by the caller."""
+    escaped = value.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+# -- work items ---------------------------------------------------------------------------------------------------
+def _item_text_ids(row: WorkItemModel) -> list[uuid.UUID | None]:
+    ids: list[uuid.UUID | None] = [uuid.UUID(value) for value in (row.description or {}).values()]
+    ids += [uuid.UUID(criterion["text_id"]) for criterion in row.criteria or []]
+    ids.append(row.blocked_reason_text_id)
+    return ids
+
+
+def _item(row: WorkItemModel, labels: frozenset[uuid.UUID], texts: Mapping[uuid.UUID, TextField]) -> WorkItem:
+    return WorkItem(
+        id=row.id,
+        org_id=row.org_id,
+        human_id=row.human_id,
+        type=ItemType(row.type),
+        project_id=row.project_id,
+        initiative_id=row.initiative_id,
+        title=row.title,
+        state=ItemState(row.state),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        bucket=Bucket(row.bucket),
+        priority=Priority(row.priority),
+        assignee_member_id=row.assignee_member_id,
+        assignee_team_id=row.assignee_team_id,
+        assignee_agent_id=row.assignee_agent_id,
+        due_date=row.due_date,
+        description={name: texts[uuid.UUID(value)] for name, value in (row.description or {}).items()},
+        criteria=[
+            Criterion(texts[uuid.UUID(criterion["text_id"])], bool(criterion.get("checked", False)))
+            for criterion in row.criteria or []
+        ],
+        estimate_minutes=row.estimate_minutes,
+        parent_id=row.parent_id,
+        depth=row.depth,
+        linked_branch=row.linked_branch,
+        external_refs=list(row.external_refs or []),
+        links=[ItemLink(LinkKind(link["kind"]), link["ref"]) for link in row.links or []],
+        labels=labels,
+        blocked_reason=texts[row.blocked_reason_text_id] if row.blocked_reason_text_id is not None else None,
+        closed_at=row.closed_at,
+        closed_by_member_id=row.closed_by_member_id,
+        created_by_member_id=row.created_by_member_id,
+        imported=row.imported,
+        version=row.version,
+    )
+
+
+def _item_values(item: WorkItem) -> dict[str, Any]:
+    return {
+        "org_id": item.org_id,
+        "id": item.id,
+        "human_id": item.human_id,
+        "type": item.type.value,
+        "project_id": item.project_id,
+        "initiative_id": item.initiative_id,
+        "title": item.title,
+        "state": item.state.value,
+        "bucket": item.bucket.value,
+        "priority": item.priority.value,
+        "assignee_member_id": item.assignee_member_id,
+        "assignee_team_id": item.assignee_team_id,
+        "assignee_agent_id": item.assignee_agent_id,
+        "due_date": item.due_date,
+        "description": {
+            name: str(required_text_id(value, f"work_items.description.{name}"))
+            for name, value in item.description.items()
+        },
+        "criteria": [
+            {"text_id": str(required_text_id(criterion.text, "work_items.criteria")), "checked": criterion.checked}
+            for criterion in item.criteria
+        ],
+        "estimate_minutes": item.estimate_minutes,
+        "parent_id": item.parent_id,
+        "depth": item.depth,
+        "linked_branch": item.linked_branch,
+        "external_refs": list(item.external_refs),
+        "links": [{"kind": link.kind.value, "ref": link.ref} for link in item.links],
+        "blocked_reason_text_id": text_id(item.blocked_reason, "work_items.blocked_reason_text_id"),
+        "closed_at": item.closed_at,
+        "closed_by_member_id": item.closed_by_member_id,
+        "created_at": item.created_at,
+        "created_by_member_id": item.created_by_member_id,
+        "updated_at": item.updated_at,
+        "imported": item.imported,
+    }
+
+
+ITEM_ORDERS = {
+    ItemSort.PRIORITY: sort_by(Order.asc("priority_rank"), Order.desc("updated_at")),
+    ItemSort.UPDATED: sort("updated_at"),
+    ItemSort.DUE: sort("due_key", descending=False),
+    ItemSort.CREATED: sort("created_at"),
+}
+"""``listItems``'s orders: priority high first, then updated descending; updated descending; due ascending with
+items without a due date last; created descending. Each ends with the id ascending."""
+
+NOW = literal_column(f"'{Bucket.NOW.value}'")
+
+
+def _below(org_id: uuid.UUID, root_id: uuid.UUID) -> Any:
+    """The item and its descendants with their level under it (0 for the item), at most five levels down."""
+    items = _table(WorkItemModel)
+    below = (
+        select(items.c.id, literal(0).label("level"))
+        .where(items.c.org_id == org_id, items.c.id == root_id)
+        .cte("below", recursive=True)
+    )
+    child = items.alias("child")
+    return below.union_all(
+        select(child.c.id, below.c.level + 1).where(
+            child.c.org_id == org_id, child.c.parent_id == below.c.id, below.c.level <= MAX_DEPTH
+        )
+    )
+
+
+@repository
+class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkItemRepository):
+    """Work items with their labels (``work_item_labels``): the item's writes are the only writes of both."""
+
+    async def _items(self, org_id: uuid.UUID, rows: Sequence[WorkItemModel]) -> list[WorkItem]:
+        if not rows:
+            return []
+        session = self._require_session()
+        labels: dict[uuid.UUID, set[uuid.UUID]] = {row.id: set() for row in rows}
+        for item_id, label_id in await session.execute(
+            select(WorkItemLabelModel.item_id, WorkItemLabelModel.label_id).where(
+                WorkItemLabelModel.org_id == org_id, WorkItemLabelModel.item_id.in_(list(labels))
+            )
+        ):
+            labels[item_id].add(label_id)
+        texts = await text_fields(session, org_id, [value for row in rows for value in _item_text_ids(row)])
+        return [_item(row, frozenset(labels[row.id]), texts) for row in rows]
+
+    async def _where(self, org_id: uuid.UUID, *criteria: Any, order: Sequence[Any] = ()) -> list[WorkItem]:
+        rows = list(
+            await self._require_session().scalars(
+                select(WorkItemModel)
+                .where(WorkItemModel.org_id == org_id, *criteria)
+                .order_by(*order, WorkItemModel.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await self._items(org_id, rows)
+
+    async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> WorkItem | None:
+        found = await self._where(org_id, WorkItemModel.id == item_id)
+        return found[0] if found else None
+
+    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> WorkItem | None:
+        found = await self._where(org_id, WorkItemModel.human_id == human_id)
+        return found[0] if found else None
+
+    async def many(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, WorkItem]:
+        if not item_ids:
+            return {}
+        return {item.id: item for item in await self._where(org_id, WorkItemModel.id.in_(list(item_ids)))}
+
+    async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, WorkItem]:
+        """The items of these human ids that exist, in one query (``work_items_human_uq``)."""
+        if not human_ids:
+            return {}
+        found = await self._where(org_id, WorkItemModel.human_id.in_(list(human_ids)))
+        return {item.human_id: item for item in found}
+
+    async def _replace_labels(self, item: WorkItem) -> None:
+        session = self._require_session()
+        stale = [WorkItemLabelModel.org_id == item.org_id, WorkItemLabelModel.item_id == item.id]
+        if item.labels:
+            stale.append(WorkItemLabelModel.label_id.not_in(list(item.labels)))
+        await session.execute(delete(WorkItemLabelModel).where(*stale))
+        for label_id in sorted(item.labels):
+            await insert_if_absent(
+                session,
+                _table(WorkItemLabelModel),
+                {"org_id": item.org_id, "item_id": item.id, "label_id": label_id},
+                key=("org_id", "item_id", "label_id"),
+            )
+
+    async def add(self, item: WorkItem) -> None:
+        """Insert the item with its labels."""
+        await self._require_session().execute(insert(WorkItemModel).values(**_item_values(item), version=item.version))
+        await self._replace_labels(item)
+
+    async def save(self, item: WorkItem, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Update the row ``WHERE version = based_on``, then replace its labels."""
+        await write_versioned(
+            self._require_session(),
+            WorkItemModel,
+            {"org_id": item.org_id, "id": item.id},
+            {**_changes(_item_values(item), "org_id", "id", "human_id", "created_at"), "version": item.version},
+            based_on=based_on,
+        )
+        await self._replace_labels(item)
+
+    async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
+        """``listItems`` in the order ``query.sort`` names: items of the visible projects, and items of the
+        visible initiatives that have no project."""
+        order = ITEM_ORDERS[query.sort]
+        keys = properties_of(order)
+        after = position(page, WorkItemModel, org_id=org_id, sort_property=keys)
+        projects, initiatives = list(query.visible_projects), list(query.visible_initiatives)
+        if not projects and not initiatives:
+            return Page([], None)
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            visible: list[Any] = []
+            if projects:
+                visible.append(root.project_id.in_(projects))
+            if initiatives:
+                visible.append(and_(root.project_id.is_(None), root.initiative_id.in_(initiatives)))
+            criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
+            for name in ("project_id", "initiative_id", "assignee_member_id", "parent_id", "linked_branch"):
+                value = getattr(query, name)
+                if value is not None:
+                    criteria.append(getattr(root, name) == value)
+            for name in ("state", "bucket", "type"):
+                value = getattr(query, name)
+                if value is not None:
+                    criteria.append(getattr(root, name) == value.value)
+            if query.open is not None:
+                criteria.append(is_open(root.state) if query.open else ~is_open(root.state))
+            if query.label_id is not None:
+                criteria.append(
+                    exists().where(
+                        WorkItemLabelModel.org_id == root.org_id,
+                        WorkItemLabelModel.item_id == root.id,
+                        WorkItemLabelModel.label_id == query.label_id,
+                    )
+                )
+            if query.blocked is not None:
+                blocker = aliased(WorkItemModel, name="blocker")
+                open_blocker = exists().where(
+                    WorkItemDependencyModel.org_id == root.org_id,
+                    WorkItemDependencyModel.blocked_id == root.id,
+                    blocker.org_id == WorkItemDependencyModel.org_id,
+                    blocker.id == WorkItemDependencyModel.blocker_id,
+                    is_open(blocker.state),
+                )
+                criteria.append(open_blocker if query.blocked else ~open_blocker)
+            if query.overdue_before is not None:
+                criteria += [root.due_date < query.overdue_before, is_open(root.state)]
+            if query.text:
+                pattern = _contains(query.text)
+                criteria.append(
+                    or_(
+                        func.lower(root.title).like(pattern, escape="\\"),
+                        func.lower(root.human_id).like(pattern, escape="\\"),
+                    )
+                )
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        items = {item.id: item for item in await self._items(org_id, window.items)}
+        return page_of(window, lambda row: items[row.id], sort_property=keys)
+
+    async def children(self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest) -> Page[WorkItem]:
+        """Direct children by ``(created_at, id)`` (``listChildren``; ``work_items_parent_ix``)."""
+        order = sort("created_at", descending=False)
+        after = position(page, WorkItemModel, org_id=org_id, sort_property="created_at")
+        spec: Specification[WorkItemModel] = Specification(
+            lambda root, statement: statement.where(root.org_id == org_id, root.parent_id == parent_id)
+        )
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        items = {item.id: item for item in await self._items(org_id, window.items)}
+        return page_of(window, lambda row: items[row.id], sort_property="created_at")
+
+    async def open_children(self, org_id: uuid.UUID, parent_id: uuid.UUID) -> Sequence[str]:
+        """Human ids of the open direct children, oldest first."""
+        rows = await self._require_session().scalars(
+            select(WorkItemModel.human_id)
+            .where(WorkItemModel.org_id == org_id, WorkItemModel.parent_id == parent_id, is_open(WorkItemModel.state))
+            .order_by(WorkItemModel.created_at, WorkItemModel.id)
+        )
+        return list(rows)
+
+    async def child_counts(self, org_id: uuid.UUID, parent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]:
+        """Open children per parent; parents with none are left out."""
+        if not parent_ids:
+            return {}
+        rows = await self._require_session().execute(
+            select(WorkItemModel.parent_id, func.count())
+            .where(
+                WorkItemModel.org_id == org_id,
+                WorkItemModel.parent_id.in_(list(parent_ids)),
+                is_open(WorkItemModel.state),
+            )
+            .group_by(WorkItemModel.parent_id)
+        )
+        counts: dict[uuid.UUID, int] = {}
+        for parent_id, count in rows:
+            if parent_id is not None:
+                counts[parent_id] = int(count)
+        return counts
+
+    async def subtree_height(self, org_id: uuid.UUID, item_id: uuid.UUID) -> int:
+        """Levels below the item: 0 for a leaf (the walk stops five levels down)."""
+        below = _below(org_id, item_id)
+        height = await self._require_session().scalar(select(func.coalesce(func.max(below.c.level), 0)))
+        return int(height or 0)
+
+    async def is_ancestor(self, org_id: uuid.UUID, ancestor_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+        """True when ``ancestor_id`` is on the parent chain of ``item_id`` (the walk stops five levels up)."""
+        items = _table(WorkItemModel)
+        above = (
+            select(items.c.id, items.c.parent_id, literal(0).label("level"))
+            .where(items.c.org_id == org_id, items.c.id == item_id)
+            .cte("above", recursive=True)
+        )
+        parent = items.alias("parent")
+        above = above.union_all(
+            select(parent.c.id, parent.c.parent_id, above.c.level + 1).where(
+                parent.c.org_id == org_id, parent.c.id == above.c.parent_id, above.c.level <= MAX_DEPTH
+            )
+        )
+        found = await self._require_session().scalar(
+            select(exists().where(above.c.id == ancestor_id, above.c.level > 0))
+        )
+        return bool(found)
+
+    async def shift_depths(self, org_id: uuid.UUID, root_id: uuid.UUID, delta: int) -> None:
+        """Add ``delta`` to the depth of every descendant of ``root_id`` (not the root itself)."""
+        below = _below(org_id, root_id)
+        await self._require_session().execute(
+            update(WorkItemModel)
+            .where(WorkItemModel.org_id == org_id, WorkItemModel.id.in_(select(below.c.id).where(below.c.level > 0)))
+            .values(depth=WorkItemModel.depth + delta)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def open_on_branch(self, org_id: uuid.UUID, project_id: uuid.UUID, branch: str) -> Sequence[WorkItem]:
+        """Open items whose linked branch is ``branch``, oldest first (``work_items_branch_ix``)."""
+        return await self._where(
+            org_id,
+            WorkItemModel.project_id == project_id,
+            WorkItemModel.linked_branch == branch,
+            is_open(WorkItemModel.state),
+            order=[WorkItemModel.created_at],
+        )
+
+    async def in_progress(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WorkItem]:
+        """The project's items in progress, last updated first (``work_items_board_ix``)."""
+        return await self._where(
+            org_id,
+            WorkItemModel.project_id == project_id,
+            is_open(WorkItemModel.state),
+            is_state(WorkItemModel.state, ItemState.IN_PROGRESS),
+            order=[WorkItemModel.updated_at.desc()],
+        )
+
+    async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
+        """Distinct linked branches of open items, in name order (``work_items_branch_ix``)."""
+        rows = await self._require_session().scalars(
+            select(WorkItemModel.linked_branch)
+            .where(
+                WorkItemModel.org_id == org_id,
+                WorkItemModel.project_id == project_id,
+                WorkItemModel.linked_branch.is_not(None),
+                is_open(WorkItemModel.state),
+            )
+            .group_by(WorkItemModel.linked_branch)
+            .order_by(WorkItemModel.linked_branch)
+        )
+        return [branch for branch in rows if branch is not None]
+
+    async def open_titles(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[TitleRow]:
+        """Id, human id and title of the project's open items, by human id (``work_items_board_ix``)."""
+        rows = await self._require_session().execute(
+            select(WorkItemModel.id, WorkItemModel.human_id, WorkItemModel.title)
+            .where(WorkItemModel.org_id == org_id, WorkItemModel.project_id == project_id, is_open(WorkItemModel.state))
+            .order_by(WorkItemModel.human_id)
+        )
+        return [TitleRow(row.id, row.human_id, row.title) for row in rows]
+
+    async def _counts(self, *criteria: Any) -> ItemCounts:
+        opened = is_open(WorkItemModel.state)
+        row = (
+            await self._require_session().execute(
+                select(
+                    func.count().filter(opened),
+                    func.count().filter(opened, WorkItemModel.bucket == NOW),
+                    func.count().filter(is_state(WorkItemModel.state, ItemState.DONE)),
+                ).where(*criteria)
+            )
+        ).one()
+        return ItemCounts(open=int(row[0]), now=int(row[1]), done=int(row[2]))
+
+    async def counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> ItemCounts:
+        """Open, Now and done items of the project, from ``work_items_project_ix`` alone."""
+        return await self._counts(WorkItemModel.org_id == org_id, WorkItemModel.project_id == project_id)
+
+    async def initiative_counts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> ItemCounts:
+        """Items linked to the initiative (R22.3; ``work_items_initiative_ix``)."""
+        return await self._counts(WorkItemModel.org_id == org_id, WorkItemModel.initiative_id == initiative_id)
+
+    async def now_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID], limit: int
+    ) -> Page[WorkItem]:
+        """The member's open items in bucket Now of those projects, in ``listItems``'s priority order
+        (``work_items_assignee_ix``); ``next_cursor`` says more follow."""
+        if not project_ids:
+            return Page([], None)
+        rows = list(
+            await self._require_session().scalars(
+                select(WorkItemModel)
+                .where(
+                    WorkItemModel.org_id == org_id,
+                    WorkItemModel.assignee_member_id == member_id,
+                    is_open(WorkItemModel.state),
+                    WorkItemModel.project_id.in_(list(project_ids)),
+                    WorkItemModel.bucket == NOW,
+                )
+                .order_by(WorkItemModel.priority_rank, WorkItemModel.updated_at.desc(), WorkItemModel.id)
+                .limit(limit + 1)
+            )
+        )
+        items = await self._items(org_id, rows[:limit])
+        if len(rows) <= limit:
+            return Page(items, None)
+        last = rows[limit - 1]
+        return Page(items, Cursor((last.priority_rank, last.updated_at.isoformat()), last.id).encode())
+
+
+# -- dependencies -------------------------------------------------------------------------------------------------
+@repository
+class SqlDependencies(Repository[WorkItemDependencyModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], DependencyGraph):
+    """Blocker edges, acyclic per organization (R25.1); every change runs under the dependency lock."""
+
+    async def lock(self, org_id: uuid.UUID) -> None:
+        await lock_dependencies(self._require_session(), org_id)
+
+    async def reaches(self, org_id: uuid.UUID, start: uuid.UUID, goal: uuid.UUID) -> bool:
+        """True when following ``blocker → blocked`` edges from ``start`` reaches ``goal``; the walk reads at most
+        10,000 rows (``UNION`` drops rows already reached, so a cycle ends it too)."""
+        edges = _table(WorkItemDependencyModel)
+        reach = select(literal(start, Uuid).label("id")).cte("reach", recursive=True)
+        reach = reach.union(
+            select(edges.c.blocked_id).where(edges.c.org_id == org_id, edges.c.blocker_id == reach.c.id)
+        )
+        reached = select(reach.c.id).limit(REACH_LIMIT).subquery("reached")
+        found = await self._require_session().scalar(select(exists().where(reached.c.id == goal)))
+        return bool(found)
+
+    async def add(self, org_id: uuid.UUID, blocker: uuid.UUID, blocked: uuid.UUID, member_id: uuid.UUID | None) -> bool:
+        """False when the edge exists."""
+        return await insert_if_absent(
+            self._require_session(),
+            _table(WorkItemDependencyModel),
+            {"org_id": org_id, "blocker_id": blocker, "blocked_id": blocked, "created_by_member_id": member_id},
+            key=("org_id", "blocker_id", "blocked_id"),
+        )
+
+    async def remove(self, org_id: uuid.UUID, blocker: uuid.UUID, blocked: uuid.UUID) -> bool:
+        result = await self._require_session().execute(
+            delete(WorkItemDependencyModel).where(
+                WorkItemDependencyModel.org_id == org_id,
+                WorkItemDependencyModel.blocker_id == blocker,
+                WorkItemDependencyModel.blocked_id == blocked,
+            )
+        )
+        return result.rowcount == 1  # type: ignore[attr-defined]
+
+    async def _rows(self, *criteria: Any) -> list[DependencyRow]:
+        blocker = aliased(WorkItemModel, name="blocker")
+        blocked = aliased(WorkItemModel, name="blocked")
+        edge = WorkItemDependencyModel
+        rows = await self._require_session().execute(
+            select(
+                edge.blocker_id,
+                edge.blocked_id,
+                blocker.human_id.label("blocker_human_id"),
+                blocked.human_id.label("blocked_human_id"),
+                blocker.state.label("blocker_state"),
+                edge.created_at,
+            )
+            .join(blocker, and_(blocker.org_id == edge.org_id, blocker.id == edge.blocker_id))
+            .join(blocked, and_(blocked.org_id == edge.org_id, blocked.id == edge.blocked_id))
+            .where(*criteria)
+            .order_by(edge.created_at, edge.blocker_id, edge.blocked_id)
+        )
+        return [
+            DependencyRow(
+                row.blocker_id,
+                row.blocked_id,
+                row.blocker_human_id,
+                row.blocked_human_id,
+                ItemState(row.blocker_state),
+                row.created_at,
+            )
+            for row in rows
+        ]
+
+    async def blockers(self, org_id: uuid.UUID, item_id: uuid.UUID) -> Sequence[DependencyRow]:
+        """Edges where the item is ``blocked`` (``work_item_dependencies_blocked_ix``), oldest first."""
+        edge = WorkItemDependencyModel
+        return await self._rows(edge.org_id == org_id, edge.blocked_id == item_id)
+
+    async def blocking(self, org_id: uuid.UUID, item_id: uuid.UUID) -> Sequence[DependencyRow]:
+        """Edges where the item is ``blocker`` (the primary key), oldest first."""
+        edge = WorkItemDependencyModel
+        return await self._rows(edge.org_id == org_id, edge.blocker_id == item_id)
+
+    async def open_blockers(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[str]]:
+        """Human ids of each item's open blockers, oldest edge first; items without one are left out."""
+        if not item_ids:
+            return {}
+        edge = WorkItemDependencyModel
+        found: dict[uuid.UUID, list[str]] = {}
+        for row in await self._rows(edge.org_id == org_id, edge.blocked_id.in_(list(item_ids))):
+            if row.blocker_state.open:
+                found.setdefault(row.blocked_id, []).append(row.blocker_human_id)
+        return found
+
+
+# -- plans --------------------------------------------------------------------------------------------------------
+def _revision_values(org_id: uuid.UUID, revision: Revision) -> dict[str, Any]:
+    return {
+        **attribution_columns(revision.attribution),
+        "org_id": org_id,
+        "plan_id": revision.plan_id,
+        "version": revision.version,
+        "body_text_id": required_text_id(revision.body, "plan_revisions.body_text_id"),
+        "body_sha256": bytes.fromhex(revision.sha256),
+        "body_changed": revision.body_changed,
+        "reason_text_id": text_id(revision.reason, "plan_revisions.reason_text_id"),
+        "approval_covered_version": revision.approval_covered_version,
+        "created_at": revision.created_at,
+        "member_id": revision.member_id,
+    }
+
+
+def _plan_values(plan: Plan) -> dict[str, Any]:
+    return {
+        "org_id": plan.org_id,
+        "id": plan.id,
+        "human_id": plan.human_id,
+        "kind": plan.kind.value,
+        "project_id": plan.project_id,
+        "initiative_id": plan.initiative_id,
+        "title": plan.title,
+        "path_hint": plan.path_hint,
+        "state": plan.state.value if plan.state is not None else None,
+        "current_version": plan.version,
+        "body_sha256": bytes.fromhex(plan.sha256),
+        "approved_version": plan.approved_version,
+        "approved_by_member_id": plan.approved_by_member_id,
+        "approved_at": plan.approved_at,
+        "superseded_by_plan_id": plan.superseded_by_plan_id,
+        "imported": plan.imported,
+        "created_at": plan.created_at,
+        "updated_at": plan.updated_at,
+    }
+
+
+@repository
+class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepository):
+    """Plans with their revisions (``plan_revisions``) and anchors (``plan_anchors``)."""
+
+    async def _plans(self, org_id: uuid.UUID, rows: Sequence[PlanModel]) -> list[Plan]:
+        if not rows:
+            return []
+        session = self._require_session()
+        plan_ids = [row.id for row in rows]
+        wanted = {(row.id, row.current_version) for row in rows}
+        bodies: dict[uuid.UUID, uuid.UUID] = {}
+        for plan_id, version, body_text_id in await session.execute(
+            select(PlanRevisionModel.plan_id, PlanRevisionModel.version, PlanRevisionModel.body_text_id).where(
+                PlanRevisionModel.org_id == org_id,
+                PlanRevisionModel.plan_id.in_(plan_ids),
+                PlanRevisionModel.version.in_(sorted({version for _, version in wanted})),
+            )
+        ):
+            if (plan_id, version) in wanted:
+                bodies[plan_id] = body_text_id
+        authors: dict[uuid.UUID, uuid.UUID | None] = {}
+        for plan_id, member_id in await session.execute(
+            select(PlanRevisionModel.plan_id, PlanRevisionModel.member_id)
+            .where(
+                PlanRevisionModel.org_id == org_id,
+                PlanRevisionModel.plan_id.in_(plan_ids),
+                PlanRevisionModel.body_changed,
+            )
+            .ext(distinct_on(PlanRevisionModel.plan_id))
+            .order_by(PlanRevisionModel.plan_id, PlanRevisionModel.version.desc())
+        ):
+            authors[plan_id] = member_id
+        anchors: dict[uuid.UUID, dict[str, Anchor]] = {row.id: {} for row in rows}
+        for anchor in await session.scalars(
+            select(PlanAnchorModel)
+            .where(PlanAnchorModel.org_id == org_id, PlanAnchorModel.plan_id.in_(plan_ids))
+            .order_by(PlanAnchorModel.plan_id, PlanAnchorModel.anchor)
+            .execution_options(populate_existing=True)
+        ):
+            anchors[anchor.plan_id][anchor.anchor] = Anchor(
+                anchor.anchor, anchor.heading, anchor.first_version, anchor.last_version
+            )
+        texts = await text_fields(session, org_id, bodies.values())
+        return [
+            Plan(
+                id=row.id,
+                org_id=row.org_id,
+                human_id=row.human_id,
+                kind=PlanKind(row.kind),
+                project_id=row.project_id,
+                initiative_id=row.initiative_id,
+                title=row.title,
+                body=texts[bodies[row.id]],
+                sha256=bytes(row.body_sha256).hex(),
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+                state=PlanState(row.state) if row.state is not None else None,
+                version=row.current_version,
+                path_hint=row.path_hint,
+                approved_version=row.approved_version,
+                approved_by_member_id=row.approved_by_member_id,
+                approved_at=row.approved_at,
+                superseded_by_plan_id=row.superseded_by_plan_id,
+                last_revised_by_member_id=authors.get(row.id),
+                imported=row.imported,
+                anchors=anchors[row.id],
+            )
+            for row in rows
+        ]
+
+    async def _where(self, org_id: uuid.UUID, *criteria: Any) -> list[Plan]:
+        rows = list(
+            await self._require_session().scalars(
+                select(PlanModel)
+                .where(PlanModel.org_id == org_id, *criteria)
+                .order_by(PlanModel.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        return await self._plans(org_id, rows)
+
+    async def get(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
+        found = await self._where(org_id, PlanModel.id == plan_id)
+        return found[0] if found else None
+
+    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
+        found = await self._where(org_id, PlanModel.human_id == human_id)
+        return found[0] if found else None
+
+    async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
+        """The plans of these human ids that exist, with their current body (``plans_human_uq``)."""
+        if not human_ids:
+            return {}
+        return {plan.human_id: plan for plan in await self._where(org_id, PlanModel.human_id.in_(list(human_ids)))}
+
+    async def _write_anchors(self, plan: Plan) -> None:
+        session = self._require_session()
+        for anchor in sorted(plan.anchors.values(), key=lambda value: value.anchor):
+            await upsert(
+                session,
+                _table(PlanAnchorModel),
+                {
+                    "org_id": plan.org_id,
+                    "plan_id": plan.id,
+                    "anchor": anchor.anchor,
+                    "heading": anchor.heading,
+                    "first_version": anchor.first_version,
+                    "last_version": anchor.last_version,
+                },
+                key=("org_id", "plan_id", "anchor"),
+            )
+
+    async def add(self, plan: Plan, revision: Revision) -> None:
+        """Insert the plan, its first revision and its anchors."""
+        session = self._require_session()
+        await session.execute(insert(PlanModel).values(_plan_values(plan)))
+        await session.execute(insert(PlanRevisionModel).values(_revision_values(plan.org_id, revision)))
+        await self._write_anchors(plan)
+
+    async def save(self, plan: Plan, *, based_on: int, revision: Revision | None) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Update the plan ``WHERE current_version = based_on``, then insert ``revision`` when given and write the
+        anchors; a stale version raises before anything is written."""
+        session = self._require_session()
+        await write_versioned(
+            session,
+            PlanModel,
+            {"org_id": plan.org_id, "id": plan.id},
+            _changes(_plan_values(plan), "org_id", "id", "human_id", "created_at"),
+            based_on=based_on,
+            version_column="current_version",
+        )
+        if revision is not None:
+            await session.execute(insert(PlanRevisionModel).values(_revision_values(plan.org_id, revision)))
+        await self._write_anchors(plan)
+
+    async def list(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest) -> Page[Plan]:
+        """``listPlans``: ``updated_at`` descending, then id; plans of the visible projects and initiatives."""
+        projects, initiatives = list(query.visible_projects), list(query.visible_initiatives)
+        if not projects and not initiatives:
+            return Page([], None)
+        order = sort("updated_at")
+        after = position(page, PlanModel, org_id=org_id, sort_property="updated_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            visible: list[Any] = []
+            if projects:
+                visible.append(root.project_id.in_(projects))
+            if initiatives:
+                visible.append(root.initiative_id.in_(initiatives))
+            criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
+            if query.project_id is not None:
+                criteria.append(root.project_id == query.project_id)
+            if query.initiative_id is not None:
+                criteria.append(root.initiative_id == query.initiative_id)
+            if query.kind is not None:
+                criteria.append(root.kind == query.kind.value)
+            if query.state is not None:
+                criteria.append(root.state == query.state.value)
+            if query.text:
+                pattern = _contains(query.text)
+                criteria.append(
+                    or_(
+                        func.lower(root.title).like(pattern, escape="\\"),
+                        func.lower(root.human_id).like(pattern, escape="\\"),
+                    )
+                )
+            return statement.where(*criteria)
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        plans = {plan.id: plan for plan in await self._plans(org_id, window.items)}
+        return page_of(window, lambda row: plans[row.id], sort_property="updated_at")
+
+    async def _revisions(self, org_id: uuid.UUID, rows: Sequence[PlanRevisionModel]) -> list[Revision]:
+        texts = await text_fields(
+            self._require_session(),
+            org_id,
+            [*(row.body_text_id for row in rows), *(row.reason_text_id for row in rows)],
+        )
+        return [
+            Revision(
+                plan_id=row.plan_id,
+                version=row.version,
+                body=texts[row.body_text_id],
+                sha256=bytes(row.body_sha256).hex(),
+                body_changed=row.body_changed,
+                reason=texts[row.reason_text_id] if row.reason_text_id is not None else None,
+                created_at=row.created_at,
+                member_id=row.member_id,
+                approval_covered_version=row.approval_covered_version,
+                attribution=attribution_of(org_id, row),
+            )
+            for row in rows
+        ]
+
+    async def revisions(self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest) -> Page[Revision]:
+        """``listPlanRevisions``: newest first; the version is the whole key, so the cursor carries no id."""
+        after = page.after.sort_key if page.after is not None else None
+        if after is not None and (not isinstance(after, int) or isinstance(after, bool)):
+            raise ValidationFailed("The cursor is not one this API returned.", errors=[("/cursor", "invalid cursor")])
+        criteria: list[Any] = [PlanRevisionModel.org_id == org_id, PlanRevisionModel.plan_id == plan_id]
+        if after is not None:
+            criteria.append(PlanRevisionModel.version < after)
+        rows = list(
+            await self._require_session().scalars(
+                select(PlanRevisionModel)
+                .where(*criteria)
+                .order_by(PlanRevisionModel.version.desc())
+                .limit(page.limit + 1)
+                .execution_options(populate_existing=True)
+            )
+        )
+        revisions = await self._revisions(org_id, rows[: page.limit])
+        more = len(rows) > page.limit
+        return Page(revisions, Cursor((revisions[-1].version,), None).encode() if more else None)
+
+    async def revision(self, org_id: uuid.UUID, plan_id: uuid.UUID, version: int) -> Revision | None:
+        row = await self._require_session().get(PlanRevisionModel, (org_id, plan_id, version), populate_existing=True)
+        found = await self._revisions(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+
+# -- labels, comments, watchers -----------------------------------------------------------------------------------
+def _label(row: LabelModel) -> Label:
+    return Label(id=row.id, org_id=row.org_id, name=row.name, color=row.color, created_at=row.created_at)
+
+
+@repository
+class SqlLabels(Repository[LabelModel, tuple[uuid.UUID, uuid.UUID]], LabelRepository):
+    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Label]:
+        """``listLabels``: by ``(lower(name), id)`` (``labels_name_uq``)."""
+        order = sort("name_key", descending=False)
+        after = position(page, LabelModel, org_id=org_id, sort_property="name_key")
+        spec: Specification[LabelModel] = Specification(lambda root, statement: statement.where(root.org_id == org_id))
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        return page_of(window, _label, sort_property="name_key")
+
+    async def add(self, label: Label) -> None:
+        """``DuplicateRecord("/name")`` when ``lower(name)`` is taken (``labels_name_uq``)."""
+        try:
+            await self._require_session().execute(
+                insert(LabelModel).values(
+                    org_id=label.org_id, id=label.id, name=label.name, color=label.color, created_at=label.created_at
+                )
+            )
+        except IntegrityError as error:
+            if _unique(error, "labels_name_uq"):
+                raise DuplicateRecord("/name") from error
+            raise
+
+    async def by_keys(self, org_id: uuid.UUID, keys: Collection[str]) -> Mapping[str, Label]:
+        """Labels by ``label_key(name)``: found through ``lower(name)`` (the unique index) and kept when their own
+        key is one asked for."""
+        if not keys:
+            return {}
+        wanted = set(keys)
+        rows = await self._require_session().scalars(
+            select(LabelModel).where(LabelModel.org_id == org_id, LabelModel.name_key.in_(sorted(wanted)))
+        )
+        return {label_key(row.name): _label(row) for row in rows if label_key(row.name) in wanted}
+
+    async def many(self, org_id: uuid.UUID, label_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Label]:
+        if not label_ids:
+            return {}
+        rows = await self._require_session().scalars(
+            select(LabelModel).where(LabelModel.org_id == org_id, LabelModel.id.in_(list(label_ids)))
+        )
+        return {row.id: _label(row) for row in rows}
+
+
+AUTHOR = {"member_id": "author_member_id"}
+"""``comments`` names the member of its attribution ``author_member_id``."""
+
+
+def _author(org_id: uuid.UUID, row: CommentModel) -> Attribution:
+    author = attribution_of(org_id, row, names=AUTHOR)
+    if author is None:
+        raise ValueError(f"comment {row.id} has no trust: every comment is written with its whole attribution")
+    return author
+
+
+@repository
+class SqlComments(Repository[CommentModel, tuple[uuid.UUID, uuid.UUID]], CommentRepository):
+    """Comments; their mentions are written by the inbox's mention delivery and read here."""
+
+    async def _comments(self, org_id: uuid.UUID, rows: Sequence[CommentModel]) -> list[Comment]:
+        if not rows:
+            return []
+        session = self._require_session()
+        mentions: dict[uuid.UUID, list[uuid.UUID]] = {row.id: [] for row in rows}
+        for source_id, member_id, team_id in await session.execute(
+            select(MentionModel.source_id, MentionModel.member_id, MentionModel.team_id)
+            .where(
+                MentionModel.org_id == org_id,
+                MentionModel.source_type == literal_column("'comment'"),
+                MentionModel.source_id.in_(list(mentions)),
+            )
+            .order_by(MentionModel.source_id, MentionModel.created_at, MentionModel.id)
+        ):
+            target = member_id if member_id is not None else team_id
+            if target is not None:
+                mentions[source_id].append(target)
+        texts = await text_fields(session, org_id, [row.text_id for row in rows if row.deleted_at is None])
+        return [
+            Comment(
+                id=row.id,
+                org_id=row.org_id,
+                item_id=row.item_id,
+                attribution=_author(org_id, row),
+                text=texts[row.text_id]
+                if row.deleted_at is None
+                else TextField("comment", "", row.author_member_id, text_id=row.text_id),
+                created_at=row.created_at,
+                edited_at=row.edited_at,
+                deleted_at=row.deleted_at,
+                mentions=tuple(mentions[row.id]),
+                version=row.version,
+            )
+            for row in rows
+        ]
+
+    async def get(self, org_id: uuid.UUID, comment_id: uuid.UUID) -> Comment | None:
+        row = await self._require_session().get(CommentModel, (org_id, comment_id), populate_existing=True)
+        found = await self._comments(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    @staticmethod
+    def _values(comment: Comment) -> dict[str, Any]:
+        return {
+            **attribution_columns(comment.attribution, names=AUTHOR),
+            "org_id": comment.org_id,
+            "id": comment.id,
+            "item_id": comment.item_id,
+            "text_id": required_text_id(comment.text, "comments.text_id"),
+            "created_at": comment.created_at,
+            "edited_at": comment.edited_at,
+            "deleted_at": comment.deleted_at,
+        }
+
+    async def add(self, comment: Comment) -> None:
+        await self._require_session().execute(
+            insert(CommentModel).values(**self._values(comment), version=comment.version)
+        )
+
+    async def save(self, comment: Comment, *, based_on: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        await write_versioned(
+            self._require_session(),
+            CommentModel,
+            {"org_id": comment.org_id, "id": comment.id},
+            {**_changes(self._values(comment), "org_id", "id", "item_id", "created_at"), "version": comment.version},
+            based_on=based_on,
+        )
+
+    async def for_item(self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest) -> Page[Comment]:
+        """``listComments``: oldest first (``comments_item_ix``), deleted comments included without their text."""
+        order = sort("created_at", descending=False)
+        after = position(page, CommentModel, org_id=org_id, sort_property="created_at")
+        spec: Specification[CommentModel] = Specification(
+            lambda root, statement: statement.where(root.org_id == org_id, root.item_id == item_id)
+        )
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        comments = {comment.id: comment for comment in await self._comments(org_id, window.items)}
+        return page_of(window, lambda row: comments[row.id], sort_property="created_at")
+
+
+@repository
+class SqlWatchers(Repository[WatcherModel, tuple[uuid.UUID, uuid.UUID, uuid.UUID]], WatchRepository):
+    async def add(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        """False when the member already watches the item."""
+        return await insert_if_absent(
+            self._require_session(),
+            _table(WatcherModel),
+            {"org_id": org_id, "item_id": item_id, "member_id": member_id},
+            key=("org_id", "item_id", "member_id"),
+        )
+
+    async def remove(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        result = await self._require_session().execute(
+            delete(WatcherModel).where(
+                WatcherModel.org_id == org_id, WatcherModel.item_id == item_id, WatcherModel.member_id == member_id
+            )
+        )
+        return result.rowcount == 1  # type: ignore[attr-defined]
+
+    async def watchers(self, org_id: uuid.UUID, item_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """The item's watchers, earliest first (the primary key)."""
+        rows = await self._require_session().scalars(
+            select(WatcherModel.member_id)
+            .where(WatcherModel.org_id == org_id, WatcherModel.item_id == item_id)
+            .order_by(WatcherModel.created_at, WatcherModel.member_id)
+        )
+        return list(rows)
+
+    async def watching(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """Which of these items the member watches (``watchers_member_ix``)."""
+        if not item_ids:
+            return set()
+        rows = await self._require_session().scalars(
+            select(WatcherModel.item_id).where(
+                WatcherModel.org_id == org_id,
+                WatcherModel.member_id == member_id,
+                WatcherModel.item_id.in_(list(item_ids)),
+            )
+        )
+        return set(rows)
+
+
+# -- search ------------------------------------------------------------------------------------------------------
+SEARCH = text(
+    "SELECT kind, record_id, project_id, initiative_id, title, snippet, rank "
+    "FROM baton.baton_search_documents(:query, CAST(:projects AS uuid[]), CAST(:kinds AS text[]), :limit)"
+)
+"""The definer function ranks, limits and orders by the contract's sort (rank descending, kind, record id)."""
+
+
+@repository
+class SqlSearchIndex(Repository[SearchDocumentModel, tuple[uuid.UUID, str, uuid.UUID]], SearchIndex):
+    """``search_documents``: one row per searchable record, written here, read through ``baton_search_documents``
+    (the GIN index is usable only without the tenant policy, which ``LIKE`` and ``@@`` do not pass)."""
+
+    async def upsert(self, org_id: uuid.UUID, document: SearchDocument) -> None:
+        """Insert or replace the record's document; ``updated_at`` is the database's clock."""
+        await upsert(
+            self._require_session(),
+            _table(SearchDocumentModel),
+            {
+                "org_id": org_id,
+                "kind": document.kind.value,
+                "record_id": document.record_id,
+                "project_id": document.project_id,
+                "initiative_id": document.initiative_id,
+                "title": document.title,
+                "body": document.body,
+                "author_member_id": document.author_member_id,
+                "updated_at": func.now(),
+            },
+            key=("org_id", "kind", "record_id"),
+        )
+
+    async def remove(self, org_id: uuid.UUID, kind: DocumentKind, record_id: uuid.UUID) -> None:
+        await self._require_session().execute(
+            delete(SearchDocumentModel).where(
+                SearchDocumentModel.org_id == org_id,
+                SearchDocumentModel.kind == kind.value,
+                SearchDocumentModel.record_id == record_id,
+            )
+        )
+
+    async def search(
+        self,
+        org_id: uuid.UUID,
+        query: str,
+        *,
+        project_ids: Collection[uuid.UUID],
+        kinds: Collection[DocumentKind],
+        limit: int,
+        offset: int,
+    ) -> Sequence[SearchHit]:
+        """Ranked matches of the visible projects and of no project, paged through the first 100. The function
+        reads the organization from the unit's ``baton.org_id``, which is ``org_id``."""
+        end = min(offset + limit, SEARCH_LIMIT)
+        if end <= offset or not kinds:
+            return []
+        rows = await self._require_session().execute(
+            SEARCH,
+            {
+                "query": query,
+                "projects": sorted(project_ids),
+                "kinds": sorted(kind.value for kind in kinds),
+                "limit": end,
+            },
+        )
+        return [
+            SearchHit(
+                kind=DocumentKind(row.kind),
+                record_id=row.record_id,
+                title=row.title,
+                snippet=row.snippet or "",
+                project_id=row.project_id,
+                initiative_id=row.initiative_id,
+                rank=float(row.rank),
+            )
+            for row in list(rows)[offset:end]
+        ]
