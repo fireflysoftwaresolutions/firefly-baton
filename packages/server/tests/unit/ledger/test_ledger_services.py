@@ -5,12 +5,13 @@ import uuid
 
 import pytest
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
 from baton_server.ledger.application.access import LedgerAccess
 from baton_server.ledger.application.accounting import AccountingService
 from baton_server.ledger.application.api import LedgerApi
+from baton_server.ledger.application.bodies import LedgerBodies
 from baton_server.ledger.application.commands import (
     AccountingEstimates,
     AccountingTime,
@@ -64,6 +65,7 @@ from packages.server.tests.unit.portfolio.fakes import (
 )
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.unit.work.fakes import MemoryItems, MemoryPlans
+from packages.server.tests.web.support import FakeReferences
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -172,7 +174,9 @@ class Harness:
         self.accounting = AccountingService(
             self.intervals, access, self.clock, directory, api, self.execution, self.members
         )
-        self.api = LedgerApi(self.service, self.accounting, self.intervals, self.graph, self.clock)
+        self.api = LedgerApi(
+            self.service, self.accounting, self.intervals, self.graph, self.clock, LedgerBodies(FakeReferences())
+        )
         self.project = uuid.UUID(int=0)
         self.repository = uuid.UUID(int=0)
         self.item = "T-ihu5cyodam75"
@@ -519,7 +523,8 @@ async def test_each_session_event_extends_its_interval_or_starts_the_next(harnes
 
 
 async def test_a_command_handler_runs_its_service_in_one_unit_that_a_refusal_rolls_back(harness: Harness) -> None:
-    record = RecordResultHandler(harness.service)
+    bodies = LedgerBodies(FakeReferences())
+    record = RecordResultHandler(harness.service, bodies)
     command = RecordResult(
         principal(ANA, session=ANAS_SESSION, trust=TrustLevel.GIT_HOOK),
         "commit",
@@ -527,8 +532,60 @@ async def test_a_command_handler_runs_its_service_in_one_unit_that_a_refusal_rol
         project_id=harness.project,
     )
     with memory_transactions() as memory:
-        view = await record.handle(command)
+        body = await record.handle(command)
+        result_id = decode(body["id"], "res")
         with pytest.raises(NotFound):
-            await GetResultHandler(harness.service).handle(GetResult(principal(OUTSIDER), view.result.id))
-    assert view.result.id in harness.results.rows
+            await GetResultHandler(harness.service, bodies).handle(GetResult(principal(OUTSIDER), result_id))
+    assert (body["kind"], body["details"]["sha"], body["attribution"]["trust"]) == ("commit", SHA, "git_hook")
+    assert result_id in harness.results.rows
     assert memory.outcomes() == ["commit", "rollback"]
+
+
+# -- execution's step approvals and session commits ------------------------------------------------------------------
+
+
+async def test_a_step_approval_records_the_approvers_whole_attribution_and_answers_the_approval(
+    harness: Harness,
+) -> None:
+    run = uuid.UUID(int=7)
+    body = await harness.api.approve_step(
+        principal(BEN, session=BENS_SESSION),
+        step_id=STEP,
+        run_id=run,
+        project_id=harness.project,
+        kind_of_work="backend",
+        producer_member_id=ANA,
+        producer_session_id=ANAS_SESSION,
+        reason="Reviewed the migration",
+    )
+    assert (body["target_kind"], body["target"], body["verdict"]) == ("step", encode("stp", STEP), "approved")
+    assert body["reason"]["text"] == "Reviewed the migration"
+    assert body["approver"]["session"]["id"] == encode("ses", BENS_SESSION)
+    (stored,) = harness.approvals.rows.values()
+    assert (stored.approver.member_id, stored.approver.session_id, stored.target_id) == (BEN, BENS_SESSION, STEP)
+    assert harness.entries("approval.recorded")
+
+
+async def test_the_producer_of_a_step_cannot_approve_it(harness: Harness) -> None:
+    with pytest.raises(Forbidden) as refused:
+        await harness.api.approve_step(
+            principal(ANA, session=ANAS_SESSION),
+            step_id=STEP,
+            run_id=uuid.UUID(int=7),
+            project_id=harness.project,
+            kind_of_work="backend",
+            producer_member_id=ANA,
+            producer_session_id=ANAS_SESSION,
+        )
+    assert refused.value.slug is ProblemType.SELF_APPROVAL
+    assert harness.approvals.rows == {}
+
+
+async def test_a_sessions_commits_are_its_live_commit_results_oldest_first(harness: Harness) -> None:
+    await harness.commit(OTHER_SHA)
+    harness.clock.advance(minutes=1)
+    await harness.commit(SHA)
+    await harness.commit(
+        "1111111111111111111111111111111111111111", by=principal(BEN, session=BENS_SESSION, trust=TrustLevel.GIT_HOOK)
+    )
+    assert await harness.api.commits_of_session(ORG, ANAS_SESSION) == [OTHER_SHA, SHA]

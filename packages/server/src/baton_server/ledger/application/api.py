@@ -11,10 +11,12 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from typing import Any
 
 from pyfly.container import service
 
 from baton_server.ledger.application.accounting import AccountingService
+from baton_server.ledger.application.bodies import LedgerBodies
 from baton_server.ledger.application.commands import RecordResult
 from baton_server.ledger.application.ports import IntervalQuery, IntervalStore, TraceEdge, TraceGraph
 from baton_server.ledger.application.results import ResultService
@@ -56,12 +58,14 @@ class LedgerApi:
         intervals: IntervalStore,
         graph: TraceGraph,
         clock: DatabaseClock,
+        bodies: LedgerBodies,
     ) -> None:
         self._results = results
         self._accounting = accounting
         self._intervals = intervals
         self._graph = graph
         self._clock = clock
+        self._bodies = bodies
 
     # -- results -------------------------------------------------------------------------------------------------
 
@@ -144,6 +148,43 @@ class LedgerApi:
             self_approved_single_member=self_approved_single_member,
         )
         return approval.id
+
+    async def approve_step(
+        self,
+        principal: Principal,
+        *,
+        step_id: uuid.UUID,
+        run_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        producer_member_id: uuid.UUID | None,
+        producer_session_id: uuid.UUID | None,
+        verdict: Verdict = Verdict.APPROVED,
+        evidence: Sequence[uuid.UUID] = (),
+        reason: str | None = None,
+        covers_version: int | None = None,
+        session_id: uuid.UUID | None = None,
+    ) -> dict[str, Any]:
+        """Execution's ``approveStep`` in the caller's unit: the ledger's approval rules with the step's kind of
+        work, ``approval.recorded``, and the contract's ``Approval`` body (403 ``self-approval`` for the producer).
+        ``run_id`` names the run the step belongs to; the run's missing approvals follow from the approvals rows."""
+        view = await self._results.approve_step(
+            principal,
+            step_id=step_id,
+            project_id=project_id,
+            kind_of_work=kind_of_work,
+            producer=Producer(producer_member_id, producer_session_id),
+            verdict=verdict,
+            evidence=evidence,
+            reason=reason,
+            covers_version=covers_version,
+            session_id=session_id,
+        )
+        return await self._bodies.approval(view)
+
+    async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
+        """The SHAs of the session's live commit results, oldest first (the session log line, R27.1)."""
+        return await self._results.commits_of_session(org_id, session_id, limit)
 
     # -- trace ---------------------------------------------------------------------------------------------------
 

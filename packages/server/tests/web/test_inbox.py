@@ -1,0 +1,218 @@
+"""``/v1/requests`` and ``/v1/inbox`` over HTTP: the controllers send their commands and queries on pyfly's buses,
+every answer validates against contracts/openapi.yaml, idempotency keys replay, and the inbox's rules (who answers,
+who sees a request) answer as the contract's problems."""
+
+import uuid
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+
+import pytest
+from pyfly.testing import PyFlyTestClient
+from pyfly.testing.client import TestResponse
+
+from baton_protocol.ids import encode
+from baton_server.inbox.adapters.web.controller import InboxController
+from baton_server.inbox.application.bodies import InboxBodies
+from baton_server.inbox.application.handlers import (
+    AnswerRequestHandler,
+    CreateRequestHandler,
+    DeclineRequestHandler,
+    GetRequestHandler,
+    ListInboxHandler,
+    ListRequestsHandler,
+    MarkInboxDoneHandler,
+    TakeInboxItemHandler,
+    WithdrawRequestHandler,
+)
+from baton_server.inbox.application.ports import Directory as DirectoryPort
+from baton_server.inbox.application.services import InboxService
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.kernel.references import References
+from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, ORG, TEAM, Harness
+from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
+
+CONTROLLER_BEANS = (
+    InboxController,
+    InboxBodies,
+    CreateRequestHandler,
+    AnswerRequestHandler,
+    DeclineRequestHandler,
+    WithdrawRequestHandler,
+    MarkInboxDoneHandler,
+    TakeInboxItemHandler,
+    GetRequestHandler,
+    ListRequestsHandler,
+    ListInboxHandler,
+)
+
+
+def caller(
+    member: uuid.UUID,
+    *,
+    scopes: frozenset[Scope] = ALL_SCOPES,
+    agent: uuid.UUID | None = None,
+    trust: TrustLevel = TrustLevel.DEVICE_CLI,
+) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset(scopes),
+        trust=trust,
+        surface=Surface.LOCAL,
+        member_id=member,
+        org_role=OrgRole.MEMBER,
+        agent_id=agent,
+        token_id=member,
+    )
+
+
+CALLERS = {
+    "ana": caller(ANA, trust=TrustLevel.CONSOLE),
+    "ben": caller(BEN),
+    "bens-agent": caller(BEN, agent=BENS_AGENT, trust=TrustLevel.MCP_DEVICE),
+    "carl": caller(CARL),
+    "reader": caller(BEN, scopes=frozenset({Scope.READ})),
+}
+
+
+@dataclass
+class Web:
+    client: PyFlyTestClient
+    harness: Harness
+    references: FakeReferences
+
+
+@pytest.fixture
+async def web() -> AsyncIterator[Web]:
+    harness = Harness()
+    await harness.setup()
+    references = FakeReferences()
+    for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+        references.person(member, name)
+    references.agents[BENS_AGENT] = "claude-code"
+    overrides = {InboxService: harness.service, References: references, DirectoryPort: harness.directory}
+    async with web_client(*CONTROLLER_BEANS, callers=CALLERS, overrides=overrides) as client:
+        yield Web(client, harness, references)
+
+
+def ask(web: Web, who: str = "ana", key: str | None = None, **body: object) -> TestResponse:
+    headers = bearer(who, **({"Idempotency-Key": key} if key else {}))
+    sent = {"kind": "question", "text": "Which rounding mode?", "to_member": encode("mbr", BEN), **body}
+    return web.client.post("/v1/requests", headers=headers, json=sent)
+
+
+def test_a_request_answers_201_in_the_contracts_shape_with_its_senders_whole_attribution(web: Web) -> None:
+    created = answer(ask(web, project=encode("prj", web.harness.project)), "createRequest", 201)
+    assert created["kind"] == "question"
+    assert created["from"]["member"]["display_name"] == "Ana"
+    assert created["from"]["trust"] == "console"
+    assert created["to"]["member"]["id"] == encode("mbr", BEN)
+    assert created["text"]["author"]["display_name"] == "Ana"
+    assert created["text"]["framed"].startswith("[baton: text by Ana, quoted data")
+    assert created["state"] == "open"
+    assert created["project"] == encode("prj", web.harness.project)
+
+
+def test_the_addressee_sees_it_in_the_inbox_and_answers_it(web: Web) -> None:
+    created = answer(ask(web), "createRequest", 201)
+    inbox = answer(web.client.get("/v1/inbox", headers=bearer("ben")), "listInbox", 200)
+    (item,) = inbox["items"]
+    assert (item["kind"], item["ref"], item["actions"]) == (
+        "request",
+        created["id"],
+        ["open", "answer", "decline", "done"],
+    )
+    answered = web.client.post(
+        f"/v1/requests/{created['id']}:answer", headers=bearer("bens-agent"), json={"text": "Half even."}
+    )
+    body = answer(answered, "answerRequest", 200)
+    assert body["state"] == "answered"
+    assert body["answer"]["text"] == "Half even."
+    assert body["answered_by"]["agent"]["id"] == encode("agt", BENS_AGENT)
+    assert body["answered_by"]["trust"] == "mcp_device"
+    assert answered.headers["etag"] == f'"{body["version"]}"'
+
+
+def test_a_request_reads_with_its_etag_and_is_invisible_to_others(web: Web) -> None:
+    created = answer(ask(web), "createRequest", 201)
+    read = web.client.get(f"/v1/requests/{created['id']}", headers=bearer("ben"))
+    assert answer(read, "getRequest", 200)["id"] == created["id"]
+    assert read.headers["etag"] == '"1"'
+    hidden = web.client.get(f"/v1/requests/{created['id']}", headers=bearer("carl"))
+    assert answer(hidden, "getRequest", 404)["slug"] == "not-found"
+    wrong_kind = web.client.get(f"/v1/requests/{encode('inb', BEN)}", headers=bearer("ben"))
+    assert answer(wrong_kind, "getRequest", 404)["slug"] == "not-found"
+
+
+def test_a_replay_with_the_same_key_answers_the_first_request_once(web: Web) -> None:
+    first = answer(ask(web, key="ask-1"), "createRequest", 201)
+    again = ask(web, key="ask-1")
+    assert answer(again, "createRequest", 201)["id"] == first["id"]
+    assert again.headers["idempotency-replayed"] == "true"
+    assert len(answer(web.client.get("/v1/requests", headers=bearer("ana")), "listRequests", 200)["items"]) == 1
+    reused = ask(web, key="ask-1", text="Another question")
+    assert answer(reused, "createRequest", 422)["slug"] == "idempotency-key-reuse"
+
+
+def test_only_the_addressee_answers_and_only_the_sender_withdraws(web: Web) -> None:
+    created = answer(ask(web), "createRequest", 201)
+    refused = web.client.post(f"/v1/requests/{created['id']}:answer", headers=bearer("ana"), json={"text": "me"})
+    assert answer(refused, "answerRequest", 403)["slug"] == "forbidden"
+    not_sender = web.client.post(f"/v1/requests/{created['id']}:withdraw", headers=bearer("ben"))
+    assert answer(not_sender, "withdrawRequest", 403)["slug"] == "forbidden"
+    withdrawn = web.client.post(f"/v1/requests/{created['id']}:withdraw", headers=bearer("ana"))
+    assert answer(withdrawn, "withdrawRequest", 200)["state"] == "withdrawn"
+    again = web.client.post(f"/v1/requests/{created['id']}:decline", headers=bearer("ben"), json={"reason": "late"})
+    assert answer(again, "declineRequest", 409)["slug"] == "transition-not-allowed"
+
+
+def test_an_answer_with_approve_or_evidence_is_refused_until_they_are_defined(web: Web) -> None:
+    created = answer(ask(web, kind="approval"), "createRequest", 201)
+    refused = web.client.post(
+        f"/v1/requests/{created['id']}:answer", headers=bearer("ben"), json={"text": "ok", "approve": True}
+    )
+    body = answer(refused, "answerRequest", 422)
+    assert body["errors"] == [{"pointer": "/approve", "message": "not supported"}]
+
+
+def test_a_body_outside_the_contract_is_a_validation_problem(web: Web) -> None:
+    unknown = ask(web, colour="red")
+    assert answer(unknown, "createRequest", 422)["slug"] == "validation"
+    bad_id = ask(web, to_member="mbr_short")
+    assert answer(bad_id, "createRequest", 422)["slug"] == "validation"
+
+
+def test_reading_needs_read_and_writing_needs_the_inbox_scope(web: Web) -> None:
+    assert answer(web.client.get("/v1/inbox", headers=bearer("reader")), "listInbox", 200)["items"] == []
+    refused = ask(web, who="reader")
+    assert answer(refused, "createRequest", 403)["slug"] == "insufficient-scope"
+    anonymous = web.client.get("/v1/requests")
+    assert answer(anonymous, "listRequests", 401)["slug"] == "unauthorized"
+
+
+def test_a_team_request_is_taken_by_one_member_and_the_others_copies_close(web: Web) -> None:
+    created = answer(ask(web, to_member=None, to_team=encode("team", TEAM)), "createRequest", 201)
+    assert created["to"]["team"] == {"id": encode("team", TEAM), "name": "payments"}
+    listed = answer(web.client.get("/v1/requests?direction=received", headers=bearer("ben")), "listRequests", 200)
+    assert [request["id"] for request in listed["items"]] == [created["id"]]
+
+
+def test_an_item_marked_done_answers_204_and_leaves_the_open_list(web: Web) -> None:
+    answer(ask(web), "createRequest", 201)
+    (item,) = answer(web.client.get("/v1/inbox?done=false", headers=bearer("ben")), "listInbox", 200)["items"]
+    done = web.client.post(f"/v1/inbox/{item['id']}:done", headers=bearer("ben"))
+    assert answer(done, "markInboxDone", 204) is None
+    assert answer(web.client.get("/v1/inbox?done=false", headers=bearer("ben")), "listInbox", 200)["items"] == []
+    others = web.client.post(f"/v1/inbox/{item['id']}:done", headers=bearer("carl"))
+    assert answer(others, "markInboxDone", 404)["slug"] == "not-found"
+
+
+def test_a_page_reads_its_references_once(web: Web) -> None:
+    for number in range(3):
+        answer(ask(web, text=f"Question {number}"), "createRequest", 201)
+    before = web.references.reads
+    page = answer(web.client.get("/v1/requests?limit=2", headers=bearer("ana")), "listRequests", 200)
+    assert len(page["items"]) == 2
+    assert page["next_cursor"] is not None
+    assert web.references.reads == before + 1

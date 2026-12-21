@@ -31,7 +31,7 @@ def _after[T](rows: list[T], page: PageRequest, key: object) -> list[T]:
     if page.after is None:
         return rows
     ids = [getattr(row, "id", None) for row in rows]
-    if page.after.id in ids:
+    if page.after.id is not None and page.after.id in ids:
         return rows[ids.index(page.after.id) + 1 :]
     return rows
 
@@ -73,7 +73,7 @@ class MemoryProjects:
             key=lambda p: (p.key, p.id),
         )
         rows = _after(rows, page, None)
-        return page_of(rows[: page.limit + 1], page, lambda p: Cursor(p.key, p.id))
+        return page_of(rows[: page.limit + 1], page, lambda p: Cursor((p.key,), p.id))
 
     async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]:
         return [
@@ -217,7 +217,7 @@ class MemoryInitiatives:
             ),
             key=lambda i: (i.slug, i.id),
         )
-        return page_of(_after(rows, page, None)[: page.limit + 1], page, lambda i: Cursor(i.slug, i.id))
+        return page_of(_after(rows, page, None)[: page.limit + 1], page, lambda i: Cursor((i.slug,), i.id))
 
     async def workstreams(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Workstream]:
         rows = [copy.deepcopy(w) for (iid, _), w in self.streams.items() if iid == initiative_id]
@@ -288,7 +288,7 @@ class MemoryPolicies:
         mine = sorted((v for v in self.rows if v.project_id == project_id), key=lambda v: -v.version)
         if page.after is not None:
             mine = [v for v in mine if v.version < int(page.after.sort_key or 0)]
-        return page_of(mine[: page.limit + 1], page, lambda v: Cursor(v.version, v.id or uuid.UUID(int=0)))
+        return page_of(mine[: page.limit + 1], page, lambda v: Cursor((v.version,), v.id or uuid.UUID(int=0)))
 
 
 class MemoryDeliveryPolicies:

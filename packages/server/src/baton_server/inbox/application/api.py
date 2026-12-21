@@ -84,6 +84,14 @@ class InboxApi:
             exclude=exclude,
         )
 
+    async def close(
+        self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None
+    ) -> int:
+        """Close every open inbox item of one record (a handoff accepted, declined, withdrawn or expired)."""
+        return await self.service.close_ref(
+            org_id, ref_type=ref_type, ref_id=ref_id, taken_by_member_id=taken_by_member_id
+        )
+
     async def expire_due(self, org_id: uuid.UUID) -> int:
         return await self.service.expire_due(org_id)
 

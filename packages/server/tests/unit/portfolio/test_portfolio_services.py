@@ -8,7 +8,7 @@ import pytest
 
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
-from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.api import PortfolioApi, SourceBinding
 from baton_server.portfolio.application.services import (
     PortfolioDeps,
     PortfolioService,
@@ -234,6 +234,32 @@ async def test_a_projects_git_repositories_are_its_git_bindings_in_the_order_the
     bound = await harness.service.bindings(principal(ANA), payments)
     git = [b.source.id for b in bound if b.source.normalized_url.endswith(("acme/api", "acme/sdk"))]
     assert await PortfolioApi(harness.service).git_sources(ORG, payments) == git
+
+
+async def test_coordination_finds_the_project_of_a_path_by_the_longest_covering_prefix(harness: Harness) -> None:
+    payments = await harness.register("acme/payments")
+    web = await harness.register("acme/web", team=WEB_TEAM, by=CARL)
+    remote = "https://github.com/acme/mono"
+    bound = await harness.service.bind_source(principal(ANA), payments, url=remote, kind="git", path_prefix="services")
+    await harness.service.bind_source(principal(CARL), web, url=remote, kind="git", path_prefix="web/app")
+    api = PortfolioApi(harness.service)
+    source = bound.source.id
+    found = await api.project_of_path(ORG, source, "web/app/src/main.ts")
+    assert found == SourceBinding(web, "git", archived=False)
+    assert await api.project_of_path(ORG, source, "services/pay/a.py") == SourceBinding(payments, "git", archived=False)
+    assert await api.project_of_path(ORG, source, "docs/readme.md") is None
+    await harness.service.archive_project(principal(CARL), web)
+    assert await api.project_of_path(ORG, source, "web/app/x") == SourceBinding(web, "git", archived=True)
+
+
+async def test_a_project_with_exactly_one_binding_has_a_single_source(harness: Harness) -> None:
+    payments = await harness.register("acme/payments")
+    api = PortfolioApi(harness.service)
+    assert await api.single_source(ORG, payments) is None
+    first = await harness.service.bind_source(principal(ANA), payments, url="https://github.com/acme/api", kind="git")
+    assert await api.single_source(ORG, payments) == first.source.id
+    await harness.service.bind_source(principal(ANA), payments, url="https://github.com/acme/sdk", kind="git")
+    assert await api.single_source(ORG, payments) is None
 
 
 async def test_an_unbound_repository_is_not_coordinated(harness: Harness) -> None:

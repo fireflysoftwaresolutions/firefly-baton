@@ -13,6 +13,7 @@ from typing import Final
 
 from pyfly.domain import AggregateRoot
 
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.versions import require_version
@@ -30,11 +31,10 @@ class Comment(AggregateRoot[uuid.UUID]):
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     item_id: uuid.UUID
-    author_member_id: uuid.UUID
+    attribution: Attribution
+    """Who wrote it, whole (data-model.md, "Attribution columns"); always a member or that member's agent."""
     text: TextField
     created_at: dt.datetime
-    agent_id: uuid.UUID | None = None
-    session_id: uuid.UUID | None = None
     edited_at: dt.datetime | None = None
     deleted_at: dt.datetime | None = None
     mentions: tuple[uuid.UUID, ...] = ()
@@ -47,16 +47,31 @@ class Comment(AggregateRoot[uuid.UUID]):
         id: uuid.UUID,
         org_id: uuid.UUID,
         item_id: uuid.UUID,
-        author_member_id: uuid.UUID,
-        agent_id: uuid.UUID | None,
-        session_id: uuid.UUID | None,
+        attribution: Attribution,
         text: TextField,
         mentions: Sequence[uuid.UUID],
         now: dt.datetime,
     ) -> tuple[Comment, list[DomainEvent]]:
+        if attribution.member_id is None:
+            raise Forbidden("A member, or an agent on its member's behalf, writes a comment.")
         _check_length(text)
-        comment = cls(id, org_id, item_id, author_member_id, text, now, agent_id, session_id, mentions=tuple(mentions))
+        comment = cls(id, org_id, item_id, attribution, text, now, mentions=tuple(mentions))
         return comment, [comment._event("comment.added", (text,))]
+
+    @property
+    def author_member_id(self) -> uuid.UUID:
+        member = self.attribution.member_id
+        if member is None:
+            raise ValueError("a comment is written by a member")
+        return member
+
+    @property
+    def agent_id(self) -> uuid.UUID | None:
+        return self.attribution.agent_id
+
+    @property
+    def session_id(self) -> uuid.UUID | None:
+        return self.attribution.session_id
 
     @property
     def deleted(self) -> bool:

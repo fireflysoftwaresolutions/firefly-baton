@@ -1,0 +1,123 @@
+"""The inbox's records as the contract writes them (``Request``, ``InboxItem``), shared by REST and MCP.
+
+Each page is rendered with one batch read of the references it names (``References.book``), one of the team names
+and one of the project keys, never one per row. Free text comes as ``AuthoredText``: the text as written, its
+author, and the frame agents receive.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Sequence
+from typing import Any
+
+from pyfly.container import service
+
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import encode
+from baton_server.inbox.application.ports import Directory
+from baton_server.inbox.application.services import InboxItemView, RequestView
+from baton_server.inbox.domain.requests import TEXT_LIMIT
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.references import ReferenceBook, References
+from baton_server.shared.kernel.text import frame
+
+type Body = dict[str, Any]
+
+
+def _time(moment: dt.datetime | None) -> str | None:
+    return format_time(moment) if moment is not None else None
+
+
+def _id(prefix: str, value: uuid.UUID | None) -> str | None:
+    return encode(prefix, value) if value is not None else None
+
+
+def authored(text: TextField, book: ReferenceBook, limit: int) -> Body:
+    author = book.member(text.author_member_id)
+    name = str(author["display_name"]) if author is not None else "unknown"
+    return {"text": text.text, "author": author, "framed": frame(text.text, name, None, limit)}
+
+
+@service
+class InboxBodies:
+    def __init__(self, references: References, directory: Directory) -> None:
+        self._references = references
+        self._directory = directory
+
+    async def request(self, view: RequestView) -> Body:
+        return (await self.requests(view.request.org_id, [view]))[0]
+
+    async def requests(self, org_id: uuid.UUID, views: Sequence[RequestView]) -> list[Body]:
+        requests = [view.request for view in views]
+        attributions = [r.sender for r in requests] + [r.answered_by for r in requests if r.answered_by is not None]
+        book = await self._references.book(
+            org_id,
+            attributions=attributions,
+            members=[r.to.member_id for r in requests if r.to.member_id is not None]
+            + [t.author_member_id for r in requests for t in (r.text, r.answer_text) if t and t.author_member_id],
+            agents=[r.to.agent_id for r in requests if r.to.agent_id is not None],
+        )
+        teams = await self._directory.team_names(org_id, {r.to.team_id for r in requests if r.to.team_id})
+        bodies: list[Body] = []
+        for request in requests:
+            team = request.to.team_id
+            bodies.append(
+                {
+                    "id": encode("req", request.id),
+                    "kind": request.kind.value,
+                    "project": _id("prj", request.project_id),
+                    "subject": request.subject_ref,
+                    "from": book.attribution(request.sender, request.created_at),
+                    "to": {
+                        "member": book.member(request.to.member_id),
+                        "team": {"id": encode("team", team), "name": teams[team]}
+                        if team is not None and team in teams
+                        else None,
+                        "agent": book.agent(request.to.agent_id),
+                    },
+                    "text": authored(request.text, book, TEXT_LIMIT),
+                    "due_at": format_time(request.due_at),
+                    "state": request.state.value,
+                    "answer": authored(request.answer_text, book, TEXT_LIMIT) if request.answer_text else None,
+                    "answered_by": book.attribution(request.answered_by, request.answered_at or request.created_at)
+                    if request.answered_by is not None
+                    else None,
+                    "answered_at": _time(request.answered_at),
+                    "created_at": format_time(request.created_at),
+                    "version": request.version,
+                }
+            )
+        return bodies
+
+    async def request_page(self, org_id: uuid.UUID, page: Page[RequestView]) -> Body:
+        return {"items": await self.requests(org_id, page.items), "next_cursor": page.next_cursor}
+
+    async def inbox_items(self, org_id: uuid.UUID, views: Sequence[InboxItemView]) -> list[Body]:
+        book = await self._references.book(
+            org_id, members=[v.item.taken_by_member_id for v in views if v.item.taken_by_member_id is not None]
+        )
+        return [
+            {
+                "id": encode("inb", view.item.id),
+                "kind": view.item.kind.value,
+                "ref": view.item.ref_id,
+                "project": {"id": encode("prj", view.item.project_id), "key": view.project_key}
+                if view.item.project_id is not None and view.project_key is not None
+                else None,
+                "summary": view.item.summary,
+                "created_at": format_time(view.item.created_at),
+                "taken_by": book.member(view.item.taken_by_member_id),
+                "done_at": _time(view.item.done_at),
+                "actions": view.item.actions(),
+            }
+            for view in views
+        ]
+
+    async def inbox_item(self, view: InboxItemView) -> Body:
+        return (await self.inbox_items(view.item.org_id, [view]))[0]
+
+    async def inbox_page(self, org_id: uuid.UUID, page: Page[InboxItemView]) -> Body:
+        return {"items": await self.inbox_items(org_id, page.items), "next_cursor": page.next_cursor}

@@ -68,9 +68,20 @@ class Check(AggregateRoot[uuid.UUID]):
     ran_at: dt.datetime
     output_sha256: str | None = None
     summary: TextField | None = None
-    ran_by_session_id: uuid.UUID | None = None
-    ran_by_member_id: uuid.UUID | None = None
-    ran_by_service_account_id: uuid.UUID | None = None
+    ran_by: Attribution | None = None
+    """Who ran it, whole (data-model.md, "Attribution columns")."""
+
+    @property
+    def ran_by_session_id(self) -> uuid.UUID | None:
+        return self.ran_by.session_id if self.ran_by is not None else None
+
+    @property
+    def ran_by_member_id(self) -> uuid.UUID | None:
+        return (self.ran_by.member_id or self.ran_by.on_behalf_of) if self.ran_by is not None else None
+
+    @property
+    def ran_by_service_account_id(self) -> uuid.UUID | None:
+        return self.ran_by.service_account_id if self.ran_by is not None else None
 
     @classmethod
     def record(
@@ -107,9 +118,7 @@ class Check(AggregateRoot[uuid.UUID]):
             ran_at=now,
             output_sha256=output_sha256,
             summary=summary if summary is not None and summary.text else None,
-            ran_by_session_id=ran_by.session_id,
-            ran_by_member_id=ran_by.member_id or ran_by.on_behalf_of,
-            ran_by_service_account_id=ran_by.service_account_id,
+            ran_by=ran_by,
         )
         payload = {
             "result": str(result_id),

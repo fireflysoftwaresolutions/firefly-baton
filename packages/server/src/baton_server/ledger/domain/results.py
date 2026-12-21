@@ -307,11 +307,8 @@ class Result(AggregateRoot[uuid.UUID]):
     activity_id: uuid.UUID | None = None
     step_id: uuid.UUID | None = None
     item_id: uuid.UUID | None = None
-    session_id: uuid.UUID | None = None
-    lane_id: uuid.UUID | None = None
-    member_id: uuid.UUID | None = None
-    agent_id: uuid.UUID | None = None
-    device_id: uuid.UUID | None = None
+    producer: Attribution | None = None
+    """Who recorded it, whole (data-model.md, "Attribution columns"); None only for rows imported without one."""
     claim_id: uuid.UUID | None = None
     fencing_token: int | None = None
     superseded_by_result_id: uuid.UUID | None = None
@@ -346,11 +343,7 @@ class Result(AggregateRoot[uuid.UUID]):
             activity_id=links.activity_id,
             step_id=links.step_id,
             item_id=links.item_id,
-            session_id=producer.session_id,
-            lane_id=producer.lane_id,
-            member_id=producer.member_id or producer.on_behalf_of,
-            agent_id=producer.agent_id,
-            device_id=producer.device_id,
+            producer=producer,
             claim_id=claim.claim_id if claim is not None else None,
             fencing_token=claim.fencing_token if claim is not None else None,
         )
@@ -364,6 +357,29 @@ class Result(AggregateRoot[uuid.UUID]):
             "details": details.to_json(),
         }
         return result, [EntryDraft("result.recorded", "result", id, payload)]
+
+    @property
+    def session_id(self) -> uuid.UUID | None:
+        return self.producer.session_id if self.producer is not None else None
+
+    @property
+    def lane_id(self) -> uuid.UUID | None:
+        return self.producer.lane_id if self.producer is not None else None
+
+    @property
+    def member_id(self) -> uuid.UUID | None:
+        """The member the result was produced for: the producer, or whom a service account acted for."""
+        if self.producer is None:
+            return None
+        return self.producer.member_id or self.producer.on_behalf_of
+
+    @property
+    def agent_id(self) -> uuid.UUID | None:
+        return self.producer.agent_id if self.producer is not None else None
+
+    @property
+    def device_id(self) -> uuid.UUID | None:
+        return self.producer.device_id if self.producer is not None else None
 
     @property
     def node(self) -> NodeRef:

@@ -30,7 +30,7 @@ def _from_cursor[T](rows: list[T], page: PageRequest) -> list[T]:
     if page.after is None:
         return rows
     ids = [getattr(row, "id", None) for row in rows]
-    return rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+    return rows[ids.index(page.after.id) + 1 :] if page.after.id is not None and page.after.id in ids else rows
 
 
 class MemoryItems:
@@ -78,11 +78,11 @@ class MemoryItems:
 
         rows = sorted((copy.deepcopy(i) for i in self.rows.values() if keep(i)), key=lambda i: (i.created_at, i.id))
         rows = _from_cursor(rows, page)
-        return page_of(rows[: page.limit + 1], page, lambda i: Cursor(None, i.id))
+        return page_of(rows[: page.limit + 1], page, lambda i: Cursor((None,), i.id))
 
     async def children(self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest) -> Page[WorkItem]:
         rows = sorted((copy.deepcopy(i) for i in self.rows.values() if i.parent_id == parent_id), key=lambda i: i.id)
-        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda i: Cursor(None, i.id))
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda i: Cursor((None,), i.id))
 
     async def open_children(self, org_id: uuid.UUID, parent_id: uuid.UUID) -> Sequence[str]:
         return [i.human_id for i in self.rows.values() if i.parent_id == parent_id and i.state.open]
@@ -220,7 +220,7 @@ class MemoryLabels:
 
     async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Label]:
         rows = sorted(self.rows.values(), key=lambda label: (label_key(label.name), label.id))
-        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda label: Cursor(None, label.id))
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda label: Cursor((None,), label.id))
 
     async def add(self, label: Label) -> None:
         if any(label_key(other.name) == label_key(label.name) for other in self.rows.values()):
@@ -251,7 +251,7 @@ class MemoryComments:
 
     async def for_item(self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest) -> Page[Comment]:
         rows = sorted((c for c in self.rows.values() if c.item_id == item_id), key=lambda c: (c.created_at, c.id))
-        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda c: Cursor(None, c.id))
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda c: Cursor((None,), c.id))
 
 
 class MemoryWatches:
@@ -455,11 +455,11 @@ class MemoryPlans:
             and (query.state is None or p.state is query.state)
         ]
         rows.sort(key=lambda p: (p.updated_at, p.id), reverse=True)
-        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda p: Cursor(None, p.id))
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda p: Cursor((None,), p.id))
 
     async def revisions(self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest) -> Page[Revision]:
         rows = sorted((r for (pid, _), r in self.revision_rows.items() if pid == plan_id), key=lambda r: -r.version)
-        return page_of(rows[: page.limit + 1], page, lambda r: Cursor(r.version, r.plan_id))
+        return page_of(rows[: page.limit + 1], page, lambda r: Cursor((r.version,), r.plan_id))
 
     async def revision(self, org_id: uuid.UUID, plan_id: uuid.UUID, version: int) -> Revision | None:
         return self.revision_rows.get((plan_id, version))

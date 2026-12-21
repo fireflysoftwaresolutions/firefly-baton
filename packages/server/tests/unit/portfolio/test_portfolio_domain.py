@@ -26,6 +26,7 @@ from baton_server.portfolio.domain.sources import (
     prefixes_overlap,
 )
 from baton_server.portfolio.domain.values import UNSET
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import (
     Conflict,
     PreconditionRequired,
@@ -297,6 +298,9 @@ def test_writing_a_missing_section_with_a_base_version_is_stale() -> None:
         NoteSection.write(ORG, uuid.UUID(int=1), SectionName.LINKS, text, 3, NOW)
 
 
+BY_ANA = Attribution(ORG, TrustLevel.CONSOLE, member_id=ANA)
+
+
 # Policies ----------------------------------------------------------------------------------------------------------
 
 
@@ -319,12 +323,26 @@ def test_the_organization_defaults_are_the_values_of_r8_1() -> None:
         ({"surprise": True}, "/document/surprise"),
         ({"exempt_paths": ["../x"]}, "/document/exempt_paths/0"),
         ({"auto_claim": "yes"}, "/document/auto_claim"),
+        ({"connector_claim_lease_minutes": 9}, "/document/connector_claim_lease_minutes"),
+        ({"connector_claim_lease_minutes": 241}, "/document/connector_claim_lease_minutes"),
+        ({"store_quotes": "no"}, "/document/store_quotes"),
+        ({"kinds_needing_claims": ["folder"]}, "/document/kinds_needing_claims/0"),
     ],
 )
 def test_values_outside_the_ranges_of_r8_1_are_refused(document: dict[str, object], pointer: str) -> None:
     with pytest.raises(ValidationFailed) as raised:
         validate_policy_document(document, partial=True)
     assert raised.value.extensions["errors"][0]["pointer"] == pointer
+
+
+def test_revision_three_adds_the_connector_lease_quotes_and_the_new_resource_kinds() -> None:
+    assert (ORGANIZATION_DEFAULTS["connector_claim_lease_minutes"], ORGANIZATION_DEFAULTS["store_quotes"]) == (60, True)
+    document = {
+        "connector_claim_lease_minutes": 240,
+        "store_quotes": False,
+        "kinds_needing_claims": ["doc_part", "dataset"],
+    }
+    assert validate_policy_document(document, partial=True) == document
 
 
 def test_a_project_override_wins_over_the_default_and_names_its_keys() -> None:
@@ -339,7 +357,7 @@ def test_a_policy_revision_needs_a_reason_of_ten_characters() -> None:
             project_id=uuid.UUID(int=1),
             document={"lock_hours": 4},
             reason=TextField("reason", "short", ANA),
-            member_id=ANA,
+            by=BY_ANA,
             now=NOW,
             version_id=uuid.uuid4(),
         )
@@ -352,7 +370,7 @@ def test_a_policy_revision_lists_the_keys_whose_value_changed() -> None:
         project_id=uuid.UUID(int=1),
         document={"lock_hours": 4},
         reason=reason(),
-        member_id=ANA,
+        by=BY_ANA,
         now=NOW,
         version_id=uuid.uuid4(),
     )
@@ -360,7 +378,7 @@ def test_a_policy_revision_lists_the_keys_whose_value_changed() -> None:
         {"lock_hours": 4, "enforcement": "enforce"},
         based_on=2,
         reason=reason(),
-        member_id=ANA,
+        by=BY_ANA,
         now=NOW,
         version_id=uuid.uuid4(),
     )
@@ -375,7 +393,7 @@ def test_a_stored_organization_revision_is_a_defaults_change() -> None:
         dict(ORGANIZATION_DEFAULTS) | {"wait_minutes": 60},
         based_on=1,
         reason=reason(),
-        member_id=ANA,
+        by=BY_ANA,
         now=NOW,
         version_id=uuid.uuid4(),
     )
@@ -386,7 +404,14 @@ def test_a_stored_organization_revision_is_a_defaults_change() -> None:
 def test_the_organization_defaults_must_be_a_complete_document() -> None:
     base = PolicyVersion.builtin_defaults(ORG, NOW)
     with pytest.raises(ValidationFailed):
-        base.revise({"wait_minutes": 60}, based_on=1, reason=reason(), member_id=ANA, now=NOW, version_id=uuid.uuid4())
+        base.revise(
+            {"wait_minutes": 60},
+            based_on=1,
+            reason=reason(),
+            by=BY_ANA,
+            now=NOW,
+            version_id=uuid.uuid4(),
+        )
 
 
 # Delivery policies -------------------------------------------------------------------------------------------------

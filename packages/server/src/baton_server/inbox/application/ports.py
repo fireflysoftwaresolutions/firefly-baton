@@ -68,7 +68,8 @@ class InboxRepository(Protocol):
         ...
 
     async def list(self, org_id: uuid.UUID, query: InboxQuery, page: PageRequest) -> Page[InboxItem]:
-        """Open items first, then done ones; newest first within each (``inbox_items_open_ix``)."""
+        """Newest first by ``created_at``, then id ascending (the contract's ``x-baton-sort`` of ``listInbox``);
+        ``done=False`` keeps the open items only."""
         ...
 
     async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:

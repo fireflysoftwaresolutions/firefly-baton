@@ -322,3 +322,22 @@ async def test_a_rejected_result_lands_in_its_producers_inbox(harness: Harness) 
         encode("res", result_id),
     )
     assert (await harness.service.list_inbox(principal(BEN), limit=None, cursor=None)).items == []
+
+
+async def test_closing_a_reference_ends_every_open_copy_and_names_who_took_it(harness: Harness) -> None:
+    api = InboxApi(harness.service)
+    for member in (ANA, BEN):
+        await api.notify(
+            ORG,
+            member_ids=[member],
+            kind="handoff",
+            ref_type="handoff",
+            ref_id="hof_01jfb0q4z6x8n2m4k6h8g0f2d4",
+            summary="A handoff waits for you",
+            project_id=harness.project,
+        )
+    closed = await api.close(ORG, ref_type="handoff", ref_id="hof_01jfb0q4z6x8n2m4k6h8g0f2d4", taken_by_member_id=BEN)
+    assert closed == 2
+    items = harness.inbox.of(ANA) + harness.inbox.of(BEN)
+    assert [(item.done_at, item.taken_by_member_id) for item in items] == [(harness.clock.current, BEN)] * 2
+    assert await api.close(ORG, ref_type="handoff", ref_id="hof_01jfb0q4z6x8n2m4k6h8g0f2d4") == 0

@@ -12,23 +12,14 @@ from dataclasses import dataclass, field
 
 from pyfly.cqrs import Command, Query
 
-from baton_server.ledger.application.views import (
-    ApprovalView,
-    CheckView,
-    EdgeView,
-    EstimatesView,
-    ExportView,
-    ResultView,
-    TimeView,
-    TraceView,
-)
+from baton_server.ledger.application.bodies import Body
 from baton_server.ledger.domain.results import HeldClaim, ResultDetails
-from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 
 
 @dataclass(frozen=True)
-class RecordResult(Command[ResultView]):
+class RecordResult(Command[Body]):
     principal: Principal
     kind: str
     details: ResultDetails
@@ -43,7 +34,7 @@ class RecordResult(Command[ResultView]):
 
 
 @dataclass(frozen=True)
-class RecordCheck(Command[CheckView]):
+class RecordCheck(Command[Body]):
     principal: Principal
     result_id: uuid.UUID
     command: str
@@ -54,7 +45,7 @@ class RecordCheck(Command[CheckView]):
 
 
 @dataclass(frozen=True)
-class ApproveResult(Command[ApprovalView]):
+class ApproveResult(Command[Body]):
     principal: Principal
     result_id: uuid.UUID
     evidence: tuple[uuid.UUID, ...] = ()
@@ -64,7 +55,7 @@ class ApproveResult(Command[ApprovalView]):
 
 
 @dataclass(frozen=True)
-class RejectResult(Command[ApprovalView]):
+class RejectResult(Command[Body]):
     principal: Principal
     result_id: uuid.UUID
     reason: str | None = None
@@ -74,7 +65,7 @@ class RejectResult(Command[ApprovalView]):
 
 
 @dataclass(frozen=True)
-class CreateTraceLink(Command[EdgeView]):
+class CreateTraceLink(Command[Body]):
     principal: Principal
     from_ref: str
     relation: str
@@ -83,13 +74,13 @@ class CreateTraceLink(Command[EdgeView]):
 
 
 @dataclass(frozen=True)
-class GetResult(Query[ResultView]):
+class GetResult(Query[Body]):
     principal: Principal
     result_id: uuid.UUID
 
 
 @dataclass(frozen=True)
-class ListResults(Query[Page[ResultView]]):
+class ListResults(Query[Body]):
     principal: Principal
     page: PageRequest
     project_id: uuid.UUID | None = None
@@ -102,7 +93,7 @@ class ListResults(Query[Page[ResultView]]):
 
 
 @dataclass(frozen=True)
-class WalkTrace(Query[TraceView]):
+class WalkTrace(Query[Body]):
     principal: Principal
     node: str
     page: PageRequest
@@ -112,7 +103,7 @@ class WalkTrace(Query[TraceView]):
 
 
 @dataclass(frozen=True)
-class AccountingTime(Query[TimeView]):
+class AccountingTime(Query[Body]):
     principal: Principal
     scope: str
     scope_id: str
@@ -124,7 +115,7 @@ class AccountingTime(Query[TimeView]):
 
 
 @dataclass(frozen=True)
-class AccountingEstimates(Query[EstimatesView]):
+class AccountingEstimates(Query[Body]):
     principal: Principal
     project_id: uuid.UUID | None = None
     run_id: uuid.UUID | None = None
@@ -134,7 +125,7 @@ class AccountingEstimates(Query[EstimatesView]):
 
 
 @dataclass(frozen=True)
-class AccountingExport(Query[ExportView]):
+class AccountingExport(Query[Body]):
     principal: Principal
     scope: str
     scope_id: str

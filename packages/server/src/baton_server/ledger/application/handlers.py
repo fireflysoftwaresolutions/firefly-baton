@@ -2,7 +2,8 @@
 
 Each handler is one unit of work: commands in READ COMMITTED (the command gateway retries a serialization failure,
 a deadlock or a lock timeout around the whole unit, so no handler retries inside it), queries read-only. The logic
-lives in the services; a handler only opens the unit and sends the message on.
+lives in the services; a handler opens the unit, sends the message on and renders the answer as the contract's body
+in the same unit, so REST and MCP answer the same object.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_hand
 from pyfly.data import Isolation, transactional
 
 from baton_server.ledger.application.accounting import AccountingService
+from baton_server.ledger.application.bodies import Body, LedgerBodies
 from baton_server.ledger.application.commands import (
     AccountingEstimates,
     AccountingExport,
@@ -27,135 +29,142 @@ from baton_server.ledger.application.commands import (
 )
 from baton_server.ledger.application.results import ResultService
 from baton_server.ledger.application.trace import TraceService
-from baton_server.ledger.application.views import (
-    ApprovalView,
-    CheckView,
-    EdgeView,
-    EstimatesView,
-    ExportView,
-    ResultView,
-    TimeView,
-    TraceView,
-)
-from baton_server.shared.kernel.pagination import Page
 
 
 @command_handler
 @service
-class RecordResultHandler(CommandHandler[RecordResult, ResultView]):
-    def __init__(self, results: ResultService) -> None:
+class RecordResultHandler(CommandHandler[RecordResult, Body]):
+    def __init__(self, results: ResultService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._results = results
+        self._bodies = bodies
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def do_handle(self, command: RecordResult) -> ResultView:
-        return await self._results.record_result(command)
+    async def do_handle(self, command: RecordResult) -> Body:
+        return await self._bodies.result(await self._results.record_result(command))
 
 
 @command_handler
 @service
-class RecordCheckHandler(CommandHandler[RecordCheck, CheckView]):
-    def __init__(self, results: ResultService) -> None:
+class RecordCheckHandler(CommandHandler[RecordCheck, Body]):
+    def __init__(self, results: ResultService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._results = results
+        self._bodies = bodies
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def do_handle(self, command: RecordCheck) -> CheckView:
-        return await self._results.record_check(command)
+    async def do_handle(self, command: RecordCheck) -> Body:
+        return await self._bodies.check(await self._results.record_check(command))
 
 
 @command_handler
 @service
-class ApproveResultHandler(CommandHandler[ApproveResult, ApprovalView]):
-    def __init__(self, results: ResultService) -> None:
+class ApproveResultHandler(CommandHandler[ApproveResult, Body]):
+    def __init__(self, results: ResultService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._results = results
+        self._bodies = bodies
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def do_handle(self, command: ApproveResult) -> ApprovalView:
-        return await self._results.decide(command)
+    async def do_handle(self, command: ApproveResult) -> Body:
+        return await self._bodies.approval(await self._results.decide(command))
 
 
 @command_handler
 @service
-class RejectResultHandler(CommandHandler[RejectResult, ApprovalView]):
-    def __init__(self, results: ResultService) -> None:
+class RejectResultHandler(CommandHandler[RejectResult, Body]):
+    def __init__(self, results: ResultService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._results = results
+        self._bodies = bodies
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def do_handle(self, command: RejectResult) -> ApprovalView:
-        return await self._results.decide(command)
+    async def do_handle(self, command: RejectResult) -> Body:
+        return await self._bodies.approval(await self._results.decide(command))
 
 
 @command_handler
 @service
-class CreateTraceLinkHandler(CommandHandler[CreateTraceLink, EdgeView]):
+class CreateTraceLinkHandler(CommandHandler[CreateTraceLink, Body]):
     def __init__(self, trace: TraceService) -> None:
+        super().__init__()
         self._trace = trace
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def do_handle(self, command: CreateTraceLink) -> EdgeView:
-        return await self._trace.link(command)
+    async def do_handle(self, command: CreateTraceLink) -> Body:
+        return LedgerBodies.edge(await self._trace.link(command))
 
 
 @query_handler
 @service
-class GetResultHandler(QueryHandler[GetResult, ResultView]):
-    def __init__(self, results: ResultService) -> None:
+class GetResultHandler(QueryHandler[GetResult, Body]):
+    def __init__(self, results: ResultService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._results = results
+        self._bodies = bodies
 
     @transactional(read_only=True)
-    async def do_handle(self, query: GetResult) -> ResultView:
-        return await self._results.get(query)
+    async def do_handle(self, query: GetResult) -> Body:
+        return await self._bodies.result(await self._results.get(query))
 
 
 @query_handler
 @service
-class ListResultsHandler(QueryHandler[ListResults, Page[ResultView]]):
-    def __init__(self, results: ResultService) -> None:
+class ListResultsHandler(QueryHandler[ListResults, Body]):
+    def __init__(self, results: ResultService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._results = results
+        self._bodies = bodies
 
     @transactional(read_only=True)
-    async def do_handle(self, query: ListResults) -> Page[ResultView]:
-        return await self._results.list_results(query)
+    async def do_handle(self, query: ListResults) -> Body:
+        return await self._bodies.result_page(query.principal.org_id, await self._results.list_results(query))
 
 
 @query_handler
 @service
-class WalkTraceHandler(QueryHandler[WalkTrace, TraceView]):
-    def __init__(self, trace: TraceService) -> None:
+class WalkTraceHandler(QueryHandler[WalkTrace, Body]):
+    def __init__(self, trace: TraceService, bodies: LedgerBodies) -> None:
+        super().__init__()
         self._trace = trace
+        self._bodies = bodies
 
     @transactional(read_only=True)
-    async def do_handle(self, query: WalkTrace) -> TraceView:
-        return await self._trace.walk(query)
+    async def do_handle(self, query: WalkTrace) -> Body:
+        return await self._bodies.trace(query.principal.org_id, await self._trace.walk(query))
 
 
 @query_handler
 @service
-class AccountingTimeHandler(QueryHandler[AccountingTime, TimeView]):
+class AccountingTimeHandler(QueryHandler[AccountingTime, Body]):
     def __init__(self, accounting: AccountingService) -> None:
+        super().__init__()
         self._accounting = accounting
 
     @transactional(read_only=True)
-    async def do_handle(self, query: AccountingTime) -> TimeView:
-        return await self._accounting.time(query)
+    async def do_handle(self, query: AccountingTime) -> Body:
+        return LedgerBodies.time(await self._accounting.time(query))
 
 
 @query_handler
 @service
-class AccountingEstimatesHandler(QueryHandler[AccountingEstimates, EstimatesView]):
+class AccountingEstimatesHandler(QueryHandler[AccountingEstimates, Body]):
     def __init__(self, accounting: AccountingService) -> None:
+        super().__init__()
         self._accounting = accounting
 
     @transactional(read_only=True)
-    async def do_handle(self, query: AccountingEstimates) -> EstimatesView:
-        return await self._accounting.estimates(query)
+    async def do_handle(self, query: AccountingEstimates) -> Body:
+        return LedgerBodies.estimates(await self._accounting.estimates(query))
 
 
 @query_handler
 @service
-class AccountingExportHandler(QueryHandler[AccountingExport, ExportView]):
+class AccountingExportHandler(QueryHandler[AccountingExport, Body]):
     def __init__(self, accounting: AccountingService) -> None:
+        super().__init__()
         self._accounting = accounting
 
     @transactional(read_only=True)
-    async def do_handle(self, query: AccountingExport) -> ExportView:
-        return await self._accounting.export(query)
+    async def do_handle(self, query: AccountingExport) -> Body:
+        return LedgerBodies.export(await self._accounting.export(query))

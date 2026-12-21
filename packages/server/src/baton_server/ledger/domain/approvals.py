@@ -88,14 +88,28 @@ class Approval(AggregateRoot[uuid.UUID]):
     target_kind: TargetKind
     target_id: uuid.UUID
     verdict: Verdict
-    approver_member_id: uuid.UUID
+    approver: Attribution
+    """Who approved or rejected, whole (data-model.md, "Attribution columns"); always a member or its agent."""
     created_at: dt.datetime
     covers_version: int | None = None
     evidence_check_ids: tuple[uuid.UUID, ...] = field(default_factory=tuple[uuid.UUID, ...])
     reason: TextField | None = None
-    approver_agent_id: uuid.UUID | None = None
-    approver_session_id: uuid.UUID | None = None
     self_approved_single_member: bool = False
+
+    @property
+    def approver_member_id(self) -> uuid.UUID:
+        member = self.approver.member_id
+        if member is None:
+            raise ValueError("an approval is made by a member")
+        return member
+
+    @property
+    def approver_agent_id(self) -> uuid.UUID | None:
+        return self.approver.agent_id
+
+    @property
+    def approver_session_id(self) -> uuid.UUID | None:
+        return self.approver.session_id
 
     @classmethod
     def record(
@@ -122,8 +136,7 @@ class Approval(AggregateRoot[uuid.UUID]):
         if verdict is Verdict.REJECTED:
             reason = require_reason(reason)
         flagged = self_approved_single_member
-        member_id = approver.member_id
-        if member_id is None:
+        if approver.member_id is None:
             raise Forbidden("Approvals are made by a member or that member's agent.")
         approval = cls(
             id=id,
@@ -131,13 +144,11 @@ class Approval(AggregateRoot[uuid.UUID]):
             target_kind=target_kind,
             target_id=target_id,
             verdict=verdict,
-            approver_member_id=member_id,
+            approver=approver,
             created_at=now,
             covers_version=covers_version,
             evidence_check_ids=tuple(evidence),
             reason=reason if reason is not None and reason.text else None,
-            approver_agent_id=approver.agent_id,
-            approver_session_id=approver.session_id,
             self_approved_single_member=flagged,
         )
         payload = {

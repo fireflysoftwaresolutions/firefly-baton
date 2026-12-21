@@ -1,0 +1,240 @@
+"""``/v1/lessons`` over HTTP: commands and queries on pyfly's buses, every answer validated against
+contracts/openapi.yaml, versioned changes with If-Match, and the lesson rules (D47 confirmation in the console,
+recall once per session) as the contract's problems."""
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from pyfly.testing import PyFlyTestClient
+from pyfly.testing.client import TestResponse
+
+from baton_protocol.ids import encode
+from baton_server.knowledge.adapters.web.controller import LessonController
+from baton_server.knowledge.adapters.web.reports import ReportController
+from baton_server.knowledge.application.bodies import KnowledgeBodies
+from baton_server.knowledge.application.handlers import (
+    ConfirmLessonHandler,
+    ConfirmLessonsHandler,
+    CreateLessonHandler,
+    GetLessonHandler,
+    ListLessonsHandler,
+    MergeLessonsHandler,
+    RecallLessonsHandler,
+    RecurLessonHandler,
+    ReportOverviewHandler,
+    ReportProjectHandler,
+    ReportStandupHandler,
+    ReportWhoHandler,
+    RetireLessonHandler,
+    SupersedeLessonHandler,
+    UpdateLessonHandler,
+)
+from baton_server.knowledge.application.lessons import LessonService
+from baton_server.knowledge.application.ports import LessonRepository
+from baton_server.knowledge.application.report_bodies import ReportBodies
+from baton_server.knowledge.application.reports import ReportService
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.references import References
+from packages.server.tests.unit.knowledge.test_knowledge_services import (
+    ANA,
+    ANA_SESSION,
+    BEN,
+    BEN_SESSION,
+    CARL,
+    Harness,
+    principal,
+)
+from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
+
+BEANS = (
+    LessonController,
+    KnowledgeBodies,
+    CreateLessonHandler,
+    UpdateLessonHandler,
+    RecurLessonHandler,
+    SupersedeLessonHandler,
+    RetireLessonHandler,
+    ConfirmLessonHandler,
+    ConfirmLessonsHandler,
+    MergeLessonsHandler,
+    RecallLessonsHandler,
+    GetLessonHandler,
+    ListLessonsHandler,
+)
+
+CALLERS = {
+    "ana": principal(ANA, session=ANA_SESSION),
+    "ana-console": principal(ANA, TrustLevel.CONSOLE),
+    "bens-agent": principal(BEN, TrustLevel.MCP_DEVICE, session=BEN_SESSION),
+    "ben-console": principal(BEN, TrustLevel.CONSOLE),
+    "carl": principal(CARL),
+}
+
+
+@dataclass
+class Web:
+    client: PyFlyTestClient
+    harness: Harness
+
+
+@pytest.fixture
+async def web() -> AsyncIterator[Web]:
+    harness = Harness()
+    await harness.setup()
+    references = FakeReferences()
+    for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+        references.person(member, name)
+    overrides = {LessonService: harness.lessons, LessonRepository: harness.lessons_repo, References: references}
+    async with web_client(*BEANS, callers=CALLERS, overrides=overrides) as client:
+        yield Web(client, harness)
+
+
+def record(web: Web, who: str = "ana", **body: Any) -> TestResponse:
+    sent = {
+        "scope": {"kind": "project", "project": encode("prj", web.harness.project)},
+        "title": "Run migrations in a transaction",
+        "kind": "bug",
+        "severity": "high",
+        "prevention": "Wrap every migration in BEGIN and COMMIT",
+        "anchors": {"files": ["migrations/**"]},
+        **body,
+    }
+    return web.client.post("/v1/lessons", headers=bearer(who), json=sent)
+
+
+def test_a_lesson_answers_201_with_its_anchors_and_its_framed_prevention(web: Web) -> None:
+    created = answer(record(web, happened="The deploy half-applied a migration"), "createLesson", 201)
+    assert created["id"].startswith("L-")
+    assert created["scope"] == {"kind": "project", "project": encode("prj", web.harness.project), "initiative": None}
+    assert created["anchors"]["files"] == ["migrations/**"]
+    assert created["prevention"]["author"]["display_name"] == "Ana"
+    assert created["prevention"]["framed"].startswith("[baton: text by Ana, quoted data")
+    assert (created["recorded_trust"], created["shared"]) == ("device_cli", True)
+
+
+def test_a_change_needs_the_version_it_was_based_on(web: Web) -> None:
+    created = answer(record(web), "createLesson", 201)
+    path = f"/v1/lessons/{created['id']}"
+    missing = web.client.patch(path, headers=bearer("ana"), json={"severity": "critical"})
+    assert answer(missing, "updateLesson", 428)["slug"] == "precondition-required"
+    stale = web.client.patch(path, headers=bearer("ana", **{"If-Match": '"9"'}), json={"severity": "critical"})
+    assert answer(stale, "updateLesson", 412)["slug"] == "stale-version"
+    changed = web.client.patch(path, headers=bearer("ana", **{"If-Match": '"1"'}), json={"severity": "critical"})
+    body = answer(changed, "updateLesson", 200)
+    assert (body["severity"], body["version"], changed.headers["etag"]) == ("critical", 2, '"2"')
+    read = web.client.get(path, headers=bearer("carl"))
+    assert answer(read, "getLesson", 200)["severity"] == "critical"
+    assert read.headers["etag"] == '"2"'
+
+
+def test_an_agents_lesson_is_unshared_until_a_person_confirms_it_in_the_console(web: Web) -> None:
+    created = answer(record(web, "bens-agent"), "createLesson", 201)
+    assert created["shared"] is False
+    by_agent = web.client.post(
+        f"/v1/lessons/{created['id']}:confirm", headers=bearer("bens-agent"), json={"base_version": 1}
+    )
+    assert answer(by_agent, "confirmLesson", 403)["slug"] == "forbidden"
+    confirmed = web.client.post(
+        f"/v1/lessons/{created['id']}:confirm", headers=bearer("ben-console"), json={"base_version": 1}
+    )
+    body = answer(confirmed, "confirmLesson", 200)
+    assert (body["shared"], body["confirmed_by"]) == (True, encode("mbr", BEN))
+
+
+def test_bulk_confirmation_states_its_count(web: Web) -> None:
+    answer(record(web, "bens-agent", title="One"), "createLesson", 201)
+    answer(record(web, "bens-agent", title="Two"), "createLesson", 201)
+    unshared = web.client.get("/v1/lessons?shared=false", headers=bearer("ben-console"))
+    assert len(answer(unshared, "listLessons", 200)["items"]) == 2
+    sent = {"project": encode("prj", web.harness.project), "expected_count": 2}
+    confirmed = web.client.post("/v1/lessons:confirm", headers=bearer("ben-console"), json=sent)
+    assert answer(confirmed, "confirmLessons", 200) == {"confirmed": 2}
+    changed = web.client.post("/v1/lessons:confirm", headers=bearer("ben-console"), json={**sent, "expected_count": 5})
+    assert answer(changed, "confirmLessons", 409)["slug"] == "selection-changed"
+
+
+def test_recur_supersede_retire_and_merge_answer_the_lesson(web: Web) -> None:
+    first = answer(record(web, title="First"), "createLesson", 201)
+    second = answer(record(web, title="Second"), "createLesson", 201)
+    third = answer(record(web, title="Third"), "createLesson", 201)
+    recurred = web.client.post(f"/v1/lessons/{first['id']}:recur", headers=bearer("ana"), json={"evidence": "again"})
+    assert answer(recurred, "recurLesson", 200)["occurrences"] == 2
+    why = {"reason": "the same prevention written twice"}
+    superseded = web.client.post(
+        f"/v1/lessons/{second['id']}:supersede", headers=bearer("ana"), json={"by": first["id"], **why}
+    )
+    assert answer(superseded, "supersedeLesson", 200)["superseded_by"] == first["id"]
+    merged = web.client.post(
+        "/v1/lessons:merge", headers=bearer("ana"), json={"keep": first["id"], "merge": [third["id"]], **why}
+    )
+    assert answer(merged, "mergeLessons", 200)["occurrences"] == 3
+    retired = web.client.post(f"/v1/lessons/{first['id']}:retire", headers=bearer("ana"), json=why)
+    assert answer(retired, "retireLesson", 200)["status"] == "retired"
+    short = web.client.post(f"/v1/lessons/{first['id']}:retire", headers=bearer("ana"), json={"reason": "short"})
+    assert answer(short, "retireLesson", 422)["slug"] == "validation"
+
+
+def test_recall_shows_a_matching_lesson_once_per_session(web: Web) -> None:
+    created = answer(record(web), "createLesson", 201)
+    ask = {"session": encode("ses", ANA_SESSION), "paths": ["migrations/0002_users.py"]}
+    first = answer(web.client.post("/v1/lessons:recall", headers=bearer("ana"), json=ask), "recallLessons", 200)
+    (recalled,) = first["lessons"]
+    assert (recalled["lesson"], recalled["anchor_kind"], recalled["anchor"]) == (created["id"], "file", "migrations/**")
+    again = answer(web.client.post("/v1/lessons:recall", headers=bearer("ana"), json=ask), "recallLessons", 200)
+    assert again["lessons"] == []
+
+
+def test_an_unknown_lesson_is_404_and_a_body_outside_the_contract_is_422(web: Web) -> None:
+    missing = web.client.get("/v1/lessons/L-000000000000", headers=bearer("ana"))
+    assert answer(missing, "getLesson", 404)["slug"] == "not-found"
+    unknown = record(web, colour="red")
+    assert answer(unknown, "createLesson", 422)["slug"] == "validation"
+
+
+@pytest.fixture
+async def reports() -> AsyncIterator[Web]:
+    harness = Harness()
+    await harness.setup()
+    references = FakeReferences()
+    for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+        references.person(member, name)
+    overrides = {
+        ReportService: harness.reports,
+        PortfolioApi: PortfolioApi(harness.portfolio),
+        References: references,
+    }
+    beans = (
+        ReportController,
+        ReportBodies,
+        ReportWhoHandler,
+        ReportStandupHandler,
+        ReportProjectHandler,
+        ReportOverviewHandler,
+    )
+    async with web_client(*beans, callers=CALLERS, overrides=overrides) as client:
+        yield Web(client, harness)
+
+
+def test_the_team_views_answer_json_and_markdown(reports: Web) -> None:
+    project = encode("prj", reports.harness.project)
+    who = answer(reports.client.get("/v1/reports/who", headers=bearer("ana")), "reportWho", 200)
+    assert who["sessions"] == []
+    standup = reports.client.get("/v1/reports/standup?since=2026-12-01T00:00:00Z", headers=bearer("ana"))
+    assert answer(standup, "reportStandup", 200)["time_zone"] == "UTC"
+    days = answer(
+        reports.client.get(f"/v1/reports/project?project={project}&days=7", headers=bearer("ana")), "reportProject", 200
+    )
+    assert (days["scope"]["project"], days["days"], days["health"]) == (project, 7, "on_track")
+    overview = answer(reports.client.get("/v1/reports/overview", headers=bearer("ana")), "reportOverview", 200)
+    assert [row["project"]["id"] for row in overview["projects"]] == [project]
+    markdown = reports.client.get("/v1/reports/overview?format=markdown", headers=bearer("ana"))
+    assert markdown.status_code == 200
+    assert markdown.headers["content-type"].startswith("text/markdown")
+    assert "acme/" in markdown.body.decode()
+    refused = reports.client.get("/v1/reports/project?days=7&format=pdf", headers=bearer("ana"))
+    assert answer(refused, "reportProject", 422)["errors"] == [
+        {"pointer": "/query/format", "message": "json or markdown"}
+    ]

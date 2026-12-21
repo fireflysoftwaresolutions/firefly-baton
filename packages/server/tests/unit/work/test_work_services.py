@@ -8,6 +8,7 @@ import pytest
 
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import PortfolioApi
@@ -478,3 +479,32 @@ async def test_an_items_spent_time_is_what_the_ledger_lets_the_reader_see(harnes
     harness.spent.minutes = minutes
     assert (await harness.service.item(principal(BEN), human_id)).spent_minutes == 40
     assert (await harness.service.item(principal(ANA), human_id)).spent_minutes is None
+
+
+async def test_an_accepted_handoff_gives_its_items_to_the_receiver_unless_reassigned_meanwhile(
+    harness: Harness,
+) -> None:
+    carried = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
+    moved_on = await harness.new("Refund API", by=BEN, assignee_member_id=CARL)
+    unassigned = await harness.new("Docs", by=BEN)
+    items = {
+        human_id: (await harness.service.item(principal(BEN), human_id)).item
+        for human_id in (carried, moved_on, unassigned)
+    }
+    await harness.service.on_handoff_accepted(
+        HandoffAccepted(
+            org_id=ORG,
+            handoff_id=uuid.UUID(int=5),
+            project_id=harness.project,
+            from_member_id=BEN,
+            to_member_id=ANA,
+            session_id=None,
+            item_ids=tuple(item.id for item in items.values()),
+            run_ids=(),
+            attribution=principal(ANA).attribution(),
+        )
+    )
+    after = {human_id: (await harness.service.item(principal(ANA), human_id)).item for human_id in items}
+    assert {h: i.assignee_member_id for h, i in after.items()} == {carried: ANA, moved_on: CARL, unassigned: ANA}
+    assigned = [entry for entry in harness.entries("item.assigned") if entry.attribution.member_id == ANA]
+    assert [entry.payload["to_member"] for entry in assigned] == [str(ANA), str(ANA)]

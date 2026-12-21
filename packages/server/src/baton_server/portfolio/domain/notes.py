@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.versions import require_version
@@ -35,7 +36,14 @@ class NoteSection:
     text: TextField
     version: int
     updated_at: dt.datetime
-    updated_by_member_id: uuid.UUID | None
+    updated_by: Attribution | None = None
+    """Who wrote the current text, whole (data-model.md, "Attribution columns")."""
+
+    @property
+    def updated_by_member_id(self) -> uuid.UUID | None:
+        if self.updated_by is not None:
+            return self.updated_by.member_id or self.updated_by.on_behalf_of
+        return self.text.author_member_id
 
     @classmethod
     def write(
@@ -47,20 +55,28 @@ class NoteSection:
         based_on: int | None,
         now: dt.datetime,
         reason: TextField | None = None,
+        *,
+        by: Attribution | None = None,
     ) -> tuple[NoteSection, list[DomainEvent]]:
         """The first write of a section; a base version means the writer read a section that is not there."""
         if based_on is not None:
             raise StaleVersion(0)
-        note = cls(org_id, project_id, section, text, 1, now, text.author_member_id)
+        note = cls(org_id, project_id, section, text, 1, now, by)
         return note, [note._event(reason)]
 
     def revise(
-        self, text: TextField, *, based_on: int | None, now: dt.datetime, reason: TextField | None = None
+        self,
+        text: TextField,
+        *,
+        based_on: int | None,
+        now: dt.datetime,
+        reason: TextField | None = None,
+        by: Attribution | None = None,
     ) -> list[DomainEvent]:
         self.version = require_version(self.version, based_on, representation=self.representation())
         self.text = text
         self.updated_at = now
-        self.updated_by_member_id = text.author_member_id
+        self.updated_by = by
         return [self._event(reason)]
 
     def representation(self) -> dict[str, object]:

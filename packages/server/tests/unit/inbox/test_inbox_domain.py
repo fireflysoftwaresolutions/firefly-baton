@@ -8,6 +8,7 @@ import pytest
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.mentions import mention_handles
 from baton_server.inbox.domain.requests import Addressee, Request, RequestKind, RequestState
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 
@@ -17,6 +18,10 @@ BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
 AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
 NOW = dt.datetime(2026, 12, 21, 10, 0, tzinfo=dt.UTC)
+
+
+def by(member: uuid.UUID, agent: uuid.UUID | None = None) -> Attribution:
+    return Attribution(ORG, TrustLevel.DEVICE_CLI, member_id=member, agent_id=agent)
 
 
 def words(value: str, author: uuid.UUID = ANA) -> TextField:
@@ -30,9 +35,7 @@ def request(kind: RequestKind = RequestKind.QUESTION, to: Addressee | None = Non
         kind=kind,
         project_id=None,
         subject_ref="item:T-i1jk00abcdef",
-        from_member_id=ANA,
-        from_session_id=None,
-        from_agent_id=None,
+        sender=by(ANA),
         to=to or Addressee(member_id=BEN),
         text=words("Can you review the export?"),
         due_at=NOW + dt.timedelta(hours=24),
@@ -58,9 +61,7 @@ def test_sending_records_the_kind_the_addressee_and_the_due_time() -> None:
         kind=RequestKind.REVIEW,
         project_id=None,
         subject_ref=None,
-        from_member_id=ANA,
-        from_session_id=None,
-        from_agent_id=None,
+        sender=by(ANA),
         to=Addressee(team_id=TEAM),
         text=words("Review please"),
         due_at=NOW + dt.timedelta(hours=4),
@@ -78,34 +79,34 @@ def test_sending_records_the_kind_the_addressee_and_the_due_time() -> None:
 
 def test_the_addressee_answers_and_the_request_closes() -> None:
     asked = request()
-    events = asked.answer(words("Looks good", BEN), by_member_id=BEN, by_agent_id=None, in_team=False, now=NOW)
+    events = asked.answer(words("Looks good", BEN), by=by(BEN), in_team=False, now=NOW)
     assert (asked.state, asked.answered_by_member_id, events[0].payload) == (
         RequestState.ANSWERED,
         BEN,
         {"by": str(BEN)},
     )
     with pytest.raises(TransitionNotAllowed):
-        asked.answer(words("again", BEN), by_member_id=BEN, by_agent_id=None, in_team=False, now=NOW)
+        asked.answer(words("again", BEN), by=by(BEN), in_team=False, now=NOW)
 
 
 def test_someone_else_cannot_answer() -> None:
     with pytest.raises(Forbidden):
-        request().answer(words("me too"), by_member_id=ANA, by_agent_id=None, in_team=False, now=NOW)
+        request().answer(words("me too"), by=by(ANA), in_team=False, now=NOW)
 
 
 def test_a_team_request_is_answered_by_any_member_of_the_team() -> None:
     asked = request(to=Addressee(team_id=TEAM))
-    asked.answer(words("done", BEN), by_member_id=BEN, by_agent_id=None, in_team=True, now=NOW)
+    asked.answer(words("done", BEN), by=by(BEN), in_team=True, now=NOW)
     assert asked.state is RequestState.ANSWERED
 
 
 def test_an_agent_answers_a_question_for_its_member_but_never_an_approval() -> None:
     question = request()
-    question.answer(words("yes", BEN), by_member_id=BEN, by_agent_id=AGENT, in_team=False, now=NOW)
+    question.answer(words("yes", BEN), by=by(BEN, AGENT), in_team=False, now=NOW)
     assert question.answered_by_agent_id == AGENT
     approval = request(RequestKind.APPROVAL)
     with pytest.raises(Forbidden):
-        approval.answer(words("approved", BEN), by_member_id=BEN, by_agent_id=AGENT, in_team=False, now=NOW)
+        approval.answer(words("approved", BEN), by=by(BEN, AGENT), in_team=False, now=NOW)
 
 
 def test_only_the_sender_withdraws_and_a_decline_needs_a_reason() -> None:
@@ -113,8 +114,8 @@ def test_only_the_sender_withdraws_and_a_decline_needs_a_reason() -> None:
     with pytest.raises(Forbidden):
         asked.withdraw(by_member_id=BEN)
     with pytest.raises(ValidationFailed):
-        asked.decline(None, by_member_id=BEN, by_agent_id=None, in_team=False, now=NOW)
-    asked.decline(words("not mine", BEN), by_member_id=BEN, by_agent_id=None, in_team=False, now=NOW)
+        asked.decline(None, by=by(BEN), in_team=False, now=NOW)
+    asked.decline(words("not mine", BEN), by=by(BEN), in_team=False, now=NOW)
     assert asked.state is RequestState.DECLINED
 
 

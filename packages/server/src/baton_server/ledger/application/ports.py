@@ -71,6 +71,10 @@ class ResultRepository(Protocol):
         """File results of a repository-relative path or a blob hash, newest first."""
         ...
 
+    async def commit_shas_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> Sequence[str]:
+        """The SHAs of the session's live commit results, oldest first (``recorded_at``, then id)."""
+        ...
+
 
 class CheckRepository(Protocol):
     async def add(self, check: Check) -> None: ...

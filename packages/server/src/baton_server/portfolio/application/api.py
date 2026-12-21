@@ -7,10 +7,12 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from pyfly.container import service
 
 from baton_server.portfolio.application.access import require_scope
+from baton_server.portfolio.application.bodies import project_body, risk_authors, risk_body
 from baton_server.portfolio.application.ports import NoteFacts
 from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
 from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
@@ -34,6 +36,9 @@ __all__ = [
     "ProjectArchived",
     "ProjectInfo",
     "Resolution",
+    "SourceBinding",
+    "risk_authors",
+    "risk_body",
 ]
 
 
@@ -76,6 +81,15 @@ class ProjectInfo:
         return self.status is ProjectStatus.ARCHIVED
 
 
+@dataclass(frozen=True, slots=True)
+class SourceBinding:
+    """The project a path of a source belongs to, for coordination's claims."""
+
+    project_id: uuid.UUID
+    source_kind: str
+    archived: bool
+
+
 @service
 class PortfolioApi:
     def __init__(self, service: PortfolioService) -> None:
@@ -107,6 +121,31 @@ class PortfolioApi:
         """Projects by id with no role (for rendering references the caller was already allowed to read)."""
         found = await self._service.projects_by_id(org_id, project_ids)
         return {project.id: ProjectInfo.of(project, None) for project in found.values()}
+
+    async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> SourceBinding | None:
+        """The project whose binding of the source covers ``path`` (longest prefix wins), None when no binding of
+        the source covers it."""
+        found = await self._service.binding_of_path(org_id, source_id, path)
+        if found is None:
+            return None
+        binding, source = found
+        projects = await self._service.projects_by_id(org_id, [binding.project_id])
+        project = projects.get(binding.project_id)
+        if project is None:
+            return None
+        return SourceBinding(binding.project_id, source.kind.value, archived=project.status is ProjectStatus.ARCHIVED)
+
+    async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The source of a project with exactly one binding (a resource named by its project), else None."""
+        return await self._service.single_source(org_id, project_id)
+
+    async def project_bodies(
+        self, principal: Principal, project_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Any]]:
+        """The contract's ``Project`` bodies of the projects among ``project_ids`` the caller may see."""
+        return {
+            view.project.id: project_body(view) for view in await self._service.project_views(principal, project_ids)
+        }
 
     async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
         """The project's git repositories in binding order, for records that need one (a reported merge)."""

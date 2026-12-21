@@ -1,0 +1,602 @@
+"""``/v1/projects``, ``/v1/policy-defaults``, ``/v1/operations`` and ``/v1/initiatives`` (R2, R8, R21, R22, R30):
+each operation sends its command or query on pyfly's buses, the mutating ones through the command gateway (one
+unit with the idempotency key). Authorization follows each operation's ``x-baton-authorization``; project roles,
+team leads and the admin's step-up are the handlers' to check.
+
+Revision three's source kinds beyond git and documents, and a source's provider, name and base URI, answer 422
+until the registry and baton watch land. The note in Markdown (``format=markdown``) is rendered by the team views.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pyfly.container import rest_controller
+from pyfly.cqrs import QueryBus
+from pyfly.security import pre_authorize
+from pyfly.web import (
+    Body,
+    Header,
+    PathVar,
+    QueryParam,
+    Valid,
+    delete_mapping,
+    get_mapping,
+    patch_mapping,
+    post_mapping,
+    put_mapping,
+    request_mapping,
+)
+from starlette.requests import Request
+from starlette.responses import Response
+
+from baton_server.portfolio.adapters.web.models import (
+    DeliveryPolicyPut,
+    InitiativeContractWrite,
+    InitiativeCreate,
+    InitiativeJoin,
+    InitiativeUpdate,
+    NoteSectionUpdate,
+    OperationReport,
+    PolicyPut,
+    ProjectCreate,
+    ProjectGrantPut,
+    ProjectUpdate,
+    RiskWrite,
+    SourceBind,
+    WorkstreamPut,
+)
+from baton_server.portfolio.application.commands import (
+    ArchiveProject,
+    BindSource,
+    CreateInitiative,
+    CreateProject,
+    DeleteProjectGrant,
+    GetDeliveryPolicy,
+    GetInitiative,
+    GetNote,
+    GetPolicyDefaults,
+    GetProject,
+    GetProjectPolicy,
+    JoinInitiative,
+    LeaveInitiative,
+    ListBindings,
+    ListInitiatives,
+    ListPolicyVersions,
+    ListProjectGrants,
+    ListProjects,
+    PutDeliveryPolicy,
+    PutPolicyDefaults,
+    PutProjectGrant,
+    PutProjectPolicy,
+    PutWorkstream,
+    ReportOperation,
+    ResolveProject,
+    UnbindSource,
+    UpdateInitiative,
+    UpdateNoteSection,
+    UpdateProject,
+    WriteInitiativeContract,
+    WriteRisk,
+)
+from baton_server.portfolio.application.services import ProjectRegistration
+from baton_server.portfolio.domain.projects import ProjectChanges
+from baton_server.portfolio.domain.values import UNSET
+from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.commands import Answer, CommandGateway
+from baton_server.shared.web.principal import current_principal
+from baton_server.shared.web.representation import based_on, body_id, body_ids, json_answer, path_id, query_id
+
+READ = "hasPermission('scope:read')"
+WORK = "hasPermission('scope:work')"
+ADMIN = "hasPermission('scope:admin')"
+ORG_ADMIN = "hasPermission('scope:admin') and hasPermission('role:admin')"
+SOURCE_KINDS = frozenset({"git", "documents"})
+
+
+def _not_yet(pointer: str) -> ValidationFailed:
+    return ValidationFailed(
+        f"{pointer.removeprefix('/')} comes with revision three's sources; leave it out for now.",
+        errors=[(pointer, "not supported yet")],
+    )
+
+
+def _versioned(body: dict[str, Any], status: int = 200) -> Answer:
+    return Answer(body, status, {"ETag": f'"{body["version"]}"'})
+
+
+def _created(body: dict[str, Any]) -> Answer:
+    return _versioned(body, 201)
+
+
+def _no_content(_: object) -> Answer:
+    return Answer(None, 204)
+
+
+def project_changes(body: ProjectUpdate) -> ProjectChanges:
+    sent = body.model_fields_set
+
+    def kept(name: str, value: Any) -> Any:
+        return value if name in sent and value is not None else UNSET
+
+    def nullable(name: str, value: Any) -> Any:
+        return value if name in sent else UNSET
+
+    return ProjectChanges(
+        name=kept("name", body.name),
+        team_id=kept("team", body_id(body.team, "team", "/team")),
+        visibility=kept("visibility", body.visibility),
+        status=kept("status", body.status),
+        priority=kept("priority", body.priority),
+        milestone=nullable("milestone", body.milestone),
+        due_date=nullable("due_date", body.due_date),
+        tags=kept("tags", body.tags),
+        stack=kept("stack", body.stack),
+        commands=kept("commands", body.commands),
+        default_branch=kept("default_branch", body.default_branch),
+        remote_url=kept("remote_url", body.remote_url),
+    )
+
+
+@rest_controller
+@request_mapping("/v1")
+class PortfolioController:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+        self._gateway = gateway
+        self._queries = queries
+
+    # -- projects ------------------------------------------------------------------------------------------------
+
+    @get_mapping("/projects")
+    @pre_authorize(READ)
+    async def list_projects(
+        self,
+        status: QueryParam[str | None] = None,
+        team: QueryParam[str | None] = None,
+        tag: QueryParam[str | None] = None,
+        q: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+    ) -> Response:
+        query = ListProjects(current_principal(), limit, cursor, status, query_id(team, "team", "team"), tag, q)
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/projects")
+    @pre_authorize(WORK)
+    async def create_project(self, request: Request, body: Valid[Body[ProjectCreate]]) -> Response:
+        registration = ProjectRegistration(
+            key=body.key,
+            name=body.name,
+            team_id=body_id(body.team, "team", "/team"),
+            visibility=body.visibility or "organization",
+            remote_url=body.remote_url,
+            default_branch=body.default_branch,
+            stack=body.stack,
+            commands=body.commands,
+            tags=body.tags,
+        )
+        return await self._gateway.send(request, CreateProject(current_principal(), registration), _created)
+
+    @get_mapping("/projects:resolve")
+    @pre_authorize(READ)
+    async def resolve_project(
+        self,
+        key: QueryParam[str | None] = None,
+        remote: QueryParam[str | None] = None,
+        path: QueryParam[str | None] = None,
+    ) -> Response:
+        return json_answer(await self._queries.query(ResolveProject(current_principal(), key, remote, path)))
+
+    @get_mapping("/projects/{project_id}")
+    @pre_authorize(READ)
+    async def get_project(self, project_id: PathVar[str]) -> Response:
+        body = await self._queries.query(GetProject(current_principal(), path_id(project_id, "prj", "project")))
+        return json_answer(body, version=body["version"])
+
+    @patch_mapping("/projects/{project_id}")
+    @pre_authorize(WORK)
+    async def update_project(
+        self,
+        request: Request,
+        project_id: PathVar[str],
+        body: Valid[Body[ProjectUpdate]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = UpdateProject(
+            current_principal(),
+            path_id(project_id, "prj", "project"),
+            project_changes(body),
+            based_on(if_match, body.base_version),
+            body.reason,
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/projects/{project_id}:archive")
+    @pre_authorize(WORK)
+    async def archive_project(self, request: Request, project_id: PathVar[str]) -> Response:
+        command = ArchiveProject(current_principal(), path_id(project_id, "prj", "project"), archived=True)
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/projects/{project_id}:unarchive")
+    @pre_authorize(WORK)
+    async def unarchive_project(self, request: Request, project_id: PathVar[str]) -> Response:
+        command = ArchiveProject(current_principal(), path_id(project_id, "prj", "project"), archived=False)
+        return await self._gateway.send(request, command, _versioned)
+
+    # -- sources and grants --------------------------------------------------------------------------------------
+
+    @get_mapping("/projects/{project_id}/sources")
+    @pre_authorize(READ)
+    async def list_bindings(self, project_id: PathVar[str]) -> Response:
+        query = ListBindings(current_principal(), path_id(project_id, "prj", "project"))
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/projects/{project_id}/sources")
+    @pre_authorize(WORK)
+    async def bind_source(self, request: Request, project_id: PathVar[str], body: Valid[Body[SourceBind]]) -> Response:
+        if body.kind not in SOURCE_KINDS:
+            raise _not_yet("/kind")
+        for name in ("provider", "name", "base_uri"):
+            if getattr(body, name) is not None:
+                raise _not_yet(f"/{name}")
+        command = BindSource(
+            current_principal(), path_id(project_id, "prj", "project"), body.url, body.kind, body.path_prefix
+        )
+        return await self._gateway.send(request, command, lambda answer: Answer(answer, 201))
+
+    @delete_mapping("/projects/{project_id}/sources/{binding_id}")
+    @pre_authorize(WORK)
+    async def unbind_source(self, request: Request, project_id: PathVar[str], binding_id: PathVar[str]) -> Response:
+        command = UnbindSource(
+            current_principal(), path_id(project_id, "prj", "project"), path_id(binding_id, "bnd", "binding")
+        )
+        return await self._gateway.send(request, command, _no_content)
+
+    @get_mapping("/projects/{project_id}/grants")
+    @pre_authorize(READ)
+    async def list_project_grants(self, project_id: PathVar[str]) -> Response:
+        query = ListProjectGrants(current_principal(), path_id(project_id, "prj", "project"))
+        return json_answer(await self._queries.query(query))
+
+    @put_mapping("/projects/{project_id}/grants/{member_id}")
+    @pre_authorize(WORK)
+    async def put_project_grant(
+        self, request: Request, project_id: PathVar[str], member_id: PathVar[str], body: Valid[Body[ProjectGrantPut]]
+    ) -> Response:
+        command = PutProjectGrant(
+            current_principal(),
+            path_id(project_id, "prj", "project"),
+            path_id(member_id, "mbr", "member"),
+            body.role,
+            body.reason,
+        )
+        return await self._gateway.send(request, command, Answer)
+
+    @delete_mapping("/projects/{project_id}/grants/{member_id}")
+    @pre_authorize(WORK)
+    async def delete_project_grant(
+        self, request: Request, project_id: PathVar[str], member_id: PathVar[str]
+    ) -> Response:
+        command = DeleteProjectGrant(
+            current_principal(), path_id(project_id, "prj", "project"), path_id(member_id, "mbr", "member")
+        )
+        return await self._gateway.send(request, command, _no_content)
+
+    # -- the note ------------------------------------------------------------------------------------------------
+
+    @get_mapping("/projects/{project_id}/note")
+    @pre_authorize(READ)
+    async def get_note(self, project_id: PathVar[str], format: QueryParam[str | None] = None) -> Response:
+        if format not in (None, "json"):
+            raise ValidationFailed(
+                "The note answers JSON here; its Markdown form is the project report's.",
+                errors=[("/query/format", "json")],
+            )
+        query = GetNote(current_principal(), path_id(project_id, "prj", "project"))
+        return json_answer(await self._queries.query(query))
+
+    @put_mapping("/projects/{project_id}/note/sections/{section}")
+    @pre_authorize(WORK)
+    async def update_note_section(
+        self,
+        request: Request,
+        project_id: PathVar[str],
+        section: PathVar[str],
+        body: Valid[Body[NoteSectionUpdate]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = UpdateNoteSection(
+            current_principal(),
+            path_id(project_id, "prj", "project"),
+            section,
+            body.text,
+            body.reason,
+            based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    # -- policies ------------------------------------------------------------------------------------------------
+
+    @get_mapping("/projects/{project_id}/policy")
+    @pre_authorize(READ)
+    async def get_project_policy(self, project_id: PathVar[str]) -> Response:
+        body = await self._queries.query(GetProjectPolicy(current_principal(), path_id(project_id, "prj", "project")))
+        return json_answer(body, version=body["version"])
+
+    @put_mapping("/projects/{project_id}/policy")
+    @pre_authorize(ADMIN)
+    async def put_project_policy(
+        self,
+        request: Request,
+        project_id: PathVar[str],
+        body: Valid[Body[PolicyPut]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = PutProjectPolicy(
+            current_principal(),
+            path_id(project_id, "prj", "project"),
+            body.document,
+            body.reason,
+            based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @get_mapping("/projects/{project_id}/policy/versions")
+    @pre_authorize(READ)
+    async def list_policy_versions(
+        self, project_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+    ) -> Response:
+        query = ListPolicyVersions(current_principal(), path_id(project_id, "prj", "project"), limit, cursor)
+        return json_answer(await self._queries.query(query))
+
+    @get_mapping("/policy-defaults")
+    @pre_authorize(READ)
+    async def get_policy_defaults(self) -> Response:
+        body = await self._queries.query(GetPolicyDefaults(current_principal()))
+        return json_answer(body, version=body["version"])
+
+    @put_mapping("/policy-defaults")
+    @pre_authorize(ORG_ADMIN)
+    async def put_policy_defaults(
+        self, request: Request, body: Valid[Body[PolicyPut]], if_match: Header[str | None] = None
+    ) -> Response:
+        command = PutPolicyDefaults(
+            current_principal(), body.document, body.reason, based_on(if_match, body.base_version)
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @get_mapping("/projects/{project_id}/delivery-policy")
+    @pre_authorize(READ)
+    async def get_delivery_policy(self, project_id: PathVar[str]) -> Response:
+        query = GetDeliveryPolicy(current_principal(), project_id=path_id(project_id, "prj", "project"))
+        body = await self._queries.query(query)
+        return json_answer(body, version=body["version"])
+
+    @put_mapping("/projects/{project_id}/delivery-policy")
+    @pre_authorize(WORK)
+    async def put_delivery_policy(
+        self,
+        request: Request,
+        project_id: PathVar[str],
+        body: Valid[Body[DeliveryPolicyPut]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = PutDeliveryPolicy(
+            current_principal(),
+            body.document,
+            body.reason,
+            based_on(if_match, body.base_version),
+            project_id=path_id(project_id, "prj", "project"),
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/operations")
+    @pre_authorize(WORK)
+    async def report_operation(self, request: Request, body: Valid[Body[OperationReport]]) -> Response:
+        command = ReportOperation(
+            current_principal(), body.kind, body.target, body_id(body.project, "prj", "/project"), body.at
+        )
+        return await self._gateway.send(request, command, _no_content)
+
+    # -- initiatives ---------------------------------------------------------------------------------------------
+
+    @get_mapping("/initiatives")
+    @pre_authorize(READ)
+    async def list_initiatives(
+        self,
+        status: QueryParam[str | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+    ) -> Response:
+        return json_answer(await self._queries.query(ListInitiatives(current_principal(), limit, cursor, status)))
+
+    @post_mapping("/initiatives")
+    @pre_authorize(WORK)
+    async def create_initiative(self, request: Request, body: Valid[Body[InitiativeCreate]]) -> Response:
+        command = CreateInitiative(
+            current_principal(),
+            body.slug,
+            body.name,
+            body_ids(body.projects, "prj", "/projects"),
+            body.goal,
+            body.scope_in,
+            body.scope_out,
+        )
+        return await self._gateway.send(request, command, _created)
+
+    @get_mapping("/initiatives/{initiative_id}")
+    @pre_authorize(READ)
+    async def get_initiative(self, initiative_id: PathVar[str]) -> Response:
+        query = GetInitiative(current_principal(), path_id(initiative_id, "ini", "initiative"))
+        body = await self._queries.query(query)
+        return json_answer(body, version=body["version"])
+
+    @patch_mapping("/initiatives/{initiative_id}")
+    @pre_authorize(WORK)
+    async def update_initiative(
+        self,
+        request: Request,
+        initiative_id: PathVar[str],
+        body: Valid[Body[InitiativeUpdate]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        def kept(value: str | None) -> Any:
+            return value if value is not None else UNSET
+
+        command = UpdateInitiative(
+            current_principal(),
+            path_id(initiative_id, "ini", "initiative"),
+            body.reason,
+            based_on(if_match, body.base_version),
+            name=kept(body.name),
+            status=kept(body.status),
+            goal=kept(body.goal),
+            scope_in=kept(body.scope_in),
+            scope_out=kept(body.scope_out),
+            current_state=kept(body.current_state),
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/initiatives/{initiative_id}/projects")
+    @pre_authorize(WORK)
+    async def join_initiative(
+        self, request: Request, initiative_id: PathVar[str], body: Valid[Body[InitiativeJoin]]
+    ) -> Response:
+        project_id = body_id(body.project, "prj", "/project")
+        assert project_id is not None  # noqa: S101 - required by the body model
+        command = JoinInitiative(
+            current_principal(), path_id(initiative_id, "ini", "initiative"), project_id, body.reason
+        )
+        return await self._gateway.send(request, command, _created)
+
+    @delete_mapping("/initiatives/{initiative_id}/projects/{project_id}")
+    @pre_authorize(WORK)
+    async def leave_initiative(
+        self, request: Request, initiative_id: PathVar[str], project_id: PathVar[str]
+    ) -> Response:
+        command = LeaveInitiative(
+            current_principal(), path_id(initiative_id, "ini", "initiative"), path_id(project_id, "prj", "project")
+        )
+        return await self._gateway.send(request, command, _no_content)
+
+    @put_mapping("/initiatives/{initiative_id}/workstreams/{project_id}")
+    @pre_authorize(WORK)
+    async def put_workstream(
+        self,
+        request: Request,
+        initiative_id: PathVar[str],
+        project_id: PathVar[str],
+        body: Valid[Body[WorkstreamPut]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = PutWorkstream(
+            current_principal(),
+            path_id(initiative_id, "ini", "initiative"),
+            path_id(project_id, "prj", "project"),
+            body.state,
+            based_on(if_match, body.base_version),
+            owner_member_id=body_id(body.owner, "mbr", "/owner"),
+            next_step=body.next_step,
+            reason=body.reason,
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/initiatives/{initiative_id}/contracts")
+    @pre_authorize(WORK)
+    async def create_initiative_contract(
+        self, request: Request, initiative_id: PathVar[str], body: Valid[Body[InitiativeContractWrite]]
+    ) -> Response:
+        command = self._contract(initiative_id, body, None, None)
+        return await self._gateway.send(request, command, _created)
+
+    @put_mapping("/initiatives/{initiative_id}/contracts/{contract_id}")
+    @pre_authorize(WORK)
+    async def update_initiative_contract(
+        self,
+        request: Request,
+        initiative_id: PathVar[str],
+        contract_id: PathVar[str],
+        body: Valid[Body[InitiativeContractWrite]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = self._contract(initiative_id, body, contract_id, based_on(if_match, body.base_version))
+        return await self._gateway.send(request, command, _versioned)
+
+    @staticmethod
+    def _contract(
+        initiative_id: str, body: InitiativeContractWrite, contract_id: str | None, version: int | None
+    ) -> WriteInitiativeContract:
+        owner = body_id(body.owner_project, "prj", "/owner_project")
+        assert owner is not None  # noqa: S101 - required by the body model
+        return WriteInitiativeContract(
+            current_principal(),
+            path_id(initiative_id, "ini", "initiative"),
+            body.kind,
+            body.name,
+            body.version_label,
+            owner,
+            body.description,
+            contract_id=path_id(contract_id, "icn", "contract") if contract_id is not None else None,
+            based_on=version,
+            reason=body.reason,
+        )
+
+    @post_mapping("/initiatives/{initiative_id}/risks")
+    @pre_authorize(WORK)
+    async def create_risk(
+        self, request: Request, initiative_id: PathVar[str], body: Valid[Body[RiskWrite]]
+    ) -> Response:
+        return await self._gateway.send(request, self._risk(initiative_id, body, None, None), _created)
+
+    @put_mapping("/initiatives/{initiative_id}/risks/{risk_id}")
+    @pre_authorize(WORK)
+    async def update_risk(
+        self,
+        request: Request,
+        initiative_id: PathVar[str],
+        risk_id: PathVar[str],
+        body: Valid[Body[RiskWrite]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = self._risk(initiative_id, body, risk_id, based_on(if_match, body.base_version))
+        return await self._gateway.send(request, command, _versioned)
+
+    @staticmethod
+    def _risk(initiative_id: str, body: RiskWrite, risk_id: str | None, version: int | None) -> WriteRisk:
+        return WriteRisk(
+            current_principal(),
+            path_id(initiative_id, "ini", "initiative"),
+            body.title,
+            body.likelihood,
+            body.impact,
+            body.status,
+            body.mitigation,
+            risk_id=path_id(risk_id, "rsk", "risk") if risk_id is not None else None,
+            based_on=version,
+            reason=body.reason,
+        )
+
+    @get_mapping("/initiatives/{initiative_id}/delivery-policy")
+    @pre_authorize(READ)
+    async def get_initiative_delivery_policy(self, initiative_id: PathVar[str]) -> Response:
+        query = GetDeliveryPolicy(current_principal(), initiative_id=path_id(initiative_id, "ini", "initiative"))
+        body = await self._queries.query(query)
+        return json_answer(body, version=body["version"])
+
+    @put_mapping("/initiatives/{initiative_id}/delivery-policy")
+    @pre_authorize(WORK)
+    async def put_initiative_delivery_policy(
+        self,
+        request: Request,
+        initiative_id: PathVar[str],
+        body: Valid[Body[DeliveryPolicyPut]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = PutDeliveryPolicy(
+            current_principal(),
+            body.document,
+            body.reason,
+            based_on(if_match, body.base_version),
+            initiative_id=path_id(initiative_id, "ini", "initiative"),
+        )
+        return await self._gateway.send(request, command, _versioned)

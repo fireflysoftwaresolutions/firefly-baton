@@ -344,6 +344,21 @@ class PortfolioService:
         await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
         return await self._d.bindings.live_for_project(principal.org_id, project_id)
 
+    async def binding_of_path(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, path: str
+    ) -> tuple[Binding, Source] | None:
+        """The live binding of the source whose prefix covers ``path`` (the longest one; ``""`` is the whole source)."""
+        source = await self._d.sources.get(org_id, source_id)
+        if source is None:
+            return None
+        binding = binding_for_path(await self._d.bindings.live_for_source(org_id, source_id), path or "/")
+        return (binding, source) if binding is not None else None
+
+    async def single_source(self, org_id: uuid.UUID, project_id: uuid.UUID) -> uuid.UUID | None:
+        """The source of a project bound to exactly one, else None."""
+        bound = await self._d.bindings.live_for_project(org_id, project_id)
+        return bound[0].source.id if len(bound) == 1 else None
+
     async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
         """The project's git repositories, in the order they were bound (the first is where its merges land)."""
         bound = await self._d.bindings.live_for_project(org_id, project_id)
@@ -457,11 +472,13 @@ class PortfolioService:
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         now = await self._d.clock.now()
         if current is None:
-            current, events = NoteSection.write(principal.org_id, project_id, name, body, based_on, now, why)
+            current, events = NoteSection.write(
+                principal.org_id, project_id, name, body, based_on, now, why, by=principal.attribution()
+            )
             await self._d.notes.add(current)
         else:
             stored = current.version
-            events = current.revise(body, based_on=based_on, now=now, reason=why)
+            events = current.revise(body, based_on=based_on, now=now, reason=why, by=principal.attribution())
             await self._d.notes.save(current, based_on=stored)
         await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
         if self._d.mentions is not None and text:
@@ -527,7 +544,7 @@ class PortfolioService:
             document,
             based_on=based_on,
             reason=why,
-            member_id=principal.member_id,
+            by=principal.attribution(),
             now=await self._d.clock.now(),
             version_id=uuid7(),
         )
@@ -562,7 +579,7 @@ class PortfolioService:
         current = await self._defaults(principal.org_id)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         revised, events = current.revise(
-            document, based_on=based_on, reason=why, member_id=principal.member_id, now=now, version_id=uuid7()
+            document, based_on=based_on, reason=why, by=principal.attribution(), now=now, version_id=uuid7()
         )
         await self._d.policies.add(revised)
         await self._record(principal, ChainRef.organization(principal.org_id), events, project_id=None)
@@ -662,6 +679,13 @@ class PortfolioService:
         member = any(w.project_id in roles and roles[w.project_id].at_least(ProjectRole.CONTRIBUTOR) for w in members)
         progress = await self._d.progress.initiative_progress(org_id, initiative.id) if self._d.progress else None
         return InitiativeView(initiative, members, contracts, risks, member, progress)
+
+    async def project_views(self, principal: Principal, project_ids: Collection[uuid.UUID]) -> list[ProjectView]:
+        """The projects among ``project_ids`` the caller may see, with its role and their team names, in batch."""
+        roles = await self.access.roles(principal)
+        found = await self._d.projects.many(principal.org_id, [p for p in project_ids if p in roles])
+        names = await self._d.directory.team_names(principal.org_id, {p.team_id for p in found.values()})
+        return [ProjectView(p, roles[p.id], names.get(p.team_id)) for p in found.values()]
 
     async def projects_by_id(
         self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]

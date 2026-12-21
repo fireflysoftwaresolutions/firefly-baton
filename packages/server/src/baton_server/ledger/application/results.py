@@ -342,12 +342,17 @@ class ResultService:
     # -- approvals -----------------------------------------------------------------------------------------------
 
     async def _rules(self, principal: Principal, result: Result) -> ApprovalRules:
-        policy = (await self._portfolio.effective_policy(principal.org_id, result.project_id)).values
-        approvals = policy.get("approvals", {})
         kind_of_work: str | None = None
         if result.step_id is not None or result.activity_id is not None:
             site = await self._execution.site(principal, activity_id=result.activity_id, step_id=result.step_id)
             kind_of_work = site.kind_of_work if site is not None else None
+        return await self._policy_rules(principal, result.project_id, kind_of_work)
+
+    async def _policy_rules(
+        self, principal: Principal, project_id: uuid.UUID | None, kind_of_work: str | None
+    ) -> ApprovalRules:
+        policy = (await self._portfolio.effective_policy(principal.org_id, project_id)).values
+        approvals = policy.get("approvals", {})
         return ApprovalRules(
             single_member_organization=await self._directory.active_members(principal.org_id) == 1,
             single_member_self_approval=bool(approvals.get("single_member_self_approval", True)),
@@ -436,6 +441,52 @@ class ResultService:
             [(NodeRef.of(NodeType.APPROVAL, approval.id), Relation.APPROVES, target_ref)],
         )
         return approval
+
+    async def approve_step(
+        self,
+        principal: Principal,
+        *,
+        step_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        producer: Producer,
+        verdict: Verdict,
+        evidence: Sequence[uuid.UUID],
+        reason: str | None,
+        covers_version: int | None,
+        session_id: uuid.UUID | None,
+    ) -> ApprovalView:
+        """Execution's ``approveStep``: R33.6 and R33.8 with the project's policy and the step's kind of work, then the
+        approval and its ``approval.recorded`` entry, with the approver's whole attribution."""
+        require_scope(principal, Scope.LEDGER)
+        approver = await self.acting(principal, session_id)
+        flagged = self_approved(approver, producer, await self._policy_rules(principal, project_id, kind_of_work))
+        approval, drafts = Approval.record(
+            id=uuid7(),
+            org_id=principal.org_id,
+            target_kind=TargetKind.STEP,
+            target_id=step_id,
+            verdict=verdict,
+            approver=approver,
+            now=await self._clock.now(),
+            self_approved_single_member=flagged,
+            covers_version=covers_version,
+            evidence=list(evidence),
+            reason=await self._text(principal, "reason", reason, REASON_LIMIT),
+        )
+        await self._approvals.add(approval)
+        entries = await self._record(principal.org_id, project_id, drafts, approver)
+        step = NodeRef.of(NodeType.STEP, step_id)
+        await self._edges(
+            principal.org_id,
+            project_id,
+            entry_of(entries, "approval.recorded", approval.id),
+            [(NodeRef.of(NodeType.APPROVAL, approval.id), Relation.APPROVES, step)],
+        )
+        return ApprovalView(approval, encode("stp", step_id))
+
+    async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> list[str]:
+        return list(await self._results.commit_shas_of_session(org_id, session_id, limit))
 
     # -- merges and team views -----------------------------------------------------------------------------------
 

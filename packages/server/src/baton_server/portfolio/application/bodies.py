@@ -1,0 +1,356 @@
+"""The portfolio's records as the contract writes them (``Project``, ``ProjectResolution``, ``SourceBinding``,
+``ProjectGrant``, ``Note``, ``NoteSection``, ``Policy``, ``DeliveryPolicy``, ``Initiative``, ``Workstream``,
+``InitiativeContract``, ``Risk``), shared by REST and MCP.
+
+Each answer reads the references it names in one batch (``References.book``) and the project keys it names in
+one more; free text comes as ``AuthoredText`` with the frame agents receive.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from pyfly.container import service
+
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import encode
+from baton_server.portfolio.application.ports import BoundSource, NoteFacts
+from baton_server.portfolio.application.services import (
+    InitiativeView,
+    NoteView,
+    PolicyView,
+    PortfolioService,
+    ProjectView,
+    Resolution,
+)
+from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.delivery import DeliveryPolicy
+from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk, Workstream
+from baton_server.portfolio.domain.notes import NoteSection
+from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.references import ReferenceBook, References
+from baton_server.shared.kernel.text import frame
+
+type Body = dict[str, Any]
+
+TEXT_LIMIT = 50_000
+
+
+def _id(prefix: str, value: uuid.UUID | None) -> str | None:
+    return encode(prefix, value) if value is not None else None
+
+
+def _authored(text: TextField | None, book: ReferenceBook) -> Body | None:
+    if text is None:
+        return None
+    author = book.member(text.author_member_id)
+    name = str(author["display_name"]) if author is not None else "unknown"
+    return {"text": text.text, "author": author, "framed": frame(text.text, name, None, TEXT_LIMIT)}
+
+
+def _authors(texts: Iterable[TextField | None]) -> list[uuid.UUID]:
+    return [text.author_member_id for text in texts if text is not None and text.author_member_id is not None]
+
+
+def generated_body(facts: NoteFacts) -> Body:
+    return {
+        "branches": list(facts.branches),
+        "open_items": facts.open_items,
+        "now_items": facts.now_items,
+        "live_sessions": facts.live_sessions,
+        "active_claims": facts.active_claims,
+        "latest_commits": list(facts.latest_commits),
+    }
+
+
+def project_body(view: ProjectView) -> Body:
+    project = view.project
+    return {
+        "id": encode("prj", project.id),
+        "key": project.key,
+        "name": project.name,
+        "team": {"id": encode("team", project.team_id), "name": view.team_name or ""},
+        "visibility": project.visibility.value,
+        "status": project.status.value,
+        "priority": project.priority.value,
+        "milestone": project.milestone,
+        "due_date": project.due_date.isoformat() if project.due_date is not None else None,
+        "tags": list(project.tags),
+        "stack": list(project.stack),
+        "commands": dict(project.commands),
+        "remote_url": project.remote_url,
+        "default_branch": project.default_branch,
+        "your_role": view.role.value,
+        "imported": project.imported,
+        "created_at": format_time(project.created_at),
+        "version": project.version,
+    }
+
+
+def binding_body(bound: BoundSource) -> Body:
+    source = bound.source
+    return {
+        "id": encode("bnd", bound.binding.id),
+        "project": encode("prj", bound.binding.project_id),
+        "source": {
+            "id": encode("src", source.id),
+            "kind": source.kind.value,
+            "normalized_url": source.normalized_url,
+            "display_url": source.display_url,
+        },
+        "path_prefix": bound.binding.path_prefix,
+        "created_at": format_time(bound.binding.created_at),
+    }
+
+
+def delivery_body(policy: DeliveryPolicy, book: ReferenceBook | None = None) -> Body:
+    body: Body = {
+        "scope": {"project": _id("prj", policy.project_id), "initiative": _id("ini", policy.initiative_id)},
+        "version": policy.version,
+        "document": dict(policy.document),
+        "sha256": policy.sha256,
+        "imported": policy.imported,
+        "created_at": format_time(policy.created_at),
+    }
+    if policy.reason is not None and book is not None:
+        body["reason"] = _authored(policy.reason, book)
+    return body
+
+
+@service
+class PortfolioBodies:
+    def __init__(self, references: References, portfolio: PortfolioService) -> None:
+        self._references = references
+        self._portfolio = portfolio
+
+    # -- projects ------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def project(view: ProjectView) -> Body:
+        return project_body(view)
+
+    @staticmethod
+    def project_page(page: Page[ProjectView]) -> Body:
+        return {"items": [project_body(view) for view in page.items], "next_cursor": page.next_cursor}
+
+    @staticmethod
+    def resolution(found: Resolution) -> Body:
+        body: Body = {
+            "project": project_body(found.project) if found.project is not None else None,
+            "coordinated": found.coordinated,
+        }
+        if found.source is not None:
+            source = found.source
+            body["source"] = {
+                "id": encode("src", source.id),
+                "kind": source.kind.value,
+                "normalized_url": source.normalized_url,
+                "display_url": source.display_url,
+            }
+            body["binding"] = binding_body(BoundSource(found.binding, source)) if found.binding is not None else None
+        return body
+
+    @staticmethod
+    def bindings(bound: Sequence[BoundSource]) -> list[Body]:
+        return [binding_body(item) for item in bound]
+
+    async def grants(self, org_id: uuid.UUID, grants: Sequence[ProjectGrant]) -> list[Body]:
+        book = await self._references.book(
+            org_id, members=[g.member_id for g in grants] + [g.granted_by for g in grants]
+        )
+        bodies: list[Body] = []
+        for grant in grants:
+            member = book.member(grant.member_id)
+            if member is None:
+                continue
+            body: Body = {"member": member, "role": grant.role.value, "granted_at": format_time(grant.granted_at)}
+            granted_by = book.member(grant.granted_by)
+            if granted_by is not None:
+                body["granted_by"] = granted_by
+            bodies.append(body)
+        return bodies
+
+    # -- the note and the policies -------------------------------------------------------------------------------
+
+    async def note(self, org_id: uuid.UUID, view: NoteView) -> Body:
+        book = await self._references.book(
+            org_id,
+            attributions=[s.updated_by for s in view.sections if s.updated_by is not None],
+            members=_authors(s.text for s in view.sections),
+        )
+        return {
+            "project": encode("prj", view.project_id),
+            "sections": [self._section(section, book) for section in view.sections],
+            "generated": generated_body(view.facts),
+        }
+
+    async def section(self, section: NoteSection) -> Body:
+        attributions = [section.updated_by] if section.updated_by is not None else []
+        book = await self._references.book(section.org_id, attributions=attributions, members=_authors([section.text]))
+        return self._section(section, book)
+
+    @staticmethod
+    def _section(section: NoteSection, book: ReferenceBook) -> Body:
+        text = _authored(section.text, book)
+        return {
+            "section": section.section.value,
+            "text": text,
+            "version": section.version,
+            "updated_at": format_time(section.updated_at),
+            "updated_by": book.attribution(section.updated_by, section.updated_at)
+            if section.updated_by is not None
+            else None,
+        }
+
+    async def policy(self, org_id: uuid.UUID, view: PolicyView) -> Body:
+        version = view.version
+        book = await self._references.book(
+            org_id,
+            attributions=[version.created_by] if version.created_by is not None else [],
+            members=_authors([version.reason]),
+        )
+        return self._policy(view.project_id, version, view.effective, view.overrides, book)
+
+    async def policy_page(self, org_id: uuid.UUID, project_id: uuid.UUID, page: Page[PolicyVersion]) -> Body:
+        book = await self._references.book(
+            org_id,
+            attributions=[v.created_by for v in page.items if v.created_by is not None],
+            members=_authors(v.reason for v in page.items),
+        )
+        effective = (await self._portfolio.effective_policy(org_id, project_id)).values
+        items = [self._policy(project_id, v, effective, sorted(v.document), book) for v in page.items]
+        return {"items": items, "next_cursor": page.next_cursor}
+
+    @staticmethod
+    def _policy(
+        project_id: uuid.UUID | None,
+        version: PolicyVersion,
+        effective: dict[str, Any],
+        overrides: Sequence[str],
+        book: ReferenceBook,
+    ) -> Body:
+        body: Body = {
+            "project": _id("prj", project_id),
+            "version": version.version,
+            "document": dict(version.document) if project_id is None else {**effective, **version.document},
+            "effective": dict(effective),
+            "overrides": list(overrides),
+            "created_at": format_time(version.created_at),
+        }
+        if version.reason is not None:
+            body["reason"] = _authored(version.reason, book)
+        if version.created_by is not None:
+            body["created_by"] = book.attribution(version.created_by, version.created_at)
+        return body
+
+    async def delivery(self, policy: DeliveryPolicy) -> Body:
+        book = await self._references.book(policy.org_id, members=_authors([policy.reason]))
+        return delivery_body(policy, book)
+
+    # -- initiatives ---------------------------------------------------------------------------------------------
+
+    async def initiatives(self, org_id: uuid.UUID, views: Sequence[InitiativeView]) -> list[Body]:
+        texts: list[TextField | None] = []
+        members: list[uuid.UUID] = []
+        project_ids: set[uuid.UUID] = set()
+        for view in views:
+            initiative = view.initiative
+            texts += [initiative.goal, initiative.scope_in, initiative.scope_out, initiative.current_state]
+            texts += [w.next_step for w in view.workstreams] + [c.description for c in view.contracts]
+            texts += [r.mitigation for r in view.risks]
+            members += [w.owner_member_id for w in view.workstreams if w.owner_member_id is not None]
+            project_ids |= {w.project_id for w in view.workstreams}
+        book = await self._references.book(org_id, members=members + _authors(texts))
+        keys = {p.id: p.key for p in (await self._portfolio.projects_by_id(org_id, project_ids)).values()}
+        return [self._initiative(view, book, keys) for view in views]
+
+    async def initiative(self, view: InitiativeView) -> Body:
+        return (await self.initiatives(view.initiative.org_id, [view]))[0]
+
+    async def initiative_page(self, org_id: uuid.UUID, page: Page[InitiativeView]) -> Body:
+        return {"items": await self.initiatives(org_id, page.items), "next_cursor": page.next_cursor}
+
+    def _initiative(self, view: InitiativeView, book: ReferenceBook, keys: dict[uuid.UUID, str]) -> Body:
+        initiative = view.initiative
+        body: Body = {
+            "id": encode("ini", initiative.id),
+            "slug": initiative.slug,
+            "name": initiative.name,
+            "status": initiative.status.value,
+            "goal": _authored(initiative.goal, book),
+            "scope_in": _authored(initiative.scope_in, book),
+            "scope_out": _authored(initiative.scope_out, book),
+            "current_state": _authored(initiative.current_state, book),
+            "workstreams": [self._workstream(w, book, keys) for w in view.workstreams if w.project_id in keys],
+            "contracts": [self._contract(c, book) for c in view.contracts],
+            "risks": [self._risk(r, book) for r in view.risks],
+            "your_role": "member" if view.member else "viewer",
+            "version": initiative.version,
+        }
+        if view.progress is not None:
+            body["progress"] = {"items_open": view.progress.items_open, "items_done": view.progress.items_done}
+        return body
+
+    async def workstream(self, workstream: Workstream) -> Body:
+        book = await self._references.book(
+            workstream.org_id,
+            members=([workstream.owner_member_id] if workstream.owner_member_id else [])
+            + _authors([workstream.next_step]),
+        )
+        found = await self._portfolio.projects_by_id(workstream.org_id, [workstream.project_id])
+        return self._workstream(workstream, book, {p.id: p.key for p in found.values()})
+
+    @staticmethod
+    def _workstream(workstream: Workstream, book: ReferenceBook, keys: dict[uuid.UUID, str]) -> Body:
+        return {
+            "project": {"id": encode("prj", workstream.project_id), "key": keys[workstream.project_id]},
+            "owner": book.member(workstream.owner_member_id),
+            "state": workstream.state.value,
+            "next_step": _authored(workstream.next_step, book),
+            "version": workstream.version,
+        }
+
+    async def contract(self, contract: InitiativeContract) -> Body:
+        book = await self._references.book(contract.org_id, members=_authors([contract.description]))
+        return self._contract(contract, book)
+
+    @staticmethod
+    def _contract(contract: InitiativeContract, book: ReferenceBook) -> Body:
+        return {
+            "id": encode("icn", contract.id),
+            "kind": contract.kind.value,
+            "name": contract.name,
+            "version_label": contract.version_label,
+            "owner_project": encode("prj", contract.owner_project_id),
+            "description": _authored(contract.description, book),
+            "version": contract.version,
+        }
+
+    async def risk(self, risk: Risk) -> Body:
+        book = await self._references.book(risk.org_id, members=_authors([risk.mitigation]))
+        return risk_body(risk, book)
+
+    @staticmethod
+    def _risk(risk: Risk, book: ReferenceBook) -> Body:
+        return risk_body(risk, book)
+
+
+def risk_authors(risks: Iterable[Risk]) -> list[uuid.UUID]:
+    """The authors a page of risks names, for its ``References.book``."""
+    return _authors(risk.mitigation for risk in risks)
+
+
+def risk_body(risk: Risk, book: ReferenceBook) -> Body:
+    return {
+        "id": encode("rsk", risk.id),
+        "title": risk.title,
+        "likelihood": risk.likelihood.value,
+        "impact": risk.impact.value,
+        "status": risk.status.value,
+        "mitigation": _authored(risk.mitigation, book),
+        "version": risk.version,
+    }

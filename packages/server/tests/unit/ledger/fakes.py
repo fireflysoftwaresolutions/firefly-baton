@@ -34,7 +34,7 @@ def _after[T](rows: list[T], page: PageRequest, key: str = "id") -> list[T]:
     if page.after is None:
         return rows
     ids = [getattr(row, key) for row in rows]
-    return rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+    return rows[ids.index(page.after.id) + 1 :] if page.after.id is not None and page.after.id in ids else rows
 
 
 class MemoryResults:
@@ -67,6 +67,14 @@ class MemoryResults:
             raise StaleVersion(stored.version)
         self.rows[result.id] = copy.deepcopy(result)
 
+    async def commit_shas_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int) -> Sequence[str]:
+        commits = [
+            r
+            for r in self.rows.values()
+            if r.kind is ResultKind.COMMIT and r.session_id == session_id and r.superseded_by_result_id is None
+        ]
+        return [r.details.sha or "" for r in sorted(commits, key=lambda r: (r.recorded_at, r.id))][:limit]
+
     async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Result]:
         return {i: copy.deepcopy(self.rows[i]) for i in result_ids if i in self.rows}
 
@@ -89,7 +97,7 @@ class MemoryResults:
 
         rows = sorted((r for r in self.rows.values() if keep(r)), key=lambda r: (r.recorded_at, r.id), reverse=True)
         rows = _after(rows, page)
-        return page_of(rows[: page.limit + 1], page, lambda r: Cursor(r.recorded_at.isoformat(), r.id))
+        return page_of(rows[: page.limit + 1], page, lambda r: Cursor((r.recorded_at.isoformat(),), r.id))
 
     async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
         live = [r for r in self.rows.values() if r.org_id == org_id and r.state is not ResultState.SUPERSEDED]
@@ -193,8 +201,8 @@ class MemoryGraph:
         rows = list(steps)
         if page.after is not None:
             ids = [s.edge.id for s in rows]
-            rows = rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
-        return page_of(rows[: page.limit + 1], page, lambda s: Cursor(s.depth, s.edge.id))
+            rows = rows[ids.index(page.after.id) + 1 :] if page.after.id is not None and page.after.id in ids else rows
+        return page_of(rows[: page.limit + 1], page, lambda s: Cursor((s.depth,), s.edge.id))
 
 
 class MemoryIntervals:

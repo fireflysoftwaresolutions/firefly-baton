@@ -1,0 +1,255 @@
+"""The ledger's records as the contract writes them (``Result``, ``ResultCheck``, ``Approval``, ``TraceEdge``,
+``TracePage``, ``AccountingTime``, ``EstimatesReport``), shared by REST and MCP.
+
+Each answer reads the references it names in one batch (``References.book``); free text comes as
+``AuthoredText`` with the frame agents receive. Ids are TypeIDs, details keep only the fields a kind has.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from pyfly.container import service
+
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import encode
+from baton_server.ledger.application.views import (
+    ApprovalView,
+    CheckView,
+    EdgeView,
+    EstimatesView,
+    ExportView,
+    NodeView,
+    ResultView,
+    TimeView,
+    TraceView,
+)
+from baton_server.ledger.domain.accounting import Figure
+from baton_server.ledger.domain.approvals import Approval
+from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.results import Result
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.references import ReferenceBook, References
+from baton_server.shared.kernel.text import frame
+
+type Body = dict[str, Any]
+
+SUMMARY_LIMIT = 2_000
+REASON_LIMIT = 2_000
+
+
+def _id(prefix: str, value: uuid.UUID | None) -> str | None:
+    return encode(prefix, value) if value is not None else None
+
+
+def _authored(text: TextField | None, book: ReferenceBook, limit: int) -> Body | None:
+    if text is None:
+        return None
+    author = book.member(text.author_member_id)
+    name = str(author["display_name"]) if author is not None else "unknown"
+    return {"text": text.text, "author": author, "framed": frame(text.text, name, None, limit)}
+
+
+def details_body(result: Result) -> Body:
+    """The kind's fields, with the repository and the commit author as TypeIDs."""
+    body = result.details.to_json()
+    if result.details.repository is not None:
+        body["repository"] = encode("src", result.details.repository)
+    if result.details.author is not None:
+        body["author"] = encode("mbr", result.details.author)
+    return body
+
+
+def check_body(check: Check, book: ReferenceBook) -> Body:
+    return {
+        "id": encode("chk", check.id),
+        "result": encode("res", check.result_id),
+        "command": check.command,
+        "outcome": check.outcome.value,
+        "output_sha256": check.output_sha256,
+        "summary": _authored(check.summary, book, SUMMARY_LIMIT),
+        "ran_by": book.attribution(_ran_by(check), check.ran_at),
+        "ran_at": format_time(check.ran_at),
+    }
+
+
+def _ran_by(check: Check) -> Attribution:
+    if check.ran_by is not None:
+        return check.ran_by
+    raise ValueError("a stored check names who ran it")
+
+
+def approval_body(approval: Approval, target_ref: str, book: ReferenceBook) -> Body:
+    return {
+        "id": encode("apr", approval.id),
+        "target_kind": approval.target_kind.value,
+        "target": target_ref,
+        "verdict": approval.verdict.value,
+        "covers_version": approval.covers_version,
+        "evidence": [encode("chk", check) for check in approval.evidence_check_ids],
+        "reason": _authored(approval.reason, book, REASON_LIMIT),
+        "approver": book.attribution(approval.approver, approval.created_at),
+        "self_approved_single_member": approval.self_approved_single_member,
+        "created_at": format_time(approval.created_at),
+    }
+
+
+def _figure(figure: Figure) -> Body:
+    return {
+        "wall_minutes": figure.wall_minutes,
+        "agent_minutes": figure.agent_minutes,
+        "suppressed": figure.suppressed,
+    }
+
+
+def _attributions(views: Iterable[ResultView]) -> list[Attribution]:
+    found: list[Attribution] = []
+    for view in views:
+        if view.result.producer is not None:
+            found.append(view.result.producer)
+        found.extend(check.ran_by for check in view.checks if check.ran_by is not None)
+        found.extend(approval.approval.approver for approval in view.approvals)
+    return found
+
+
+def _authors(views: Iterable[ResultView]) -> list[uuid.UUID]:
+    authors: list[uuid.UUID] = []
+    for view in views:
+        texts = [check.summary for check in view.checks] + [approval.approval.reason for approval in view.approvals]
+        authors.extend(text.author_member_id for text in texts if text is not None and text.author_member_id)
+    return authors
+
+
+@service
+class LedgerBodies:
+    def __init__(self, references: References) -> None:
+        self._references = references
+
+    async def results(self, org_id: uuid.UUID, views: Sequence[ResultView]) -> list[Body]:
+        book = await self._references.book(org_id, attributions=_attributions(views), members=_authors(views))
+        return [self._result(view, book) for view in views]
+
+    def _result(self, view: ResultView, book: ReferenceBook) -> Body:
+        result = view.result
+        return {
+            "id": encode("res", result.id),
+            "kind": result.kind.value,
+            "natural_key": result.natural_key,
+            "source": result.source.value,
+            "state": result.state.value,
+            "details": details_body(result),
+            "project": _id("prj", result.project_id),
+            "activity": _id("act", result.activity_id),
+            "step": _id("stp", result.step_id),
+            "item": view.item_human_id,
+            "attribution": book.attribution(result.producer, result.recorded_at)
+            if result.producer is not None
+            else None,
+            "unattributed": result.session_id is None,
+            "checks": [check_body(check, book) for check in view.checks],
+            "approvals": [approval_body(a.approval, a.target_ref, book) for a in view.approvals],
+            "superseded_by": _id("res", result.superseded_by_result_id),
+            "self_approved_single_member": result.self_approved_single_member,
+            "recorded_at": format_time(result.recorded_at),
+            "version": result.version,
+        }
+
+    async def result(self, view: ResultView) -> Body:
+        return (await self.results(view.result.org_id, [view]))[0]
+
+    async def result_page(self, org_id: uuid.UUID, page: Page[ResultView]) -> Body:
+        return {"items": await self.results(org_id, page.items), "next_cursor": page.next_cursor}
+
+    async def check(self, view: CheckView) -> Body:
+        check = view.check
+        authors = [check.summary.author_member_id] if check.summary and check.summary.author_member_id else []
+        attributions = [check.ran_by] if check.ran_by is not None else []
+        book = await self._references.book(check.org_id, attributions=attributions, members=authors)
+        return check_body(check, book)
+
+    async def approval(self, view: ApprovalView) -> Body:
+        approval = view.approval
+        reason = approval.reason
+        authors = [reason.author_member_id] if reason is not None and reason.author_member_id else []
+        book = await self._references.book(approval.org_id, attributions=[approval.approver], members=authors)
+        return approval_body(approval, view.target_ref, book)
+
+    @staticmethod
+    def edge(view: EdgeView) -> Body:
+        edge = view.edge
+        return {
+            "id": encode("tre", edge.id),
+            "from": str(edge.from_ref),
+            "relation": edge.relation.value,
+            "to": str(edge.to_ref),
+            "plan": edge.plan_ref,
+            "depth": view.depth,
+            "created_at": format_time(edge.created_at),
+        }
+
+    async def trace(self, org_id: uuid.UUID, view: TraceView) -> Body:
+        nodes = [view.start, *view.nodes]
+        attributions = [n.facts.attribution for n in nodes if n.facts is not None and n.facts.attribution is not None]
+        book = await self._references.book(org_id, attributions=attributions)
+        return {
+            "start": self._node(view.start, book),
+            "nodes": [self._node(node, book) for node in view.nodes],
+            "edges": [self.edge(edge) for edge in view.edges],
+            "next_cursor": view.next_cursor,
+        }
+
+    @staticmethod
+    def _node(node: NodeView, book: ReferenceBook) -> Body:
+        facts = node.facts
+        attribution = None
+        if facts is not None and facts.attribution is not None and facts.at is not None and not node.restricted:
+            attribution = book.attribution(facts.attribution, facts.at)
+        return {
+            "ref": str(node.ref),
+            "type": node.ref.type.value,
+            "label": node.label,
+            "state": node.state,
+            "attribution": attribution,
+            "unattributed": node.unattributed,
+            "restricted": node.restricted,
+        }
+
+    @staticmethod
+    def time(view: TimeView) -> Body:
+        body: Body = {
+            "scope": {"kind": view.scope.value, "id": view.scope_id},
+            "from": format_time(view.start),
+            "to": format_time(view.end),
+            "wall_minutes": view.total.wall_minutes,
+            "agent_minutes": view.total.agent_minutes,
+            "contributors": view.total.contributors,
+            "suppressed": view.total.suppressed,
+        }
+        if view.groups:
+            body["groups"] = [{"key": group.key, **_figure(group.figure)} for group in view.groups]
+        return body
+
+    @staticmethod
+    def estimates(view: EstimatesView) -> Body:
+        return {
+            "scope": view.scope,
+            "rows": [
+                {
+                    "ref": row.ref,
+                    "kind_of_work": row.kind_of_work,
+                    "estimate_minutes": row.estimate_minutes,
+                    "actual_minutes": row.actual_minutes,
+                    "ratio": row.ratio,
+                    "suppressed": row.suppressed,
+                }
+                for row in view.rows
+            ],
+        }
+
+    @staticmethod
+    def export(view: ExportView) -> Body:
+        return {"rows": [dict(row) for row in view.rows]}

@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.work.domain.comments import Comment
@@ -28,9 +29,7 @@ def comment() -> Comment:
         id=uuid.uuid4(),
         org_id=ORG,
         item_id=uuid.uuid4(),
-        author_member_id=ANA,
-        agent_id=None,
-        session_id=None,
+        attribution=Attribution(ORG, TrustLevel.DEVICE_CLI, member_id=ANA),
         text=words("@ben can you check the totals?"),
         mentions=(BEN,),
         now=NOW,
@@ -44,9 +43,7 @@ def test_a_comment_records_its_item_and_the_resolved_mentions() -> None:
         id=uuid.uuid4(),
         org_id=ORG,
         item_id=item_id,
-        author_member_id=ANA,
-        agent_id=None,
-        session_id=None,
+        attribution=Attribution(ORG, TrustLevel.DEVICE_CLI, member_id=ANA),
         text=words("@ben look"),
         mentions=(BEN,),
         now=NOW,
@@ -61,9 +58,7 @@ def test_a_comment_is_at_most_ten_thousand_characters() -> None:
             id=uuid.uuid4(),
             org_id=ORG,
             item_id=uuid.uuid4(),
-            author_member_id=ANA,
-            agent_id=None,
-            session_id=None,
+            attribution=Attribution(ORG, TrustLevel.DEVICE_CLI, member_id=ANA),
             text=words("x" * 10_001),
             mentions=(),
             now=NOW,

@@ -1,0 +1,432 @@
+"""The portfolio's command and query handlers on pyfly's buses.
+
+Each is one unit of work (commands in READ COMMITTED inside the command gateway's unit, queries read-only); the
+use case is the service's, and the handler renders its answer as the contract's body in the same unit.
+"""
+
+from __future__ import annotations
+
+from pyfly.container import service
+from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_handler
+from pyfly.data import Isolation, transactional
+
+from baton_server.portfolio.application.bodies import Body, PortfolioBodies, binding_body
+from baton_server.portfolio.application.commands import (
+    ArchiveProject,
+    BindSource,
+    CreateInitiative,
+    CreateProject,
+    DeleteProjectGrant,
+    GetDeliveryPolicy,
+    GetInitiative,
+    GetNote,
+    GetPolicyDefaults,
+    GetProject,
+    GetProjectPolicy,
+    JoinInitiative,
+    LeaveInitiative,
+    ListBindings,
+    ListInitiatives,
+    ListPolicyVersions,
+    ListProjectGrants,
+    ListProjects,
+    PutDeliveryPolicy,
+    PutPolicyDefaults,
+    PutProjectGrant,
+    PutProjectPolicy,
+    PutWorkstream,
+    ReportOperation,
+    ResolveProject,
+    UnbindSource,
+    UpdateInitiative,
+    UpdateNoteSection,
+    UpdateProject,
+    WriteInitiativeContract,
+    WriteRisk,
+)
+from baton_server.portfolio.application.services import PortfolioService
+from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk
+
+
+class _PortfolioHandler:
+    def __init__(self, portfolio: PortfolioService, bodies: PortfolioBodies) -> None:
+        super().__init__()
+        self._p = portfolio
+        self._bodies = bodies
+
+    async def _contract(self, m: WriteInitiativeContract) -> InitiativeContract:
+        if m.contract_id is None:
+            return await self._p.record_contract(
+                m.principal,
+                m.initiative_id,
+                kind=m.kind,
+                name=m.name,
+                version_label=m.version_label,
+                owner_project_id=m.owner_project_id,
+                description=m.description,
+            )
+        return await self._p.update_contract(
+            m.principal,
+            m.initiative_id,
+            m.contract_id,
+            kind=m.kind,
+            name=m.name,
+            version_label=m.version_label,
+            owner_project_id=m.owner_project_id,
+            description=m.description,
+            based_on=m.based_on,
+            reason=m.reason,
+        )
+
+    async def _risk(self, m: WriteRisk) -> Risk:
+        if m.risk_id is None:
+            return await self._p.record_risk(
+                m.principal,
+                m.initiative_id,
+                title=m.title,
+                likelihood=m.likelihood,
+                impact=m.impact,
+                status=m.status,
+                mitigation=m.mitigation,
+            )
+        return await self._p.update_risk(
+            m.principal,
+            m.initiative_id,
+            m.risk_id,
+            title=m.title,
+            likelihood=m.likelihood,
+            impact=m.impact,
+            status=m.status,
+            mitigation=m.mitigation,
+            based_on=m.based_on,
+            reason=m.reason,
+        )
+
+
+@command_handler
+@service
+class CreateProjectHandler(_PortfolioHandler, CommandHandler[CreateProject, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: CreateProject) -> Body:
+        return self._bodies.project(await self._p.register_project(m.principal, m.registration))
+
+
+@command_handler
+@service
+class UpdateProjectHandler(_PortfolioHandler, CommandHandler[UpdateProject, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UpdateProject) -> Body:
+        return self._bodies.project(
+            await self._p.update_project(m.principal, m.project_id, m.changes, m.based_on, m.reason)
+        )
+
+
+@command_handler
+@service
+class ArchiveProjectHandler(_PortfolioHandler, CommandHandler[ArchiveProject, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: ArchiveProject) -> Body:
+        return self._bodies.project(
+            await (self._p.archive_project if m.archived else self._p.unarchive_project)(m.principal, m.project_id)
+        )
+
+
+@command_handler
+@service
+class BindSourceHandler(_PortfolioHandler, CommandHandler[BindSource, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: BindSource) -> Body:
+        return binding_body(
+            await self._p.bind_source(m.principal, m.project_id, url=m.url, kind=m.kind, path_prefix=m.path_prefix)
+        )
+
+
+@command_handler
+@service
+class UnbindSourceHandler(_PortfolioHandler, CommandHandler[UnbindSource, None]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UnbindSource) -> None:
+        await self._p.unbind_source(m.principal, m.project_id, m.binding_id)
+
+
+@command_handler
+@service
+class PutProjectGrantHandler(_PortfolioHandler, CommandHandler[PutProjectGrant, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: PutProjectGrant) -> Body:
+        return (
+            await self._bodies.grants(
+                m.principal.org_id,
+                [await self._p.put_grant(m.principal, m.project_id, m.member_id, role=m.role, reason=m.reason)],
+            )
+        )[0]
+
+
+@command_handler
+@service
+class DeleteProjectGrantHandler(_PortfolioHandler, CommandHandler[DeleteProjectGrant, None]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: DeleteProjectGrant) -> None:
+        await self._p.delete_grant(m.principal, m.project_id, m.member_id)
+
+
+@command_handler
+@service
+class UpdateNoteSectionHandler(_PortfolioHandler, CommandHandler[UpdateNoteSection, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UpdateNoteSection) -> Body:
+        return await self._bodies.section(
+            await self._p.write_note_section(
+                m.principal, m.project_id, m.section, m.text, reason=m.reason, based_on=m.based_on
+            )
+        )
+
+
+@command_handler
+@service
+class PutProjectPolicyHandler(_PortfolioHandler, CommandHandler[PutProjectPolicy, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: PutProjectPolicy) -> Body:
+        return await self._bodies.policy(
+            m.principal.org_id,
+            await self._p.put_project_policy(
+                m.principal, m.project_id, m.document, reason=m.reason, based_on=m.based_on
+            ),
+        )
+
+
+@command_handler
+@service
+class PutPolicyDefaultsHandler(_PortfolioHandler, CommandHandler[PutPolicyDefaults, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: PutPolicyDefaults) -> Body:
+        return await self._bodies.policy(
+            m.principal.org_id,
+            await self._p.put_policy_defaults(m.principal, m.document, reason=m.reason, based_on=m.based_on),
+        )
+
+
+@command_handler
+@service
+class PutDeliveryPolicyHandler(_PortfolioHandler, CommandHandler[PutDeliveryPolicy, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: PutDeliveryPolicy) -> Body:
+        return await self._bodies.delivery(
+            await self._p.put_delivery_policy(
+                m.principal,
+                m.document,
+                reason=m.reason,
+                based_on=m.based_on,
+                project_id=m.project_id,
+                initiative_id=m.initiative_id,
+            )
+        )
+
+
+@command_handler
+@service
+class ReportOperationHandler(_PortfolioHandler, CommandHandler[ReportOperation, None]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: ReportOperation) -> None:
+        await self._p.report_operation(m.principal, kind=m.kind, target=m.target, project_id=m.project_id, at=m.at)
+
+
+@command_handler
+@service
+class CreateInitiativeHandler(_PortfolioHandler, CommandHandler[CreateInitiative, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: CreateInitiative) -> Body:
+        return await self._bodies.initiative(
+            await self._p.create_initiative(
+                m.principal,
+                slug=m.slug,
+                name=m.name,
+                project_ids=m.project_ids,
+                goal=m.goal,
+                scope_in=m.scope_in,
+                scope_out=m.scope_out,
+            )
+        )
+
+
+@command_handler
+@service
+class UpdateInitiativeHandler(_PortfolioHandler, CommandHandler[UpdateInitiative, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: UpdateInitiative) -> Body:
+        return await self._bodies.initiative(
+            await self._p.update_initiative(
+                m.principal,
+                m.initiative_id,
+                reason=m.reason,
+                based_on=m.based_on,
+                name=m.name,
+                status=m.status,
+                goal=m.goal,
+                scope_in=m.scope_in,
+                scope_out=m.scope_out,
+                current_state=m.current_state,
+            )
+        )
+
+
+@command_handler
+@service
+class JoinInitiativeHandler(_PortfolioHandler, CommandHandler[JoinInitiative, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: JoinInitiative) -> Body:
+        return await self._bodies.workstream(
+            await self._p.join_initiative(m.principal, m.initiative_id, m.project_id, reason=m.reason)
+        )
+
+
+@command_handler
+@service
+class LeaveInitiativeHandler(_PortfolioHandler, CommandHandler[LeaveInitiative, None]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: LeaveInitiative) -> None:
+        await self._p.leave_initiative(m.principal, m.initiative_id, m.project_id)
+
+
+@command_handler
+@service
+class PutWorkstreamHandler(_PortfolioHandler, CommandHandler[PutWorkstream, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: PutWorkstream) -> Body:
+        return await self._bodies.workstream(
+            await self._p.put_workstream(
+                m.principal,
+                m.initiative_id,
+                m.project_id,
+                state=m.state,
+                owner_member_id=m.owner_member_id,
+                next_step=m.next_step,
+                based_on=m.based_on,
+                reason=m.reason,
+            )
+        )
+
+
+@command_handler
+@service
+class WriteInitiativeContractHandler(_PortfolioHandler, CommandHandler[WriteInitiativeContract, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: WriteInitiativeContract) -> Body:
+        return await self._bodies.contract(await self._contract(m))
+
+
+@command_handler
+@service
+class WriteRiskHandler(_PortfolioHandler, CommandHandler[WriteRisk, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: WriteRisk) -> Body:
+        return await self._bodies.risk(await self._risk(m))
+
+
+@query_handler
+@service
+class ListProjectsHandler(_PortfolioHandler, QueryHandler[ListProjects, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListProjects) -> Body:
+        return self._bodies.project_page(
+            await self._p.list_projects(
+                m.principal, limit=m.limit, cursor=m.cursor, status=m.status, team_id=m.team_id, tag=m.tag, text=m.text
+            )
+        )
+
+
+@query_handler
+@service
+class GetProjectHandler(_PortfolioHandler, QueryHandler[GetProject, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetProject) -> Body:
+        return self._bodies.project(await self._p.project(m.principal, m.project_id))
+
+
+@query_handler
+@service
+class ResolveProjectHandler(_PortfolioHandler, QueryHandler[ResolveProject, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ResolveProject) -> Body:
+        return self._bodies.resolution(await self._p.resolve(m.principal, key=m.key, remote=m.remote, path=m.path))
+
+
+@query_handler
+@service
+class ListBindingsHandler(_PortfolioHandler, QueryHandler[ListBindings, list[Body]]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListBindings) -> list[Body]:
+        return self._bodies.bindings(await self._p.bindings(m.principal, m.project_id))
+
+
+@query_handler
+@service
+class ListProjectGrantsHandler(_PortfolioHandler, QueryHandler[ListProjectGrants, list[Body]]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListProjectGrants) -> list[Body]:
+        return await self._bodies.grants(m.principal.org_id, await self._p.grants(m.principal, m.project_id))
+
+
+@query_handler
+@service
+class GetNoteHandler(_PortfolioHandler, QueryHandler[GetNote, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetNote) -> Body:
+        return await self._bodies.note(m.principal.org_id, await self._p.note(m.principal, m.project_id))
+
+
+@query_handler
+@service
+class GetProjectPolicyHandler(_PortfolioHandler, QueryHandler[GetProjectPolicy, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetProjectPolicy) -> Body:
+        return await self._bodies.policy(m.principal.org_id, await self._p.project_policy(m.principal, m.project_id))
+
+
+@query_handler
+@service
+class ListPolicyVersionsHandler(_PortfolioHandler, QueryHandler[ListPolicyVersions, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListPolicyVersions) -> Body:
+        return await self._bodies.policy_page(
+            m.principal.org_id,
+            m.project_id,
+            await self._p.policy_versions(m.principal, m.project_id, limit=m.limit, cursor=m.cursor),
+        )
+
+
+@query_handler
+@service
+class GetPolicyDefaultsHandler(_PortfolioHandler, QueryHandler[GetPolicyDefaults, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetPolicyDefaults) -> Body:
+        return await self._bodies.policy(m.principal.org_id, await self._p.policy_defaults(m.principal))
+
+
+@query_handler
+@service
+class GetDeliveryPolicyHandler(_PortfolioHandler, QueryHandler[GetDeliveryPolicy, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetDeliveryPolicy) -> Body:
+        return await self._bodies.delivery(
+            await self._p.delivery_policy(m.principal, project_id=m.project_id, initiative_id=m.initiative_id)
+        )
+
+
+@query_handler
+@service
+class ListInitiativesHandler(_PortfolioHandler, QueryHandler[ListInitiatives, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListInitiatives) -> Body:
+        return await self._bodies.initiative_page(
+            m.principal.org_id,
+            await self._p.list_initiatives(m.principal, limit=m.limit, cursor=m.cursor, status=m.status),
+        )
+
+
+@query_handler
+@service
+class GetInitiativeHandler(_PortfolioHandler, QueryHandler[GetInitiative, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: GetInitiative) -> Body:
+        return await self._bodies.initiative(await self._p.initiative(m.principal, m.initiative_id))

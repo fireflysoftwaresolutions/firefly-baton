@@ -6,8 +6,11 @@ from typing import Any
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
+from baton_server.knowledge.application.api import KnowledgeApi
+from baton_server.knowledge.application.bodies import KnowledgeBodies
 from baton_server.knowledge.application.briefing import BriefingService
 from baton_server.knowledge.application.cache import ReplicaLessonCache
 from baton_server.knowledge.application.facts import ProjectNoteFacts
@@ -57,6 +60,7 @@ from packages.server.tests.unit.work.fakes import (
     MemorySearch,
     MemoryWatches,
 )
+from packages.server.tests.web.support import FakeReferences
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -528,3 +532,24 @@ async def test_an_imported_lesson_of_the_importing_member_arrives_confirmed_and_
     assert (other.recorded_by_member_id, other.shared) == (BEN, False)
     (entry,) = harness.entries("lesson.confirmed")
     assert (entry.subject_id, entry.payload["via"]) == (str(own.id), "import")
+
+
+async def test_the_api_answers_recalled_lessons_as_the_contracts_recall_bodies(harness: Harness) -> None:
+    human_id = await harness.lesson(by=ANA, files=["migrations/**"])
+    references = FakeReferences()
+    references.person(ANA, "Ana")
+    api = KnowledgeApi(
+        harness.lessons,
+        harness.briefing,
+        ProjectNoteFacts(harness.work_api, harness.team_sources),
+        harness.cache,
+        KnowledgeBodies(references, harness.lessons_repo),
+    )
+    (body,) = await api.recall_bodies(
+        principal(ANA, session=ANA_SESSION), session_id=ANA_SESSION, paths=["migrations/1.py"]
+    )
+    assert (body["lesson"], body["anchor_kind"], body["anchor"]) == (human_id, "file", "migrations/**")
+    assert body["prevention"]["author"] == {"id": encode("mbr", ANA), "display_name": "Ana", "former": False}
+    assert (
+        await api.recall_bodies(principal(ANA, session=ANA_SESSION), session_id=ANA_SESSION, paths=["src/a.py"]) == []
+    )

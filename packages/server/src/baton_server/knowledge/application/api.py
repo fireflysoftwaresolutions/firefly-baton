@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
+from typing import Any
 
 from pyfly.container import service
 
+from baton_server.knowledge.application.bodies import KnowledgeBodies
 from baton_server.knowledge.application.briefing import Briefing, BriefingService
 from baton_server.knowledge.application.facts import ProjectNoteFacts
 from baton_server.knowledge.application.lessons import LessonService, LessonText, Recalled
@@ -26,12 +28,18 @@ __all__ = ["Briefing", "KnowledgeApi", "Lesson", "LessonAnchors", "LessonText", 
 @service
 class KnowledgeApi:
     def __init__(
-        self, lessons: LessonService, briefing: BriefingService, note_facts: ProjectNoteFacts, cache: LessonCache
+        self,
+        lessons: LessonService,
+        briefing: BriefingService,
+        note_facts: ProjectNoteFacts,
+        cache: LessonCache,
+        bodies: KnowledgeBodies,
     ) -> None:
         self.lessons = lessons
         self.briefing = briefing
         self.note_facts = note_facts
         self._cache = cache
+        self._bodies = bodies
 
     async def recall(
         self,
@@ -49,6 +57,29 @@ class KnowledgeApi:
         return await self.lessons.recall(
             principal, session_id=session_id, project_id=None, query=query, limit=PER_ANSWER, surface=surface
         )
+
+    async def recall_bodies(
+        self,
+        principal: Principal,
+        *,
+        session_id: uuid.UUID,
+        paths: Sequence[str] = (),
+        commands: Sequence[str] = (),
+        errors: Sequence[str] = (),
+        kind_of_work: str | None = None,
+        surface: str = "hook",
+    ) -> list[dict[str, Any]]:
+        """``recall`` as the contract's ``LessonRecall`` bodies, for a hook answer or a session start."""
+        recalled = await self.recall(
+            principal,
+            session_id=session_id,
+            paths=paths,
+            commands=commands,
+            errors=errors,
+            kind_of_work=kind_of_work,
+            surface=surface,
+        )
+        return await self._bodies.recalled(principal.org_id, recalled)
 
     async def compose_briefing(self, principal: Principal, session_id: uuid.UUID) -> Briefing:
         return await self.briefing.compose(principal, session_id)

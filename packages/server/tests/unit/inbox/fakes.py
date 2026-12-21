@@ -41,7 +41,7 @@ def _after[T](rows: list[T], page: PageRequest) -> list[T]:
     if page.after is None:
         return rows
     ids = [getattr(row, "id", None) for row in rows]
-    return rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+    return rows[ids.index(page.after.id) + 1 :] if page.after.id is not None and page.after.id in ids else rows
 
 
 class MemoryRequests:
@@ -77,7 +77,7 @@ class MemoryRequests:
             )
 
         rows = sorted((copy.deepcopy(r) for r in self.rows.values() if keep(r)), key=lambda r: (r.created_at, r.id))
-        return page_of(_after(rows[::-1], page)[: page.limit + 1], page, lambda r: Cursor(None, r.id))
+        return page_of(_after(rows[::-1], page)[: page.limit + 1], page, lambda r: Cursor((None,), r.id))
 
     async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> Sequence[Request]:
         return [copy.deepcopy(r) for r in self.rows.values() if r.state.value == "open" and r.due_at <= now][:limit]
@@ -107,7 +107,7 @@ class MemoryInbox:
             and (query.visible_projects is None or i.project_id is None or i.project_id in query.visible_projects)
         ]
         rows.sort(key=lambda i: (i.done, -i.created_at.timestamp(), i.id))
-        return page_of(_after(rows, page)[: page.limit + 1], page, lambda i: Cursor(None, i.id))
+        return page_of(_after(rows, page)[: page.limit + 1], page, lambda i: Cursor((None,), i.id))
 
     async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:
         return [copy.deepcopy(i) for i in self.rows.values() if i.group_key == group_key and not i.done]

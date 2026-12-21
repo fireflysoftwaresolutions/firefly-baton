@@ -16,6 +16,7 @@ from typing import Any, Final, cast
 
 from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_server.portfolio.domain.values import require_reason
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.versions import require_version
@@ -44,8 +45,10 @@ DEFAULT_EXEMPT_PATHS: Final = (
 ORGANIZATION_DEFAULTS: Final[Mapping[str, Any]] = {
     "kinds_needing_claims": ["path", "item", "named"],
     "enforcement": "advise",
+    "store_quotes": True,
     "lease_minutes": 10,
     "max_hold_minutes": 480,
+    "connector_claim_lease_minutes": 60,
     "wait_minutes": 30,
     "lock_hours": 8,
     "auto_claim": True,
@@ -108,7 +111,7 @@ def _patterns(value: Any, pointer: str) -> list[str]:
 
 
 def _kinds(value: Any, pointer: str) -> list[str]:
-    allowed = ("path", "item", "named", "doc", "activity")
+    allowed = ("path", "item", "named", "doc", "doc_part", "dataset", "activity")
     if not isinstance(value, list):
         raise _fail(pointer, "a list of resource kinds")
     kinds: list[str] = []
@@ -157,8 +160,10 @@ def _approvals(value: Any, pointer: str) -> dict[str, Any]:
 _FIELDS: Final[Mapping[str, Check]] = {
     "kinds_needing_claims": _kinds,
     "enforcement": _choice("advise", "enforce"),
+    "store_quotes": _boolean,
     "lease_minutes": _integer(2, 60),
     "max_hold_minutes": _integer(15, 4320),
+    "connector_claim_lease_minutes": _integer(10, 240),
     "wait_minutes": _integer(1, 480),
     "lock_hours": _integer(1, 72),
     "auto_claim": _boolean,
@@ -213,8 +218,13 @@ class PolicyVersion:
     created_at: dt.datetime
     id: uuid.UUID | None = None
     reason: TextField | None = None
-    created_by_member_id: uuid.UUID | None = None
+    created_by: Attribution | None = None
+    """Who wrote this version, whole (data-model.md, "Attribution columns"); None for the built-in values."""
     stored: bool = field(default=True)
+
+    @property
+    def created_by_member_id(self) -> uuid.UUID | None:
+        return self.created_by.member_id if self.created_by is not None else None
 
     @classmethod
     def builtin_defaults(cls, org_id: uuid.UUID, now: dt.datetime) -> PolicyVersion:
@@ -234,14 +244,12 @@ class PolicyVersion:
         project_id: uuid.UUID | None,
         document: Mapping[str, Any],
         reason: TextField,
-        member_id: uuid.UUID | None,
+        by: Attribution | None,
         now: dt.datetime,
         version_id: uuid.UUID,
     ) -> PolicyVersion:
         base = cls.builtin_defaults(org_id, now) if project_id is None else cls.no_overrides(org_id, project_id, now)
-        revised, _ = base.revise(
-            document, based_on=1, reason=reason, member_id=member_id, now=now, version_id=version_id
-        )
+        revised, _ = base.revise(document, based_on=1, reason=reason, by=by, now=now, version_id=version_id)
         return revised
 
     @property
@@ -254,7 +262,7 @@ class PolicyVersion:
         *,
         based_on: int | None,
         reason: TextField,
-        member_id: uuid.UUID | None,
+        by: Attribution | None,
         now: dt.datetime,
         version_id: uuid.UUID,
     ) -> tuple[PolicyVersion, list[DomainEvent]]:
@@ -262,7 +270,7 @@ class PolicyVersion:
         checked = validate_policy_document(document, partial=not self.is_defaults)
         next_version = require_version(self.version, based_on)
         revised = PolicyVersion(
-            self.org_id, self.project_id, next_version, checked, now, version_id, reason, member_id, stored=True
+            self.org_id, self.project_id, next_version, checked, now, version_id, reason, by, stored=True
         )
         payload = {"policy_version": next_version, "changed": changed_keys(self.document, checked)}
         if self.project_id is None:

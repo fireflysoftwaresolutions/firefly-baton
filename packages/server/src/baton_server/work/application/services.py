@@ -19,6 +19,7 @@ from pyfly.container import component, service
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.journal.application.api import EntryQuery, Journal
 from baton_server.portfolio.application.api import PortfolioApi
@@ -843,9 +844,7 @@ class WorkService:
             id=comment_id,
             org_id=principal.org_id,
             item_id=item.id,
-            author_member_id=principal.member_id,
-            agent_id=principal.agent_id,
-            session_id=principal.session_id,
+            attribution=principal.attribution(),
             text=body,
             mentions=targets,
             now=await self._d.clock.now(),
@@ -1101,6 +1100,28 @@ class WorkService:
         await self._d.items.save(item, based_on=stored)
         await self._record(None, item, events, attribution=fact.attribution)
 
+    async def on_handoff_accepted(self, fact: HandoffAccepted) -> None:
+        """An accepted handoff gives its carried items to the receiver (R35.6), in the accept transaction; an item
+        someone reassigned meanwhile (to anyone but the sender) stays as it is."""
+        found = await self._d.items.many(fact.org_id, fact.item_ids)
+        now = await self._d.clock.now()
+        for item_id in fact.item_ids:
+            item = found.get(item_id)
+            if item is None or item.assignee_member_id not in (None, fact.from_member_id):
+                continue
+            if item.assignee_member_id == fact.to_member_id:
+                continue
+            stored = item.version
+            events = item.change(
+                ItemChanges(assignee_member_id=fact.to_member_id, assignee_team_id=None),
+                actor=Actor.system(),
+                lock_holder=None,
+                based_on=stored,
+                now=now,
+            )
+            await self._d.items.save(item, based_on=stored)
+            await self._record(None, item, events, attribution=fact.attribution)
+
     # -- search --------------------------------------------------------------------------------------------------
 
     async def search(
@@ -1137,7 +1158,7 @@ class WorkService:
         ]
         if len(visible) > request.limit and offset + request.limit < SEARCH_WINDOW:
             kept = visible[: request.limit]
-            return Page(kept, Cursor(offset + request.limit, kept[-1].record_id).encode())
+            return Page(kept, Cursor((offset + request.limit,), kept[-1].record_id).encode())
         return Page(visible[: request.limit], None)
 
 

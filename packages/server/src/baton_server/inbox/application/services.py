@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from pyfly.container import component, service
 
@@ -320,6 +320,22 @@ class InboxService:
         key = projects[item.project_id].key if item.project_id is not None and item.project_id in projects else None
         return InboxItemView(item, key, people.get(principal.member_id))
 
+    async def close_ref(
+        self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None
+    ) -> int:
+        """Every open item pointing at one record ends (a handoff left pending); with ``taken_by_member_id`` each copy
+        says who took it (R35.9). Answers how many closed."""
+        now = await self._d.clock.now()
+        closed = 0
+        for item in await self._d.inbox.open_for_ref(org_id, ref_type, ref_id):
+            if taken_by_member_id is not None:
+                item.taken_elsewhere(taken_by_member_id, now)
+            else:
+                item.mark_done(now)
+            await self._d.inbox.save(item)
+            closed += 1
+        return closed
+
     async def open_count(self, principal: Principal) -> int:
         if principal.member_id is None:
             return 0
@@ -368,9 +384,7 @@ class InboxService:
             kind=parse_enum(RequestKind, kind, "/kind"),
             project_id=project_id,
             subject_ref=subject,
-            from_member_id=principal.member_id,
-            from_session_id=session_id or principal.session_id,
-            from_agent_id=principal.agent_id,
+            sender=replace(principal.attribution(), session_id=session_id or principal.session_id),
             to=to,
             text=body,
             due_at=now + dt.timedelta(hours=hours),
@@ -460,11 +474,7 @@ class InboxService:
         stored = request.version
         now = await self._d.clock.now()
         events = request.answer(
-            answer,
-            by_member_id=principal.member_id,
-            by_agent_id=principal.agent_id,
-            in_team=await self._in_team(principal, request),
-            now=now,
+            answer, by=principal.attribution(), in_team=await self._in_team(principal, request), now=now
         )
         await self._d.requests.save(request, based_on=stored)
         await self._record(request, events, principal.attribution())
@@ -481,11 +491,7 @@ class InboxService:
         stored = request.version
         now = await self._d.clock.now()
         events = request.decline(
-            why,
-            by_member_id=principal.member_id,
-            by_agent_id=principal.agent_id,
-            in_team=await self._in_team(principal, request),
-            now=now,
+            why, by=principal.attribution(), in_team=await self._in_team(principal, request), now=now
         )
         await self._d.requests.save(request, based_on=stored)
         await self._record(request, events, principal.attribution())

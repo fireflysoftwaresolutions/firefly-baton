@@ -15,6 +15,7 @@ from pyfly.container import service
 from pyfly.context.events import app_event_listener
 
 from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.pagination import PageRequest
@@ -154,6 +155,10 @@ class WorkApi:
     @app_event_listener
     async def on_team_assignment_taken(self, fact: TeamAssignmentTaken) -> None:
         await self.service.on_team_assignment_taken(fact)
+
+    @app_event_listener
+    async def on_handoff_accepted(self, fact: HandoffAccepted) -> None:
+        await self.service.on_handoff_accepted(fact)
 
     async def index(self, org_id: uuid.UUID, document: SearchDocument) -> None:
         await self._search.upsert(org_id, document)
