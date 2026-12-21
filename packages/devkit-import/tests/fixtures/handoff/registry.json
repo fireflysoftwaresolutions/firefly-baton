@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "projects": [
+    {
+      "id": "globex/billing",
+      "name": "billing",
+      "remote": "https://github.com/globex/billing.git",
+      "default_branch": "main",
+      "stack": [
+        "python",
+        "postgres"
+      ],
+      "commands": [
+        "uv sync",
+        "uv run pytest"
+      ]
+    },
+    {
+      "id": "_local/market-study",
+      "name": "market-study",
+      "remote": "",
+      "default_branch": "main",
+      "stack": [],
+      "commands": []
+    }
+  ]
+}

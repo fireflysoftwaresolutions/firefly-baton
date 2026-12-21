@@ -26,6 +26,7 @@ from baton_server.execution.application.commands import (
     StartLane,
     TouchSession,
 )
+from baton_server.execution.application.imports import SessionLogImports
 from baton_server.execution.application.ports import (
     ActivityRepository,
     DecisionRepository,
@@ -186,7 +187,9 @@ class ExecutionApi:
         session_log: SessionLogRepository,
         views: Representations,
         clock: DatabaseClock,
+        imports: SessionLogImports | None = None,
     ) -> None:
+        self._imports = imports
         self._statuses = statuses
         self._session_log = session_log
         self.sessions = sessions
@@ -558,3 +561,27 @@ class ExecutionApi:
             if page.next_cursor is None:
                 return count
             cursor = page.next_cursor
+
+    async def import_session_line(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        text: str,
+        original_time: dt.datetime,
+        original_member: uuid.UUID | None,
+        branch: str | None = None,
+    ) -> uuid.UUID:
+        """A devkit session log line, in the import batch's unit (ADR 0015): written at its original time, marked
+        imported, journaled with trust ``imported``. -> the line's id."""
+        if self._imports is None:
+            raise RuntimeError("the execution API was built without the session log importer")
+        line = await self._imports.import_line(
+            principal,
+            project_id=project_id,
+            text=text,
+            original_time=original_time,
+            original_member=original_member,
+            branch=branch,
+        )
+        return line.id
