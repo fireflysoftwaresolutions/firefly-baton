@@ -1,0 +1,42 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The few classes of the console's first build that the design system has no part for yet. Each screen drops them
+   as it moves onto the system; when nothing uses a rule, delete it. Role tokens and the spacing scale only. */
+.stack { display: grid; gap: var(--space-4); }
+.stack-sm { display: grid; gap: var(--space-2); }
+.row { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
+.section-title { font: var(--type-title); margin: var(--space-8) 0 var(--space-3); }
+.section-title:first-child { margin-top: 0; }
+.btn.small { min-height: 28px; padding: 0 var(--space-2); }
+.tag { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-xs); background: var(--sunken); color: var(--muted); font: var(--type-caption); }
+.filters { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-bottom: var(--space-4); }
+.filter { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--layout-control); padding: 0 var(--space-3); border: 1px solid var(--field-border); border-radius: var(--radius-sm); background: var(--surface); font: var(--type-strong); cursor: pointer; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.panel + .panel { margin-top: var(--space-6); }
+.panel-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.panel-head h2, .panel-head h3 { font: var(--type-title); }
+.panel-head .aside { margin-left: auto; font: var(--type-body); color: var(--muted); }
+.panel-body { padding: var(--space-4); }
+.version { font: var(--type-body); color: var(--muted); }
+.skel { display: block; height: 14px; border-radius: var(--radius-xs); background: var(--sunken); }
+.skel.w25 { width: 25%; } .skel.w40 { width: 40%; } .skel.w60 { width: 60%; } .skel.w80 { width: 80%; }
+.skel-row { display: grid; gap: var(--space-2); padding: var(--space-4); border-top: 1px solid var(--line); }
+.skel-row:first-child { border-top: 0; }
+.table { width: 100%; border-collapse: collapse; }
+.table caption { text-align: left; padding: 0 0 var(--space-2); font: var(--type-label); color: var(--muted); }
+.table th { font: var(--type-label); color: var(--muted); text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.table td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); vertical-align: top; }
+.table tr:last-child td { border-bottom: 0; }
+.table .id { font: var(--type-code); white-space: nowrap; }
+.table td .under { font: var(--type-caption); color: var(--muted); }
+.th-btn { display: inline-flex; gap: var(--space-1); align-items: center; min-height: var(--layout-target-min); padding: 0; border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; }
+.dlg-warn { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3); border: 1px solid var(--session-stale-edge); border-radius: var(--radius-sm); background: var(--warning-bg); color: var(--warning-ink); }
+@media (max-width: 759px) {
+  .filter, .th-btn { min-height: var(--layout-target-touch); }
+  .table.responsive thead { display: none; }
+  .table.responsive tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
+  .table.responsive td { border: 0; padding: 0; }
+  .table.responsive td[data-label]::before { content: attr(data-label); display: block; font: var(--type-caption); color: var(--muted); }
+  .table.responsive td[data-wide] { grid-column: 1 / -1; }
+}
+.crumbs { display: flex; gap: var(--space-1); flex-wrap: wrap; align-items: center; font: var(--type-caption); color: var(--muted); }
+.crumbs a { color: var(--muted); }

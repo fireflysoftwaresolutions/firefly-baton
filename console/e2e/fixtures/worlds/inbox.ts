@@ -80,6 +80,22 @@ export function results(): Result[] {
       recorded_at: at(-52),
       version: 1,
     },
+    {
+      // Step 5 of EU fee benchmarks, desk research: a report Ana's Claude recorded, waiting for Lea's approval.
+      id: 'res_desk_research',
+      kind: 'report',
+      natural_key: 'RS-ii8vx2k4m9pq/desk-research',
+      source: 'reported',
+      state: 'recorded',
+      details: {title: 'Desk research, EU fee benchmarks'} as Result['details'],
+      project: 'prj_eu_fee_launch',
+      attribution: {member: ref('ana'), agent: {id: 'agt_ana_claude', host_kind: 'claude', label: 'Claude'}, device: {id: 'dev_Claude', name: 'Claude', kind: 'connector' as const}, session: {id: 'ses_ana_claude', host_kind: 'claude', started_at: at(-70)}, trust: 'mcp_connector' as const, at: at(-24)},
+      unattributed: false,
+      checks: [],
+      approvals: [],
+      recorded_at: at(-24),
+      version: 1,
+    },
   ];
 }
 

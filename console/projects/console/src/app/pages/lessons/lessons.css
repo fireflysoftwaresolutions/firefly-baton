@@ -51,7 +51,7 @@ article {
   max-width: var(--layout-reading-max);
 }
 .quote .by {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .quote .text {
@@ -69,7 +69,7 @@ article {
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .chip {
@@ -85,7 +85,7 @@ article {
   border: 1px solid var(--border);
 }
 .reach {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--text);
   max-width: 64ch;
 }
@@ -95,7 +95,7 @@ code {
   overflow-wrap: anywhere;
 }
 .row-error {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--danger-ink);
 }
 .lessons .actions {

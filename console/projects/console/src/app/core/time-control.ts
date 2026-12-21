@@ -25,6 +25,8 @@ export class TimeControl {
   private readonly current = signal<AsOf | null>(null);
   private readonly answered = signal<{readonly at: Date | null; readonly position: number | null} | null>(null);
   readonly asOf = this.current.asReadonly();
+  /** Whether the time control's panel is open, for its buttons' aria-expanded. */
+  readonly pickerOpen = signal(false);
   /** The value to send as the `as_of` query parameter of reads of state, or undefined for now. */
   readonly param = computed(() => {
     const asOf = this.current();
@@ -72,9 +74,11 @@ export class TimeControl {
     inject(DestroyRef).onDestroy(() => subscription.unsubscribe());
   }
 
-  /** Back to the present: the same page without `as_of`. */
+  /** Back to the present: the same page without `as_of`, with focus on the page's title. */
   backToNow(): void {
-    void this.router.navigate([], {queryParams: {as_of: null}, queryParamsHandling: 'merge'});
+    void this.router.navigate([], {queryParams: {as_of: null}, queryParamsHandling: 'merge'}).then(() => {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('main h1')?.focus());
+    });
   }
 
   /** Look at another moment of the same page. */

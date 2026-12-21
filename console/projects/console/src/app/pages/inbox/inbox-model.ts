@@ -42,18 +42,13 @@ export function isWaiting(item: InboxItem): boolean {
  * expires at 02:00."
  */
 export function inboxAnswer(waiting: readonly InboxRowView[], now: Date, zone: string): string {
-  if (!waiting.length) return 'Nothing waits for you.';
-  const head = `${count(waiting.length, 'thing')} ${waiting.length === 1 ? 'waits' : 'wait'} for you.`;
+  if (!waiting.length) return 'Nothing waits for you';
+  const head = `${count(waiting.length, 'thing')} ${waiting.length === 1 ? 'waits' : 'wait'} for you`;
   const first = waiting.find((row) => row.facts.due);
   if (!first?.facts.due) return head;
-  const time = (at: string) => absoluteTime(new Date(at), now, zone);
-  const firstPart =
-    first.facts.noun === 'handoff'
-      ? `The handoff from ${first.facts.who ?? 'someone'} expires first, at ${time(first.facts.due)}`
-      : `${first.facts.who ? possessive(first.facts.who) : 'A'} ${first.facts.noun} is due first, at ${time(first.facts.due)}`;
-  const handoff = waiting.find((row) => row !== first && row.facts.noun === 'handoff' && row.facts.due);
-  const handoffPart = handoff ? `; the handoff from ${handoff.facts.who ?? 'someone'} expires at ${time(handoff.facts.due!)}` : '';
-  return `${head} ${firstPart}${handoffPart}.`;
+  const time = absoluteTime(new Date(first.facts.due), now, zone);
+  const whose = first.facts.noun === 'handoff' ? `the handoff from ${first.facts.who ?? 'someone'}` : `${first.facts.who ? possessive(first.facts.who) : 'a'} ${first.facts.noun}`;
+  return `${head}; ${whose} ends first, at ${time}`;
 }
 
 const ready = (session: Session) => session.state === 'active' || session.state === 'idle';

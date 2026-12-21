@@ -9,7 +9,7 @@
   @for (one of buckets; track one.id) {
     <a [routerLink]="[]" [queryParams]="bucketLink(one.id)" queryParamsHandling="merge" [attr.aria-current]="currentBucket() === one.id ? 'page' : null">
       <bt-icon [name]="one.icon" />
-      {{ one.label }}@if (counts()[one.id]; as amount) {<span class="count"> ({{ amount }})</span>}
+      {{ one.label }}@if (counts()[one.id]; as amount) {<span class="vh"> (</span><span class="count">{{ amount }}</span><span class="vh">)</span>}
     </a>
   }
 </nav>

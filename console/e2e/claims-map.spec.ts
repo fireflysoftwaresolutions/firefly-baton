@@ -27,7 +27,7 @@ test.describe('Claims map', () => {
     await world('full', 'lea');
     await signIn(page, '/p/acme/payments/claims');
     await expect(page.getByRole('heading', {level: 1, name: 'Claims map'})).toBeVisible();
-    await expect(page.locator('.answer')).toHaveText('7 claims in Payments. 1 has someone waiting: Ben Okafor waits for src/api/users.py.');
+    await expect(page.locator('.answer')).toHaveText('7 claims in Payments; Ben Okafor waits for src/api/users.py');
     const tree = page.getByRole('tree', {name: 'Paths in github.com/acme/payments'});
     await expect(tree.getByRole('treeitem', {name: 'api/'})).toHaveAttribute('aria-expanded', 'true');
     await expect(tree.getByRole('treeitem', {name: 'users.py'})).toHaveAccessibleDescription(/users\.py, file, 1 claim: waiting, Ben Okafor/);
@@ -122,9 +122,9 @@ test.describe('Claims map', () => {
   test('says which other source has the claims when this one has none', async ({page, world}) => {
     await world('full', 'lea');
     await signIn(page, '/p/acme/payments/claims?source=src_payments_docs');
-    await expect(page.locator('.answer')).toHaveText('No claims in github.com/acme/payments-docs. 7 claims in github.com/acme/payments.');
+    await expect(page.locator('.answer')).toHaveText('No claims in github.com/acme/payments-docs; 7 claims in github.com/acme/payments');
     await page.getByRole('button', {name: 'Show github.com/acme/payments'}).click();
-    await expect(page.locator('.answer')).toHaveText(/^7 claims in Payments\./);
+    await expect(page.locator('.answer')).toHaveText(/^7 claims in Payments;/);
   });
 
   test('says what to do when the map cannot load, is empty, or the project is not visible', async ({page, world}) => {
@@ -133,9 +133,9 @@ test.describe('Claims map', () => {
     await expect(page.getByRole('alert')).toContainText('baton could not load the claims map. Your agents keep working; the map retries in 10 seconds.');
     await world('empty', 'lea');
     await page.getByRole('button', {name: 'Retry now'}).click();
-    await expect(page.locator('.answer')).toHaveText('No claims and no recent edits in Payments.');
+    await expect(page.locator('.answer')).toHaveText('Nothing is claimed or edited in Payments lately');
     await world('denied', 'lea');
     await page.reload();
-    await expect(page.locator('.answer')).toHaveText('Payments is visible to its team only.');
+    await expect(page.locator('.answer')).toHaveText('Payments is visible to its team only');
   });
 });

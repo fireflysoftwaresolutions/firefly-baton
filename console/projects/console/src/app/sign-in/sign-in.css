@@ -1,61 +1,8 @@
-:host {
+/* The gates (sign in, choose an organization) are one centered column of 440 px with the lockup (DESIGN.md, Forms
+   and gates). Their rules are global (ViewEncapsulation.None): the lockup follows the theme from :root. */
+@import '../../../../baton-ui/src/styles/screens/gates.css';
+bt-sign-in,
+bt-choose-organization {
   display: block;
-  min-height: 100vh;
   background: var(--canvas);
-}
-.sign-in {
-  max-width: 440px;
-  margin: 0 auto;
-  padding: var(--space-24) var(--space-6) var(--space-12);
-  display: grid;
-  gap: var(--space-5);
-  justify-items: center;
-  text-align: center;
-}
-.lockup {
-  height: 48px;
-  width: auto;
-  margin-bottom: var(--space-4);
-}
-.lockup.dark {
-  display: none;
-}
-:host-context(html[data-theme='dark']) .lockup.light {
-  display: none;
-}
-:host-context(html[data-theme='dark']) .lockup.dark {
-  display: block;
-}
-@media (prefers-color-scheme: dark) {
-  :host-context(html:not([data-theme='light'])) .lockup.light {
-    display: none;
-  }
-  :host-context(html:not([data-theme='light'])) .lockup.dark {
-    display: block;
-  }
-}
-h1 {
-  font: var(--type-title-lg);
-}
-bt-banner {
-  width: 100%;
-  text-align: left;
-}
-.go {
-  min-height: 44px;
-  min-width: 240px;
-  font: var(--type-title-sm);
-}
-.about {
-  color: var(--muted);
-  font: var(--type-small);
-  max-width: 36ch;
-}
-@media (max-width: 759.98px) {
-  .sign-in {
-    padding-top: var(--space-16);
-  }
-  .go {
-    width: 100%;
-  }
 }

@@ -6,6 +6,26 @@ export * from './core';
 export {AttributionLine} from './lib/attribution/attribution';
 export {agentName, agentOnDevice, deviceIcon} from './lib/attribution/agents';
 export {AuthoredTextBlock} from './lib/authored-text/authored-text';
+export {WorkBoard} from './lib/board/board';
+export {
+  columnLoad,
+  defaultRefusal,
+  moveMenu,
+  moveMessage,
+  stepFrom,
+  type WorkCard,
+  type WorkColumn,
+  type WorkLane,
+  type WorkMove,
+  type CardPlace,
+  type CardChip,
+  type CardResponsible,
+  type LaneMark,
+  type MoveRule,
+} from './lib/board/board-model';
+export {Card, type CardTone} from './lib/card/card';
+export {ClaimPill} from './lib/claim-pill/claim-pill';
+export {documentName, modeIcon, modeWord, pillMode, resourceWords, type PillMode, type ResourceWords} from './lib/claim-pill/claim-words';
 export {ClaimBar} from './lib/claim-bar/claim-bar';
 export {claimPattern, claimStyle, type ClaimStyle} from './lib/claim-bar/claim-model';
 export {Command} from './lib/command/command';
@@ -15,6 +35,8 @@ export {FileTree, type FileTreeNode} from './lib/file-tree/file-tree';
 export {globMatch} from './lib/glob/glob';
 export {InboxItemRow, inboxKind} from './lib/inbox-item/inbox-item';
 export {Markdown} from './lib/markdown/markdown';
+export {Rows} from './lib/rows/rows';
+export {Skeleton} from './lib/skeleton/skeleton';
 export {parseMarkdown, type MdBlock, type MdInline} from './lib/markdown/markdown-ast';
 export {isKnownProblem, problemDetails, problemSentence, problemSlug, type ProblemContext} from './lib/problem/problems';
 export {SessionLine, doneLine} from './lib/session-line/session-line';

@@ -1,12 +1,12 @@
 .connect {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-5);
+  padding: var(--space-6);
   margin-bottom: var(--space-4);
   justify-items: start;
 }
 .connect h2 {
-  font: var(--type-title-sm);
+  font: var(--type-title);
   display: flex;
   gap: var(--space-2);
   align-items: center;
@@ -24,7 +24,7 @@
   max-width: 28rem;
 }
 .receives summary {
-  font: var(--type-button);
+  font: var(--type-strong);
 }
 .receives p {
   margin-top: var(--space-2);
@@ -60,7 +60,7 @@
   margin-bottom: var(--space-2);
 }
 .hint {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
   font-weight: 400;
 }
@@ -110,10 +110,10 @@
   display: grid;
 }
 .device-name {
-  font: var(--type-title-sm);
+  font: var(--type-title);
 }
 .line {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .token-chip {

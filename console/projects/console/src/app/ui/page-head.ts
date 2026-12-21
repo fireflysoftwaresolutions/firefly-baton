@@ -1,58 +1,47 @@
-import {Component, computed, inject, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, inject, input} from '@angular/core';
 import {READER_TIME_ZONE, clockWithSeconds} from 'baton-ui';
 import {LiveStream} from '../core/live-stream';
-import {LiveStatus} from '../shell/live-status';
 
 /**
- * The top of every screen: its title, the one sentence that answers its question, and its actions. While the
- * stream reconnects the answer adds "Showing what baton knew at 10:41:52." On phones the live status sits here.
+ * The page header of a console screen on the design system (DESIGN.md, Page header): a short title, one line of
+ * context in muted body text, cut rather than wrapped, and the page's controls on the right. While the stream
+ * reconnects, the context says what baton knew and when. Pages built on baton-ui's PageHeader use that directly;
+ * this one keeps the console's own crumbs slot and the reconnecting line.
  */
 @Component({
   selector: 'bt-page-head',
-  imports: [LiveStatus],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page-head">
+    <header class="page-head">
       <div class="titles">
         <ng-content select="[crumbs]" />
         <h1 tabindex="-1">{{ heading() }}</h1>
-        <p class="answer" [attr.aria-busy]="busy() || null">{{ answer() }}</p>
         @if (live() && stale() && heard(); as heard) {
-          <p class="sub stale">Showing what baton knew at {{ heard }}.</p>
+          <p class="context">Showing what baton knew at {{ heard }}. Reconnecting…</p>
+        } @else {
+          <p class="context answer" [attr.role]="busy() ? 'status' : null">{{ answer() }}</p>
         }
         <ng-content select="[sub]" />
-        @if (live()) {
-          <bt-live-status class="phone-live" />
-        }
       </div>
       <div class="page-actions"><ng-content /></div>
-    </div>
+    </header>
   `,
   styles: `
-    .stale {
-      color: var(--warning-ink);
+    :host {
+      display: block;
     }
     .page-actions:empty {
       display: none;
-    }
-    .phone-live {
-      display: none;
-    }
-    h1:focus {
-      outline: none;
-    }
-    @media (max-width: 759.98px) {
-      .phone-live {
-        display: block;
-      }
     }
   `,
 })
 export class PageHead {
   readonly heading = input.required<string>();
+  /** The one line of context: counts with what they count ("12 items in EU fee launch, 3 with nobody on them"). */
   readonly answer = input.required<string>();
-  /** While the answer reads "Loading…". */
+  /** While the context reads "Loading…". */
   readonly busy = input(false);
-  /** Pages fed by the live stream show its state. */
+  /** Pages fed by the live stream say when it reconnects. */
   readonly live = input(true);
   private readonly stream = inject(LiveStream);
   private readonly zone = inject(READER_TIME_ZONE);

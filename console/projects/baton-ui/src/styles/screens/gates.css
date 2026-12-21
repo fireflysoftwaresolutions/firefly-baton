@@ -1,0 +1,29 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the gates: sign in, choose an organization, approve a device, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ gates: sign in, choose an organization, approve a device */
+.gate{display:grid;place-items:center;min-height:100vh;padding:var(--space-6) var(--space-4)}
+.gate-card{display:grid;gap:var(--space-6);width:100%;max-width:440px}
+.gate-card > *{min-width:0}
+.gate-card .lockup img{display:block;width:auto;height:36px}
+.gate-card .lockup .dark{display:none}
+:root[data-theme="dark"] .gate-card .lockup .light{display:none}
+:root[data-theme="dark"] .gate-card .lockup .dark{display:block}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .gate-card .lockup .light{display:none}:root:not([data-theme="light"]) .gate-card .lockup .dark{display:block}}
+.gate-card h1{font:var(--type-display);letter-spacing:var(--tracking-display)}
+.gate-card h1.page{font:var(--type-page);letter-spacing:var(--tracking-title)}
+.gate-card .lead{color:var(--muted)}
+.gate-card .btn.block{width:100%;min-height:var(--layout-target-touch)}
+.gate-card .fine{font:var(--type-caption);color:var(--muted)}
+.gate-card .banner{margin:0}
+.gate-card .stack{display:grid;gap:var(--space-4)}
+.code{padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);font:600 28px/36px var(--font-mono);letter-spacing:0.12em;text-align:center}
+.code-input{font:var(--type-code);letter-spacing:0.1em}
+.done-mark{display:flex;align-items:center;gap:var(--space-3);color:var(--success-ink);font:var(--type-page)}
+.orgs{--cols:auto minmax(0,1fr) auto}
+.orgs .row-item{min-height:56px}
+.orgs .cell.end bt-icon{color:var(--muted)}
+
+/* On phones a row of organizations keeps its mark, its name and its chevron on one line. */
+.orgs{--cols-phone:auto minmax(0,1fr) auto}
+@media (max-width:759px){.orgs .row-item > .cell:nth-child(n+3){grid-column:auto}.orgs .row-item > .cell.end{justify-content:flex-end}}

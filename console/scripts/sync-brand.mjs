@@ -82,6 +82,9 @@ const SINGULAR = {
   plans: 'plan',
   projects: 'project',
   dataRequests: 'data-request',
+  runs: 'run',
+  steps: 'step',
+  marks: 'mark',
 };
 const SESSION_BORDER = {'filled dot': 'solid', 'hollow ring': 'solid', 'dashed ring': 'dashed'};
 

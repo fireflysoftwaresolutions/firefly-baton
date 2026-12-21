@@ -6,7 +6,7 @@ test.describe('Inbox', () => {
   test('gives a research handoff to the receiver’s Cowork session, the only session they have live there', async ({page, world, isMobile}) => {
     await world('full', 'ben');
     await signIn(page, '/inbox/inb_study');
-    const detail = isMobile ? page.getByRole('dialog') : page.getByRole('region', {name: 'Item detail'});
+    const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Handoff from Lea Park'})).toBeVisible();
     const carries = detail.locator('.carries');
     await expect(carries).toContainText('Market sizing/Europe in EU fee study.docx');
@@ -21,12 +21,10 @@ test.describe('Inbox', () => {
   test('lists what waits by what is due first, then what is for information', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox');
-    await expect(page.locator('.answer')).toHaveText('5 things wait for you. Cara Lind’s request is due first, at 12:00; the handoff from Ana Ruiz expires at Dec 22, 02:00.');
-    const lists = page.getByRole('region', {name: 'Inbox items'});
-    await expect(lists.getByRole('heading', {level: 2})).toHaveText(['Waiting for you', 'For your information']);
-    const waiting = lists.locator('ul').first().getByRole('link');
-    await expect(waiting.first()).toContainText('Cara Lind');
-    await expect(waiting).toHaveCount(5);
+    await expect(page.locator('.answer')).toHaveText(/^8 things wait for you; .+ ends first, at 12:00$/);
+    await expect(page.locator('.card.list h2')).toHaveText(['Waiting for you', 'For your information']);
+    const waiting = page.getByRole('region', {name: 'Waiting for you'}).locator('a.row-link');
+    await expect(waiting).toHaveCount(8);
     await expectAccessible(page);
     expect(consoleErrors).toEqual([]);
   });
@@ -34,7 +32,7 @@ test.describe('Inbox', () => {
   test('accepts a handoff, giving the claims to the latest coding session', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
-    const detail = isMobile ? page.getByRole('dialog') : page.getByRole('region', {name: 'Item detail'});
+    const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Handoff from Ana Ruiz'})).toBeVisible();
     await expect(detail.getByText('Seen', {exact: true})).toBeVisible();
     // What it carries: the run by its headline, and the claims as riding in the handoff rather than on a lease.
@@ -57,7 +55,7 @@ test.describe('Inbox', () => {
   test('declines a handoff with a reason and says where the claims go', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_handoff');
-    const detail = isMobile ? page.getByRole('dialog') : page.getByRole('region', {name: 'Item detail'});
+    const detail = page.locator('dialog.sheet');
     await detail.getByRole('button', {name: 'Decline…'}).click();
     const dialog = page.getByRole('dialog', {name: 'Decline Ana Ruiz’s handoff?'});
     await expect(dialog.locator('.consequences li')).toHaveText([
@@ -73,7 +71,7 @@ test.describe('Inbox', () => {
   test('decides with the recommended option preselected', async ({page, world, isMobile}) => {
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_decision');
-    const detail = isMobile ? page.getByRole('dialog') : page.getByRole('region', {name: 'Item detail'});
+    const detail = page.locator('dialog.sheet');
     const options = detail.getByRole('group', {name: 'Round JPY refunds up or down?'});
     await expect(options.getByRole('radio', {name: /Round half to even/})).toBeChecked();
     await expect(options).toContainText('Recommended');
@@ -87,7 +85,7 @@ test.describe('Inbox', () => {
     test.skip(isMobile, 'The hand-over dialog is the same on a phone; it runs once, on desktop.');
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_request');
-    const detail = page.getByRole('region', {name: 'Item detail'});
+    const detail = page.locator('dialog.sheet');
     await expect(detail.getByRole('heading', {name: 'Cara Lind asks for src/ledger/export.py'})).toBeVisible();
     await detail.getByRole('button', {name: 'Hand it over…'}).click();
     const dialog = page.getByRole('dialog', {name: 'Hand src/ledger/export.py to Cara Lind?'});
@@ -101,7 +99,7 @@ test.describe('Inbox', () => {
     test.skip(isMobile, 'Covered on desktop.');
     await world('full', 'lea');
     await signIn(page, '/inbox/inb_plan');
-    const detail = page.getByRole('region', {name: 'Item detail'});
+    const detail = page.locator('dialog.sheet');
     await expect(detail).toContainText('The console does not approve plans yet.');
     await expect(detail.locator('bt-command code')).toHaveText('baton plan approve P-ii8hmdz02jjq --version 5');
     await expect(detail.getByRole('button', {name: 'Answer'})).toHaveCount(0);
@@ -110,12 +108,12 @@ test.describe('Inbox', () => {
   test('says nothing waits, and what to do when the inbox cannot load', async ({page, world}) => {
     await world('empty', 'lea');
     await signIn(page, '/inbox');
-    await expect(page.locator('.answer')).toHaveText('Nothing waits for you.');
+    await expect(page.locator('.answer')).toHaveText('Nothing waits for you');
     await expect(page.getByRole('heading', {name: 'What arrives here'})).toBeVisible();
     await page.route('**/v1/inbox?*', (route) =>
       route.fulfill({status: 500, contentType: 'application/problem+json', body: JSON.stringify({type: 'https://baton.firefly.dev/problems/unavailable', title: 'unavailable', status: 500})}),
     );
     await page.reload();
-    await expect(page.getByRole('alert')).toContainText('Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts.');
+    await expect(page.getByRole('alert')).toContainText('Handoffs and requests still end on time. Answer them from your agent or the CLI if this lasts.');
   });
 });

@@ -1,0 +1,4 @@
+/* The work page adds nothing to the design system's board (system.css: .wb, .wcard, .toolbar-note). */
+bt-work-page {
+  display: block;
+}

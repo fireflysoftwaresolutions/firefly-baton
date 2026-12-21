@@ -90,7 +90,7 @@ describe('ClaimsMapPage', () => {
 
   it('answers with the claims listed and who waits for what, a shared resource once', async () => {
     const {element} = await open();
-    expect(visibleText(element.querySelector('.answer'))).toBe('2 claims in Payments. 1 has someone waiting: Ben Okafor waits for src/api/users.py.');
+    expect(visibleText(element.querySelector('.answer'))).toBe('2 claims in Payments; Ben Okafor waits for src/api/users.py');
     expect(visibleText(element.querySelector('.source-one'))).toBe('Source github.com/acme/payments');
   });
 
@@ -170,14 +170,14 @@ describe('ClaimsMapPage', () => {
 
   it('says what to do when the map is empty, cannot load, or the project is not visible', async () => {
     const empty = await open({mapAnswer: map([])});
-    expect(visibleText(empty.element.querySelector('.answer'))).toBe('No claims and no recent edits in Payments.');
+    expect(visibleText(empty.element.querySelector('.answer'))).toBe('Nothing is claimed or edited in Payments lately');
     expect(visibleText(empty.element.querySelector('bt-empty p'))).toBe('Paths appear here when an agent claims or edits them through baton.');
     TestBed.resetTestingModule();
     const failed = await open({mapAnswer: 'error'});
     expect(visibleText(failed.element.querySelector('[role=alert]'))).toContain('baton could not load the claims map. Your agents keep working; the map retries in 10 seconds.');
     TestBed.resetTestingModule();
     const denied = await open({mapAnswer: 'denied'});
-    expect(visibleText(denied.element.querySelector('.answer'))).toBe('Payments is visible to its team only.');
+    expect(visibleText(denied.element.querySelector('.answer'))).toBe('Payments is visible to its team only');
   });
 
   it('points to the source that has claims when this one has none', async () => {
@@ -185,7 +185,7 @@ describe('ClaimsMapPage', () => {
       bindings: [binding('docs', 'github.com/acme/payments-docs'), binding('payments', 'github.com/acme/payments')],
       mapAnswer: map([node('guides', 'dir', 0)]),
     });
-    expect(visibleText(element.querySelector('.answer'))).toBe('No claims in github.com/acme/payments-docs. 2 claims in github.com/acme/payments.');
+    expect(visibleText(element.querySelector('.answer'))).toBe('No claims in github.com/acme/payments-docs; 2 claims in github.com/acme/payments');
     expect(visibleText(element.querySelector('.elsewhere button'))).toBe('Show github.com/acme/payments');
     expect(element.querySelector('select')).not.toBeNull();
   });

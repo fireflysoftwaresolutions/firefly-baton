@@ -1,7 +1,3 @@
-.tabs .count {
-  color: var(--muted);
-  font-weight: 400;
-}
 .filter[aria-expanded='true'] {
   background: var(--selected);
 }

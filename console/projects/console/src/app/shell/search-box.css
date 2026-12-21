@@ -46,7 +46,7 @@ kbd {
 }
 .status {
   padding: var(--space-2) var(--space-4);
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 h3 {
@@ -75,7 +75,7 @@ a.hit:focus-visible {
 .snippet {
   grid-column: 1 / -1;
   grid-row: 2;
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
   display: -webkit-box;
   -webkit-line-clamp: 2;

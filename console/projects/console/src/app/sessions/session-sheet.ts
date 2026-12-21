@@ -2,10 +2,10 @@ import {Component, computed, effect, inject, input, output, signal, untracked, v
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
-  AttributionLine,
+  AgentMark,
   AuthoredTextBlock,
   Banner,
-  ClaimBar,
+  ClaimPill,
   Clock,
   READER_TIME_ZONE,
   ReasonDialog,
@@ -15,6 +15,7 @@ import {
   Time,
   Toasts,
   absoluteTime,
+  agentName,
   agentOnDevice,
   chipFor,
   count,
@@ -48,7 +49,7 @@ interface Loaded {
  */
 @Component({
   selector: 'bt-session-sheet',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, ReasonDialog, RouterLink, Sheet, StateChip, Time],
+  imports: [AgentMark, AuthoredTextBlock, Banner, ClaimPill, ReasonDialog, RouterLink, Sheet, StateChip, Time],
   templateUrl: './session-sheet.html',
   styleUrl: './session-sheet.css',
 })
@@ -84,6 +85,16 @@ export class SessionSheet {
     return session ? agentOnDevice(session.agent, session.device) : 'Session';
   });
   protected readonly stateChip = computed(() => chipFor('session', this.session()?.state));
+  protected readonly agentLabel = computed(() => agentName(this.session()?.agent));
+  protected readonly readerId = computed(() => this.reader.me()?.member.id ?? null);
+  /** "acme-analytics › sales.orders", or the project's key and branch for a coding session from before sources. */
+  protected readonly placeWords = computed(() => {
+    const session = this.session();
+    if (!session) return '';
+    const place = session.place;
+    if (place?.source) return [place.source.name, place.part?.label].filter(Boolean).join(' › ');
+    return [session.project?.key, session.branch].filter(Boolean).join(' › ') || 'No source yet';
+  });
   protected readonly trust = computed(() => trustChip(this.session()?.trust));
   protected readonly own = computed(() => {
     const session = this.session();

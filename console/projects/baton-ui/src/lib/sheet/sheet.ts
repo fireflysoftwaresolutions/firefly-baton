@@ -16,18 +16,22 @@ export const SHEET_BESIDE_QUERY = '(min-width: 1100px)';
   template: `
     <dialog #dialog class="sheet" tabindex="-1" [attr.aria-labelledby]="headingId" (cancel)="onCancel($event)" (keydown.escape)="onEscape($event)">
       <div class="sheet-head">
-        <h2 #heading [id]="headingId" tabindex="-1"><ng-content select="[sheet-title]" /></h2>
+        <ng-content select="[sheet-mark]" />
+        <div class="t">
+          <h2 #heading [id]="headingId" tabindex="-1"><ng-content select="[sheet-title]" /></h2>
+          <ng-content select="[sheet-context]" />
+        </div>
         <ng-content select="[sheet-chips]" />
-        <button type="button" class="iconbtn close" aria-label="Close" (click)="close()"><bt-icon name="x" [size]="20" /></button>
+        <button type="button" class="btn quiet icon close" aria-label="Close" data-tip="Close" (click)="close()"><bt-icon name="x" /></button>
       </div>
       <div class="sheet-body"><ng-content /></div>
       @if (actionsOff(); as note) {
-        <div class="sheet-actions off">
+        <div class="sheet-foot off">
           <p>{{ note }}</p>
-          <button type="button" class="btn small" (click)="backToNow.emit()">Back to now</button>
+          <button type="button" class="btn" (click)="backToNow.emit()">Back to now</button>
         </div>
       } @else {
-        <div class="sheet-actions"><ng-content select="[sheet-actions]" /></div>
+        <div class="sheet-foot"><ng-content select="[sheet-actions]" /></div>
       }
     </dialog>
   `,

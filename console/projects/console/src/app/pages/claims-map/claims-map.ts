@@ -36,6 +36,7 @@ import {asOfRefusal} from '../../claims/as-of-words';
 import {ClaimDetail} from '../../claims/claim-detail';
 import {ClaimSheet} from '../../claims/claim-sheet';
 import {PageHead} from '../../ui/page-head';
+import {TimeControlButton} from '../../ui/time-control';
 import {
   type BuiltTree,
   type MapEntry,
@@ -66,7 +67,7 @@ const DEPTH = 3;
  */
 @Component({
   selector: 'bt-claims-map-page',
-  imports: [AttributionLine, Banner, ClaimBar, ClaimDetail, ClaimSheet, Empty, FileTree, Icon, PageHead, Sheet, StateChip, Time],
+  imports: [AttributionLine, Banner, ClaimBar, ClaimDetail, ClaimSheet, Empty, FileTree, Icon, PageHead, Sheet, StateChip, Time, TimeControlButton],
   templateUrl: './claims-map.html',
   styleUrl: './claims-map.css',
   host: {'(keydown.f6)': 'switchPane($event)'},
@@ -156,14 +157,16 @@ export class ClaimsMapPage {
   });
   protected readonly answer = computed(() => {
     if (this.loading() && !this.loadedOnce) return 'Loading the claims map…';
-    if (this.denied()) return `${this.projectName()} is visible to its team only.`;
+    if (this.denied()) return `${this.projectName()} is visible to its team only`;
     const refusal = this.refusal();
     if (refusal) return refusal;
-    if (this.failure() && !this.loadedOnce) return 'baton could not load the claims map.';
+    if (this.failure() && !this.loadedOnce) return 'The claims map could not load';
     const elsewhere = this.elsewhere();
-    if (elsewhere) return `No claims in ${this.sourceUrl()}. ${count(elsewhere.count, 'claim')} in ${elsewhere.binding.source.display_url}.`;
-    if (this.empty()) return `No claims and no recent edits in ${this.projectName()}.`;
-    return mapAnswer(this.sourceClaims(), this.projectName());
+    if (elsewhere) return `No claims in ${this.sourceUrl()}; ${count(elsewhere.count, 'claim')} in ${elsewhere.binding.source.display_url}`;
+    if (this.empty()) return `Nothing is claimed or edited in ${this.projectName()} lately`;
+    const answer = mapAnswer(this.sourceClaims(), this.projectName());
+    const past = this.time.moment();
+    return past ? `At ${past}: ${answer}` : answer;
   });
   protected readonly rowOf = (id: string): RowInfo | undefined => this.built().rows.get(id);
   protected readonly selectedEntry = computed<MapEntry | null>(() => {

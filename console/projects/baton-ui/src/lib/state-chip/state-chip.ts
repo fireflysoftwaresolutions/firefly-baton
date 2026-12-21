@@ -1,4 +1,4 @@
-import {Component, computed, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, input} from '@angular/core';
 import {STATES, StateGroup, StateToken} from '../../brand/states';
 import {Icon} from '../icon/icon';
 
@@ -10,6 +10,7 @@ import {Icon} from '../icon/icon';
 @Component({
   selector: 'bt-state-chip',
   imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <span
       class="chip"
@@ -26,16 +27,10 @@ import {Icon} from '../icon/icon';
   styles: `
     :host {
       display: inline-flex;
+      max-width: 100%;
       vertical-align: middle;
     }
     .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font: var(--type-caption);
-      padding: 2px 8px 2px 6px;
-      border-radius: var(--radius-xs);
-      white-space: nowrap;
       color: var(--chip-ink);
       background: var(--chip-bg);
       border: 1px solid var(--chip-edge);
@@ -47,9 +42,7 @@ import {Icon} from '../icon/icon';
       border-style: dotted;
     }
     .chip[data-border='double'] {
-      border-style: double;
-      border-width: 3px;
-      padding: 0 6px 0 4px;
+      border: 3px double var(--chip-edge);
     }
     .struck .label {
       text-decoration: line-through;

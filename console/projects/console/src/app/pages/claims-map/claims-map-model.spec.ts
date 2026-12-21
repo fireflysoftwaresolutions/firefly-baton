@@ -89,15 +89,15 @@ describe('claims map model', () => {
   });
 
   it('answers with the claims the map lists, a shared resource once, and who waits for what', () => {
-    expect(mapAnswer(all, 'Payments')).toBe('3 claims in Payments. 1 has someone waiting: Ben Okafor waits for src/api/users.py.');
-    expect(mapAnswer([benShared, leaShared], 'Payments')).toBe('1 claim in Payments. No one waits for any of them.');
-    expect(mapAnswer([], 'Payments')).toBe('No claims in Payments right now.');
+    expect(mapAnswer(all, 'Payments')).toBe('3 claims in Payments; Ben Okafor waits for src/api/users.py');
+    expect(mapAnswer([benShared, leaShared], 'Payments')).toBe('1 claim in Payments; nobody waits');
+    expect(mapAnswer([], 'Payments')).toBe('Nothing is claimed in Payments right now');
   });
 
   it('says which claims are parked for whose next session', () => {
     const parked = (id: string, key: string) => claim({id, lease_class: 'parked', holder: holder(lea, {session: null}), resource_key: key, queue_length: 0});
     expect(mapAnswer([parked('p1', 'k1'), parked('p2', 'k2'), anaApi, benWaits], 'Payments')).toBe(
-      '3 claims in Payments. 2 are parked for Lea Park until Lea’s next session in Payments; 1 has someone waiting.',
+      '3 claims in Payments; 2 are parked for Lea Park until their next session',
     );
   });
 

@@ -17,7 +17,7 @@ const handoff: InboxItemRecord = {
 
 @Component({
   imports: [InboxItemRow],
-  template: `<ul><li><bt-inbox-item [item]="item()" href="/inbox/inb_1" [current]="current()" who="Ana Ruiz" [due]="due()" dueWord="expires" [label]="label()" /></li></ul>`,
+  template: `<div class="row-list lined inbox-list"><bt-inbox-item [item]="item()" href="/inbox/inb_1" [current]="current()" who="Ana Ruiz" [due]="due()" dueWord="expires" [label]="label()" /></div>`,
 })
 class Host {
   readonly item = signal(handoff);
@@ -29,13 +29,18 @@ class Host {
 describe('InboxItem', () => {
   beforeEach(() => TestBed.configureTestingModule({providers: provideFixedClock(new Date('2026-12-21T10:42:00+01:00'))}));
 
-  it('is a link with the kind, who, when it expires and the summary', async () => {
+  it('is one row of the list: the ask as its link, who sent it and when it ends, on the list’s columns', async () => {
     const fixture = TestBed.createComponent(Host);
     await fixture.whenStable();
-    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a');
+    const row: HTMLElement = fixture.nativeElement.querySelector('bt-inbox-item');
+    const link: HTMLAnchorElement = row.querySelector('a.row-link')!;
     expect(link.getAttribute('href')).toBe('/inbox/inb_1');
-    expect(visibleText(link)).toBe('Handoff · Ana Ruiz expires Dec 22, 02:00 Refunds API, 2 claims, 1 run');
-    expect(spokenText(link)).toContain('expires Dec 22, 02:00, Refunds API');
+    expect(visibleText(link)).toBe('Refunds API, 2 claims, 1 run');
+    expect(spokenText(link)).toBe('Handoff: Refunds API, 2 claims, 1 run');
+    expect([...row.querySelectorAll('.cell')].map((cell) => visibleText(cell))).toEqual(['Refunds API, 2 claims, 1 run', 'Ana Ruiz, Handoff', 'expires Dec 22, 02:00']);
+    expect(row.querySelector('.kind-tile')?.classList).toContain('asks');
+    const box = row.getBoundingClientRect();
+    expect(document.elementFromPoint(box.right - 4, box.top + box.height / 2)).toBe(link);
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
@@ -44,15 +49,16 @@ describe('InboxItem', () => {
     fixture.componentInstance.current.set(true);
     fixture.componentInstance.due.set(null);
     await fixture.whenStable();
-    const link: HTMLAnchorElement = fixture.nativeElement.querySelector('a');
-    expect(link.getAttribute('aria-current')).toBe('true');
-    expect(visibleText(link.querySelector('.when'))).toBe('10:10');
+    const row: HTMLElement = fixture.nativeElement.querySelector('bt-inbox-item');
+    expect(row.querySelector('a')?.getAttribute('aria-current')).toBe('true');
+    expect(row.classList).toContain('is-selected');
+    expect(visibleText(row.querySelector('.cell.end'))).toBe('10:10');
   });
 
   it('names the kind as the screen read it, when it gives a label', async () => {
     const fixture = TestBed.createComponent(Host);
     fixture.componentInstance.label.set('Handoff request');
     await fixture.whenStable();
-    expect(visibleText(fixture.nativeElement.querySelector('.kind'))).toBe('Handoff request · Ana Ruiz');
+    expect(visibleText(fixture.nativeElement.querySelector('.cell.quiet'))).toBe('Ana Ruiz, Handoff request');
   });
 });

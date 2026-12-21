@@ -68,7 +68,7 @@ export class Shortcuts {
         b: ['/board'],
         i: ['/inbox'],
         c: base ? [...base, 'claims'] : null,
-        w: base ? [...base, 'items'] : null,
+        w: base ? [...base, 'work'] : null,
         t: ['/trace'],
       };
       const target = targets[event.key];
@@ -123,7 +123,7 @@ export class Shortcuts {
       padding: var(--space-6);
     }
     h1 {
-      font: var(--type-title-md);
+      font: var(--type-title);
     }
     .lead {
       color: var(--muted);
@@ -147,11 +147,11 @@ export class Shortcuts {
 export class ShortcutList {
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
   protected readonly keys = [
-    {keys: '/', does: 'Search items, plans and notes'},
+    {keys: '/ or Ctrl K', does: 'Search or jump to'},
     {keys: 'g b', does: 'Go to the board'},
     {keys: 'g i', does: 'Go to the inbox'},
     {keys: 'g c', does: 'Go to the claims map'},
-    {keys: 'g w', does: 'Go to work items'},
+    {keys: 'g w', does: 'Go to the work board'},
     {keys: 'g t', does: 'Go to the trace explorer'},
     {keys: 'j k', does: 'Next and previous item in the inbox'},
     {keys: '?', does: 'Show this list'},

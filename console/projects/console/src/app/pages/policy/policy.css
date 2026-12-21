@@ -30,7 +30,7 @@
 }
 .conflict-lines {
   list-style: disc;
-  padding-left: var(--space-5);
+  padding-left: var(--space-6);
   margin: var(--space-1) 0;
 }
 .policy {
@@ -49,7 +49,7 @@
   border-top: 0;
 }
 legend {
-  font: var(--type-title-sm);
+  font: var(--type-title);
   padding: 0;
   margin-bottom: var(--space-2);
   float: left;
@@ -101,7 +101,7 @@ legend + * {
   width: 6rem;
 }
 .explain {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .num .error,
@@ -109,7 +109,7 @@ legend + * {
   grid-column: 1 / -1;
 }
 .error {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--danger-ink);
   display: flex;
   gap: 6px;
@@ -200,7 +200,7 @@ legend + * {
   border-bottom: 1px solid var(--line);
 }
 .version-title {
-  font: var(--type-title-sm);
+  font: var(--type-title);
 }
 .back {
   justify-self: start;
@@ -211,7 +211,7 @@ legend + * {
   padding: var(--space-6);
 }
 .dlg h1 {
-  font: var(--type-title-md);
+  font: var(--type-title);
 }
 fieldset:disabled .opt,
 fieldset:disabled .check {

@@ -92,7 +92,7 @@ export interface ReasonDialogResult {
       padding: var(--space-6);
     }
     h1 {
-      font: var(--type-title-md);
+      font: var(--type-title);
     }
     .lead {
       color: var(--muted);
@@ -116,7 +116,7 @@ export interface ReasonDialogResult {
       border-radius: var(--radius-md);
     }
     .step-up h2 {
-      font: var(--type-title-sm);
+      font: var(--type-title);
       display: flex;
       gap: var(--space-2);
       align-items: center;
@@ -135,7 +135,7 @@ export interface ReasonDialogResult {
     }
     @media (max-width: 759.98px) {
       .dlg {
-        padding: var(--space-5) var(--space-4);
+        padding: var(--space-6) var(--space-4);
       }
     }
   `,

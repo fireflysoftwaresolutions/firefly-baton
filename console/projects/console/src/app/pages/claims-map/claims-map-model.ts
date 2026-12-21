@@ -207,31 +207,27 @@ function waits(claims: readonly Claim[]): string[] {
 }
 
 /**
- * The claims map's answer: "7 claims in Payments. 1 has someone waiting: Ben Okafor waits for src/api/users.py."
- * Parked claims say whose next session adopts them. The counts are the claims the map lists.
+ * The claims map's context line: "7 claims in Payments; Ben Okafor waits for src/api/users.py". Parked claims say
+ * whose next session adopts them. The counts are the claims the map lists.
  */
 export function mapAnswer(claims: readonly Claim[], project: string): string {
   // A shared resource with several holders is one claim on the map; waiting requests are not claims yet.
   const byResource = new Map<string, Claim>();
   for (const claim of claims) if (claim.state === 'granted' && !byResource.has(claim.resource_key)) byResource.set(claim.resource_key, claim);
   const listed = [...byResource.values()];
-  if (!listed.length) return `No claims in ${project} right now.`;
-  const head = `${count(listed.length, 'claim')} in ${project}.`;
-  const waited = listed.filter((claim) => claim.state === 'granted' && claim.queue_length > 0).length;
-  const waiting = waits(claims.filter(live));
+  if (!listed.length) return `Nothing is claimed in ${project} right now`;
+  const head = `${count(listed.length, 'claim')} in ${project}`;
   const parked = listed.filter((claim) => claim.lease_class === 'parked');
-  const waitedText = waited === 1 ? '1 has someone waiting' : `${waited} have someone waiting`;
   if (parked.length) {
     const owners = [...new Set(parked.map((claim) => claim.holder.member?.display_name ?? 'someone'))];
     const owner = owners.length === 1 ? owners[0] : `${owners.length} people`;
-    const whose = owners.length === 1 ? `${firstName(owners[0])}’s next session` : 'their next sessions';
-    const parkedText = `${parked.length === 1 ? '1 is' : `${parked.length} are`} parked for ${owner} until ${whose} in ${project}`;
-    return waited ? `${head} ${parkedText}; ${waitedText}.` : `${head} ${parkedText}.`;
+    const whose = owners.length === 1 ? 'their next session' : 'their next sessions';
+    return `${head}; ${parked.length === 1 ? '1 is' : `${parked.length} are`} parked for ${owner} until ${whose}`;
   }
-  if (!waited) return `${head} No one waits for any of them.`;
-  const shown = waiting.slice(0, 3);
-  const more = waiting.length > shown.length ? `; and ${waiting.length - shown.length} more` : '';
-  return `${head} ${waitedText}: ${shown.join('; ')}${more}.`;
+  const waiting = waits(claims.filter(live));
+  if (!waiting.length) return `${head}; nobody waits`;
+  const more = waiting.length > 1 ? `, and ${waiting.length - 1} more ${waiting.length === 2 ? 'waits' : 'wait'}` : '';
+  return `${head}; ${waiting[0]}${more}`;
 }
 
 /** Every directory that has children, for Expand all. */

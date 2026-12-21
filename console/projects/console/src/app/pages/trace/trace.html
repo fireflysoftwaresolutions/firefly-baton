@@ -1,4 +1,4 @@
-<bt-page-head heading="Trace" [answer]="answer()" [busy]="loading() && !page()" [live]="false" />
+<bt-page-head heading="Trace" [answer]="answer()" [busy]="loading() && !page()" [live]="false"><bt-time-control-button /></bt-page-head>
 
 <form #form class="start panel" aria-label="Trace from" (submit)="submit($event, form)">
   <div class="field grow">

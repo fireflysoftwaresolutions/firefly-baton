@@ -1,4 +1,4 @@
-import {claimPattern, count, listOf, possessive, type Claim, type Me, type Session, type WhoReport} from 'baton-ui';
+import {count, possessive, type Claim, type IconName, type Session, type WhoReport} from 'baton-ui';
 
 export interface SessionRow {
   readonly session: Session;
@@ -103,19 +103,6 @@ export function sharedHolders(rows: readonly SessionRow[]): ReadonlyMap<string, 
   return byKey;
 }
 
-interface AnswerInput {
-  readonly rows: readonly SessionRow[];
-  readonly people: readonly PersonGroup[];
-  readonly blockers: Blockers;
-  readonly reader: Me | null;
-  /** "Payments", or the organization's name for all projects. */
-  readonly scope: string;
-  /** The names of the filters that are applied; empty when none. */
-  readonly filtered: boolean;
-  /** The reader's own conflict, when the inbox has one: it is the fact that matters most. */
-  readonly readerConflict?: ReaderConflict | null;
-}
-
 /** A claim the reader's session asked for and someone else holds. */
 export interface ReaderConflict {
   /** The project the conflict is in, so a board of another project leaves it out of its answer. */
@@ -137,48 +124,27 @@ export function conflictRow(conflict: ReaderConflict): string {
   return `${conflict.whose} asked for ${conflict.asked}. ${conflict.holder} holds it${held}${until}.`.replace(',.', '.');
 }
 
-const who = (claim: Claim, readerId: string | null) => (claim.holder.member?.id === readerId ? 'you' : claim.holder.member?.display_name ?? 'someone');
-
-/** The answer sentence of the board: who works, then the one fact that matters most (console.md, Live board). */
-export function boardAnswer({rows, people, blockers, reader, scope, filtered, readerConflict}: AnswerInput): string {
-  const readerId = reader?.member?.id ?? null;
-  const peopleCount = people.length;
-  if (filtered) {
-    if (!rows.length) return 'No sessions match these filters.';
-    const names = listOf(people.map((person) => person.name));
-    return `${count(peopleCount, 'person', 'people')} and ${count(rows.length, 'session')} match: ${names} in ${scope}.`;
-  }
-  if (!rows.length) return `No one is working in ${scope} right now.`;
-  const head = `${count(peopleCount, 'person', 'people')} and ${count(rows.length, 'agent session')} work in ${scope}.`;
-  if (readerConflict) return `${head} ${readerConflict.whose} asked for ${readerConflict.asked}, which ${readerConflict.holder} holds.`;
-  return `${head} ${mostImportant(rows, blockers, readerId)}`;
+interface ContextInput {
+  readonly rows: readonly SessionRow[];
+  readonly people: readonly PersonGroup[];
+  /** "EU fee launch", or the organization's name for all projects. */
+  readonly scope: string;
+  readonly filtered: boolean;
+  /** The past moment the board shows ("Dec 20, 17:00"), or null for now. */
+  readonly past?: string | null;
 }
 
-function mostImportant(rows: readonly SessionRow[], blockers: Blockers, readerId: string | null): string {
-  const waits = rows.flatMap((row) =>
-    row.claims
-      .filter((claim) => claim.state === 'waiting')
-      .map((claim) => ({claim, row, holders: blockers.get(claim.id) ?? []})),
-  );
-  const named = (wait: (typeof waits)[number]) => {
-    const waiter = wait.claim.holder.member?.id === readerId ? 'Your agent' : `${possessive(wait.claim.holder.member?.display_name ?? 'Someone')} agent`;
-    const holder = wait.holders[0];
-    const pattern = claimPattern(wait.claim);
-    if (!holder) return `${waiter} waits for ${pattern}.`;
-    const holderName = who(holder, readerId);
-    return `${waiter} waits for ${pattern}, which ${holderName} ${holderName === 'you' ? 'hold' : 'holds'}.`;
-  };
-  const involvesReader = waits.find((wait) => wait.claim.holder.member?.id === readerId || wait.holders.some((holder) => holder.holder.member?.id === readerId));
-  if (involvesReader) return named(involvesReader);
-  const behindStale = waits.find((wait) => wait.holders.some((holder) => holder.holder.session?.state === 'stale'));
-  if (behindStale) {
-    const waiter = behindStale.claim.holder.member?.display_name ?? 'Someone';
-    return `${waiter} waits for ${claimPattern(behindStale.claim)} behind a stale session.`;
-  }
-  if (waits.length) return named(waits[0]);
-  const stale = rows.find((row) => row.session.state === 'stale');
-  if (stale) return `${possessive(personName(stale.session))} session on ${stale.session.device.name} went stale.`;
-  return 'Nothing is in anyone’s way.';
+/**
+ * The board's one line of context (DESIGN.md, Page header): counts with what they count, never a report. "4 people
+ * and 5 agent sessions in EU fee launch"; in the past, "At Dec 20, 17:00: 3 people and 3 agent sessions in …".
+ */
+export function boardContext({rows, people, scope, filtered, past}: ContextInput): string {
+  const working = people.filter((person) => person.rows.length);
+  if (filtered && !rows.length) return 'No sessions match these filters';
+  if (!rows.length) return past ? `At ${past}, no one was working in ${scope}` : `No one is working in ${scope} right now`;
+  const counts = `${count(working.length, 'person', 'people')} and ${count(rows.length, 'agent session')}`;
+  if (filtered) return `${counts} match the filters in ${scope}`;
+  return past ? `At ${past}: ${counts} in ${scope}` : `${counts} in ${scope}`;
 }
 
 export interface BoardChange {
@@ -213,8 +179,16 @@ export function changeSummary(change: BoardChange): string | null {
 
 export interface NeedsInput {
   readonly id: string;
-  readonly kind: 'contention' | 'handoff' | 'request' | 'decision';
-  readonly text: string;
+  readonly kind: 'contention' | 'handoff' | 'request' | 'decision' | 'approval';
+  /** The ask, as the card's title: "Ben waits for 3 Fees by country", "Include NL in the summary?". */
+  readonly title: string;
+  /** Who asks and when: "Ben Okafor, 1st in line since 10:31". */
+  readonly meta: string;
+  /** Their words, two lines at most. */
+  readonly quote?: string | null;
+  /** The claims it is about, as pills. */
+  readonly claims?: readonly Claim[];
+  readonly icon: IconName;
   readonly action: string;
   readonly link: readonly string[];
   readonly query?: Readonly<Record<string, string>>;
@@ -223,9 +197,11 @@ export interface NeedsInput {
   readonly createdAt: string;
   /** For the overflow line: "Ben Okafor’s decision". */
   readonly short: string;
+  /** The project it belongs to: the board's own project comes first. */
+  readonly project?: string | null;
 }
 
-const NEEDS_ORDER: Record<NeedsInput['kind'], number> = {contention: 0, handoff: 1, request: 2, decision: 2};
+const NEEDS_ORDER: Record<NeedsInput['kind'], number> = {contention: 0, handoff: 1, request: 2, decision: 2, approval: 2};
 
 /** A waiting inbox item, for the overflow line of Needs you. */
 export interface WaitingItem {
@@ -235,13 +211,19 @@ export interface WaitingItem {
 }
 
 /**
- * The Needs you strip: the reader's conflicts first, then handoffs to the reader, then the rest by what is due first;
- * at most 3 rows. Then one line counting every waiting inbox item not shown, so it agrees with the inbox count (F1):
- * "3 more wait in your inbox. The first is Ben Okafor’s decision."
+ * Needs you: at most three action cards, the board's own project first, then the reader's conflicts, handoffs to
+ * the reader, and the rest by what is due first. Then the count of every waiting inbox item not shown, so it agrees
+ * with the inbox count (F1): "5 more in your inbox".
  */
-export function needsStrip(items: readonly NeedsInput[], waiting: readonly WaitingItem[] = []): {rows: readonly NeedsInput[]; more: string | null} {
+export function needsStrip(
+  items: readonly NeedsInput[],
+  waiting: readonly WaitingItem[] = [],
+  scopeProject: string | null = null,
+): {rows: readonly NeedsInput[]; more: string | null} {
+  const inScope = (item: NeedsInput) => (scopeProject && item.project !== scopeProject ? 1 : 0);
   const sorted = [...items].sort(
     (a, b) =>
+      inScope(a) - inScope(b) ||
       NEEDS_ORDER[a.kind] - NEEDS_ORDER[b.kind] ||
       (a.due ?? '\uffff').localeCompare(b.due ?? '\uffff') ||
       a.createdAt.localeCompare(b.createdAt) ||
@@ -254,5 +236,94 @@ export function needsStrip(items: readonly NeedsInput[], waiting: readonly Waiti
     .filter((item) => !shown.has(item.id))
     .sort((a, b) => (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.id.localeCompare(b.id));
   if (!rest.length) return {rows, more: null};
-  return {rows, more: `${count(rest.length, 'more waits', 'more wait')} in your inbox. The first is ${rest[0].short}.`};
+  return {rows, more: `${rest.length} more in your inbox`};
+}
+
+/** Where a session works, as its row shows it: the source's icon, then the source and its part. */
+export interface SessionPlace {
+  readonly icon: IconName;
+  readonly parts: readonly {readonly text: string; readonly key: boolean}[];
+}
+
+const SOURCE_ICONS: Record<string, IconName> = {
+  git: 'folder-git-2',
+  documents: 'library-big',
+  folder: 'folder-sync',
+  dataset: 'database',
+  corpus: 'book-marked',
+  uri: 'link',
+};
+const KEY_PARTS = new Set(['dataset', 'partition', 'path', 'branch', 'folder']);
+
+/** "acme-analytics › sales.orders", "Pricing › EU fee report.docx", "acme/fee-engine › feat/eu-fee-caps". */
+export function sessionPlace(session: Session, projectKey: string | null = null): SessionPlace | null {
+  const place = session.place;
+  if (place?.source) {
+    const source = place.source;
+    const parts = [{text: source.name, key: source.kind === 'git' || source.kind === 'dataset'}];
+    if (place.part) parts.push({text: place.part.label, key: KEY_PARTS.has(place.part.kind)});
+    return {icon: SOURCE_ICONS[source.kind] ?? 'link', parts};
+  }
+  // A coding session from before sources: its project's repository and branch.
+  if (session.branch) {
+    const repository = session.project?.key ?? projectKey;
+    return {icon: 'folder-git-2', parts: [...(repository ? [{text: repository, key: true}] : []), {text: session.branch, key: true}]};
+  }
+  return null;
+}
+
+/** What a session does now, in one line, and how it reads: plain, quiet (idle), or a warning (stale). */
+export interface SessionDoing {
+  readonly text: string;
+  readonly tone: 'plain' | 'quiet' | 'warn';
+}
+
+/**
+ * "Recompute EU volumes on v13"; idle: "No activity for 18 min, holds nothing"; stale: "No heartbeat for 9 min; its
+ * claim lapses at 10:43". At a past moment the row speaks of that moment, with no countdown or heartbeat.
+ */
+export function sessionDoing(row: SessionRow, now: Date, clock: (at: Date) => string, past: string | null = null): SessionDoing {
+  const session = row.session;
+  const held = row.claims.filter((claim) => claim.state === 'granted');
+  const minutes = Math.max(1, Math.round((now.getTime() - Date.parse(session.last_seen_at)) / 60_000));
+  if (past) {
+    if (session.state === 'stale') return {text: `Stale at ${past}`, tone: 'warn'};
+    if (session.state === 'idle') return {text: `Idle at ${past}${held.length ? '' : ', held nothing'}`, tone: 'quiet'};
+    return {text: session.current_activity?.title ?? `Active at ${past}`, tone: 'plain'};
+  }
+  if (session.state === 'stale') {
+    const ends = held.map((claim) => claim.lease_end?.at).filter((at): at is string => !!at).sort()[0];
+    const lapse = ends ? `; ${held.length === 1 ? 'its claim lapses' : 'its claims lapse'} at ${clock(new Date(ends))}` : '';
+    return {text: `No heartbeat for ${minutes} min${lapse}`, tone: 'warn'};
+  }
+  if (session.state === 'idle') return {text: `No activity for ${minutes} min${held.length ? '' : ', holds nothing'}`, tone: 'quiet'};
+  const activity = session.current_activity?.title;
+  const step = row.step && row.step !== activity && !activity?.includes(row.step) ? ` (${row.step})` : '';
+  return {text: activity ? `${activity}${/\bstep\b/.test(activity) ? '' : step}` : (row.step ?? 'Working'), tone: 'plain'};
+}
+
+/** A row's claims in the order a reader scans them: what the session holds, then what it waits for, then the rest. */
+export function claimOrder(claims: readonly Claim[]): Claim[] {
+  const rank = (claim: Claim) => (claim.state === 'granted' ? (claim.mode === 'intent' ? 1 : 0) : claim.state === 'waiting' ? 2 : 3);
+  return [...claims].sort((a, b) => rank(a) - rank(b));
+}
+
+/** When a session was last seen: "now" or "1 min" while active, the clock time once it went quiet. */
+export function lastSeen(session: Session, now: Date, clock: (at: Date) => string): string {
+  const at = new Date(session.last_seen_at);
+  const seconds = Math.round((now.getTime() - at.getTime()) / 1000);
+  if (session.state === 'active') {
+    if (seconds < 60) return 'now';
+    if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
+  }
+  return clock(at);
+}
+
+/** "Payments team, data analysis", "Payments lead, writing": the person's team and the first thing they do. */
+export function personMeta(team: {readonly name: string; readonly lead: boolean} | null, capabilities: readonly string[] | undefined): string | null {
+  const WORK: Record<string, string> = {data: 'data analysis', research: 'research', writing: 'writing', review: 'review', software: 'software', code: 'software', design: 'design'};
+  const first = capabilities?.[0];
+  const work = first ? (WORK[first] ?? first) : null;
+  const where = team ? `${team.name} ${team.lead ? 'lead' : 'team'}` : null;
+  return [where, work].filter(Boolean).join(', ') || null;
 }

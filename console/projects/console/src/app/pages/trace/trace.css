@@ -36,7 +36,7 @@
   min-height: 32px;
   padding: 0 12px;
   cursor: pointer;
-  font: var(--type-button);
+  font: var(--type-strong);
 }
 .radios label + label {
   border-left: 1px solid var(--line);
@@ -67,7 +67,7 @@
   align-items: center;
   flex-wrap: wrap;
   color: var(--muted);
-  font: var(--type-small);
+  font: var(--type-body);
 }
 .reason {
   display: grid;
@@ -78,7 +78,7 @@
   display: flex;
 }
 .opened {
-  font: var(--type-small);
+  font: var(--type-body);
 }
 .error-line {
   color: var(--danger-ink);

@@ -36,6 +36,7 @@ import {TimeControl} from '../../core/time-control';
 import {MentionComposer, type MentionCandidate} from '../../ui/mention-composer';
 import {MentionText} from '../../ui/mention-text';
 import {PageHead} from '../../ui/page-head';
+import {TimeControlButton} from '../../ui/time-control';
 import {dateLabel} from '../items/items-model';
 import {
   DESCRIPTION_SECTIONS,
@@ -75,7 +76,7 @@ type Tab = 'comments' | 'changelog';
  */
 @Component({
   selector: 'bt-item-page',
-  imports: [AttributionLine, Banner, Command, Empty, Icon, MentionComposer, MentionText, NgTemplateOutlet, PageHead, ReasonDialog, RouterLink, StateChip, Time],
+  imports: [AttributionLine, Banner, Command, Empty, Icon, MentionComposer, MentionText, NgTemplateOutlet, PageHead, ReasonDialog, RouterLink, StateChip, Time, TimeControlButton],
   templateUrl: './item.html',
   styleUrl: './item.css',
 })

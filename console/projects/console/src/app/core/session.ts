@@ -160,7 +160,8 @@ export const sessionEndedInterceptor: HttpInterceptorFn = (request, next) => {
     catchError((error: unknown) => {
       const failure: ApiError = toApiError(error);
       const slug = failure.problem?.type.split('/').pop();
-      const ended = failure.status === 401 && request.url !== '/v1/me' && (slug === 'unauthorized' || slug === 'token-expired' || !failure.problem);
+      // A pending sign-in that ran out (/auth/organizations) has no console session to end: its page says so itself.
+      const ended = failure.status === 401 && request.url !== '/v1/me' && !request.url.startsWith('/auth/') && (slug === 'unauthorized' || slug === 'token-expired' || !failure.problem);
       if (ended) void session.expired();
       return throwError(() => error);
     }),

@@ -63,9 +63,9 @@ describe('inbox model', () => {
 
   it('answers with the count and what is due first, then the handoff’s expiry', () => {
     const waiting = sortRows([row('handoff', 'handoff', '2026-12-22T01:00:00Z', 'Ana Ruiz', 'handoff'), row('request', 'request', '2026-12-21T11:00:00Z', 'Cara Lind', 'request')]).waiting;
-    expect(inboxAnswer(waiting, now, zone)).toBe('2 things wait for you. Cara Lind’s request is due first, at 12:00; the handoff from Ana Ruiz expires at Dec 22, 02:00.');
-    expect(inboxAnswer([waiting[1]], now, zone)).toBe('1 thing waits for you. The handoff from Ana Ruiz expires first, at Dec 22, 02:00.');
-    expect(inboxAnswer([], now, zone)).toBe('Nothing waits for you.');
+    expect(inboxAnswer(waiting, now, zone)).toBe('2 things wait for you; Cara Lind’s request ends first, at 12:00');
+    expect(inboxAnswer([waiting[1]], now, zone)).toBe('1 thing waits for you; the handoff from Ana Ruiz ends first, at Dec 22, 02:00');
+    expect(inboxAnswer([], now, zone)).toBe('Nothing waits for you');
   });
 
   it('offers coding sessions first with the latest preselected, never a chat', () => {

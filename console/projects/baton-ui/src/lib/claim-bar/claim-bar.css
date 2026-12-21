@@ -13,7 +13,7 @@
   border: 0;
   background: transparent;
   color: var(--muted);
-  font: var(--type-small);
+  font: var(--type-body);
   text-align: left;
   border-radius: var(--radius-pill);
 }

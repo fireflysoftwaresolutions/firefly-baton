@@ -32,7 +32,8 @@
             ],
             "styles": [
               "projects/baton-ui/src/brand/tokens.css",
-              "projects/baton-ui/src/styles/base.css",
+              "projects/baton-ui/src/styles/system.css",
+              "projects/baton-ui/src/styles/legacy.css",
               "projects/console/src/styles.css"
             ]
           },

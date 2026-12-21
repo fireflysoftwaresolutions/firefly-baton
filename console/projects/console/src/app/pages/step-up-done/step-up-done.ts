@@ -26,7 +26,7 @@ import {STEP_UP_CHANNEL} from '../../core/step-up';
       gap: var(--space-3);
     }
     h1 {
-      font: var(--type-title-md);
+      font: var(--type-title);
     }
   `,
 })

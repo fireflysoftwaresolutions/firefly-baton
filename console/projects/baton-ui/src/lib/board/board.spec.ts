@@ -1,0 +1,224 @@
+import {Component, signal} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {expectNoAxeViolations, visibleText} from '../../../testing';
+import {WorkBoard} from './board';
+import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad, moveMenu, moveMessage, stepFrom} from './board-model';
+
+const COLUMNS: WorkColumn[] = [
+  {key: 'ready', label: 'Ready'},
+  {key: 'in_progress', label: 'In progress', limit: 1},
+  {key: 'in_review', label: 'In review'},
+  {key: 'done', label: 'Done'},
+];
+const LANES: WorkLane[] = [
+  {key: 'ana', name: 'Ana Ruiz', mark: {kind: 'person', name: 'Ana Ruiz'}},
+  {key: 'ben', name: 'Ben Okafor', mark: {kind: 'person', name: 'Ben Okafor'}, note: {text: 'away until Jan 6', warn: true}},
+];
+const card = (id: string, title: string, column: string, lane: string, extra: Partial<WorkCard> = {}): WorkCard => ({
+  id,
+  title,
+  column,
+  lane,
+  meta: {icon: 'text-quote', kind: 'Research', source: 'EU fee benchmarks'},
+  responsible: {person: lane === 'ana' ? 'Ana Ruiz' : 'Ben Okafor'},
+  description: `${id}, ${column}`,
+  ...extra,
+});
+const CARDS: WorkCard[] = [
+  card('T-1', 'Interview two DE acquirers', 'ready', 'ana', {moves: ['in_progress'], due: {text: 'Due Jan 9', overdue: false}}),
+  card('T-2', 'Fact check the DE and FR findings', 'in_progress', 'ana', {
+    lockedBy: 'Ana’s Claude',
+    responsible: {person: 'Ana Ruiz', agent: 'Claude'},
+    notes: [{icon: 'route', text: 'Step 6 of 8'}],
+    chips: [{kind: 'state', group: 'marks', state: 'sourceChanged'}],
+  }),
+  card('T-3', 'EU fee volumes on v13', 'in_review', 'ben', {meta: {icon: 'chart-column', kind: 'Analysis', source: 'sales.orders', key: true}, due: {text: 'Overdue, due Dec 20', overdue: true}}),
+];
+
+@Component({
+  imports: [WorkBoard],
+  template: `<bt-work-board [columns]="columns" [lanes]="lanes" [cards]="cards()" [readOnly]="readOnly()" (moved)="onMove($event)" (opened)="openedIds.push($event.id)" />`,
+})
+class Host {
+  readonly columns = COLUMNS;
+  readonly lanes = LANES;
+  readonly cards = signal(CARDS);
+  readonly readOnly = signal(false);
+  readonly moves: WorkMove[] = [];
+  readonly openedIds: string[] = [];
+  onMove(move: WorkMove): void {
+    this.moves.push(move);
+    this.cards.update((all) => all.map((one) => (one.id === move.card.id ? {...one, column: move.to.column, lane: move.to.lane} : one)));
+  }
+}
+
+async function render() {
+  const fixture = TestBed.createComponent(Host);
+  await fixture.whenStable();
+  const board = fixture.nativeElement.querySelector('bt-work-board') as HTMLElement;
+  const cardEl = (id: string) => board.querySelector(`[id$="-c-${id}"]`) as HTMLElement;
+  const columnOf = (id: string) => cardEl(id).closest('.wb-col')!.getAttribute('aria-label');
+  const press = async (key: string) => {
+    (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true}));
+    await fixture.whenStable();
+  };
+  const status = () => board.querySelector('[role=status]')!.textContent;
+  return {fixture, board, cardEl, columnOf, press, status, host: fixture.componentInstance};
+}
+
+describe('board model', () => {
+  it('counts a column against its limit and warns when it passes it', () => {
+    expect(columnLoad(CARDS, COLUMNS[1])).toEqual({count: 1, limit: 1, over: false});
+    expect(columnLoad([...CARDS, {column: 'in_progress'}], COLUMNS[1])).toEqual({count: 2, limit: 1, over: true});
+    expect(columnLoad(CARDS, COLUMNS[0])).toEqual({count: 1, limit: null, over: false});
+  });
+
+  it('steps left and right between columns and up and down between lanes, and stops at the edges', () => {
+    expect(stepFrom({column: 'ready', lane: 'ana'}, 'ArrowRight', COLUMNS, LANES, true)).toEqual({column: 'in_progress', lane: 'ana'});
+    expect(stepFrom({column: 'ready', lane: 'ana'}, 'ArrowLeft', COLUMNS, LANES, true)).toBeNull();
+    expect(stepFrom({column: 'ready', lane: 'ana'}, 'ArrowDown', COLUMNS, LANES, true)).toEqual({column: 'ready', lane: 'ben'});
+    expect(stepFrom({column: 'ready', lane: 'ana'}, 'ArrowDown', COLUMNS, LANES, false)).toBeNull();
+  });
+
+  it('offers in Move to only the columns the state machine allows, the other people, and the top of its column', () => {
+    const menu = moveMenu(CARDS[0], COLUMNS, LANES, true);
+    expect(menu.columns.map((one) => one.label)).toEqual(['In progress']);
+    expect(menu.lanes.map((one) => one.name)).toEqual(['Ben Okafor']);
+    expect(menu.top?.label).toBe('Ready');
+    expect(moveMenu(CARDS[1], COLUMNS, LANES, true).lanes).toEqual([]);
+    expect(moveMenu(CARDS[0], COLUMNS, LANES, false).lanes).toEqual([]);
+  });
+
+  it('confirms a move with where it went and a column over its limit', () => {
+    const move: WorkMove = {card: CARDS[0], from: {column: 'ready', lane: 'ana'}, to: {column: 'in_progress', lane: 'ana'}, how: 'menu'};
+    const after = [{column: 'in_progress'}, {column: 'in_progress'}];
+    expect(moveMessage(move, COLUMNS, LANES, after)).toBe('Moved “Interview two DE acquirers” to In progress. In progress is over its limit of 1.');
+    expect(moveMessage({...move, to: {column: 'ready', lane: 'ben'}}, COLUMNS, LANES, after)).toBe('Moved “Interview two DE acquirers” to Ready, Ben Okafor.');
+  });
+});
+
+describe('WorkBoard', () => {
+  it('shows columns with counts and limits, lanes with their person and note, and cards with their anatomy', async () => {
+    const {fixture, board, cardEl} = await render();
+    expect([...board.querySelectorAll('.wb-head h3')].map((head) => head.textContent)).toEqual(['Ready', 'In progress', 'In review', 'Done']);
+    expect(visibleText(board.querySelectorAll('.wip')[1])).toBe('1 of 1');
+    const ben = board.querySelectorAll('.wb-lane-head')[1] as HTMLElement;
+    expect(visibleText(ben)).toBe('BO Ben Okafor 1 card away until Jan 6');
+    const research = cardEl('T-2');
+    expect(research.getAttribute('aria-roledescription')).toBe('draggable card');
+    expect(visibleText(research.querySelector('.meta'))).toBe('Research, EU fee benchmarks');
+    expect(research.querySelector('footer bt-agent-mark')?.getAttribute('aria-label')).toBe('Claude, working for Ana Ruiz');
+    expect(cardEl('T-3').querySelector('.due')?.classList).toContain('warn-text');
+    await expectNoAxeViolations(fixture.nativeElement);
+  });
+
+  it('warns, never blocks, when a column passes its limit', async () => {
+    const {board, cardEl, host, fixture} = await render();
+    host.cards.update((all) => all.map((one) => (one.id === 'T-3' ? {...one, column: 'in_progress'} : one)));
+    await fixture.whenStable();
+    const wip = board.querySelectorAll('.wip')[1] as HTMLElement;
+    expect(wip.classList).toContain('over');
+    expect(wip.textContent?.replace(/\s+/g, ' ').trim()).toBe('2 cards, of a limit of 1, over the limit');
+    expect(cardEl('T-3').closest('.wb-col')?.getAttribute('aria-label')).toBe('In progress, Ben Okafor');
+  });
+
+  it('picks a card up with Space, moves it with the arrows, and drops it with Space', async () => {
+    const {cardEl, press, status, host, columnOf} = await render();
+    cardEl('T-1').focus();
+    await press(' ');
+    expect(status()).toContain('Picked up “Interview two DE acquirers”');
+    expect(cardEl('T-1').hasAttribute('data-held')).toBe(true);
+    await press('ArrowRight');
+    expect(columnOf('T-1')).toBe('In progress, Ana Ruiz');
+    expect(document.activeElement).toBe(cardEl('T-1'));
+    expect(status()).toBe('In progress, Ana Ruiz.');
+    await press(' ');
+    expect(host.moves.map((move) => [move.card.id, move.to.column, move.how])).toEqual([['T-1', 'in_progress', 'keyboard']]);
+    expect(cardEl('T-1').classList).toContain('settled');
+  });
+
+  it('puts a picked-up card back with Escape', async () => {
+    const {cardEl, press, status, host, columnOf} = await render();
+    cardEl('T-1').focus();
+    await press(' ');
+    await press('ArrowDown');
+    expect(columnOf('T-1')).toBe('Ready, Ben Okafor');
+    await press('Escape');
+    expect(columnOf('T-1')).toBe('Ready, Ana Ruiz');
+    expect(status()).toBe('Put back.');
+    expect(host.moves).toEqual([]);
+  });
+
+  it('refuses a move the rules forbid: the card springs back and says why', async () => {
+    const {cardEl, press, host, columnOf} = await render();
+    cardEl('T-2').focus();
+    await press(' ');
+    await press('ArrowDown');
+    await press(' ');
+    expect(host.moves).toEqual([]);
+    expect(columnOf('T-2')).toBe('In progress, Ana Ruiz');
+    expect(cardEl('T-2').querySelector('.refused')?.textContent?.trim()).toBe('Ana’s Claude is working on it: ask for a handoff instead.');
+  });
+
+  it('opens the card on Enter and with its title button', async () => {
+    const {cardEl, press, host} = await render();
+    cardEl('T-3').focus();
+    await press('Enter');
+    (cardEl('T-1').querySelector('.wlink') as HTMLButtonElement).click();
+    expect(host.openedIds).toEqual(['T-3', 'T-1']);
+  });
+
+  it('moves with the Move to menu, the one-pointer alternative to a drag', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    (cardEl('T-1').querySelector('.grab button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    const menu = board.querySelector('.pop.menu') as HTMLElement;
+    expect(menu.matches(':popover-open')).toBe(true);
+    expect([...menu.querySelectorAll('.pick-group')].map((group) => group.textContent)).toEqual(['Column', 'Give to', 'Place']);
+    const give = [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Ben Okafor')!;
+    give.click();
+    await fixture.whenStable();
+    expect(menu.matches(':popover-open')).toBe(false);
+    expect(host.moves.map((move) => [move.to.column, move.to.lane, move.how])).toEqual([['ready', 'ben', 'menu']]);
+  });
+
+  it('marks where a dragged card can drop, and moves it on drop', async () => {
+    const {fixture, board, cardEl, host} = await render();
+    const transfer = new DataTransfer();
+    cardEl('T-2').dispatchEvent(new DragEvent('dragstart', {bubbles: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    const cells = [...board.querySelectorAll('.wb-col')] as HTMLElement[];
+    const benReady = cells.find((cell) => cell.getAttribute('aria-label') === 'Ready, Ben Okafor')!;
+    const anaReview = cells.find((cell) => cell.getAttribute('aria-label') === 'In review, Ana Ruiz')!;
+    benReady.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    expect(benReady.dataset['drop']).toBe('no');
+    anaReview.dispatchEvent(new DragEvent('dragover', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    expect(anaReview.dataset['drop']).toBe('ok');
+    anaReview.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    await fixture.whenStable();
+    expect(host.moves.map((move) => [move.card.id, move.to.column, move.how])).toEqual([['T-2', 'in_review', 'drag']]);
+    expect(anaReview.hasAttribute('data-drop')).toBe(false);
+  });
+
+  it('collapses a lane from its head', async () => {
+    const {fixture, board} = await render();
+    const head = board.querySelector('.wb-lane-head') as HTMLButtonElement;
+    head.click();
+    await fixture.whenStable();
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    expect((board.querySelector(`#${head.getAttribute('aria-controls')}`) as HTMLElement).hidden).toBe(true);
+  });
+
+  it('cannot be moved while it shows a past moment', async () => {
+    const {fixture, cardEl, host, press} = await render();
+    host.readOnly.set(true);
+    await fixture.whenStable();
+    expect(cardEl('T-1').hasAttribute('tabindex')).toBe(false);
+    expect(cardEl('T-1').querySelector('.grab')).toBeNull();
+    cardEl('T-1').querySelector<HTMLButtonElement>('.wlink')!.focus();
+    await press(' ');
+    expect(host.moves).toEqual([]);
+  });
+});

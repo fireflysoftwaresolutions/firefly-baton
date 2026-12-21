@@ -1,0 +1,152 @@
+<header bt-page-header [heading]="mine() ? 'My work' : 'Work'" [context]="context()" [busy]="loading() && !board()">
+  <bt-time-control-button />
+  @if (listLink(); as list) {
+    <nav class="seg" aria-label="View">
+      <a [routerLink]="[]" [queryParams]="{}" queryParamsHandling="merge" aria-current="page"><bt-icon name="square-kanban" /><span class="btn-text">Board</span></a>
+      <a [routerLink]="list"><bt-icon name="list" /><span class="btn-text">List</span></a>
+    </nav>
+  }
+  <button class="btn" type="button" popovertarget="work-view"><bt-icon name="sliders-horizontal" /><span class="btn-text">Group: {{ groupWords() }}</span></button>
+  <button class="btn" type="button" popovertarget="work-filter" [attr.aria-label]="filterChips().length ? 'Filter, ' + filterChips().length + ' on' : 'Filter'">
+    <bt-icon name="list-filter" /><span class="btn-text">Filter</span>
+    @if (filterChips().length) {
+      <span class="count" aria-hidden="true">{{ filterChips().length }}</span>
+    }
+  </button>
+</header>
+
+<div id="work-view" class="pop" popover role="dialog" aria-labelledby="work-view-t">
+  <header><div class="t"><h3 id="work-view-t">Show the board</h3></div></header>
+  <label class="field">Group by
+    <select [value]="groupBy()" (change)="setParam('by', $any($event.target).value)">
+      @for (option of groupOptions; track option.key) {
+        <option [value]="option.key">{{ option.label }}</option>
+      }
+    </select>
+  </label>
+  <fieldset class="choice inline">
+    <legend>Columns</legend>
+    <label class="check"><input type="checkbox" [checked]="!hidden().has('backlog')" (change)="toggleColumn('backlog', $any($event.target).checked)" />Backlog</label>
+    <label class="check"><input type="checkbox" [checked]="!hidden().has('canceled')" (change)="toggleColumn('canceled', $any($event.target).checked)" />Canceled</label>
+  </fieldset>
+  <footer><button class="btn" type="button" popovertarget="work-view" popovertargetaction="hide">Done</button></footer>
+</div>
+
+<div id="work-filter" class="pop" popover role="dialog" aria-labelledby="work-filter-t">
+  <header><div class="t"><h3 id="work-filter-t">Filter the work</h3></div></header>
+  <label class="field">Milestone
+    <select [value]="milestone() ?? ''" (change)="setParam('milestone', $any($event.target).value || null)">
+      <option value="">Every milestone</option>
+      @for (option of milestones(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <label class="field">Responsible
+    <select [value]="responsible() ?? ''" (change)="setParam('responsible', $any($event.target).value || null)">
+      <option value="">Anyone</option>
+      <option value="unassigned">Nobody yet</option>
+      @for (option of people(); track option.id) {
+        <option [value]="option.id">{{ option.name }}</option>
+      }
+    </select>
+  </label>
+  <label class="check"><input type="checkbox" [checked]="overdue() === 'true'" (change)="setParam('overdue', $any($event.target).checked ? 'true' : null)" />Overdue</label>
+  <label class="check"><input type="checkbox" [checked]="blocked() === 'true'" (change)="setParam('blocked', $any($event.target).checked ? 'true' : null)" />Blocked</label>
+  <footer><button class="btn" type="button" popovertarget="work-filter" popovertargetaction="hide">Done</button></footer>
+</div>
+
+@if (filterChips().length) {
+  <div class="filters-on" role="group" aria-label="Filters on">
+    @for (chip of filterChips(); track chip.param) {
+      <span class="chip neutral"><span>{{ chip.label }}</span><button type="button" class="x" [attr.aria-label]="'Remove the filter ' + chip.label" (click)="setParam(chip.param, null)"><bt-icon name="x" [size]="14" /></button></span>
+    }
+    <button class="btn quiet" type="button" (click)="clearFilters()">Clear filters</button>
+  </div>
+}
+
+@if (board()?.lane_moves === false && (groupBy() === 'plan' || groupBy() === 'milestone')) {
+  <bt-banner tone="info" icon="info" [heading]="'Lanes by ' + groupWords().toLowerCase() + ' only group the cards'" live="status">
+    Move a card between columns, or give it to someone from its Move to menu after grouping by person.
+  </bt-banner>
+}
+
+@if (failure() && !board()) {
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the work board">
+    Nothing changed. Your agents keep working, and the board still shows who works where.
+    <button actions type="button" class="btn" (click)="retry()">Retry</button>
+  </bt-banner>
+} @else if (loading() && !board()) {
+  <section class="region" btSkeleton>
+    <div class="wb" data-workboard style="--wb-cols: repeat(5, minmax(12rem, 1fr))">
+      <div class="wb-heads">
+        @for (head of ['Ready', 'In progress', 'Blocked', 'In review', 'Done']; track head) {
+          <div class="wb-head"><h3>{{ head }}</h3></div>
+        }
+      </div>
+      @for (lane of [1, 2]; track lane) {
+        <div class="wb-lane">
+          <span class="wb-lane-head"><span class="avatar sm"></span><span class="trunc">A person</span></span>
+          <div class="wb-lane-cols">
+            @for (cell of [1, 2, 3, 4, 5]; track cell) {
+              <div class="wb-col">
+                @if (cell % 2) {
+                  <article class="wcard"><p class="wtitle"><span class="trunc">A work item</span></p><p class="meta"><span class="trunc">Its kind and source</span></p></article>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+    </div>
+  </section>
+} @else if (empty() && !filtered()) {
+  <section class="empty" aria-labelledby="work-empty">
+    @if (mine()) {
+      <h2 id="work-empty">Nothing is assigned to you yet</h2>
+      <p>Work you or your agents are responsible for appears here, from every project. Take work from a project’s board, or ask your lead.</p>
+    } @else {
+      <h2 id="work-empty">Add the first piece of work</h2>
+      <p>A work item is anything someone does in {{ scopeName() }}: a research question, a section of a document, an analysis, a change to a repository. Ask an agent to add them from a plan, or bring a devkit project’s items in with the import.</p>
+      <div class="page-actions"><code class="key">baton import ~/Development/.handoff --project {{ projectKey() }}</code></div>
+    }
+  </section>
+} @else if (empty()) {
+  <section class="empty" aria-labelledby="work-nomatch">
+    <h2 id="work-nomatch">Nothing matches {{ filterChips()[0]?.label }}</h2>
+    <p>No open item matches these filters. Clear a filter to see more of the work.</p>
+    <div class="page-actions"><button type="button" class="btn" (click)="clearFilters()">Clear filters</button></div>
+  </section>
+} @else if (board(); as board) {
+  <section class="region" aria-labelledby="board-t">
+    <h2 class="vh" id="board-t">Work board</h2>
+    @if (hiddenLine(); as note) {
+      <p class="toolbar-note muted">{{ note }} <button class="btn quiet" type="button" popovertarget="work-view">Show columns</button></p>
+    }
+    <bt-work-board
+      [columns]="columns()"
+      [lanes]="lanes()"
+      [cards]="cards()"
+      [laneMoves]="board.lane_moves"
+      [laneHeads]="groupBy() !== 'none'"
+      [readOnly]="board.read_only"
+      [refusals]="refusals()"
+      (moved)="onMove($event)"
+      (opened)="openCard($event)"
+    />
+  </section>
+}
+
+@if (pending(); as pending) {
+  <bt-reason-dialog
+    #reason
+    [heading]="pending.heading"
+    [lead]="pending.lead"
+    [reasonLabel]="pending.label"
+    safeLabel="Keep it where it was"
+    [actionLabel]="pending.action"
+    tone="primary"
+    [busy]="busy()"
+    (confirmed)="confirmReason($event)"
+  />
+}

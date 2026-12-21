@@ -53,27 +53,27 @@ async function render(inbox: InboxItem[] | 'error') {
 describe('InboxPage', () => {
   it('answers with what is due first and lists waiting items before those for information, newest first', async () => {
     const {element} = await render(items);
-    expect(visibleText(element.querySelector('.answer'))).toBe('2 things wait for you. Cara Lind’s request is due first, at 12:00; the handoff from Ana Ruiz expires at Dec 22, 02:00.');
-    expect([...element.querySelectorAll('.list h2')].map((heading) => visibleText(heading))).toEqual(['Waiting for you', 'For your information']);
-    const lists = [...element.querySelectorAll('.list ul')];
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('2 things wait for you; Cara Lind’s request ends first, at 12:00');
+    expect([...element.querySelectorAll('.card.list h2')].map((heading) => visibleText(heading))).toEqual(['Waiting for you', 'For your information']);
+    const lists = [...element.querySelectorAll('.card.list .row-list')];
     expect([...lists[0].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_request', '/inbox/inb_handoff']);
-    expect([...lists[0].querySelectorAll('.kind')].map((kind) => visibleText(kind))).toEqual(['Handoff request · Cara Lind', 'Handoff · Ana Ruiz']);
+    expect([...lists[0].querySelectorAll('.cell.quiet')].map((cell) => visibleText(cell))).toEqual(['Cara Lind, Handoff request', 'Ana Ruiz, Handoff']);
     expect([...lists[1].querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual(['/inbox/inb_new', '/inbox/inb_old']);
     await expectNoAxeViolations(element);
   });
 
   it('says what arrives here when nothing waits', async () => {
     const {element} = await render([]);
-    expect(visibleText(element.querySelector('.answer'))).toBe('Nothing waits for you.');
-    expect(visibleText(element.querySelector('bt-empty'))).toContain('Handoffs, questions, decisions and approvals addressed to you appear here, from every project.');
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('Nothing waits for you');
+    expect(visibleText(element.querySelector('.empty'))).toContain('Handoffs, requests to take work, decisions and approvals addressed to you appear here, from every project.');
   });
 
   it('says what still holds when the inbox cannot load', async () => {
     const {element} = await render('error');
-    expect(visibleText(element.querySelector('.answer'))).toBe('Your inbox could not load.');
+    expect(visibleText(element.querySelector('.page-head .context'))).toBe('Your inbox could not load');
     const alert = element.querySelector('bt-banner')!;
-    expect(visibleText(alert)).toContain('baton could not load your inbox.');
-    expect(visibleText(alert)).toContain('Handoffs and requests still expire on time.');
+    expect(visibleText(alert)).toContain('baton could not load your inbox');
+    expect(visibleText(alert)).toContain('Handoffs and requests still end on time.');
     expect([...alert.querySelectorAll('button')].map((button) => visibleText(button))).toEqual(['Retry now']);
   });
 });

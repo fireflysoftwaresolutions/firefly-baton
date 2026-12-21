@@ -15,10 +15,11 @@ module.exports = defineConfig([
           style: 'camelCase',
         },
       ],
+      // Parts whose host must be a semantic element (an article, a header, a nav) use an attribute selector.
       '@angular-eslint/component-selector': [
         'error',
         {
-          type: 'element',
+          type: ['element', 'attribute'],
           prefix: 'bt',
           style: 'kebab-case',
         },

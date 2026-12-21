@@ -1,0 +1,16 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for a work item, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ a work item */
+.item-grid{align-items:start}
+.criteria{display:grid;gap:var(--space-2);padding:0;list-style:none}
+.criteria li{display:flex;align-items:flex-start;gap:var(--space-2)}
+.criteria bt-icon{margin-top:var(--space-1);color:var(--muted)}
+.criteria .met bt-icon{color:var(--success-ink)}
+.results{--cols:minmax(0,1.8fr) 8rem 6rem;--cols-phone:minmax(0,1fr) auto}
+.comments{display:grid;gap:var(--space-4)}
+.comments .said + .said{padding-top:var(--space-4);border-top:1px solid var(--line)}
+.finding .fhead{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2) var(--space-3)}
+.steps-list{--cols:minmax(0,1.3fr) 7.5rem minmax(0,1.2fr);--cols-phone:minmax(0,1fr) auto}
+.steps-list .n,.units .n{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:var(--radius-xs);background:var(--sunken);font:var(--type-label);color:var(--muted)}
+

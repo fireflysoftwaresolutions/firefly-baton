@@ -5,7 +5,7 @@
   padding: var(--space-2) 0;
 }
 [role='group'] {
-  padding-left: var(--space-5);
+  padding-left: var(--space-6);
 }
 [role='treeitem'] {
   outline: none;
@@ -55,7 +55,7 @@
   display: contents;
 }
 .more-label {
-  font: var(--type-button);
+  font: var(--type-strong);
   color: var(--link);
   text-decoration: underline;
   text-underline-offset: 3px;

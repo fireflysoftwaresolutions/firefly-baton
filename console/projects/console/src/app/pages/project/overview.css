@@ -26,7 +26,7 @@
   max-width: var(--layout-reading-max);
 }
 .section h3 {
-  font: var(--type-title-md);
+  font: var(--type-title);
 }
 .version .by {
   font-weight: 600;
@@ -57,7 +57,7 @@
   min-width: 10rem;
 }
 .now .who {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .sources {

@@ -11,7 +11,7 @@
   flex-wrap: wrap;
 }
 .hint {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .section {
@@ -37,7 +37,7 @@
   font: var(--type-label);
 }
 .when {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .act,

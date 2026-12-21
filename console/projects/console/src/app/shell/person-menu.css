@@ -26,10 +26,10 @@
   margin-bottom: var(--space-4);
 }
 .name {
-  font: var(--type-title-sm);
+  font: var(--type-title);
 }
 .role {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .theme {
@@ -50,7 +50,7 @@
   min-height: 32px;
   padding: 0 12px;
   cursor: pointer;
-  font: var(--type-button);
+  font: var(--type-strong);
 }
 .seg label + label {
   border-left: 1px solid var(--line);

@@ -1,4 +1,4 @@
-import {Component, Injectable, computed, inject, signal} from '@angular/core';
+import {ChangeDetectionStrategy, Component, Injectable, computed, inject, signal} from '@angular/core';
 import {Icon} from '../icon/icon';
 
 export interface ToastAction {
@@ -31,6 +31,11 @@ export class Toasts {
     this.restart();
   }
 
+  /** Confirms an optimistic change and offers to take it back: "Moved “Desk research” to In review." Undo. */
+  undoable(text: string, undo: () => void): void {
+    this.show(text, {label: 'Undo', run: undo});
+  }
+
   dismiss(): void {
     this.clear();
     this.current.set(null);
@@ -58,64 +63,30 @@ export class Toasts {
   }
 }
 
-/** Shows the Toasts message, bottom right (bottom center on phones), paused on hover and focus. */
+/**
+ * Shows the Toasts message bottom right (bottom, full width on phones) in a named polite region, paused on hover
+ * and focus. An optimistic change offers Undo, drawn as an underlined button.
+ */
 @Component({
   selector: 'bt-toasts',
   imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="region" role="status" aria-live="polite" aria-atomic="true">
+    <div class="toasts" role="status" aria-live="polite" aria-atomic="true" aria-label="Notifications">
       @if (toast(); as toast) {
         <div class="toast" (mouseenter)="toasts.pause()" (mouseleave)="toasts.resume()" (focusin)="toasts.pause()" (focusout)="toasts.resume()">
-          <bt-icon name="circle-check" />
-          <span class="text">{{ toast.text }}</span>
+          <span class="msg">{{ toast.text }}</span>
           @if (toast.action; as action) {
-            <button type="button" class="btn small action" (click)="run(action)">{{ action.label }}</button>
+            <button type="button" class="btn" [class.undo]="action.label === 'Undo'" (click)="run(action)">{{ action.label }}</button>
           }
-          <button type="button" class="iconbtn dismiss" aria-label="Dismiss" (click)="toasts.dismiss()"><bt-icon name="x" /></button>
+          <button type="button" class="btn icon" aria-label="Dismiss" (click)="toasts.dismiss()"><bt-icon name="x" /></button>
         </div>
       }
     </div>
   `,
   styles: `
-    .region {
-      position: fixed;
-      right: var(--space-6);
-      bottom: var(--space-6);
-      z-index: 40;
-      max-width: 440px;
-    }
-    .toast {
-      background: var(--text);
-      color: var(--surface);
-      border-radius: var(--radius-md);
-      padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-      box-shadow: var(--shadow-2);
-      display: flex;
-      gap: var(--space-3);
-      align-items: center;
-    }
-    .text {
-      flex: 1;
-      padding: var(--space-1) 0;
-    }
-    .dismiss {
-      color: var(--surface);
-    }
-    .dismiss:hover {
-      background: transparent;
-      text-decoration: underline;
-    }
-    .dismiss:focus-visible,
-    .action:focus-visible {
+    .toast .btn:focus-visible {
       outline-color: var(--accent);
-    }
-    @media (max-width: 759.98px) {
-      .region {
-        left: var(--space-3);
-        right: var(--space-3);
-        bottom: var(--space-16);
-        max-width: none;
-      }
     }
   `,
 })

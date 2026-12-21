@@ -88,6 +88,25 @@ export const STATES = {
     done: {"label":"Done","icon":"circle-check","border":"solid","token":"project-done"},
     archived: {"label":"Archived","icon":"archive","border":"dotted","token":"project-archived"},
   },
+  runs: {
+    running: {"label":"Running","icon":"circle-play","border":"solid","token":"run-running"},
+    blocked: {"label":"Blocked","icon":"octagon-alert","border":"solid","token":"run-blocked"},
+    done: {"label":"Done","icon":"circle-check","border":"solid","token":"run-done"},
+    orphaned: {"label":"Orphaned","icon":"unlink","border":"dotted","token":"run-orphaned"},
+  },
+  steps: {
+    pending: {"label":"Pending","icon":"circle-dashed","border":"dashed","token":"step-pending"},
+    running: {"label":"Running","icon":"circle-play","border":"solid","token":"step-running"},
+    blocked: {"label":"Blocked","icon":"octagon-alert","border":"solid","token":"step-blocked"},
+    done: {"label":"Done","icon":"circle-check","border":"solid","token":"step-done"},
+    skipped: {"label":"Skipped","icon":"skip-forward","border":"dotted","token":"step-skipped"},
+    unverified: {"label":"Unverified","icon":"shield-question","border":"dashed","token":"step-unverified"},
+  },
+  marks: {
+    sourceChanged: {"label":"Source changed","icon":"file-diff","border":"dashed","token":"mark-source-changed"},
+    sourceMissing: {"label":"Source missing","icon":"link-2-off","border":"dashed","token":"mark-source-missing"},
+    inputChanged: {"label":"Input changed since the analysis","icon":"database-zap","border":"dashed","token":"mark-input-changed"},
+  },
   dataRequests: {
     requested: {"label":"Requested","icon":"inbox","border":"dashed","token":"data-request-requested"},
     approved: {"label":"Approved","icon":"badge-check","border":"double","token":"data-request-approved"},

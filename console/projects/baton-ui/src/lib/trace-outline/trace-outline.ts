@@ -28,7 +28,7 @@ export class TraceOutline {
   readonly follow = output<string>();
   readonly details = output<TraceNode>();
 
-  private readonly host = inject(ElementRef<HTMLElement>);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   /** What shows under a restricted session node (another member's, ended over 24 hours ago): the page's copy. */
   protected readonly restrictedTemplate = contentChild<TemplateRef<{$implicit: TraceNode}>>('restricted');
   protected readonly root = computed(() => buildOutline(this.page(), this.direction(), this.maxDepth()));

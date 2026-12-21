@@ -37,8 +37,9 @@ export const organization: Organization = {
   version: 3,
 };
 
-const member = (id: string, name: string, role: Member['org_role'] = 'member'): Member => ({
+const member = (id: string, name: string, role: Member['org_role'] = 'member', capabilities: string[] = []): Member => ({
   id,
+  capabilities,
   kind: 'person',
   status: 'active',
   org_role: role,
@@ -49,12 +50,14 @@ const member = (id: string, name: string, role: Member['org_role'] = 'member'): 
 });
 
 export const members = {
-  ana: member('mbr_ana', 'Ana Ruiz'),
-  ben: member('mbr_ben', 'Ben Okafor'),
-  lea: member('mbr_lea', 'Lea Park', 'admin'),
+  ana: member('mbr_ana', 'Ana Ruiz', 'member', ['research', 'writing', 'review']),
+  ben: member('mbr_ben', 'Ben Okafor', 'member', ['data', 'software', 'review']),
+  lea: member('mbr_lea', 'Lea Park', 'admin', ['writing', 'review']),
   omar: member('mbr_omar', 'Omar Haddad', 'admin'),
   ida: member('mbr_ida', 'Ida Novak', 'auditor'),
-  cara: member('mbr_cara', 'Cara Lind'),
+  cara: member('mbr_cara', 'Cara Lind', 'member', ['software']),
+  raj: member('mbr_raj', 'Raj Mehta', 'member', ['software']),
+  tom: member('mbr_tom', 'Tom Nguyen', 'member', ['writing']),
 };
 export type Person = keyof typeof members;
 
@@ -81,9 +84,19 @@ export const teams: Team[] = [
       {member: ref('lea'), role: 'lead'},
       {member: ref('ana'), role: 'member'},
       {member: ref('ben'), role: 'member'},
+      {member: ref('tom'), role: 'member'},
     ],
   },
-  {id: 'team_ledger', name: 'Ledger', archived: false, version: 1, members: [{member: ref('cara'), role: 'member'}]},
+  {
+    id: 'team_ledger',
+    name: 'Ledger',
+    archived: false,
+    version: 1,
+    members: [
+      {member: ref('cara'), role: 'member'},
+      {member: ref('raj'), role: 'member'},
+    ],
+  },
 ];
 
 const project = (id: string, key: string, name: string, team: (typeof teams)[number], extra: Partial<Project> = {}): Project => ({
@@ -103,7 +116,14 @@ const project = (id: string, key: string, name: string, team: (typeof teams)[num
 export function projects(reader: Person): Project[] {
   const role = (maintainers: Person[]): Project['your_role'] => (maintainers.includes(reader) ? 'maintainer' : reader === 'ida' ? 'viewer' : 'contributor');
   return [
-    // A project without a repository comes first: baton coordinates any shared work, code is one kind of it.
+    // EU fee launch comes first (D136): a mixed team on a document, a corpus, a dataset, a folder and a repository.
+    project('prj_eu_fee_launch', 'acme/eu-fee-launch', 'EU fee launch', teams[0], {
+      milestone: 'Pricing proposal',
+      due_date: '2027-01-15',
+      your_role: role(['lea']),
+      tags: ['research', 'writing', 'data', 'software'],
+    }),
+    // A project without a repository: baton coordinates any shared work, code is one kind of it.
     project('prj_fee_study', 'acme/fee-pricing', 'Fee pricing study', teams[0], {
       milestone: 'EU pricing proposal',
       due_date: '2027-01-15',
@@ -148,6 +168,8 @@ interface SessionSeed {
   label?: string;
   /** The work item its activity is on. */
   item?: string;
+  /** Where it works: a source and a part of it. */
+  place?: Session['place'];
 }
 
 function sessionOf(seed: SessionSeed, claims: number): Session {
@@ -178,6 +200,7 @@ function sessionOf(seed: SessionSeed, claims: number): Session {
     end_reason: seed.state === 'ended' ? 'closed' : null,
     lanes: [],
     claims_held: claims,
+    place: seed.place ?? null,
   };
 }
 
@@ -208,6 +231,12 @@ interface ClaimSeed {
   resource?: Claim['resource'];
   /** The claim's lease follows a chat or Cowork session's calls (ADR 0040). */
   connector?: boolean;
+  /** The source of a path claim, when it is not the Payments repository. */
+  source?: string;
+  /** Advisory: baton keeps agents that ask from colliding, an edit made elsewhere is not stopped. */
+  advisory?: boolean;
+  /** When a waiting request asked. */
+  requestedMinutesAgo?: number;
 }
 
 export interface World {
@@ -245,10 +274,90 @@ const policyDocument = (enforcement: PolicyDocument['enforcement']): PolicyDocum
 /** A fresh world for one scenario. Each call builds new records, so a test's changes never leak into the next. */
 export function buildWorld(reader: Person = 'lea'): World {
   const visible = projects(reader);
+  const launch = visible.find((one) => one.id === 'prj_eu_fee_launch')!;
   const study = visible.find((one) => one.id === 'prj_fee_study')!;
   const payments = visible.find((one) => one.id === 'prj_payments')!;
   const ledger = visible.find((one) => one.id === 'prj_ledger')!;
+  const place = (id: string, kind: 'git' | 'documents' | 'folder' | 'dataset' | 'corpus', name: string, part?: {kind: 'folder' | 'document' | 'section' | 'dataset' | 'branch'; label: string}): Session['place'] => ({
+    source: {id, kind, name},
+    part: part ?? null,
+  });
   const seeds: SessionSeed[] = [
+    // EU fee launch: 4 people and 5 agent sessions at 10:42.
+    {
+      id: 'ses_lea_cowork',
+      who: 'lea',
+      host: 'claude',
+      label: 'Claude Cowork',
+      device: device('Claude Cowork', 'connector', 'claude.ai'),
+      project: launch,
+      state: 'active',
+      branch: null,
+      startedMinutesAgo: 40,
+      lastSeenSecondsAgo: 65,
+      activity: 'Drafting 3 Fees by country',
+      item: 'DLV-ii8vx3n5p7rs',
+      place: place('src_pricing', 'documents', 'Pricing', {kind: 'document', label: 'EU fee report.docx'}),
+      leaseMinutes: 59,
+    },
+    {
+      id: 'ses_ana_claude',
+      who: 'ana',
+      host: 'claude',
+      device: device('Claude', 'connector', 'claude.ai'),
+      project: launch,
+      state: 'active',
+      branch: null,
+      startedMinutesAgo: 70,
+      lastSeenSecondsAgo: 1,
+      activity: 'Fact check, step 6 of 8',
+      item: 'RS-ii8vx2k4m9pq',
+      run: 'EU fee benchmarks',
+      place: place('src_benchmarks', 'corpus', 'EU fee benchmarks'),
+      leaseMinutes: 48,
+    },
+    {
+      id: 'ses_ana_drafts',
+      who: 'ana',
+      host: 'claude_code',
+      device: device('ana-mbp'),
+      project: launch,
+      state: 'idle',
+      branch: null,
+      startedMinutesAgo: 62,
+      lastSeenSecondsAgo: 1080,
+      place: place('src_share', 'folder', 'Pricing share', {kind: 'folder', label: 'drafts/'}),
+    },
+    {
+      id: 'ses_ben_volumes',
+      who: 'ben',
+      host: 'codex',
+      device: device('ben-xps', 'local', 'Windows 11'),
+      project: launch,
+      state: 'active',
+      branch: null,
+      startedMinutesAgo: 44,
+      lastSeenSecondsAgo: 4,
+      activity: 'Recompute EU volumes on v13',
+      item: 'AN-ii8vx4q6r8st',
+      place: place('src_orders', 'dataset', 'acme-analytics', {kind: 'dataset', label: 'sales.orders'}),
+      leaseMinutes: 59,
+    },
+    {
+      id: 'ses_cara_caps',
+      who: 'cara',
+      host: 'claude_code',
+      device: device('cara-web', 'cloud', 'Linux'),
+      project: launch,
+      state: 'stale',
+      branch: 'feat/eu-fee-caps',
+      startedMinutesAgo: 95,
+      lastSeenSecondsAgo: 540,
+      cap: 'advise',
+      trust: 'cloud_reported',
+      place: place('src_fee_engine', 'git', 'acme/fee-engine', {kind: 'branch', label: 'feat/eu-fee-caps'}),
+      leaseMinutes: 1,
+    },
     {
       id: 'ses_ben_cowork',
       who: 'ben',
@@ -326,7 +435,18 @@ export function buildWorld(reader: Person = 'lea'): World {
     },
   ];
   const pricing = 'https://acme.sharepoint.com/sites/pricing';
+  const report = `${pricing}/EU fee report.docx`;
+  const section = (heading: string): Claim['resource'] => ({kind: 'doc_part', document: 'EU fee report.docx', uri: report, part: {scheme: 'heading', path: [heading], label: heading}, branches: '**'});
   const claimSeeds: ClaimSeed[] = [
+    // EU fee launch: 7 claims in 4 sources. Lea's Cowork holds two sections of the report and Ben waits for one.
+    {id: 'clm_lea_market', session: 'ses_lea_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 38, token: 91, connector: true, advisory: true, resource: section('2 Market size')},
+    {id: 'clm_lea_fees', session: 'ses_lea_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 30, token: 92, connector: true, advisory: true, queueLength: 1, resource: section('3 Fees by country')},
+    {id: 'clm_ben_fees', session: 'ses_ben_volumes', patterns: [], mode: 'exclusive', state: 'waiting', queuePosition: 1, requestedMinutesAgo: 11, advisory: true, reason: 'Paste the EU volumes table into the fees section.', resource: section('3 Fees by country')},
+    {id: 'clm_ben_orders_eu', session: 'ses_ben_volumes', patterns: [], mode: 'exclusive', leaseMinutes: 59, grantedMinutesAgo: 40, token: 93, advisory: true, resource: {kind: 'dataset', dataset: {namespace: 'sales', name: 'orders'}, branches: '**'}},
+    {id: 'clm_ana_de', session: 'ses_ana_claude', patterns: [], mode: 'exclusive', leaseMinutes: 48, grantedMinutesAgo: 25, token: 94, connector: true, resource: {kind: 'named', named: 'question:eu-fees-de', branches: '**'}},
+    {id: 'clm_ana_topic', session: 'ses_ana_claude', patterns: [], mode: 'intent', leaseMinutes: 78, grantedMinutesAgo: 20, token: 95, connector: true, resource: {kind: 'named', named: 'topic:interchange-caps', branches: '**'}},
+    {id: 'clm_cara_caps', session: 'ses_cara_caps', patterns: ['src/fees/caps/**'], mode: 'exclusive', leaseMinutes: 1, grantedMinutesAgo: 90, token: 15, source: 'github.com/acme/fee-engine'},
+
     // The study: a section of a document, a dataset partition, questions and a deck, held through Claude Cowork.
     {id: 'clm_ben_de', session: 'ses_ben_cowork', patterns: [], mode: 'exclusive', leaseMinutes: 58, grantedMinutesAgo: 30, token: 81, reason: 'fact check of the DE sources', connector: true, resource: {kind: 'doc_part', document: 'EU fee study.docx', uri: `${pricing}/EU fee study.docx`, part: {scheme: 'heading', path: ['Sources', 'DE'], label: 'Sources/DE'}, branches: '**'}},
     {id: 'clm_ben_orders', session: 'ses_ben_cowork', patterns: [], mode: 'shared', leaseMinutes: 58, grantedMinutesAgo: 28, token: 82, connector: true, resource: {kind: 'dataset', dataset: {namespace: 'sales', name: 'orders', partition: [{key: 'region', value: 'EU'}]}, branches: '**'}},
@@ -351,7 +471,7 @@ export function buildWorld(reader: Person = 'lea'): World {
   const claims: Claim[] = claimSeeds.map((seed) => {
     const session = byId.get(seed.session)!;
     const waiting = seed.state === 'waiting';
-    const source = 'github.com/acme/payments';
+    const source = seed.source ?? 'github.com/acme/payments';
     return {
       id: seed.id,
       resource: seed.resource ?? {kind: 'path', patterns: seed.patterns, branches: '**', source},
@@ -373,6 +493,8 @@ export function buildWorld(reader: Person = 'lea'): World {
       carried_by: seed.carriedBy ?? null,
       auto: false,
       project: session.project?.id ?? null,
+      requested_at: waiting && seed.requestedMinutesAgo ? at(-seed.requestedMinutesAgo) : null,
+      ...(seed.advisory ? {enforcement: 'advisory' as const} : {}),
     };
   });
   const anaSession = sessions.find((one) => one.id === 'ses_ana_cc')!;
@@ -421,6 +543,9 @@ export function buildWorld(reader: Person = 'lea'): World {
   const inbox: InboxItem[] =
     reader === 'lea'
       ? [
+          {id: 'inb_eu_request', kind: 'request', ref: 'req_ben_fees', project: {id: launch.id, key: launch.key}, summary: 'Ben Okafor waits for 3 Fees by country of EU fee report.docx, first in line since 10:31.', created_at: at(-11), actions: ['open', 'answer', 'decline']},
+          {id: 'inb_eu_approval', kind: 'approval', ref: 'res_desk_research', project: {id: launch.id, key: launch.key}, summary: 'Approve step 5, desk research. Ana Ruiz, EU fee benchmarks, due 17:00.', created_at: at(-24), actions: ['open', 'done']},
+          {id: 'inb_eu_decision', kind: 'decision', ref: 'dec_nl', project: {id: launch.id, key: launch.key}, summary: 'Ana Ruiz asks you to decide: include NL in the summary?', created_at: at(-32), actions: ['open', 'decide']},
           {id: 'inb_conflict', kind: 'contention', ref: 'claim:clm_lea_cursor', project: {id: payments.id, key: payments.key}, summary: 'Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor holds it, as part of src/**/*.sql, until 11:10.', created_at: at(-1), actions: ['open', 'done']},
           {id: 'inb_handoff', kind: 'handoff', ref: 'hof_refunds', project: {id: payments.id, key: payments.key}, summary: 'Ana Ruiz handed you “Refunds API” with 2 claims. It expires at 02:00 (in 15 h).', created_at: at(-42), actions: ['open', 'accept', 'decline']},
           {id: 'inb_request', kind: 'request', ref: 'req_cara_export', project: {id: payments.id, key: payments.key}, summary: 'Cara Lind asks you to hand over src/ledger/export.py. Due 12:00.', created_at: at(-20), actions: ['open', 'answer', 'decline']},
@@ -432,6 +557,19 @@ export function buildWorld(reader: Person = 'lea'): World {
   const requests: Request[] =
     reader === 'lea'
       ? [
+          {
+            id: 'req_ben_fees',
+            kind: 'handoff',
+            project: launch.id,
+            subject: 'claim:clm_lea_fees',
+            from: {member: ref('ben'), agent: agent('codex', 'Codex'), device: device('ben-xps', 'local', 'Windows 11'), session: {id: 'ses_ben_volumes', host_kind: 'codex', started_at: at(-44)}, trust: 'device_hook', at: at(-11)},
+            to: {member: ref('lea')},
+            text: {text: 'Paste the EU volumes table into the fees section.', author: ref('ben')},
+            due_at: at(78),
+            state: 'open',
+            created_at: at(-11),
+            version: 1,
+          },
           {
             id: 'req_cara_export',
             kind: 'handoff',
@@ -450,6 +588,22 @@ export function buildWorld(reader: Person = 'lea'): World {
   const decisions: Decision[] =
     reader === 'lea'
       ? [
+          {
+            id: 'dec_nl',
+            project: launch.id,
+            question: {text: 'Include NL in the summary? NL fees passed the fact check, but its source is from 2024.', author: ref('ana')},
+            options: [
+              {letter: 'A', text: 'Include NL with a note on the source'},
+              {letter: 'B', text: 'Leave NL out until the 2026 source is in'},
+            ],
+            recommended: 'A',
+            mode: 'guided',
+            addressee: ref('lea'),
+            state: 'open',
+            automatic: false,
+            created_at: at(-32),
+            version: 1,
+          },
           {
             id: 'dec_jpy',
             project: payments.id,

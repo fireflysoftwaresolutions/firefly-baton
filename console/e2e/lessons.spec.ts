@@ -67,7 +67,7 @@ test.describe('Lessons to confirm', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading')).toHaveText('Confirm 2,400 imported lessons by ana@old-mac?');
     await expect(dialog.getByRole('listitem')).toHaveText([
-      'The agents of everyone in Payments (3 people) get each lesson when their work matches its anchors.',
+      'The agents of everyone in Payments (4 people) get each lesson when their work matches its anchors.',
       'Each keeps its author, and the journal records you as the one who confirmed it.',
       'Merging ana@old-mac into a member later changes the author they show, not their confirmation.',
     ]);

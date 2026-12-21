@@ -27,7 +27,7 @@ li {
   outline-offset: 2px;
 }
 .rel {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
   min-width: 7.5rem;
 }
@@ -56,12 +56,12 @@ li {
   margin-left: auto;
 }
 .note {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--warning-ink);
   margin: var(--space-2) 0 0 var(--space-3);
 }
 .above {
-  font: var(--type-small);
+  font: var(--type-body);
 }
 @media (max-width: 759.98px) {
   ul {

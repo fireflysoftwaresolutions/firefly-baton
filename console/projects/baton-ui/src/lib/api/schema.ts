@@ -91,11 +91,51 @@ export interface paths {
         };
         /**
          * Complete the console sign-in and set the session cookie
-         * @description Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct session of R1.2. A sign-in that fails (the provider refused, the state or PKCE check failed, no active membership) sets no cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive, expired-token, bad-request); the console shows the matching text.
+         * @description Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct session of R1.2. When the person has an active membership in several organizations of the deployment and consoleLogin named none, it sets the pending sign-in cookie `__Host-baton_signin` instead and redirects to `/choose-organization`, which calls listSignInOrganizations and chooseSignInOrganization (D160). A sign-in that fails (the provider refused, the state or PKCE check failed, no active membership in any organization) sets no cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive, expired-token, bad-request); the console shows the matching text.
          */
         get: operations["consoleCallback"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The organizations a person signing in belongs to (D160)
+         * @description After consoleCallback, when the person has an active membership in several organizations of the deployment, it sets the pending sign-in cookie __Host-baton_signin (5 minutes, no organization) and redirects to /choose-organization, which reads this list. Without that cookie, 401.
+         */
+        get: operations["listSignInOrganizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/organizations/{slug}:choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish the console sign-in in one of the person's organizations (D160)
+         * @description Creates the console session in that organization (__Host-baton_session, R1.2), clears the pending sign-in cookie and answers where the console goes next. An organization where the person holds no active membership answers 403 membership-inactive.
+         */
+        post: operations["chooseSignInOrganization"];
         delete?: never;
         options?: never;
         head?: never;
@@ -199,6 +239,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/confirmations/{confirmationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person confirmation the device CLI asked for (ADR 0047)
+         * @description Its member only: from the console, to show what the request changes before Approve or Decline; from the device token that asked, to read its state while the CLI waits. Anyone else 404.
+         */
+        get: operations["getPersonConfirmation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/confirmations/{confirmationId}:approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a person confirmation (console)
+         * @description Console only, by the confirmation's member, while it is pending and unexpired (409 transition-not-allowed otherwise). The CLI then sends its request again with X-Baton-Confirmation; the confirmation is used once. Journaled person_confirmation.approved.
+         */
+        post: operations["approvePersonConfirmation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/confirmations/{confirmationId}:decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a person confirmation (console or the CLI that asked)
+         * @description The confirmation's member from the console, or the device token that asked (the CLI stops waiting), while it is pending. The request it named changes nothing. Journaled person_confirmation.declined.
+         */
+        post: operations["declinePersonConfirmation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/token": {
         parameters: {
             query?: never;
@@ -268,7 +368,10 @@ export interface paths {
         /** List teams */
         get: operations["listTeams"];
         put?: never;
-        /** Create a team */
+        /**
+         * Create a team
+         * @description A name unique in the organization and at least one lead, the creating admin by default (R59.1). Journaled team.created with the leads.
+         */
         post: operations["createTeam"];
         delete?: never;
         options?: never;
@@ -290,7 +393,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Rename or archive a team */
+        /**
+         * Rename or archive a team
+         * @description Archiving a team that owns a project that is not archived answers 409 work-in-flight naming the projects (R59.1); never through a token an agent holds. Journaled team.renamed or team.archived.
+         */
         patch: operations["updateTeam"];
         trace?: never;
     };
@@ -310,9 +416,26 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from a team
-         * @description The rights of addTeamMember: an admin with the admin scope, or a lead of the team in the console (ADR 0042); a lead may remove themself. 409 transition-not-allowed on an archived team. Journaled team.member_removed with the actor.
+         * @description A reason of 10 to 500 characters (422 reason-required). The member's open work in the team's projects where they will hold no role moves as one handoff to work_to (previewTeamMemberRemoval lists it), and their open take requests there are withdrawn (R59.4, D146). Removing or demoting the team's last lead answers 409 last-lead. A lead acts from the console session with a sign-in under 15 minutes old, never with a token an agent holds (D143); an admin with the admin scope. Journaled team.member_removed with the handoff.
          */
         delete: operations["removeTeamMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teams/{teamId}/members/{memberId}:removal-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A member's open work that moves if they leave a team (R59.4) */
+        get: operations["previewTeamMemberRemoval"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -351,6 +474,67 @@ export interface paths {
         head?: never;
         /** Change a member's role, name or time zone (admins; members change their own with updateMe) */
         patch: operations["updateMember"];
+        trace?: never;
+    };
+    "/v1/members/{memberId}/work-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a person's capacity and capabilities (R59.5, D158)
+         * @description The person sets both from the console or the device CLI (baton me capacity); a lead of a team the person belongs to sets the capacity, and the person is told; capabilities are the person's own. Never through a token an agent holds (403 person-required). The member's version in If-Match or base_version is required (428 precondition-required without either, 412 stale-version when it moved, ADR 0014). From the device token it needs a person confirmation (ADR 0047). Journaled member.capacity_changed and member.capabilities_changed.
+         */
+        put: operations["setMemberWork"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{memberId}/away-periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's away periods (R59.7)
+         * @description The dates to the person, the leads of their teams, other members who share a team or a project with the person, and admins; the note only to the person and the leads of their teams (AwayPeriod.note is null for everyone else, admins included); everyone else 404.
+         */
+        get: operations["listAwayPeriods"];
+        put?: never;
+        /**
+         * Mark an away period (R59.7)
+         * @description The person (console or device CLI) or an admin; never through a token an agent holds. The note goes to texts; the journal entry carries the id and the dates only. Journaled member.away_added.
+         */
+        post: operations["addAwayPeriod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{memberId}/away-periods/{awayPeriodId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove an away period (R59.7) */
+        delete: operations["removeAwayPeriod"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/members/{memberId}:deactivate": {
@@ -598,7 +782,7 @@ export interface paths {
         head?: never;
         /**
          * Change an agent's label, capabilities or surfaces (R1.3, R46.1)
-         * @description Each list replaces the agent's whole list; capabilities and surfaces decide the playbook steps offered to the agent (R46.1). The agent's member changes any of their agents from the console or the device CLI (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set does (ADR 0043). Journaled agent.capabilities_changed when a list changes.
+         * @description Each list replaces the agent's whole list; capabilities and surfaces decide the playbook steps offered to the agent (R46.1). The agent's member changes any of their agents from the console or the device CLI (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set does (ADR 0043), and never its capacity, which only its person sets (403 person-required, F11). Journaled agent.capabilities_changed when a list changes, agent.capacity_changed for the capacity.
          */
         patch: operations["updateAgent"];
         trace?: never;
@@ -813,7 +997,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change project fields (status, priority, milestone, due, tags, stack, commands) */
+        /**
+         * Change project fields (status, priority, milestone, due, tags, stack, commands)
+         * @description Settings change only by the project's maintainers and admins, each journaled with the previous value (R58.2); a visibility change from organization to team needs a reason of 10 to 500 characters and tells the members who lose access. A change of team moves the open work of people who will hold no role as one handoff to work_to (previewProjectMove lists it). milestone is deprecated (ADR 0045).
+         */
         patch: operations["updateProject"];
         trace?: never;
     };
@@ -826,7 +1013,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive a project (read-only, no claims: R21.5) */
+        /**
+         * Archive a project (read-only, no claims: R21.5)
+         * @description A reason of 10 to 500 characters (422 reason-required). Refused with 409 work-in-flight naming the held claims, item locks and running or blocked runs (blocking), changing nothing (R58.4, D145). Once archived, its open take requests and pending handoffs are withdrawn with the reason; its boards and items are read-only. Never through a token an agent holds. Journaled project.archived.
+         */
         post: operations["archiveProject"];
         delete?: never;
         options?: never;
@@ -843,8 +1033,87 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Unarchive a project */
+        /**
+         * Unarchive a project
+         * @description A reason of 10 to 500 characters; back to the status it had before archiving (R58.4). Journaled project.unarchived.
+         */
         post: operations["unarchiveProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}:move-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who loses their role if a project moves to another team, and their open work (R58.3) */
+        get: operations["previewProjectMove"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A project's milestones (R58.5) */
+        get: operations["listMilestones"];
+        put?: never;
+        /**
+         * Add a milestone to a project (R58.5)
+         * @description At most 200 per project; the name is unique in the project after NFC normalization (409 naming the milestone of that name). Journaled milestone.created.
+         */
+        post: operations["createMilestone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/milestones/{milestoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A milestone with its counts (R58.5) */
+        get: operations["getMilestone"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename a milestone, or change its due date or description */
+        patch: operations["updateMilestone"];
+        trace?: never;
+    };
+    "/v1/milestones/{milestoneId}/transitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close, cancel or reopen a milestone (R58.5)
+         * @description Closing a milestone with open items needs a reason that names them; cancel and reopen need a reason (422 reason-required). The project's next milestone moves to the next open one. Journaled milestone.transitioned.
+         */
+        post: operations["transitionMilestone"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1385,6 +1654,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/items/{itemId}:assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change who does a work item: responsible, accountable, consulted, informed (R54)
+         * @description One rule for every path that changes who does what (ADR 0044): the plan's owner, the item's accountable, a maintainer or an admin change any role; the responsible moves their own work to themselves, their agents, a team they belong to, or with a reason to a teammate who may work in the project, or hands it back with a reason (D159); an agent as R46.7 says, else 403 person-required. Replacing a responsible or an accountable needs a reason (422 reason-required). An item under another member's lock answers 409 work-in-progress naming the holder; delegateItem hands it over (R54.7). Journaled item.assigned and item.roles_changed; the new and previous responsible, the accountable and the informed are told (R54.6). Over capacity is a warning, never a refusal (R59.5).
+         */
+        post: operations["assignItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/items/{itemId}:take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a work item at once, or ask to take it (R56)
+         * @description Taken at once (outcome taken) when the item is unassigned and in no plan, assigned to a team of the requester, or unassigned in a plan open to take (R56.1, R56.2); otherwise a take request of kind take opens to its decider: the item's accountable, else the plan's owner, else a maintainer, skipping one who is away or holds no role (R56.3). Work under another member's lock answers 409 work-in-progress and opens nothing (R56.6). A closed item, an archived project, a superseded plan or a requester who may not work in the project answers 422 validation with the reason (R56.8). One open request per requester and item; at most the organization's work_limits per requester in a project (429 rate-limited with open_requests). An agent takes or asks for itself or its person; for work assigned to another person only with its person (403 person-required).
+         */
+        post: operations["takeItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/items/{itemId}:move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a card on the work board: column, lane and position as one change (R57.7)
+         * @description The event runs as transitionItem would, the responsible as assignItem would; both apply or neither (EC-100). A move into the mover's own lane that the assignment rule does not allow opens a take request instead and leaves the card (take_request in the answer). A position-only move changes the shared rank (D150): no reason, no version change, journaled item.reranked. A WIP limit never refuses a move: the answer warns and item.transitioned records it (D140). Agents move only the cards of work assigned to themselves, their person, their person's agents, a team of their person, or nobody (403 person-required). A board of an archived project answers 409 archived-project.
+         */
+        post: operations["moveItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/items/{itemId}/lock:renew": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew your lock of a work item (R24.2)
+         * @description The holder renews the lock for the policy's lock time from now, as any action of theirs on the item does (D149 as changed); answered from the console, baton task renew or a chat. A lock that has expired answers 409 claim-no-longer-held. Journaled claim.renewed with lock_cause action.
+         */
+        post: operations["renewItemLock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/items/{itemId}/changelog": {
         parameters: {
             query?: never;
@@ -1498,7 +1847,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Watch an item */
+        /**
+         * Watch an item
+         * @description Watching adds the caller to the item's informed, and unwatching removes them (R54.2, ADR 0044). Journaled watch.added.
+         */
         put: operations["watchItem"];
         post?: never;
         /** Stop watching an item */
@@ -1526,6 +1878,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A work board: columns by state, lanes, the first cards of each cell (R57, ADR 0045)
+         * @description Exactly one scope: project, initiative, plan_board, team or mine (422 validation otherwise). Columns are the item states; done shows the items closed in the last done_days, canceled is hidden unless asked (R57.2). Filters and grouping are the board's address (R57.4). Counts and cards cover only items the reader may see (R25.7). A board of an archived project, or with as_of, is read_only and offers no move (R57.13).
+         */
+        get: operations["getBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/board/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** More cards of one cell of a work board (R57.12) */
+        get: operations["listBoardCards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/board/limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the WIP limits of a project's, a plan's or a team's board (R57.6)
+         * @description Exactly one of project, plan_board and team. A project's board by its maintainers, a plan's by its owner, a team's by its leads; never through a token an agent holds (403 person-required). Limits warn and never refuse a move (D140). Journaled board.limits_changed.
+         */
+        put: operations["putBoardLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans": {
         parameters: {
             query?: never;
@@ -1536,7 +1945,10 @@ export interface paths {
         /** List plans */
         get: operations["listPlans"];
         put?: never;
-        /** Create a plan (draft, version 1) */
+        /**
+         * Create a plan (draft, version 1)
+         * @description The owner of a plan of kind plan, spec, spike or bugfix is the caller, or the member for whom an agent creates it (R26.8); its settings start with open_to_take from the project's open_to_take_default and its owner as default accountable.
+         */
         post: operations["createPlan"];
         delete?: never;
         options?: never;
@@ -1579,6 +1991,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plans/{planId}/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who does what: every item and step of a plan with its roles and the totals (R26.10) */
+        get: operations["getPlanWork"];
+        put?: never;
+        /**
+         * Add items and runs to a plan, with a reason (R26.9)
+         * @description Needs the plan's owner, a maintainer of its project (for an initiative's plan, of a member project) or an admin. An item in another plan moves to this one; the plan's body, version and approval do not change. A plan of kind adr or doc, or a superseded plan, answers 422 validation. Journaled plan.work_added.
+         */
+        post: operations["addPlanWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{planId}/work:remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove items and runs from a plan, with a reason (R26.9) */
+        post: operations["removePlanWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plans/{planId}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a plan's owner, open to take, default accountable or milestone (R26.8, R26.11)
+         * @description If-Match carries Plan.settings.version; the body's version and approval never change. A new owner needs a reason of 10 to 500 characters and is told, as the old owner is. An agent never changes an owner (403 person-required); it may change the settings of a plan its person owns. Journaled plan.owner_changed or plan.settings_changed.
+         */
+        patch: operations["updatePlanSettings"];
+        trace?: never;
+    };
+    "/v1/plans/{planId}/distribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a distribution of a plan's work; changes nothing (R55.1 to R55.3)
+         * @description Deterministic: it reads only stored data at one journal position and answers the same preview for the same data at the same position (R55.3). By capability, a unit that names a capability goes to the people and agents who list it (D158); free capacity orders them, then fewer open units, then member id and agent id; an agent counts the lower of its own and its person's free capacity (H4). People who are away on the day of the read, and their agents, are never proposed (R59.7). Load counts only projects the reader may see. Without reassign_not_started only unassigned units that are open and not started are proposed. Any member who may see the plan previews, agents included (R46.7).
+         */
+        get: operations["previewDistribution"];
+        put?: never;
+        /**
+         * Apply a previewed distribution exactly as previewed, with a reason (R55.4)
+         * @description baton reads the inputs again: when their digest differs from basis.inputs_sha256, it answers 412 stale-version with a fresh preview in preview and each difference in differences (read as of basis.position), and nothing changes. Otherwise the changes apply as one change set (distribution, dst_) in one transaction, through the assignment rule of ADR 0044: each a journal entry naming the distribution, then distribution.applied; each person whose work changed gets one inbox entry listing it (R55.5). From an agent: only for the steps of a run its own session owns, else 403 person-required, or through baton_distribute_apply from the person's own chat or Cowork session, which the host confirms (H6).
+         */
+        post: operations["applyDistribution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/plans/{planId}:approve": {
         parameters: {
             query?: never;
@@ -1605,7 +2099,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Supersede by another plan */
+        /**
+         * Supersede by another plan
+         * @description The superseding plan takes the open items and the running and blocked runs of this one, with this reason (R26.9); a superseded plan takes no new work. Its open take requests are withdrawn (R56.8).
+         */
         post: operations["supersedePlan"];
         delete?: never;
         options?: never;
@@ -2085,6 +2582,46 @@ export interface paths {
          * @description When every exit criterion of a running step is met except approvals_given, baton opens one approval request (kind approval, subject step:<stp_ id>, from the run's owner) to each member who may approve it: the members who hold the project role its approvals name on the run's project, or the member who started the run when they name requester. Never a member on whose behalf the results or checks the step approves were produced, nor their producing session (R33.6, 409 self-approval); an approval step's own assignee may approve it (D127, ADR 0043). When no member may, baton opens none: the step's needs name the role and say that no member can now, and the run's owner gets an inbox notice (D121). Answering the request with answerRequest or baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks the approval relies on when the step requires any, else the results the step produced (D124). The last approval the step needs closes it with the outcome approved, and the run follows that transition in the same transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step's other open approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due time stays open while the step runs (D123).
          */
         post: operations["approveStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/steps/{stepId}:assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change who does a run step: responsible, accountable, consulted, informed (R54, R28.10 to R28.12)
+         * @description The rule of assignItem: the run's owner, the plan's owner, the step's accountable, a maintainer or an admin; the responsible for their own step; an agent for the steps of a run its own session owns, with no reason for unassigned steps (R28.12), else as R46.7 says. A step's accountable is one person and never null (422 validation). A step a live session runs answers 409 work-in-progress naming the session: a handoff of the run, or the step going unverified, moves it (R54.7). Assigning never starts a step (R28.12). Journaled step.assigned and step.roles_changed.
+         */
+        post: operations["assignStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/steps/{stepId}:take": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a run step at once, or ask to take it (R56)
+         * @description As takeItem: at once for a step assigned to a team of the requester or unassigned in a plan open to take, else a take request to the step's accountable, else the plan's owner, else a maintainer. A step a live session runs answers 409 work-in-progress.
+         */
+        post: operations["takeStep"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2704,7 +3241,7 @@ export interface paths {
         put?: never;
         /**
          * Answer a request (an approval request only by its person: R37.7)
-         * @description text is required except when approving an approval request. An approval request of a run step (subject step:<stp_ id>, D115) is answered here or with the MCP tool baton_step_approve: approve true records the step approval exactly as approveStep does, against the evidence named in the answer (checks, or the results of a step that requires no check, D124), with text as its optional note; approve false records a rejected approval and needs text as the reason, 10 to 2,000 characters (422 reason-required), and closes the step with the outcome its definition gives a rejection (R37.10). The answer counts as the approver's from the console, or from the approver's own chat or Cowork session through baton_step_approve, which the host confirms (D122, ADR 0043); from any other caller, a coding session local or cloud included, 409 session-not-eligible and nothing changes. A producer of what the step approves answers 409 self-approval (R33.6). A withdrawn request (the step has its approvals or left running, or the approver lost the role) answers 409 transition-not-allowed and changes nothing.
+         * @description A take request (kind take) is answered by its current decider with accept true: the requester becomes responsible through the assignment rule of ADR 0044, with the request as reason, and the unit's other open take requests are withdrawn (R56.4, R56.5); an agent answers only through baton_take_answer from its person's own chat or Cowork session (H6). text is required except when approving an approval request or accepting a take request. An approval request of a run step (subject step:<stp_ id>, D115) is answered here or with the MCP tool baton_step_approve: approve true records the step approval exactly as approveStep does, against the evidence named in the answer (checks, or the results of a step that requires no check, D124), with text as its optional note; approve false records a rejected approval and needs text as the reason, 10 to 2,000 characters (422 reason-required), and closes the step with the outcome its definition gives a rejection (R37.10). The answer counts as the approver's from the console, or from the approver's own chat or Cowork session through baton_step_approve, which the host confirms (D122, ADR 0043); from any other caller, a coding session local or cloud included, 409 session-not-eligible and nothing changes. A producer of what the step approves answers 409 self-approval (R33.6). A withdrawn request (the step has its approvals or left running, or the approver lost the role) answers 409 transition-not-allowed and changes nothing.
          */
         post: operations["answerRequest"];
         delete?: never;
@@ -2792,6 +3329,26 @@ export interface paths {
         put?: never;
         /** Take a team assignment; the other members see it taken (R37.1) */
         post: operations["takeInboxItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The items and steps someone holds a role on: My work for people and agents (R26.10, R57.1)
+         * @description holder is me (the caller and, for a person, their agents; for an agent, itself), a mbr_, agt_ or team_ id. Only units of projects the reader may see. Agents read their own assignments here (baton_assignments).
+         */
+        get: operations["listAssignments"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3108,8 +3665,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every live session with member, agent, device, project, branch, step and claims (R31.1) */
+        /** Every live session with member, agent, device, project, place (a source and a part), step and claims (R31.1) */
         get: operations["reportWho"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Team view: each person with their agents, availability, capacity, load and work now (R31.6)
+         * @description Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only projects the reader may see; availability only to readers who share a team or a project with the person (D152).
+         */
+        get: operations["reportTeam"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/reports/project-overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The project overview a lead reads (R31.7, R58.9) */
+        get: operations["reportProjectOverview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3817,6 +4411,8 @@ export interface components {
             reason?: string;
         };
         Agent: {
+            /** @description Its own, counted inside its person's (R46.8, H4) */
+            capacity?: number;
             /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             member?: components["schemas"]["MemberRef"] | null;
@@ -3838,12 +4434,22 @@ export interface components {
             next_cursor: string | null;
         };
         AgentRef: {
+            /** @description The agent's person, named first wherever the agent is (R46.5); null for an integrating system's agent */
+            member?: components["schemas"]["MemberRef"] | null;
+            /** @description The integrating system of a service account's agent, which names the member it acts for (R46.6) */
+            service_account?: {
+                /** @example sva_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                name: string;
+            } | null;
             /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             host_kind: string;
             label?: string;
         };
         AgentUpdate: {
+            /** @description Its person only; through a session or connector token 403 person-required (F11) */
+            capacity?: number;
             label?: string;
             capabilities?: string[];
             surfaces?: string[];
@@ -3874,8 +4480,67 @@ export interface components {
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             session?: string;
         };
+        ArchiveReason: {
+            reason: string;
+        };
+        /** @description Who holds a role on a work item or a step (ADR 0044): one person, one team, one agent with its person, or a lane of a session (responsible of a step only) */
+        AssigneeRef: {
+            /** @enum {string} */
+            kind: "person" | "team" | "agent" | "lane";
+            /** @description The person: for kind person the person, for an agent or a lane the agent's person, named first in every answer (R46.5); null for a team */
+            member: components["schemas"]["MemberRef"] | null;
+            team: components["schemas"]["TeamRef"] | null;
+            /** @description The agent, with its person in agent.member; for a lane, the agent of the lane's session */
+            agent: components["schemas"]["AgentRef"] | null;
+            lane?: {
+                /** @example lan_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                label: string;
+            } | null;
+            /**
+             * Format: date
+             * @description The last day of the person's current away period, only to readers who share a team or a project with them (R59.7, D152)
+             */
+            away_until?: string | null;
+        };
+        /** @description Exactly one holder; lane only for a step's responsible. An agent whose person may not work in the project answers 422 validation naming the person; an agent without the capability the unit names 422 capability-missing (R54.1, R46.2) */
+        AssigneeWrite: {
+            /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            member?: string;
+            /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            team?: string;
+            /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            agent?: string;
+            /** @example lan_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            lane?: string;
+        };
+        /** @description A change of the RACI roles of one item or step (R54.2 to R54.6). Lanes are never consulted or informed; at most 20 consulted and 50 informed after the change (422 validation) */
+        AssignmentChange: {
+            /** @description The new responsible; null hands the work back to unassigned (D159), with a reason */
+            responsible?: components["schemas"]["AssigneeWrite"] | null;
+            /**
+             * @description One person; a team or an agent answers 422 validation "The accountable is one person." (R54.2). A step always has one, so null is refused for a step
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            accountable?: string | null;
+            consulted_add?: components["schemas"]["AssigneeWrite"][];
+            consulted_remove?: components["schemas"]["AssigneeWrite"][];
+            informed_add?: components["schemas"]["AssigneeWrite"][];
+            informed_remove?: components["schemas"]["AssigneeWrite"][];
+            /** @description Required when the change replaces a responsible or an accountable, or hands work back (422 reason-required); not needed to set one where there was none or to change consulted and informed (R54.4) */
+            reason?: string;
+            base_version?: number;
+        };
+        /** @description The unit after the change (exactly one of item and step) and the warnings that never refuse it */
+        AssignmentResult: {
+            item: components["schemas"]["WorkItem"] | null;
+            step: components["schemas"]["Step"] | null;
+            warnings: components["schemas"]["ChangeWarning"][];
+        };
         /** @description member → agent → device → session (R1.2) */
         Attribution: {
+            /** @description The surface of the write: the session's, or console or cli for a sessionless write (R46.5) */
+            surface?: string | null;
             member: components["schemas"]["MemberRef"] | null;
             agent: components["schemas"]["AgentRef"] | null;
             device: components["schemas"]["DeviceRef"] | null;
@@ -3901,6 +4566,220 @@ export interface components {
             author: components["schemas"]["MemberRef"] | null;
             /** @description The authored-data frame as agents receive it */
             framed?: string;
+        };
+        /** @description Only to readers who share a team or a project with the person (R59.7, D152); notes never here */
+        Availability: {
+            away: boolean;
+            /**
+             * Format: date
+             * @description The last day of the current away period
+             */
+            until: string | null;
+            next: {
+                /** Format: date */
+                starts_on: string;
+                /** Format: date */
+                ends_on: string;
+            } | null;
+        };
+        AwayPeriod: {
+            /** @example awy_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            member: components["schemas"]["MemberRef"];
+            /**
+             * Format: date
+             * @description The first day, in the person's time zone
+             */
+            starts_on: string;
+            /**
+             * Format: date
+             * @description The last day, in the person's time zone
+             */
+            ends_on: string;
+            /** @description Only to the person and the leads of their teams (R59.7); null for every other reader */
+            note?: components["schemas"]["AuthoredText"] | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @description Calendar days in the person's time zone, ends_on not before starts_on, up to one year ahead; at most 20 future periods (422 validation) */
+        AwayPeriodCreate: {
+            /** Format: date */
+            starts_on: string;
+            /** Format: date */
+            ends_on: string;
+            note?: string;
+        };
+        AwayPeriodPage: {
+            items: components["schemas"]["AwayPeriod"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        /** @description A work board (R57, ADR 0045); every count and card covers only items the reader may see */
+        Board: {
+            scope: {
+                /** @enum {string} */
+                kind: "project" | "initiative" | "plan" | "team" | "mine";
+                /** @description The prj_, ini_, team_ id or plan P- id; null for mine */
+                id: string | null;
+                label: string;
+            };
+            /** @enum {string} */
+            by: "none" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
+            /** @description In state order backlog, ready, in_progress, blocked, in_review, done, canceled, without the hidden ones (R57.2) */
+            columns: components["schemas"]["BoardColumn"][];
+            /** @description Unassigned first, then a lane per team for work assigned to a team, then the rest by name (R57.3); one lane with key all when by is none */
+            lanes: components["schemas"]["BoardLane"][];
+            read_only: boolean;
+            /** @enum {string|null} */
+            read_only_reason?: "archived_project" | "as_of" | "viewer" | null;
+            /** @description True when cards move between lanes (by person, agent or team); lanes by plan, milestone or priority only group in v1 (H5) */
+            lane_moves: boolean;
+            /** Format: date-time */
+            generated_at: string;
+        };
+        BoardCard: {
+            /** @example DOC-ihu5cyodam75 */
+            id: string;
+            title: string;
+            type: string;
+            /** @description The item's main source, shown on the card's meta line with its kind (DESIGN.md, Work cards); null when the item names none */
+            source?: {
+                /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @enum {string} */
+                kind: "git" | "documents" | "folder" | "dataset" | "corpus" | "uri";
+                name: string;
+            } | null;
+            /** @enum {string} */
+            state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
+            responsible: components["schemas"]["AssigneeRef"] | null;
+            /** @description The lock holder when it is not the responsible's person */
+            lock_holder?: components["schemas"]["MemberRef"] | null;
+            /** @enum {string} */
+            priority: "high" | "normal" | "low";
+            /** Format: date */
+            due_date?: string | null;
+            /** @description Past 00:00 of the day after the due date in the project's time zone (R58.7) */
+            overdue: boolean;
+            due_after_milestone?: boolean;
+            blocked_by?: string[];
+            milestone?: components["schemas"]["MilestoneRef"] | null;
+            plan?: {
+                /** @example P-ii8hy6i0cnzb */
+                id: string;
+                title: string;
+            } | null;
+            labels: string[];
+            more_labels: number;
+            /** @description For an item with a run, its steps done of counted */
+            steps?: {
+                done: number;
+                counted: number;
+            } | null;
+            marks: components["schemas"]["ResultMark"][];
+            /** @description The reader has an open take request for it */
+            take_requested: boolean;
+            /** @description The shared order within its column (D150) */
+            rank: string;
+            version: number;
+            /** @description The column moves the reader may make now (R57.7, R57.9); empty on a read-only board */
+            moves: {
+                /** @enum {string} */
+                event: "refine" | "defer" | "start" | "release" | "block" | "unblock" | "submit" | "request_changes" | "done" | "cancel" | "reopen";
+                /** @enum {string} */
+                to: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
+                needs_reason: boolean;
+            }[];
+        };
+        BoardCardPage: {
+            items: components["schemas"]["BoardCard"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        BoardCell: {
+            /** @enum {string} */
+            state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
+            count: number;
+            lane_limit?: number | null;
+            over_limit: boolean;
+            cards: components["schemas"]["BoardCard"][];
+            /** @description For listBoardCards with the same filters, lane and state */
+            next_cursor: string | null;
+        };
+        BoardColumn: {
+            /** @enum {string} */
+            state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
+            label: string;
+            count: number;
+            limit: number | null;
+            /** @description Shown as "4 of 3" with a warning in text and an icon (R57.6) */
+            over_limit: boolean;
+        };
+        BoardLane: {
+            /** @description unassigned, all, or the lane's id (mbr_, agt_, team_, P-, mst_ or a priority) */
+            key: string;
+            /** @enum {string} */
+            kind: "all" | "unassigned" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
+            label: string;
+            holder?: components["schemas"]["AssigneeRef"] | null;
+            /** @description A person's or an agent's lane only */
+            load?: components["schemas"]["Load"] | null;
+            cells: components["schemas"]["BoardCell"][];
+        };
+        BoardLimits: {
+            scope: {
+                /** @enum {string} */
+                kind: "project" | "plan" | "team";
+                id: string;
+            };
+            columns: {
+                /** @enum {string} */
+                state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done";
+                limit: number;
+                lane_limit?: number | null;
+            }[];
+            version: number;
+        };
+        BoardLimitsPut: {
+            /** @description The whole set; a column left out has no limit */
+            columns: {
+                /** @enum {string} */
+                state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done";
+                limit: number;
+                lane_limit?: number | null;
+            }[];
+            base_version?: number;
+        };
+        /** @description One move, applied whole or refused whole (R57.7, EC-100); at most one of after and before. Lanes by plan, milestone or priority only group in v1, so a move names none of them (H5) */
+        BoardMove: {
+            /**
+             * @description The column move, as an item transition with the same rules as transitionItem
+             * @enum {string}
+             */
+            event?: "refine" | "defer" | "start" | "release" | "block" | "unblock" | "submit" | "request_changes" | "done" | "cancel" | "reopen";
+            /** @description For an event that needs one (R23.3 to R23.6) */
+            reason?: string;
+            /** @description The lane move between people, agents or teams; null moves it to Unassigned (a hand back) */
+            responsible?: components["schemas"]["AssigneeWrite"] | null;
+            /** @description When the lane move replaces a responsible (R54.4) */
+            assignment_reason?: string;
+            /**
+             * @description Place it right after this item of its column
+             * @example T-ihu5cyodam75
+             */
+            after?: string;
+            /** @example T-ihu5cyodam75 */
+            before?: string;
+            /** @description The board the move is made on, whose WIP limits apply; the item's project by default */
+            board?: {
+                /** @enum {string} */
+                kind: "project" | "plan" | "team";
+                id: string;
+            };
+            /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            session?: string;
+            /** @description Required with event or responsible; a position-only move changes no version (D150) */
+            base_version?: number;
         };
         Briefing: {
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -3955,6 +4834,13 @@ export interface components {
             items: components["schemas"]["Chain"][];
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
+        };
+        /** @description A warning that never refuses the change (R57.6, R59.5) */
+        ChangeWarning: {
+            /** @enum {string} */
+            code: "over_capacity" | "over_wip_limit" | "due_after_milestone" | "person_away";
+            /** @description Fixed words, such as "Ben Ortiz has 6 of 5." or "In progress is over its limit of 3." */
+            text: string;
         };
         ChangelogEntry: {
             version?: number | null;
@@ -4112,6 +4998,11 @@ export interface components {
             archive_datetime?: string;
         };
         Claim: {
+            /**
+             * Format: date-time
+             * @description When it was asked for (granted_at for a claim granted at once)
+             */
+            requested_at?: string | null;
             /** @example clm_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             resource: components["schemas"]["ResourceRef"];
@@ -4141,6 +5032,7 @@ export interface components {
             queue_length: number;
             /** Format: date-time */
             wait_until?: string | null;
+            /** @description The git branch of a work item lock when its holder's session works in a git source; null for every other kind of work (claims.md P12) */
             linked_branch?: string | null;
             /** @example hof_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             carried_by?: string | null;
@@ -4195,6 +5087,8 @@ export interface components {
             fencing_token: number;
         };
         ClaimsMap: {
+            /** @description Opaque cursor of the next page of nodes, in path order; null on the last page */
+            next_cursor?: string | null;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project: string;
             /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -4205,6 +5099,8 @@ export interface components {
             built_from: "claims and journaled paths of the last 30 days";
         };
         ClaimsMapNode: {
+            /** @description Who made the latest journaled edit under it in the last 24 hours, resolved at read time */
+            recently_touched_by?: components["schemas"]["Attribution"] | null;
             path: string;
             /** @enum {string} */
             kind: "dir" | "file" | "pattern";
@@ -4548,6 +5444,15 @@ export interface components {
             device_name?: string;
         };
         DeviceApprovalView: {
+            /** @enum {string} */
+            state?: "pending" | "approved" | "denied" | "expired" | "used";
+            /**
+             * Format: date-time
+             * @description When the device took its token
+             */
+            used_at?: string | null;
+            /** @description The code was entered wrong too often; the flow must restart */
+            locked?: boolean;
             user_code: string;
             device_name: string;
             platform: string;
@@ -4637,6 +5542,62 @@ export interface components {
         DeviceUpdate: {
             name: string;
         };
+        DistributionApply: {
+            basis: components["schemas"]["DistributionBasis"];
+            /** @description The proposals the person keeps, each as previewed or with another holder the person picked; units the preview did not offer answer 422 validation */
+            changes: {
+                /** @description item:<id> or step:<stp_ id> */
+                unit: string;
+                responsible: components["schemas"]["AssigneeWrite"];
+            }[];
+            reason: string;
+        };
+        DistributionBasis: {
+            /** @description The journal position the preview read */
+            position: number;
+            /** @description hand alone, or capability, load, or both (R55.1) */
+            by: ("hand" | "capability" | "load")[];
+            reassign_not_started: boolean;
+            /** @description SHA-256 of the RFC 8785 form of every input the preview read (units with state, responsible and version; candidates with capacity, load and away periods) */
+            inputs_sha256: string;
+        };
+        DistributionPreview: {
+            /** @example P-ii8hy6i0cnzb */
+            plan: string;
+            basis: components["schemas"]["DistributionBasis"];
+            /** @description In the plan's rank order, then by id (R55.3) */
+            units: components["schemas"]["DistributionUnit"][];
+            /** @description Units past the organization's distribution limit (default 500), left for the next preview */
+            remaining: number;
+            /** @description "This plan has no work to assign." when there is none; then no apply is offered (R55.2) */
+            message: string | null;
+            /** @description False for a reader who may not apply it (R55.1, R46.7) */
+            can_apply: boolean;
+        };
+        DistributionResult: {
+            /** @example dst_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            distribution: string;
+            applied: number;
+            units: components["schemas"]["WorkUnit"][];
+            warnings: components["schemas"]["ChangeWarning"][];
+        };
+        DistributionUnit: {
+            unit: components["schemas"]["WorkUnit"];
+            current: components["schemas"]["AssigneeRef"] | null;
+            /** @description null when the unit stays as it is */
+            proposed: components["schemas"]["AssigneeRef"] | null;
+            /** @description Fixed words: "has research; free capacity 3", "No available agent has code: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it." */
+            why: string;
+            /** @description False for work the preview never changes (started, in review, under a lock) */
+            offered: boolean;
+            /** @description Who may take it, in the order R55.3 gives; for by hand the eligible people and agents */
+            candidates: {
+                holder: components["schemas"]["AssigneeRef"];
+                /** @description Capacity minus load; for an agent the lower of its own and its person's (H4) */
+                free_capacity: number;
+                load: components["schemas"]["Load"];
+            }[];
+        };
         DocumentAlias: {
             /** @example dal_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -4723,7 +5684,7 @@ export interface components {
                 host_session_id?: string | null;
             };
             paths: {
-                /** @description Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
+                /** @description Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
                 path: string;
                 /** @enum {string} */
                 op: "modify" | "create" | "delete" | "move_from" | "move_to";
@@ -4807,6 +5768,8 @@ export interface components {
         };
         /** @description Where the claims go (each claim its own default, D96). Without session, a git path claim goes to the calling session when it is an active or idle coding session (Claude Code, Codex, an SDK runner; not a chat, the console or the CLI outside an agent) of the accepting member in the handoff's project; else to that member's latest active or idle coding session there; any other claim (documents, parts, datasets, named resources, folder paths) goes to the calling agent session (a chat or Cowork included), else the latest coding session, else the latest chat or Cowork session (D93, ADR 0040); with no target the claims park for the member (lease_class parked, shown to others as reserved for them) until their next coding session in that project adopts them with new tokens, or they lapse after the policy's maximum hold and the next waiter is granted (D65, docs/architecture/claims.md P10 and P16). Work item locks always go to the member. A handed-off run goes to the session that got the session-bound claims (run.carried with via handoff); when the accept gave no session, as when every claim parked, the run has no session (to_session null) until the receiver's next session carries it with carryRun (via session). */
         HandoffAccept: {
+            /** @description Park every session-bound claim for the accepting member, whatever sessions they have, until a session adopts it or it lapses (ADR 0046); excludes session (422) */
+            park?: boolean;
             /**
              * @description The session that receives every carried session-bound claim with new tokens: any live (not ended) agent session (coding, chat or Cowork) of the accepting member in the handoff's project other than the sending session (D63, D66, D96); a console sign-in is never eligible (D99). Another session answers 409 session-not-eligible.
              * @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4
@@ -4856,7 +5819,12 @@ export interface components {
             next_cursor: string | null;
         };
         Heartbeat: {
+            place?: components["schemas"]["WorkPlaceWrite"];
             activity?: boolean;
+            /**
+             * @deprecated
+             * @description The place's part when it is a git branch; read place
+             */
             branch?: string;
             /** Format: date-time */
             turn_started_at?: string;
@@ -4937,7 +5905,7 @@ export interface components {
                 kind: "modify" | "create" | "delete" | "move" | "notebook" | "patch";
             } | null;
             paths?: {
-                /** @description Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
+                /** @description Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
                 path: string;
                 /** @enum {string} */
                 op: "modify" | "create" | "delete" | "move_from" | "move_to";
@@ -4954,9 +5922,9 @@ export interface components {
                 /** @description path → git blob hash */
                 content_hashes?: Record<string, never>;
                 moves?: {
-                    /** @description Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
+                    /** @description Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
                     from: string;
-                    /** @description Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
+                    /** @description Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
                     to: string;
                 }[];
             } | null;
@@ -5001,6 +5969,18 @@ export interface components {
             dry_run: boolean;
             /** @description 'user@machine' → {member, device_name}; unmapped become placeholders (R32.3) */
             identity_map?: Record<string, never>;
+            /** @description The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the report repeats them, and a batch with an audit record of that file at or after its first bad line answers 409 import-chain-broken */
+            chain_breaks?: {
+                /** @description The audit file: audit/<user>@<machine>/YYYY-MM.jsonl */
+                file: string;
+                /** @description The first line that fails, 1-based; 0 when the file cannot be read */
+                first_bad_line: number;
+                /**
+                 * @description edited: a record does not match its hash; unlinked: it does not link to the one before it; unreadable: the file or a held day cannot be read (first_bad_line 0)
+                 * @enum {string}
+                 */
+                kind: "edited" | "unlinked" | "unreadable";
+            }[];
         };
         ImportPage: {
             items: components["schemas"]["Import"][];
@@ -5030,9 +6010,15 @@ export interface components {
             counts: Record<string, never>;
             unmapped_identities: string[];
             secrets_redacted: number;
+            /** @description The chain breaks the importer sent with createImport, in file order; the server keeps them as sent and refuses any record past a break */
             chain_breaks: {
                 file: string;
                 first_bad_line: number;
+                /**
+                 * @description edited: a record does not match its hash; unlinked: it does not link to the one before it; unreadable: the file or a held day cannot be read (first_bad_line 0)
+                 * @enum {string}
+                 */
+                kind?: "edited" | "unlinked" | "unreadable";
             }[];
             older_than_retention: number;
             problems: {
@@ -5044,7 +6030,7 @@ export interface components {
             /** @example inb_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @enum {string} */
-            kind: "request" | "decision" | "approval" | "mention" | "handoff" | "delegated_item" | "team_assignment" | "contention" | "break" | "session_ended" | "change_not_applied" | "notice";
+            kind: "request" | "decision" | "approval" | "mention" | "handoff" | "delegated_item" | "team_assignment" | "contention" | "break" | "session_ended" | "change_not_applied" | "notice" | "assignment" | "consulted" | "informed" | "lock_expiring";
             ref: string;
             project?: {
                 /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -5058,7 +6044,7 @@ export interface components {
             taken_by?: components["schemas"]["MemberRef"] | null;
             /** Format: date-time */
             done_at?: string | null;
-            actions: ("open" | "accept" | "decline" | "answer" | "decide" | "approve" | "reject" | "take" | "done")[];
+            actions: ("open" | "accept" | "decline" | "answer" | "decide" | "approve" | "reject" | "take" | "done" | "renew")[];
         };
         InboxItemPage: {
             items: components["schemas"]["InboxItem"][];
@@ -5175,7 +6161,10 @@ export interface components {
             next_cursor: string | null;
         };
         ItemDelegate: {
-            /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @description A person, a team or an agent with its person (R54.8)
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             to: string;
             /** @description Required reason for a change of scope (at least 10 characters) */
             reason: string;
@@ -5221,6 +6210,7 @@ export interface components {
             /** @enum {string} */
             event: "refine" | "defer" | "start" | "release" | "block" | "unblock" | "submit" | "request_changes" | "done" | "cancel" | "reopen";
             reason?: string;
+            /** @description Only when the work is code: the git branch the lock links to; leave it out otherwise, the session's place says where the work is (ADR 0047) */
             branch?: string;
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             session?: string;
@@ -5361,6 +6351,12 @@ export interface components {
             scope_patterns?: string[];
         };
         Lesson: {
+            /** @description Who recorded it, with agent, device, session and surface */
+            recorded?: components["schemas"]["Attribution"] | null;
+            /** Format: date-time */
+            recorded_at?: string | null;
+            /** Format: date-time */
+            imported_at?: string | null;
             /** @example L-gckzepqn7kw */
             id: string;
             /** @example lsn_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -5523,6 +6519,13 @@ export interface components {
             base_version?: number;
             why?: string;
         };
+        /** @description Shown as "3 of 5" (R59.6): counts only projects the reader may see, never measured time, never a ranking (D21, D152) */
+        Load: {
+            /** @description Open items (ready, in progress, blocked, in review) and steps (pending, running, blocked, unverified) they or their agents are responsible for */
+            open: number;
+            capacity: number;
+            remaining_estimate_minutes?: number | null;
+        };
         LostClaim: {
             /** @example clm_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             claim: string;
@@ -5584,6 +6587,12 @@ export interface components {
             time_zone?: string;
         };
         Member: {
+            /** @description Open items and steps they and their agents take on at once (R59.5) */
+            capacity?: number;
+            /** @description The person's own capabilities, sorted (D158) */
+            capabilities?: string[];
+            /** @description Only to readers who share a team or a project with the person (R59.7) */
+            availability?: components["schemas"]["Availability"] | null;
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @enum {string} */
@@ -5693,6 +6702,12 @@ export interface components {
             display_name?: string;
             time_zone?: string;
         };
+        MemberWorkProfile: {
+            capacity?: number;
+            /** @description The person's own capabilities, the agents' vocabulary (D158); set by the person only */
+            capabilities?: string[];
+            base_version?: number;
+        };
         /** @description Reported by devkit, CI or the post-merge record (R24.7) */
         MergeReport: {
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -5748,6 +6763,80 @@ export interface components {
                 legal_hold: boolean;
             };
         };
+        /** @description A project's milestone (R58.5, D142); counts cover the items the reader may see */
+        Milestone: {
+            /** @example mst_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            project: {
+                /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @example acme/market-study-eu */
+                key: string;
+            };
+            name: string;
+            description?: components["schemas"]["AuthoredText"] | null;
+            /** Format: date */
+            due_date?: string | null;
+            /** @enum {string} */
+            state: "open" | "done" | "canceled";
+            items_done: number;
+            items_total: number;
+            open_by_state: {
+                backlog?: number;
+                ready?: number;
+                in_progress?: number;
+                blocked?: number;
+                in_review?: number;
+            };
+            overdue_items: number;
+            /** Format: date-time */
+            closed_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            version: number;
+        };
+        MilestoneCreate: {
+            /** @description Unique in the project, compared in NFC (R3.2) */
+            name: string;
+            /** Format: date */
+            due_date?: string;
+            description?: string;
+        };
+        MilestonePage: {
+            items: components["schemas"]["Milestone"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        MilestoneRef: {
+            /** @example mst_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            name: string;
+            /** Format: date */
+            due_date?: string | null;
+            /** @enum {string} */
+            state: "open" | "done" | "canceled";
+        };
+        MilestoneTransition: {
+            /** @enum {string} */
+            event: "close" | "cancel" | "reopen";
+            /** @description Required to cancel or reopen, and to close a milestone with open items, naming them (422 reason-required) */
+            reason?: string;
+            base_version?: number;
+        };
+        MilestoneUpdate: {
+            name?: string;
+            /** Format: date */
+            due_date?: string | null;
+            description?: string | null;
+            base_version?: number;
+        };
+        MoveResult: {
+            item: components["schemas"]["WorkItem"];
+            card: components["schemas"]["BoardCard"];
+            /** @description The take request a move into the mover's own lane opened instead of an assignment (R57.7) */
+            take_request: components["schemas"]["Request"] | null;
+            warnings: components["schemas"]["ChangeWarning"][];
+        };
         Note: {
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project: string;
@@ -5757,14 +6846,20 @@ export interface components {
         };
         /** @description Computed from records, never edited (R21.4) */
         NoteGenerated: {
+            /** @description Where the live sessions work, a source and a part each, without repeats (ADR 0047) */
+            places?: components["schemas"]["WorkPlace"][];
+            /** @description Git only: the branches of the live sessions in git sources; empty otherwise */
             branches?: string[];
             open_items: number;
             now_items: number;
             live_sessions: number;
             active_claims: number;
+            /** @description Git only: the latest commits in the project's repositories; empty otherwise */
             latest_commits?: string[];
         };
         NoteSection: {
+            /** @description The reason of its latest change */
+            reason?: components["schemas"]["AuthoredText"] | null;
             /** @description The section's key. purpose, current_state, decisions_gotchas and links are the four named kinds; other-<slug> is a section of kind other, which carries its own title (D130) */
             section: string;
             /** @description Only on a section of kind other, its heading; one line, no control characters; agents receive it through sanitize_inline() like every title */
@@ -5787,7 +6882,7 @@ export interface components {
             /** @example ntc_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @enum {string} */
-            kind: "granted_from_queue" | "claim_lost" | "broken" | "lease_warning" | "max_hold_warning" | "handoff" | "request" | "decision" | "lesson" | "conflict_after_outage" | "policy_changed" | "message";
+            kind: "granted_from_queue" | "claim_lost" | "broken" | "lease_warning" | "max_hold_warning" | "handoff" | "request" | "decision" | "lesson" | "conflict_after_outage" | "policy_changed" | "message" | "assignment" | "take_request" | "consulted" | "informed" | "lock_expiring";
             summary: string;
             ref?: string | null;
             /** Format: date-time */
@@ -5807,6 +6902,9 @@ export interface components {
             at?: string;
         };
         Organization: {
+            /** @description The default of projects without one; null for UTC (R58.7) */
+            time_zone?: string | null;
+            work_limits?: components["schemas"]["WorkLimits"];
             /** @example org_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             slug: string;
@@ -5825,6 +6923,8 @@ export interface components {
             created_at?: string;
         };
         OrganizationUpdate: {
+            time_zone?: string | null;
+            work_limits?: components["schemas"]["WorkLimits"];
             name?: string;
             retention_months?: number;
             legal_hold?: boolean;
@@ -5870,7 +6970,45 @@ export interface components {
             /** @description The readable form shown to people (a heading, a slide title) */
             label?: string;
         };
+        /** @description A person-only write the device CLI asked for, waiting for its person (ADR 0047); only its member reads it */
+        PersonConfirmationView: {
+            /** @example pcf_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            id: string;
+            /** @enum {string} */
+            state: "pending" | "approved" | "declined" | "used" | "expired";
+            /** @description The operationId of the request it confirms, such as setMemberWork */
+            operation: string;
+            /** @description What the request changes, in baton's fixed words with names sanitized, such as "Set your capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75" */
+            summary: string;
+            device: components["schemas"]["DeviceRef"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            decided_at: string | null;
+        };
         Plan: {
+            /** @description One member for kinds plan, spec, spike and bugfix (R26.8); null for adr and doc */
+            owner?: components["schemas"]["MemberRef"] | null;
+            /** @description False shows "owner no longer active" (R26.8) */
+            owner_active?: boolean;
+            /** @description null for adr and doc, which hold no work */
+            settings?: {
+                open_to_take: boolean;
+                default_accountable: components["schemas"]["MemberRef"] | null;
+                milestone: components["schemas"]["MilestoneRef"] | null;
+                /** @description The settings' own version, apart from the body's (R26.9) */
+                version: number;
+            } | null;
+            /** Format: date-time */
+            approved_at?: string | null;
+            /** @description Set while the last verifyPlanBody found a body changed without a revision (R26.6); the next revision clears it */
+            body_drift?: {
+                /** Format: date-time */
+                detected_at: string;
+                received_sha256: string;
+            } | null;
             /** @example P-ii8hy6i0cnzb */
             id: string;
             /** @example pln_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -5959,10 +7097,64 @@ export interface components {
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
         };
+        PlanSettingsUpdate: {
+            /**
+             * @description A member who may see the plan; needs a reason (R26.8); never from an agent (403 person-required)
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            owner?: string;
+            open_to_take?: boolean;
+            /**
+             * @description null for the owner
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            default_accountable?: string | null;
+            /** @example mst_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            milestone?: string | null;
+            reason?: string;
+            /** @description Plan.settings.version */
+            base_version?: number;
+        };
         PlanSupersede: {
             /** @example P-ii8hy6i0cnzb */
             by: string;
             /** @description Required reason for a change of scope (at least 10 characters) */
+            reason: string;
+        };
+        /** @description A plan's Who does what (R26.10); totals cover the whole plan, units the page */
+        PlanWork: {
+            plan: {
+                /** @example P-ii8hy6i0cnzb */
+                id: string;
+                title: string;
+                owner: components["schemas"]["MemberRef"] | null;
+                owner_active: boolean;
+                open_to_take: boolean;
+            };
+            /** @description Every item and step of the plan in rank order (items by their rank, each item's run steps after it by number), then by id */
+            units: components["schemas"]["WorkUnit"][];
+            runs: string[];
+            totals: {
+                by_state: {
+                    [key: string]: number;
+                };
+                unassigned: number;
+                overdue: number;
+                blocked: number;
+                take_requests_waiting: number;
+                /** @description Each responsible person, in name order (never by load, R36.2) */
+                load: {
+                    person: components["schemas"]["MemberRef"];
+                    load: components["schemas"]["Load"];
+                }[];
+            };
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
+        };
+        /** @description Items of the plan's project (for an initiative's plan, of the initiative or a member project); an item in another plan moves (R26.9) */
+        PlanWorkChange: {
+            items?: string[];
+            runs?: string[];
             reason: string;
         };
         Playbook: {
@@ -5979,6 +7171,11 @@ export interface components {
             next_cursor: string | null;
         };
         PlaybookStart: {
+            /**
+             * @description For a run without an item: the plan it belongs to; needs the plan's owner, a maintainer or an admin
+             * @example P-ii8hy6i0cnzb
+             */
+            plan?: string;
             /** @description Defaults to the newest version that is not withdrawn */
             version?: number;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -6168,6 +7365,41 @@ export interface components {
         };
         /** @description RFC 9457 problem details with baton extension members */
         Problem: {
+            /** @description person-required: how the person makes the change themself (R46.7, ADR 0044) */
+            how?: {
+                /** @description The console page where the person does it */
+                console_path: string;
+                /** @description The CLI command the person runs outside an agent session */
+                command?: string;
+            };
+            /** @description person-confirmation-required: the pending confirmation of this request (ADR 0047) */
+            confirmation?: {
+                /** @example pcf_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @description The console page where the person approves it, /confirm/<pcf_ id> */
+                console_path: string;
+                /** Format: date-time */
+                expires_at: string;
+                /** @description How often the CLI reads its state */
+                poll_interval_seconds: number;
+            };
+            /** @description work-in-progress: the live session that runs the step (R54.7) */
+            session?: components["schemas"]["SessionRef"] | null;
+            /** @description work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1) */
+            blocking?: {
+                claims?: string[];
+                locks?: string[];
+                runs?: string[];
+                projects?: string[];
+            };
+            /** @description stale-version of applyDistribution: the fresh preview (R55.4) */
+            preview?: components["schemas"]["DistributionPreview"];
+            /** @description stale-version of applyDistribution: each input that changed, in fixed words */
+            differences?: string[];
+            /** @description rate-limited of a take: the requester's open take requests (R56.7) */
+            open_requests?: string[];
+            /** @description validation of an assignment: the agent's person who may not work in the project (R54.1) */
+            person?: components["schemas"]["MemberRef"];
             /**
              * Format: uri
              * @example https://baton.firefly.dev/problems/claim-conflict
@@ -6231,8 +7463,25 @@ export interface components {
          * @description Slug of the problem type; the full type is https://baton.firefly.dev/problems/<slug>
          * @enum {string}
          */
-        ProblemType: "bad-request" | "unauthorized" | "forbidden" | "not-found" | "validation" | "invalid-path" | "invalid-pattern" | "too-many-patterns" | "too-many-paths" | "claim-conflict" | "queue-full" | "claim-no-longer-held" | "confirmation-required" | "transition-not-allowed" | "stale-version" | "precondition-required" | "idempotency-key-reuse" | "reason-required" | "criteria-unchecked" | "dependency-cycle" | "children-open" | "item-locked" | "self-approval" | "archived-project" | "root-claim-needs-maintainer" | "carried-elsewhere" | "already-accepted" | "surface-disabled" | "session-required" | "rate-limited" | "unavailable" | "fail-closed" | "import-chain-broken" | "legal-hold" | "token-expired" | "token-revoked" | "device-revoked" | "membership-inactive" | "binding-overlap" | "authorization-pending" | "slow-down" | "expired-token" | "access-denied" | "insufficient-scope" | "session-not-eligible" | "recent-sign-in-required" | "selection-changed" | "credentials-in-address" | "alias-conflict" | "schema-version-unknown" | "schema-withdrawn" | "schema-too-expensive" | "item-type-taken" | "citation-required" | "entry-criteria-unmet" | "exit-criteria-unmet" | "capability-missing" | "as-of-in-future" | "as-of-before-retention" | "as-of-on-write" | "verification-running" | "session-ended";
+        ProblemType: "bad-request" | "unauthorized" | "forbidden" | "not-found" | "validation" | "invalid-path" | "invalid-pattern" | "too-many-patterns" | "too-many-paths" | "claim-conflict" | "queue-full" | "claim-no-longer-held" | "confirmation-required" | "transition-not-allowed" | "stale-version" | "precondition-required" | "idempotency-key-reuse" | "reason-required" | "criteria-unchecked" | "dependency-cycle" | "children-open" | "item-locked" | "self-approval" | "archived-project" | "root-claim-needs-maintainer" | "carried-elsewhere" | "already-accepted" | "surface-disabled" | "session-required" | "rate-limited" | "unavailable" | "fail-closed" | "import-chain-broken" | "legal-hold" | "token-expired" | "token-revoked" | "device-revoked" | "membership-inactive" | "binding-overlap" | "authorization-pending" | "slow-down" | "expired-token" | "access-denied" | "insufficient-scope" | "session-not-eligible" | "recent-sign-in-required" | "selection-changed" | "credentials-in-address" | "alias-conflict" | "schema-version-unknown" | "schema-withdrawn" | "schema-too-expensive" | "item-type-taken" | "citation-required" | "entry-criteria-unmet" | "exit-criteria-unmet" | "capability-missing" | "as-of-in-future" | "as-of-before-retention" | "as-of-on-write" | "verification-running" | "session-ended" | "person-required" | "work-in-progress" | "work-in-flight" | "last-lead" | "person-confirmation-required";
         Project: {
+            /** @description An IANA name; null for the organization's, else UTC: due dates fall due in it (R58.7, D148) */
+            time_zone?: string | null;
+            default_item_type?: string | null;
+            /** @description Whether new plans start open to take (R56.2) */
+            open_to_take_default?: boolean;
+            /** @description The next open milestone by due date, then name; milestone keeps its name for v1 clients (R58.5) */
+            next_milestone?: components["schemas"]["MilestoneRef"] | null;
+            archived?: {
+                /** Format: date-time */
+                at: string;
+                by: components["schemas"]["Attribution"];
+                reason: components["schemas"]["AuthoredText"];
+                /** @enum {string} */
+                from_status: "active" | "paused" | "blocked" | "done";
+            } | null;
+            /** @description The owning team's leads, the project's maintainers through the team (R58.8) */
+            team_leads?: components["schemas"]["MemberRef"][];
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @example acme/payments */
@@ -6249,6 +7498,7 @@ export interface components {
             status: "active" | "paused" | "blocked" | "done" | "archived";
             /** @enum {string} */
             priority: "high" | "normal" | "low";
+            /** @description The name of next_milestone, for v1 clients */
             milestone?: string | null;
             /** Format: date */
             due_date?: string | null;
@@ -6256,7 +7506,9 @@ export interface components {
             stack?: string[];
             /** @description Named commands such as build, test, lint */
             commands?: Record<string, never>;
+            /** @description Git only: the remote of the project's repository; null when the project has no git source. The project's sources say where any work is (ADR 0031) */
             remote_url?: string | null;
+            /** @description Git only: the default branch of the project's repository; null when it has no git source */
             default_branch?: string | null;
             /** @enum {string} */
             your_role: "maintainer" | "contributor" | "viewer";
@@ -6270,6 +7522,9 @@ export interface components {
         };
         /** @description team defaults to the organization's default team */
         ProjectCreate: {
+            time_zone?: string;
+            default_item_type?: string;
+            open_to_take_default?: boolean;
             /** @example acme/payments */
             key: string;
             name: string;
@@ -6277,7 +7532,9 @@ export interface components {
             team?: string;
             /** @enum {string} */
             visibility?: "organization" | "team";
+            /** @description Git only: the remote of the project's repository */
             remote_url?: string;
+            /** @description Git only: the default branch of the project's repository */
             default_branch?: string;
             stack?: string[];
             commands?: Record<string, never>;
@@ -6296,6 +7553,57 @@ export interface components {
             role: "contributor" | "maintainer";
             /** @description Required reason for a change of scope (at least 10 characters) */
             reason: string;
+        };
+        /** @description The overview a lead reads (R31.7, R58.9); counts cover what the reader may see */
+        ProjectOverview: {
+            project: {
+                /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                key: string;
+                name: string;
+                /** @enum {string} */
+                status: "active" | "paused" | "blocked" | "done" | "archived";
+                /** @enum {string} */
+                priority: "high" | "normal" | "low";
+                /** @enum {string} */
+                health: "on_track" | "at_risk" | "off_track";
+                health_reason: string;
+                time_zone: string;
+            };
+            /** @description The open milestones by due date, then name */
+            milestones: components["schemas"]["Milestone"][];
+            open_by_state: {
+                [key: string]: number;
+            };
+            /** @description In name order */
+            open_by_person: {
+                person: components["schemas"]["MemberRef"];
+                items: number;
+                agents: {
+                    agent: components["schemas"]["AgentRef"];
+                    items: number;
+                }[];
+            }[];
+            unassigned_items: number;
+            unassigned_steps: number;
+            overdue_items: number;
+            blocked_items: number;
+            over_limit_columns: components["schemas"]["BoardColumn"][];
+            take_requests_waiting: {
+                /** @example req_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                request: string;
+                age_hours: number;
+            }[];
+            step_approvals_waiting: {
+                /** @example req_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                request: string;
+                age_hours: number;
+            }[];
+            runs_active: string[];
+            /** @description Work whose responsible is deactivated or away (R31.7, EC-112) */
+            needs_new_responsible: components["schemas"]["WorkUnit"][];
+            live_sessions: number;
+            latest_status: components["schemas"]["StatusBlock"] | null;
         };
         ProjectPage: {
             items: components["schemas"]["Project"][];
@@ -6332,6 +7640,15 @@ export interface components {
             coordinated: boolean;
         };
         ProjectUpdate: {
+            /** @description Changes when work becomes overdue from then on, never past records (R58.7) */
+            time_zone?: string | null;
+            default_item_type?: string | null;
+            open_to_take_default?: boolean;
+            /**
+             * @description With team, who takes the open work of people who will hold no role, as one handoff (R58.3)
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            work_to?: string;
             name?: string;
             /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             team?: string;
@@ -6341,13 +7658,19 @@ export interface components {
             status?: "active" | "paused" | "blocked" | "done";
             /** @enum {string} */
             priority?: "high" | "normal" | "low";
+            /**
+             * @deprecated
+             * @description Finds the open milestone of that name or creates it (ADR 0045); use the milestone operations
+             */
             milestone?: string | null;
             /** Format: date */
             due_date?: string | null;
             tags?: string[];
             stack?: string[];
             commands?: Record<string, never>;
+            /** @description Git only: the default branch of the project's repository */
             default_branch?: string;
+            /** @description Git only: the remote of the project's repository */
             remote_url?: string;
             base_version?: number;
             reason?: string;
@@ -6399,6 +7722,7 @@ export interface components {
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project: string;
             in_progress_without_lock: string[];
+            /** @description Git only: open items whose linked branch was merged; empty for a project without a git source */
             open_on_merged_branch: {
                 /** @example T-ihu5cyodam75 */
                 item: string;
@@ -6442,10 +7766,28 @@ export interface components {
             }[];
         };
         Request: {
+            /** @description For kind take (R56); text holds the note, to the decider */
+            take?: {
+                /** @description item:<id> or step:<stp_ id> */
+                unit: string;
+                /** @enum {string} */
+                for: "person" | "agent";
+                /** @description Computed for the reader, over projects they may see (R56.9) */
+                requester_load?: components["schemas"]["Load"] | null;
+                /** @enum {string} */
+                decider_basis: "accountable" | "plan_owner" | "maintainer";
+                passed_over: {
+                    member: components["schemas"]["MemberRef"];
+                    /** @enum {string} */
+                    reason: "away" | "no_role";
+                    /** Format: date */
+                    until?: string | null;
+                }[];
+            } | null;
             /** @example req_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @enum {string} */
-            kind: "question" | "review" | "approval" | "handoff";
+            kind: "question" | "review" | "approval" | "handoff" | "take";
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project?: string | null;
             /** @description What the request is about, <kind>:<id>; step:<stp_ id> for a run step's approval request (D115) */
@@ -6475,6 +7817,8 @@ export interface components {
             version: number;
         };
         RequestAnswer: {
+            /** @description For a take request, true accepts it (the requester becomes responsible with the request as reason, R56.4); declineRequest declines it */
+            accept?: boolean;
             /** @description The answer. Required for a question, a review or a handoff request (422 validation without it); for an approval request optional when approving (the note), and required as the reason when rejecting: 10 to 2,000 characters for a run step (422 reason-required, R37.10) */
             text?: string;
             approve?: boolean;
@@ -6506,6 +7850,7 @@ export interface components {
             session?: string;
         };
         RequestDecline: {
+            /** @description For a take request 10 to 500 characters, which the requester sees (422 reason-required, R56.4) */
             reason: string;
         };
         RequestPage: {
@@ -6665,7 +8010,7 @@ export interface components {
             uri?: string;
             document_version_id?: string;
             content_hash?: string;
-            /** @description Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
+            /** @description Source-relative path (a folder's or a repository's): '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md) */
             path?: string;
             /** @enum {string} */
             format?: "junit" | "pytest" | "tap" | "other";
@@ -6739,6 +8084,11 @@ export interface components {
             reason?: string;
         };
         Run: {
+            /**
+             * @description The plan it belongs to, that of its item or the one named at its start (R26.9)
+             * @example P-ii8hy6i0cnzb
+             */
+            plan?: string | null;
             /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -6837,6 +8187,11 @@ export interface components {
             total?: number;
         };
         RunStart: {
+            /**
+             * @description For a run without an item: the plan it belongs to; needs the plan's owner, a maintainer or an admin
+             * @example P-ii8hy6i0cnzb
+             */
+            plan?: string;
             goal: string;
             /** @enum {string} */
             mode?: "auto" | "guided";
@@ -7026,6 +8381,8 @@ export interface components {
             expires_in_days: number;
         };
         Session: {
+            /** @description Where it works, a source and a part of it (ADR 0044) */
+            place?: components["schemas"]["WorkPlace"] | null;
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             member?: components["schemas"]["MemberRef"] | null;
@@ -7049,6 +8406,10 @@ export interface components {
             /** @enum {string} */
             enforcement_cap?: "none" | "advise";
             trust: components["schemas"]["Trust"];
+            /**
+             * @deprecated
+             * @description The place's part when it is a git branch; read place
+             */
             branch?: string | null;
             /** @enum {string} */
             state: "active" | "idle" | "stale" | "ended";
@@ -7079,6 +8440,8 @@ export interface components {
             outcome?: string;
         };
         SessionLogLine: {
+            /** @description Where it works, a source and a part of it (ADR 0044) */
+            place?: components["schemas"]["WorkPlace"] | null;
             /** @example sll_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7086,8 +8449,13 @@ export interface components {
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             session?: string | null;
             attribution: components["schemas"]["Attribution"];
+            /**
+             * @deprecated
+             * @description The place's part when it is a git branch; read place
+             */
             branch?: string | null;
             outcome: components["schemas"]["AuthoredText"];
+            /** @description Git only: the commits of the work; any other result is a result of the ledger */
             commits: string[];
             /** Format: date-time */
             at: string;
@@ -7099,10 +8467,16 @@ export interface components {
             next_cursor: string | null;
         };
         SessionLogWrite: {
+            place?: components["schemas"]["WorkPlaceWrite"];
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             project: string;
             outcome: string;
+            /**
+             * @deprecated
+             * @description The place's part when it is a git branch; read place
+             */
             branch?: string;
+            /** @description Git only: the commits of the work */
             commits?: string[];
         };
         SessionPage: {
@@ -7111,6 +8485,8 @@ export interface components {
             next_cursor: string | null;
         };
         SessionRef: {
+            /** @description The surface the session runs on (R38, R12.1 names), shown beside the agent (R46.5) */
+            surface?: string | null;
             /** @example ses_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             host_kind: string;
@@ -7121,9 +8497,11 @@ export interface components {
         };
         /** @description Session start from the CLI, SDK or MCP; hooks send a HookEvent of session.start instead */
         SessionStartRequest: {
+            place?: components["schemas"]["WorkPlaceWrite"];
             host_kind: string;
             host_session_id?: string;
             agent_label?: string;
+            /** @description Git only: the repository a coding session runs in; place says where any session works */
             repo?: {
                 remote?: string;
                 branch?: string;
@@ -7151,6 +8529,26 @@ export interface components {
             briefing: components["schemas"]["Briefing"];
             resumed: boolean;
             lost_claims: components["schemas"]["LostClaim"][];
+        };
+        SignInChosen: {
+            organization: {
+                slug: string;
+                name: string;
+            };
+            /** @description The console path to open next */
+            return_to: string;
+        };
+        SignInOrganizations: {
+            /** @description By name, then slug */
+            items: {
+                slug: string;
+                name: string;
+            }[];
+            /**
+             * Format: email
+             * @description The signed-in person's email from the identity provider, shown only to that person so the chooser can say who signed in (D181)
+             */
+            email?: string;
         };
         Source: {
             /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7273,6 +8671,11 @@ export interface components {
             text: string;
         };
         Step: {
+            /** @description One person (R28.11); null only on a read of a run started before plans held their work */
+            accountable?: components["schemas"]["MemberRef"] | null;
+            consulted?: components["schemas"]["AssigneeRef"][];
+            informed?: components["schemas"]["AssigneeRef"][];
+            take_requests_open?: number;
             /** @example stp_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
             number: number;
@@ -7282,6 +8685,10 @@ export interface components {
             /** @enum {string} */
             state: "pending" | "running" | "blocked" | "done" | "skipped" | "unverified";
             assignee?: {
+                /** @enum {string} */
+                kind?: "person" | "team" | "agent" | "lane";
+                /** @description A team until one of its members, or their agent, takes the step (R28.10) */
+                team?: components["schemas"]["TeamRef"] | null;
                 member?: components["schemas"]["MemberRef"] | null;
                 agent?: components["schemas"]["AgentRef"] | null;
                 /** @example lan_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7349,6 +8756,13 @@ export interface components {
             next_cursor: string | null;
         };
         StepCreate: {
+            /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            assignee_team?: string;
+            /**
+             * @description By default the plan's default accountable, else the run's owner (R28.11)
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            accountable?: string;
             name: string;
             kind_of_work?: string;
             estimate_minutes?: number;
@@ -7359,8 +8773,10 @@ export interface components {
             assignee_agent?: string;
             scope_patterns?: string[];
         };
-        /** @description Exactly one of assignee_member and assignee_agent; an agent without the step's capability answers 422 capability-missing */
+        /** @description Exactly one of assignee_member, assignee_team and assignee_agent; an agent without the step's capability answers 422 capability-missing */
         StepReassign: {
+            /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            assignee_team?: string;
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             assignee_member?: string;
             /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7389,14 +8805,24 @@ export interface components {
         StepUpdate: {
             name?: string;
             estimate_minutes?: number;
-            /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @deprecated
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             assignee_member?: string | null;
-            /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @deprecated
+             * @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             assignee_agent?: string | null;
-            /** @example lan_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @deprecated
+             * @example lan_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             assignee_lane?: string | null;
             scope_patterns?: string[];
             base_version?: number;
+            /** @description Required, 10 to 500 characters, when the change replaces a responsible (422 reason-required, R54.4). The assignee fields are deprecated: assignStep changes every role under the same rule (ADR 0044) */
             why?: string;
         };
         StepsAdd: {
@@ -7408,6 +8834,41 @@ export interface components {
             chatgpt_app: boolean;
             api_tokens: boolean;
         };
+        TakeInboxItem: {
+            /**
+             * @description For an agent: itself (the default) or its person (R37.1, D151); a person takes for themself
+             * @enum {string}
+             */
+            for?: "self" | "person";
+        };
+        TakeRequestCreate: {
+            /**
+             * @description For an agent: itself (the default) or its person (R56.3)
+             * @enum {string}
+             */
+            for?: "self" | "person";
+            note?: string;
+            base_version?: number;
+        };
+        TakeResult: {
+            /**
+             * @description taken when R56.1 allows taking at once, requested when a take request opened (R56.3)
+             * @enum {string}
+             */
+            outcome: "taken" | "requested";
+            unit: components["schemas"]["WorkUnit"];
+            request: components["schemas"]["Request"] | null;
+            decider: components["schemas"]["MemberRef"] | null;
+            /** @description Deciders skipped, as "Cara Diaz has your request. Lea Park is away until Jan 5." says */
+            passed_over: {
+                member: components["schemas"]["MemberRef"];
+                /** @enum {string} */
+                reason: "away" | "no_role";
+                /** Format: date */
+                until?: string | null;
+            }[];
+            warnings: components["schemas"]["ChangeWarning"][];
+        };
         Team: {
             /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -7417,6 +8878,8 @@ export interface components {
             version: number;
         };
         TeamCreate: {
+            /** @description At least one lead (R59.1); the creating admin by default */
+            leads?: string[];
             name: string;
         };
         TeamMember: {
@@ -7429,6 +8892,14 @@ export interface components {
         TeamMemberPut: {
             /** @enum {string} */
             role: "lead" | "member";
+        };
+        TeamMemberRemove: {
+            reason: string;
+            /**
+             * @description Who takes the member's open work in the team's projects where they will hold no role, as one handoff (D146); defaults to the caller
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            work_to?: string;
         };
         TeamPage: {
             items: components["schemas"]["Team"][];
@@ -7444,6 +8915,27 @@ export interface components {
         TeamUpdate: {
             name?: string;
             archived?: boolean;
+        };
+        TeamView: {
+            team: components["schemas"]["TeamRef"];
+            /** @description In name order, never by load (R31.6, R36.2); no measured time */
+            rows: {
+                member: components["schemas"]["MemberRef"];
+                /** @enum {string} */
+                role: "lead" | "member";
+                capabilities: string[];
+                agents: {
+                    agent: components["schemas"]["Agent"];
+                    live_sessions: components["schemas"]["SessionRef"][];
+                }[];
+                availability: components["schemas"]["Availability"] | null;
+                load: components["schemas"]["Load"];
+                now: {
+                    items_in_progress: string[];
+                    steps_running: string[];
+                    claims_held: number;
+                };
+            }[];
         };
         /** @description W3C Web Annotation TextQuoteSelector; stored as erasable texts (D89) */
         TextQuoteSelector: {
@@ -7531,6 +9023,11 @@ export interface components {
             reason?: string;
         };
         TraceNode: {
+            /**
+             * @description The journal entry that recorded the fact, when the reader may read it
+             * @example jre_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            entry?: string | null;
             /**
              * @example commit:3cff6374
              * @example item:T-ihu5cyodam75
@@ -7650,7 +9147,30 @@ export interface components {
         Withdraw: {
             reason: string;
         };
+        WithdrawNote: {
+            /** @description Shown to the other party; kept in texts */
+            reason?: string;
+        };
         WorkItem: {
+            /** @description The one plan that holds it (R26.9, ADR 0044) */
+            plan?: {
+                /** @example P-ii8hy6i0cnzb */
+                id: string;
+                title: string;
+            } | null;
+            milestone?: components["schemas"]["MilestoneRef"] | null;
+            /** @description One person or nobody (R54.2) */
+            accountable?: components["schemas"]["MemberRef"] | null;
+            consulted?: components["schemas"]["AssigneeRef"][];
+            /** @description Its watchers are its informed people (R54.2) */
+            informed?: components["schemas"]["AssigneeRef"][];
+            /** @description The capability the work names (R46.2); an agent without it is never its responsible */
+            capability?: string | null;
+            /** @description The shared order of the board's column (D150) */
+            rank?: string;
+            /** @description Past 00:00 of the day after due_date in the project's time zone (R58.7) */
+            overdue?: boolean;
+            take_requests_open?: number;
             /** @example T-ihu5cyodam75 */
             id: string;
             /** @example itm_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7676,6 +9196,11 @@ export interface components {
             /** @enum {string} */
             priority: "high" | "normal" | "low";
             assignee?: {
+                /**
+                 * @description Which holder this is; an agent always comes with its person in agent.member
+                 * @enum {string}
+                 */
+                kind?: "person" | "team" | "agent";
                 member?: components["schemas"]["MemberRef"] | null;
                 team?: {
                     /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7685,9 +9210,17 @@ export interface components {
                 agent?: components["schemas"]["AgentRef"] | null;
             } | null;
             lock?: {
+                /** Format: date-time */
+                last_renewed_at?: string | null;
+                /**
+                 * @description What renewed it last (R24.2, D149)
+                 * @enum {string|null}
+                 */
+                renewed_by?: "activity" | "step" | "claim" | "branch" | "action" | "watch" | null;
                 /** @example clm_01jfb0q4z6x8n2m4k6h8g0f2d4 */
                 claim: string;
                 holder: components["schemas"]["MemberRef"];
+                /** @description The git branch when the holder's session works in a git source; null otherwise */
                 linked_branch?: string | null;
                 lease_end: components["schemas"]["Seconds"];
             } | null;
@@ -7736,6 +9269,19 @@ export interface components {
         };
         /** @description project or initiative is required */
         WorkItemCreate: {
+            /**
+             * @description Create it in this plan; needs the plan's owner, a maintainer or an admin (R26.9)
+             * @example P-ii8hy6i0cnzb
+             */
+            plan?: string;
+            /** @example mst_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            milestone?: string;
+            /**
+             * @description By default the plan's default accountable, none for an item in no plan (R54.2)
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            accountable?: string;
+            capability?: string;
             /** @description A work item type key (R41): built in task, feature, bug, spike, research, analysis, document, data, review, decision, deliverable, or one the organization created */
             type: string;
             /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -7780,18 +9326,30 @@ export interface components {
             /** @description Every item that matches the filters across pages, among those the caller may see, at the same journal position as the page; present only when the template or the type filter is given (ADR 0042) */
             total?: number;
         };
-        /** @description A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3) */
+        /** @description A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3). The assignee fields are deprecated: assignItem changes every role, and these follow the same rule (ADR 0044) */
         WorkItemUpdate: {
+            /** @example mst_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            milestone?: string | null;
+            capability?: string | null;
             title?: string;
             /** @enum {string} */
             bucket?: "now" | "next" | "later";
             /** @enum {string} */
             priority?: "high" | "normal" | "low";
-            /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @deprecated
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             assignee_member?: string | null;
-            /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @deprecated
+             * @example team_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             assignee_team?: string | null;
-            /** @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            /**
+             * @deprecated
+             * @example agt_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
             assignee_agent?: string | null;
             /** Format: date */
             due_date?: string | null;
@@ -7811,6 +9369,88 @@ export interface components {
             fields?: {
                 [key: string]: unknown;
             };
+        };
+        /** @description Open take requests per requester in a project (R56.7), and the units one distribution covers (ADR 0044); organization settings, admins only */
+        WorkLimits: {
+            /** @default 10 */
+            take_requests_per_person: number;
+            /** @default 3 */
+            take_requests_per_agent: number;
+            /** @default 500 */
+            distribution_units: number;
+        };
+        /** @description Where a session works (ADR 0044): a source and a part of it, either null; a git branch is one kind of part */
+        WorkPlace: {
+            source: {
+                /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @enum {string} */
+                kind: "git" | "documents" | "folder" | "dataset" | "corpus" | "uri";
+                name: string;
+            } | null;
+            part: {
+                /** @enum {string} */
+                kind: "folder" | "document" | "section" | "dataset" | "partition" | "path" | "branch" | "other";
+                /** @description As people read it: "Market sizing/Germany", "sales.orders", "reports/2026/", "main" */
+                label: string;
+            } | null;
+        };
+        WorkPlaceWrite: {
+            /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            source?: string;
+            part?: {
+                /** @enum {string} */
+                kind: "folder" | "document" | "section" | "dataset" | "partition" | "path" | "branch" | "other";
+                label: string;
+            };
+        };
+        WorkToHandOver: {
+            /** @description Each person who will hold no role, in name order, with their open work in the projects concerned (R58.3, R59.4); their take requests are withdrawn, the rest moves as one handoff */
+            people: {
+                member: components["schemas"]["MemberRef"];
+                items: string[];
+                locks: string[];
+                claims: string[];
+                parked_claims: string[];
+                running_steps: string[];
+                take_requests: string[];
+            }[];
+        };
+        /** @description One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5) */
+        WorkUnit: {
+            /** @description item:<id> or step:<stp_ id> */
+            unit: string;
+            /** @enum {string} */
+            kind: "item" | "step";
+            /** @description The item's id or the step's stp_ id */
+            id: string;
+            /** @description The item's title, or the step's name */
+            title: string;
+            /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            run?: string | null;
+            /** @example prj_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            project?: string | null;
+            /** @example P-ii8hy6i0cnzb */
+            plan?: string | null;
+            /** @description The item's or the step's state */
+            state: string;
+            responsible: components["schemas"]["AssigneeRef"] | null;
+            accountable: components["schemas"]["MemberRef"] | null;
+            consulted: components["schemas"]["AssigneeRef"][];
+            informed: components["schemas"]["AssigneeRef"][];
+            /** Format: date */
+            due_date?: string | null;
+            overdue: boolean;
+            milestone?: components["schemas"]["MilestoneRef"] | null;
+            capability?: string | null;
+            estimate_minutes?: number | null;
+            take_requests_open: number;
+            version: number;
+        };
+        WorkUnitPage: {
+            items: components["schemas"]["WorkUnit"][];
+            /** @description Opaque cursor of the next page; null on the last page */
+            next_cursor: string | null;
         };
         Workstream: {
             project: {
@@ -7940,7 +9580,10 @@ export interface components {
         IdempotencyKey: string;
         /** @description The ETag (version) the change is based on; required unless base_version is in the body */
         IfMatch: string;
+        /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+        PersonConfirmation: string;
         P_teamId: string;
+        P_confirmationId: string;
         P_memberId: string;
         P_invitationId: string;
         P_serviceAccountId: string;
@@ -7991,6 +9634,8 @@ export interface components {
         P_typeKey: string;
         P_sourceId: string;
         P_corpusEntryId: string;
+        P_milestoneId: string;
+        P_awayPeriodId: string;
     };
     requestBodies: never;
     headers: {
@@ -8018,12 +9663,31 @@ export type SchemaAgentRef = components['schemas']['AgentRef'];
 export type SchemaAgentUpdate = components['schemas']['AgentUpdate'];
 export type SchemaApproval = components['schemas']['Approval'];
 export type SchemaApprovalCreate = components['schemas']['ApprovalCreate'];
+export type SchemaArchiveReason = components['schemas']['ArchiveReason'];
+export type SchemaAssigneeRef = components['schemas']['AssigneeRef'];
+export type SchemaAssigneeWrite = components['schemas']['AssigneeWrite'];
+export type SchemaAssignmentChange = components['schemas']['AssignmentChange'];
+export type SchemaAssignmentResult = components['schemas']['AssignmentResult'];
 export type SchemaAttribution = components['schemas']['Attribution'];
 export type SchemaAuthoredText = components['schemas']['AuthoredText'];
+export type SchemaAvailability = components['schemas']['Availability'];
+export type SchemaAwayPeriod = components['schemas']['AwayPeriod'];
+export type SchemaAwayPeriodCreate = components['schemas']['AwayPeriodCreate'];
+export type SchemaAwayPeriodPage = components['schemas']['AwayPeriodPage'];
+export type SchemaBoard = components['schemas']['Board'];
+export type SchemaBoardCard = components['schemas']['BoardCard'];
+export type SchemaBoardCardPage = components['schemas']['BoardCardPage'];
+export type SchemaBoardCell = components['schemas']['BoardCell'];
+export type SchemaBoardColumn = components['schemas']['BoardColumn'];
+export type SchemaBoardLane = components['schemas']['BoardLane'];
+export type SchemaBoardLimits = components['schemas']['BoardLimits'];
+export type SchemaBoardLimitsPut = components['schemas']['BoardLimitsPut'];
+export type SchemaBoardMove = components['schemas']['BoardMove'];
 export type SchemaBriefing = components['schemas']['Briefing'];
 export type SchemaCalibration = components['schemas']['Calibration'];
 export type SchemaChain = components['schemas']['Chain'];
 export type SchemaChainPage = components['schemas']['ChainPage'];
+export type SchemaChangeWarning = components['schemas']['ChangeWarning'];
 export type SchemaChangelogEntry = components['schemas']['ChangelogEntry'];
 export type SchemaChangelogEntryPage = components['schemas']['ChangelogEntryPage'];
 export type SchemaCheckCreate = components['schemas']['CheckCreate'];
@@ -8080,6 +9744,11 @@ export type SchemaDeviceRevoke = components['schemas']['DeviceRevoke'];
 export type SchemaDeviceTokenRequest = components['schemas']['DeviceTokenRequest'];
 export type SchemaDeviceTokenResponse = components['schemas']['DeviceTokenResponse'];
 export type SchemaDeviceUpdate = components['schemas']['DeviceUpdate'];
+export type SchemaDistributionApply = components['schemas']['DistributionApply'];
+export type SchemaDistributionBasis = components['schemas']['DistributionBasis'];
+export type SchemaDistributionPreview = components['schemas']['DistributionPreview'];
+export type SchemaDistributionResult = components['schemas']['DistributionResult'];
+export type SchemaDistributionUnit = components['schemas']['DistributionUnit'];
 export type SchemaDocumentAlias = components['schemas']['DocumentAlias'];
 export type SchemaDocumentAliasCreate = components['schemas']['DocumentAliasCreate'];
 export type SchemaDocumentAliasPage = components['schemas']['DocumentAliasPage'];
@@ -8147,6 +9816,7 @@ export type SchemaLessonRecur = components['schemas']['LessonRecur'];
 export type SchemaLessonRetire = components['schemas']['LessonRetire'];
 export type SchemaLessonSupersede = components['schemas']['LessonSupersede'];
 export type SchemaLessonUpdate = components['schemas']['LessonUpdate'];
+export type SchemaLoad = components['schemas']['Load'];
 export type SchemaLostClaim = components['schemas']['LostClaim'];
 export type SchemaMe = components['schemas']['Me'];
 export type SchemaMeUpdate = components['schemas']['MeUpdate'];
@@ -8159,9 +9829,17 @@ export type SchemaMemberPage = components['schemas']['MemberPage'];
 export type SchemaMemberRef = components['schemas']['MemberRef'];
 export type SchemaMemberTeam = components['schemas']['MemberTeam'];
 export type SchemaMemberUpdate = components['schemas']['MemberUpdate'];
+export type SchemaMemberWorkProfile = components['schemas']['MemberWorkProfile'];
 export type SchemaMergeReport = components['schemas']['MergeReport'];
 export type SchemaMergeResult = components['schemas']['MergeResult'];
 export type SchemaMeta = components['schemas']['Meta'];
+export type SchemaMilestone = components['schemas']['Milestone'];
+export type SchemaMilestoneCreate = components['schemas']['MilestoneCreate'];
+export type SchemaMilestonePage = components['schemas']['MilestonePage'];
+export type SchemaMilestoneRef = components['schemas']['MilestoneRef'];
+export type SchemaMilestoneTransition = components['schemas']['MilestoneTransition'];
+export type SchemaMilestoneUpdate = components['schemas']['MilestoneUpdate'];
+export type SchemaMoveResult = components['schemas']['MoveResult'];
 export type SchemaNote = components['schemas']['Note'];
 export type SchemaNoteGenerated = components['schemas']['NoteGenerated'];
 export type SchemaNoteSection = components['schemas']['NoteSection'];
@@ -8173,6 +9851,7 @@ export type SchemaOrganization = components['schemas']['Organization'];
 export type SchemaOrganizationUpdate = components['schemas']['OrganizationUpdate'];
 export type SchemaOverviewReport = components['schemas']['OverviewReport'];
 export type SchemaPartSelector = components['schemas']['PartSelector'];
+export type SchemaPersonConfirmationView = components['schemas']['PersonConfirmationView'];
 export type SchemaPlan = components['schemas']['Plan'];
 export type SchemaPlanAnchor = components['schemas']['PlanAnchor'];
 export type SchemaPlanApprove = components['schemas']['PlanApprove'];
@@ -8183,7 +9862,10 @@ export type SchemaPlanPage = components['schemas']['PlanPage'];
 export type SchemaPlanRevise = components['schemas']['PlanRevise'];
 export type SchemaPlanRevision = components['schemas']['PlanRevision'];
 export type SchemaPlanRevisionPage = components['schemas']['PlanRevisionPage'];
+export type SchemaPlanSettingsUpdate = components['schemas']['PlanSettingsUpdate'];
 export type SchemaPlanSupersede = components['schemas']['PlanSupersede'];
+export type SchemaPlanWork = components['schemas']['PlanWork'];
+export type SchemaPlanWorkChange = components['schemas']['PlanWorkChange'];
 export type SchemaPlaybook = components['schemas']['Playbook'];
 export type SchemaPlaybookPage = components['schemas']['PlaybookPage'];
 export type SchemaPlaybookStart = components['schemas']['PlaybookStart'];
@@ -8202,6 +9884,7 @@ export type SchemaProject = components['schemas']['Project'];
 export type SchemaProjectCreate = components['schemas']['ProjectCreate'];
 export type SchemaProjectGrant = components['schemas']['ProjectGrant'];
 export type SchemaProjectGrantPut = components['schemas']['ProjectGrantPut'];
+export type SchemaProjectOverview = components['schemas']['ProjectOverview'];
 export type SchemaProjectPage = components['schemas']['ProjectPage'];
 export type SchemaProjectReport = components['schemas']['ProjectReport'];
 export type SchemaProjectResolution = components['schemas']['ProjectResolution'];
@@ -8266,6 +9949,8 @@ export type SchemaSessionPage = components['schemas']['SessionPage'];
 export type SchemaSessionRef = components['schemas']['SessionRef'];
 export type SchemaSessionStartRequest = components['schemas']['SessionStartRequest'];
 export type SchemaSessionStarted = components['schemas']['SessionStarted'];
+export type SchemaSignInChosen = components['schemas']['SignInChosen'];
+export type SchemaSignInOrganizations = components['schemas']['SignInOrganizations'];
 export type SchemaSource = components['schemas']['Source'];
 export type SchemaSourceBind = components['schemas']['SourceBind'];
 export type SchemaSourceBinding = components['schemas']['SourceBinding'];
@@ -8284,13 +9969,18 @@ export type SchemaStepTransition = components['schemas']['StepTransition'];
 export type SchemaStepUpdate = components['schemas']['StepUpdate'];
 export type SchemaStepsAdd = components['schemas']['StepsAdd'];
 export type SchemaSurfaceSwitches = components['schemas']['SurfaceSwitches'];
+export type SchemaTakeInboxItem = components['schemas']['TakeInboxItem'];
+export type SchemaTakeRequestCreate = components['schemas']['TakeRequestCreate'];
+export type SchemaTakeResult = components['schemas']['TakeResult'];
 export type SchemaTeam = components['schemas']['Team'];
 export type SchemaTeamCreate = components['schemas']['TeamCreate'];
 export type SchemaTeamMember = components['schemas']['TeamMember'];
 export type SchemaTeamMemberPut = components['schemas']['TeamMemberPut'];
+export type SchemaTeamMemberRemove = components['schemas']['TeamMemberRemove'];
 export type SchemaTeamPage = components['schemas']['TeamPage'];
 export type SchemaTeamRef = components['schemas']['TeamRef'];
 export type SchemaTeamUpdate = components['schemas']['TeamUpdate'];
+export type SchemaTeamView = components['schemas']['TeamView'];
 export type SchemaTextQuoteSelector = components['schemas']['TextQuoteSelector'];
 export type SchemaToken = components['schemas']['Token'];
 export type SchemaTokenExchangeRequest = components['schemas']['TokenExchangeRequest'];
@@ -8310,10 +10000,17 @@ export type SchemaWatchObservation = components['schemas']['WatchObservation'];
 export type SchemaWatchResult = components['schemas']['WatchResult'];
 export type SchemaWhoReport = components['schemas']['WhoReport'];
 export type SchemaWithdraw = components['schemas']['Withdraw'];
+export type SchemaWithdrawNote = components['schemas']['WithdrawNote'];
 export type SchemaWorkItem = components['schemas']['WorkItem'];
 export type SchemaWorkItemCreate = components['schemas']['WorkItemCreate'];
 export type SchemaWorkItemPage = components['schemas']['WorkItemPage'];
 export type SchemaWorkItemUpdate = components['schemas']['WorkItemUpdate'];
+export type SchemaWorkLimits = components['schemas']['WorkLimits'];
+export type SchemaWorkPlace = components['schemas']['WorkPlace'];
+export type SchemaWorkPlaceWrite = components['schemas']['WorkPlaceWrite'];
+export type SchemaWorkToHandOver = components['schemas']['WorkToHandOver'];
+export type SchemaWorkUnit = components['schemas']['WorkUnit'];
+export type SchemaWorkUnitPage = components['schemas']['WorkUnitPage'];
 export type SchemaWorkstream = components['schemas']['Workstream'];
 export type SchemaWorkstreamPut = components['schemas']['WorkstreamPut'];
 export type ResponseBadRequest = components['responses']['BadRequest'];
@@ -8331,7 +10028,9 @@ export type ParameterCursor = components['parameters']['Cursor'];
 export type ParameterLimit = components['parameters']['Limit'];
 export type ParameterIdempotencyKey = components['parameters']['IdempotencyKey'];
 export type ParameterIfMatch = components['parameters']['IfMatch'];
+export type ParameterPersonConfirmation = components['parameters']['PersonConfirmation'];
 export type ParameterPTeamId = components['parameters']['P_teamId'];
+export type ParameterPConfirmationId = components['parameters']['P_confirmationId'];
 export type ParameterPMemberId = components['parameters']['P_memberId'];
 export type ParameterPInvitationId = components['parameters']['P_invitationId'];
 export type ParameterPServiceAccountId = components['parameters']['P_serviceAccountId'];
@@ -8378,6 +10077,8 @@ export type ParameterPNamespace = components['parameters']['P_namespace'];
 export type ParameterPTypeKey = components['parameters']['P_typeKey'];
 export type ParameterPSourceId = components['parameters']['P_sourceId'];
 export type ParameterPCorpusEntryId = components['parameters']['P_corpusEntryId'];
+export type ParameterPMilestoneId = components['parameters']['P_milestoneId'];
+export type ParameterPAwayPeriodId = components['parameters']['P_awayPeriodId'];
 export type HeaderETag = components['headers']['ETag'];
 export type HeaderIdempotencyReplayed = components['headers']['IdempotencyReplayed'];
 export type HeaderLocation = components['headers']['Location'];
@@ -8455,6 +10156,8 @@ export interface operations {
     consoleLogin: {
         parameters: {
             query?: {
+                /** @description Sign in to this organization of the person's, skipping the chooser (D160) */
+                organization?: string;
                 /** @description Console path to return to (a path that starts with one slash; anything else returns to the start page) */
                 return_to?: string;
                 /** @description Sign in again even with a live console session: the identity provider is asked for a fresh login (max_age=0, prompt=login) and the callback renews console_sessions.auth_time, which admin operations need to be under 15 minutes old (403 recent-sign-in-required otherwise; ADR 0024). The console keeps the dialog's state, the reason already typed included, and reopens it at return_to */
@@ -8501,6 +10204,60 @@ export interface operations {
                 content?: never;
             };
             400: components["responses"]["BadRequest"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listSignInOrganizations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInOrganizations"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    chooseSignInOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInChosen"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
@@ -8649,6 +10406,97 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getPersonConfirmation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                confirmationId: components["parameters"]["P_confirmationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonConfirmationView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    approvePersonConfirmation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                confirmationId: components["parameters"]["P_confirmationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonConfirmationView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    declinePersonConfirmation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                confirmationId: components["parameters"]["P_confirmationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonConfirmationView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
         };
@@ -9022,7 +10870,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TeamMemberRemove"];
+            };
+        };
         responses: {
             /** @description Success */
             204: {
@@ -9036,6 +10888,43 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewTeamMemberRemoval: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                teamId: components["parameters"]["P_teamId"];
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkToHandOver"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
@@ -9157,6 +11046,163 @@ export interface operations {
             412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["Unprocessable"];
             428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    setMemberWork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberWorkProfile"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listAwayPeriods: {
+        parameters: {
+            query?: {
+                /** @description Periods that end on or after this day; today by default */
+                from?: string;
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPeriodPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    addAwayPeriod: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwayPeriodCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPeriod"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    removeAwayPeriod: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                memberId: components["parameters"]["P_memberId"];
+                awayPeriodId: components["parameters"]["P_awayPeriodId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
         };
@@ -9735,6 +11781,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
             };
@@ -10228,6 +12276,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path?: never;
             cookie?: never;
@@ -10339,6 +12389,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
             };
@@ -10381,13 +12433,19 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 projectId: components["parameters"]["P_projectId"];
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ArchiveReason"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -10414,13 +12472,19 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 projectId: components["parameters"]["P_projectId"];
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ArchiveReason"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -10436,6 +12500,240 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewProjectMove: {
+        parameters: {
+            query: {
+                team: string;
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                projectId: components["parameters"]["P_projectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkToHandOver"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMilestones: {
+        parameters: {
+            query?: {
+                state?: "open" | "done" | "canceled";
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                projectId: components["parameters"]["P_projectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MilestonePage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createMilestone: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                projectId: components["parameters"]["P_projectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MilestoneCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Milestone"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMilestone: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                milestoneId: components["parameters"]["P_milestoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Milestone"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateMilestone: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                milestoneId: components["parameters"]["P_milestoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MilestoneUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Milestone"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    transitionMilestone: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                milestoneId: components["parameters"]["P_milestoneId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MilestoneTransition"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Milestone"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
@@ -11014,6 +13312,9 @@ export interface operations {
                 /** @description Subtree root */
                 under?: string;
                 depth?: number;
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
                 /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
                 as_of?: components["parameters"]["AsOf"];
             };
@@ -11743,13 +14044,23 @@ export interface operations {
                 template?: string;
                 /** @description With an open blocker */
                 blocked?: boolean;
+                /** @description Past 00:00 of the day after the due date in the project's time zone (R58.7) */
                 overdue?: boolean;
                 parent?: string;
+                /** @description Items whose lock links to this git branch (git sources only) */
                 linked_branch?: string;
                 /** @description Title search */
                 q?: string;
-                /** @description Default priority then updated */
-                sort?: "priority" | "updated" | "due" | "created";
+                /** @description Default priority then updated; rank is the board's shared order */
+                sort?: "priority" | "updated" | "due" | "created" | "rank";
+                plan?: string;
+                milestone?: string;
+                /** @description A mbr_, agt_ or team_ id, me (the caller and their agents) or unassigned; assignee stays for v1 clients */
+                responsible?: string;
+                /** @description A mbr_ id or me */
+                accountable?: string;
+                due_within_days?: number;
+                capability?: string;
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -11862,6 +14173,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
             };
@@ -11941,6 +14254,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 itemId: components["parameters"]["P_itemId"];
@@ -11952,6 +14267,160 @@ export interface operations {
                 "application/json": components["schemas"]["ItemDelegate"];
             };
         };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    assignItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                itemId: components["parameters"]["P_itemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentChange"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    takeItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                itemId: components["parameters"]["P_itemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TakeRequestCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakeResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    moveItem: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                itemId: components["parameters"]["P_itemId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardMove"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    renewItemLock: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                itemId: components["parameters"]["P_itemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Success */
             200: {
@@ -12441,6 +14910,181 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    getBoard: {
+        parameters: {
+            query?: {
+                project?: string;
+                initiative?: string;
+                /** @description The board of one plan (scope plan) */
+                plan_board?: string;
+                /** @description The items of the projects it owns and those assigned to it or its members */
+                team?: string;
+                /** @description My work: what the reader or their agents are responsible for */
+                mine?: boolean;
+                /** @description Swimlanes (R57.3); none by default */
+                by?: "none" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
+                plan?: string;
+                milestone?: string;
+                type?: string;
+                /** @description Repeat for several; a card matches any */
+                label?: string;
+                priority?: "high" | "normal" | "low";
+                bucket?: "now" | "next" | "later";
+                /** @description A mbr_, agt_ or team_ id, me, or unassigned (R57.4) */
+                responsible?: string;
+                /** @description A mbr_ id or me */
+                accountable?: string;
+                overdue?: boolean;
+                due_within_days?: number;
+                blocked?: boolean;
+                /** @description Text in the title */
+                q?: string;
+                /** @description Comma-separated states to hide */
+                columns?: string;
+                show_canceled?: boolean;
+                done_days?: number;
+                per_cell?: number;
+                /** @description json (default) or markdown for a handoff note (R31.5) */
+                format?: "json" | "markdown";
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Board"];
+                    "text/markdown": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listBoardCards: {
+        parameters: {
+            query: {
+                project?: string;
+                initiative?: string;
+                /** @description The board of one plan (scope plan) */
+                plan_board?: string;
+                /** @description The items of the projects it owns and those assigned to it or its members */
+                team?: string;
+                /** @description My work: what the reader or their agents are responsible for */
+                mine?: boolean;
+                by?: "none" | "person" | "agent" | "team" | "plan" | "milestone" | "priority";
+                /** @description The lane key of Board.lanes */
+                lane?: string;
+                state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "canceled";
+                plan?: string;
+                milestone?: string;
+                type?: string;
+                /** @description Repeat for several; a card matches any */
+                label?: string;
+                priority?: "high" | "normal" | "low";
+                bucket?: "now" | "next" | "later";
+                /** @description A mbr_, agt_ or team_ id, me, or unassigned (R57.4) */
+                responsible?: string;
+                /** @description A mbr_ id or me */
+                accountable?: string;
+                overdue?: boolean;
+                due_within_days?: number;
+                blocked?: boolean;
+                /** @description Text in the title */
+                q?: string;
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardCardPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    putBoardLimits: {
+        parameters: {
+            query?: {
+                project?: string;
+                plan_board?: string;
+                team?: string;
+            };
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardLimitsPut"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardLimits"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listPlans: {
         parameters: {
             query?: {
@@ -12635,6 +15279,247 @@ export interface operations {
             412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["Unprocessable"];
             428: components["responses"]["PreconditionRequired"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getPlanWork: {
+        parameters: {
+            query?: {
+                /** @description json (default) or markdown for a handoff note (R31.5) */
+                format?: "json" | "markdown";
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                planId: components["parameters"]["P_planId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanWork"];
+                    "text/markdown": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    addPlanWork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                planId: components["parameters"]["P_planId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanWorkChange"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanWork"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    removePlanWork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                planId: components["parameters"]["P_planId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanWorkChange"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanWork"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updatePlanSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                planId: components["parameters"]["P_planId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewDistribution: {
+        parameters: {
+            query: {
+                /** @description hand, capability, load, or capability,load (R55.1) */
+                by: string;
+                reassign_not_started?: boolean;
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                planId: components["parameters"]["P_planId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistributionPreview"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    applyDistribution: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                planId: components["parameters"]["P_planId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DistributionApply"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DistributionResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];
         };
@@ -13726,6 +16611,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 runId: components["parameters"]["P_runId"];
@@ -13763,6 +16650,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
             };
@@ -13865,6 +16754,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Approval"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    assignStep: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+                /** @description The ETag (version) the change is based on; required unless base_version is in the body */
+                "If-Match"?: components["parameters"]["IfMatch"];
+            };
+            path: {
+                runId: components["parameters"]["P_runId"];
+                stepId: components["parameters"]["P_stepId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentChange"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            412: components["responses"]["PreconditionFailed"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    takeStep: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
+            };
+            path: {
+                runId: components["parameters"]["P_runId"];
+                stepId: components["parameters"]["P_stepId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TakeRequestCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakeResult"];
                 };
             };
             401: components["responses"]["Unauthorized"];
@@ -14452,7 +17424,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawNote"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -15190,7 +18166,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawNote"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -15361,6 +18341,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 requestId: components["parameters"]["P_requestId"];
@@ -15398,6 +18380,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 requestId: components["parameters"]["P_requestId"];
@@ -15441,7 +18425,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["WithdrawNote"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -15540,13 +18528,19 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 inboxItemId: components["parameters"]["P_inboxItemId"];
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TakeInboxItem"];
+            };
+        };
         responses: {
             /** @description Success */
             200: {
@@ -15567,6 +18561,51 @@ export interface operations {
             503: components["responses"]["Unavailable"];
         };
     };
+    listAssignments: {
+        parameters: {
+            query?: {
+                /** @description me (default), or a mbr_, agt_ or team_ id */
+                holder?: string;
+                /** @description responsible (default) */
+                role?: "responsible" | "accountable" | "consulted" | "informed";
+                project?: string;
+                plan?: string;
+                /** @description Only open items and steps */
+                open?: boolean;
+                /** @description Opaque cursor from next_cursor */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkUnitPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     listLessons: {
         parameters: {
             query?: {
@@ -15579,6 +18618,14 @@ export interface operations {
                 shared?: boolean;
                 recorded_by?: string;
                 recorded_trust?: "system" | "device_hook" | "git_hook" | "device_cli" | "console" | "mcp_device" | "mcp_connector" | "cloud_runner" | "cloud_reported" | "service" | "replayed" | "imported";
+                kind?: string;
+                severity?: string;
+                agent?: string;
+                imported?: boolean;
+                /** @description Recorded at or after */
+                from?: string;
+                /** @description Recorded before */
+                to?: string;
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -16308,6 +19355,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WhoReport"];
+                    "text/markdown": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    reportTeam: {
+        parameters: {
+            query: {
+                team: string;
+                /** @description json (default) or markdown for a handoff note (R31.5) */
+                format?: "json" | "markdown";
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamView"];
+                    "text/markdown": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    reportProjectOverview: {
+        parameters: {
+            query: {
+                project: string;
+                /** @description json (default) or markdown for a handoff note (R31.5) */
+                format?: "json" | "markdown";
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOverview"];
                     "text/markdown": string;
                 };
             };
@@ -17496,6 +20619,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 runId: components["parameters"]["P_runId"];

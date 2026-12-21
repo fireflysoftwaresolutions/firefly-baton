@@ -25,7 +25,8 @@ module.exports = defineConfig([
     processor: angular.processInlineTemplates,
     rules: {
       '@angular-eslint/directive-selector': ['error', {type: 'attribute', prefix: 'bt', style: 'camelCase'}],
-      '@angular-eslint/component-selector': ['error', {type: 'element', prefix: 'bt', style: 'kebab-case'}],
+      // Parts whose host must be a semantic element (an article, a header, a nav) use an attribute selector.
+      '@angular-eslint/component-selector': ['error', {type: ['element', 'attribute'], prefix: 'bt', style: 'kebab-case'}],
       '@typescript-eslint/no-explicit-any': 'error',
       'no-restricted-syntax': ['error', ...htmlSinks, ...storage],
     },

@@ -55,7 +55,7 @@ export class FileTree {
   private static instances = 0;
   private readonly instance = FileTree.instances++;
   private readonly domIds = new Map<string, string>();
-  private readonly element: HTMLElement = inject(ElementRef<HTMLElement>).nativeElement;
+  private readonly element: HTMLElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private pendingFocus = false;
 
   constructor() {

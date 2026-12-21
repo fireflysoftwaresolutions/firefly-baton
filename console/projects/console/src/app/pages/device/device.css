@@ -1,10 +1,10 @@
 .device {
   max-width: 560px;
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 h1 {
-  font: var(--type-title-lg);
+  font: var(--type-page);
 }
 .lead {
   font: var(--type-reading);
@@ -38,7 +38,7 @@ h1 {
   max-width: 16rem;
 }
 .hint {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .actions {
@@ -46,7 +46,7 @@ h1 {
 }
 .error {
   color: var(--danger-ink);
-  font: var(--type-small);
+  font: var(--type-body);
   display: flex;
   gap: var(--space-2);
   align-items: center;
@@ -75,7 +75,7 @@ h1 {
   border-radius: var(--radius-md);
 }
 .step-up h2 {
-  font: var(--type-title-sm);
+  font: var(--type-title);
   display: flex;
   gap: var(--space-2);
   align-items: center;

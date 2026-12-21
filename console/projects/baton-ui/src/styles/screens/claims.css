@@ -1,0 +1,9 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the claims map, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ claims map: one card per source, a tree of its parts */
+.sources-map{display:grid;gap:var(--space-6)}
+.card.list.src{padding-bottom:0}
+.card.list.src > .tree{margin-top:var(--space-1);border-top:1px solid var(--line)}
+.card.list.src > .tree > li:first-child > .node{border-top:0}
+

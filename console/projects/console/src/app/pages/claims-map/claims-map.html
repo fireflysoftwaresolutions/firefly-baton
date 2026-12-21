@@ -1,5 +1,5 @@
 <bt-page-head heading="Claims map" [answer]="answer()" [busy]="loading() && !mapNodes().size">
-  <p sub class="sub">Built from claims and paths touched in the last 30 days.</p>
+  <bt-time-control-button />
   @if (bindings().length > 1) {
     <label class="field source">Source
       <select [value]="binding()?.source?.id ?? ''" (change)="setParam('source', $any($event.target).value)">

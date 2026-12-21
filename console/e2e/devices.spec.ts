@@ -40,10 +40,10 @@ test.describe('Devices and connectors', () => {
     test.skip(isMobile, 'The sign-in window flow runs once, on desktop.');
     await world('old-sign-in', 'lea');
     await signIn(page, '/devices?view=everyone');
-    await expect(page.locator('.answer')).toHaveText('Acme has 7 devices and 2 connectors. 7 sessions run on them now.');
+    await expect(page.locator('.answer')).toHaveText('Acme has 7 devices and 2 connectors. 12 sessions run on them now.');
     await page.getByRole('button', {name: 'Revoke… ana-mbp'}).click();
     const dialog = page.getByRole('dialog', {name: 'Revoke Ana Ruiz’s ana-mbp?'});
-    await expect(dialog.locator('.consequences')).toContainText('Its 2 live sessions end. src/api/** and docs/refunds.md stay in Ana’s handoff to you.');
+    await expect(dialog.locator('.consequences')).toContainText('Its 3 live sessions end. src/api/** and docs/refunds.md stay in Ana’s handoff to you.');
     await expect(dialog.locator('.consequences')).toContainText('Ana is told in the inbox, with your reason.');
     await dialog.getByLabel(/^Reason \(shown to Ana Ruiz/).fill('Reported stolen with her bag on Dec 20');
     await dialog.getByRole('button', {name: 'Revoke ana-mbp'}).click();

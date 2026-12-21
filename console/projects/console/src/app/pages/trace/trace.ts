@@ -32,6 +32,7 @@ import {SheetRoute} from '../../core/sheet-route';
 import {TimeControl} from '../../core/time-control';
 import {asOfRefusal} from '../../claims/as-of-words';
 import {PageHead} from '../../ui/page-head';
+import {TimeControlButton} from '../../ui/time-control';
 import {recordsBeyond, restrictedOwner, traceAnswer, traceRef, typedOf} from './trace-model';
 
 const MAX_LINKS = 5;
@@ -49,7 +50,7 @@ interface Opened {
  */
 @Component({
   selector: 'bt-trace-page',
-  imports: [AttributionLine, Banner, Command, Empty, PageHead, RouterLink, Sheet, StateChip, Time, TraceOutline],
+  imports: [AttributionLine, Banner, Command, Empty, PageHead, RouterLink, Sheet, StateChip, Time, TimeControlButton, TraceOutline],
   templateUrl: './trace.html',
   styleUrl: './trace.css',
 })

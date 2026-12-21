@@ -1,0 +1,23 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for types and playbooks, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ types and playbooks */
+.defs{--cols:minmax(0,1.3fr) 5rem minmax(0,1.4fr) minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
+.defs-pb{--cols:minmax(0,1.6fr) minmax(0,1fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr) auto}
+.defs-reg{--cols:minmax(0,2fr) 8rem 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr)}
+.versions{--cols:minmax(0,1fr) auto}
+.versions .row-item{row-gap:0}
+.versions .under-line{grid-column:1/-1}
+.steps-list .under-line{min-width:0}
+.code-doc{font:var(--type-code);min-height:24rem}
+.danger-text{color:var(--danger-ink)}
+.danger-text bt-icon{color:inherit}
+
+.tree{--cols:minmax(0,1fr) minmax(0,20rem) minmax(0,11rem)}
+.tree .node > *{min-width:0;overflow:hidden}
+.tree .node .end{display:flex;align-items:center}
+.tree .name > .trunc.key{font:var(--type-code)}
+.raci-row .raci{justify-self:start}
+.byline > .agent-mark{margin-right:var(--space-2)}
+.reading .criteria{padding-left:0;list-style:none}
+

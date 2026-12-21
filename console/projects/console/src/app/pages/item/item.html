@@ -1,15 +1,16 @@
 <bt-page-head [heading]="heading()" [answer]="answer()" [busy]="loading() && !loaded()">
   <nav crumbs class="crumbs" aria-label="Where this item is">
     @if (item()?.project; as project) {
-      <a [routerLink]="['/p', ...project.key.split('/'), 'items']">{{ projectName() }}</a>
+      <a [routerLink]="['/p', ...project.key.split('/'), 'work']">{{ projectName() }}</a>
     } @else {
-      <span>Work items</span>
+      <span>Work</span>
     }
     @for (parent of loaded()?.parents ?? []; track parent.id) {
       <bt-icon name="chevron-right" />
       <a [routerLink]="['/items', parent.id]">{{ parent.title }}</a>
     }
   </nav>
+  <bt-time-control-button />
   @if (item(); as item) {
     <div sub class="meta">
       <code>{{ item.id }}</code>

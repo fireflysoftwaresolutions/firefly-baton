@@ -64,7 +64,7 @@ let next = 0;
       font: var(--type-label);
     }
     .explain {
-      font: var(--type-small);
+      font: var(--type-body);
       color: var(--muted);
     }
     @media (max-width: 759.98px) {

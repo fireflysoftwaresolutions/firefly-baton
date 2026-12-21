@@ -76,7 +76,7 @@
 }
 .note {
   grid-column: 2 / -1;
-  font: var(--type-small);
+  font: var(--type-body);
   display: flex;
   gap: 6px;
   align-items: center;
@@ -87,7 +87,7 @@
 .claims {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1) var(--space-5);
+  gap: var(--space-1) var(--space-6);
   padding: 0 0 var(--space-2) calc(6.5rem + var(--space-4));
 }
 .claims > li {
@@ -96,7 +96,7 @@
 }
 .claims-failed {
   padding: 0 0 var(--space-2) calc(6.5rem + var(--space-4));
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
   display: flex;
   align-items: center;

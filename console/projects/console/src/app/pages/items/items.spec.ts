@@ -72,7 +72,7 @@ describe('ItemsPage', () => {
     const fixture = await render();
     const element: HTMLElement = fixture.nativeElement;
     expect(visibleText(element.querySelector('.answer'))).toBe('4 items in Now. 1 is blocked; 1 waits for review.');
-    expect([...element.querySelectorAll('.tabs a')].map((tab) => visibleText(tab))).toEqual(['Now (4)', 'Next (0)', 'Later (0)', 'Done']);
+    expect([...element.querySelectorAll('.tabs a')].map((tab) => visibleText(tab))).toEqual(['Now 4', 'Next 0', 'Later 0', 'Done']);
     expect(element.querySelector('.tabs a[aria-current=page]')?.textContent).toContain('Now');
     expect(visibleText(element.querySelector('caption'))).toBe('Work items in Now, Payments');
     await expectNoAxeViolations(element);

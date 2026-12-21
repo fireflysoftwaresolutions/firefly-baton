@@ -31,7 +31,7 @@ const WARN_MS = 2 * 60_000;
       padding: var(--space-6);
     }
     h1 {
-      font: var(--type-title-md);
+      font: var(--type-title);
     }
   `,
 })

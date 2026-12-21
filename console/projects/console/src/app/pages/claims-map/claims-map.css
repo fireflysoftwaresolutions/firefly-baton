@@ -2,7 +2,7 @@
   min-width: 16rem;
 }
 .source-one {
-  font: var(--type-small);
+  font: var(--type-body);
   display: flex;
   gap: var(--space-2);
   align-items: center;
@@ -76,12 +76,12 @@
   min-width: 0;
 }
 .pane-body {
-  padding: var(--space-5);
+  padding: var(--space-6);
   display: grid;
   gap: var(--space-3);
 }
 .pane-body h2 {
-  font: var(--type-title-sm);
+  font: var(--type-title);
   overflow-wrap: anywhere;
 }
 .pane-body h2:focus-visible {
@@ -93,7 +93,7 @@
   gap: var(--space-2);
 }
 .touched {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .no-match,

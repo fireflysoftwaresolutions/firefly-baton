@@ -43,7 +43,7 @@ import {Time} from '../time/time';
       justify-items: start;
     }
     .by {
-      font: var(--type-small);
+      font: var(--type-body);
       color: var(--muted);
     }
     .author {

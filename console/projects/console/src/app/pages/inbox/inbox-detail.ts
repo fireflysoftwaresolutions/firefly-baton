@@ -436,10 +436,10 @@ export class InboxDetail {
     this.dialogError.set(null);
     try {
       if (loaded.kind === 'handoff') {
-        await firstValueFrom(this.api.post('/v1/handoffs/{handoffId}:withdraw', {path: {handoffId: loaded.handoff.id}, idempotencyKey: this.actionKey}));
+        await firstValueFrom(this.api.post('/v1/handoffs/{handoffId}:withdraw', {path: {handoffId: loaded.handoff.id}, body: {}, idempotencyKey: this.actionKey}));
         this.toasts.show('Withdrawn. The claims came back to your session if it is live.');
       } else if (loaded.kind === 'request') {
-        await firstValueFrom(this.api.post('/v1/requests/{requestId}:withdraw', {path: {requestId: loaded.request.id}, idempotencyKey: this.actionKey}));
+        await firstValueFrom(this.api.post('/v1/requests/{requestId}:withdraw', {path: {requestId: loaded.request.id}, body: {}, idempotencyKey: this.actionKey}));
         this.toasts.show('Withdrawn. The request is closed.');
       }
       this.withdrawDialog()?.close();
@@ -625,7 +625,7 @@ export class InboxDetail {
     const loaded = this.loaded();
     if (loaded?.kind !== 'team') return;
     await this.act(
-      () => firstValueFrom(this.api.post('/v1/inbox/{inboxItemId}:take', {path: {inboxItemId: loaded.item.id}, idempotencyKey: this.actionKey})),
+      () => firstValueFrom(this.api.post('/v1/inbox/{inboxItemId}:take', {path: {inboxItemId: loaded.item.id}, body: {}, idempotencyKey: this.actionKey})),
       `You took ${loaded.item.ref}; the others see it as taken.`,
       'baton did not answer, so it is not taken yet. Try again in a moment.',
     );

@@ -68,6 +68,6 @@ import {ICONS, IconName, IconShape} from '../../brand/icons';
 })
 export class Icon {
   readonly name = input.required<IconName>();
-  readonly size = input<12 | 14 | 16 | 20 | 24>(16);
+  readonly size = input<10 | 12 | 14 | 16 | 20 | 24 | 28>(16);
   protected readonly shapes = computed<readonly IconShape[]>(() => ICONS[this.name()]);
 }

@@ -1,5 +1,5 @@
 import {Component, computed, effect, inject} from '@angular/core';
-import {Icon, LiveAnnouncer, type IconName} from 'baton-ui/core';
+import {LiveAnnouncer, type IconName} from 'baton-ui/core';
 import {LiveStream, type LiveState} from '../core/live-stream';
 import {TimeControl} from '../core/time-control';
 
@@ -19,32 +19,11 @@ const SPOKEN: Partial<Record<LiveState, string>> = {
 /** The one live status of the console (console.md, the shell): Live, Reconnecting…, Catching up…, Offline. */
 @Component({
   selector: 'bt-live-status',
-  imports: [Icon],
   template: `
     @if (time.moment(); as moment) {
-      <span class="live" data-live="paused" [title]="'Showing ' + moment"><bt-icon name="pause" /><span>Paused</span></span>
+      <span class="live" data-live="paused" [attr.data-tip]="'Showing ' + moment + ', not live'"><span class="pulse" aria-hidden="true"></span><span>Paused</span></span>
     } @else {
-      <span class="live" [attr.data-live]="state()"><bt-icon [name]="shown().icon" /><span>{{ shown().text }}</span></span>
-    }
-  `,
-  styles: `
-    .live {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font: var(--type-caption);
-      color: var(--muted);
-      white-space: nowrap;
-    }
-    [data-live='live'] bt-icon {
-      color: var(--session-active-ink);
-    }
-    [data-live='reconnecting'],
-    [data-live='reloading'] {
-      color: var(--warning-ink);
-    }
-    [data-live='offline'] {
-      color: var(--danger-ink);
+      <span class="live" [attr.data-live]="look()"><span class="pulse" aria-hidden="true"></span><span>{{ shown().text }}</span></span>
     }
   `,
 })
@@ -53,6 +32,11 @@ export class LiveStatus {
   protected readonly time = inject(TimeControl);
   protected readonly state = this.live.state;
   protected readonly shown = computed(() => SHOWN[this.state()]);
+  /** The mark's look: a filled dot when live, a dashed ring while it reconnects, a ring when offline. */
+  protected readonly look = computed(() => {
+    const state = this.state();
+    return state === 'live' ? 'live' : state === 'offline' ? 'offline' : 'reconnecting';
+  });
 
   constructor() {
     const announcer = inject(LiveAnnouncer);

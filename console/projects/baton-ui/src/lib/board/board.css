@@ -1,0 +1,50 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for the work board: columns, swimlanes and the cards you move, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ the work board: columns, swimlanes, cards you move */
+.wb{--wb-cols:repeat(4,minmax(15rem,1fr));display:grid;gap:var(--space-4);min-width:0;overflow-x:auto;padding-bottom:var(--space-2);contain:inline-size;position:relative}
+.wb-heads,.wb-lane-cols{display:grid;grid-template-columns:var(--wb-cols);gap:var(--space-4);min-width:min-content}
+.wb-head{display:flex;align-items:center;gap:var(--space-2);min-height:var(--layout-row-default);padding:0 var(--space-3);border-bottom:2px solid var(--line)}
+.wb-head h3{font:var(--type-strong)}
+.wip{margin-left:auto;display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-label);color:var(--muted)}
+.wip.over{color:var(--warning-ink)}
+.wb-lane{display:grid;gap:var(--space-2);min-width:min-content}
+.wb-lane-head{display:flex;align-items:center;gap:var(--space-2);min-height:var(--layout-row-default);padding:0 var(--space-1);border:0;background:transparent;color:var(--text);font:var(--type-strong);cursor:pointer;text-align:left}
+.wb-lane-head bt-icon.tw{transition:transform var(--motion-fast) var(--motion-easing)}
+.wb-lane-head[aria-expanded="false"] bt-icon.tw{transform:rotate(-90deg)}
+.wb-lane-head .muted{font:var(--type-body)}
+.wb-col{display:grid;align-content:start;gap:var(--space-2);min-height:var(--space-16);padding:var(--space-2);border-radius:var(--radius-md);background:var(--sunken);transition:outline-color var(--motion-fast) var(--motion-easing)}
+.wb-col[data-drop="ok"]{outline:2px dashed var(--focus);outline-offset:-2px}
+.wb-col[data-drop="no"]{outline:2px dashed var(--danger-ink);outline-offset:-2px}
+.wcard{position:relative;display:grid;gap:var(--space-2);padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface);cursor:grab}
+.wcard:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.wcard[data-held],.wcard.is-dragging{box-shadow:var(--shadow-1);border-color:var(--field-border);cursor:grabbing}
+.wcard .wtitle{font:var(--type-strong);overflow-wrap:anywhere}
+.wcard .meta{display:flex;align-items:center;gap:var(--space-1);font:var(--type-caption);color:var(--muted);min-width:0}
+.wcard .meta .trunc{flex:1}
+.wcard > footer{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.wcard > footer .chips{flex:1;justify-content:flex-end}
+.wcard .grab{position:absolute;top:var(--space-2);right:var(--space-2)}
+.wcard .refused{font:var(--type-caption);color:var(--danger-ink);display:flex;gap:var(--space-1);align-items:flex-start}
+@media (prefers-reduced-motion:no-preference){.wcard.settled{animation:settle var(--motion-slow) var(--motion-easing)}@keyframes settle{from{transform:translateY(calc(-1 * var(--space-1)));box-shadow:var(--shadow-1)}}}
+
+
+/* ------------------------------------------------------------ work: the board page */
+.wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),minmax(12rem,1fr))}
+.wcard .wlink{padding:0;border:0;background:none;color:inherit;font:var(--type-strong);text-align:left;overflow-wrap:anywhere;cursor:pointer}
+.wcard .wlink:hover{text-decoration:underline;text-underline-offset:3px}
+.wcard .wtitle{padding-right:var(--space-8)}
+.wcard .note{display:flex;align-items:flex-start;gap:var(--space-1);min-width:0;font:var(--type-caption)}
+.wcard .note bt-icon{margin-top:1px}
+.wcard > footer .due{font:var(--type-caption);color:var(--muted);white-space:nowrap}
+.wcard > footer .due.warn-text{color:var(--warning-ink)}
+.wb-lane-head .lane-note{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-caption)}
+@media (max-width:759px){
+  .wb[data-workboard]{--wb-cols:repeat(var(--wb-count,5),calc(100vw - 2 * var(--margin) - var(--space-8)));scroll-snap-type:x mandatory;scroll-padding-inline:0}
+  .wb-head,.wb-col{scroll-snap-align:start}
+  .toolbar-note{margin-top:calc(-1 * var(--space-2))}
+}
+.wcard > footer{justify-content:space-between}
+.wcard > footer .due{display:inline-flex;align-items:center;gap:var(--space-1)}
+.work-list{--cols:minmax(0,2fr) 8.5rem minmax(0,1.6fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr)}
+

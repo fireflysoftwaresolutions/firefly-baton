@@ -21,7 +21,7 @@ import {Component, input} from '@angular/core';
       max-width: 64ch;
     }
     h2 {
-      font: var(--type-title-md);
+      font: var(--type-title);
     }
     :host ::ng-deep .empty > p {
       color: var(--muted);

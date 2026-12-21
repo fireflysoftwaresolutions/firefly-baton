@@ -17,10 +17,14 @@ async function render(url: string, metaAnswer: unknown = meta, status = 200) {
 describe('SignIn', () => {
   it('names the organization and the identity provider on the one amber button', async () => {
     const element = await render('/sign-in');
-    expect(visibleText(element.querySelector('h1'))).toBe('Sign in to Acme’s baton');
+    expect(visibleText(element.querySelector('h1'))).toBe('Sign in to Acme');
+    expect(getComputedStyle(element.querySelector('h1')!).fontSize).toBe('28px');
+    expect(element.querySelector('.gate-card')!.getBoundingClientRect().width).toBeLessThanOrEqual(440);
     const button = element.querySelector<HTMLButtonElement>('button.primary')!;
     expect(visibleText(button)).toBe('Sign in with Acme ID');
-    expect(visibleText(element.querySelector('.about'))).toBe('baton shows who works on what. It records what sessions report: paths, times and outcomes, never file contents or what you type.');
+    expect(visibleText(element.querySelector('.fine'))).toBe(
+      'baton shows who and which agents work on which part of the work. It keeps what sessions report: the parts they claim, times and outcomes; never the contents of your documents or what you type.',
+    );
     await expectNoAxeViolations(element);
   });
 
@@ -34,22 +38,22 @@ describe('SignIn', () => {
 
   it('says why the reader was signed out and where sign-in leads back to', async () => {
     const element = await render('/sign-in?ended=absolute&return_to=%2Fp%2Facme%2Fpayments%2Fclaims');
-    expect(visibleText(element.querySelector('bt-banner'))).toBe('You were signed out after 12 hours. Sign in again to go back to Claims map.');
+    expect(visibleText(element.querySelector('bt-banner'))).toBe('You were signed out after 12 hours Sign in again to go back to Claims map.');
   });
 
   it('shows the identity provider’s refusal and an inactive membership', async () => {
     expect(visibleText((await render('/sign-in?problem=access-denied')).querySelector('bt-banner'))).toBe(
-      'Acme ID did not sign you in (access denied). Try again, or ask your admin if it keeps happening.',
+      'Acme ID did not sign you in It answered “access denied”. Try again, or ask your admin if it keeps happening.',
     );
     TestBed.resetTestingModule();
     expect(visibleText((await render('/sign-in?problem=membership-inactive')).querySelector('bt-banner'))).toBe(
-      'Your membership of Acme is not active. Ask an Acme admin to reactivate it.',
+      'Your membership of Acme is not active Ask an Acme admin to reactivate it.',
     );
   });
 
   it('says baton is not answering and keeps the button off', async () => {
     const element = await render('/sign-in', {type: 'x/unavailable', title: 'unavailable', status: 503}, 503);
-    expect(visibleText(element.querySelector('bt-banner'))).toBe('baton is not answering. Your agents keep working; try again in a moment.');
+    expect(visibleText(element.querySelector('bt-banner'))).toBe('baton is not answering Your agents keep working. Try again in a moment.');
     expect(element.querySelector<HTMLButtonElement>('button.primary')!.disabled).toBe(true);
   });
 });

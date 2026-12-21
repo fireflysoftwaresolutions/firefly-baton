@@ -11,6 +11,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import type {Claim, Problem} from '../../projects/baton-ui/src/lib/api/index.ts';
 import {globMatch} from '../../projects/baton-ui/src/lib/glob/glob.ts';
+import {chooseOrganization} from './routes/organizations.ts';
 import {NOW, buildWorld, meOf, meta, members, organization, placeholder, teams, type Person, type World} from './world.ts';
 
 /**
@@ -178,6 +179,11 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (path === '/__fixture/health') return json(response, 200, {ok: true});
 
   if (path === '/v1/meta') return json(response, 200, {...meta, time: NOW.toISOString()});
+  // Choosing an organization runs on the pending sign-in, before any console session or CSRF token exists (D160).
+  if (path.startsWith('/auth/organizations')) {
+    const handled = chooseOrganization(path, method, state.scenario, (status, body, headers) => json(response, status, body, headers), (status, slug) => problem(response, status, slug));
+    if (handled) return;
+  }
   if (path === '/auth/login') {
     // A capture recipe starts from one URL: ?scenario=…&reader=… resets the world before the sign-in, so a replay sees
     // the same world as the first capture.

@@ -25,11 +25,11 @@ li {
 }
 h2,
 h3 {
-  font: var(--type-title-md);
+  font: var(--type-title);
   margin-top: var(--space-6);
 }
 h4 {
-  font: var(--type-title-sm);
+  font: var(--type-title);
   margin-top: var(--space-4);
 }
 h5,
@@ -130,7 +130,7 @@ th {
 }
 .target {
   color: var(--muted);
-  font: var(--type-small);
+  font: var(--type-body);
 }
 .trace {
   font: var(--type-label);

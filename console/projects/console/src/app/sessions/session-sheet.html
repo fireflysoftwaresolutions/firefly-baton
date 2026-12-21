@@ -1,7 +1,10 @@
 <bt-sheet [open]="open()" [actionsOff]="actionsOff()" (closed)="closed.emit()" (backToNow)="time.backToNow()">
+  @if (loaded(); as loaded) {
+    <bt-agent-mark sheet-mark size="md" [person]="loaded.session.member?.display_name ?? 'A service account'" [agent]="agentLabel()" />
+  }
   <span sheet-title>{{ title() }}</span>
-  @if (stateChip(); as chip) {
-    <span sheet-chips><bt-state-chip [group]="chip.group" [state]="chip.state" [label]="chip.label" /></span>
+  @if (loaded(); as loaded) {
+    <p sheet-context class="context">{{ loaded.session.member?.display_name ?? loaded.session.service_account ?? 'A service account' }}</p>
   }
 
   @if (failure()) {
@@ -10,24 +13,19 @@
     @if (alreadyEnded(); as text) {
       <bt-banner tone="info">{{ text }}</bt-banner>
     }
-    <p><bt-attribution [chain]="{member: loaded.session.member ?? null, agent: loaded.session.agent, device: loaded.session.device, session: {id: loaded.session.id, host_kind: loaded.session.host_kind, started_at: loaded.session.started_at}, trust: loaded.session.trust, at: loaded.session.started_at}" [showStart]="true" /></p>
     <section aria-labelledby="now-title">
       <h3 id="now-title">Now</h3>
       <dl class="facts">
-        <dt>Project</dt>
+        <dt>State</dt>
         <dd>
-          @if (loaded.session.project; as project) {
-            <code>{{ project.key }}</code>
-          } @else {
-            no project
+          @if (stateChip(); as chip) {
+            <bt-state-chip [group]="chip.group" [state]="chip.state" [label]="chip.label" />
           }
         </dd>
-        @if (loaded.session.branch; as branch) {
-          <dt>Branch</dt>
-          <dd><code>{{ branch }}</code></dd>
-        }
-        <dt>Activity</dt>
-        <dd>{{ loaded.session.current_activity?.title ?? 'none' }}</dd>
+        <dt>Working in</dt>
+        <dd>{{ placeWords() }}</dd>
+        <dt>Doing</dt>
+        <dd>{{ loaded.session.current_activity?.title ?? 'Nothing it reported' }}</dd>
         @if (loaded.session.run; as run) {
           <dt>Run</dt>
           <dd>{{ run.headline }}</dd>
@@ -47,19 +45,21 @@
       }
     </section>
     <section aria-labelledby="claims-title">
-      <h3 id="claims-title">Claims ({{ loaded.claims.length }})</h3>
+      <h3 id="claims-title">Holds</h3>
       @if (loaded.claims.length) {
-        <ul class="claims">
+        <div class="chips">
           @for (claim of loaded.claims; track claim.id) {
-            <li><bt-claim-bar [claim]="claim" [handoff]="handoffOf(claim)" (open)="openClaim.emit($event)" /></li>
+            <bt-claim-pill [claim]="claim" [reader]="readerId()">
+              <button pill-action type="button" class="btn" (click)="openClaim.emit(claim)">Open the claim</button>
+            </bt-claim-pill>
           }
-        </ul>
+        </div>
       } @else {
-        <p class="muted">no claims</p>
+        <p class="muted">Holds nothing</p>
       }
     </section>
     <section aria-labelledby="times-title">
-      <h3 id="times-title">Times and trust</h3>
+      <h3 id="times-title">Lease and trust</h3>
       <dl class="facts">
         <dt>Started</dt>
         <dd><bt-time [at]="loaded.session.started_at" [relative]="true" /></dd>
@@ -87,7 +87,7 @@
   }
 
   @if (loaded(); as loaded) {
-    <div sheet-actions class="actions">
+    <div sheet-actions class="actions" style="display: contents">
       <a class="btn quiet" routerLink="/trace" [queryParams]="{from: 'session:' + loaded.session.id}">Trace this session</a>
       @if (canEnd()) {
         <button type="button" class="btn" (click)="openEnd()">End session…</button>

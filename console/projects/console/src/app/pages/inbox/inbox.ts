@@ -4,11 +4,12 @@ import {debounceTime, firstValueFrom} from 'rxjs';
 import {
   Banner,
   Clock,
-  Empty,
+  Icon,
   InboxItemRow,
   READER_TIME_ZONE,
-  SHEET_BESIDE_QUERY,
+  Rows,
   Sheet,
+  Skeleton,
   Time,
   chipFor,
   inboxKind,
@@ -26,7 +27,6 @@ import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
 import {type InboxRowView, type RowFacts, inboxAnswer, isWaiting, sortRows} from './inbox-model';
 
 const RETRY_MS = 10_000;
-const WIDE_QUERY = '(min-width: 1024px)';
 
 type Tab = 'to-you' | 'sent' | 'done';
 
@@ -43,12 +43,13 @@ interface SentRow {
 }
 
 /**
- * The inbox (console.md): what waits for the reader and whether they can answer it now. Tabs To you, Sent by you and
- * Done; the list beside the detail on wide screens, the detail in a sheet on narrower ones; j and k move through it.
+ * The inbox (console.md): what waits for the reader and what they do about it. Tabs To you, Done and Sent by you;
+ * one list card per kind of item, the ask first; the item opens in the side sheet beside the list (over it on
+ * narrower screens); j and k move through it.
  */
 @Component({
   selector: 'bt-inbox-page',
-  imports: [Banner, Empty, InboxDetail, InboxItemRow, PageHead, RouterLink, Sheet, Time],
+  imports: [Banner, Icon, InboxDetail, InboxItemRow, PageHead, RouterLink, Rows, Sheet, Skeleton, Time],
   templateUrl: './inbox.html',
   styleUrl: './inbox.css',
   // The rows are plain links (keyboard and middle-click work as links); a plain click opens the item in place.
@@ -75,7 +76,6 @@ export class InboxPage {
   protected readonly failure = signal<ApiError | null>(null);
   /** Every item seen on this page, so an item answered here stays open while it moves to Done. */
   private readonly known = signal<ReadonlyMap<string, InboxItem>>(new Map());
-  protected readonly wide = signal(matchMedia(WIDE_QUERY).matches);
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   protected readonly current = computed<Tab>(() => (this.tab() === 'sent' ? 'sent' : this.tab() === 'done' ? 'done' : 'to-you'));
@@ -84,7 +84,7 @@ export class InboxPage {
   );
   protected readonly sorted = computed(() => sortRows(this.rows()));
   protected readonly answer = computed(() => {
-    if (this.failure() && !this.items()) return 'Your inbox could not load.';
+    if (this.failure() && !this.items()) return 'Your inbox could not load';
     if (!this.items()) return 'Loading your inbox…';
     return inboxAnswer(this.sorted().waiting, this.clock.now(), this.zone);
   });
@@ -109,6 +109,15 @@ export class InboxPage {
     }
   });
   protected readonly chip = (kind: string, state: string) => chipFor(kind, state);
+  /** The sheet's title: the kind of the open item as its row names it. */
+  protected readonly sheetTitle = computed(() => {
+    const selection = this.selection();
+    if (!selection) return 'Inbox item';
+    if (selection.kind === 'sent-handoff') return 'Handoff you sent';
+    if (selection.kind === 'sent-request') return 'Request you sent';
+    const facts = this.facts().get(selection.item.id);
+    return facts?.label ?? inboxKind(selection.item.kind).label;
+  });
 
   constructor() {
     const destroy = inject(DestroyRef);
@@ -117,9 +126,6 @@ export class InboxPage {
       .on('inbox.', 'handoff.', 'request.', 'decision.', 'result.', 'approval.')
       .pipe(debounceTime(300))
       .subscribe(() => void this.load());
-    const media = matchMedia(WIDE_QUERY);
-    const relayout = () => this.wide.set(media.matches);
-    media.addEventListener('change', relayout);
     const removeKeys = inject(Shortcuts).usePageKeys({j: () => this.step(1), k: () => this.step(-1)});
     effect(() => {
       // A link to an item that is no longer open (done) looks in Done.
@@ -139,7 +145,6 @@ export class InboxPage {
     });
     destroy.onDestroy(() => {
       live.unsubscribe();
-      media.removeEventListener('change', relayout);
       removeKeys();
       if (this.retryTimer) clearTimeout(this.retryTimer);
     });
@@ -264,7 +269,6 @@ export class InboxPage {
     void this.load();
   }
 
-  protected readonly sheetQuery = SHEET_BESIDE_QUERY;
 }
 
 function fallbackFacts(item: InboxItem): RowFacts {

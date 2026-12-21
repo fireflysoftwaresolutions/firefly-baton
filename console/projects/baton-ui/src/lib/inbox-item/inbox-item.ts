@@ -1,4 +1,4 @@
-import {Component, computed, input} from '@angular/core';
+import {ChangeDetectionStrategy, Component, computed, input} from '@angular/core';
 import type {InboxItem as InboxItemRecord} from '../api';
 import {Icon} from '../icon/icon';
 import type {IconName} from '../../brand/icons';
@@ -17,6 +17,10 @@ const KINDS: Record<InboxItemRecord['kind'], {readonly label: string; readonly i
   session_ended: {label: 'Session ended', icon: 'timer-off'},
   change_not_applied: {label: 'Change not applied', icon: 'circle-alert'},
   notice: {label: 'Notice', icon: 'info'},
+  assignment: {label: 'Assigned to you', icon: 'user'},
+  consulted: {label: 'Asked before', icon: 'message-square-text'},
+  informed: {label: 'For your information', icon: 'info'},
+  lock_expiring: {label: 'Lock ends soon', icon: 'timer-off'},
 };
 
 /** The kind of an inbox item in words and its icon. */
@@ -24,76 +28,35 @@ export function inboxKind(kind: InboxItemRecord['kind']): {readonly label: strin
   return KINDS[kind];
 }
 
+/** Kinds that wait for the reader's answer: their row draws the violet tile of an ask. */
+const ASKS = new Set(['handoff', 'request', 'decision', 'approval', 'delegated_item', 'team_assignment', 'assignment', 'consulted']);
+
 /**
- * One row of the inbox: the kind with its icon, who or what it concerns, its summary, and when it is due or came.
- * A link: it opens the item's detail and updates the URL.
+ * One row of the inbox on the system's row list (DESIGN.md, Rows): the kind's tile, the ask as the row's one link,
+ * who sent it and from where, and when it ends or came. The link opens the item's sheet and updates the URL.
+ * Its list declares the columns (`.inbox-list`).
  */
 @Component({
   selector: 'bt-inbox-item',
   imports: [Icon, Time],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <a class="row" [href]="href()" [attr.aria-current]="current() ? 'true' : null">
-      <bt-icon class="kind-icon" [name]="kind().icon" />
-      <span class="kind">{{ kindLabel() }}@if (who(); as who) {<span class="who"> · <bdi>{{ who }}</bdi></span>}</span>
-      <span class="when">
+    <span class="cell">
+      <span class="kind-tile" [class.asks]="asks()" [class.warn-tile]="warn()" aria-hidden="true"><bt-icon [name]="kind().icon" /></span>
+      <a class="row-link" [href]="href()" [attr.aria-current]="current() ? 'true' : null" dir="auto"><span class="vh">{{ kindLabel() }}: </span>{{ item().summary }}</a>
+    </span>
+    <span class="cell quiet" data-label="From"><span class="trunc">@if (who(); as who) {<bdi>{{ who }}</bdi>, }{{ kindLabel() }}</span></span>
+    <span class="cell end" data-label="Ends">
+      <span class="trunc">
         @if (due(); as due) {
           {{ dueWord() }} <bt-time [at]="due" />
         } @else {
           <bt-time [at]="item().created_at" />
         }
       </span>
-      <span class="vh">, </span>
-      <span class="sum" dir="auto">{{ item().summary }}</span>
-    </a>
+    </span>
   `,
-  styles: `
-    .row {
-      display: grid;
-      grid-template-columns: 20px minmax(0, 1fr) auto;
-      gap: 2px var(--space-2);
-      padding: var(--space-3) var(--space-4);
-      color: var(--text);
-      text-decoration: none;
-      align-items: center;
-    }
-    .row:hover {
-      background: var(--hover);
-    }
-    .row[aria-current='true'] {
-      background: var(--selected);
-    }
-    .row:focus-visible {
-      outline-offset: -3px;
-    }
-    .kind {
-      font: var(--type-label);
-      min-width: 0;
-    }
-    .who {
-      font-weight: 400;
-    }
-    .when {
-      font: var(--type-caption);
-      color: var(--muted);
-      white-space: nowrap;
-    }
-    .sum {
-      grid-column: 2 / -1;
-      color: var(--muted);
-      font: var(--type-small);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    @media (max-width: 759.98px) {
-      .row {
-        min-height: var(--layout-target-touch);
-      }
-      .sum {
-        white-space: normal;
-      }
-    }
-  `,
+  host: {class: 'row-item', '[class.is-selected]': 'current()'},
 })
 export class InboxItemRow {
   readonly item = input.required<InboxItemRecord>();
@@ -108,4 +71,6 @@ export class InboxItemRow {
   readonly label = input<string | null | undefined>(undefined);
   protected readonly kind = computed(() => KINDS[this.item().kind]);
   protected readonly kindLabel = computed(() => this.label() || this.kind().label);
+  protected readonly asks = computed(() => ASKS.has(this.item().kind));
+  protected readonly warn = computed(() => this.item().kind === 'contention' || this.item().kind === 'lock_expiring');
 }

@@ -1,6 +1,20 @@
-import type {Me, WhoReport} from 'baton-ui';
+import type {WhoReport} from 'baton-ui';
 import {ana, ben, claim, holder, lea, session} from 'baton-ui/testing';
-import {boardAnswer, boardChange, changeSummary, conflictRow, groupByPerson, liveRows, needsStrip, sharedHolders, type NeedsInput} from './board-model';
+import {
+  boardChange,
+  boardContext,
+  changeSummary,
+  claimOrder,
+  groupByPerson,
+  lastSeen,
+  liveRows,
+  needsStrip,
+  personMeta,
+  sessionDoing,
+  sessionPlace,
+  sharedHolders,
+  type NeedsInput,
+} from './board-model';
 
 const anaSession = session({id: 'ses_ana', member: ana});
 const anaCodex = session({id: 'ses_ana2', member: ana, started_at: '2026-12-21T09:02:00Z', state: 'idle', claims_held: 0});
@@ -19,12 +33,10 @@ const report: WhoReport = {
     {session: session({id: 'ses_old', state: 'ended'}), step: null, claims: []},
   ],
 };
-const me = (memberId: string) => ({member: {id: memberId}}) as unknown as Me;
 
 describe('board model', () => {
   const rows = liveRows(report);
   const people = groupByPerson(rows, 'mem_lea', () => 'Payments');
-  const blockers = new Map([['clm_ben', [anaHolds]]]);
 
   it('lists live sessions only, one group per person', () => {
     expect(rows.map((row) => row.session.id)).toEqual(['ses_ben', 'ses_ana', 'ses_ana2', 'ses_lea']);
@@ -44,39 +56,14 @@ describe('board model', () => {
     expect(people[2].isReader).toBe(true);
   });
 
-  it('answers with the counts listed, then the conflict that involves the reader', () => {
-    const answer = boardAnswer({rows, people, blockers, reader: me('mem_ben'), scope: 'Payments', filtered: false});
-    expect(answer).toBe('3 people and 4 agent sessions work in Payments. Your agent waits for src/api/users.py, which Ana Ruiz holds.');
-  });
-
-  it('names a waiter behind a stale holder before any other waiter', () => {
-    const staleHolder = claim({id: 'clm_stale', holder: holder(ana, {session: {id: 'ses_x', host_kind: 'codex', started_at: '2026-12-21T08:00:00Z', state: 'stale'}})});
-    const answer = boardAnswer({rows, people, blockers: new Map([['clm_ben', [staleHolder]]]), reader: me('mem_lea'), scope: 'Payments', filtered: false});
-    expect(answer).toBe('3 people and 4 agent sessions work in Payments. Ben Okafor waits for src/api/users.py behind a stale session.');
-  });
-
-  it('names any waiter, then a stale session, then says nothing is in the way', () => {
-    expect(boardAnswer({rows, people, blockers, reader: me('mem_lea'), scope: 'Payments', filtered: false})).toBe(
-      '3 people and 4 agent sessions work in Payments. Ben Okafor’s agent waits for src/api/users.py, which Ana Ruiz holds.',
-    );
-    const calm = rows.filter((row) => row.session.id !== 'ses_ben');
-    const calmPeople = groupByPerson(calm, null, () => null);
-    expect(boardAnswer({rows: calm, people: calmPeople, blockers, reader: null, scope: 'Payments', filtered: false})).toBe(
-      '2 people and 3 agent sessions work in Payments. Lea Park’s session on ana-mbp went stale.',
-    );
-    const quiet = calm.filter((row) => row.session.state !== 'stale');
-    expect(boardAnswer({rows: quiet, people: groupByPerson(quiet, null, () => null), blockers, reader: null, scope: 'Payments', filtered: false})).toBe(
-      '1 person and 2 agent sessions work in Payments. Nothing is in anyone’s way.',
-    );
-  });
-
-  it('speaks of the filtered set, and of an empty board', () => {
-    const ana = rows.filter((row) => row.session.member?.id === 'mem_ana');
-    expect(boardAnswer({rows: ana, people: groupByPerson(ana, null, () => null), blockers, reader: null, scope: 'Payments', filtered: true})).toBe(
-      '1 person and 2 sessions match: Ana Ruiz in Payments.',
-    );
-    expect(boardAnswer({rows: [], people: [], blockers, reader: null, scope: 'Payments', filtered: true})).toBe('No sessions match these filters.');
-    expect(boardAnswer({rows: [], people: [], blockers, reader: null, scope: 'Payments', filtered: false})).toBe('No one is working in Payments right now.');
+  it('says what the board counts in one line, now, filtered, empty and in the past', () => {
+    expect(boardContext({rows, people, scope: 'EU fee launch', filtered: false})).toBe('3 people and 4 agent sessions in EU fee launch');
+    expect(boardContext({rows, people, scope: 'EU fee launch', filtered: false, past: 'Dec 20, 17:00'})).toBe('At Dec 20, 17:00: 3 people and 4 agent sessions in EU fee launch');
+    const anaRows = rows.filter((row) => row.session.member?.id === 'mem_ana');
+    expect(boardContext({rows: anaRows, people: groupByPerson(anaRows, null, () => null), scope: 'Payments', filtered: true})).toBe('1 person and 2 agent sessions match the filters in Payments');
+    expect(boardContext({rows: [], people: [], scope: 'Payments', filtered: true})).toBe('No sessions match these filters');
+    expect(boardContext({rows: [], people: [], scope: 'Payments', filtered: false})).toBe('No one is working in Payments right now');
+    expect(boardContext({rows: [], people: [], scope: 'Payments', filtered: false, past: 'Dec 20, 17:00'})).toBe('At Dec 20, 17:00, no one was working in Payments');
   });
 
   it('lists a person with no live session when claims are parked for them', () => {
@@ -88,25 +75,72 @@ describe('board model', () => {
     expect(ida.tally).toBe('No live session · 2 claims parked for their next session in Payments');
   });
 
-  it('puts the reader’s own conflict first in the answer and in Needs you', () => {
-    const conflict = {whose: 'Your Claude Code session on lea-mbp', asked: 'src/ledger/0043_export_cursor.sql', holder: 'Ben Okafor', heldAs: 'src/**/*.sql', until: '11:10'};
-    expect(boardAnswer({rows, people, blockers, reader: me('mem_lea'), scope: 'Payments', filtered: false, readerConflict: conflict})).toBe(
-      '3 people and 4 agent sessions work in Payments. Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql, which Ben Okafor holds.',
-    );
-    expect(conflictRow(conflict)).toBe('Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor holds it, as part of src/**/*.sql, until 11:10.');
-    expect(conflictRow({...conflict, heldAs: conflict.asked, until: null})).toBe('Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor holds it.');
+  it('orders Needs you: the board’s project first, then conflicts, handoffs and what is due first, three cards and a count of the rest', () => {
+    const item = (id: string, kind: NeedsInput['kind'], due: string | null, project = 'prj_payments'): NeedsInput => ({
+      id,
+      kind,
+      title: id,
+      meta: '',
+      icon: 'hourglass',
+      action: 'Open',
+      link: ['/inbox', id],
+      due,
+      createdAt: '2026-12-21T09:00:00Z',
+      short: id,
+      project,
+    });
+    const items = [item('decision', 'decision', null), item('request', 'request', '2026-12-21T11:00:00Z'), item('handoff', 'handoff', '2026-12-22T01:00:00Z'), item('conflict', 'contention', null)];
+    const waiting = ['approval', 'decision', 'handoff', 'request', 'conflict'].map((id) => ({id, short: id}));
+    const strip = needsStrip(items, waiting);
+    expect(strip.rows.map((row) => row.id)).toEqual(['conflict', 'handoff', 'request']);
+    // Every waiting item not shown is counted, so it agrees with the inbox count.
+    expect(strip.more).toBe('2 more in your inbox');
+    const scoped = needsStrip([...items, item('fees', 'request', null, 'prj_eu_fee_launch')], waiting, 'prj_eu_fee_launch');
+    expect(scoped.rows.map((row) => row.id)).toEqual(['fees', 'conflict', 'handoff']);
+    expect(needsStrip([item('a', 'handoff', null)], [{id: 'a', short: 'x'}]).more).toBeNull();
   });
 
-  it('orders Needs you: conflicts, handoffs, then what is due first, three rows and a line for the rest', () => {
-    const item = (id: string, kind: NeedsInput['kind'], due: string | null, short = id): NeedsInput => ({id, kind, text: id, action: 'Open', link: ['/inbox', id], due, createdAt: '2026-12-21T09:00:00Z', short});
-    const strip = needsStrip(
-      [item('decision', 'decision', null, 'Ben Okafor’s decision'), item('request', 'request', '2026-12-21T11:00:00Z'), item('handoff', 'handoff', '2026-12-22T01:00:00Z'), item('conflict', 'contention', null)],
-      [{id: 'approval', short: 'an approval'}, {id: 'decision', short: 'Ben Okafor’s decision'}, {id: 'handoff', short: 'Ana Ruiz’s handoff'}, {id: 'request', short: 'Cara Lind’s request'}],
-    );
-    expect(strip.rows.map((row) => row.id)).toEqual(['conflict', 'handoff', 'request']);
-    // Every waiting item not shown is counted, the strip's own order first, so it agrees with the inbox count.
-    expect(strip.more).toBe('2 more wait in your inbox. The first is Ben Okafor’s decision.');
-    expect(needsStrip([item('a', 'handoff', null)], [{id: 'a', short: 'x'}]).more).toBeNull();
+  it('names where a session works by its source and part, and a coding session by its repository and branch', () => {
+    const inOrders = session({id: 'ses_o', place: {source: {id: 'src_o', kind: 'dataset', name: 'acme-analytics'}, part: {kind: 'dataset', label: 'sales.orders'}}});
+    expect(sessionPlace(inOrders)).toEqual({icon: 'database', parts: [{text: 'acme-analytics', key: true}, {text: 'sales.orders', key: true}]});
+    const inReport = session({id: 'ses_r', place: {source: {id: 'src_p', kind: 'documents', name: 'Pricing'}, part: {kind: 'document', label: 'EU fee report.docx'}}});
+    expect(sessionPlace(inReport)?.parts).toEqual([{text: 'Pricing', key: false}, {text: 'EU fee report.docx', key: false}]);
+    expect(sessionPlace(session({id: 'ses_c', branch: 'feat/refunds', project: {id: 'prj', key: 'acme/payments'}}))).toEqual({
+      icon: 'folder-git-2',
+      parts: [{text: 'acme/payments', key: true}, {text: 'feat/refunds', key: true}],
+    });
+    expect(sessionPlace(session({id: 'ses_n', branch: null, place: null}))).toBeNull();
+  });
+
+  it('says what a session does: its activity, how long it is idle, when a stale one lapses, and the past without countdowns', () => {
+    const now = new Date('2026-12-21T09:42:05Z');
+    const clock = (at: Date) => at.toISOString().slice(11, 16);
+    const active = {session: session({id: 'a', state: 'active', current_activity: {id: 'act', session: 'a', item: 'T-1', title: 'Recompute EU volumes on v13', state: 'running', started_at: '2026-12-21T09:00:00Z'}}), step: null, claims: []};
+    expect(sessionDoing(active, now, clock)).toEqual({text: 'Recompute EU volumes on v13', tone: 'plain'});
+    const idle = {session: session({id: 'i', state: 'idle', last_seen_at: '2026-12-21T09:24:05Z'}), step: null, claims: []};
+    expect(sessionDoing(idle, now, clock)).toEqual({text: 'No activity for 18 min, holds nothing', tone: 'quiet'});
+    const staleHold = claim({id: 'c', lease_end: {at: '2026-12-21T09:43:05Z', seconds_remaining: 60}});
+    const stale = {session: session({id: 's', state: 'stale', last_seen_at: '2026-12-21T09:33:05Z'}), step: null, claims: [staleHold]};
+    expect(sessionDoing(stale, now, clock)).toEqual({text: 'No heartbeat for 9 min; its claim lapses at 09:43', tone: 'warn'});
+    expect(sessionDoing(stale, now, clock, 'Dec 20, 17:00')).toEqual({text: 'Stale at Dec 20, 17:00', tone: 'warn'});
+  });
+
+  it('shows when a session was last seen: relative while active, the time once it went quiet', () => {
+    const now = new Date('2026-12-21T09:42:05Z');
+    const clock = (at: Date) => at.toISOString().slice(11, 16);
+    expect(lastSeen(session({id: 'a', state: 'active', last_seen_at: '2026-12-21T09:42:01Z'}), now, clock)).toBe('now');
+    expect(lastSeen(session({id: 'b', state: 'active', last_seen_at: '2026-12-21T09:41:00Z'}), now, clock)).toBe('1 min');
+    expect(lastSeen(session({id: 'c', state: 'idle', last_seen_at: '2026-12-21T09:24:05Z'}), now, clock)).toBe('09:24');
+  });
+
+  it('writes a person’s card meta from their team and what they do, and orders a row’s claims', () => {
+    expect(personMeta({name: 'Payments', lead: false}, ['data', 'software'])).toBe('Payments team, data analysis');
+    expect(personMeta({name: 'Payments', lead: true}, ['writing'])).toBe('Payments lead, writing');
+    expect(personMeta(null, [])).toBeNull();
+    const waiting = claim({id: 'w', state: 'waiting'});
+    const intent = claim({id: 'i', mode: 'intent'});
+    const held = claim({id: 'h'});
+    expect(claimOrder([waiting, intent, held]).map((one) => one.id)).toEqual(['h', 'i', 'w']);
   });
 
   it('counts the holders of a shared claim', () => {

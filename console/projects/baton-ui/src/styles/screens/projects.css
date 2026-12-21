@@ -1,0 +1,18 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   The design system's parts for a project's pages, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
+   Role tokens and the --space-* scale only. */
+/* ------------------------------------------------------------ projects: overview, milestones, members, sources, settings */
+.overview{align-items:start}
+.said-list{display:grid;gap:var(--space-2);padding-left:var(--space-6);list-style:disc}
+.milestones{--cols:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.4fr) minmax(0,0.8fr);--cols-phone:minmax(0,1fr)}
+.who-list{--cols:minmax(0,1fr) minmax(0,1.8fr) 6rem;--cols-phone:minmax(0,1fr) auto}
+.src-mini{--cols:minmax(0,1fr) auto}
+.note h3{margin-top:var(--space-6)}
+.note h3:first-child{margin-top:0}
+.note .byline{margin-bottom:var(--space-2)}
+.card > .reading{max-width:none}
+.card > .reading > :not(h3){max-width:var(--layout-reading-max)}
+.ms-list{--cols:minmax(0,1.4fr) 8rem minmax(0,1fr) minmax(0,1.4fr) minmax(0,0.8fr);--cols-phone:minmax(0,1fr) auto}
+.members-list{--cols:minmax(0,1.2fr) 8rem minmax(0,1.6fr) minmax(0,1fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto}
+.sources-list{--cols:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.4fr) 6rem;--cols-phone:minmax(0,1fr)}
+

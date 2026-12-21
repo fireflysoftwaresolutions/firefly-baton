@@ -1,120 +1,119 @@
 <bt-page-head heading="Inbox" [answer]="answer()" [busy]="!items() && !failure()" />
 
 <nav class="tabs" aria-label="Inbox views">
-  <a routerLink="/inbox" [attr.aria-current]="current() === 'to-you' ? 'page' : null">To you <span class="muted">{{ sorted().waiting.length }}</span></a>
+  <a routerLink="/inbox" [attr.aria-current]="current() === 'to-you' ? 'page' : null">To you@if (sorted().waiting.length) {<span class="count">{{ sorted().waiting.length }}</span>}</a>
+  <a routerLink="/inbox" [queryParams]="{tab: 'done'}" [attr.aria-current]="current() === 'done' ? 'page' : null">Done</a>
   <a routerLink="/inbox" [queryParams]="{tab: 'sent'}" [attr.aria-current]="current() === 'sent' ? 'page' : null">
     Sent by you
     @if (sent(); as sent) {
-      <span class="muted">{{ sent.length }}</span>
+      @if (sent.length) {
+        <span class="count">{{ sent.length }}</span>
+      }
     }
   </a>
-  <a routerLink="/inbox" [queryParams]="{tab: 'done'}" [attr.aria-current]="current() === 'done' ? 'page' : null">Done</a>
 </nav>
 
 @if (failure() && !items()) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load your inbox.">
-    Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds.
+  <bt-banner tone="danger" live="alert" heading="baton could not load your inbox">
+    Handoffs and requests still end on time. Answer them from your agent or the CLI if this lasts. The inbox tries again in 10 seconds.
     <button actions type="button" class="btn" (click)="load()">Retry now</button>
   </bt-banner>
 } @else if (!items()) {
-  <section class="panel" aria-label="Loading your inbox" aria-busy="true">
-    @for (row of [1, 2, 3]; track row) {
-      <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w80"></span></div>
-    }
+  <section class="card list inbox-list" btSkeleton>
+    <header><div class="t"><h2 class="title">Waiting for you</h2><p class="meta">From every project</p></div></header>
+    <div class="row-list lined">
+      @for (row of [1, 2, 3, 4]; track row) {
+        <div class="row-item"><span class="cell"><span class="trunc">Someone asks you something</span></span><span class="cell"><span class="trunc">A person, a project</span></span><span class="cell end"><span class="trunc">Today</span></span></div>
+      }
+    </div>
   </section>
 } @else {
-  <div class="split" [class.open]="!!id()">
-    <section class="panel list" aria-label="Inbox items">
-      @switch (current()) {
-        @case ('to-you') {
-          @if (sorted().waiting.length || sorted().information.length) {
-            @if (sorted().waiting.length) {
-              <h2>Waiting for you</h2>
-              <ul>
+  <div class="inbox-lists" btRows>
+    @switch (current()) {
+      @case ('to-you') {
+        @if (sorted().waiting.length || sorted().information.length) {
+          @if (sorted().waiting.length) {
+            <section class="card list inbox-list region" aria-labelledby="wait-t">
+              <header><div class="t"><h2 class="title" id="wait-t">Waiting for you</h2><p class="meta">From every project, the one that ends first on top</p></div></header>
+              <div class="row-list lined">
                 @for (row of sorted().waiting; track row.item.id) {
-                  <li><bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [due]="row.facts.due" [dueWord]="row.facts.dueWord" [label]="row.facts.label" /></li>
+                  <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [due]="row.facts.due" [dueWord]="row.facts.dueWord" [label]="row.facts.label" />
                 }
-              </ul>
-            }
-            @if (sorted().information.length) {
-              <h2>For your information</h2>
-              <ul>
+              </div>
+            </section>
+          }
+          @if (sorted().information.length) {
+            <section class="card list inbox-list region" aria-labelledby="info-t">
+              <header><div class="t"><h2 class="title" id="info-t">For your information</h2><p class="meta">Nothing to do; they leave once read</p></div></header>
+              <div class="row-list lined">
                 @for (row of sorted().information; track row.item.id) {
-                  <li><bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [label]="row.facts.label" /></li>
+                  <bt-inbox-item [item]="row.item" [href]="href(row.item.id)" [current]="row.item.id === id()" [who]="row.facts.who" [label]="row.facts.label" />
                 }
-              </ul>
-            }
-          } @else {
-            <bt-empty heading="What arrives here">
-              <p>Handoffs, questions, decisions and approvals addressed to you appear here, from every project.</p>
-            </bt-empty>
+              </div>
+            </section>
           }
-        }
-        @case ('sent') {
-          @if (sent(); as sent) {
-            @if (sent.length) {
-              <h2>Waiting on others</h2>
-              <ul>
-                @for (row of sent; track row.id) {
-                  <li>
-                    <a class="sent" [href]="href(row.id)" [attr.aria-current]="row.id === id() ? 'true' : null">
-                      <span class="kind"><bdi>{{ row.label }}</bdi></span>
-                      <span class="when">{{ row.dueWord }} <bt-time [at]="row.due" /></span>
-                      <span class="vh">, </span>
-                      <span class="sum" dir="auto">{{ row.summary }}</span>
-                    </a>
-                  </li>
-                }
-              </ul>
-            } @else {
-              <bt-empty heading="Nothing waits on others">
-                <p>Handoffs and requests you send appear here until someone answers them.</p>
-              </bt-empty>
-            }
-          } @else {
-            <div class="skel-row" aria-hidden="true"><span class="skel w60"></span></div>
-          }
-        }
-        @case ('done') {
-          @if (done(); as done) {
-            @if (done.length) {
-              <h2>Done</h2>
-              <ul>
-                @for (item of done; track item.id) {
-                  <li><bt-inbox-item [item]="item" [href]="href(item.id)" [current]="item.id === id()" /></li>
-                }
-              </ul>
-            } @else {
-              <p class="none">Nothing marked done yet.</p>
-            }
-          } @else {
-            <div class="skel-row" aria-hidden="true"><span class="skel w60"></span></div>
-          }
+        } @else {
+          <section class="empty" aria-labelledby="inbox-empty">
+            <h2 id="inbox-empty">What arrives here</h2>
+            <p>Handoffs, requests to take work, decisions and approvals addressed to you appear here, from every project.</p>
+          </section>
         }
       }
-    </section>
-
-    @if (wide()) {
-      <section class="panel pane" aria-label="Item detail">
-        @if (selection(); as selection) {
-          <bt-inbox-detail [selection]="selection" (changed)="onChanged()" />
-        } @else if (missing()) {
-          <bt-empty heading="This item is not in your inbox">
-            <p>It was answered, it expired, or it belongs to someone else.</p>
-          </bt-empty>
+      @case ('sent') {
+        @if (sent(); as sent) {
+          @if (sent.length) {
+            <section class="card list inbox-list" aria-labelledby="sent-t">
+              <header><div class="t"><h2 class="title" id="sent-t">Waiting on others</h2><p class="meta">Handoffs and requests you sent, until someone answers</p></div></header>
+              <div class="row-list lined">
+                @for (row of sent; track row.id) {
+                  <div class="row-item" [class.is-selected]="row.id === id()">
+                    <span class="cell"><span class="kind-tile" aria-hidden="true"><bt-icon name="send" /></span><a class="row-link" [href]="href(row.id)" [attr.aria-current]="row.id === id() ? 'true' : null" dir="auto">{{ row.summary }}</a></span>
+                    <span class="cell quiet" data-label="Kind"><span class="trunc"><bdi>{{ row.label }}</bdi></span></span>
+                    <span class="cell end" data-label="Ends"><span class="trunc">{{ row.dueWord }} <bt-time [at]="row.due" /></span></span>
+                  </div>
+                }
+              </div>
+            </section>
+          } @else {
+            <section class="empty" aria-labelledby="sent-empty">
+              <h2 id="sent-empty">Nothing waits on others</h2>
+              <p>Handoffs and requests you send appear here until someone answers them.</p>
+            </section>
+          }
         } @else {
-          <p class="pick">Choose an item to read it and answer it.</p>
+          <p class="muted" role="status">Loading what you sent…</p>
         }
-      </section>
-    } @else {
-      <bt-sheet [open]="!!selection() || missing()" (closed)="close()">
-        <span sheet-title>{{ missing() ? 'Not in your inbox' : 'Inbox item' }}</span>
-        @if (selection(); as selection) {
-          <bt-inbox-detail [selection]="selection" (changed)="onChanged()" />
-        } @else if (missing()) {
-          <p>It was answered, it expired, or it belongs to someone else.</p>
+      }
+      @case ('done') {
+        @if (done(); as done) {
+          @if (done.length) {
+            <section class="card list inbox-list" aria-labelledby="done-t">
+              <header><div class="t"><h2 class="title" id="done-t">Done</h2></div></header>
+              <div class="row-list lined">
+                @for (item of done; track item.id) {
+                  <bt-inbox-item class="is-read" [item]="item" [href]="href(item.id)" [current]="item.id === id()" />
+                }
+              </div>
+            </section>
+          } @else {
+            <section class="empty" aria-labelledby="done-empty">
+              <h2 id="done-empty">Nothing done yet</h2>
+              <p>What you answer or mark done shows here for a day.</p>
+            </section>
+          }
+        } @else {
+          <p class="muted" role="status">Loading what you answered…</p>
         }
-      </bt-sheet>
+      }
     }
   </div>
+
+  <bt-sheet [open]="!!selection() || missing()" (closed)="close()">
+    <span sheet-title>{{ missing() ? 'Not in your inbox' : sheetTitle() }}</span>
+    @if (selection(); as selection) {
+      <bt-inbox-detail [selection]="selection" (changed)="onChanged()" />
+    } @else if (missing()) {
+      <p>It was answered, it expired, or it belongs to someone else.</p>
+    }
+  </bt-sheet>
 }

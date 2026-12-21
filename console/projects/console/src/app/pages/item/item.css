@@ -30,10 +30,10 @@
 }
 .description {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-6);
 }
 .description h3 {
-  font: var(--type-title-sm);
+  font: var(--type-title);
   margin-bottom: var(--space-2);
 }
 .criteria {
@@ -85,7 +85,7 @@
   padding: var(--space-3);
 }
 .by {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--muted);
 }
 .author {
@@ -116,7 +116,7 @@
   font: var(--type-label);
 }
 .reason {
-  font: var(--type-small);
+  font: var(--type-body);
   color: var(--text);
 }
 .list {

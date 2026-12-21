@@ -19,17 +19,14 @@ import {Projects} from '../core/projects';
       [attr.commandfor]="panelId"
       command="toggle-popover"
       [attr.aria-expanded]="open()"
+      [attr.aria-label]="current() ? 'Project: ' + current()!.name + ' (' + current()!.key + '). Change project' : 'Choose a project'"
     >
-      <!-- The name is the visible text with its context: "Project: acme/payments. Change project", or the project's
-           name on a phone, where the key does not fit (WCAG 2.5.3 label in name). -->
+      <!-- The visible name starts the accessible name, with the key and the action after it (WCAG 2.5.3). -->
       <bt-icon name="folder-kanban" />
       @if (current(); as project) {
-        <span class="vh">Project: </span>
-        <code class="key">{{ project.key }}</code>
-        <span class="short">{{ project.name }}</span>
-        <span class="vh">. Change project</span>
+        <span class="name">{{ project.name }}</span>
       } @else {
-        <span class="choose">Choose a project</span>
+        <span class="name">Choose a project</span>
       }
       <bt-icon name="chevron-down" />
     </button>
