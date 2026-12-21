@@ -182,10 +182,10 @@ broken_contract_guidance = "Call the other context through its application/api.p
 
 [[tool.importlinter.contracts]]
 id = "kernel-imports"
-name = "4. The shared kernel imports only the standard library and baton_protocol"
+name = "4. The shared kernel imports only the standard library, baton_protocol, pyfly.domain and pyfly.kernel"
 type = "allowed_imports"
 source_modules = ["baton_server.shared.kernel"]
-allowed_modules = ["baton_protocol"]
+allowed_modules = ["baton_protocol", "pyfly.domain", "pyfly.kernel"]
 
 [[tool.importlinter.contracts]]
 id = "protocol-imports"
