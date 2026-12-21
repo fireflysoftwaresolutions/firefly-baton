@@ -11,11 +11,11 @@
 ## Context
 
 The team works with individual plans: Claude Free, Pro, Max or Ultra, and ChatGPT Plus or Pro. The developer does
-not want to depend on Team, Business, Enterprise or Edu plans. The vendor help pages, checked on 2026-12-21, say:
+not want to depend on Team, Business, Enterprise, or Edu plans. The vendor help pages, checked on 2026-12-21, say:
 
-- Claude custom connectors with remote MCP work on every individual plan, in claude.ai, Cowork and Claude Desktop.
+- Claude custom connectors with remote MCP work on every individual plan, in claude.ai, Cowork, and Claude Desktop.
   Free allows one custom connector. Each person adds the connector to their own account under Customize >
-  Connectors, with OAuth or a fixed bearer token in request headers. Team and Enterprise add admin controls that
+  Connectors, with OAuth or a fixed bearer token in request headers. Team and Enterprise add administrator controls that
   individual plans do not have ([Anthropic help](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)).
 - Claude Tag (Claude in Slack) is a Team and Enterprise feature.
 - OpenAI lists custom MCP servers in ChatGPT for Business and Enterprise/Edu on the web. Developer mode is no
@@ -27,7 +27,7 @@ not want to depend on Team, Business, Enterprise or Edu plans. The vendor help p
 
 ## Decision
 
-1. No v1 feature requires a Team, Business, Enterprise or Edu plan.
+1. No v1 feature requires a Team, Business, Enterprise, or Edu plan.
 2. **Claude:** the remote MCP server is a custom connector each member adds to their own account. It accepts OAuth
    (the pre-registered `baton-claude` client, or dynamic registration) and, as the simpler path on every plan, a
    baton connector token sent as a fixed bearer header. The MCP App board is served to Claude as an interactive
@@ -44,7 +44,7 @@ not want to depend on Team, Business, Enterprise or Edu plans. The vendor help p
 ## Options considered
 
 - **A, individual plans only (chosen).** Matches how the team works and pays; every member can use baton without
-  an organization plan. Cost: ChatGPT chat is best effort, and admins cannot push the connector or the hooks.
+  an organization plan. Cost: ChatGPT chat is best effort, and administrators cannot push the connector or the hooks.
 - **B, require Business or Enterprise for ChatGPT and Team for Claude.** Gives managed distribution and documented
   ChatGPT write actions, but the developer ruled it out.
 
