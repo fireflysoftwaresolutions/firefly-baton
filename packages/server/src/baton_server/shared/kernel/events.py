@@ -43,11 +43,27 @@ class ChainRef:
 
 @dataclass(frozen=True, slots=True)
 class TextField:
-    """A free text attached to an event (a reason, a note, a context), stored outside the hashed content."""
+    """A free text attached to an event (a reason, a note, a context), stored outside the hashed content.
+
+    ``text_id`` and ``commitment`` are set when the text is already stored (``Journal.store_text``), so a record
+    and its journal entry reference one ``texts`` row.
+    """
 
     field: str
     text: str
     author_member_id: uuid.UUID | None = None
+    text_id: uuid.UUID | None = None
+    commitment: bytes | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PathMention:
+    """A path a fact names (edited, claimed, committed, moved, checked), indexed for queries by path."""
+
+    source_id: uuid.UUID
+    path: str
+    path_key: str
+    role: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,8 +76,11 @@ class DomainEvent:
     payload: Mapping[str, Any] = field(default_factory=dict[str, Any])
     texts: tuple[TextField, ...] = ()
     type_version: int = 1
+    paths: tuple[PathMention, ...] = ()
 
     def with_payload(self, **values: Any) -> DomainEvent:
         merged = dict(self.payload)
         merged.update(values)
-        return DomainEvent(self.type, self.subject_type, self.subject_id, merged, self.texts, self.type_version)
+        return DomainEvent(
+            self.type, self.subject_type, self.subject_id, merged, self.texts, self.type_version, self.paths
+        )

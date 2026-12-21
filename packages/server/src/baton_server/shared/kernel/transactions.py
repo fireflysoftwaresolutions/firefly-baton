@@ -21,7 +21,10 @@ _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 @dataclass(frozen=True, slots=True)
 class TransactionSettings:
-    org_id: uuid.UUID
+    """``org_id`` None is a resolver transaction: ``baton.org_id`` is empty, so only the security-definer resolvers
+    (a presented token, a console cookie, a device code, a slug) answer, and every tenant table reads zero rows."""
+
+    org_id: uuid.UUID | None
     member_id: uuid.UUID | None
     request_id: str
 
@@ -37,10 +40,21 @@ class TransactionSettings:
     def system(cls, org_id: uuid.UUID, request_id: str) -> TransactionSettings:
         return cls(org_id, None, request_id)
 
+    @classmethod
+    def resolver(cls, request_id: str) -> TransactionSettings:
+        return cls(None, None, request_id)
+
 
 class UnitOfWork(Protocol):
     async def run[T](
         self, settings: TransactionSettings, work: Callable[[], Awaitable[T]], *, read_only: bool = False
     ) -> T:
         """Run ``work`` in one READ COMMITTED transaction (REPEATABLE READ when ``read_only`` asks for a snapshot)."""
+        ...
+
+    def before_commit(self, key: str, callback: Callable[[], Awaitable[None]]) -> None:
+        """Run ``callback`` once, as the last statements of the open transaction (the live-event lock goes last).
+
+        Registering the same ``key`` twice in one transaction keeps the first callback.
+        """
         ...

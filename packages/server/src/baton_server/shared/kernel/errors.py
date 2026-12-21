@@ -7,7 +7,7 @@ for the caller, and extension members carry the structured facts.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from baton_protocol.problems import ProblemType
@@ -24,6 +24,13 @@ class DomainError(Exception):
         super().__init__(detail)
         self.detail = detail
         self.extensions: dict[str, Any] = dict(extensions or {})
+        self.aftermath: Callable[[], Awaitable[None]] | None = None
+
+    def recording(self, aftermath: Callable[[], Awaitable[None]]) -> DomainError:
+        """Attach work that must commit although this refusal rolls the transaction back (a refused break, a
+        rejected fencing token): the web layer runs it in a separate unit of work after the rollback."""
+        self.aftermath = aftermath
+        return self
 
 
 class ValidationFailed(DomainError):

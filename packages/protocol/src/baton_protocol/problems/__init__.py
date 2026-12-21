@@ -52,6 +52,9 @@ class ProblemType(StrEnum):
     EXPIRED_TOKEN = "expired-token"  # noqa: S105 (a problem slug)
     ACCESS_DENIED = "access-denied"
     INSUFFICIENT_SCOPE = "insufficient-scope"
+    SELECTION_CHANGED = "selection-changed"
+    SESSION_NOT_ELIGIBLE = "session-not-eligible"
+    RECENT_SIGN_IN_REQUIRED = "recent-sign-in-required"
 
 
 def problem_type_uri(slug: str) -> str:

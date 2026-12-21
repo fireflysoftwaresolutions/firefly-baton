@@ -1,0 +1,371 @@
+"""Claim use cases against in-memory ports: P1, P3, P4, P5, P9, P10, P11, P12, P13 and the sweeper."""
+
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_server.coordination.application.claims import ClaimService, ClaimSpec, HeldToken
+from baton_server.coordination.domain.claims import ClaimState, Holder, Mode, ResourceKind
+from baton_server.coordination.domain.events import HolderNotice, ItemLockExpired
+from baton_server.coordination.domain.scope import Outcome, PathAnswer
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.errors import Conflict, Forbidden, ValidationFailed
+from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
+from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
+from packages.server.tests.unit.coordination.fakes import MemoryClaims
+from packages.server.tests.unit.journal.fakes import MemoryJournal
+from packages.server.tests.unit.shared.clock import START, FixedClock
+
+
+def principal(
+    name: str, member: str | None = None, *, role: OrgRole = OrgRole.MEMBER, session: bool = True
+) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK}),
+        trust=TrustLevel.DEVICE_HOOK,
+        surface=Surface.LOCAL,
+        member_id=uuid.uuid5(uuid.NAMESPACE_URL, f"member:{member or name}"),
+        session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"session:{name}") if session else None,
+        org_role=role,
+    )
+
+
+ANA = principal("ana")
+BEN = principal("ben")
+CAI = principal("cai")
+
+
+class World:
+    def __init__(self) -> None:
+        self.clock = FixedClock()
+        self.store = MemoryClaims(self.clock)
+        self.journal_store = MemoryJournal()
+        self.journal = Journal(
+            self.journal_store,
+            self.clock,
+            reader=self.journal_store,
+            texts=self.journal_store,
+            text_writer=self.journal_store,
+        )
+        self.facts = FactBus()
+        self.seen: list[object] = []
+        for fact in (HolderNotice, ItemLockExpired):
+            self.facts.subscribe(fact, self._seen)
+        self.service = ClaimService(
+            self.store, self.store, self.store, self.store, self.journal, self.facts, self.clock
+        )
+
+    async def _seen(self, fact: object) -> None:
+        self.seen.append(fact)
+
+    def types(self) -> list[str]:
+        return [entry.type for entries in self.journal_store.entries_by_chain.values() for entry in entries]
+
+    async def claim(
+        self, who: Principal, *patterns: str, mode: Mode = Mode.EXCLUSIVE, wait: bool = False, reason: str | None = None
+    ):
+        spec = ClaimSpec(
+            kind=ResourceKind.PATH, mode=mode, source_id=SOURCE, patterns=patterns, wait=wait, reason=reason
+        )
+        return await self.service.request(who, spec)
+
+
+async def test_a_grant_draws_a_token_extends_the_session_lease_and_is_journaled_with_its_reason() -> None:
+    world = World()
+    result = await world.claim(ANA, "src/api/**", reason="refund refactor")
+    assert result.outcome is Outcome.GRANT
+    assert result.claim.fencing_token == 1
+    assert world.store.rows[result.claim.id].state is ClaimState.GRANTED
+    assert world.store.lease_ends[ANA.session_id] == START + dt.timedelta(minutes=10)  # type: ignore[index]
+    (entry,) = world.journal_store.entries_by_chain[next(iter(world.journal_store.entries_by_chain))]
+    assert entry.type == "claim.granted"
+    assert entry.payload["patterns"] == ["src/api/**"]
+    assert entry.text_refs[0][0] == "reason"
+    assert entry.paths[0].role == "claimed"
+
+
+async def test_a_conflict_is_denied_and_journaled_with_the_conflicting_claim() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    result = await world.claim(ANA, "src/a.py")
+    assert result.outcome is Outcome.DENY
+    assert result.conflicts[0].id == held.claim.id
+    assert world.types()[-1] == "claim.denied"
+    assert world.store.rows[result.claim.id].state is ClaimState.DENIED
+
+
+async def test_a_release_promotes_the_waiter_with_a_new_larger_token_and_a_notice() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    waiting = await world.claim(ANA, "src/a.py", wait=True)
+    assert (waiting.outcome, waiting.position) == (Outcome.QUEUE, 1)
+    await world.service.release(BEN, held.claim.id, held.claim.fencing_token)
+    promoted = world.store.rows[waiting.claim.id]
+    assert promoted.state is ClaimState.GRANTED
+    assert promoted.fencing_token is not None
+    assert held.claim.fencing_token is not None
+    assert promoted.fencing_token > held.claim.fencing_token
+    assert any(isinstance(fact, HolderNotice) and fact.kind == "granted_from_queue" for fact in world.seen)
+    assert world.types()[-2:] == ["claim.released", "claim.granted"]
+
+
+async def test_a_release_with_a_stale_token_is_refused_and_journaled_after_the_rollback() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    with pytest.raises(Conflict) as refused:
+        await world.service.release(BEN, held.claim.id, 999)
+    assert refused.value.slug == "claim-no-longer-held"
+    assert "claim.token_rejected" not in world.types()
+    assert refused.value.aftermath is not None
+    await refused.value.aftermath()
+    assert world.types()[-1] == "claim.token_rejected"
+
+
+async def test_another_member_cannot_release_a_claim() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    with pytest.raises(Exception, match="No such claim"):
+        await world.service.release(ANA, held.claim.id, held.claim.fencing_token)
+
+
+async def test_an_expired_claim_is_cleared_lazily_by_the_next_grant() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    world.clock.advance(minutes=11)
+    result = await world.claim(ANA, "src/a.py")
+    assert result.outcome is Outcome.GRANT
+    assert world.store.rows[held.claim.id].state is ClaimState.EXPIRED
+    assert "claim.expired" in world.types()
+
+
+async def test_a_renewal_never_revives_a_due_claim() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    world.clock.advance(minutes=5)
+    _, until = await world.service.renew(BEN, held.claim.id, held.claim.fencing_token or 0)
+    assert until == START + dt.timedelta(minutes=15)
+    world.clock.advance(minutes=11)
+    with pytest.raises(Conflict):
+        await world.service.renew(BEN, held.claim.id, held.claim.fencing_token or 0)
+
+
+async def test_withdrawing_a_waiter_lets_a_later_waiter_through() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/a.py")
+    first = await world.claim(CAI, "src/**", wait=True)
+    second = await world.claim(ANA, "src/b.py", wait=True)
+    assert second.outcome is Outcome.QUEUE
+    await world.service.withdraw(CAI, first.claim.id)
+    assert world.store.rows[second.claim.id].state is ClaimState.GRANTED
+    assert world.store.rows[held.claim.id].state is ClaimState.GRANTED
+
+
+async def test_breaking_needs_a_maintainer_and_a_refusal_is_journaled_apart() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    with pytest.raises(Forbidden) as refused:
+        await world.service.break_claim(ANA, held.claim.id, reason="blocking the release branch", confirm_active=True)
+    assert refused.value.aftermath is not None
+    await refused.value.aftermath()
+    assert world.types()[-1] == "access.refused"
+    world.store.roles[ANA.member_id] = ProjectRole.MAINTAINER  # type: ignore[index]
+    world.store.active_sessions.add(BEN.session_id)  # type: ignore[arg-type]
+    with pytest.raises(Conflict) as confirm:
+        await world.service.break_claim(ANA, held.claim.id, reason="blocking the release branch", confirm_active=False)
+    assert confirm.value.slug == "confirmation-required"
+    broken = await world.service.break_claim(
+        ANA, held.claim.id, reason="blocking the release branch", confirm_active=True
+    )
+    assert broken.state is ClaimState.BROKEN
+    assert any(isinstance(fact, HolderNotice) and fact.kind == "broken" for fact in world.seen)
+
+
+async def test_a_break_reason_is_ten_to_five_hundred_characters() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    with pytest.raises(ValidationFailed):
+        await world.service.break_claim(
+            principal("ada", role=OrgRole.ADMIN), held.claim.id, reason="too short", confirm_active=True
+        )
+
+
+async def test_ending_a_session_releases_its_claims_and_promotes_waiters() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    other = await world.claim(BEN, "docs/**")
+    waiting = await world.claim(ANA, "src/a.py", wait=True)
+    seen_end: list[dt.datetime] = []
+
+    async def first_batch(at: dt.datetime) -> None:
+        seen_end.append(at)
+
+    assert BEN.session_id is not None
+    released, removed = await world.service.end_session(
+        ORG,
+        BEN.session_id,
+        reason="session_end",
+        attribution=Attribution.system(ORG),
+        first_batch=first_batch,
+    )
+    assert (released, removed) == (2, 0)
+    assert seen_end == [START]
+    assert world.store.rows[held.claim.id].state is ClaimState.RELEASED
+    assert world.store.rows[other.claim.id].ended_reason == "session_end"
+    assert world.store.rows[waiting.claim.id].state is ClaimState.GRANTED
+
+
+async def test_a_handoff_carries_then_transfers_with_a_new_token() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    handoff = uuid.uuid4()
+    await world.service.carry(BEN, [held.claim.id], handoff, START + dt.timedelta(hours=24))
+    world.clock.advance(minutes=30)
+    blocked = await world.claim(ANA, "src/a.py")
+    assert blocked.outcome is Outcome.DENY, "a carried claim follows the handoff's expiry, not the sender's lease"
+    receiver = Holder(ANA.session_id, ANA.member_id)
+    (new,) = await world.service.accept(ANA, [held.claim.id], handoff, receiver=receiver, attribution=ANA.attribution())
+    assert world.store.rows[held.claim.id].state is ClaimState.TRANSFERRED
+    assert world.store.rows[held.claim.id].successor_claim_id == new.id
+    assert new.holder == receiver
+    assert (new.fencing_token or 0) > (held.claim.fencing_token or 0)
+    assert "claim.transferred" in world.types()
+
+
+async def test_a_claim_carried_by_one_handoff_cannot_be_carried_by_another() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    await world.service.carry(BEN, [held.claim.id], uuid.uuid4(), START + dt.timedelta(hours=1))
+    with pytest.raises(Conflict) as refused:
+        await world.service.carry(BEN, [held.claim.id], uuid.uuid4(), START + dt.timedelta(hours=1))
+    assert refused.value.slug == "carried-elsewhere"
+
+
+async def test_a_declined_handoff_returns_the_claim_to_the_live_sender_with_a_new_token() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    handoff = uuid.uuid4()
+    await world.service.carry(BEN, [held.claim.id], handoff, START + dt.timedelta(hours=1))
+    (returned,) = await world.service.return_to_sender(
+        ORG, [held.claim.id], handoff, sender_live=True, expired=False, attribution=Attribution.system(ORG)
+    )
+    assert returned.holder.session_id == BEN.session_id
+    assert returned.fencing_token != held.claim.fencing_token
+
+
+async def test_a_move_inside_the_holders_claim_extends_it_with_the_same_token() -> None:
+    world = World()
+    held = await world.claim(ANA, "src/api/**")
+    extended = await world.service.extend_by_move(ANA, source_id=SOURCE, moves=[("src/api/old.py", "lib/new.py")])
+    assert extended == [held.claim.id]
+    stored = world.store.rows[held.claim.id]
+    assert [p.text for p in stored.patterns] == ["src/api/**", "lib/new.py"]
+    assert stored.fencing_token == held.claim.fencing_token
+    assert world.types()[-1] == "claim.extended"
+
+
+async def test_a_move_into_a_foreign_claim_is_not_extended() -> None:
+    world = World()
+    await world.claim(ANA, "src/api/**")
+    await world.claim(BEN, "lib/**")
+    assert await world.service.extend_by_move(ANA, source_id=SOURCE, moves=[("src/api/old.py", "lib/new.py")]) == []
+
+
+async def test_checks_answer_per_path_and_report_lost_tokens() -> None:
+    world = World()
+    mine = await world.claim(ANA, "src/api/**")
+    await world.claim(BEN, "docs/**")
+    result = await world.service.check(
+        ANA,
+        source_id=SOURCE,
+        branch="main",
+        paths=["src/api/x.py", "docs/a.md", "README.md", "uv.lock"],
+        held_tokens=[HeldToken(mine.claim.id, 999)],
+    )
+    assert [answer.answer for answer in result.paths] == [
+        PathAnswer.HELD,
+        PathAnswer.CONFLICT,
+        PathAnswer.OK,
+        PathAnswer.EXEMPT,
+    ]
+    assert [lost.reason for lost in result.lost] == ["superseded"]
+
+
+async def test_a_check_refuses_more_than_ten_thousand_paths_and_invalid_paths() -> None:
+    world = World()
+    with pytest.raises(ValidationFailed) as many:
+        await world.service.check(ANA, source_id=SOURCE, branch=None, paths=["a"] * 10_001)
+    assert many.value.slug == "too-many-paths"
+    with pytest.raises(ValidationFailed) as invalid:
+        await world.service.check(ANA, source_id=SOURCE, branch=None, paths=["../etc"])
+    assert invalid.value.slug == "invalid-path"
+
+
+async def test_auto_claim_claims_the_free_paths_of_a_check() -> None:
+    world = World()
+    await world.claim(BEN, "docs/**")
+    result = await world.service.check(
+        ANA, source_id=SOURCE, branch=None, paths=["src/a.py", "docs/a.md"], auto_claim=True
+    )
+    assert [claimed.outcome for claimed in result.claimed] == [Outcome.GRANT]
+    assert result.claimed[0].claim.auto
+
+
+async def test_more_than_one_hundred_patterns_are_refused() -> None:
+    world = World()
+    with pytest.raises(ValidationFailed) as refused:
+        await world.claim(ANA, *[f"p{n}" for n in range(101)])
+    assert refused.value.slug == "too-many-patterns"
+
+
+async def test_a_claim_needs_a_session() -> None:
+    world = World()
+    with pytest.raises(ValidationFailed) as refused:
+        await world.claim(principal("ana", session=False), "src/**")
+    assert refused.value.slug == "session-required"
+
+
+async def test_item_locks_are_member_bound_and_their_expiry_is_a_fact() -> None:
+    world = World()
+    item = uuid.uuid4()
+    lock = await world.service.lock_item(ANA, item_id=item, project_id=PROJECT, branch="feat/x")
+    assert lock.claim.lease_end == START + dt.timedelta(hours=8)
+    same_member = principal("ana-laptop", member="ana")
+    again = await world.service.lock_item(same_member, item_id=item, project_id=PROJECT, branch="feat/x")
+    assert again.outcome is Outcome.RENEWED
+    with pytest.raises(Conflict) as locked:
+        await world.service.lock_item(BEN, item_id=item, project_id=PROJECT, branch=None)
+    assert locked.value.slug == "item-locked"
+    world.clock.advance(hours=8)
+    await world.service.sweep_scope(ORG, f"item:{item}", Attribution.system(ORG))
+    assert any(isinstance(fact, ItemLockExpired) and fact.item_id == item for fact in world.seen)
+
+
+async def test_locks_on_the_sessions_branch_are_renewed() -> None:
+    world = World()
+    item = uuid.uuid4()
+    await world.service.lock_item(ANA, item_id=item, project_id=PROJECT, branch="feat/x")
+    world.clock.advance(hours=1)
+    assert await world.service.renew_locks_on_branch(ANA, project_id=PROJECT, branch="feat/x") == 1
+    assert await world.service.renew_locks_on_branch(ANA, project_id=PROJECT, branch="main") == 0
+    lock = next(iter(world.store.rows.values()))
+    assert lock.lease_end == START + dt.timedelta(hours=9)
+
+
+async def test_a_waiter_promoted_inside_a_request_blocks_that_request() -> None:
+    """The waiter granted by lazy expiry gets its session lease extended in the same transaction; the decision
+    that follows must see it as live, or the request would be granted beside it."""
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    waiting = await world.claim(CAI, "src/**", wait=True)
+    assert waiting.outcome is Outcome.QUEUE
+    world.clock.advance(minutes=11)
+    late = await world.claim(ANA, "src/**")
+    assert world.store.rows[held.claim.id].state is ClaimState.EXPIRED
+    assert world.store.rows[waiting.claim.id].state is ClaimState.GRANTED
+    assert late.outcome is Outcome.DENY
+    assert late.conflicts[0].id == waiting.claim.id

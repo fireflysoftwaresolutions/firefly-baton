@@ -1,0 +1,263 @@
+"""Console sign-in through the backend for frontend (C-BE-03, C-BE-04, AB-19)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn
+from baton_server.identity.application.ports import Invitation, TeamMembership
+from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
+from baton_server.identity.domain.organization import Organization, TeamRole
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import OrgRole
+from packages.server.tests.unit.identity.fakes import ConsoleSessions, Members, MemoryIdentity, Organizations
+from packages.server.tests.unit.journal.fakes import MemoryJournal
+from packages.server.tests.unit.shared.clock import START, FixedClock
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+ISSUER = "https://id.example.org/realms/firefly"
+
+
+class Provider:
+    issuer = ISSUER
+    client_id = "baton-console"
+
+    def __init__(self) -> None:
+        self.claims: IdTokenClaims | None = None
+
+    def authorization_url(self, attempt: LoginAttempt, *, redirect_uri: str) -> str:
+        return (
+            f"{ISSUER}/auth?state={attempt.state}&code_challenge={attempt.code_challenge}&redirect_uri={redirect_uri}"
+        )
+
+    async def exchange(self, code: str, *, code_verifier: str, redirect_uri: str) -> IdTokenClaims:
+        assert self.claims is not None
+        return self.claims
+
+
+class Attempts:
+    def __init__(self) -> None:
+        self.rows: dict[str, LoginAttempt] = {}
+
+    async def put(self, attempt: LoginAttempt) -> None:
+        self.rows[attempt.state] = attempt
+
+    async def take(self, state: str) -> LoginAttempt | None:
+        return self.rows.pop(state, None)
+
+
+class Invitations:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Invitation] = {}
+        self.accepted: set[uuid.UUID] = set()
+
+    async def find_open_for(
+        self, org_id: uuid.UUID, *, email: str | None, issuer: str, subject: str
+    ) -> Invitation | None:
+        for invitation in self.rows.values():
+            if invitation.id in self.accepted:
+                continue
+            if invitation.oidc_subject is not None and (invitation.oidc_issuer, invitation.oidc_subject) == (
+                issuer,
+                subject,
+            ):
+                return invitation
+            if invitation.email is not None and invitation.email == email:
+                return invitation
+        return None
+
+    async def add(self, invitation: Invitation) -> None:
+        self.rows[invitation.id] = invitation
+
+    async def accept(self, org_id: uuid.UUID, invitation_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime) -> bool:
+        if invitation_id in self.accepted:
+            return False
+        self.accepted.add(invitation_id)
+        return True
+
+    async def list_open(self, org_id: uuid.UUID, page: PageRequest) -> Page[Invitation]:
+        return Page([i for i in self.rows.values() if i.id not in self.accepted], None)
+
+    async def delete(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> bool:
+        return self.rows.pop(invitation_id, None) is not None
+
+
+class Teams:
+    def __init__(self) -> None:
+        self.memberships: list[TeamMembership] = []
+
+    async def put_member(self, org_id: uuid.UUID, membership: TeamMembership) -> None:
+        self.memberships.append(membership)
+
+
+class World:
+    def __init__(self) -> None:
+        self.clock = FixedClock()
+        self.state = MemoryIdentity()
+        organization, _ = Organization.found(
+            org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
+        )
+        self.organization = organization
+        self.state.organizations[ORG] = organization
+        self.provider = Provider()
+        self.attempts = Attempts()
+        self.invitations = Invitations()
+        self.teams = Teams()
+        store = MemoryJournal()
+        self.journal_store = store
+        journal = Journal(store, self.clock, reader=store, texts=store, text_writer=store)
+
+        async def start_console_session(org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
+            return uuid.uuid4()
+
+        self.service = ConsoleLoginService(
+            self.provider,
+            self.attempts,
+            Organizations(self.state),
+            Members(self.state),
+            self.invitations,
+            self.teams,  # type: ignore[arg-type]
+            ConsoleSessions(self.state),
+            journal,
+            self.clock,
+            start_console_session,
+            redirect_uri="https://baton.example.org/auth/callback",
+        )
+
+    def claims(self, nonce: str, **changes: object) -> IdTokenClaims:
+        values: dict[str, object] = {
+            "issuer": ISSUER,
+            "subject": "sub-ana",
+            "audience": ("baton-console",),
+            "authorized_party": "baton-console",
+            "expires_at": START + dt.timedelta(minutes=5),
+            "nonce": nonce,
+            "auth_time": START,
+            "email": "ana@example.org",
+            "email_verified": True,
+            "name": "Ana",
+        }
+        values.update(changes)
+        return IdTokenClaims(**values)  # type: ignore[arg-type]
+
+    async def sign_in(self, **changes: object) -> SignedIn:
+        url = await self.service.start("/board")
+        state = url.split("state=")[1].split("&")[0]
+        attempt = await self.service.take_attempt(state)
+        self.provider.claims = self.claims(attempt.nonce, **changes)
+        claims = await self.service.redeem(attempt, "code-1")
+        return await self.service.sign_in(ORG, attempt, claims)
+
+
+async def test_the_callback_state_is_single_use() -> None:
+    world = World()
+    url = await world.service.start("/board")
+    state = url.split("state=")[1].split("&")[0]
+    await world.service.take_attempt(state)
+    with pytest.raises(Unauthorized):
+        await world.service.take_attempt(state)
+    with pytest.raises(Unauthorized):
+        await world.service.take_attempt("forged-state")
+
+
+async def test_an_absolute_return_path_is_refused_at_login() -> None:
+    world = World()
+    with pytest.raises(ValidationFailed):
+        await world.service.start("https://evil.test/")
+
+
+async def test_a_wrong_nonce_is_refused() -> None:
+    world = World()
+    url = await world.service.start(None)
+    attempt = await world.service.take_attempt(url.split("state=")[1].split("&")[0])
+    world.provider.claims = world.claims("another-nonce")
+    with pytest.raises(ValidationFailed):
+        await world.service.redeem(attempt, "code-1")
+
+
+async def test_nobody_joins_without_an_invitation() -> None:
+    world = World()
+    with pytest.raises(Forbidden):
+        await world.sign_in()
+
+
+async def test_an_invitation_needs_a_verified_email() -> None:
+    world = World()
+    await world.invitations.add(
+        Invitation(
+            org_id=ORG,
+            id=uuid.uuid4(),
+            org_role=OrgRole.ADMIN,
+            invited_by=uuid.uuid4(),
+            expires_at=START + dt.timedelta(days=7),
+            created_at=START,
+            email="ana@example.org",
+        )
+    )
+    with pytest.raises(Forbidden):
+        await world.sign_in(email_verified=False)
+    assert world.state.members == {}
+    signed = await world.sign_in()
+    assert signed.joined
+    assert signed.return_to == "/board"
+    member = world.state.members[signed.session.member_id]
+    assert member.org_role is OrgRole.ADMIN
+    assert "member.joined" in [e.type for entries in world.journal_store.entries_by_chain.values() for e in entries]
+
+
+async def test_the_bootstrap_admin_joins_as_lead_of_the_default_team() -> None:
+    world = World()
+    await world.invitations.add(
+        Invitation(
+            org_id=ORG,
+            id=uuid.uuid4(),
+            org_role=OrgRole.ADMIN,
+            invited_by=None,
+            expires_at=START + dt.timedelta(days=30),
+            created_at=START,
+            oidc_issuer=ISSUER,
+            oidc_subject="sub-ana",
+        )
+    )
+    signed = await world.sign_in(email_verified=False)
+    assert world.teams.memberships == [
+        TeamMembership(world.organization.default_team_id, signed.session.member_id, TeamRole.LEAD)
+    ]
+    joined = [
+        e for entries in world.journal_store.entries_by_chain.values() for e in entries if e.type == "member.joined"
+    ]
+    assert joined[0].payload == {"via": "bootstrap"}
+
+
+async def test_a_second_sign_in_finds_the_member_and_opens_a_new_session() -> None:
+    world = World()
+    await world.invitations.add(
+        Invitation(
+            org_id=ORG,
+            id=uuid.uuid4(),
+            org_role=OrgRole.MEMBER,
+            invited_by=uuid.uuid4(),
+            expires_at=START + dt.timedelta(days=7),
+            created_at=START,
+            email="ana@example.org",
+        )
+    )
+    first = await world.sign_in()
+    second = await world.sign_in()
+    assert not second.joined
+    assert second.session.member_id == first.session.member_id
+    assert second.session.id != first.session.id
+    assert second.cookie != first.cookie
+
+
+async def test_members_of_the_provider_group_join_the_default_team() -> None:
+    world = World()
+    world.organization.member_auto_join_group = "baton-users"
+    signed = await world.sign_in(groups=("baton-users",))
+    assert signed.joined
+    assert world.teams.memberships[0].role is TeamRole.MEMBER
