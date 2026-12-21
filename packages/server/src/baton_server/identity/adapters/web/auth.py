@@ -18,14 +18,30 @@ from pyfly.cqrs import CommandBus, QueryBus
 from pyfly.cqrs.exceptions import CommandProcessingException
 from pyfly.kernel import PyFlyException
 from pyfly.security import pre_authorize
-from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
+from pyfly.web import (
+    Body,
+    Header,
+    PathVar,
+    QueryParam,
+    Valid,
+    get_mapping,
+    patch_mapping,
+    post_mapping,
+    request_mapping,
+)
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties
-from baton_server.identity.adapters.web.bodies import DeviceApprovalBody, approval_body, device_body, me_body
+from baton_server.identity.adapters.web.bodies import (
+    DeviceApprovalBody,
+    MeUpdateBody,
+    approval_body,
+    device_body,
+    me_body,
+)
 from baton_server.identity.adapters.web.support import AUTHENTICATED, PUBLIC, READ, ask
 from baton_server.identity.application.device_login import DeviceCode, IssuedDeviceToken, OAuthDeviceError
 from baton_server.identity.application.messages import (
@@ -37,10 +53,12 @@ from baton_server.identity.application.messages import (
     PollDeviceToken,
     RequestDeviceCode,
     StartConsoleLogin,
+    UpdateMe,
 )
 from baton_server.identity.application.outbound import ClientNetwork
-from baton_server.identity.application.views import SignedInView
+from baton_server.identity.application.views import MeView, SignedInView
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.versions import etag, parse_if_match
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.problems import unwrap
@@ -89,6 +107,11 @@ async def _send(commands: CommandBus, command: Any) -> Any:
 
 def _oauth_error(error: str, description: str) -> JSONResponse:
     return JSONResponse({"error": error, "error_description": description}, status_code=400, headers=NO_STORE)
+
+
+def _me_answer(view: MeView) -> Answer:
+    version = view.member.version if view.member is not None else 0
+    return Answer(me_body(view), 200, {"ETag": etag(version), "Cache-Control": "no-store"})
 
 
 @rest_controller
@@ -280,3 +303,14 @@ class AuthController:
         csrf = request.cookies.get(self._properties.csrf_cookie_name)
         view = await ask(self._queries, GetMe(current_principal(), csrf))
         return JSONResponse(me_body(view), headers={"Cache-Control": "no-store"})
+
+    @patch_mapping("/v1/me")
+    @pre_authorize(READ)
+    async def update_me(
+        self, request: Request, body: Valid[Body[MeUpdateBody]], if_match: Header[str | None] = None
+    ) -> Response:
+        """Console only (the service refuses every other surface), so an agent never renames its member."""
+        command = UpdateMe(
+            current_principal(), parse_if_match(if_match), display_name=body.display_name, time_zone=body.time_zone
+        )
+        return await self._commands.send(request, command, _me_answer)

@@ -36,6 +36,8 @@ from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.kernel.versions import require_version
 
 OVERSEERS = (OrgRole.ADMIN, OrgRole.AUDITOR)
+# Tokens an agent holds for itself: they change only the agent they call as.
+AGENT_BOUND_KINDS = frozenset({"session", "connector", "oauth"})
 
 
 def _member_scope(principal: Principal, member_id: uuid.UUID | None) -> uuid.UUID | None:
@@ -143,10 +145,13 @@ class DeviceService:
         capabilities: list[str] | None,
         surfaces: list[str] | None,
     ) -> Agent:
-        """The agent's member only (an agent of a service account is changed by nobody here)."""
+        """The agent's member, from the console or the device CLI; a session or connector token changes only the
+        agent it calls as (ADR 0043); an agent of a service account is changed by nobody here."""
         agent = await self._agents.get(principal.org_id, agent_id)
         if agent is None or agent.member_id is None or agent.member_id != principal.member_id:
             raise NotFound("agent")
+        if principal.token_kind in AGENT_BOUND_KINDS and principal.agent_id != agent.id:
+            raise Forbidden("A session or connector token changes only its own agent.")
         previous = agent.version
         require_version(previous, based_on)
         events: list[EntryDraft] = []

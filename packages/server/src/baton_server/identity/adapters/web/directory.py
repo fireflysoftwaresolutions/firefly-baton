@@ -48,7 +48,6 @@ from baton_server.identity.adapters.web.bodies import (
 )
 from baton_server.identity.adapters.web.support import (
     ADMIN,
-    ADMIN_SCOPE,
     READ,
     READ_BY_ADMIN,
     ask,
@@ -184,7 +183,7 @@ class TeamController:
         )
 
     @put_mapping("/{team_id:typeid}/members/{member_id:typeid}")
-    @pre_authorize(ADMIN_SCOPE)
+    @pre_authorize(READ)
     async def add_team_member(
         self, request: Request, team_id: PathVar[str], member_id: PathVar[str], body: Valid[Body[TeamMemberPutBody]]
     ) -> Response:
@@ -197,7 +196,7 @@ class TeamController:
         )
 
     @delete_mapping("/{team_id:typeid}/members/{member_id:typeid}")
-    @pre_authorize(ADMIN_SCOPE)
+    @pre_authorize(READ)
     async def remove_team_member(self, request: Request, team_id: PathVar[str], member_id: PathVar[str]) -> Response:
         command = RemoveTeamMember(
             current_principal(), path_id(team_id, "team", "team"), path_id(member_id, "mbr", "member")
@@ -247,7 +246,7 @@ class MemberController:
         return json_answer(versioned(member_body(member, principal), member.version))
 
     @patch_mapping("/members/{member_id:typeid}")
-    @pre_authorize(ADMIN_SCOPE)
+    @pre_authorize(ADMIN)
     async def update_member(
         self,
         request: Request,

@@ -114,11 +114,7 @@ def baton_settings(baton_database: BatonDatabase, keycloak_server: Keycloak, bat
         oidc_client_id=CONSOLE_CLIENT,
         oidc_client_secret=secret,
     )
-    keycloak_server.update_client(
-        baton_realm,
-        CONSOLE_CLIENT,
-        {"redirectUris": [f"{settings.public_url}/auth/callback"], "webOrigins": [settings.public_url]},
-    )
+    keycloak_server.point_realm_at(baton_realm, settings.public_url)
     return settings
 
 

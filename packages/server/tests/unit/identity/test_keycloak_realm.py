@@ -46,17 +46,33 @@ def test_tokens_are_short_and_refresh_tokens_rotate(realm: dict[str, Any]) -> No
 
 
 def test_every_client_must_use_pkce_s256_and_no_implicit_or_password_grant(realm: dict[str, Any]) -> None:
-    (policy,) = realm["clientPolicies"]["policies"]
+    policy = next(item for item in realm["clientPolicies"]["policies"] if item["name"] == "baton-code-flow")
     assert policy["enabled"] is True
     assert policy["conditions"] == [{"condition": "any-client", "configuration": {}}]
-    (profile,) = realm["clientProfiles"]["profiles"]
+    profile = next(item for item in realm["clientProfiles"]["profiles"] if item["name"] == "baton-code-flow")
     executors = {executor["executor"] for executor in profile["executors"]}
+    assert all(executor["configuration"].get("auto-configure") == "true" for executor in profile["executors"])
     assert {"pkce-enforcer", "reject-implicit-grant", "reject-ropc-grant"} <= executors
     for client in realm["clients"]:
         assert client["attributes"]["pkce.code.challenge.method"] == "S256", client["clientId"]
         assert client["implicitFlowEnabled"] is False
         assert client["directAccessGrantsEnabled"] is False
-        assert client["serviceAccountsEnabled"] is False
+        assert client["serviceAccountsEnabled"] is (client["clientId"] == "baton-resource"), client["clientId"]
+
+
+def test_batons_admin_client_only_views_clients_and_never_gets_the_mcp_audience(realm: dict[str, Any]) -> None:
+    resource = _client(realm, "baton-resource")
+    assert resource["publicClient"] is False
+    assert resource["secret"] == "${BATON_RESOURCE_CLIENT_SECRET}"  # noqa: S105 - the placeholder, not a secret
+    assert resource["standardFlowEnabled"] is False
+    assert resource["redirectUris"] == []
+    assert resource["fullScopeAllowed"] is False
+    assert resource["defaultClientScopes"] == ["basic"]
+    assert resource["optionalClientScopes"] == []
+    (account,) = [user for user in realm["users"] if user.get("serviceAccountClientId") == "baton-resource"]
+    assert account["clientRoles"] == {"realm-management": ["view-clients"]}
+    assert account["realmRoles"] == []
+    assert [user["username"] for user in realm["users"]] == ["service-account-baton-resource"]
 
 
 def test_the_console_client_is_confidential_with_one_exact_redirect_and_no_secret_in_the_file(
@@ -104,9 +120,12 @@ def test_anonymous_registration_is_limited_to_the_vendors_and_baton_scopes(realm
     assert {"consent-required", "scope", "max-clients"} <= set(policies)
     assert int(policies["max-clients"]["config"]["max-clients"][0]) <= 1000
     allowed = set(policies["allowed-client-templates"]["config"]["allowed-client-scopes"])
-    assert allowed == {"baton-mcp", "baton.read", "baton.claims", "baton.work", "baton.ledger", "baton.handoffs",
-                       "baton.inbox", "offline_access"}  # fmt: skip
-    assert policies["allowed-protocol-mappers"]["config"]["allowed-protocol-mapper-types"] == ["oidc-audience-mapper"]
+    assert allowed == {"basic", "baton-mcp", "baton.read", "baton.claims", "baton.work", "baton.ledger",
+                       "baton.handoffs", "baton.inbox", "offline_access"}  # fmt: skip
+    for sub_type in ("anonymous", "authenticated"):
+        mappers = _policies(realm, sub_type)["allowed-protocol-mappers"]
+        assert mappers["config"]["allowed-protocol-mapper-types"] == [], sub_type
+    assert "allowedProtocolMapperTypesForClientAdministrators" not in realm.get("attributes", {})
 
 
 def test_the_groups_claim_reaches_only_the_console(realm: dict[str, Any]) -> None:
@@ -115,3 +134,41 @@ def test_the_groups_claim_reaches_only_the_console(realm: dict[str, Any]) -> Non
     for client in realm["clients"]:
         has_groups = "baton-groups" in client["defaultClientScopes"] + client["optionalClientScopes"]
         assert has_groups == (client["clientId"] == "baton-console")
+
+
+def test_registered_clients_get_the_subject_and_the_mcp_audience_by_default_and_baton_scopes_on_request(
+    realm: dict[str, Any],
+) -> None:
+    assert realm["defaultDefaultClientScopes"] == ["basic", "baton-mcp"]
+    assert set(realm["defaultOptionalClientScopes"]) == {
+        "baton.read", "baton.claims", "baton.work", "baton.ledger", "baton.handoffs", "baton.inbox", "offline_access",
+    }  # fmt: skip
+    basic = next(scope for scope in realm["clientScopes"] if scope["name"] == "basic")
+    assert {mapper["protocolMapper"] for mapper in basic["protocolMappers"]} == {
+        "oidc-sub-mapper",
+        "oidc-usersessionmodel-note-mapper",
+    }
+    for client in realm["clients"]:
+        assert "basic" in client["defaultClientScopes"], client["clientId"]
+        assert ("baton-mcp" in client["defaultClientScopes"]) is (
+            client["clientId"] not in ("baton-console", "baton-resource")
+        ), client["clientId"]
+
+
+def test_every_client_with_the_mcp_audience_is_public_so_none_gets_a_token_of_its_own(realm: dict[str, Any]) -> None:
+    policy = next(
+        item for item in realm["clientPolicies"]["policies"] if item["name"] == "baton-connectors-act-for-people"
+    )
+    assert policy["enabled"] is True
+    # Keycloak applies a policy when any of its conditions holds, so this one has exactly one.
+    assert policy["conditions"] == [
+        {"condition": "client-scopes", "configuration": {"type": "Default", "scopes": ["baton-mcp"]}},
+    ]
+    for client in realm["clients"]:
+        if "baton-mcp" in client["defaultClientScopes"]:
+            assert client["publicClient"] is True, client["clientId"]
+    (profile_name,) = policy["profiles"]
+    profile = next(item for item in realm["clientProfiles"]["profiles"] if item["name"] == profile_name)
+    (executor,) = profile["executors"]
+    assert executor["executor"] == "secure-client-authenticator"
+    assert executor["configuration"]["allowed-client-authenticators"] == ["client-x509"]

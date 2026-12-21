@@ -1,0 +1,187 @@
+"""Authentication of ``/mcp``: a pyfly filter in front of ``BatonAuthenticationFilter`` (contracts/mcp-auth.md,
+ADR 0010, ADR 0028; C-AI-01, C-SE-02, C-SE-03).
+
+For every request under ``/mcp``, before the MCP transport runs:
+
+1. ``Authorization: Bearer btn_…`` is a baton token, resolved by the same ``CallerAuthenticator`` as the REST API;
+   an admin token is refused (ADR 0024). ``Authorization: Bearer <JWT>`` is an access token of the authorization
+   server (``ConnectorJwtAuthentication``), mapped to the member and their connector device. Console cookies are
+   not credentials here.
+2. A missing or refused credential answers 401 with the RFC 9457 problem and the challenge that names the protected
+   resource metadata and the scopes; an expired or revoked sign-in adds ``error="invalid_token"`` and the sentence
+   a chat app shows. A switched-off surface answers 403 ``surface-disabled``.
+3. A ``tools/call`` whose tool needs a scope the caller lacks answers 403 ``insufficient-scope`` with the step-up
+   challenge. The tool comes from ``Mcp-Name`` (2026-07-28) or from the request body (2025-11-25), which is read
+   once, up to the transport's limit, and replayed to the transport.
+4. The caller's ``BatonSecurityContext`` is set on the request and its pyfly request context, and the rest of the
+   chain runs inside it; ``BatonAuthenticationFilter`` leaves ``/mcp`` alone.
+
+The MCP dispatcher checks the principal and the tool's scopes again on every call.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, cast
+
+from pyfly.container import Provider, component
+from pyfly.container.ordering import order
+from pyfly.context.request_context import RequestContext
+from pyfly.security import SecurityContextHolder
+from pyfly.web import OncePerRequestFilter
+from pyfly.web.ports.filter import CallNext
+from starlette.requests import Request
+from starlette.responses import Response
+
+from baton_protocol.problems import ProblemType
+from baton_server.configuration import BatonProperties
+from baton_server.integration.mcp.catalog import Catalog
+from baton_server.integration.mcp.oauth.challenges import scope_required, sign_in_required
+from baton_server.integration.mcp.oauth.metadata import metadata_url
+from baton_server.integration.mcp.oauth.scopes import oauth_scopes_for
+from baton_server.integration.mcp.oauth.tokens import ConnectorJwtAuthentication, TokenRefusedError, looks_like_jwt
+from baton_server.integration.mcp.settings import McpProperties
+from baton_server.shared.kernel.errors import Forbidden, Unauthorized, Unavailable
+from baton_server.shared.kernel.principal import CallerAuthenticator, Principal, Scope
+from baton_server.shared.web.principal import security_context_for
+from baton_server.shared.web.problems import problem_response
+from baton_server.shared.web.security import AUTHENTICATION_ORDER, checked_request_id, client_address, network_of
+
+MCP_PREFIX = "/mcp"
+MCP_AUTHENTICATION_ORDER = AUTHENTICATION_ORDER - 20
+ADMIN_KIND = "admin"
+ADMIN_REFUSED = "Admin tokens are not accepted at /mcp."
+DEFAULT_BODY_LIMIT = 65536
+ENDED = frozenset({ProblemType.TOKEN_EXPIRED, ProblemType.TOKEN_REVOKED, ProblemType.DEVICE_REVOKED})
+
+
+class BodyTooLargeError(Exception):
+    """A request body without a declared length grew past the transport's limit while it was read."""
+
+
+def tool_called(method: str | None, name: str | None, body: bytes | None) -> str | None:
+    """The tool a request calls: from the 2026-07-28 routing headers, else from a JSON-RPC ``tools/call`` body."""
+    if method is not None:
+        return name if method == "tools/call" and name else None
+    if not body:
+        return None
+    try:
+        message = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(message, dict) or cast("dict[str, Any]", message).get("method") != "tools/call":
+        return None
+    params = cast("dict[str, Any]", message).get("params")
+    tool = cast("dict[str, Any]", params).get("name") if isinstance(params, dict) else None
+    return tool if isinstance(tool, str) and tool else None
+
+
+@component
+@order(MCP_AUTHENTICATION_ORDER)
+class McpAuthenticationFilter(OncePerRequestFilter):
+    """Resolves the caller of every ``/mcp`` request and answers the contract's challenges."""
+
+    def __init__(
+        self,
+        authenticator: CallerAuthenticator,
+        properties: BatonProperties,
+        jwts: Provider[ConnectorJwtAuthentication | None],
+        catalog: Provider[Catalog | None],
+        mcp: Provider[McpProperties | None],
+    ) -> None:
+        self._authenticator = authenticator
+        self._metadata_url = metadata_url(properties)
+        self._trusted = properties.trusted_proxy_addresses
+        # Resolved now, so a switched-on but incomplete configuration stops the server at start.
+        self._jwts = jwts.get()
+        self._catalog = catalog
+        self._mcp = mcp
+
+    def should_not_filter(self, request: Any) -> bool:
+        return not str(request.url.path).startswith(MCP_PREFIX)
+
+    async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        request_id = checked_request_id(request)
+        try:
+            principal = await self._authenticate(request, request_id)
+            needed = await self._scopes_needed(request, principal)
+        except Unauthorized as refused:
+            response = problem_response(refused)
+            response.headers["WWW-Authenticate"] = sign_in_required(self._metadata_url, ended=refused.slug in ENDED)
+            return response
+        except (Forbidden, Unavailable) as refused:
+            return problem_response(refused)
+        except BodyTooLargeError:
+            return Response(status_code=413)
+        context = security_context_for(principal)
+        request.state.security_context = context
+        request_context = RequestContext.current()
+        if request_context is not None:
+            request_context.security_context = context
+        if needed:
+            response = problem_response(
+                Forbidden(
+                    f"This tool needs the {' and '.join(scope.value for scope in needed)} scope.",
+                    slug=ProblemType.INSUFFICIENT_SCOPE,
+                )
+            )
+            response.headers["WWW-Authenticate"] = scope_required(self._metadata_url, oauth_scopes_for(needed))
+            return response
+        with SecurityContextHolder.using(context):
+            return cast("Response", await call_next(request))
+
+    async def _authenticate(self, request: Request, request_id: str) -> Principal:
+        authorization = request.headers.get("authorization")
+        if authorization is None:
+            raise Unauthorized("Connect with OAuth, or send a baton token as Authorization: Bearer.")
+        scheme, _, value = authorization.partition(" ")
+        presented = value.strip()
+        if scheme.lower() != "bearer" or not presented:
+            raise Unauthorized("Send the token as Authorization: Bearer.")
+        if presented.startswith("btn_"):
+            principal = await self._authenticator.authenticate_bearer(presented, request_id)
+            if principal.token_kind == ADMIN_KIND:
+                raise Forbidden(ADMIN_REFUSED)
+            return principal
+        jwts = self._jwts
+        if not looks_like_jwt(presented) or jwts is None or not jwts.configured:
+            raise Unauthorized("The bearer token is neither a baton token nor an access token baton accepts.")
+        network = network_of(client_address(request, self._trusted))
+        try:
+            return await jwts.authenticate(presented, request_id, network)
+        except TokenRefusedError as refused:
+            slug = ProblemType.TOKEN_EXPIRED if refused.ended else None
+            raise Unauthorized("The access token is not valid for baton.", slug=slug) from None
+
+    async def _scopes_needed(self, request: Request, principal: Principal) -> tuple[Scope, ...]:
+        """The scopes of the called tool that the caller lacks (none for anything but ``tools/call``)."""
+        if request.method != "POST":
+            return ()
+        catalog = self._catalog.get()
+        if catalog is None:
+            return ()
+        method = request.headers.get("mcp-method")
+        body = None if method is not None else await self._body(request)
+        tool = tool_called(method, request.headers.get("mcp-name"), body)
+        spec = catalog.tool(tool) if tool is not None else None
+        if spec is None:
+            return ()
+        return tuple(scope for scope in spec.scopes if not principal.has_scope(scope))
+
+    async def _body(self, request: Request) -> bytes | None:
+        """The request body, read once up to the transport's limit and kept for the transport to read again.
+
+        None when its declared length is over the limit (the transport answers 413); ``BodyTooLargeError`` when it
+        grows past the limit while it is read."""
+        mcp = self._mcp.get()
+        limit = mcp.max_request_body if mcp is not None else DEFAULT_BODY_LIMIT
+        declared = request.headers.get("content-length")
+        if declared is not None and (not declared.isdigit() or int(declared) > limit):
+            return None
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > limit:
+                raise BodyTooLargeError
+        request.scope["pyfly.request_body"] = bytes(body)
+        return bytes(body)

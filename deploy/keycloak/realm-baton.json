@@ -61,6 +61,135 @@
   ],
   "clientScopes": [
     {
+      "name": "basic",
+      "description": "The subject and the sign-in time of every token (Keycloak's built-in basic scope)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true",
+            "lightweight.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "profile",
+      "description": "The person's name, for the console's ID token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "Your name"
+      },
+      "protocolMappers": [
+        {
+          "name": "full name",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-full-name-mapper",
+          "consentRequired": false,
+          "config": {
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "email",
+      "description": "The person's verified email, for the console's ID token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "Your email address"
+      },
+      "protocolMappers": [
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "email",
+            "claim.name": "email",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "email verified",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "emailVerified",
+            "claim.name": "email_verified",
+            "jsonType.label": "boolean",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "offline_access",
+      "description": "Lets a connector refresh its sign-in while you are away (offline tokens)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true",
+        "consent.screen.text": "Stay connected while you are away"
+      },
+      "protocolMappers": []
+    },
+    {
       "name": "baton-mcp",
       "description": "The audience of baton's MCP endpoint (the canonical resource URI)",
       "protocol": "openid-connect",
@@ -178,10 +307,47 @@
     }
   ],
   "defaultDefaultClientScopes": [
-    "profile",
-    "email"
+    "basic",
+    "baton-mcp"
   ],
-  "defaultOptionalClientScopes": [],
+  "defaultOptionalClientScopes": [
+    "baton.read",
+    "baton.claims",
+    "baton.work",
+    "baton.ledger",
+    "baton.handoffs",
+    "baton.inbox",
+    "offline_access"
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "offline_access",
+        "description": "Offline tokens for connectors that refresh while the person is away"
+      }
+    ]
+  },
+  "scopeMappings": [
+    {
+      "clientScope": "offline_access",
+      "roles": [
+        "offline_access"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-baton-resource",
+      "enabled": true,
+      "serviceAccountClientId": "baton-resource",
+      "realmRoles": [],
+      "clientRoles": {
+        "realm-management": [
+          "view-clients"
+        ]
+      }
+    }
+  ],
   "clients": [
     {
       "clientId": "baton-console",
@@ -195,7 +361,6 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "oauth2DeviceAuthorizationGrantEnabled": false,
       "frontchannelLogout": true,
       "fullScopeAllowed": false,
       "consentRequired": false,
@@ -212,10 +377,39 @@
         "id.token.signed.response.alg": "RS256"
       },
       "defaultClientScopes": [
-        "openid",
+        "basic",
         "profile",
         "email",
         "baton-groups"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "baton-resource",
+      "name": "firefly baton server",
+      "description": "baton's own client for the admin API: reads the redirect URIs of dynamically registered connector clients (view-clients only)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${BATON_RESOURCE_CLIENT_SECRET}",
+      "protocol": "openid-connect",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "frontchannelLogout": false,
+      "fullScopeAllowed": false,
+      "consentRequired": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "use.refresh.tokens": "false",
+        "client_credentials.use_refresh_token": "false",
+        "oauth2.device.authorization.grant.enabled": "false"
+      },
+      "defaultClientScopes": [
+        "basic"
       ],
       "optionalClientScopes": []
     },
@@ -230,7 +424,6 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "oauth2DeviceAuthorizationGrantEnabled": false,
       "frontchannelLogout": true,
       "fullScopeAllowed": false,
       "consentRequired": true,
@@ -249,9 +442,7 @@
         "oauth2.device.authorization.grant.enabled": "false"
       },
       "defaultClientScopes": [
-        "openid",
-        "profile",
-        "email",
+        "basic",
         "baton-mcp"
       ],
       "optionalClientScopes": [
@@ -275,7 +466,6 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "oauth2DeviceAuthorizationGrantEnabled": false,
       "frontchannelLogout": true,
       "fullScopeAllowed": false,
       "consentRequired": false,
@@ -293,9 +483,7 @@
         "oauth2.device.authorization.grant.enabled": "false"
       },
       "defaultClientScopes": [
-        "openid",
-        "profile",
-        "email",
+        "basic",
         "baton-mcp"
       ],
       "optionalClientScopes": [
@@ -319,7 +507,6 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "oauth2DeviceAuthorizationGrantEnabled": false,
       "frontchannelLogout": true,
       "fullScopeAllowed": false,
       "consentRequired": false,
@@ -337,9 +524,7 @@
         "oauth2.device.authorization.grant.enabled": "false"
       },
       "defaultClientScopes": [
-        "openid",
-        "profile",
-        "email",
+        "basic",
         "baton-mcp"
       ],
       "optionalClientScopes": [
@@ -363,7 +548,6 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
-      "oauth2DeviceAuthorizationGrantEnabled": false,
       "frontchannelLogout": true,
       "fullScopeAllowed": false,
       "consentRequired": false,
@@ -382,9 +566,7 @@
         "oauth2.device.authorization.grant.enabled": "false"
       },
       "defaultClientScopes": [
-        "openid",
-        "profile",
-        "email",
+        "basic",
         "baton-mcp"
       ],
       "optionalClientScopes": [
@@ -418,7 +600,24 @@
           },
           {
             "executor": "reject-ropc-grant",
-            "configuration": {}
+            "configuration": {
+              "auto-configure": "true"
+            }
+          }
+        ]
+      },
+      {
+        "name": "baton-no-connector-secret",
+        "description": "A client with the MCP audience cannot authenticate with a secret, so it never gets a token of its own (client credentials)",
+        "executors": [
+          {
+            "executor": "secure-client-authenticator",
+            "configuration": {
+              "allowed-client-authenticators": [
+                "client-x509"
+              ],
+              "default-client-authenticator": "client-x509"
+            }
           }
         ]
       }
@@ -438,6 +637,25 @@
         ],
         "profiles": [
           "baton-code-flow"
+        ]
+      },
+      {
+        "name": "baton-connectors-act-for-people",
+        "description": "Every client with the MCP audience acts for the person who signed in: public with PKCE, never a token of its own",
+        "enabled": true,
+        "conditions": [
+          {
+            "condition": "client-scopes",
+            "configuration": {
+              "type": "Default",
+              "scopes": [
+                "baton-mcp"
+              ]
+            }
+          }
+        ],
+        "profiles": [
+          "baton-no-connector-secret"
         ]
       }
     ]
@@ -491,6 +709,7 @@
         "subType": "anonymous",
         "config": {
           "allowed-client-scopes": [
+            "basic",
             "baton-mcp",
             "baton.read",
             "baton.claims",
@@ -510,9 +729,7 @@
         "providerId": "allowed-protocol-mappers",
         "subType": "anonymous",
         "config": {
-          "allowed-protocol-mapper-types": [
-            "oidc-audience-mapper"
-          ]
+          "allowed-protocol-mapper-types": []
         }
       },
       {
@@ -521,6 +738,7 @@
         "subType": "authenticated",
         "config": {
           "allowed-client-scopes": [
+            "basic",
             "baton-mcp",
             "baton.read",
             "baton.claims",
@@ -540,9 +758,7 @@
         "providerId": "allowed-protocol-mappers",
         "subType": "authenticated",
         "config": {
-          "allowed-protocol-mapper-types": [
-            "oidc-audience-mapper"
-          ]
+          "allowed-protocol-mapper-types": []
         }
       }
     ],

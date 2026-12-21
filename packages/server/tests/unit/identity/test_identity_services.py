@@ -12,7 +12,7 @@ from baton_server.identity.application.outbound import ClientNetwork
 from baton_server.identity.application.tokens import TokenService
 from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.device_login import ApprovalNeedsFreshSignIn, PollAnswer
-from baton_server.identity.domain.events import DeviceCompromised
+from baton_server.identity.domain.events import DeviceCompromised, DeviceRegistered
 from baton_server.identity.domain.organization import MemberStatus, Organization
 from baton_server.identity.domain.tokens import AGENT_SCOPES, TokenKind, generate_token, new_token
 from baton_server.journal.application.api import Journal
@@ -57,6 +57,7 @@ class World:
         self.facts = FactBus()
         self.published: list[object] = []
         self.facts.subscribe(DeviceCompromised, self._capture)
+        self.facts.subscribe(DeviceRegistered, self._capture)
         organization, _ = Organization.found(
             org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
         )
@@ -92,6 +93,7 @@ class World:
             self.limiter,
             self.clock,
             BatonProperties(profile="test", public_url="https://baton.example"),
+            self.facts,
         )
         self.token_service = TokenService(
             self.tokens,
@@ -139,6 +141,20 @@ class World:
         authorization, answer = await self.device_login.poll(code.device_code)
         assert answer is PollAnswer.ISSUE
         return (await self.device_login.issue(authorization.device_code_hash)).access_token
+
+
+async def test_a_new_device_is_announced_to_its_member_once_and_a_second_login_is_not() -> None:
+    world = World()
+    await world.login()
+    await world.login()
+
+    registered = [fact for fact in world.published if isinstance(fact, DeviceRegistered)]
+    (device,) = world.state.devices.values()
+    assert registered == [
+        DeviceRegistered(
+            org_id=ORG, member_id=ANA, device_id=device.id, kind="local", host="linux", network="192.0.2.0/24"
+        )
+    ]
 
 
 async def test_a_malformed_token_is_refused_without_a_lookup() -> None:

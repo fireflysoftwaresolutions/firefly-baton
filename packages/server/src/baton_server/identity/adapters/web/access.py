@@ -53,7 +53,7 @@ from baton_server.identity.adapters.web.bodies import (
     token_secret_body,
     unique_scopes,
 )
-from baton_server.identity.adapters.web.support import ADMIN, ADMIN_SCOPE, READ, ask, json_answer, versioned
+from baton_server.identity.adapters.web.support import ADMIN, ADMIN_SCOPE, READ, WORK, ask, json_answer, versioned
 from baton_server.identity.application.accounts import DelegationView
 from baton_server.identity.application.api import IdentityApi
 from baton_server.identity.application.messages import (
@@ -245,7 +245,7 @@ class DeviceController:
         return JSONResponse(page_body(page, lambda agent: agent_body(agent, members)))
 
     @patch_mapping("/agents/{agent_id:typeid}")
-    @pre_authorize(READ)
+    @pre_authorize(WORK)
     async def update_agent(
         self,
         request: Request,

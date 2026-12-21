@@ -24,6 +24,7 @@ from baton_server.shared.web.problems import unwrap
 PUBLIC = "permitAll"
 AUTHENTICATED = scope_expression()
 READ = scope_expression(Scope.READ)
+WORK = scope_expression(Scope.WORK)
 ADMIN_SCOPE = scope_expression(Scope.ADMIN)
 """``admin`` scope for an operation whose role is not exactly ``admin`` (``admin or team lead``)."""
 ADMIN = f"{ADMIN_SCOPE} and hasPermission('{ADMIN_ROLE_PERMISSION}')"

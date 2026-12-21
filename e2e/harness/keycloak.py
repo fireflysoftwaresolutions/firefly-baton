@@ -77,6 +77,34 @@ def pkce_pair() -> tuple[str, str]:
 
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]"})
+# The origin an imported realm names until ``point_realm_at`` gives it the server's own.
+PLACEHOLDER_ORIGIN = "http://127.0.0.1:9"
+_PLACEHOLDER = re.compile(r"\$\{([A-Z][A-Z0-9_]*)\}")
+
+
+def realm_with_values(document: Any, public_url: str) -> Any:
+    """``document`` with ``${BATON_PUBLIC_URL}`` replaced by ``public_url`` and each ``${NAME_SECRET}`` by one random
+    secret per name, in every string; any other placeholder is an error (the realm would name it literally)."""
+    secrets_by_name: dict[str, str] = {}
+
+    def value(found: re.Match[str]) -> str:
+        name = found.group(1)
+        if name == "BATON_PUBLIC_URL":
+            return public_url.rstrip("/")
+        if name.endswith("_SECRET"):
+            return secrets_by_name.setdefault(name, secrets.token_urlsafe(32))
+        raise ValueError(f"realm-baton.json names ${{{name}}}, which the harness does not fill")
+
+    def fill(node: Any) -> Any:
+        if isinstance(node, str):
+            return _PLACEHOLDER.sub(value, node)
+        if isinstance(node, list):
+            return [fill(item) for item in node]
+        if isinstance(node, dict):
+            return {key: fill(item) for key, item in node.items()}
+        return node
+
+    return fill(document)
 
 
 class _LoopbackIsSecure(DefaultCookiePolicy):
@@ -179,11 +207,29 @@ class Keycloak:
             admin.post("", json=dict(representation)).raise_for_status()
         return str(representation["realm"])
 
-    def import_baton_realm(self) -> str:
-        """Create the realm of ``deploy/keycloak/realm-baton.json``; returns its name."""
+    def import_baton_realm(self, public_url: str = PLACEHOLDER_ORIGIN) -> str:
+        """Create the realm of ``deploy/keycloak/realm-baton.json`` with its placeholders filled, as ``kc.sh import``
+        fills them from the environment (the admin API takes the file literally): ``${BATON_PUBLIC_URL}`` is
+        ``public_url`` and every ``${…_SECRET}`` a fresh random secret. Returns the realm's name."""
         if not KEYCLOAK_REALM.is_file():
             raise FeatureMissingError("deploy/keycloak/realm-baton.json: the baton realm is not built yet")
-        return self.create_realm(json.loads(KEYCLOAK_REALM.read_text(encoding="utf-8")))
+        return self.create_realm(realm_with_values(json.loads(KEYCLOAK_REALM.read_text(encoding="utf-8")), public_url))
+
+    def point_realm_at(self, realm: str, public_url: str) -> None:
+        """Make the realm serve the baton server at ``public_url``: the audience of the ``baton-mcp`` scope, and the
+        console client's redirect and web origin."""
+        with self._admin_client() as admin:
+            scopes = admin.get(f"/{realm}/client-scopes").raise_for_status().json()
+            scope = next(item for item in scopes if item["name"] == "baton-mcp")
+            for mapper in scope.get("protocolMappers", []):
+                if mapper["protocolMapper"] == "oidc-audience-mapper":
+                    mapper["config"]["included.custom.audience"] = f"{public_url}/mcp"
+                    admin.put(
+                        f"/{realm}/client-scopes/{scope['id']}/protocol-mappers/models/{mapper['id']}", json=mapper
+                    ).raise_for_status()
+        self.update_client(
+            realm, "baton-console", {"redirectUris": [f"{public_url}/auth/callback"], "webOrigins": [public_url]}
+        )
 
     def create_client(self, realm: str, representation: Mapping[str, Any]) -> str:
         with self._admin_client() as admin:

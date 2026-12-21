@@ -19,15 +19,28 @@ docker compose -f deploy/compose/compose.yaml down --volumes             # stop 
 | Service | Address | Credentials | Data |
 | --- | --- | --- | --- |
 | PostgreSQL 17 | `127.0.0.1:5432`, database `baton` | user `baton`, password `POSTGRES_PASSWORD` in `.runtime/postgres.env` | volume `firefly-baton_postgres-data` |
-| Keycloak 26.8 (development mode) | `http://localhost:8080` | user `admin`, password `KC_BOOTSTRAP_ADMIN_PASSWORD` in `.runtime/keycloak.env` | volume `firefly-baton_keycloak-data` |
+| Keycloak 26.8 (development mode) with the `baton` realm | `http://localhost:8080`, realm `http://localhost:8080/realms/baton` | user `admin`, password `KC_BOOTSTRAP_ADMIN_PASSWORD` in `.runtime/keycloak.env` | volume `firefly-baton_keycloak-data` |
 
 Both listen on `127.0.0.1` only. Set `BATON_POSTGRES_PORT` or `BATON_KEYCLOAK_PORT` to use other host ports.
 
+Keycloak imports [`deploy/keycloak/realm-baton.json`](../keycloak/README.md) at its first start (`--import-realm`)
+and fills its placeholders from `.runtime/keycloak.env`; a realm that exists already is kept, so after changing the
+realm file run `down --volumes` and start again. The baton server runs outside the stack, on
+`http://127.0.0.1:8000` (Keycloak has 8080), with the settings in `.runtime/server.env`:
+
+```bash
+set -a; . deploy/compose/.runtime/server.env; set +a
+uv run baton-server
+```
+
 ## Secrets
 
-No secret is committed. `tools/compose_secrets.py` generates random passwords into `.runtime/`, which git
-ignores, with permissions for your user only. It keeps existing files, because PostgreSQL and Keycloak keep the
-password they first started with; `--force` replaces them, after `down --volumes`.
+No secret is committed. `tools/compose_secrets.py` generates random passwords and client secrets into
+`.runtime/`, which git ignores, with permissions for your user only: `postgres.env`, `keycloak.env` (the admin
+password, `BATON_PUBLIC_URL` and the realm's two client secrets) and `server.env` (the same client secrets under
+the server's `PYFLY_BATON_*` names). It keeps existing values, because PostgreSQL and Keycloak keep the password
+they first started with, and adds only what a file lacks; `--force` replaces everything, after `down --volumes`.
+`--public-url` sets another origin for the server.
 
 ## See also
 

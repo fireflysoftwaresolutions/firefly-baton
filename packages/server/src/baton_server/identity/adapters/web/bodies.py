@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
@@ -129,6 +129,19 @@ class MemberUpdateBody(_Body):
     org_role: RoleName | None = None
     display_name: str | None = Field(default=None, min_length=1, max_length=120)
     time_zone: str | None = Field(default=None, min_length=1, max_length=60)
+
+
+class MeUpdateBody(_Body):
+    """``MeUpdate``: only the member's own name and time zone; never the organization role (ADR 0042)."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    time_zone: str | None = Field(default=None, min_length=1, max_length=60)
+
+    @model_validator(mode="after")
+    def _something(self) -> Self:
+        if self.display_name is None and self.time_zone is None:
+            raise ValueError("name display_name or time_zone")
+        return self
 
 
 class MemberDeactivateBody(_Body):
@@ -449,6 +462,7 @@ def me_body(view: MeView) -> Json:
             "session_expires_at": _time(console.expires_at) if console is not None else None,
             "session_idle_expires_at": _time(console.idle_expires_at) if console is not None else None,
             "admin_until": _time(view.admin_until),
+            "recent_sign_in_until": _time(console.step_up_until()) if console is not None else None,
         },
         "csrf_token": view.csrf_token,
     }

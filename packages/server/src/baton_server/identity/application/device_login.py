@@ -35,6 +35,7 @@ from baton_server.identity.domain.device_login import (
     proposed_device_name,
 )
 from baton_server.identity.domain.devices import Device
+from baton_server.identity.domain.events import DeviceRegistered
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.tokens import AGENT_SCOPES, RevocationReason, TokenKind, generate_token, new_token
 from baton_server.journal.application.api import Journal
@@ -49,6 +50,7 @@ from baton_server.shared.kernel.errors import (
     with_aftermath,
 )
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
+from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
 
@@ -98,6 +100,7 @@ class DeviceLoginService:
         limiter: RateLimiter,
         clock: DatabaseClock,
         properties: BatonProperties,
+        facts: FactPublisher,
     ) -> None:
         self._authorizations = authorizations
         self._organizations = organizations
@@ -108,6 +111,7 @@ class DeviceLoginService:
         self._limiter = limiter
         self._clock = clock
         self._verification_uri = properties.device_verification_uri
+        self._facts = facts
 
     async def request_code(
         self,
@@ -250,6 +254,7 @@ class DeviceLoginService:
             raise OAuthDeviceError("access_denied", "The approving membership is not active.")
         now = await self._clock.now()
         events: list[EntryDraft] = []
+        created: Device | None = None
         admin = authorization.purpose == "admin"
         device = await self._devices.find_by_install(org_id, member_id, authorization.install_id_hash)
         if admin:
@@ -275,6 +280,7 @@ class DeviceLoginService:
             )
             await self._devices.add(device)
             events.extend(registered)
+            created = device
         secret = generate_token(TokenKind.ADMIN if admin else TokenKind.DEVICE)
         token = new_token(
             org_id=org_id,
@@ -291,6 +297,17 @@ class DeviceLoginService:
         await self._authorizations.save(authorization)
         attribution = Attribution(org_id=org_id, trust=TrustLevel.DEVICE_CLI, member_id=member_id, device_id=device.id)
         await self._journal.record(org_id, ChainRef.organization(org_id), events, attribution)
+        if created is not None:
+            await self._facts.publish(
+                DeviceRegistered(
+                    org_id=org_id,
+                    member_id=member_id,
+                    device_id=created.id,
+                    kind=created.kind.value,
+                    host=created.platform,
+                    network=authorization.ip_network,
+                )
+            )
         return IssuedDeviceToken(
             access_token=secret.plaintext,
             expires_in=int((token.expires_at - now).total_seconds()),

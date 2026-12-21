@@ -12,7 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 import uuid
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Hashable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,6 +50,8 @@ from baton_server.shared.kernel.principal import (
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 
 CACHE_SECONDS = 2.0
+# Connector principals kept per replica at most; the oldest go first (each lives two seconds anyway).
+MAX_CONNECTOR_ENTRIES = 10_000
 USE_RECORD_INTERVAL = dt.timedelta(minutes=1)
 
 TRUST_OF_KIND = {
@@ -93,6 +95,8 @@ class PrincipalCache:
         self._by_hash: dict[bytes, _Cached] = {}
         self._hash_by_token: dict[uuid.UUID, bytes] = {}
         self._hashes_by_member: dict[tuple[uuid.UUID, uuid.UUID], set[bytes]] = {}
+        self._connectors: dict[Hashable, tuple[Principal, float]] = {}
+        self._connectors_by_member: dict[tuple[uuid.UUID, uuid.UUID], set[Hashable]] = {}
 
     def get(self, token_hash: bytes) -> Principal | None:
         cached = self._by_hash.get(token_hash)
@@ -127,6 +131,30 @@ class PrincipalCache:
     def evict_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> None:
         for token_hash in self._hashes_by_member.pop((org_id, member_id), set()):
             self._drop(token_hash)
+        for key in self._connectors_by_member.pop((org_id, member_id), set()):
+            self._connectors.pop(key, None)
+
+    def get_connector(self, key: Hashable) -> Principal | None:
+        """A connector sign-in's principal (``ConnectorTokenAuthenticator``), for two seconds after it was resolved."""
+        cached = self._connectors.get(key)
+        if cached is None:
+            return None
+        principal, at = cached
+        if self._monotonic() - at >= self._seconds:
+            self._connectors.pop(key, None)
+            return None
+        return principal
+
+    def put_connector(self, key: Hashable, principal: Principal) -> None:
+        if len(self._connectors) >= MAX_CONNECTOR_ENTRIES:
+            now = self._monotonic()
+            for stale in [k for k, (_, at) in self._connectors.items() if now - at >= self._seconds]:
+                self._connectors.pop(stale, None)
+            if len(self._connectors) >= MAX_CONNECTOR_ENTRIES:
+                self._connectors.pop(next(iter(self._connectors)))
+        self._connectors[key] = (principal, self._monotonic())
+        if principal.member_id is not None:
+            self._connectors_by_member.setdefault((principal.org_id, principal.member_id), set()).add(key)
 
 
 async def _in_unit[T](
@@ -353,6 +381,17 @@ async def revoke_family(
             DeviceCompromised(org_id=token.org_id, device_id=token.device_id, member_id=token.subject_member_id)
         )
     return len(ids)
+
+
+def require_recent_sign_in(principal: Principal, now: dt.datetime) -> None:
+    """Writes that need a fresh sign-in but not the admin role (a maintainer's project policy or project playbook,
+    D119, D128): the console session signed in under 15 minutes ago, or the one-hour admin token; never a token an
+    agent holds."""
+    if not principal.stepped_up(now):
+        raise Forbidden(
+            "Sign in again in the console to do this.",
+            slug=ProblemType.RECENT_SIGN_IN_REQUIRED,
+        )
 
 
 def require_step_up(principal: Principal, now: dt.datetime) -> None:

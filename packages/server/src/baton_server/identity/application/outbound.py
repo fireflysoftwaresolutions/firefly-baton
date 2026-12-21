@@ -1,7 +1,7 @@
-"""Outbound ports of the identity context: the OIDC provider, the execution session behind a console sign-in, the
-rate limits of the device flow and the client network of a request. The provider is implemented in
-``identity.adapters.oidc``; the console session starter is execution's ``SessionService``; the limiter is
-``identity.application.limits``."""
+"""Outbound ports of the identity context: the OIDC provider, the authorization server's client directory, the
+execution session behind a console sign-in, the rate limits of the device flow and the client network of a request.
+The provider and the client directory are implemented in ``identity.adapters.oidc``; the console session starter is
+execution's ``SessionService``; the limiter is ``identity.application.limits``."""
 
 from __future__ import annotations
 
@@ -32,6 +32,13 @@ class OidcProvider(Protocol):
 
     @property
     def client_id(self) -> str: ...
+
+
+class ConnectorClientDirectory(Protocol):
+    async def redirect_uris(self, client_id: str) -> tuple[str, ...] | None:
+        """The redirect URIs the authorization server holds for a client registered at it (the vendor of a dynamically
+        registered connector), or None when it knows no such client or no directory is configured."""
+        ...
 
 
 class ConsoleSessionStarter(Protocol):

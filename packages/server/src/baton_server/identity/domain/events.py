@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from dataclasses import dataclass
 
@@ -43,4 +44,39 @@ class MemberDeactivated:
     handoff_id: uuid.UUID
 
 
-IdentityFact = SessionTokensRevoked | DeviceRevoked | DeviceCompromised | MemberDeactivated
+@dataclass(frozen=True, slots=True)
+class DeviceRegistered:
+    """A member's new device: a local device after a device login approval (C-BE-05) or an OAuth connector at its
+    first call (C-BE-06). The inbox gives the member a notice with a link to revoke it.
+
+    ``kind`` is the device kind (``local`` or ``connector``); ``host`` the connector's host (``claude-ai``,
+    ``chatgpt``, …) or the local device's platform; ``network`` the requester's /24 or /48 when known.
+    """
+
+    org_id: uuid.UUID
+    member_id: uuid.UUID
+    device_id: uuid.UUID
+    kind: str
+    host: str | None
+    network: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorTokenExpiring:
+    """A connector header token ends within 7 days (D62): the inbox tells its member to issue a new one."""
+
+    org_id: uuid.UUID
+    member_id: uuid.UUID
+    device_id: uuid.UUID
+    token_id: uuid.UUID
+    expires_at: dt.datetime
+
+
+IdentityFact = (
+    SessionTokensRevoked
+    | DeviceRevoked
+    | DeviceCompromised
+    | MemberDeactivated
+    | DeviceRegistered
+    | ConnectorTokenExpiring
+)

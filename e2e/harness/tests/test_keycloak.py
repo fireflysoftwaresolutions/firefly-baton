@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 
 import httpx
 import pytest
 
-from e2e.harness.keycloak import Keycloak, Person
+from e2e.harness.keycloak import Keycloak, Person, realm_with_values
+from e2e.harness.paths import KEYCLOAK_REALM
 
 REDIRECT = "http://127.0.0.1:9/callback"
 
@@ -83,3 +85,24 @@ def test_a_confidential_client_exchanges_its_code_only_with_its_secret(
             person=ana,
             client_secret=secrets.token_urlsafe(12),
         )
+
+
+def test_the_baton_realm_is_filled_as_kc_sh_import_fills_it() -> None:
+    document = json.loads(KEYCLOAK_REALM.read_text(encoding="utf-8"))
+
+    filled = realm_with_values(document, "http://127.0.0.1:8123/")
+
+    text = json.dumps(filled)
+    console = next(client for client in filled["clients"] if client["clientId"] == "baton-console")
+    resource = next(client for client in filled["clients"] if client["clientId"] == "baton-resource")
+    assert "${BATON_" not in text
+    assert "${username}" in text  # Keycloak's own message keys stay as they are
+    assert console["redirectUris"] == ["http://127.0.0.1:8123/auth/callback"]
+    assert len(console["secret"]) >= 40
+    assert resource["secret"] not in (console["secret"], "")
+    assert '"included.custom.audience": "http://127.0.0.1:8123/mcp"' in text
+
+
+def test_a_placeholder_the_harness_cannot_fill_is_an_error() -> None:
+    with pytest.raises(ValueError, match="BATON_SOMETHING"):
+        realm_with_values({"value": "${BATON_SOMETHING}"}, "http://127.0.0.1:1")

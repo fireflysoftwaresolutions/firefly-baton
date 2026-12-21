@@ -137,6 +137,16 @@ class UpdateMember(Command[Member]):
 
 
 @dataclass(frozen=True)
+class UpdateMe(Command[MeView]):
+    """updateMe: the caller's own name and time zone, from the console (ADR 0042)."""
+
+    principal: Principal
+    based_on: int | None
+    display_name: str | None = None
+    time_zone: str | None = None
+
+
+@dataclass(frozen=True)
 class DeactivateMember(Command[Member]):
     principal: Principal
     member_id: uuid.UUID

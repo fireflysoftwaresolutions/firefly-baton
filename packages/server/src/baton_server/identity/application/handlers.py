@@ -70,6 +70,7 @@ from baton_server.identity.application.messages import (
     StartConsoleLogin,
     UpdateAgent,
     UpdateDevice,
+    UpdateMe,
     UpdateMember,
     UpdateOrganization,
     UpdateServiceAccount,
@@ -101,7 +102,7 @@ from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import Token
 from baton_server.shared.kernel.errors import Forbidden, NotFound, Unauthorized
 from baton_server.shared.kernel.pagination import Page
-from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 
 
@@ -136,7 +137,11 @@ class GetMeHandler(QueryHandler[GetMe, MeView]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetMe) -> MeView:
-        principal = query.principal
+        return await self.view(query.principal, query.csrf)
+
+    async def view(self, principal: Principal, csrf_cookie: str | None) -> MeView:
+        """The caller as ``getMe`` and ``updateMe`` answer it, in the open unit."""
+        query = GetMe(principal, csrf_cookie)
         organization = await self._organizations.get(principal.org_id)
         if organization is None:
             raise NotFound("organization")
@@ -295,6 +300,26 @@ class GetMemberHandler(QueryHandler[GetMember, Member]):
     @transactional(read_only=True)
     async def do_handle(self, query: GetMember) -> Member:
         return await self._members.get(query.principal, query.member_id)
+
+
+@command_handler
+@service
+class UpdateMeHandler(CommandHandler[UpdateMe, MeView]):
+    def __init__(self, members: MemberService, me: GetMeHandler) -> None:
+        super().__init__()
+        self._members = members
+        self._me = me
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateMe) -> MeView:
+        await self._members.update_me(
+            command.principal,
+            based_on=command.based_on,
+            display_name=command.display_name,
+            time_zone=command.time_zone,
+        )
+        # The answer is kept for idempotent replays, so it never carries the console's CSRF value.
+        return await self._me.view(command.principal, None)
 
 
 @command_handler

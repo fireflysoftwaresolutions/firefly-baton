@@ -4,29 +4,34 @@ console (C-BE-03), refused approvals that still count (C-BE-05), connector heade
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import uuid
 
 import pytest
 
+from baton_protocol.problems import ProblemType
 from baton_server.identity.application.accounts import DelegationService, ServiceAccountService
-from baton_server.identity.application.authentication import console_principal
+from baton_server.identity.application.authentication import console_principal, require_recent_sign_in
 from baton_server.identity.application.devices import DeviceService
 from baton_server.identity.application.history import HistoryAccess
 from baton_server.identity.application.outbound import ClientNetwork
 from baton_server.identity.application.people import InvitationService, MemberService, TeamService
 from baton_server.identity.domain.accounts import ServiceAccount
 from baton_server.identity.domain.console import ConsoleSession, IdTokenClaims, check_id_token, signed_in_at
-from baton_server.identity.domain.devices import ConnectorAuth, Device
+from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device
 from baton_server.identity.domain.events import MemberDeactivated
 from baton_server.identity.domain.history import HistoryOperation
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.identity.domain.teams import Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import TokenKind
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import (
     Conflict,
     Forbidden,
     NotFound,
+    StaleVersion,
+    TransitionNotAllowed,
     Unauthorized,
     ValidationFailed,
     aftermath_of,
@@ -117,6 +122,14 @@ class Directory(World):
         )
         self.state.members[member_id].org_role = role
         return console_principal(session, role)
+
+    def profile_changes(self) -> list[object]:
+        return [
+            entry.payload
+            for entries in self.journal_store.entries_by_chain.values()
+            for entry in entries
+            if entry.type == "member.profile_changed"
+        ]
 
     def fresh_admin(self) -> Principal:
         return self.as_member(ANA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1))
@@ -416,15 +429,61 @@ async def test_a_role_change_needs_a_fresh_admin_sign_in_and_spares_the_last_adm
         await world.member_service.update(world.fresh_admin(), ANA, based_on=1, org_role=OrgRole.MEMBER)
 
 
-async def test_a_member_changes_their_own_name_but_not_their_role() -> None:
+async def test_a_member_changes_their_own_name_in_the_console_and_never_through_update_member() -> None:
     world = Directory()
     own = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=2))
-    renamed = await world.member_service.update(
-        own, BEA, based_on=1, display_name="Bea  Ruiz", time_zone="Europe/Madrid"
-    )
+
+    renamed = await world.member_service.update_me(own, based_on=1, display_name="Bea  Ruiz", time_zone="Europe/Madrid")
+
     assert (renamed.display_name, renamed.time_zone) == ("Bea Ruiz", "Europe/Madrid")
+    assert world.profile_changes() == [{"changed": ["display_name", "time_zone"]}]
+    with pytest.raises(Forbidden):
+        await world.member_service.update(own, BEA, based_on=renamed.version, display_name="Bea")
     with pytest.raises(Forbidden):
         await world.member_service.update(own, BEA, based_on=renamed.version, org_role=OrgRole.ADMIN)
+
+
+async def test_an_agent_never_renames_its_member() -> None:
+    world = Directory()
+    console = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=2))
+    agent = dataclasses.replace(console, surface=Surface.LOCAL, trust=TrustLevel.DEVICE_HOOK, console_session_id=None)
+
+    with pytest.raises(Forbidden, match="console"):
+        await world.member_service.update_me(agent, based_on=1, display_name="Mallory", time_zone=None)
+    assert world.state.members[BEA].display_name != "Mallory"
+
+
+async def test_update_me_checks_the_version_and_journals_only_field_names() -> None:
+    world = Directory()
+    own = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=2))
+
+    with pytest.raises(StaleVersion):
+        await world.member_service.update_me(own, based_on=7, display_name="Bea Ruiz", time_zone=None)
+    await world.member_service.update_me(own, based_on=1, display_name="Bea Ruiz", time_zone=None)
+    unchanged = await world.member_service.update_me(own, based_on=2, display_name="Bea Ruiz", time_zone=None)
+
+    assert unchanged.version == 2
+    assert world.profile_changes() == [{"changed": ["display_name"]}]
+
+
+async def test_an_inactive_member_cannot_change_their_profile() -> None:
+    world = Directory()
+    own = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=2))
+    world.state.members[BEA].status = MemberStatus.DEACTIVATED
+
+    with pytest.raises(TransitionNotAllowed):
+        await world.member_service.update_me(own, based_on=1, display_name="Bea Ruiz", time_zone=None)
+
+
+async def test_an_admin_changes_another_members_profile_only_after_a_fresh_sign_in() -> None:
+    world = Directory()
+
+    with pytest.raises(Forbidden) as stale:
+        await world.member_service.update(world.stale_admin(), BEA, based_on=1, display_name="Bea Ruiz")
+    changed = await world.member_service.update(world.fresh_admin(), BEA, based_on=1, display_name="Bea Ruiz")
+
+    assert stale.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+    assert changed.display_name == "Bea Ruiz"
 
 
 async def test_deactivation_ends_tokens_and_names_the_successor() -> None:
@@ -476,6 +535,67 @@ async def test_a_placeholder_merges_into_an_active_person_once() -> None:
     assert world.references.moves == [(placeholder.id, BEA)]
     with pytest.raises(Conflict, match="placeholder"):
         await world.member_service.merge(world.fresh_admin(), placeholder.id, into_id=BEA, reason="the import of May")
+
+
+def _team_with_lead(world: Directory) -> Team:
+    team = Team(ORG, uuid.uuid4(), "Core", START)
+    world.state.teams[team.id] = team
+    world.state.memberships[(team.id, ANA)] = TeamMembership(team.id, ANA, TeamRole.LEAD, START)
+    return team
+
+
+async def test_a_team_lead_acts_on_their_team_only_from_the_console() -> None:
+    world = Directory()
+    team = _team_with_lead(world)
+    console = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
+    agent = dataclasses.replace(console, surface=Surface.LOCAL, trust=TrustLevel.DEVICE_HOOK, console_session_id=None)
+
+    with pytest.raises(Forbidden, match="console"):
+        await world.team_service.put_member(agent, team.id, BEA, TeamRole.MEMBER)
+    added = await world.team_service.put_member(console, team.id, BEA, TeamRole.MEMBER)
+
+    assert added.role is TeamRole.MEMBER
+
+
+async def test_an_admin_changes_any_team_after_a_fresh_sign_in_only() -> None:
+    world = Directory()
+    team = _team_with_lead(world)
+
+    with pytest.raises(Forbidden) as stale:
+        await world.team_service.put_member(world.as_member(BEA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=20)),
+                                            team.id, BEA, TeamRole.LEAD)  # fmt: skip
+    made = await world.team_service.put_member(
+        world.as_member(BEA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1)), team.id, BEA, TeamRole.LEAD
+    )
+
+    assert stale.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+    assert made.role is TeamRole.LEAD
+
+
+async def test_a_lead_may_leave_their_team_but_not_remove_another_lead() -> None:
+    world = Directory()
+    team = _team_with_lead(world)
+    world.state.memberships[(team.id, BEA)] = TeamMembership(team.id, BEA, TeamRole.LEAD, START)
+    ana = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
+
+    with pytest.raises(Forbidden, match="lead"):
+        await world.team_service.remove_member(ana, team.id, BEA)
+    await world.team_service.remove_member(ana, team.id, ANA)
+
+    assert (team.id, ANA) not in world.state.memberships
+
+
+async def test_archived_teams_and_inactive_people_answer_409() -> None:
+    world = Directory()
+    team = _team_with_lead(world)
+    admin = world.as_member(BEA, OrgRole.ADMIN, signed_in=dt.timedelta(minutes=1))
+    world.state.members[ANA].status = MemberStatus.DEACTIVATED
+
+    with pytest.raises(TransitionNotAllowed):
+        await world.team_service.put_member(admin, team.id, ANA, TeamRole.MEMBER)
+    team.archived_at = START
+    with pytest.raises(TransitionNotAllowed):
+        await world.team_service.put_member(admin, team.id, BEA, TeamRole.MEMBER)
 
 
 async def test_a_team_lead_adds_members_but_never_makes_a_lead() -> None:
@@ -549,3 +669,44 @@ async def test_revoking_another_members_device_needs_a_fresh_admin_sign_in() -> 
 
 def _network() -> ClientNetwork:
     return ClientNetwork(None, None, None)
+
+
+async def test_a_session_token_changes_only_the_agent_it_calls_as() -> None:
+    world = Directory()
+    own, _ = Agent.register(
+        org_id=ORG, agent_id=uuid.uuid4(), host_kind="claude-code", label="", now=START, member_id=ANA
+    )
+    other, _ = Agent.register(org_id=ORG, agent_id=uuid.uuid4(), host_kind="codex", label="", now=START, member_id=ANA)
+    world.state.agents[own.id] = own
+    world.state.agents[other.id] = other
+    console = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
+    session = dataclasses.replace(
+        console, surface=Surface.LOCAL, trust=TrustLevel.DEVICE_HOOK, console_session_id=None,
+        token_kind="session", agent_id=own.id,  # noqa: S106 - a token kind, not a secret
+    )  # fmt: skip
+
+    with pytest.raises(Forbidden, match="own agent"):
+        await world.device_service.update_agent(
+            session, other.id, based_on=1, label="renamed", capabilities=None, surfaces=None
+        )
+    relabeled = await world.device_service.update_agent(
+        session, own.id, based_on=1, label="mine", capabilities=None, surfaces=None
+    )
+    from_console = await world.device_service.update_agent(
+        console, other.id, based_on=1, label="also mine", capabilities=None, surfaces=None
+    )
+
+    assert (relabeled.label, from_console.label) == ("mine", "also mine")
+
+
+def test_a_recent_sign_in_is_the_consoles_within_15_minutes_and_never_an_agents_token() -> None:
+    world = Directory()
+    fresh = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(minutes=14))
+    stale = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(minutes=16))
+    agent = dataclasses.replace(fresh, surface=Surface.LOCAL, console_session_id=None, step_up_until=None)
+
+    require_recent_sign_in(fresh, world.clock.current)
+    for refused in (stale, agent):
+        with pytest.raises(Forbidden) as caught:
+            require_recent_sign_in(refused, world.clock.current)
+        assert caught.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED

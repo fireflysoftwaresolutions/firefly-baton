@@ -37,17 +37,16 @@ from baton_server.identity.domain.teams import (
     TeamMembership,
     TeamRole,
     membership_events,
-    require_team_manager,
 )
 from baton_server.identity.domain.tokens import RevocationReason
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
 from baton_server.shared.kernel.versions import require_version
 
 
@@ -55,6 +54,22 @@ async def record(journal: Journal, principal: Principal, events: Sequence[EntryD
     """Journal ``events`` in the organization's chain, attributed to the caller."""
     if events:
         await journal.record(principal.org_id, ChainRef.organization(principal.org_id), events, principal.attribution())
+
+
+def _profile_events(member: Member, *, display_name: str | None, time_zone: str | None) -> list[EntryDraft]:
+    """``member.profile_changed`` naming the changed fields only: the values are personal data (events.md)."""
+    before = (member.display_name, member.time_zone)
+    if not member.change_profile(display_name=display_name, time_zone=time_zone):
+        return []
+    changed = [
+        name
+        for name, old, new in (
+            ("display_name", before[0], member.display_name),
+            ("time_zone", before[1], member.time_zone),
+        )
+        if old != new
+    ]
+    return [EntryDraft("member.profile_changed", "member", member.id, {"changed": changed})]
 
 
 def require_admin(principal: Principal) -> None:
@@ -132,24 +147,43 @@ class MemberService:
         display_name: str | None = None,
         time_zone: str | None = None,
     ) -> Member:
-        """A member changes their own name and time zone; an admin with a fresh sign-in changes anyone's, and roles."""
+        """An admin with a fresh sign-in changes anyone's role, name and time zone (updateMember); members change their
+        own name and time zone with ``update_me``, in the console (ADR 0042)."""
+        require_admin(principal)
+        require_step_up(principal, await self._clock.now())
         member = await self.get(principal, member_id)
         previous = member.version
         require_version(previous, based_on)
-        own = principal.member_id == member.id
-        role_change = org_role is not None and org_role is not member.org_role
-        if role_change or not own:
-            require_admin(principal)
-            require_step_up(principal, await self._clock.now())
         events: list[EntryDraft] = []
         if org_role is not None:
             events += member.change_role(org_role, active_admins=await self._members.count_active_admins(member.org_id))
-        profile_changed = member.change_profile(display_name=display_name, time_zone=time_zone)
-        if events or profile_changed:
+        role_changed = bool(events)
+        events += _profile_events(member, display_name=display_name, time_zone=time_zone)
+        if events:
             await self._members.save(member, previous)
             await record(self._journal, principal, events)
-            if events:
+            if role_changed:
                 self._authenticator.evict_member(member.org_id, member.id)
+        return member
+
+    async def update_me(
+        self, principal: Principal, *, based_on: int | None, display_name: str | None, time_zone: str | None
+    ) -> Member:
+        """updateMe: the member's own name and time zone, from the console only, so an agent never renames its
+        member (ADR 0042); a placeholder or an inactive member cannot (409)."""
+        if principal.member_id is None or principal.surface is not Surface.CONSOLE:
+            raise Forbidden("Change your own name and time zone in the console.")
+        member = await self._members.get(principal.org_id, principal.member_id)
+        if member is None:
+            raise NotFound("member")
+        if not member.active or member.kind is not MemberKind.PERSON:
+            raise TransitionNotAllowed("member", member.status.value, "updateMe", [])
+        previous = member.version
+        require_version(previous, based_on)
+        events = _profile_events(member, display_name=display_name, time_zone=time_zone)
+        if events:
+            await self._members.save(member, previous)
+            await record(self._journal, principal, events)
         return member
 
     async def deactivate(
@@ -332,51 +366,57 @@ class TeamService:
     async def put_member(
         self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID, role: TeamRole
     ) -> TeamMembership:
-        team, before = await self._managed(principal, team_id, member_id, changes_lead=role is TeamRole.LEAD)
-        if before is not None and before.role is TeamRole.LEAD and role is not TeamRole.LEAD:
-            require_team_manager(
-                org_role=principal.org_role,
-                caller_team_role=await self._role_of_caller(principal, team.id),
-                changes_lead=True,
-                archived=team.archived,
-            )
+        """addTeamMember: an admin with a fresh sign-in, or a lead of this team in the console (ADR 0042); only an
+        admin makes or unmakes a lead; only active people join."""
+        team, before = await self._team_and_membership(principal, team_id, member_id)
+        changes_lead = role is TeamRole.LEAD or (before is not None and before.role is TeamRole.LEAD)
+        await self._authorize_team_change(principal, team, changes_lead=changes_lead)
         member = await self._members.get(principal.org_id, member_id)
         if member is None:
             raise NotFound("member")
         if not member.active or member.kind is not MemberKind.PERSON:
-            raise ValidationFailed("Only an active person joins a team.", errors=[("/member", "not active")])
+            raise TransitionNotAllowed("member", member.status.value, "join a team", [])
         membership = TeamMembership(team.id, member.id, role, before.added_at if before is not None else None)
         await self._teams.put_member(principal.org_id, membership)
         await record(self._journal, principal, membership_events(team.id, member.id, before, role))
         return await self._teams.membership(principal.org_id, team.id, member.id) or membership
 
     async def remove_member(self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID) -> None:
-        team, before = await self._managed(principal, team_id, member_id, changes_lead=False)
+        """removeTeamMember: as ``put_member``; a lead may also remove themself."""
+        team, before = await self._team_and_membership(principal, team_id, member_id)
         if before is None:
             raise NotFound("team member")
-        if before.role is TeamRole.LEAD:
-            require_team_manager(
-                org_role=principal.org_role,
-                caller_team_role=await self._role_of_caller(principal, team.id),
-                changes_lead=True,
-                archived=team.archived,
-            )
+        removes_a_lead = before.role is TeamRole.LEAD and member_id != principal.member_id
+        await self._authorize_team_change(principal, team, changes_lead=removes_a_lead)
         await self._teams.remove_member(principal.org_id, team.id, member_id)
         await record(self._journal, principal, membership_events(team.id, member_id, before, None))
 
-    async def _managed(
-        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID, *, changes_lead: bool
+    async def _team_and_membership(
+        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID
     ) -> tuple[Team, TeamMembership | None]:
         team = await self._teams.get(principal.org_id, team_id)
         if team is None:
             raise NotFound("team")
-        require_team_manager(
-            org_role=principal.org_role,
-            caller_team_role=await self._role_of_caller(principal, team.id),
-            changes_lead=changes_lead,
-            archived=team.archived,
-        )
         return team, await self._teams.membership(principal.org_id, team.id, member_id)
+
+    async def _authorize_team_change(self, principal: Principal, team: Team, *, changes_lead: bool) -> None:
+        """An admin whose sign-in is under 15 minutes old (or an admin token) changes any team; a lead of this team
+        changes its members from the console session only, never a lead's place (ADR 0042, C-BE-08)."""
+        if team.archived:
+            raise TransitionNotAllowed("team", "archived", "change its members", [])
+        now = await self._clock.now()
+        if principal.org_role is OrgRole.ADMIN and principal.stepped_up(now):
+            return
+        lead = await self._role_of_caller(principal, team.id) is TeamRole.LEAD
+        if lead and principal.surface is Surface.CONSOLE:
+            if changes_lead:
+                raise Forbidden("Only an admin makes or removes a team lead.")
+            return
+        if principal.org_role is OrgRole.ADMIN:
+            require_step_up(principal, now)
+        if lead:
+            raise Forbidden("A team lead changes the team's members in the console.")
+        raise Forbidden("Only an admin or a lead of this team changes its members.")
 
     async def _role_of_caller(self, principal: Principal, team_id: uuid.UUID) -> TeamRole | None:
         if principal.member_id is None:

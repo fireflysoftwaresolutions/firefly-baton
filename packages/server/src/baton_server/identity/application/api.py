@@ -6,13 +6,20 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from pyfly.container import service
 
-from baton_server.identity.application.authentication import Authenticator, PrincipalCache, require_step_up
+from baton_server.identity.application.authentication import (
+    Authenticator,
+    PrincipalCache,
+    require_recent_sign_in,
+    require_step_up,
+)
 from baton_server.identity.application.commands import BootstrapOrganization, OrganizationBootstrapped
+from baton_server.identity.application.connectors import ConnectorSignIn, ConnectorTokenAuthenticator
 from baton_server.identity.application.history import HistoryAccess
+from baton_server.identity.application.imports import IdentityMapping, ImportIdentities, ImportIdentity
 from baton_server.identity.application.organization import MemberSummary, OrganizationService, handle_of
 from baton_server.identity.application.outbound import ConsoleSessionStarter
 from baton_server.identity.application.ports import (
@@ -34,12 +41,16 @@ from baton_server.shared.kernel.principal import Principal, Surface
 __all__ = [
     "Agent",
     "BootstrapOrganization",
+    "ConnectorSignIn",
+    "ConnectorTokenAuthenticator",
     "ConsoleSessionStarter",
     "Device",
     "DeviceKind",
     "HistoryOperation",
     "HistoryRead",
     "IdentityApi",
+    "IdentityMapping",
+    "ImportIdentity",
     "MemberStatus",
     "MemberSummary",
     "Organization",
@@ -49,6 +60,7 @@ __all__ = [
     "TeamRole",
     "TokenSecret",
     "handle_of",
+    "require_recent_sign_in",
     "require_step_up",
 ]
 
@@ -69,6 +81,7 @@ class IdentityApi:
         agent_repository: AgentRepository,
         service_accounts: ServiceAccountRepository,
         history: HistoryAccess,
+        imports: ImportIdentities,
     ) -> None:
         self.authenticator = authenticator
         self._organizations = organizations
@@ -79,6 +92,13 @@ class IdentityApi:
         self._agents = agent_repository
         self._service_accounts = service_accounts
         self._history = history
+        self._imports = imports
+
+    async def resolve_import_identities(
+        self, principal: Principal, identities: Sequence[str], identity_map: Mapping[str, IdentityMapping]
+    ) -> dict[str, ImportIdentity]:
+        """devkit-import's identities as members and devices, in the importer's open unit (``ImportIdentities``)."""
+        return await self._imports.resolve(principal, identities, identity_map)
 
     async def organization(self, org_id: uuid.UUID) -> Organization:
         organization = await self._organization_repository.get(org_id)
