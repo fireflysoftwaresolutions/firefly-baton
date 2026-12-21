@@ -64,9 +64,49 @@ class SourceBind(BaseModel):
     url: Url
     kind: Literal["git", "documents", "folder", "dataset", "corpus", "uri"]
     path_prefix: Annotated[str, StringConstraints(max_length=1_024)] = ""
-    provider: str | None = None
+    provider: (
+        Literal[
+            "git",
+            "sharepoint",
+            "onedrive",
+            "google_drive",
+            "confluence",
+            "notion",
+            "web",
+            "local",
+            "s3",
+            "gcs",
+            "azure_blob",
+            "postgresql",
+            "bigquery",
+            "snowflake",
+            "file",
+            "other",
+        ]
+        | None
+    ) = None
     name: Name | None = None
     base_uri: Url | None = None
+
+
+class CorpusEntryCreate(BaseModel):
+    """Exactly one of ``uri`` and ``result`` (a document version)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str, StringConstraints(min_length=1, max_length=300)]
+    retrieved_at: dt.datetime
+    uri: Url | None = None
+    result: Annotated[str, StringConstraints(pattern=r"^res_[0-9a-hjkmnp-tv-z]{26}$")] | None = None
+
+
+class DocumentAliasCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    uri: Url
+    provider_id: Annotated[
+        str, StringConstraints(pattern=r"^(sharepoint|onedrive|gdrive|confluence|notion):\S{1,300}$")
+    ]
 
 
 class ProjectGrantPut(BaseModel):

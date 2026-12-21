@@ -273,6 +273,26 @@ class Plan(AggregateRoot[uuid.UUID]):
         texts = (reason,) if reason is not None else ()
         return revision, [DomainEvent("plan.approved", "plan", self.id, payload, texts)]
 
+    def record_imported_approval(
+        self, *, approver: uuid.UUID | None, approval_id: uuid.UUID, now: dt.datetime
+    ) -> tuple[Revision, list[DomainEvent]]:
+        """The approval devkit recorded for the current version of an imported plan (R32.4): it already happened,
+        so the rules a new approval meets (another member than the last reviser, the policy's approvers) were
+        devkit's to check; the plan moves to the next version with the same body, as an approval does."""
+        if not self.imported or self.kind is PlanKind.DOC or self.state is not PlanState.DRAFT:
+            state = self.state.value if self.state is not None else "doc"
+            raise TransitionNotAllowed("plan", state, "approve", [])
+        version = self.version
+        self.state = PlanState.APPROVED
+        self.approved_version = version
+        self.approved_by_member_id = approver
+        self.approved_at = now
+        self.version = version + 1
+        self.updated_at = now
+        revision = Revision(self.id, self.version, self.body, self.sha256, False, None, now, approver)
+        payload = {"version": version, "approval": str(approval_id)}
+        return revision, [DomainEvent("plan.approved", "plan", self.id, payload)]
+
     def supersede(self, *, by_plan_id: uuid.UUID, reason: TextField) -> list[DomainEvent]:
         if self.kind is PlanKind.DOC or self.state is PlanState.SUPERSEDED:
             state = self.state.value if self.state is not None else "doc"

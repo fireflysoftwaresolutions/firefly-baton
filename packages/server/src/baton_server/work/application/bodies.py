@@ -29,6 +29,7 @@ from baton_server.work.application.views import (
     ChangelogLine,
     CommentView,
     Dependencies,
+    ItemPage,
     ItemView,
     MergeResult,
     PlanView,
@@ -115,6 +116,13 @@ def body_check_body(check: BodyCheck) -> Body:
 
 
 @service
+def _original_actor(book: ReferenceBook, member_id: uuid.UUID | None) -> str | None:
+    """An imported entry's original devkit author as the reader may see them: the member or import placeholder
+    the import mapped it to, by display name (a pseudonym after erasure); never stored in the entry (G-2)."""
+    member = book.member(member_id)
+    return str(member["display_name"]) if member is not None else None
+
+
 class WorkBodies:
     def __init__(self, references: References, clock: DatabaseClock, items: WorkItemRepository) -> None:
         self._references = references
@@ -139,8 +147,11 @@ class WorkBodies:
     async def item(self, view: ItemView) -> Body:
         return (await self.items(view.item.org_id, [view]))[0]
 
-    async def item_page(self, org_id: uuid.UUID, page: Page[ItemView]) -> Body:
-        return {"items": await self.items(org_id, page.items), "next_cursor": page.next_cursor}
+    async def item_page(self, org_id: uuid.UUID, page: Page[ItemView] | ItemPage) -> Body:
+        body: Body = {"items": await self.items(org_id, page.items), "next_cursor": page.next_cursor}
+        if isinstance(page, ItemPage) and page.total is not None:
+            body["total"] = page.total
+        return body
 
     @staticmethod
     def _item(view: ItemView, book: ReferenceBook, now: dt.datetime | None) -> Body:
@@ -170,6 +181,7 @@ class WorkBodies:
             "id": item.human_id,
             "uuid": encode("itm", item.id),
             "type": item.type.value,
+            **({"template": item.template_ref, "fields": dict(item.fields)} if item.template_ref is not None else {}),
             "project": {"id": encode("prj", item.project_id), "key": view.project_key}
             if item.project_id is not None and view.project_key is not None
             else None,
@@ -243,7 +255,10 @@ class WorkBodies:
         book = await self._references.book(
             org_id,
             attributions=[line.attribution for line in page.items],
-            members=[line.reason_author for line in page.items if line.reason_author is not None],
+            members=[
+                *(line.reason_author for line in page.items if line.reason_author is not None),
+                *(line.original_member for line in page.items if line.original_member is not None),
+            ],
         )
         items: list[Body] = []
         for line in page.items:
@@ -259,7 +274,7 @@ class WorkBodies:
                     "change": dict(line.change),
                     "reason": reason,
                     "original_time": line.original_time,
-                    "original_actor": line.original_actor,
+                    "original_actor": _original_actor(book, line.original_member),
                     "entry": encode("jre", line.entry_id),
                 }
             )

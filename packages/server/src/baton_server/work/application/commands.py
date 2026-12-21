@@ -7,6 +7,7 @@ other ids are decoded from their TypeIDs. Each answers the contract's body (``bo
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,16 @@ class UpdateItem(Command[Body]):
     update: ItemUpdate
     based_on: int | None
     reason: str | None = None
+
+
+@dataclass(frozen=True)
+class MoveItemTemplate(Command[Body]):
+    principal: Principal
+    ref: str
+    template: str
+    fields: Mapping[str, Any]
+    based_on: int | None
+    reason: str
 
 
 @dataclass(frozen=True)

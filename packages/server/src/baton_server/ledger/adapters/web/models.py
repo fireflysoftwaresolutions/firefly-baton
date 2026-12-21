@@ -19,7 +19,7 @@ CheckId = Annotated[str, StringConstraints(pattern=rf"^chk_{ID}")]
 ClaimId = Annotated[str, StringConstraints(pattern=rf"^clm_{ID}")]
 SourceId = Annotated[str, StringConstraints(pattern=rf"^src_{ID}")]
 MemberId = Annotated[str, StringConstraints(pattern=rf"^mbr_{ID}")]
-ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")]
+ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")]
 GitObject = Annotated[str, StringConstraints(pattern=GIT_OBJECT)]
 Digest = Annotated[str, StringConstraints(pattern=DIGEST)]
 

@@ -15,6 +15,7 @@ from baton_server.portfolio.application.ports import (
     ProjectQuery,
 )
 from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.corpus import AliasConflict, CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
 from baton_server.portfolio.domain.notes import NoteSection, SectionName
@@ -158,25 +159,28 @@ class MemoryGrants:
 
 
 class MemoryNotes:
+    """Sections by project and key; the four named kinds in their order, then those of kind other by first write."""
+
     def __init__(self) -> None:
-        self.rows: dict[tuple[uuid.UUID, SectionName], NoteSection] = {}
+        self.rows: dict[tuple[uuid.UUID, str], NoteSection] = {}
 
     async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
-        order = list(SectionName)
+        order = [name.value for name in SectionName]
         found = [copy.deepcopy(s) for (pid, _), s in self.rows.items() if pid == project_id]
-        return sorted(found, key=lambda s: order.index(s.section))
+        named = sorted((s for s in found if s.section.value in order), key=lambda s: order.index(s.section.value))
+        return [*named, *(s for s in found if s.section.value not in order)]
 
     async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
-        return copy.deepcopy(self.rows.get((project_id, section)))
+        return copy.deepcopy(self.rows.get((project_id, section.value)))
 
     async def add(self, section: NoteSection) -> None:
-        key = (section.project_id, section.section)
+        key = (section.project_id, section.section.value)
         if key in self.rows:
             raise StaleVersion(self.rows[key].version)
         self.rows[key] = copy.deepcopy(section)
 
     async def save(self, section: NoteSection, *, based_on: int) -> None:
-        key = (section.project_id, section.section)
+        key = (section.project_id, section.section.value)
         if self.rows[key].version != based_on:
             raise StaleVersion(self.rows[key].version)
         self.rows[key] = copy.deepcopy(section)
@@ -191,6 +195,9 @@ class MemoryInitiatives:
 
     async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
         return copy.deepcopy(self.rows.get(initiative_id))
+
+    async def get_by_slug(self, org_id: uuid.UUID, slug: str) -> Initiative | None:
+        return next((copy.deepcopy(i) for i in self.rows.values() if i.org_id == org_id and i.slug == slug), None)
 
     async def add(self, initiative: Initiative) -> None:
         if any(i.slug == initiative.slug for i in self.rows.values()):
@@ -360,3 +367,56 @@ def journal() -> tuple[Journal, MemoryJournal, FixedClock]:
     memory = MemoryJournal()
     clock = FixedClock()
     return Journal(memory, clock, reader=memory, texts=memory, text_writer=memory), memory, clock
+
+
+class MemoryCorpus:
+    """``corpus_entries`` and the source's ``corpus_version``: never deleted, versions taken one at a time."""
+
+    def __init__(self, sources: MemorySources) -> None:
+        self.rows: dict[uuid.UUID, CorpusEntry] = {}
+        self._sources = sources
+
+    async def advance_version(self, org_id: uuid.UUID, source_id: uuid.UUID) -> int:
+        source = self._sources.rows[source_id]
+        assert source.corpus_version is not None, "only a corpus has a version"
+        self._sources.rows[source_id] = dataclasses.replace(source, corpus_version=source.corpus_version + 1)
+        return source.corpus_version + 1
+
+    async def get(self, org_id: uuid.UUID, entry_id: uuid.UUID) -> CorpusEntry | None:
+        return copy.deepcopy(self.rows.get(entry_id))
+
+    async def add(self, entry: CorpusEntry) -> None:
+        self.rows[entry.id] = copy.deepcopy(entry)
+
+    async def save(self, entry: CorpusEntry) -> None:
+        self.rows[entry.id] = copy.deepcopy(entry)
+
+    async def entries(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, version: int, page: PageRequest
+    ) -> Page[CorpusEntry]:
+        rows = sorted(
+            (e for e in self.rows.values() if e.source_id == source_id and e.in_version(version)),
+            key=lambda e: (e.added_at, e.id),
+        )
+        rows = _after(rows, page, None)
+        return page_of([copy.deepcopy(e) for e in rows[: page.limit + 1]], page, lambda e: Cursor(None, e.id))
+
+
+class MemoryAliases:
+    """``document_aliases``: one provider id per URI key of a source."""
+
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, DocumentAlias] = {}
+
+    async def by_uri(self, org_id: uuid.UUID, source_id: uuid.UUID, uri_key: str) -> DocumentAlias | None:
+        return next((a for a in self.rows.values() if (a.source_id, a.uri_key) == (source_id, uri_key)), None)
+
+    async def add(self, alias: DocumentAlias) -> None:
+        if await self.by_uri(alias.org_id, alias.source_id, alias.uri_key) is not None:
+            raise AliasConflict
+        self.rows[alias.id] = alias
+
+    async def list(self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
+        rows = sorted((a for a in self.rows.values() if a.source_id == source_id), key=lambda a: (a.created_at, a.id))
+        rows = _after(rows, page, None)
+        return page_of(rows[: page.limit + 1], page, lambda a: Cursor(None, a.id))

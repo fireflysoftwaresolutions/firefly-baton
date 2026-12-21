@@ -323,6 +323,14 @@ def test_node_references_name_their_record_in_the_form_the_api_shows() -> None:
             NodeRef.parse(wrong)
 
 
+def test_an_item_node_names_any_item_type_and_a_devkit_id_of_11_characters() -> None:
+    for item in ("RS-ihu5cyodam75", "DOC-ihu5cyodam7", "T-ihu5cyodam7"):
+        assert NodeRef.parse(f"item:{item}").id == item
+    for wrong in ("P-ihu5cyodam75", "L-ihu5cyodam75"):
+        with pytest.raises(ValidationFailed):
+            NodeRef.parse(f"item:{wrong}")
+
+
 def test_an_edge_must_connect_the_node_types_adr_0012_names() -> None:
     activity = NodeRef.of(NodeType.ACTIVITY, uuid.UUID(int=3))
     item = NodeRef.item("T-ihu5cyodam75")

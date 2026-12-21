@@ -6,7 +6,7 @@ import uuid
 import pytest
 
 from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT, BriefingSection, compose_text
-from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonChanges, LessonStatus
+from baton_server.knowledge.domain.lessons import ImportedLesson, Lesson, LessonAnchors, LessonChanges, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery, match_lesson, rank
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import StaleVersion, TransitionNotAllowed, ValidationFailed
@@ -141,6 +141,98 @@ def test_a_change_names_its_fields_and_a_status_change_is_its_own_entry() -> Non
     assert events[1].payload == {"from": "open", "to": "prevented"}
     with pytest.raises(StaleVersion):
         known.change(LessonChanges(severity="low"), based_on=1, why=None)
+
+
+def imported(**changes: object) -> ImportedLesson:
+    fields: dict[str, object] = {
+        "title": "Run the migration test after changing a model",
+        "kind": "mistake",
+        "severity": "high",
+        "status": "open",
+        "occurrences": 1,
+        "prevention_kind": None,
+        "prevention_ref": None,
+        "anchors": LessonAnchors.of(),
+        "first_seen": NOW.date(),
+        "last_seen": NOW.date(),
+    }
+    fields.update(changes)
+    return ImportedLesson(**fields)  # pyright: ignore[reportArgumentType]
+
+
+def test_an_import_takes_the_sources_state_and_journals_what_changed() -> None:
+    found = lesson()
+    fix = text("Number migrations by date.", "fix")
+    events = found.take_imported(
+        imported(
+            status="prevented", occurrences=3, last_seen=dt.date(2026, 12, 20), prevention_kind="test", kind="pitfall"
+        ),
+        texts={"fix": fix},
+        why=text("added a test", "why"),
+    )
+    assert (found.status, found.occurrences, found.last_seen, found.prevention_kind, found.fix, found.version) == (
+        LessonStatus.PREVENTED,
+        3,
+        dt.date(2026, 12, 20),
+        "test",
+        fix,
+        2,
+    )
+    assert [(event.type, dict(event.payload)) for event in events] == [
+        (
+            "lesson.changed",
+            {"version": 2, "changed": ["fix", "kind", "last_seen", "occurrences", "prevention_kind", "status"]},
+        ),
+        ("lesson.status_changed", {"from": "open", "to": "prevented"}),
+    ]
+    assert [t.field for t in events[0].texts] == ["fix", "why"]
+
+
+def test_a_new_imported_lesson_keeps_its_devkit_id_state_and_dates_in_one_entry() -> None:
+    created, events = Lesson.import_new(
+        id=uuid.uuid4(),
+        org_id=ORG,
+        human_id="L-i1jk00abcdef",
+        scope_kind="project",
+        project_id=PROJECT,
+        initiative_id=None,
+        state=imported(status="dormant", occurrences=4, first_seen=dt.date(2026, 3, 1), prevention_ref="ci.yml"),
+        prevention=text("Pin the migration order."),
+        happened=None,
+        cause=None,
+        fix=None,
+        detection=None,
+        recorded_by=BEN,
+        now=NOW,
+    )
+    assert (created.human_id, created.status, created.occurrences, created.first_seen, created.last_seen) == (
+        "L-i1jk00abcdef",
+        LessonStatus.DORMANT,
+        4,
+        dt.date(2026, 3, 1),
+        NOW.date(),
+    )
+    assert (created.imported, created.recorded_trust, created.shared, created.prevention_ref) == (
+        True,
+        TrustLevel.IMPORTED,
+        False,
+        "ci.yml",
+    )
+    assert [event.type for event in events] == ["lesson.recorded"]
+
+
+def test_an_import_that_changes_nothing_writes_nothing() -> None:
+    found = lesson()
+    assert found.take_imported(imported(), texts={}, why=None) == []
+    assert found.version == 1
+
+
+def test_an_import_may_retire_a_lesson_and_bring_a_retired_one_back() -> None:
+    found = lesson()
+    found.take_imported(imported(status="retired"), texts={}, why=None)
+    assert (found.status, found.active) == (LessonStatus.RETIRED, False)
+    found.take_imported(imported(status="open"), texts={}, why=None)
+    assert found.active
 
 
 def test_retire_supersede_and_merge_keep_the_lesson_and_end_it() -> None:

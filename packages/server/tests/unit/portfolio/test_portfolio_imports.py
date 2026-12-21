@@ -1,0 +1,353 @@
+"""The devkit importer's portfolio entry points (ADR 0015, D67): upserts keyed by the devkit key in the importer's
+unit, journaled with trust ``imported`` and the original time and member, nothing written when nothing changed."""
+
+import dataclasses
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_protocol.problems import ProblemType
+from baton_server.portfolio.application.api import ImportHistory, PortfolioApi
+from baton_server.portfolio.domain.notes import SectionName
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.events import ChainKind
+from baton_server.shared.kernel.principal import Principal, Scope
+from packages.server.tests.unit.portfolio.test_portfolio_services import ANA, BEN, PAYMENTS_TEAM, Harness, principal
+
+WHEN = dt.datetime(2026, 11, 7, 19, 53, 1, tzinfo=dt.UTC)
+WHEN_TEXT = "2026-11-07T19:53:01.000000Z"
+
+
+def importer(*, scopes: frozenset[Scope] = frozenset({Scope.IMPORT})) -> Principal:
+    return dataclasses.replace(principal(ANA, scopes=scopes), trust=TrustLevel.IMPORTED)
+
+
+@pytest.fixture
+def harness() -> Harness:
+    return Harness()
+
+
+@pytest.fixture
+def api(harness: Harness) -> PortfolioApi:
+    return PortfolioApi(harness.service)
+
+
+async def project(api: PortfolioApi, **changes: object) -> uuid.UUID:
+    fields: dict[str, object] = {
+        "key": "acme/payments",
+        "name": "Payments",
+        "remote_url": "git@github.com:acme/payments.git",
+        "default_branch": "main",
+        "stack": ["python"],
+        "commands": {"test": "uv run pytest"},
+        "tags": ["core"],
+        "original_time": WHEN,
+        "original_member": BEN,
+    }
+    fields.update(changes)
+    return await api.import_project(importer(), **fields)
+
+
+# -- projects --------------------------------------------------------------------------------------------------------
+
+
+async def test_an_imported_project_is_created_in_the_default_team_with_its_provenance(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+    stored = harness.projects.rows[project_id]
+    assert (stored.key, stored.team_id, stored.imported, stored.stack, stored.commands) == (
+        "acme/payments",
+        PAYMENTS_TEAM,
+        True,
+        ["python"],
+        {"test": "uv run pytest"},
+    )
+    (entry,) = harness.entries("project.registered")
+    assert entry.attribution.trust is TrustLevel.IMPORTED
+    assert (entry.payload["original_time"], entry.payload["original_member"]) == (WHEN_TEXT, str(BEN))
+
+
+async def test_importing_a_project_again_updates_it_in_place_and_only_when_it_changed(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    first = await project(api)
+    second = await project(api, name="Payments core", stack=["python", "postgres"])
+    assert second == first
+    stored = harness.projects.rows[first]
+    assert (stored.name, stored.stack, stored.version) == ("Payments core", ["python", "postgres"], 2)
+    (changed,) = harness.entries("project.changed")
+    assert changed.payload["changed"] == ["name", "stack"]
+    assert changed.payload["original_member"] == str(BEN)
+    assert await project(api, name="Payments core", stack=["python", "postgres"]) == first
+    assert len(harness.entries("project.changed")) == 1
+
+
+async def test_imports_need_the_import_scope(api: PortfolioApi) -> None:
+    with pytest.raises(Forbidden) as raised:
+        await api.import_project(
+            importer(scopes=frozenset({Scope.WORK})),
+            key="acme/payments",
+            name="Payments",
+            remote_url=None,
+            default_branch=None,
+            stack=[],
+            commands={},
+            tags=[],
+            original_time=None,
+            original_member=None,
+        )
+    assert raised.value.slug is ProblemType.INSUFFICIENT_SCOPE
+
+
+async def test_projects_and_initiatives_are_found_by_their_devkit_keys(api: PortfolioApi) -> None:
+    project_id = await project(api)
+    assert await api.project_ids_by_key(importer(), ["acme/payments", "acme/unknown"]) == {"acme/payments": project_id}
+    initiative_id = await api.import_initiative(
+        importer(),
+        slug="checkout",
+        name="Checkout",
+        status="active",
+        project_ids=[project_id],
+        goal=None,
+        scope_in=None,
+        scope_out=None,
+        sections=[],
+        original_time=None,
+        original_member=None,
+    )
+    assert await api.initiative_ids_by_slug(importer(), ["checkout", "nope"]) == {"checkout": initiative_id}
+
+
+# -- notes -----------------------------------------------------------------------------------------------------------
+
+
+async def test_a_note_import_sets_the_front_matter_and_writes_sections_only_when_they_differ(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+    front = {"status": "paused", "priority": "high", "milestone": "M2", "due": "2027-01-15"}
+    sections = [("purpose", "Purpose", "Take payments."), ("current_state", "Current state", "Stable.")]
+    assert (
+        await api.import_note(
+            importer(), project_id, front=front, sections=sections, original_time=WHEN, original_member=BEN
+        )
+        == project_id
+    )
+    stored = harness.projects.rows[project_id]
+    assert (stored.status.value, stored.priority.value, stored.milestone, stored.due_date) == (
+        "paused",
+        "high",
+        "M2",
+        dt.date(2027, 1, 15),
+    )
+    written = harness.entries("note.section_changed")
+    assert [(e.payload["section"], e.payload["version"], e.payload["original_time"]) for e in written] == [
+        ("purpose", 1, WHEN_TEXT),
+        ("current_state", 1, WHEN_TEXT),
+    ]
+    again = [("purpose", "Purpose", "Take payments."), ("current_state", "Current state", "Stable, two PSPs.")]
+    await api.import_note(importer(), project_id, front=front, sections=again, original_time=WHEN, original_member=BEN)
+    assert [(e.payload["section"], e.payload["version"]) for e in harness.entries("note.section_changed")][2:] == [
+        ("current_state", 2)
+    ]
+    assert len(harness.entries("project.changed")) == 1
+    current = harness.notes.rows[(project_id, SectionName.CURRENT_STATE.value)]
+    assert (current.text.text, current.updated_by and current.updated_by.trust) == (
+        "Stable, two PSPs.",
+        TrustLevel.IMPORTED,
+    )
+
+
+async def test_sections_of_kind_other_import_under_keys_from_their_titles(harness: Harness, api: PortfolioApi) -> None:
+    project_id = await project(api)
+    sections = [
+        ("other", "Risks & questions", "Late PSP sandbox."),
+        ("other", "Risks: questions", "Rounding."),
+        ("purpose", "Purpose", "Take payments."),
+    ]
+    await api.import_note(importer(), project_id, front={}, sections=sections, original_time=WHEN, original_member=BEN)
+    keys = [(key, row.title, row.text.text) for (pid, key), row in harness.notes.rows.items() if pid == project_id]
+    assert keys == [
+        ("other-risks-questions", "Risks & questions", "Late PSP sandbox."),
+        ("other-risks-questions-2", "Risks: questions", "Rounding."),
+        ("purpose", None, "Take payments."),
+    ]
+    titled = [e.payload["title"] for e in harness.entries("note.section_changed")]
+    assert titled == ["Risks & questions", "Risks: questions", None]
+    again = [
+        ("other", "Risks: questions", "Rounding to the cent."),
+        ("other", "Risks & questions", "Late PSP sandbox."),
+    ]
+    await api.import_note(importer(), project_id, front={}, sections=again, original_time=WHEN, original_member=BEN)
+    changed = [(e.payload["section"], e.payload["version"]) for e in harness.entries("note.section_changed")][3:]
+    assert changed == [("other-risks-questions-2", 2)]
+
+
+async def test_a_note_section_of_a_kind_the_contract_does_not_list_is_refused(api: PortfolioApi) -> None:
+    project_id = await project(api)
+    with pytest.raises(ValidationFailed) as raised:
+        await api.import_note(
+            importer(),
+            project_id,
+            front={},
+            sections=[("purpose", "Purpose", "x"), ("tasks", "Tasks", "- [ ] x")],
+            original_time=None,
+            original_member=None,
+        )
+    assert raised.value.extensions["errors"][0]["pointer"] == "/sections/1/kind"
+
+
+async def test_a_note_of_an_unknown_project_is_not_found(api: PortfolioApi) -> None:
+    with pytest.raises(NotFound):
+        await api.import_note(importer(), uuid.uuid4(), front={}, sections=[], original_time=None, original_member=None)
+
+
+# -- initiatives -----------------------------------------------------------------------------------------------------
+
+
+async def test_an_initiative_import_creates_then_updates_with_its_member_projects(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    payments = await project(api)
+    web = await project(api, key="acme/web", name="Web")
+    initiative_id = await api.import_initiative(
+        importer(),
+        slug="checkout",
+        name="Checkout",
+        status="active",
+        project_ids=[payments],
+        goal="One checkout.",
+        scope_in="Cards",
+        scope_out="Wallets",
+        sections=[("current_state", "Current state", "Designing.")],
+        original_time=WHEN,
+        original_member=BEN,
+    )
+    initiative = harness.initiatives.rows[initiative_id]
+    assert (
+        initiative.imported,
+        initiative.goal and initiative.goal.text,
+        initiative.current_state and initiative.current_state.text,
+    ) == (
+        True,
+        "One checkout.",
+        "Designing.",
+    )
+    (created,) = harness.entries("initiative.created")
+    assert (created.payload["original_time"], created.attribution.trust) == (WHEN_TEXT, TrustLevel.IMPORTED)
+    again = await api.import_initiative(
+        importer(),
+        slug="checkout",
+        name="Checkout v2",
+        status="paused",
+        project_ids=[payments, web],
+        goal="One checkout.",
+        scope_in="Cards",
+        scope_out="Wallets",
+        sections=[("current_state", "Current state", "Designing.")],
+        original_time=WHEN,
+        original_member=BEN,
+    )
+    assert again == initiative_id
+    (changed,) = harness.entries("initiative.changed")
+    assert (changed.payload["changed"], changed.payload["status"], changed.payload["original_member"]) == (
+        ["name", "status"],
+        "paused",
+        str(BEN),
+    )
+    joined = [e.payload["project"] for e in harness.entries("initiative.project_joined")]
+    assert joined == [str(payments), str(web)]
+    await api.import_initiative(
+        importer(),
+        slug="checkout",
+        name="Checkout v2",
+        status="paused",
+        project_ids=[payments, web],
+        goal="One checkout.",
+        scope_in="Cards",
+        scope_out="Wallets",
+        sections=[("current_state", "Current state", "Designing.")],
+        original_time=WHEN,
+        original_member=BEN,
+    )
+    assert len(harness.entries("initiative.changed")) == 1
+
+
+async def test_an_initiative_section_its_fields_do_not_hold_is_refused(api: PortfolioApi) -> None:
+    payments = await project(api)
+    with pytest.raises(ValidationFailed) as raised:
+        await api.import_initiative(
+            importer(),
+            slug="checkout",
+            name="Checkout",
+            status="active",
+            project_ids=[payments],
+            goal=None,
+            scope_in=None,
+            scope_out=None,
+            sections=[("current_state", "Current state", "x"), ("links", "Links", "- [x](y)")],
+            original_time=None,
+            original_member=None,
+        )
+    assert raised.value.extensions["errors"][0]["pointer"] == "/sections/1/kind"
+
+
+# -- delivery policies -----------------------------------------------------------------------------------------------
+
+
+async def test_a_delivery_policy_is_a_new_version_only_when_its_document_changed(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+    history = [ImportHistory(1, WHEN, BEN, "created", "Release from main every Friday.")]
+    first, written = await api.import_delivery_policy(
+        importer(),
+        {"versioning": "calver"},
+        project_id=project_id,
+        original_time=WHEN,
+        original_member=BEN,
+        history=history,
+    )
+    assert written is True
+    same, again = await api.import_delivery_policy(
+        importer(),
+        {"versioning": "calver"},
+        project_id=project_id,
+        original_time=WHEN,
+        original_member=BEN,
+        history=history,
+    )
+    assert (same, again) == (first, False)
+    revised = [*history, ImportHistory(2, WHEN, BEN, "changed versioning", "SemVer for the SDK consumers.")]
+    second, changed = await api.import_delivery_policy(
+        importer(),
+        {"versioning": "semver"},
+        project_id=project_id,
+        original_time=WHEN,
+        original_member=BEN,
+        history=revised,
+    )
+    assert changed is True
+    assert second != first
+    entries = harness.entries("delivery_policy.revised")
+    assert [(e.payload["version"], e.payload["original_member"]) for e in entries] == [(1, str(BEN)), (2, str(BEN))]
+    latest = harness.delivery.rows[-1]
+    assert (latest.imported, latest.reason and latest.reason.text) == (True, "SemVer for the SDK consumers.")
+
+
+# -- operations ------------------------------------------------------------------------------------------------------
+
+
+async def test_a_reported_operation_answers_its_entry_and_names_the_original_member(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    entry_id = await api.report_operation(
+        importer(), kind="worktree_removed", target="feat/x", project_id=None, at=WHEN, original_member=BEN
+    )
+    (entry,) = harness.entries("operation.reported")
+    assert entry.id == entry_id
+    assert harness.memory.chain_refs[entry.chain_id].kind is ChainKind.ORGANIZATION
+    assert entry.payload == {"kind": "worktree_removed", "target": "feat/x", "original_member": str(BEN)}

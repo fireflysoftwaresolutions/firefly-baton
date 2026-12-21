@@ -39,6 +39,7 @@ from packages.server.tests.unit.portfolio.fakes import (
     MemorySources,
     journal,
 )
+from packages.server.tests.unit.registry.fakes import seeded_registry
 from packages.server.tests.unit.work.fakes import (
     FakeCoordination,
     FakeMerges,
@@ -111,6 +112,7 @@ class Harness:
         self.spent = ReaderSpentTime({})
         self.search = MemorySearch()
         self.labels = MemoryLabels()
+        self.registry = seeded_registry(ORG, PortfolioApi(self.portfolio), self.journal, self.clock)
         self.service = WorkService(
             WorkDeps(
                 items=self.items,
@@ -124,6 +126,7 @@ class Harness:
                 directory=self.directory,
                 journal=self.journal,
                 clock=self.clock,
+                registry=self.registry,
                 inbox=self.inbox,
                 merges=self.merges,
                 spent=self.spent,

@@ -1,9 +1,11 @@
 """The portfolio's published interface (layout.md rule 3): projects, roles, visibility, policy and initiatives as
-other contexts need them. Everything runs in the caller's unit of work.
+other contexts need them, and the devkit importer's entry points (``imports.py``). Everything runs in the caller's
+unit of work.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -13,12 +15,13 @@ from pyfly.container import service
 
 from baton_server.portfolio.application.access import require_scope
 from baton_server.portfolio.application.bodies import project_body, risk_authors, risk_body
+from baton_server.portfolio.application.imports import ImportHistory, PortfolioImports
 from baton_server.portfolio.application.ports import NoteFacts
 from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
 from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
 from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, ProjectAccessChanged, ProjectArchived
 from baton_server.portfolio.domain.initiatives import Risk
-from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.notes import NoteSection, section_key
 from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
 from baton_server.shared.kernel.errors import Forbidden, NotFound
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
@@ -26,6 +29,7 @@ from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 __all__ = [
     "BindingChanged",
     "EffectivePolicy",
+    "ImportHistory",
     "InitiativeAccess",
     "InitiativeSummary",
     "NoteFacts",
@@ -94,6 +98,7 @@ class SourceBinding:
 class PortfolioApi:
     def __init__(self, service: PortfolioService) -> None:
         self._service = service
+        self._imports = PortfolioImports(service)
 
     async def roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
         """Every project the caller may see and the caller's role on it (C-SN-03)."""
@@ -154,7 +159,7 @@ class PortfolioApi:
     async def note_section(self, principal: Principal, project_id: uuid.UUID, section: str) -> NoteSection | None:
         """One section of a project's note the caller may read (the briefing's current-state digest)."""
         await self._service.access.require(principal, project_id, ProjectRole.VIEWER)
-        return await self._service.note_section(principal.org_id, project_id, SectionName(section))
+        return await self._service.note_section(principal.org_id, project_id, section_key(section))
 
     async def effective_policy(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> EffectivePolicy:
         return await self._service.effective_policy(org_id, project_id)
@@ -192,3 +197,128 @@ class PortfolioApi:
         self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, str]:
         return await self._service.initiative_slugs(org_id, initiative_ids)
+
+    # -- the devkit importer (ADR 0015, D67): upserts by devkit key in the importer's batch unit --------------------
+
+    async def project_ids_by_key(self, principal: Principal, keys: Sequence[str]) -> dict[str, uuid.UUID]:
+        return await self._imports.project_ids_by_key(principal, keys)
+
+    async def initiative_ids_by_slug(self, principal: Principal, slugs: Sequence[str]) -> dict[str, uuid.UUID]:
+        return await self._imports.initiative_ids_by_slug(principal, slugs)
+
+    async def import_project(
+        self,
+        principal: Principal,
+        *,
+        key: str,
+        name: str,
+        remote_url: str | None,
+        default_branch: str | None,
+        stack: Sequence[str],
+        commands: Mapping[str, str],
+        tags: Sequence[str],
+        original_time: dt.datetime | None,
+        original_member: uuid.UUID | None,
+    ) -> uuid.UUID:
+        return await self._imports.import_project(
+            principal,
+            key=key,
+            name=name,
+            remote_url=remote_url,
+            default_branch=default_branch,
+            stack=stack,
+            commands=commands,
+            tags=tags,
+            original_time=original_time,
+            original_member=original_member,
+        )
+
+    async def import_note(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        *,
+        front: Mapping[str, str | None],
+        sections: Sequence[tuple[str, str, str]],
+        original_time: dt.datetime | None,
+        original_member: uuid.UUID | None,
+    ) -> uuid.UUID:
+        return await self._imports.import_note(
+            principal,
+            project_id,
+            front=front,
+            sections=sections,
+            original_time=original_time,
+            original_member=original_member,
+        )
+
+    async def import_initiative(
+        self,
+        principal: Principal,
+        *,
+        slug: str,
+        name: str,
+        status: str | None,
+        project_ids: Sequence[uuid.UUID],
+        goal: str | None,
+        scope_in: str | None,
+        scope_out: str | None,
+        sections: Sequence[tuple[str, str, str]],
+        original_time: dt.datetime | None,
+        original_member: uuid.UUID | None,
+    ) -> uuid.UUID:
+        return await self._imports.import_initiative(
+            principal,
+            slug=slug,
+            name=name,
+            status=status,
+            project_ids=project_ids,
+            goal=goal,
+            scope_in=scope_in,
+            scope_out=scope_out,
+            sections=sections,
+            original_time=original_time,
+            original_member=original_member,
+        )
+
+    async def import_delivery_policy(
+        self,
+        principal: Principal,
+        document: Mapping[str, Any],
+        *,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        original_time: dt.datetime | None,
+        original_member: uuid.UUID | None,
+        history: Sequence[ImportHistory] = (),
+    ) -> tuple[uuid.UUID, bool]:
+        return await self._imports.import_delivery_policy(
+            principal,
+            document,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            original_time=original_time,
+            original_member=original_member,
+            history=history,
+        )
+
+    async def report_operation(
+        self,
+        principal: Principal,
+        *,
+        kind: str,
+        target: str | None,
+        project_id: uuid.UUID | None,
+        at: dt.datetime | None = None,
+        original_member: uuid.UUID | None = None,
+    ) -> uuid.UUID:
+        """A devkit operations log line (``operation.reported``) with its original time and member; the entry's id."""
+        return await self._service.report_operation(
+            principal,
+            kind=kind,
+            target=target,
+            project_id=project_id,
+            at=at,
+            original_member=original_member,
+            scope=Scope.IMPORT,
+        )

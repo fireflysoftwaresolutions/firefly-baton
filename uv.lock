@@ -632,6 +632,7 @@ dependencies = [
     { name = "firefly-baton-protocol" },
     { name = "jsonschema" },
     { name = "pyfly", extra = ["cache", "client", "data-relational", "fastapi", "mcp", "observability", "postgresql", "scheduling", "security"] },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -641,6 +642,7 @@ requires-dist = [
     { name = "firefly-baton-protocol", editable = "packages/protocol" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pyfly", extras = ["fastapi", "security", "data-relational", "postgresql", "observability", "client", "mcp", "cache", "scheduling"], git = "https://github.com/fireflyframework/fireflyframework-pyfly.git?tag=v26.11.08" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
 ]
 
 [[package]]

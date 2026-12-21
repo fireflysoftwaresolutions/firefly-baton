@@ -7,6 +7,7 @@ through the rest.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from baton_server.work.application.ports import (
 from baton_server.work.application.services import WorkService
 from baton_server.work.application.views import ItemView
 from baton_server.work.domain.ids import new_human_id
+from baton_server.work.domain.imports import ImportedChange
 from baton_server.work.domain.items import ItemState, WorkItem
 from baton_server.work.domain.search import DocumentKind, SearchDocument
 
@@ -39,6 +41,7 @@ OPEN_ITEMS_LIMIT = 5_000
 
 __all__ = [
     "DocumentKind",
+    "ImportHistory",
     "InitiativeProgress",
     "ItemCounts",
     "ItemDirectory",
@@ -50,6 +53,10 @@ __all__ = [
     "WorkApi",
     "new_human_id",
 ]
+
+
+ImportHistory = ImportedChange
+"""One devkit changelog entry of an imported item or plan, its actor mapped to a member or placeholder id."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +154,86 @@ class WorkApi:
         self._search = search
         self._locks = locks
         self._portfolio = portfolio
+
+    # -- the devkit importer (ADR 0015): in its batch unit, upserts by human id ------------------------------------
+
+    async def import_item(
+        self,
+        principal: Principal,
+        *,
+        human_id: str,
+        type: str,
+        title: str,
+        state: str,
+        bucket: str,
+        priority: str,
+        body: str,
+        version: int,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        assignee_member_id: uuid.UUID | None = None,
+        due_date: dt.date | None = None,
+        links: Sequence[str] = (),
+        created_at: dt.datetime | None = None,
+        updated_at: dt.datetime | None = None,
+        original_member: uuid.UUID | None = None,
+        history: Sequence[ImportHistory] = (),
+    ) -> uuid.UUID:
+        return await self.service.import_item(
+            principal,
+            human_id=human_id,
+            type=type,
+            title=title,
+            state=state,
+            bucket=bucket,
+            priority=priority,
+            body=body,
+            version=version,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            assignee_member_id=assignee_member_id,
+            due_date=due_date,
+            links=links,
+            created_at=created_at,
+            updated_at=updated_at,
+            original_member=original_member,
+            history=history,
+        )
+
+    async def import_plan(
+        self,
+        principal: Principal,
+        *,
+        human_id: str | None,
+        path: str,
+        title: str,
+        kind: str,
+        status: str,
+        version: int,
+        body: str,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        supersedes: str | None = None,
+        created_at: dt.datetime | None = None,
+        original_member: uuid.UUID | None = None,
+        history: Sequence[ImportHistory] = (),
+    ) -> uuid.UUID:
+        return await self.plans.import_plan(
+            principal,
+            human_id=human_id,
+            path=path,
+            title=title,
+            kind=kind,
+            status=status,
+            version=version,
+            body=body,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            supersedes=supersedes,
+            created_at=created_at,
+            original_member=original_member,
+            history=history,
+        )
 
     @app_event_listener
     async def on_item_lock_expired(self, fact: ItemLockExpired) -> None:

@@ -17,6 +17,7 @@ from baton_server.portfolio.adapters.web.controller import PortfolioController
 from baton_server.portfolio.application import handlers
 from baton_server.portfolio.application.bodies import PortfolioBodies
 from baton_server.portfolio.application.services import PortfolioService
+from baton_server.portfolio.application.sources import SourceService
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
 from packages.server.tests.unit.portfolio.test_portfolio_services import (
@@ -30,7 +31,10 @@ from packages.server.tests.unit.portfolio.test_portfolio_services import (
     Harness,
     principal,
 )
+from packages.server.tests.unit.portfolio.test_portfolio_sources import LIBRARY, Sources
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
+
+RETRIEVED = "2026-12-01T09:00:00.000000Z"
 
 HANDLERS = tuple(
     value
@@ -42,6 +46,7 @@ CALLERS = {
     "ben": principal(BEN),
     "carl": principal(CARL),
     "root": principal(ROOT, role=OrgRole.ADMIN, step_up=True),
+    "ana-fresh": principal(ANA, step_up=True),
 }
 
 
@@ -57,7 +62,7 @@ async def web() -> AsyncIterator[Web]:
     references = FakeReferences()
     for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl"), (ROOT, "Root")):
         references.person(member, name)
-    overrides = {PortfolioService: harness.service, References: references}
+    overrides = {PortfolioService: harness.service, SourceService: Sources(harness).service, References: references}
     async with web_client(
         PortfolioController, PortfolioBodies, *HANDLERS, callers=CALLERS, overrides=overrides
     ) as client:
@@ -117,10 +122,70 @@ def test_sources_bind_once_per_prefix_and_unbind(web: Web) -> None:
     overlapping = web.client.post(path, headers=bearer("ana"), json={**sent, "path_prefix": "services/pay"})
     assert answer(overlapping, "bindSource", 409)["slug"] == "binding-overlap"
     folder = web.client.post(path, headers=bearer("ana"), json={**sent, "kind": "folder"})
-    assert answer(folder, "bindSource", 422)["errors"] == [{"pointer": "/kind", "message": "not supported yet"}]
+    assert answer(folder, "bindSource", 422)["errors"] == [
+        {"pointer": "/url", "message": "not a urn:baton:folder name"}
+    ]
     assert [b["id"] for b in answer(web.client.get(path, headers=bearer("ben")), "listBindings", 200)] == [bound["id"]]
     removed = web.client.delete(f"{path}/{bound['id']}", headers=bearer("ana"))
     assert answer(removed, "unbindSource", 204) is None
+
+
+def test_a_document_library_a_research_corpus_and_a_dataset_bind_with_their_settings(web: Web) -> None:
+    created = answer(register(web), "createProject", 201)
+    path = f"/v1/projects/{created['id']}/sources"
+    library = {"url": LIBRARY, "kind": "documents"}
+    bound = answer(web.client.post(path, headers=bearer("ana"), json=library), "bindSource", 201)["source"]
+    assert (bound["provider"], bound["path_case"], bound["corpus_version"]) == ("sharepoint", "insensitive", None)
+    corpus = {"url": "urn:baton:corpus:vendor-studies", "kind": "corpus", "name": "Vendor studies"}
+    bound = answer(web.client.post(path, headers=bearer("ana"), json=corpus), "bindSource", 201)["source"]
+    assert (bound["display_url"], bound["corpus_version"], bound["provider"]) == ("Vendor studies", 1, "other")
+    secret = {"url": "https://acme.sharepoint.com/sites/x?sig=abc", "kind": "documents"}
+    refused = web.client.post(path, headers=bearer("ana"), json=secret)
+    assert answer(refused, "bindSource", 422)["slug"] == "credentials-in-address"
+
+
+def corpus_of(web: Web) -> str:
+    created = answer(register(web), "createProject", 201)
+    sent = {"url": "urn:baton:corpus:vendor-studies", "kind": "corpus", "name": "Vendor studies"}
+    bound = web.client.post(f"/v1/projects/{created['id']}/sources", headers=bearer("ana"), json=sent)
+    return answer(bound, "bindSource", 201)["source"]["id"]
+
+
+def test_a_research_corpus_keeps_every_version_of_its_list(web: Web) -> None:
+    source = corpus_of(web)
+    path = f"/v1/sources/{source}/corpus-entries"
+    sent = {"uri": "https://example.org/vendor-a.pdf", "title": "Vendor A annual review", "retrieved_at": RETRIEVED}
+    added = answer(web.client.post(path, headers=bearer("ben"), json=sent), "addCorpusEntry", 201)
+    assert (added["added_in_version"], added["removed_in_version"], added["added_by"]["member"]["display_name"]) == (
+        2,
+        None,
+        "Ben",
+    )
+    removed = web.client.delete(f"{path}/{added['id']}", headers=bearer("ben"))
+    assert answer(removed, "removeCorpusEntry", 204) is None
+    now = answer(web.client.get(path, headers=bearer("carl")), "listCorpusEntries", 200)
+    assert (now["corpus_version"], now["items"]) == (3, [])
+    then = answer(web.client.get(f"{path}?corpus_version=2", headers=bearer("carl")), "listCorpusEntries", 200)
+    assert [item["id"] for item in then["items"]] == [added["id"]]
+    both = web.client.post(path, headers=bearer("ben"), json={**sent, "result": encode("res", uuid.uuid4())})
+    assert answer(both, "addCorpusEntry", 422)["errors"] == [
+        {"pointer": "/uri", "message": "exactly one of uri and result"}
+    ]
+
+
+def test_a_library_learns_a_uri_and_provider_id_pair_and_refuses_a_contradiction(web: Web) -> None:
+    created = answer(register(web), "createProject", 201)
+    bound = web.client.post(
+        f"/v1/projects/{created['id']}/sources", headers=bearer("ana"), json={"url": LIBRARY, "kind": "documents"}
+    )
+    path = f"/v1/sources/{answer(bound, 'bindSource', 201)['source']['id']}/document-aliases"
+    sent = {"uri": f"{LIBRARY}/Q4/Report.docx", "provider_id": "sharepoint:b!x!01A"}
+    learned = answer(web.client.post(path, headers=bearer("ben"), json=sent), "reportDocumentAlias", 201)
+    assert (learned["provider_id"], learned["reported_by"]["member"]["display_name"]) == ("sharepoint:b!x!01A", "Ben")
+    conflict = web.client.post(path, headers=bearer("ben"), json={**sent, "provider_id": "sharepoint:b!x!02B"})
+    assert answer(conflict, "reportDocumentAlias", 409)["slug"] == "alias-conflict"
+    listed = answer(web.client.get(path, headers=bearer("carl")), "listDocumentAliases", 200)
+    assert [item["id"] for item in listed["items"]] == [learned["id"]]
 
 
 def test_a_grant_gives_an_outsider_a_role_and_is_removed(web: Web) -> None:
@@ -162,7 +227,9 @@ def test_a_maintainer_overrides_the_policy_and_an_admin_changes_the_defaults(web
     path = f"/v1/projects/{created['id']}/policy"
     policy = answer(web.client.get(path, headers=bearer("ben")), "getProjectPolicy", 200)
     put = {"document": {"enforcement": "enforce"}, "reason": REASON}
-    changed = web.client.put(path, headers=bearer("ana", **{"If-Match": f'"{policy["version"]}"'}), json=put)
+    stale = web.client.put(path, headers=bearer("ana", **{"If-Match": f'"{policy["version"]}"'}), json=put)
+    assert answer(stale, "putProjectPolicy", 403)["slug"] == "recent-sign-in-required"
+    changed = web.client.put(path, headers=bearer("ana-fresh", **{"If-Match": f'"{policy["version"]}"'}), json=put)
     body = answer(changed, "putProjectPolicy", 200)
     assert (body["effective"]["enforcement"], body["overrides"]) == ("enforce", ["enforcement"])
     assert body["created_by"]["member"]["display_name"] == "Ana"

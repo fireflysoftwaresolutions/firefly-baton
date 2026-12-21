@@ -25,11 +25,14 @@ from baton_server.portfolio.application.services import (
     ProjectView,
     Resolution,
 )
+from baton_server.portfolio.application.sources import CorpusListing
 from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk, Workstream
 from baton_server.portfolio.domain.notes import NoteSection
 from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.portfolio.domain.sources import Source
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.references import ReferenceBook, References
@@ -91,17 +94,25 @@ def project_body(view: ProjectView) -> Body:
     }
 
 
+def source_body(source: Source) -> Body:
+    return {
+        "id": encode("src", source.id),
+        "kind": source.kind.value,
+        "normalized_url": source.normalized_url,
+        "display_url": source.display_url,
+        "provider": source.provider.value,
+        "path_case": source.path_case.value,
+        "base_uri": source.base_uri,
+        "corpus_version": source.corpus_version,
+    }
+
+
 def binding_body(bound: BoundSource) -> Body:
     source = bound.source
     return {
         "id": encode("bnd", bound.binding.id),
         "project": encode("prj", bound.binding.project_id),
-        "source": {
-            "id": encode("src", source.id),
-            "kind": source.kind.value,
-            "normalized_url": source.normalized_url,
-            "display_url": source.display_url,
-        },
+        "source": source_body(source),
         "path_prefix": bound.binding.path_prefix,
         "created_at": format_time(bound.binding.created_at),
     }
@@ -196,15 +207,20 @@ class PortfolioBodies:
     @staticmethod
     def _section(section: NoteSection, book: ReferenceBook) -> Body:
         text = _authored(section.text, book)
-        return {
-            "section": section.section.value,
-            "text": text,
-            "version": section.version,
-            "updated_at": format_time(section.updated_at),
-            "updated_by": book.attribution(section.updated_by, section.updated_at)
-            if section.updated_by is not None
-            else None,
-        }
+        body: Body = {"section": section.section.value}
+        if section.title is not None:
+            body["title"] = section.title
+        body.update(
+            {
+                "text": text,
+                "version": section.version,
+                "updated_at": format_time(section.updated_at),
+                "updated_by": book.attribution(section.updated_by, section.updated_at)
+                if section.updated_by is not None
+                else None,
+            }
+        )
+        return body
 
     async def policy(self, org_id: uuid.UUID, view: PolicyView) -> Body:
         version = view.version
@@ -337,6 +353,52 @@ class PortfolioBodies:
     @staticmethod
     def _risk(risk: Risk, book: ReferenceBook) -> Body:
         return risk_body(risk, book)
+
+    # -- research corpora and document aliases -------------------------------------------------------------------
+
+    @staticmethod
+    def _entry(entry: CorpusEntry, book: ReferenceBook) -> Body:
+        return {
+            "id": encode("cpe", entry.id),
+            "uri": entry.uri,
+            "result": _id("res", entry.result_id),
+            "title": entry.title,
+            "retrieved_at": format_time(entry.retrieved_at),
+            "added_in_version": entry.added_in_version,
+            "removed_in_version": entry.removed_in_version,
+            "added_by": book.attribution(entry.added_by, entry.added_at),
+            "added_at": format_time(entry.added_at),
+        }
+
+    async def corpus_entry(self, entry: CorpusEntry) -> Body:
+        book = await self._references.book(entry.org_id, attributions=[entry.added_by])
+        return self._entry(entry, book)
+
+    async def corpus_page(self, org_id: uuid.UUID, listing: CorpusListing) -> Body:
+        book = await self._references.book(org_id, attributions=[entry.added_by for entry in listing.page.items])
+        return {
+            "items": [self._entry(entry, book) for entry in listing.page.items],
+            "corpus_version": listing.version,
+            "next_cursor": listing.page.next_cursor,
+        }
+
+    @staticmethod
+    def _alias(alias: DocumentAlias, book: ReferenceBook) -> Body:
+        return {
+            "id": encode("dal", alias.id),
+            "source": encode("src", alias.source_id),
+            "uri": alias.uri_key,
+            "provider_id": alias.provider_id,
+            "reported_by": book.attribution(alias.reported_by, alias.created_at),
+            "created_at": format_time(alias.created_at),
+        }
+
+    async def alias(self, alias: DocumentAlias) -> Body:
+        return self._alias(alias, await self._references.book(alias.org_id, attributions=[alias.reported_by]))
+
+    async def alias_page(self, org_id: uuid.UUID, page: Page[DocumentAlias]) -> Body:
+        book = await self._references.book(org_id, attributions=[alias.reported_by for alias in page.items])
+        return {"items": [self._alias(alias, book) for alias in page.items], "next_cursor": page.next_cursor}
 
 
 def risk_authors(risks: Iterable[Risk]) -> list[uuid.UUID]:

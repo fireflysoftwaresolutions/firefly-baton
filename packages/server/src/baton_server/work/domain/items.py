@@ -10,11 +10,12 @@ member-bound claim in the coordination context; a transition says whether to tak
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, ClassVar, Final
 from urllib.parse import urlsplit
 
 from pyfly.domain import AggregateRoot, ValueObject
@@ -32,11 +33,43 @@ CRITERION_LIMIT: Final = 1_000
 SECTION_LIMIT: Final = 20_000
 
 
-class ItemType(StrEnum):
-    TASK = "task"
-    FEATURE = "feature"
-    BUG = "bug"
-    SPIKE = "spike"
+_TYPE_KEY: Final = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
+
+
+class ItemType(str):
+    """A work item type key (R41.1): a built-in type or one the organization created; the registry knows which
+    exist and the template each follows. ``TASK``, ``FEATURE``, ``BUG`` and ``SPIKE`` are devkit's four."""
+
+    __slots__ = ()
+    TASK: ClassVar[ItemType]
+    FEATURE: ClassVar[ItemType]
+    BUG: ClassVar[ItemType]
+    SPIKE: ClassVar[ItemType]
+
+    def __new__(cls, value: str) -> ItemType:
+        if not _TYPE_KEY.match(value):
+            raise ValueError(f"{value!r} is not a work item type key")
+        return super().__new__(cls, value)
+
+    @property
+    def value(self) -> str:
+        return str(self)
+
+    @classmethod
+    def of(cls, value: str, pointer: str = "/type") -> ItemType:
+        try:
+            return value if isinstance(value, ItemType) else cls(value)
+        except ValueError:
+            raise ValidationFailed(
+                "A type key is 1 to 40 lowercase letters, digits and hyphens, starting with a letter.",
+                errors=[(pointer, "not a type key")],
+            ) from None
+
+
+ItemType.TASK = ItemType("task")
+ItemType.FEATURE = ItemType("feature")
+ItemType.BUG = ItemType("bug")
+ItemType.SPIKE = ItemType("spike")
 
 
 class ItemState(StrEnum):
@@ -209,6 +242,10 @@ class ItemChanges:
     labels: frozenset[uuid.UUID] | Unset = UNSET
     external_refs: Sequence[str] | Unset = UNSET
     links: Sequence[ItemLink] | Unset = UNSET
+    fields: Mapping[str, Any] | Unset = UNSET
+    """The item's typed field values after the change, already valid against its template version."""
+    sections: Sequence[str] | None = None
+    """The description sections the item's template declares; devkit's for its type when ``None``."""
 
     def touches_only_labels_and_links(self) -> bool:
         return all(
@@ -258,8 +295,11 @@ def validate_criteria(criteria: Sequence[Criterion]) -> list[Criterion]:
     return list(criteria)
 
 
-def validate_description(item_type: ItemType, description: Mapping[str, TextField | None]) -> dict[str, TextField]:
-    allowed = SECTIONS[item_type]
+def validate_description(
+    item_type: ItemType, description: Mapping[str, TextField | None], allowed: Sequence[str] | None = None
+) -> dict[str, TextField]:
+    """The item's description sections: those its template declares (``allowed``), else devkit's for its type."""
+    allowed = tuple(allowed) if allowed is not None else SECTIONS.get(item_type, ())
     kept: dict[str, TextField] = {}
     for name, value in description.items():
         if name not in allowed:
@@ -319,6 +359,10 @@ class WorkItem(AggregateRoot[uuid.UUID]):
     created_by_member_id: uuid.UUID | None = None
     imported: bool = False
     version: int = 1
+    template_ref: str | None = None
+    """The template version the item follows (R41.5); it changes only through ``move_template``."""
+    fields: dict[str, Any] = field(default_factory=dict[str, Any])
+    """Values of the template's typed fields by name, valid against ``template_ref``."""
 
     # -- creation ------------------------------------------------------------------------------------------------
 
@@ -353,7 +397,10 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         reason: TextField | None = None,
         imported: bool = False,
         original_time: str | None = None,
-        original_actor: str | None = None,
+        original_member: uuid.UUID | None = None,
+        template_ref: str | None = None,
+        fields: Mapping[str, Any] | None = None,
+        sections: Sequence[str] | None = None,
     ) -> tuple[WorkItem, list[DomainEvent]]:
         if not actor.contributor:
             raise Forbidden("Contributors and maintainers add work items.")
@@ -361,7 +408,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             raise ValidationFailed(
                 "A work item belongs to a project or an initiative.", errors=[("/project", "required")]
             )
-        item_type = parse_enum(ItemType, type, "/type")
+        item_type = ItemType.of(type)
         first = parse_enum(ItemState, state, "/state")
         if first not in (ItemState.BACKLOG, ItemState.READY) and not imported:
             raise ValidationFailed("A new item starts in backlog or ready.", errors=[("/state", "backlog or ready")])
@@ -383,7 +430,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             assignee_team_id=assignee_team_id,
             assignee_agent_id=assignee_agent_id,
             due_date=due_date,
-            description=validate_description(item_type, description or {}),
+            description=validate_description(item_type, description or {}, sections),
             criteria=validate_criteria(criteria),
             estimate_minutes=_estimate(estimate_minutes),
             parent_id=parent_id,
@@ -394,6 +441,8 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             closed_at=now if not first.open else None,
             created_by_member_id=actor.member_id,
             imported=imported,
+            template_ref=template_ref,
+            fields=dict(fields or {}),
         )
         if len(item.links) > 50:
             raise ValidationFailed("At most 50 links.", errors=[("/links", "too many")])
@@ -405,10 +454,83 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             "priority": item.priority.value,
             "parent": _uuid(parent_id),
             "version": 1,
+            "template": template_ref,
             "original_time": original_time,
-            "original_actor": original_actor,
+            "original_member": str(original_member) if original_member is not None else None,
         }
         return item, [DomainEvent("item.created", "item", id, payload, item._texts(reason))]
+
+    def move_template(
+        self,
+        template_ref: str,
+        *,
+        fields: Mapping[str, Any],
+        sections: Sequence[str],
+        actor: Actor,
+        based_on: int | None,
+        reason: TextField,
+        now: dt.datetime,
+    ) -> list[DomainEvent]:
+        """Move the item onto a newer template version of its type with a reason (R41.5): ``fields`` are its values
+        under the new version, already valid against it; a description section the new version drops is refused."""
+        if not actor.contributor:
+            raise Forbidden("Contributors and maintainers move work items to a new template.")
+        require_reason(reason)
+        next_version = require_version(self.version, based_on)
+        if template_ref == self.template_ref:
+            raise ValidationFailed(
+                "The item already follows this template.", errors=[("/template", "the same version")]
+            )
+        validate_description(self.type, self.description, sections)
+        self.template_ref = template_ref
+        self.fields = dict(fields)
+        self.version = next_version
+        self.updated_at = now
+        payload = {"version": self.version, "changed": ["fields", "template"], "template": template_ref}
+        return [DomainEvent("item.changed", "item", self.id, payload, (reason,))]
+
+    def apply_imported(
+        self,
+        *,
+        title: str,
+        state: str,
+        bucket: str,
+        priority: str,
+        assignee_member_id: uuid.UUID | None,
+        due_date: dt.date | None,
+        description: Mapping[str, TextField | None],
+        links: Sequence[ItemLink],
+        version: int,
+        now: dt.datetime,
+        closed_by_member_id: uuid.UUID | None,
+    ) -> list[str]:
+        """A newer devkit version of an imported item, as devkit holds it: its fields set without the state
+        machine (devkit decided them), closed or reopened with its state; answers the wire names that changed.
+        The entries come from devkit's history, not from here."""
+        if version <= self.version:
+            raise ValueError("an import only moves an item to a newer devkit version")
+        updates: dict[str, Any] = {
+            "title": bounded_text(title, pointer="/title", minimum=1, maximum=200),
+            "state": parse_enum(ItemState, state, "/state"),
+            "bucket": parse_enum(Bucket, bucket, "/bucket"),
+            "priority": parse_enum(Priority, priority, "/priority"),
+            "assignee_member_id": assignee_member_id,
+            "due_date": due_date,
+            "description": validate_description(self.type, description),
+            "links": list(links),
+        }
+        changed = sorted(name for name, value in updates.items() if getattr(self, name) != value)
+        for name in changed:
+            setattr(self, name, updates[name])
+        if self.state.open:
+            self.closed_at = None
+            self.closed_by_member_id = None
+        elif self.closed_at is None:
+            self.closed_at = now
+            self.closed_by_member_id = closed_by_member_id
+        self.version = version
+        self.updated_at = now
+        return ["assignee_member" if name == "assignee_member_id" else name for name in changed]
 
     def _texts(self, *extra: TextField | None) -> tuple[TextField, ...]:
         texts = [*self.description.values(), *(criterion.text for criterion in self.criteria)]
@@ -660,6 +782,8 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             )
         next_version = require_version(self.version, based_on)
         updates = self._updates(changes)
+        if not isinstance(changes.fields, Unset):
+            updates["fields"] = dict(changes.fields)
         changed = sorted(name for name, value in updates.items() if getattr(self, name) != value)
         scope = {"title", "description", "bucket", "initiative_id"} & set(changed)
         if "criteria" in changed and [c.text.text for c in updates["criteria"]] != [c.text.text for c in self.criteria]:
@@ -735,7 +859,7 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         if not isinstance(changes.description, Unset):
             merged: dict[str, TextField | None] = dict(self.description)
             merged.update(changes.description)
-            updates["description"] = validate_description(self.type, merged)
+            updates["description"] = validate_description(self.type, merged, changes.sections)
         if not isinstance(changes.criteria, Unset):
             updates["criteria"] = validate_criteria(changes.criteria)
         if not isinstance(changes.estimate_minutes, Unset):

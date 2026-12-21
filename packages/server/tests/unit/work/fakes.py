@@ -58,7 +58,7 @@ class MemoryItems:
             raise StaleVersion(self.rows[item.id].version)
         self.rows[item.id] = copy.deepcopy(item)
 
-    async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
+    def _matching(self, query: ItemQuery) -> list[WorkItem]:
         def keep(i: WorkItem) -> bool:
             visible = i.project_id in query.visible_projects or (
                 i.project_id is None and i.initiative_id in query.visible_initiatives
@@ -71,14 +71,21 @@ class MemoryItems:
                 and (query.bucket is None or i.bucket is query.bucket)
                 and (query.assignee_member_id is None or i.assignee_member_id == query.assignee_member_id)
                 and (query.label_id is None or query.label_id in i.labels)
+                and (query.type is None or i.type == query.type)
+                and (query.template_ref is None or i.template_ref == query.template_ref)
                 and (query.parent_id is None or i.parent_id == query.parent_id)
                 and (query.linked_branch is None or i.linked_branch == query.linked_branch)
                 and (query.text is None or query.text.lower() in (i.human_id + " " + i.title).lower())
             )
 
-        rows = sorted((copy.deepcopy(i) for i in self.rows.values() if keep(i)), key=lambda i: (i.created_at, i.id))
-        rows = _from_cursor(rows, page)
+        return sorted((copy.deepcopy(i) for i in self.rows.values() if keep(i)), key=lambda i: (i.created_at, i.id))
+
+    async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
+        rows = _from_cursor(self._matching(query), page)
         return page_of(rows[: page.limit + 1], page, lambda i: Cursor((None,), i.id))
+
+    async def count_matching(self, org_id: uuid.UUID, query: ItemQuery) -> int:
+        return len(self._matching(query))
 
     async def children(self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest) -> Page[WorkItem]:
         rows = sorted((copy.deepcopy(i) for i in self.rows.values() if i.parent_id == parent_id), key=lambda i: i.id)
@@ -429,6 +436,9 @@ class MemoryPlans:
 
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
         return next((copy.deepcopy(p) for p in self.rows.values() if p.human_id == human_id), None)
+
+    async def get_imported_by_path(self, org_id: uuid.UUID, path: str) -> Plan | None:
+        return next((copy.deepcopy(p) for p in self.rows.values() if p.imported and p.path_hint == path), None)
 
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
         wanted = set(human_ids)

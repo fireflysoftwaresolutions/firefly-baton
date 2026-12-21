@@ -10,7 +10,7 @@ from baton_protocol.problems import ProblemType
 from baton_server.portfolio.domain.access import TeamRole, project_role
 from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeChanges, InitiativeStatus, Workstream
-from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.notes import NoteSection, OtherSection, SectionName, other_key, section_key
 from baton_server.portfolio.domain.policies import (
     ORGANIZATION_DEFAULTS,
     PolicyVersion,
@@ -283,7 +283,7 @@ def test_unbinding_twice_is_refused() -> None:
 def test_a_note_section_change_names_the_version_it_was_based_on() -> None:
     first = TextField("text", "Payments service for the shop.", ANA, text_id=uuid.uuid4())
     section, events = NoteSection.write(ORG, uuid.UUID(int=1), SectionName.PURPOSE, first, None, NOW)
-    assert (section.version, events[0].payload) == (1, {"section": "purpose", "version": 1})
+    assert (section.version, events[0].payload) == (1, {"section": "purpose", "version": 1, "title": None})
     second = TextField("text", "Payments and refunds.", ANA, text_id=uuid.uuid4())
     section.revise(second, based_on=1, now=NOW)
     assert (section.version, section.text.text) == (2, "Payments and refunds.")
@@ -296,6 +296,52 @@ def test_writing_a_missing_section_with_a_base_version_is_stale() -> None:
     text = TextField("text", "x", ANA, text_id=uuid.uuid4())
     with pytest.raises(StaleVersion):
         NoteSection.write(ORG, uuid.UUID(int=1), SectionName.LINKS, text, 3, NOW)
+
+
+def test_a_section_key_is_one_of_the_four_kinds_or_other_with_a_slug() -> None:
+    assert section_key("decisions_gotchas") is SectionName.DECISIONS_GOTCHAS
+    other = section_key("other-risks-and-open-questions")
+    assert (isinstance(other, OtherSection), other.value) == (True, "other-risks-and-open-questions")
+    for wrong in ("other", "other-", "other-Risks", "tasks", "other-" + "a" * 61):
+        with pytest.raises(ValidationFailed) as raised:
+            section_key(wrong)
+        assert raised.value.extensions["errors"][0]["pointer"] == "/section"
+
+
+def test_a_section_of_kind_other_carries_its_title_and_the_four_kinds_carry_none() -> None:
+    text = TextField("text", "Late PSP sandbox.", ANA, text_id=uuid.uuid4())
+    key = section_key("other-risks")
+    section, events = NoteSection.write(ORG, uuid.UUID(int=1), key, text, None, NOW, title=" Risks ")
+    assert (section.title, events[0].payload) == ("Risks", {"section": "other-risks", "version": 1, "title": "Risks"})
+    for title, pointer in ((None, "/title"), ("", "/title"), ("Two\nlines", "/title"), ("x" * 121, "/title")):
+        with pytest.raises(ValidationFailed) as raised:
+            NoteSection.write(ORG, uuid.UUID(int=1), key, text, None, NOW, title=title)
+        assert raised.value.extensions["errors"][0]["pointer"] == pointer
+    with pytest.raises(ValidationFailed) as raised:
+        NoteSection.write(ORG, uuid.UUID(int=1), SectionName.LINKS, text, None, NOW, title="Links")
+    assert raised.value.extensions["errors"][0]["pointer"] == "/title"
+
+
+def test_revising_a_section_of_kind_other_may_rename_it_and_journals_the_new_title_only() -> None:
+    text = TextField("text", "Late PSP sandbox.", ANA, text_id=uuid.uuid4())
+    section, _ = NoteSection.write(ORG, uuid.UUID(int=1), section_key("other-risks"), text, None, NOW, title="Risks")
+    kept = section.revise(text, based_on=1, now=NOW)
+    assert (section.title, kept[0].payload["title"]) == ("Risks", None)
+    renamed = section.revise(text, based_on=2, now=NOW, title="Risks and open questions")
+    assert (section.title, renamed[0].payload["title"]) == ("Risks and open questions", "Risks and open questions")
+    with pytest.raises(ValidationFailed):
+        NoteSection.write(ORG, uuid.UUID(int=1), SectionName.PURPOSE, text, None, NOW)[0].revise(
+            text, based_on=1, now=NOW, title="Purpose"
+        )
+
+
+def test_a_title_becomes_an_other_key_unique_in_its_note() -> None:
+    assert other_key("Risks & open questions!", set()).value == "other-risks-open-questions"
+    assert other_key("Risks", {"other-risks"}).value == "other-risks-2"
+    assert other_key("Risks", {"other-risks", "other-risks-2"}).value == "other-risks-3"
+    long = other_key("A" * 80, set())
+    assert long.value == "other-" + "a" * 60
+    assert other_key("¿¡!", set()).value == "other-section"
 
 
 BY_ANA = Attribution(ORG, TrustLevel.CONSOLE, member_id=ANA)

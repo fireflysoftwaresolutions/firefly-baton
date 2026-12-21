@@ -66,15 +66,39 @@ def test_prefix_of_names_known_prefixes_only() -> None:
 @pytest.mark.parametrize(
     ("text", "kinds", "expected"),
     [
+        ("T-ihu5cyodam7", "TFBS", True),
         ("T-ihu5cyodam75", "TFBS", True),
         ("B-ihu5cyodam75x", "TFBS", True),
+        ("T-ihu5cyoda", "TFBS", False),
+        ("T-ihu5cyodam75xy", "TFBS", False),
         ("P-ii8hy6i0cnzb", "TFBS", False),
+        ("P-ii8hy6i0cnz", "P", True),
         ("P-ii8hy6i0cnzb", "P", True),
+        ("P-ii8hy6i0cnzbq", "P", True),
         ("L-gckzepqn7kw", "L", True),
-        ("T-gckzepqn7kw", "TFBS", False),
         ("T-IHU5CYODAM75", "TFBS", False),
         ("X-ihu5cyodam75", "TFBS", False),
+        ("DOC-ihu5cyodam7", ("DOC", "RS"), True),
+        ("T-ihu5cyodam7", ("DOC", "RS"), False),
     ],
 )
-def test_human_ids(text: str, kinds: str, expected: bool) -> None:
+def test_human_ids(text: str, kinds: str | tuple[str, ...], expected: bool) -> None:
     assert is_human_id(text, kinds) is expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("T-ihu5cyodam7", True),
+        ("RS-ihu5cyodam75", True),
+        ("DOC-ihu5cyodam75x", True),
+        ("DAT-ihu5cyodam7", True),
+        ("ABCD-ihu5cyodam7", False),
+        ("P-ii8hy6i0cnzb", False),
+        ("L-gckzepqn7kw", False),
+        ("doc-ihu5cyodam7", False),
+        ("RS-ihu5cyoda", False),
+    ],
+)
+def test_any_work_item_type_prefix_is_an_item_id_but_a_plans_or_a_lessons(text: str, expected: bool) -> None:
+    assert is_human_id(text) is expected

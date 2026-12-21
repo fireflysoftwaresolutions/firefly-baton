@@ -15,9 +15,10 @@ TeamId = Annotated[str, StringConstraints(pattern=rf"^team_{ID}")]
 AgentId = Annotated[str, StringConstraints(pattern=rf"^agt_{ID}")]
 SessionId = Annotated[str, StringConstraints(pattern=rf"^ses_{ID}")]
 ResultId = Annotated[str, StringConstraints(pattern=rf"^res_{ID}")]
-ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")]
+ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")]
+TemplateRef = Annotated[str, StringConstraints(pattern=r"^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$")]
 PlanHumanId = Annotated[str, StringConstraints(pattern=r"^P-[0-9a-z]{11,13}$")]
-ItemTypeName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
+ItemTypeName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
 Reason = Annotated[str, StringConstraints(max_length=2_000)]
 ScopeReason = Annotated[str, StringConstraints(min_length=10, max_length=2_000)]
 Label = Annotated[str, StringConstraints(min_length=1, max_length=50)]
@@ -82,7 +83,7 @@ class WorkItemCreate(BaseModel):
     external_refs: list[str] | None = None
     links: list[ItemLink] | None = None
     reason: Reason | None = None
-    template: dict[str, Any] | None = None
+    template: TemplateRef | None = None
     fields: dict[str, Any] | None = None
 
 
@@ -209,3 +210,12 @@ class PlanBodyCheck(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sha256: Sha256
+
+
+class ItemTemplateMove(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    template: TemplateRef
+    reason: Annotated[str, StringConstraints(min_length=10, max_length=500)]
+    fields: dict[str, Any] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None

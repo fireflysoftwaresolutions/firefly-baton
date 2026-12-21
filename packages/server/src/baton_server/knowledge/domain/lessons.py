@@ -127,6 +127,22 @@ class LessonChanges:
 _TEXTS: Final = ("happened", "cause", "fix", "prevention", "detection")
 
 
+@dataclass(frozen=True, slots=True)
+class ImportedLesson:
+    """A devkit lesson's state as its handoff repository has it now (D67); the texts come separately."""
+
+    title: str
+    kind: str
+    severity: str
+    status: str
+    occurrences: int
+    prevention_kind: str | None
+    prevention_ref: str | None
+    anchors: LessonAnchors
+    first_seen: dt.date
+    last_seen: dt.date
+
+
 @dataclass(slots=True, eq=False)
 class Lesson(AggregateRoot[uuid.UUID]):
     id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
@@ -232,6 +248,52 @@ class Lesson(AggregateRoot[uuid.UUID]):
         texts = tuple(t for t in (happened, cause, fix, prevention, detection) if t is not None)
         return lesson, [DomainEvent("lesson.recorded", "lesson", id, payload, texts)]
 
+    @classmethod
+    def import_new(
+        cls,
+        *,
+        id: uuid.UUID,
+        org_id: uuid.UUID,
+        human_id: str,
+        scope_kind: ScopeKind | str,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        state: ImportedLesson,
+        prevention: TextField,
+        happened: TextField | None,
+        cause: TextField | None,
+        fix: TextField | None,
+        detection: TextField | None,
+        recorded_by: uuid.UUID | None,
+        now: dt.datetime,
+    ) -> tuple[Lesson, list[DomainEvent]]:
+        """A devkit lesson met for the first time: recorded with trust ``imported`` under its devkit id, in the
+        state its repository has (status, occurrences, dates, prevention), with one ``lesson.recorded`` entry."""
+        lesson, events = cls.record(
+            id=id,
+            org_id=org_id,
+            human_id=human_id,
+            scope_kind=scope_kind,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            title=state.title,
+            kind=state.kind,
+            severity=state.severity,
+            prevention=prevention,
+            happened=happened,
+            cause=cause,
+            fix=fix,
+            detection=detection,
+            anchors=state.anchors,
+            recorded_by=recorded_by,
+            trust=TrustLevel.IMPORTED,
+            now=now,
+            imported=True,
+        )
+        for name, value in lesson._imported_fields(state, {}).items():
+            setattr(lesson, name, value)
+        return lesson, events
+
     @property
     def shared(self) -> bool:
         """May reach other members' sessions: recorded by a person, or confirmed by one."""
@@ -319,6 +381,59 @@ class Lesson(AggregateRoot[uuid.UUID]):
                 DomainEvent("lesson.status_changed", "lesson", self.id, {"from": before.value, "to": self.status.value})
             )
         return events
+
+    def take_imported(
+        self, state: ImportedLesson, *, texts: dict[str, TextField | None], why: TextField | None
+    ) -> list[DomainEvent]:
+        """A later import of the lesson takes the source's state as it stands, a retirement or a return included,
+        and journals the fields that changed; ``texts`` holds only the texts that differ."""
+        updates = self._imported_fields(state, texts)
+        changed = sorted(name for name, value in updates.items() if getattr(self, name) != value)
+        if not changed:
+            return []
+        before = self.status
+        for name in changed:
+            setattr(self, name, updates[name])
+        self.version += 1
+        written = [updates[name] for name in changed if name in _TEXTS and updates[name] is not None]
+        if why is not None:
+            written.append(why)
+        events = [
+            DomainEvent(
+                "lesson.changed", "lesson", self.id, {"version": self.version, "changed": changed}, tuple(written)
+            )
+        ]
+        if self.status is not before:
+            events.append(
+                DomainEvent("lesson.status_changed", "lesson", self.id, {"from": before.value, "to": self.status.value})
+            )
+        return events
+
+    def _imported_fields(self, state: ImportedLesson, texts: dict[str, TextField | None]) -> dict[str, Any]:
+        if state.occurrences < 1:
+            raise ValidationFailed("A lesson happened at least once.", errors=[("/occurrences", "at least 1")])
+        updates: dict[str, Any] = {
+            "title": bounded_text(state.title, pointer="/title", minimum=1, maximum=200),
+            "kind": bounded_text(state.kind, pointer="/kind", minimum=1, maximum=40),
+            "severity": parse_enum(Severity, state.severity, "/severity"),
+            "status": parse_enum(LessonStatus, state.status, "/status"),
+            "occurrences": state.occurrences,
+            "prevention_kind": bounded_text(state.prevention_kind, pointer="/prevention", minimum=1, maximum=40)
+            if state.prevention_kind
+            else None,
+            "prevention_ref": bounded_text(state.prevention_ref, pointer="/prevention_ref", minimum=1, maximum=300)
+            if state.prevention_ref
+            else None,
+            "anchors": state.anchors,
+            "first_seen": state.first_seen,
+            "last_seen": state.last_seen,
+        }
+        for name in _TEXTS:
+            if name in texts:
+                updates[name] = texts[name]
+        if updates.get("prevention", self.prevention) is None:
+            raise ValidationFailed("A lesson states its prevention.", errors=[("/prevention", "required")])
+        return updates
 
     def retire(self, reason: TextField) -> list[DomainEvent]:
         self._require_active("retire")

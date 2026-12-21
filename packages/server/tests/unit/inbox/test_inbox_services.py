@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.identity.domain.events import ConnectorTokenExpiring, DeviceRegistered
 from baton_server.inbox.application.api import InboxApi
 from baton_server.inbox.application.services import InboxDeps, InboxService
 from baton_server.inbox.domain.events import TeamAssignmentTaken
@@ -341,3 +342,43 @@ async def test_closing_a_reference_ends_every_open_copy_and_names_who_took_it(ha
     items = harness.inbox.of(ANA) + harness.inbox.of(BEN)
     assert [(item.done_at, item.taken_by_member_id) for item in items] == [(harness.clock.current, BEN)] * 2
     assert await api.close(ORG, ref_type="handoff", ref_id="hof_01jfb0q4z6x8n2m4k6h8g0f2d4") == 0
+
+
+async def test_a_new_device_lands_in_its_members_inbox_with_its_host_and_network_sanitized(harness: Harness) -> None:
+    device_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-de0000000001")
+    await InboxApi(harness.service).on_device_registered(
+        DeviceRegistered(
+            org_id=ORG,
+            member_id=ANA,
+            device_id=device_id,
+            kind="connector",
+            host="claude-ai\n",
+            network="203.0.113.0/24",
+        )
+    )
+    [item] = (await harness.service.list_inbox(principal(ANA), limit=None, cursor=None)).items
+    assert (item.item.kind, item.item.ref_type, item.item.ref_id, item.item.project_id) == (
+        InboxKind.NOTICE,
+        "device",
+        encode("dev", device_id),
+        None,
+    )
+    assert item.item.summary == (
+        "A new connector device was registered (claude-ai, from 203.0.113.0/24); revoke it if it is not yours."
+    )
+    assert (await harness.service.list_inbox(principal(BEN), limit=None, cursor=None)).items == []
+
+
+async def test_a_connector_token_ending_in_seven_days_lands_in_its_members_inbox(harness: Harness) -> None:
+    device_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-de0000000002")
+    ends = dt.datetime(2026, 12, 28, 9, 30, tzinfo=dt.UTC)
+    await InboxApi(harness.service).on_connector_token_expiring(
+        ConnectorTokenExpiring(org_id=ORG, member_id=BEN, device_id=device_id, token_id=uuid.uuid4(), expires_at=ends)
+    )
+    [item] = (await harness.service.list_inbox(principal(BEN), limit=None, cursor=None)).items
+    assert (item.item.kind, item.item.ref_type, item.item.ref_id) == (
+        InboxKind.NOTICE,
+        "device",
+        encode("dev", device_id),
+    )
+    assert item.item.summary == "A connector token ends at 2026-12-28 09:30 UTC; issue a new one before then."

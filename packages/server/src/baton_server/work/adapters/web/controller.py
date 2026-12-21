@@ -3,12 +3,13 @@
 the command gateway (one unit with the idempotency key). Authorization follows each operation's
 ``x-baton-authorization``; project roles, the item lock and plan approvers are the handlers' to check.
 
-Item templates and their fields are revision three's registry work: ``template`` and ``fields`` answer 422 until
-the registry validates them.
+An item names its template version and carries the template's typed fields; the registry validates both
+(ADR 0033), and ``moveItemTemplate`` moves an item onto a newer version of its type with a reason (R41.5).
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from pyfly.container import rest_controller
@@ -46,6 +47,7 @@ from baton_server.work.adapters.web.models import (
     CommentWrite,
     DependencyCreate,
     ItemDelegate,
+    ItemTemplateMove,
     ItemTransition,
     LabelCreate,
     MergeReport,
@@ -80,6 +82,7 @@ from baton_server.work.application.commands import (
     ListPlanAnchors,
     ListPlanRevisions,
     ListPlans,
+    MoveItemTemplate,
     RemoveDependency,
     ReportMerge,
     RevisePlan,
@@ -99,11 +102,13 @@ WORK = "hasPermission('scope:work')"
 PLANS = "hasPermission('scope:plans')"
 
 
-def _not_yet(pointer: str) -> ValidationFailed:
-    return ValidationFailed(
-        f"{pointer.removeprefix('/')} comes with the schema registry; leave it out for now.",
-        errors=[(pointer, "not supported yet")],
-    )
+_TEMPLATE = re.compile(r"^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$")
+
+
+def _template(value: str | None) -> str | None:
+    if value is not None and not _TEMPLATE.match(value):
+        raise ValidationFailed("template is an exact item-type version.", errors=[("/template", "not a template")])
+    return value
 
 
 def _versioned(body: dict[str, Any], status: int = 200) -> Answer:
@@ -115,10 +120,6 @@ def _no_content(_: object) -> Answer:
 
 
 def new_item(body: WorkItemCreate) -> NewItem:
-    if body.template is not None:
-        raise _not_yet("/template")
-    if body.fields is not None:
-        raise _not_yet("/fields")
     return NewItem(
         type=body.type,
         title=body.title,
@@ -139,13 +140,13 @@ def new_item(body: WorkItemCreate) -> NewItem:
         external_refs=list(body.external_refs or []),
         links=[(link.kind, link.ref) for link in body.links or []],
         reason=body.reason,
+        template=body.template,
+        fields=dict(body.fields or {}),
     )
 
 
 def item_update(body: WorkItemUpdate) -> ItemUpdate:
     """Only the fields the body names change; a nullable field sent as null is cleared."""
-    if body.fields is not None:
-        raise _not_yet("/fields")
     sent = body.model_fields_set
 
     def given[T](name: str, value: T) -> T | Any:
@@ -167,6 +168,7 @@ def item_update(body: WorkItemUpdate) -> ItemUpdate:
         labels=list(body.labels) if body.labels is not None else UNSET,
         external_refs=list(body.external_refs) if body.external_refs is not None else UNSET,
         links=[(link.kind, link.ref) for link in body.links] if body.links is not None else UNSET,
+        fields=dict(body.fields) if body.fields is not None else UNSET,
     )
 
 
@@ -191,6 +193,7 @@ class WorkController:
         assignee: QueryParam[str | None] = None,
         label: QueryParam[str | None] = None,
         type: QueryParam[str | None] = None,
+        template: QueryParam[str | None] = None,
         blocked: QueryParam[str | None] = None,
         overdue: QueryParam[str | None] = None,
         parent: QueryParam[str | None] = None,
@@ -216,6 +219,7 @@ class WorkController:
             linked_branch=linked_branch,
             text=q,
             sort=sort or "priority",
+            template=_template(template),
         )
         return json_answer(await self._queries.query(ListItems(current_principal(), filters, limit, cursor)))
 
@@ -242,6 +246,25 @@ class WorkController:
     ) -> Response:
         command = UpdateItem(
             current_principal(), item_id, item_update(body), based_on(if_match, body.base_version), body.reason
+        )
+        return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/items/{item_id}:move-template")
+    @pre_authorize(WORK)
+    async def move_item_template(
+        self,
+        request: Request,
+        item_id: PathVar[str],
+        body: Valid[Body[ItemTemplateMove]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = MoveItemTemplate(
+            current_principal(),
+            item_id,
+            body.template,
+            dict(body.fields or {}),
+            based_on(if_match, body.base_version),
+            body.reason,
         )
         return await self._gateway.send(request, command, _versioned)
 

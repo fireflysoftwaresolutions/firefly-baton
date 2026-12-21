@@ -3,8 +3,9 @@ each operation sends its command or query on pyfly's buses, the mutating ones th
 unit with the idempotency key). Authorization follows each operation's ``x-baton-authorization``; project roles,
 team leads and the admin's step-up are the handlers' to check.
 
-Revision three's source kinds beyond git and documents, and a source's provider, name and base URI, answer 422
-until the registry and baton watch land. The note in Markdown (``format=markdown``) is rendered by the team views.
+Sources of every kind bind here with their provider, name and synced library (ADR 0031); a research corpus's
+entries and a library's document aliases live under ``/v1/sources/{sourceId}`` (R42.4, ADR 0042). The note in
+Markdown (``format=markdown``) is rendered by the team views.
 """
 
 from __future__ import annotations
@@ -31,7 +32,9 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from baton_server.portfolio.adapters.web.models import (
+    CorpusEntryCreate,
     DeliveryPolicyPut,
+    DocumentAliasCreate,
     InitiativeContractWrite,
     InitiativeCreate,
     InitiativeJoin,
@@ -47,6 +50,7 @@ from baton_server.portfolio.adapters.web.models import (
     WorkstreamPut,
 )
 from baton_server.portfolio.application.commands import (
+    AddCorpusEntry,
     ArchiveProject,
     BindSource,
     CreateInitiative,
@@ -61,6 +65,8 @@ from baton_server.portfolio.application.commands import (
     JoinInitiative,
     LeaveInitiative,
     ListBindings,
+    ListCorpusEntries,
+    ListDocumentAliases,
     ListInitiatives,
     ListPolicyVersions,
     ListProjectGrants,
@@ -70,6 +76,8 @@ from baton_server.portfolio.application.commands import (
     PutProjectGrant,
     PutProjectPolicy,
     PutWorkstream,
+    RemoveCorpusEntry,
+    ReportDocumentAlias,
     ReportOperation,
     ResolveProject,
     UnbindSource,
@@ -91,14 +99,6 @@ READ = "hasPermission('scope:read')"
 WORK = "hasPermission('scope:work')"
 ADMIN = "hasPermission('scope:admin')"
 ORG_ADMIN = "hasPermission('scope:admin') and hasPermission('role:admin')"
-SOURCE_KINDS = frozenset({"git", "documents"})
-
-
-def _not_yet(pointer: str) -> ValidationFailed:
-    return ValidationFailed(
-        f"{pointer.removeprefix('/')} comes with revision three's sources; leave it out for now.",
-        errors=[(pointer, "not supported yet")],
-    )
 
 
 def _versioned(body: dict[str, Any], status: int = 200) -> Answer:
@@ -234,13 +234,74 @@ class PortfolioController:
     @post_mapping("/projects/{project_id}/sources")
     @pre_authorize(WORK)
     async def bind_source(self, request: Request, project_id: PathVar[str], body: Valid[Body[SourceBind]]) -> Response:
-        if body.kind not in SOURCE_KINDS:
-            raise _not_yet("/kind")
-        for name in ("provider", "name", "base_uri"):
-            if getattr(body, name) is not None:
-                raise _not_yet(f"/{name}")
         command = BindSource(
-            current_principal(), path_id(project_id, "prj", "project"), body.url, body.kind, body.path_prefix
+            current_principal(),
+            path_id(project_id, "prj", "project"),
+            body.url,
+            body.kind,
+            body.path_prefix,
+            provider=body.provider,
+            name=body.name,
+            base_uri=body.base_uri,
+        )
+        return await self._gateway.send(request, command, lambda answer: Answer(answer, 201))
+
+    # -- research corpora and document aliases --------------------------------------------------------------
+
+    @get_mapping("/sources/{source_id}/corpus-entries")
+    @pre_authorize(READ)
+    async def list_corpus_entries(
+        self,
+        source_id: PathVar[str],
+        corpus_version: QueryParam[int | None] = None,
+        cursor: QueryParam[str | None] = None,
+        limit: QueryParam[int | None] = None,
+    ) -> Response:
+        query = ListCorpusEntries(
+            current_principal(), path_id(source_id, "src", "source"), corpus_version, limit, cursor
+        )
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/sources/{source_id}/corpus-entries")
+    @pre_authorize(WORK)
+    async def add_corpus_entry(
+        self, request: Request, source_id: PathVar[str], body: Valid[Body[CorpusEntryCreate]]
+    ) -> Response:
+        command = AddCorpusEntry(
+            current_principal(),
+            path_id(source_id, "src", "source"),
+            body.title,
+            body.retrieved_at,
+            uri=body.uri,
+            result_id=body_id(body.result, "res", "/result"),
+        )
+        return await self._gateway.send(request, command, lambda answer: Answer(answer, 201))
+
+    @delete_mapping("/sources/{source_id}/corpus-entries/{corpus_entry_id}")
+    @pre_authorize(WORK)
+    async def remove_corpus_entry(
+        self, request: Request, source_id: PathVar[str], corpus_entry_id: PathVar[str]
+    ) -> Response:
+        command = RemoveCorpusEntry(
+            current_principal(), path_id(source_id, "src", "source"), path_id(corpus_entry_id, "cpe", "corpus entry")
+        )
+        return await self._gateway.send(request, command, _no_content)
+
+    @get_mapping("/sources/{source_id}/document-aliases")
+    @pre_authorize(READ)
+    async def list_document_aliases(
+        self, source_id: PathVar[str], cursor: QueryParam[str | None] = None, limit: QueryParam[int | None] = None
+    ) -> Response:
+        query = ListDocumentAliases(current_principal(), path_id(source_id, "src", "source"), limit, cursor)
+        return json_answer(await self._queries.query(query))
+
+    @post_mapping("/sources/{source_id}/document-aliases")
+    @pre_authorize(WORK)
+    async def report_document_alias(
+        self, request: Request, source_id: PathVar[str], body: Valid[Body[DocumentAliasCreate]]
+    ) -> Response:
+        command = ReportDocumentAlias(
+            current_principal(), path_id(source_id, "src", "source"), body.uri, body.provider_id
         )
         return await self._gateway.send(request, command, lambda answer: Answer(answer, 201))
 
@@ -324,7 +385,7 @@ class PortfolioController:
         return json_answer(body, version=body["version"])
 
     @put_mapping("/projects/{project_id}/policy")
-    @pre_authorize(ADMIN)
+    @pre_authorize(READ)
     async def put_project_policy(
         self,
         request: Request,

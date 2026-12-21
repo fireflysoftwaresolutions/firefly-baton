@@ -54,6 +54,9 @@ class BindSource(Command[Body]):
     url: str
     kind: str
     path_prefix: str = ""
+    provider: str | None = None
+    name: str | None = None
+    base_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -295,3 +298,48 @@ class ListInitiatives(Query[Body]):
 class GetInitiative(Query[Body]):
     principal: Principal
     initiative_id: uuid.UUID
+
+
+# -- research corpora and document aliases (R42.4, ADR 0031) -------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListCorpusEntries(Query[Body]):
+    principal: Principal
+    source_id: uuid.UUID
+    version: int | None = None
+    limit: int | None = None
+    cursor: str | None = None
+
+
+@dataclass(frozen=True)
+class AddCorpusEntry(Command[Body]):
+    principal: Principal
+    source_id: uuid.UUID
+    title: str
+    retrieved_at: dt.datetime
+    uri: str | None = None
+    result_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class RemoveCorpusEntry(Command[None]):
+    principal: Principal
+    source_id: uuid.UUID
+    entry_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class ListDocumentAliases(Query[Body]):
+    principal: Principal
+    source_id: uuid.UUID
+    limit: int | None = None
+    cursor: str | None = None
+
+
+@dataclass(frozen=True)
+class ReportDocumentAlias(Command[Body]):
+    principal: Principal
+    source_id: uuid.UUID
+    uri: str
+    provider_id: str

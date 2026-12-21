@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -66,7 +67,17 @@ class ChangelogLine:
     reason: str | None
     reason_author: uuid.UUID | None
     original_time: str | None
-    original_actor: str | None
+    original_member: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemPage:
+    """A page of ``listItems``; ``total`` counts every match the caller may see when a template or type filter is
+    given (ADR 0042), else ``None``."""
+
+    items: Sequence[ItemView]
+    next_cursor: str | None
+    total: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

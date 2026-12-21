@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
 from baton_server.portfolio.domain.notes import NoteSection, SectionName
@@ -88,6 +89,43 @@ class SourceRepository(Protocol):
         ...
 
 
+class CorpusRepository(Protocol):
+    """``corpus_entries`` and the corpus version kept on ``sources.corpus_version`` (data-model.md, "Multipurpose
+    work"); an entry is never deleted."""
+
+    async def advance_version(self, org_id: uuid.UUID, source_id: uuid.UUID) -> int:
+        """Move the corpus to its next version and answer it, in one statement that locks the source row
+        (``UPDATE sources SET corpus_version = corpus_version + 1 ... RETURNING corpus_version``), so two writers
+        never take the same version."""
+        ...
+
+    async def get(self, org_id: uuid.UUID, entry_id: uuid.UUID) -> CorpusEntry | None: ...
+    async def add(self, entry: CorpusEntry) -> None: ...
+    async def save(self, entry: CorpusEntry) -> None:
+        """Stores ``removed_in_version`` (the only column that changes)."""
+        ...
+
+    async def entries(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, version: int, page: PageRequest
+    ) -> Page[CorpusEntry]:
+        """The entries of corpus ``version`` (``added_in_version <= v AND (removed_in_version IS NULL OR
+        removed_in_version > v)``), ordered by ``added_at``, then ``id`` (listCorpusEntries' ``x-baton-sort``)."""
+        ...
+
+
+class DocumentAliasRepository(Protocol):
+    """``document_aliases``: one provider id per URI key of a source (``document_aliases_uri_uq``)."""
+
+    async def by_uri(self, org_id: uuid.UUID, source_id: uuid.UUID, uri_key: str) -> DocumentAlias | None: ...
+    async def add(self, alias: DocumentAlias) -> None:
+        """Insert; raises ``AliasConflict`` (portfolio.domain.corpus) when another request paired the URI first."""
+        ...
+
+    async def list(self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
+        """Ordered by ``created_at``, then ``id`` (listDocumentAliases' ``x-baton-sort``)."""
+        ...
+
+
 class BindingRepository(Protocol):
     async def get(self, org_id: uuid.UUID, binding_id: uuid.UUID) -> Binding | None: ...
     async def live_for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[BoundSource]:
@@ -120,7 +158,10 @@ class NoteRepository(Protocol):
         """The sections written so far, in the order purpose, current state, decisions and gotchas, links."""
         ...
 
-    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None: ...
+    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
+        """One of the four named sections; a section of kind other is found among ``sections``."""
+        ...
+
     async def add(self, section: NoteSection) -> None:
         """Raises ``StaleVersion`` with the stored version when the section was written meanwhile."""
         ...
@@ -139,6 +180,10 @@ class InitiativeQuery:
 
 class InitiativeRepository(Protocol):
     async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None: ...
+    async def get_by_slug(self, org_id: uuid.UUID, slug: str) -> Initiative | None:
+        """The initiative of this slug (``initiatives_slug_uq``): the devkit importer's key."""
+        ...
+
     async def add(self, initiative: Initiative) -> None:
         """Raises ``DuplicateRecord("/slug")`` when the slug is taken."""
         ...

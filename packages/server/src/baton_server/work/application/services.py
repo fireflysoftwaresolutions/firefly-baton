@@ -11,18 +11,21 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from pyfly.container import component, service
 
-from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockExpired
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.journal.application.api import EntryQuery, Journal
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.registry.application.api import RegistryApi
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
@@ -53,6 +56,7 @@ from baton_server.work.application.views import (
     ChangelogLine,
     CommentView,
     Dependencies,
+    ItemPage,
     ItemView,
     MergedBranchItem,
     MergeResult,
@@ -60,11 +64,13 @@ from baton_server.work.application.views import (
     ReconcileReport,
 )
 from baton_server.work.domain.comments import COMMENT_LIMIT, Comment
-from baton_server.work.domain.ids import new_human_id
+from baton_server.work.domain.ids import is_item_id, new_human_id
+from baton_server.work.domain.imports import ImportedChange, history_events, link_of, original
 from baton_server.work.domain.items import (
     CRITERION_LIMIT,
     MAX_DEPTH,
     SECTION_LIMIT,
+    SECTIONS,
     Actor,
     Bucket,
     Criterion,
@@ -85,6 +91,13 @@ REASON_LIMIT = 2_000
 SEARCH_WINDOW = 100
 
 
+def _member_id(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value)) if value is not None else None
+    except ValueError:
+        return None
+
+
 @component
 @dataclass(slots=True)
 class WorkDeps:
@@ -99,6 +112,7 @@ class WorkDeps:
     directory: Directory
     journal: Journal
     clock: DatabaseClock
+    registry: RegistryApi
     inbox: Inbox | None = None
     merges: MergeEvidence | None = None
     spent: SpentTime | None = None
@@ -126,12 +140,17 @@ class NewItem:
     external_refs: list[str] = field(default_factory=list[str])
     links: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     reason: str | None = None
+    template: str | None = None
+    """An exact item-type version of the type; the type's current version when ``None``."""
+    fields: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 @dataclass(frozen=True, slots=True)
 class ItemUpdate:
     """``updateItem``: absent fields are ``UNSET``; ``parent`` and ``initiative`` take ``None`` to clear them."""
 
+    fields: dict[str, Any] | Unset = UNSET
+    """Changed field values; ``None`` clears an optional field."""
     title: str | Unset = UNSET
     bucket: str | Unset = UNSET
     priority: str | Unset = UNSET
@@ -178,6 +197,8 @@ class ItemFilters:
     linked_branch: str | None = None
     text: str | None = None
     sort: str = ItemSort.PRIORITY.value
+    template: str | None = None
+    """Only items that follow exactly this template version; the page then carries the total (ADR 0042)."""
 
 
 def _norm_title(title: str) -> str:
@@ -227,7 +248,7 @@ class WorkService:
     async def resolve_item(self, org_id: uuid.UUID, ref: str) -> WorkItem:
         """An item by its human id (``T-…``) or its ``itm_`` id; 404 otherwise."""
         item: WorkItem | None = None
-        if is_human_id(ref):
+        if is_item_id(ref):
             item = await self._d.items.get_by_human_id(org_id, ref)
         elif is_typeid(ref, "itm"):
             try:
@@ -482,14 +503,17 @@ class WorkService:
         if command.parent is not None:
             parent, depth = await self._parent_depth(None, org_id, command.parent)
             parent_id = parent.id
-        item_type = parse_enum(ItemType, command.type, "/type")
+        item_type = ItemType.of(command.type)
+        found = await self._d.registry.template_for(org_id, item_type, command.template)
+        await self._d.registry.validate_fields(org_id, found.template_ref, command.fields)
         now = await self._d.clock.now()
         description = await self._description(principal, command.description, {})
-        criteria = await self._criteria(principal, command.criteria, [])
+        given = command.criteria or [(text, False) for text in found.template.done_when]
+        criteria = await self._criteria(principal, given, [])
         item, events = WorkItem.create(
             id=item_id,
             org_id=org_id,
-            human_id=new_human_id(item_type, now),
+            human_id=new_human_id(item_type, now, prefix=found.prefix),
             type=item_type,
             project_id=command.project_id,
             initiative_id=command.initiative_id,
@@ -512,12 +536,157 @@ class WorkService:
             external_refs=command.external_refs,
             links=[ItemLink.of(kind, ref, f"/links/{n}") for n, (kind, ref) in enumerate(command.links)],
             reason=await self._reason(principal, command.reason),
+            template_ref=found.template_ref,
+            fields=command.fields,
+            sections=[section.name for section in found.template.sections],
         )
         await self._d.items.add(item)
         await self._index(item)
         await self._record(principal, item, events)
         await self._notify_assignment(principal, item)
         await self._mention(principal, item, [t.text for t in item.description.values()])
+        return await self._view(principal, item, role)
+
+    async def import_item(
+        self,
+        principal: Principal,
+        *,
+        human_id: str,
+        type: str,
+        title: str,
+        state: str,
+        bucket: str,
+        priority: str,
+        body: str,
+        version: int,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        assignee_member_id: uuid.UUID | None = None,
+        due_date: dt.date | None = None,
+        links: Sequence[str] = (),
+        created_at: dt.datetime | None = None,
+        updated_at: dt.datetime | None = None,
+        original_member: uuid.UUID | None = None,
+        history: Sequence[ImportedChange] = (),
+    ) -> uuid.UUID:
+        """A devkit work item, created with its human id or moved to a newer devkit version in place (R32.4): its
+        fields as devkit holds them, and each changelog entry newer than the stored version as its native entry.
+        Runs in the importer's batch unit; the principal carries trust ``imported``. devkit's item lock is history
+        only: no lock is taken."""
+        if not is_item_id(human_id):
+            raise ValidationFailed("Not a work item's human id.", errors=[("/human_id", "not an item id")])
+        if version < 1:
+            raise ValidationFailed("A devkit version is 1 or more.", errors=[("/version", "below 1")])
+        role = await self._role(
+            principal,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            needed=ProjectRole.CONTRIBUTOR,
+            scope=Scope.IMPORT,
+            writable=True,
+        )
+        org_id = principal.org_id
+        item_type = ItemType.of(type)
+        found = await self._d.registry.template_for(principal.org_id, item_type, None)
+        sections = [section.name for section in found.template.sections] or list(SECTIONS.get(item_type, ()))
+        if not sections:
+            raise ValidationFailed("The type's template has no description section.", errors=[("/type", "no section")])
+        section = sections[0]
+        now = await self._d.clock.now()
+        item_links = [link_of(text, f"/links/{n}") for n, text in enumerate(links)]
+        reasons = [await self._reason(principal, change.why) for change in history]
+        existing = await self._d.items.get_by_human_id(org_id, human_id)
+        if existing is None:
+            text = await self._text(principal, section, body, SECTION_LIMIT) if body else None
+            item, events = WorkItem.create(
+                id=uuid7(),
+                org_id=org_id,
+                human_id=human_id,
+                type=item_type,
+                project_id=project_id,
+                initiative_id=initiative_id,
+                title=title,
+                actor=Actor(original_member or principal.member_id, role),
+                now=now,
+                state=state,
+                bucket=bucket,
+                priority=priority,
+                assignee_member_id=assignee_member_id,
+                due_date=due_date,
+                description={section: text} if text is not None else {},
+                links=item_links,
+                imported=True,
+                original_time=format_time(created_at) if created_at is not None else None,
+                original_member=original_member,
+                template_ref=found.template_ref,
+                sections=sections,
+            )
+            item.version = version
+            events += history_events(item.id, ItemState.READY, history, after_version=1, author_texts=reasons)
+            await self._d.items.add(item)
+        else:
+            item = existing
+            if item.version >= version:
+                return item.id
+            stored = item.version
+            current = item.description.get(section)
+            text = current if current is not None and current.text == body else None
+            if text is None and body:
+                text = await self._text(principal, section, body, SECTION_LIMIT)
+            started = item.state
+            changed = item.apply_imported(
+                title=title,
+                state=state,
+                bucket=bucket,
+                priority=priority,
+                assignee_member_id=assignee_member_id,
+                due_date=due_date,
+                description={**item.description, section: text},
+                links=item_links,
+                version=version,
+                now=now,
+                closed_by_member_id=original_member,
+            )
+            events = history_events(item.id, started, history, after_version=stored, author_texts=reasons)
+            if not events and changed:
+                payload = {"version": version, "changed": changed, **original(updated_at, original_member)}
+                events = [DomainEvent("item.changed", "item", item.id, payload)]
+            await self._d.items.save(item, based_on=stored)
+        await self._index(item)
+        await self._record(principal, item, events)
+        return item.id
+
+    async def move_item_template(
+        self,
+        principal: Principal,
+        ref: str,
+        *,
+        template: str,
+        fields: Mapping[str, Any],
+        based_on: int | None,
+        reason: str,
+    ) -> ItemView:
+        """``moveItemTemplate``: onto a newer template version of the item's type, with a reason (R41.5); the item's
+        fields plus ``fields`` are validated against the new version, so a field it now requires and the item lacks
+        answers 422 naming it."""
+        item = await self.resolve_item(principal.org_id, ref)
+        role = await self._item_role(principal, item, ProjectRole.CONTRIBUTOR, Scope.WORK, writable=True)
+        found = await self._d.registry.template_for(principal.org_id, item.type, template)
+        merged = {name: value for name, value in {**item.fields, **fields}.items() if value is not None}
+        await self._d.registry.validate_fields(principal.org_id, found.template_ref, merged)
+        stored = item.version
+        events = item.move_template(
+            found.template_ref,
+            fields=merged,
+            sections=[section.name for section in found.template.sections],
+            actor=Actor(principal.member_id, role),
+            based_on=based_on,
+            reason=await self._text(principal, "reason", reason, REASON_LIMIT),
+            now=await self._d.clock.now(),
+        )
+        await self._d.items.save(item, based_on=stored)
+        await self._index(item)
+        await self._record(principal, item, events)
         return await self._view(principal, item, role)
 
     async def item(self, principal: Principal, ref: str) -> ItemView:
@@ -527,7 +696,7 @@ class WorkService:
 
     async def list_items(
         self, principal: Principal, filters: ItemFilters, *, limit: int | None, cursor: str | None
-    ) -> Page[ItemView]:
+    ) -> ItemPage:
         require_scope(principal, Scope.READ)
         roles = await self._d.portfolio.roles(principal)
         initiatives = await self._d.portfolio.initiatives(principal)
@@ -536,7 +705,7 @@ class WorkService:
         if filters.label is not None:
             found = await self._d.labels.by_keys(principal.org_id, [label_key(filters.label)])
             if not found:
-                return Page([], None)
+                return ItemPage([], None, 0 if filters.template or filters.type else None)
             label_id = next(iter(found.values())).id
         parent_id = (await self.resolve_item(principal.org_id, filters.parent)).id if filters.parent else None
         query = ItemQuery(
@@ -549,7 +718,8 @@ class WorkService:
             bucket=parse_enum(Bucket, filters.bucket, "/bucket") if filters.bucket else None,
             assignee_member_id=filters.assignee_member_id,
             label_id=label_id,
-            type=parse_enum(ItemType, filters.type, "/type") if filters.type else None,
+            type=ItemType.of(filters.type) if filters.type else None,
+            template_ref=filters.template,
             blocked=filters.blocked,
             overdue_before=today if filters.overdue else None,
             parent_id=parent_id,
@@ -558,11 +728,14 @@ class WorkService:
             sort=parse_enum(ItemSort, filters.sort, "/sort"),
         )
         page = await self._d.items.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        total = (
+            await self._d.items.count_matching(principal.org_id, query) if filters.template or filters.type else None
+        )
         scope_roles: dict[uuid.UUID, ProjectRole] = dict(roles)
         scope_roles.update(
             {iid: ProjectRole.CONTRIBUTOR if a.member else ProjectRole.VIEWER for iid, a in initiatives.items()}
         )
-        return Page(await self.views(principal, page.items, scope_roles), page.next_cursor)
+        return ItemPage(await self.views(principal, page.items, scope_roles), page.next_cursor, total)
 
     async def children(
         self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
@@ -593,7 +766,21 @@ class WorkService:
                 parent_id = parent.id
         if isinstance(update.initiative_id, uuid.UUID):
             await self._d.portfolio.require_initiative(principal, update.initiative_id, write=True)
+        template = (
+            await self._d.registry.template_of(org_id, item.template_ref) if item.template_ref is not None else None
+        )
+        fields: dict[str, Any] | Unset = UNSET
+        if not isinstance(update.fields, Unset):
+            if item.template_ref is None:
+                raise ValidationFailed(
+                    "The item follows no template; move it to one first.", errors=[("/fields", "no template")]
+                )
+            merged = {name: value for name, value in {**item.fields, **update.fields}.items() if value is not None}
+            await self._d.registry.validate_fields(org_id, item.template_ref, merged, current=False)
+            fields = merged
         changes = ItemChanges(
+            fields=fields,
+            sections=[section.name for section in template.sections] if template is not None else None,
             title=update.title,
             bucket=update.bucket,
             priority=update.priority,
@@ -758,7 +945,7 @@ class WorkService:
                     text.body if text else None,
                     text.author_member_id if text else None,
                     payload.get("original_time"),
-                    payload.get("original_actor"),
+                    _member_id(payload.get("original_member")),
                 )
             )
         return Page(lines, page.next_cursor)

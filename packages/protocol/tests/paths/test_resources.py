@@ -35,7 +35,12 @@ def test_the_branch_scope_ends_at_the_first_colon_after_the_at_sign() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["item:T-ihu5cyodam75", "named:environment:staging", "doc:https://acme.sharepoint.com/sites/pay/specs/"],
+    [
+        "item:T-ihu5cyodam75",
+        "item:DOC-ihu5cyodam7",
+        "named:environment:staging",
+        "doc:https://acme.sharepoint.com/sites/pay/specs/",
+    ],
 )
 def test_other_kinds_round_trip(text: str) -> None:
     assert format_resource_key(parse_resource_key(text)) == text
@@ -51,7 +56,8 @@ def test_an_activity_key_needs_an_activity_typeid() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "item:X-ihu5cyodam75",
+        "item:P-ihu5cyodam75",
+        "item:ABCD-ihu5cyodam75",
         "item:T-SHORT",
         "path:src_nope@**:a",
         f"path:{SOURCE}:a",

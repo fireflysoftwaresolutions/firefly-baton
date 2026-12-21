@@ -64,6 +64,8 @@ class ItemQuery:
     text: str | None = None
     """Case-insensitive match on the title or the human id."""
     sort: ItemSort = ItemSort.PRIORITY
+    template_ref: str | None = None
+    """Items that follow exactly this template version (``work_items_template_ix``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +99,10 @@ class WorkItemRepository(Protocol):
         ...
 
     async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]: ...
+    async def count_matching(self, org_id: uuid.UUID, query: ItemQuery) -> int:
+        """Every item the query matches across pages (listItems' total with a template or type filter)."""
+        ...
+
     async def children(self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest) -> Page[WorkItem]:
         """Direct children ordered by ``(created_at, id)``."""
         ...
@@ -202,6 +208,10 @@ class PlanRepository(Protocol):
         ...
 
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None: ...
+    async def get_imported_by_path(self, org_id: uuid.UUID, path: str) -> Plan | None:
+        """The imported plan or doc whose ``path_hint`` is ``path`` (an unversioned devkit file has no human id)."""
+        ...
+
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
         """The plans of these human ids that exist, with their current body, in one query."""
         ...

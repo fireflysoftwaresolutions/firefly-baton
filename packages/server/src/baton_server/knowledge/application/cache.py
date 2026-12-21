@@ -13,13 +13,14 @@ from typing import Final
 
 from pyfly.container import component
 
+from baton_server.knowledge.application.ports import LessonCache
 from baton_server.knowledge.domain.lessons import Lesson
 
 TTL_SECONDS: Final = 60.0
 
 
 @component
-class ReplicaLessonCache:
+class ReplicaLessonCache(LessonCache):
     def __init__(self, *, ttl_seconds: float = TTL_SECONDS, monotonic: Callable[[], float] = time.monotonic) -> None:
         self._ttl = ttl_seconds
         self._monotonic = monotonic

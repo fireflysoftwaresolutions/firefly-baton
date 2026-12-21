@@ -202,7 +202,7 @@ def _fits(node_type: NodeType, node_id: str) -> bool:
         case NodeType.PLAN:
             return is_human_id(node_id, "P")
         case NodeType.ITEM:
-            return is_human_id(node_id, "TFBS")
+            return is_human_id(node_id)  # any item type's prefix, never a plan's or a lesson's
         case NodeType.REQUIREMENT:
             plan, _, anchor = node_id.partition("#")
             return is_human_id(plan, "P") and _ANCHOR.match(anchor) is not None

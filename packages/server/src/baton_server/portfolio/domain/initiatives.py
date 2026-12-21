@@ -115,7 +115,11 @@ class Initiative(AggregateRoot[uuid.UUID]):
         project_ids: Sequence[uuid.UUID],
         now: dt.datetime,
         imported: bool = False,
+        status: InitiativeStatus | str = InitiativeStatus.ACTIVE,
+        current_state: TextField | None = None,
     ) -> tuple[Initiative, list[Workstream], list[DomainEvent]]:
+        """A new initiative with its member projects; an imported one may start in another status and with its
+        current state."""
         if not project_ids:
             raise ValidationFailed("An initiative has at least one project.", errors=[("/projects", "empty")])
         if len(set(project_ids)) != len(project_ids):
@@ -130,14 +134,17 @@ class Initiative(AggregateRoot[uuid.UUID]):
             scope_in=scope_in,
             scope_out=scope_out,
             imported=imported,
+            status=parse_enum(InitiativeStatus, status, "/status"),
+            current_state=current_state,
         )
-        texts = tuple(text for text in (goal, scope_in, scope_out) if text is not None)
+        texts = tuple(text for text in (goal, scope_in, scope_out, current_state) if text is not None)
+        started = initiative.status.value if initiative.status is not InitiativeStatus.ACTIVE else None
         events = [
             DomainEvent(
                 "initiative.created",
                 "initiative",
                 id,
-                {"slug": initiative.slug, "changed": None, "status": None},
+                {"slug": initiative.slug, "changed": None, "status": started},
                 texts,
             )
         ]

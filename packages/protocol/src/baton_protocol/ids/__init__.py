@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Collection
 
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 _DECODE = {character: value for value, character in enumerate(ALPHABET)}
@@ -18,12 +19,14 @@ PREFIXES: frozenset[str] = frozenset(
         "org", "team", "mbr", "sva", "agt", "dev", "tok", "dlg", "ses", "lan", "act", "run", "stp", "dec", "msg",
         "clm", "hof", "req", "inb", "res", "chk", "apr", "jre", "chn", "ckp", "txt", "prj", "src", "bnd", "ini",
         "lbl", "cmt", "imp", "dsr", "lve", "inv", "rne", "rsk", "icn", "tre", "sts", "sll", "pln", "ntc", "lsn",
-        "itm",
+        "itm", "cpe", "dal", "cit", "scp",
     }
 )  # fmt: skip
 
 _TYPEID = re.compile(r"^([a-z]{2,8})_([0-7][0-9a-hjkmnp-tv-z]{25})$")
-_HUMAN_ID = re.compile(r"^([TFBSPL])-([0-9a-z]{11,13})$")
+_HUMAN_ID = re.compile(r"^([A-Z]{1,3})-[0-9a-z]{11,13}$")
+# Prefixes that never name a work item: plans and lessons.
+_NOT_ITEMS = frozenset({"P", "L"})
 
 
 class InvalidTypeIdError(ValueError):
@@ -62,16 +65,21 @@ def prefix_of(text: str) -> str | None:
     return match.group(1) if match is not None and match.group(1) in PREFIXES else None
 
 
-def is_human_id(text: str, kinds: str = "TFBS") -> bool:
-    """True for devkit ids such as ``T-ihu5cyodam75`` whose letter is one of ``kinds``.
+def is_human_id(text: str, kinds: str | Collection[str] | None = None) -> bool:
+    """True for human ids such as ``DOC-ihu5cyodam7`` or ``T-ihu5cyodam75``: a prefix of 1 to 3 capital letters and
+    11 to 13 base36 characters (devkit writes 11, baton 12 or 13; ADR 0015, ADR 0033).
 
-    Work items (``T``, ``F``, ``B``, ``S``) and plans (``P``) have 12 or 13 base36 characters; lessons (``L``)
-    have 11 to 13.
+    ``kinds`` names the prefixes accepted: a string of single letters (``"TFBS"``, ``"P"`` for plans, ``"L"`` for
+    lessons) or a collection of prefixes (``("DOC", "RS")``). None accepts any work item, whatever its type's
+    prefix, and never a plan's ``P`` or a lesson's ``L``.
     """
     match = _HUMAN_ID.match(text)
-    if match is None or match.group(1) not in kinds:
+    if match is None:
         return False
-    return match.group(1) == "L" or len(match.group(2)) >= 12
+    prefix = match.group(1)
+    if kinds is None:
+        return prefix not in _NOT_ITEMS
+    return prefix in (frozenset(kinds) if isinstance(kinds, str) else kinds)
 
 
 __all__ = [

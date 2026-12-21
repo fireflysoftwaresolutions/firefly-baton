@@ -2,6 +2,8 @@
 pyfly's buses, every answer validated against contracts/openapi.yaml, versioned writes with If-Match, and the
 work rules (transitions, the lock, approvers, cycles) as the contract's problems."""
 
+import dataclasses
+import datetime as dt
 import hashlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -13,7 +15,9 @@ from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
 from baton_server.work.adapters.web.controller import WorkController
 from baton_server.work.application import handlers
@@ -235,9 +239,88 @@ def test_a_plan_is_created_revised_with_if_match_and_approved_by_someone_else(we
     assert answer(check, "verifyPlanBody", 200)["matches"] is False
 
 
-def test_registry_templates_answer_422_until_the_registry_validates_them(web: Web) -> None:
-    refused = create(web, template={"kind": "item-template", "name": "task", "version": 1})
-    assert answer(refused, "createItem", 422)["errors"] == [{"pointer": "/template", "message": "not supported yet"}]
+async def test_an_item_id_of_11_characters_as_devkit_writes_it_is_accepted(web: Web) -> None:
+    importer = dataclasses.replace(principal(ANA), trust=TrustLevel.IMPORTED)
+    await web.harness.service.import_item(
+        importer, human_id="T-ihu5cyodam7", type="task", title="Imported", state="ready", bucket="next",
+        priority="normal", body="", version=1, project_id=web.harness.project,
+    )  # fmt: skip
+    blocked = answer(create(web, title="Export"), "createItem", 201)
+    added = web.client.post(
+        f"/v1/items/{blocked['id']}/dependencies", headers=bearer("ben"), json={"blocker": "T-ihu5cyodam7"}
+    )
+    assert answer(added, "addDependency", 201)["blocker"] == "T-ihu5cyodam7"
+    assert answer(web.client.get("/v1/items/T-ihu5cyodam7", headers=bearer("ana")), "getItem", 200)["imported"]
+
+
+def test_an_item_of_a_registry_type_takes_its_prefix_template_and_validated_fields(web: Web) -> None:
+    refused = create(web, type="research", title="Vendor landscape", fields={"due": "21 December"})
+    assert [e["pointer"] for e in answer(refused, "createItem", 422)["errors"]] == ["/fields/due"]
+    created = answer(
+        create(web, type="research", title="Vendor landscape", fields={"due": "2027-01-15"}), "createItem", 201
+    )
+    assert (created["id"][:3], created["template"], created["fields"]) == (
+        "RS-",
+        "baton:item-type/research@1",
+        {"due": "2027-01-15"},
+    )
+    assert [criterion["text"]["text"] for criterion in created["criteria"]] == [
+        "Every finding has at least one citation, and every citation passed a fact check."
+    ]
+    unknown = create(web, type="memo", title="Memo")
+    assert answer(unknown, "createItem", 422)["errors"] == [
+        {"pointer": "/type", "message": "not an item type of the organization"}
+    ]
+
+
+def test_an_items_fields_change_against_its_template_and_null_clears_one(web: Web) -> None:
+    item = answer(
+        create(web, type="research", title="Vendor landscape", fields={"due": "2027-01-15"}), "createItem", 201
+    )
+    path = f"/v1/items/{item['id']}"
+    bad = web.client.patch(path, headers=bearer("ben", **{"If-Match": '"1"'}), json={"fields": {"due": "soon"}})
+    assert [e["pointer"] for e in answer(bad, "updateItem", 422)["errors"]] == ["/fields/due"]
+    cleared = web.client.patch(path, headers=bearer("ben", **{"If-Match": '"1"'}), json={"fields": {"due": None}})
+    assert answer(cleared, "updateItem", 200)["fields"] == {}
+
+
+def test_items_by_type_or_template_carry_their_total(web: Web) -> None:
+    for title in ("Vendor landscape", "Market size"):
+        answer(create(web, type="research", title=title), "createItem", 201)
+    answer(create(web, title="Export"), "createItem", 201)
+    by_type = answer(web.client.get("/v1/items?type=research&limit=1", headers=bearer("ana")), "listItems", 200)
+    assert (len(by_type["items"]), by_type["total"]) == (1, 2)
+    by_template = web.client.get("/v1/items?template=baton:item-type/research@1", headers=bearer("ana"))
+    assert answer(by_template, "listItems", 200)["total"] == 2
+    plain = answer(web.client.get("/v1/items", headers=bearer("ana")), "listItems", 200)
+    assert "total" not in plain
+
+
+async def test_an_item_moves_onto_a_newer_template_with_the_fields_it_now_requires(web: Web) -> None:
+    item = answer(create(web, type="research", title="Vendor landscape"), "createItem", 201)
+    admin = dataclasses.replace(
+        principal(ANA), org_role=OrgRole.ADMIN, step_up_until=web.harness.clock.current + dt.timedelta(minutes=5)
+    )
+    research = (await web.harness.registry.service.item_type(admin, "research")).item_type
+    stored = await web.harness.registry.service.documents(research.org_id, [research.template_ref])
+    newer = dict(stored[research.template_ref].document)
+    newer["fields"] = [*newer["fields"], {"name": "market", "label": "Market", "value_kind": "text", "required": True}]
+    for key in ("ref", "kind", "name", "version", "meta", "built_in"):
+        newer.pop(key)
+    await web.harness.registry.service.update_item_type(
+        admin, "research", based_on=1, reason="every brief names its market", template=newer
+    )
+    path = f"/v1/items/{item['id']}:move-template"
+    sent = {"template": "org:item-type/research@1", "reason": "the template now names the market"}
+    lacking = web.client.post(path, headers=bearer("ben", **{"If-Match": '"1"', "Idempotency-Key": "m1"}), json=sent)
+    assert answer(lacking, "moveItemTemplate", 422)["errors"] == [{"pointer": "/fields/market", "message": "required"}]
+    moved = web.client.post(
+        path,
+        headers=bearer("ben", **{"If-Match": '"1"', "Idempotency-Key": "m2"}),
+        json={**sent, "fields": {"market": "EU"}},
+    )
+    body = answer(moved, "moveItemTemplate", 200)
+    assert (body["template"], body["fields"], body["version"]) == ("org:item-type/research@1", {"market": "EU"}, 2)
 
 
 def test_a_maintainer_delegates_an_item_with_a_reason(web: Web) -> None:

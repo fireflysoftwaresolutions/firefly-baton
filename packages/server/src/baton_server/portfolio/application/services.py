@@ -17,6 +17,7 @@ from typing import Any
 
 from pyfly.container import component, service
 
+from baton_server.identity.application.api import require_recent_sign_in
 from baton_server.journal.application.api import ClientInfo, Journal
 from baton_server.portfolio.application.access import ProjectAccess, require_scope
 from baton_server.portfolio.application.ports import (
@@ -51,7 +52,15 @@ from baton_server.portfolio.domain.initiatives import (
     Workstream,
     WorkstreamState,
 )
-from baton_server.portfolio.domain.notes import SECTION_LIMIT, NoteSection, SectionName
+from baton_server.portfolio.domain.notes import (
+    MAX_OTHER_SECTIONS,
+    SECTION_LIMIT,
+    NoteSection,
+    OtherSection,
+    SectionKey,
+    SectionName,
+    section_key,
+)
 from baton_server.portfolio.domain.policies import PolicyVersion, effective_policy
 from baton_server.portfolio.domain.projects import Project, ProjectChanges, ProjectStatus, Visibility
 from baton_server.portfolio.domain.sources import (
@@ -63,6 +72,7 @@ from baton_server.portfolio.domain.sources import (
     normalize_path_prefix,
     normalize_source_url,
     overlapping,
+    source_settings,
 )
 from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, parse_enum
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -181,6 +191,11 @@ class PortfolioService:
     def __init__(self, deps: PortfolioDeps) -> None:
         self._d = deps
         self.access = ProjectAccess(deps.projects, deps.grants, deps.directory)
+
+    @property
+    def deps(self) -> PortfolioDeps:
+        """The ports the service works on, shared with the import use cases."""
+        return self._d
 
     # -- shared steps --------------------------------------------------------------------------------------------
 
@@ -365,14 +380,31 @@ class PortfolioService:
         return [b.source.id for b in bound if b.source.kind is SourceKind.GIT]
 
     async def bind_source(
-        self, principal: Principal, project_id: uuid.UUID, *, url: str, kind: str, path_prefix: str = ""
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        *,
+        url: str,
+        kind: str,
+        path_prefix: str = "",
+        provider: str | None = None,
+        name: str | None = None,
+        base_uri: str | None = None,
     ) -> BoundSource:
+        """Bind a source of any kind (ADR 0031): a new one takes the settings its address gives, an existing one
+        (the same kind and normalized address) keeps its own."""
         project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
         project.ensure_writable()
         source_kind = parse_enum(SourceKind, kind, "/kind")
+        settings = source_settings(source_kind, url, provider=provider, name=name, base_uri=base_uri)
         prefix = normalize_path_prefix(path_prefix)
         now = await self._d.clock.now()
-        candidate = Source(uuid7(), principal.org_id, source_kind, normalize_source_url(source_kind, url), url, now)
+        synced = None
+        if settings.base_uri is not None:
+            synced = await self._d.sources.find(principal.org_id, SourceKind.DOCUMENTS, settings.base_uri)
+        candidate = Source.of(
+            uuid7(), principal.org_id, source_kind, settings, now, base_source_id=synced.id if synced else None
+        )
         source = await self._d.sources.ensure(candidate)
         if overlapping(await self._d.bindings.live_for_source(principal.org_id, source.id), source.id, prefix):
             raise BindingOverlap
@@ -456,29 +488,36 @@ class PortfolioService:
         self,
         principal: Principal,
         project_id: uuid.UUID,
-        section: SectionName | str,
+        section: SectionKey | str,
         text: str,
         *,
         reason: str,
         based_on: int | None,
+        title: str | None = None,
     ) -> NoteSection:
+        """Write one section of a project's note: one of the four named kinds, or ``other-<slug>`` with its title
+        (required on its first write, a rename on a later one; at most 30 such sections per note)."""
         project, _ = await self.access.require(principal, project_id, ProjectRole.CONTRIBUTOR, scope=Scope.WORK)
         project.ensure_writable()
-        name = parse_enum(SectionName, section, "/section")
+        name = section if isinstance(section, SectionName | OtherSection) else section_key(section)
         if len(text) > SECTION_LIMIT:
             raise ValidationFailed("A note section is at most 50,000 characters.", errors=[("/text", "too long")])
-        current = await self._d.notes.section(principal.org_id, project_id, name)
+        current = await self.note_section(principal.org_id, project_id, name)
+        if current is None:
+            await self.require_room(principal.org_id, project_id, name)
         body = await self._text(principal, "text", text, SECTION_LIMIT)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         now = await self._d.clock.now()
         if current is None:
             current, events = NoteSection.write(
-                principal.org_id, project_id, name, body, based_on, now, why, by=principal.attribution()
+                principal.org_id, project_id, name, body, based_on, now, why, by=principal.attribution(), title=title
             )
             await self._d.notes.add(current)
         else:
             stored = current.version
-            events = current.revise(body, based_on=based_on, now=now, reason=why, by=principal.attribution())
+            events = current.revise(
+                body, based_on=based_on, now=now, reason=why, by=principal.attribution(), title=title
+            )
             await self._d.notes.save(current, based_on=stored)
         await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
         if self._d.mentions is not None and text:
@@ -492,8 +531,23 @@ class PortfolioService:
             )
         return current
 
-    async def note_section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
-        return await self._d.notes.section(org_id, project_id, section)
+    async def require_room(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionKey) -> None:
+        """A new section of kind other needs room: a note holds at most 30 of them."""
+        if isinstance(section, OtherSection):
+            others = [
+                s for s in await self._d.notes.sections(org_id, project_id) if isinstance(s.section, OtherSection)
+            ]
+            if len(others) >= MAX_OTHER_SECTIONS:
+                raise ValidationFailed(
+                    f"A note holds at most {MAX_OTHER_SECTIONS} sections of kind other.",
+                    errors=[("/section", "too many sections of kind other")],
+                )
+
+    async def note_section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionKey) -> NoteSection | None:
+        if isinstance(section, SectionName):
+            return await self._d.notes.section(org_id, project_id, section)
+        found = await self._d.notes.sections(org_id, project_id)
+        return next((s for s in found if s.section.value == section.value), None)
 
     # -- policies ------------------------------------------------------------------------------------------------
 
@@ -536,7 +590,10 @@ class PortfolioService:
         reason: str,
         based_on: int | None,
     ) -> PolicyView:
-        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.ADMIN)
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.READ)
+        if principal.is_admin():
+            require_scope(principal, Scope.ADMIN)
+        require_recent_sign_in(principal, await self._d.clock.now())
         project.ensure_writable()
         current = await self._overrides(project)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
@@ -1027,17 +1084,31 @@ class PortfolioService:
         target: str | None,
         project_id: uuid.UUID | None,
         at: dt.datetime | None = None,
-    ) -> None:
-        """A devkit operation (worktree removal, cleanup, adoption) on the organization chain."""
-        require_scope(principal, Scope.WORK)
+        original_member: uuid.UUID | None = None,
+        scope: Scope = Scope.WORK,
+    ) -> uuid.UUID:
+        """A devkit operation (worktree removal, cleanup, adoption) on the organization chain; answers the entry's
+        id. The importer reports a log line with its original member and the import scope."""
+        require_scope(principal, scope)
         if project_id is not None:
-            await self.access.require(principal, project_id, ProjectRole.VIEWER)
+            if scope is Scope.IMPORT:
+                if await self._d.projects.get(principal.org_id, project_id) is None:
+                    raise NotFound("project")
+            else:
+                await self.access.require(principal, project_id, ProjectRole.VIEWER)
         payload = {
             "kind": bounded_text(kind, pointer="/kind", minimum=1, maximum=60),
             "target": bounded_text(target, pointer="/target", minimum=1, maximum=300) if target else None,
+            "original_member": str(original_member) if original_member is not None else None,
         }
         event = DomainEvent("operation.reported", "org", principal.org_id, payload)
         client = ClientInfo(time=at) if at is not None else None
-        await self._record(
-            principal, ChainRef.organization(principal.org_id), [event], project_id=project_id, client=client
+        entries = await self._d.journal.record(
+            principal.org_id,
+            ChainRef.organization(principal.org_id),
+            [event],
+            principal.attribution(),
+            project_id=project_id,
+            client=client,
         )
+        return entries[0].id

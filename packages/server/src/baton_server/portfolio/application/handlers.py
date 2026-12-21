@@ -12,6 +12,7 @@ from pyfly.data import Isolation, transactional
 
 from baton_server.portfolio.application.bodies import Body, PortfolioBodies, binding_body
 from baton_server.portfolio.application.commands import (
+    AddCorpusEntry,
     ArchiveProject,
     BindSource,
     CreateInitiative,
@@ -26,6 +27,8 @@ from baton_server.portfolio.application.commands import (
     JoinInitiative,
     LeaveInitiative,
     ListBindings,
+    ListCorpusEntries,
+    ListDocumentAliases,
     ListInitiatives,
     ListPolicyVersions,
     ListProjectGrants,
@@ -35,6 +38,8 @@ from baton_server.portfolio.application.commands import (
     PutProjectGrant,
     PutProjectPolicy,
     PutWorkstream,
+    RemoveCorpusEntry,
+    ReportDocumentAlias,
     ReportOperation,
     ResolveProject,
     UnbindSource,
@@ -45,7 +50,9 @@ from baton_server.portfolio.application.commands import (
     WriteRisk,
 )
 from baton_server.portfolio.application.services import PortfolioService
+from baton_server.portfolio.application.sources import SourceService
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk
+from baton_server.shared.kernel.pagination import PageRequest
 
 
 class _PortfolioHandler:
@@ -137,7 +144,16 @@ class BindSourceHandler(_PortfolioHandler, CommandHandler[BindSource, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: BindSource) -> Body:
         return binding_body(
-            await self._p.bind_source(m.principal, m.project_id, url=m.url, kind=m.kind, path_prefix=m.path_prefix)
+            await self._p.bind_source(
+                m.principal,
+                m.project_id,
+                url=m.url,
+                kind=m.kind,
+                path_prefix=m.path_prefix,
+                provider=m.provider,
+                name=m.name,
+                base_uri=m.base_uri,
+            )
         )
 
 
@@ -430,3 +446,58 @@ class GetInitiativeHandler(_PortfolioHandler, QueryHandler[GetInitiative, Body])
     @transactional(read_only=True)
     async def do_handle(self, m: GetInitiative) -> Body:
         return await self._bodies.initiative(await self._p.initiative(m.principal, m.initiative_id))
+
+
+class _SourceHandler:
+    def __init__(self, sources: SourceService, bodies: PortfolioBodies) -> None:
+        super().__init__()
+        self._s = sources
+        self._bodies = bodies
+
+
+@query_handler
+@service
+class ListCorpusEntriesHandler(_SourceHandler, QueryHandler[ListCorpusEntries, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListCorpusEntries) -> Body:
+        listing = await self._s.entries(
+            m.principal, m.source_id, version=m.version, page=PageRequest.of(m.limit, m.cursor)
+        )
+        return await self._bodies.corpus_page(m.principal.org_id, listing)
+
+
+@command_handler
+@service
+class AddCorpusEntryHandler(_SourceHandler, CommandHandler[AddCorpusEntry, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: AddCorpusEntry) -> Body:
+        entry = await self._s.add_entry(
+            m.principal, m.source_id, uri=m.uri, result_id=m.result_id, title=m.title, retrieved_at=m.retrieved_at
+        )
+        return await self._bodies.corpus_entry(entry)
+
+
+@command_handler
+@service
+class RemoveCorpusEntryHandler(_SourceHandler, CommandHandler[RemoveCorpusEntry, None]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: RemoveCorpusEntry) -> None:
+        await self._s.remove_entry(m.principal, m.source_id, m.entry_id)
+
+
+@query_handler
+@service
+class ListDocumentAliasesHandler(_SourceHandler, QueryHandler[ListDocumentAliases, Body]):
+    @transactional(read_only=True)
+    async def do_handle(self, m: ListDocumentAliases) -> Body:
+        page = await self._s.aliases_of(m.principal, m.source_id, PageRequest.of(m.limit, m.cursor))
+        return await self._bodies.alias_page(m.principal.org_id, page)
+
+
+@command_handler
+@service
+class ReportDocumentAliasHandler(_SourceHandler, CommandHandler[ReportDocumentAlias, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: ReportDocumentAlias) -> Body:
+        alias = await self._s.report_alias(m.principal, m.source_id, uri=m.uri, provider_id=m.provider_id)
+        return await self._bodies.alias(alias)

@@ -1,5 +1,7 @@
 """Plan use cases (R26): who writes, revises, approves and supersedes; texts, journal, search, anchors, drift."""
 
+import dataclasses
+import datetime as dt
 import uuid
 
 import pytest
@@ -171,8 +173,9 @@ async def test_contributors_approve_only_when_the_policy_says_so(harness: Harnes
     with pytest.raises(Forbidden):
         await harness.service.approve_plan(principal(BEN), human_id, version=1, reason=None)
     approvals = {"agent_approvals_for": [], "single_member_self_approval": True, "plan_approvers": "contributors"}
+    fresh = dataclasses.replace(principal(ANA), step_up_until=harness.clock.current + dt.timedelta(minutes=10))
     await harness.portfolio.put_project_policy(
-        principal(ANA), harness.project, {"approvals": approvals}, reason="contributors approve specs", based_on=1
+        fresh, harness.project, {"approvals": approvals}, reason="contributors approve specs", based_on=1
     )
     view = await harness.service.approve_plan(principal(BEN), human_id, version=1, reason="looks right")
     assert view.plan.approved_by_member_id == BEN

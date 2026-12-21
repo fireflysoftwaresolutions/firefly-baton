@@ -8,20 +8,24 @@ replica under keys that start with the organization (C-BE-21) and the cache is e
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from pyfly.container import component, service
 from pyfly.data import Isolation
 from pyfly.data.transaction import Propagation, TransactionTemplate
 
+from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Journal
 from baton_server.knowledge.application.ports import LessonCache, LessonQuery, LessonRepository, RecallMarks, Sessions
 from baton_server.knowledge.domain.lessons import (
     TEXT_LIMIT,
+    ImportedLesson,
     Lesson,
     LessonAnchors,
     LessonChanges,
@@ -42,6 +46,17 @@ from baton_server.shared.kernel.versions import require_version
 from baton_server.work.application.api import DocumentKind, SearchDocument, WorkApi, new_human_id
 
 REASON_LIMIT = 2_000
+# devkit's lesson sections and the lesson texts they fill. Evidence has no field of its own: it is kept as the free
+# text of the import's journal entry, so the lesson's history shows it.
+EVIDENCE: Final = "Evidence"
+IMPORTED_SECTIONS: Final = {
+    "What happened": "happened",
+    "Root cause": "cause",
+    "Fix": "fix",
+    "Prevention": "prevention",
+    "Detection": "detection",
+}
+ANCHOR_KINDS: Final = ("files", "commands", "errors", "activities", "stack")
 CONFIRM_BATCH = 500
 MAX_CONFIRM = 10_000
 MAX_RECALL = 10
@@ -65,6 +80,17 @@ class LessonText:
     fix: str | None = None
     prevention: str | None = None
     detection: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ImportHistory:
+    """One devkit changelog entry, its actor mapped to a member or placeholder id."""
+
+    version: int | None
+    original_time: dt.datetime
+    original_member: uuid.UUID | None
+    change: str
+    why: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,41 +472,171 @@ class LessonService:
         self,
         principal: Principal,
         *,
+        human_id: str,
         author_member_id: uuid.UUID | None,
+        agent_authored: bool,
         scope_kind: str,
         project_id: uuid.UUID | None,
         initiative_id: uuid.UUID | None,
         title: str,
         kind: str,
         severity: str,
-        texts: LessonText,
-        anchors: LessonAnchors,
-        author_label: str | None = None,
-    ) -> Lesson:
-        """A lesson from a devkit handoff repository (D67): recorded by the member the identity map gives for its
-        author, with trust ``imported``; the importing member's own lessons arrive confirmed by that member
-        (``lesson.confirmed`` via ``import``), the others wait for a person to confirm them."""
-        lesson = await self.create_lesson(
-            dataclasses.replace(principal, trust=TrustLevel.IMPORTED),
-            scope_kind=scope_kind,
-            project_id=project_id,
-            initiative_id=initiative_id,
+        status: str,
+        archived: bool,
+        occurrences: int,
+        prevention: str | None,
+        prevention_ref: str | None,
+        sections: Mapping[str, str],
+        anchors: Mapping[str, Sequence[str]],
+        first_seen: dt.date | None,
+        last_seen: dt.date | None,
+        original_time: dt.datetime | None,
+        original_member: uuid.UUID | None,
+        history: Sequence[ImportHistory] = (),
+    ) -> tuple[uuid.UUID, bool]:
+        """A devkit lesson, upserted by its devkit id in the importer's unit (ADR 0015, D67): recorded with trust
+        ``imported`` by the member its author maps to, or changed in place to the state its repository has now
+        (an archived lesson is retired, so it is recalled no more). The importing member's own lesson arrives
+        confirmed by that member; an agent's lesson, or another member's, waits for a person (D47). Answers the
+        lesson's id and whether it is stored confirmed by the importing member."""
+        require_scope(principal, Scope.IMPORT)
+        importer = dataclasses.replace(principal, trust=TrustLevel.IMPORTED)
+        if not is_human_id(human_id, "L"):
+            raise ValidationFailed("A lesson keeps its devkit id L-….", errors=[("/human_id", "not a lesson id")])
+        unknown = sorted(set(sections) - set(IMPORTED_SECTIONS) - {EVIDENCE})
+        if unknown:
+            raise ValidationFailed(
+                "A lesson holds What happened, Root cause, Fix, Prevention, Detection and Evidence.",
+                errors=[(f"/sections/{unknown[0]}", "no lesson text for this section")],
+            )
+        wrong = sorted(set(anchors) - set(ANCHOR_KINDS))
+        if wrong:
+            raise ValidationFailed("Unknown anchor kind.", errors=[(f"/anchors/{wrong[0]}", "not an anchor kind")])
+        await self._imported_scope(principal, project_id, initiative_id)
+        now = await self._d.clock.now()
+        first = first_seen or (original_time.date() if original_time is not None else now.date())
+        state = ImportedLesson(
             title=title,
             kind=kind,
             severity=severity,
-            texts=texts,
-            anchors=anchors,
-            imported=True,
-            author_label=author_label,
-            recorded_by=author_member_id,
+            status=LessonStatus.RETIRED.value if archived else status,
+            occurrences=occurrences,
+            prevention_kind=prevention,
+            prevention_ref=prevention_ref,
+            anchors=LessonAnchors.of(**{name: tuple(anchors.get(name, ())) for name in ANCHOR_KINDS}),
+            first_seen=first,
+            last_seen=last_seen or first,
         )
-        if principal.member_id is not None and author_member_id == principal.member_id:
+        wanted = {
+            field: sections[name].strip() or None for name, field in IMPORTED_SECTIONS.items() if name in sections
+        }
+        author = original_member or author_member_id
+        lesson = await self._d.lessons.get_by_human_id(principal.org_id, human_id)
+        if lesson is None:
+            stored: int | None = None
+            lesson, events = await self._new_import(
+                importer, human_id, scope_kind, project_id, initiative_id, state, wanted, author_member_id, author, now
+            )
+        else:
+            if (lesson.scope_kind.value, lesson.project_id, lesson.initiative_id) != (
+                scope_kind,
+                project_id,
+                initiative_id,
+            ):
+                raise ValidationFailed(
+                    "An imported lesson keeps the scope it was first imported with.",
+                    errors=[("/scope", "the lesson's scope differs")],
+                )
             stored = lesson.version
-            events = lesson.confirm(principal.member_id, await self._d.clock.now(), via="import")
+            texts: dict[str, TextField | None] = {}
+            for field, value in wanted.items():
+                current: TextField | None = getattr(lesson, field)
+                if (current.text if current else None) != value:
+                    texts[field] = await self._text(importer, field, value, TEXT_LIMIT) if value else None
+            events = lesson.take_imported(state, texts=texts, why=None)
+            why = await self._why(importer, history) if events else None
+            if why is not None:
+                events[0] = dataclasses.replace(events[0], texts=(*events[0].texts, why))
+        evidence = sections.get(EVIDENCE, "").strip()
+        if events and evidence:
+            kept = await self._text(importer, "evidence", evidence, TEXT_LIMIT)
+            events[0] = dataclasses.replace(events[0], texts=(*events[0].texts, kept))
+        member = principal.member_id
+        if member is not None and author_member_id == member and not agent_authored:
+            events += lesson.confirm(member, now, via="import")
+        if stored is None:
+            await self._d.lessons.add(lesson)
+        elif events:
             await self._d.lessons.save(lesson, based_on=stored)
-            await self._record(dataclasses.replace(principal, trust=TrustLevel.IMPORTED), lesson, events)
+        origin = {
+            "original_time": format_time(original_time) if original_time is not None else None,
+            "original_member": str(original_member) if original_member is not None else None,
+        }
+        await self._record(importer, lesson, [event.with_payload(**origin) for event in events])
+        if events:
             await self._changed(lesson)
-        return lesson
+        return lesson.id, member is not None and lesson.confirmed_by_member_id == member
+
+    async def _why(self, principal: Principal, history: Sequence[ImportHistory]) -> TextField | None:
+        """The reason of an imported change: the newest changelog entry's why."""
+        why = history[-1].why if history else None
+        return await self._text(principal, "why", why.strip(), REASON_LIMIT) if why and why.strip() else None
+
+    async def _imported_scope(
+        self, principal: Principal, project_id: uuid.UUID | None, initiative_id: uuid.UUID | None
+    ) -> None:
+        if project_id is not None and project_id not in await self._d.portfolio.projects(
+            principal.org_id, [project_id]
+        ):
+            raise NotFound("project")
+        if initiative_id is not None and initiative_id not in await self._d.portfolio.initiative_summaries(
+            principal.org_id, [initiative_id]
+        ):
+            raise NotFound("initiative")
+
+    async def _new_import(
+        self,
+        principal: Principal,
+        human_id: str,
+        scope_kind: str,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        state: ImportedLesson,
+        wanted: Mapping[str, str | None],
+        recorded_by: uuid.UUID | None,
+        author: uuid.UUID | None,
+        now: dt.datetime,
+    ) -> tuple[Lesson, list[DomainEvent]]:
+        prevention = wanted.get("prevention")
+        if not prevention:
+            raise ValidationFailed("A lesson states its prevention.", errors=[("/sections/Prevention", "required")])
+
+        async def stored(field: str) -> TextField | None:
+            value = wanted.get(field)
+            if not value:
+                return None
+            return await self._d.journal.store_text(
+                principal.org_id, field, value, author_member_id=author, limit=TEXT_LIMIT
+            )
+
+        prevention_text = await stored("prevention")
+        assert prevention_text is not None  # noqa: S101 - checked above
+        return Lesson.import_new(
+            id=uuid7(),
+            org_id=principal.org_id,
+            human_id=human_id,
+            scope_kind=scope_kind,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            state=state,
+            prevention=prevention_text,
+            happened=await stored("happened"),
+            cause=await stored("cause"),
+            fix=await stored("fix"),
+            detection=await stored("detection"),
+            recorded_by=recorded_by,
+            now=now,
+        )
 
     # -- recall --------------------------------------------------------------------------------------------------
 

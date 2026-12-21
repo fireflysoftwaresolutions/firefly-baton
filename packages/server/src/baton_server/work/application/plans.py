@@ -8,6 +8,7 @@ supersede, and approval follows the policy (``approvals.plan_approvers``; agents
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,11 +16,11 @@ from typing import Any, Protocol
 
 from pyfly.container import component, service
 
-from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
+from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
 from baton_server.journal.application.api import Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -27,7 +28,8 @@ from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.work.application.ports import Directory, Inbox, PlanQuery, PlanRepository, SearchIndex
 from baton_server.work.application.services import require_scope
 from baton_server.work.application.views import Person, PlanView, RevisionView
-from baton_server.work.domain.ids import new_human_id
+from baton_server.work.domain.ids import is_plan_id, new_human_id
+from baton_server.work.domain.imports import ImportedChange, original
 from baton_server.work.domain.plans import BODY_LIMIT, Anchor, Plan, PlanKind, PlanState
 from baton_server.work.domain.search import plan_document
 from baton_server.work.domain.values import parse_enum
@@ -77,7 +79,7 @@ class PlanService:
 
     async def resolve_plan(self, org_id: uuid.UUID, ref: str) -> Plan:
         plan: Plan | None = None
-        if is_human_id(ref, "P"):
+        if is_plan_id(ref):
             plan = await self._d.plans.get_by_human_id(org_id, ref)
         elif is_typeid(ref, "pln"):
             try:
@@ -211,6 +213,120 @@ class PlanService:
         await self._record(principal, plan, events)
         await self._mention(principal, plan, body)
         return await self._view(principal, plan)
+
+    async def import_plan(
+        self,
+        principal: Principal,
+        *,
+        human_id: str | None,
+        path: str,
+        title: str,
+        kind: str,
+        status: str,
+        version: int,
+        body: str,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        supersedes: str | None = None,
+        created_at: dt.datetime | None = None,
+        original_member: uuid.UUID | None = None,
+        history: Sequence[ImportedChange] = (),
+    ) -> uuid.UUID:
+        """One devkit version of a plan, spec or doc (R32.4), in order from v1: the first creates the plan with its
+        human id (an unversioned file is found again by its path), a later one revises it when its body or title
+        changed, an approved status records the approval devkit gave, and ``supersedes`` marks the older plan.
+        Runs in the importer's batch unit; the principal carries trust ``imported``."""
+        if human_id is not None and not is_plan_id(human_id):
+            raise ValidationFailed("Not a devkit plan id.", errors=[("/human_id", "not a plan id")])
+        chosen_status = parse_enum(PlanState, status, "/status")
+        await self._role(
+            principal,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            needed=ProjectRole.CONTRIBUTOR,
+            scope=Scope.IMPORT,
+            writable=True,
+        )
+        org_id = principal.org_id
+        now = await self._d.clock.now()
+        found = (
+            await self._d.plans.get_by_human_id(org_id, human_id)
+            if human_id is not None
+            else await self._d.plans.get_imported_by_path(org_id, path)
+        )
+        why_text = next((change.why for change in history if change.version == version and change.why), None)
+        why = await self._text(principal, "reason", why_text, REASON_LIMIT) if why_text else None
+        provenance = original(created_at, original_member)
+        if found is None:
+            plan, revision, events = Plan.create(
+                id=uuid7(),
+                org_id=org_id,
+                human_id=human_id or new_human_id("plan", now),
+                kind=parse_enum(PlanKind, kind, "/kind"),
+                project_id=project_id,
+                initiative_id=initiative_id,
+                title=title,
+                body=await self._text(principal, "body", body, BODY_LIMIT),
+                reason=why,
+                member_id=original_member or principal.member_id,
+                now=now,
+                path_hint=path,
+                imported=True,
+            )
+            events = [dataclasses.replace(events[0], payload={**events[0].payload, **provenance})]
+            await self._d.plans.add(plan, dataclasses.replace(revision, attribution=principal.attribution()))
+            stored = plan.version
+        else:
+            plan = found
+            stored = plan.version
+            events = []
+            if body != plan.body.text or title != plan.title:
+                stored_body = (
+                    plan.body if body == plan.body.text else await self._text(principal, "body", body, BODY_LIMIT)
+                )
+                reason = why or await self._text(principal, "reason", f"devkit version {version}", REASON_LIMIT)
+                revision, events = plan.revise(
+                    body=stored_body,
+                    reason=reason,
+                    title=title,
+                    based_on=stored,
+                    member_id=original_member or principal.member_id,
+                    now=now,
+                )
+                events = [dataclasses.replace(events[0], payload={**events[0].payload, **provenance})]
+                await self._d.plans.save(
+                    plan, based_on=stored, revision=dataclasses.replace(revision, attribution=principal.attribution())
+                )
+                stored = plan.version
+        if chosen_status is PlanState.APPROVED and plan.state is PlanState.DRAFT and self._d.approvals is not None:
+            approval_id = await self._d.approvals.record_plan_approval(
+                principal, plan_id=plan.id, human_id=plan.human_id, version=plan.version, project_id=plan.project_id
+            )
+            revision, approved = plan.record_imported_approval(
+                approver=original_member, approval_id=approval_id, now=now
+            )
+            events += [dataclasses.replace(approved[0], payload={**approved[0].payload, **provenance})]
+            await self._d.plans.save(
+                plan, based_on=stored, revision=dataclasses.replace(revision, attribution=principal.attribution())
+            )
+        await self._d.search.upsert(org_id, plan_document(plan))
+        await self._record(principal, plan, events)
+        if supersedes is not None:
+            await self._import_supersede(principal, supersedes, plan, provenance)
+        return plan.id
+
+    async def _import_supersede(
+        self, principal: Principal, older_ref: str, by: Plan, provenance: dict[str, object]
+    ) -> None:
+        older = await self._d.plans.get_by_human_id(principal.org_id, older_ref)
+        if older is None or older.state is PlanState.SUPERSEDED or older.id == by.id or older.kind is PlanKind.DOC:
+            return
+        reason = await self._text(principal, "reason", f"Superseded by {by.human_id} in devkit", REASON_LIMIT)
+        events = older.supersede(by_plan_id=by.id, reason=reason)
+        await self._d.plans.save(older, based_on=older.version, revision=None)
+        await self._record(
+            principal, older, [dataclasses.replace(events[0], payload={**events[0].payload, **provenance})]
+        )
 
     async def plan(self, principal: Principal, ref: str, *, version: int | None = None) -> PlanView:
         plan = await self.resolve_plan(principal.org_id, ref)

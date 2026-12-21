@@ -82,6 +82,8 @@ class Harness:
         self.sources = MemorySources()
         self.projects = MemoryProjects()
         self.notes = MemoryNotes()
+        self.initiatives = MemoryInitiatives()
+        self.delivery = MemoryDeliveryPolicies()
         self.facts = FixedNoteFacts()
         self.service = PortfolioService(
             PortfolioDeps(
@@ -90,9 +92,9 @@ class Harness:
                 bindings=MemoryBindings(self.sources),
                 grants=MemoryGrants(),
                 notes=self.notes,
-                initiatives=MemoryInitiatives(),
+                initiatives=self.initiatives,
                 policies=MemoryPolicies(),
-                delivery=MemoryDeliveryPolicies(),
+                delivery=self.delivery,
                 directory=self.directory,
                 journal=self.journal,
                 clock=self.clock,
@@ -318,6 +320,39 @@ async def test_two_people_change_two_sections_but_not_the_same_one(harness: Harn
     assert raised.value.extensions["current"]["text"] == "v2"
 
 
+async def test_a_section_of_kind_other_is_written_with_its_title(harness: Harness) -> None:
+    project_id = await harness.register()
+    await harness.service.write_note_section(
+        principal(BEN), project_id, "other-risks", "Late PSP sandbox.", reason="weekly", based_on=None, title="Risks"
+    )
+    await harness.service.write_note_section(
+        principal(BEN), project_id, SectionName.LINKS, "- runbook", reason="weekly", based_on=None
+    )
+    note = await harness.service.note(principal(BEN), project_id)
+    assert {(s.section.value, s.title) for s in note.sections} == {("links", None), ("other-risks", "Risks")}
+    with pytest.raises(ValidationFailed) as raised:
+        await harness.service.write_note_section(
+            principal(BEN), project_id, "other-gaps", "x", reason="weekly", based_on=None
+        )
+    assert raised.value.extensions["errors"][0]["pointer"] == "/title"
+
+
+async def test_a_note_holds_at_most_30_sections_of_kind_other(harness: Harness) -> None:
+    project_id = await harness.register()
+    for number in range(30):
+        await harness.service.write_note_section(
+            principal(BEN), project_id, f"other-s{number}", "x", reason="weekly", based_on=None, title=f"S{number}"
+        )
+    await harness.service.write_note_section(
+        principal(BEN), project_id, "other-s0", "changed", reason="weekly", based_on=1
+    )
+    with pytest.raises(ValidationFailed) as raised:
+        await harness.service.write_note_section(
+            principal(BEN), project_id, "other-s30", "x", reason="weekly", based_on=None, title="S30"
+        )
+    assert raised.value.extensions["errors"][0] == {"pointer": "/section", "message": "too many sections of kind other"}
+
+
 async def test_the_note_carries_the_generated_part(harness: Harness) -> None:
     project_id = await harness.register()
     harness.facts.facts = dataclasses.replace(harness.facts.facts, open_items=7, now_items=2)
@@ -331,12 +366,36 @@ async def test_the_note_carries_the_generated_part(harness: Harness) -> None:
 async def test_a_maintainer_overrides_the_policy_and_the_effective_policy_merges_the_defaults(harness: Harness) -> None:
     project_id = await harness.register()
     view = await harness.service.put_project_policy(
-        principal(ANA), project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
+        principal(ANA, step_up=True), project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
     )
     assert (view.version.version, view.effective["enforcement"], view.effective["lease_minutes"]) == (2, "enforce", 10)
     assert view.overrides == ["enforcement"]
     effective = await harness.service.effective_policy(ORG, project_id)
     assert (effective.values["enforcement"], effective.project_version) == ("enforce", 2)
+
+
+async def test_a_project_policy_needs_a_fresh_sign_in_and_never_an_agents_token(harness: Harness) -> None:
+    project_id = await harness.register()
+    for caller in (principal(ANA), dataclasses.replace(principal(ANA), trust=TrustLevel.DEVICE_HOOK)):
+        with pytest.raises(Forbidden) as raised:
+            await harness.service.put_project_policy(
+                caller, project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
+            )
+        assert raised.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+
+
+async def test_an_admin_changes_a_project_policy_with_the_admin_scope_and_a_fresh_sign_in(harness: Harness) -> None:
+    project_id = await harness.register()
+    admin = principal(ROOT, role=OrgRole.ADMIN, step_up=True)
+    without = dataclasses.replace(admin, scopes=admin.scopes - {Scope.ADMIN})
+    with pytest.raises(Forbidden):
+        await harness.service.put_project_policy(
+            without, project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
+        )
+    view = await harness.service.put_project_policy(
+        admin, project_id, {"enforcement": "enforce"}, reason=REASON, based_on=1
+    )
+    assert view.version.version == 2
 
 
 async def test_a_contributor_cannot_change_the_policy(harness: Harness) -> None:
@@ -455,4 +514,4 @@ async def test_a_reported_operation_lands_on_the_organization_chain(harness: Har
     await harness.service.report_operation(principal(BEN), kind="worktree_removed", target="feat/x", project_id=None)
     (entry,) = harness.entries("operation.reported")
     assert harness.memory.chain_refs[entry.chain_id].kind is ChainKind.ORGANIZATION
-    assert entry.payload == {"kind": "worktree_removed", "target": "feat/x"}
+    assert entry.payload == {"kind": "worktree_removed", "target": "feat/x", "original_member": None}

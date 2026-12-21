@@ -44,6 +44,7 @@ from baton_server.work.application.commands import (
     ListPlanAnchors,
     ListPlanRevisions,
     ListPlans,
+    MoveItemTemplate,
     RemoveDependency,
     ReportMerge,
     RevisePlan,
@@ -275,6 +276,17 @@ class GetItemHandler(_WorkHandler, QueryHandler[GetItem, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetItem) -> Body:
         return await self._bodies.item(await self._work.item(m.principal, m.ref))
+
+
+@command_handler
+@service
+class MoveItemTemplateHandler(_WorkHandler, CommandHandler[MoveItemTemplate, Body]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: MoveItemTemplate) -> Body:
+        view = await self._work.move_item_template(
+            m.principal, m.ref, template=m.template, fields=m.fields, based_on=m.based_on, reason=m.reason
+        )
+        return await self._bodies.item(view)
 
 
 @query_handler
