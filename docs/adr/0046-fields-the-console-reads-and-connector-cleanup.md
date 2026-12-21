@@ -33,8 +33,9 @@ in a record. Free text lives in `texts`. A field must answer a fact baton alread
    nothing would mislead. The inbox and the console show its age from `created_at`.
 3. **Trace:** `TraceNode.entry`, the journal entry (`jre_`) that recorded the node's fact, when the reader may read
    that entry; `null` otherwise.
-4. **Claims map:** `getClaimsMap` takes `limit` (default 200, at most 1,000 nodes) and `cursor`, and answers
-   `next_cursor`, in path order; `ClaimsMapNode.recently_touched_by` is the attribution of the latest journaled edit
+4. **Claims map:** `getClaimsMap` takes the shared `limit` (default 50, at most 500 nodes, D189, amended
+   2026-12-21) and `cursor`, and answers `next_cursor`, in path order; `ClaimsMap.root_claims` lists the claims
+   whose pattern covers or overlaps the root the reader drilled into, which no node under it shows (D188); `ClaimsMapNode.recently_touched_by` is the attribution of the latest journaled edit
    under the node within the last 24 hours, beside `recently_touched_at`.
 5. **Note sections:** `NoteSection.reason`, the reason of the latest change (`AuthoredText`, `null` for a change
    that needed none).

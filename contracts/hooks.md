@@ -207,8 +207,8 @@ shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The 
 The briefing (in `SessionStarted.answer.text`) follows R29.4's order and limits: pending handoffs for this member,
 the note's current state digest, the member's Now items, items locked by others, other live sessions, claims by
 others overlapping the session's place (in a git source, its branch scope), the 3 most relevant lessons; each list at most 5 entries and the count
-of the rest; the session handle (`baton session: ses_…`); for hook-less hosts the line "edits are not checked
-automatically: call baton_check before editing" (R11.5); "shell commands that write files are not checked before
+of the rest; the session handle (`baton session: ses_…`); for hook-less hosts the line "changes are not checked
+automatically: claim the parts of shared work you will change; for files and folders, call baton_check first" (R11.5); "shell commands that write files are not checked before
 they run; the git hooks catch them at commit" (R12.5).
 
 ## Rendering answers per host

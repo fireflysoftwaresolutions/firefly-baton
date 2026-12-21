@@ -334,9 +334,9 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `hook.unknown_payload` | session | `host_kind: str`, `event: str`, `keys: [str]` (field names only, the event's `unknown_keys`: at most 200, each at most 100 characters) | session events with `host.kind` `unknown` |
 | `usage.reported` | session | `model?: str`, `input_tokens?: int`, `output_tokens?: int` (raw; reports next release) | hook `turn.end` |
 | `run.started` | run | `plan?: uuid`, `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int`, `playbook?: str` (registry ref), `playbook_digest?: str`, `item?: uuid`, `unassigned_steps?: [str]`, `after` | `startRun`, `startPlaybookRun` |
-| `run.state_changed` | run | `from: str`, `to: str`, `reason?: str` | `system`, `endRun`, `carryRun` |
+| `run.state_changed` | run | `from: str`, `to: str`, `reason?: session_end\|handoff\|carried` (`null` when a step's block or unblock moved the run; `handoff`: an accepted handoff, the removal handover included, gave the run to a receiver with no session, so it is orphaned at once) | `system`, `endRun`, `carryRun`, `acceptHandoff`, `deactivateMember`, `removeTeamMember` (the removal handover) |
 | `run.ended` | run | `outcome: done`, `forced: bool`, `active_minutes_x10: int`, `estimate_minutes?: int` | `endRun` |
-| `run.carried` | run | `to_session: uuid\|null`, `via: session\|handoff` (`null` only with `handoff`: the accept gave no session, as when every claim parked; the receiver's next session carries the run with `carryRun`, `via: session`) | `carryRun`, `acceptHandoff` |
+| `run.carried` | run | `to_session: uuid\|null`, `via: session\|handoff` (`null` only with `handoff`: the accept gave no session, as when every claim parked; the receiver's next session carries the run with `carryRun`, `via: session`) | `carryRun`, `acceptHandoff`, `deactivateMember`, `removeTeamMember` (the removal handover) |
 | `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
 | `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
@@ -450,8 +450,15 @@ data: {"specversion":"1.0","id":"jre_01jfb0…","source":"/orgs/acme/projects/ac
 - Events beyond the journal: `io.firefly.baton.presence.digest` (every 30 seconds per project:
   `{"sessions": [{"id", "state", "last_seen_at", "branch", "turn_started_at"}]}`),
   `io.firefly.baton.claim.lease_warning` (10 minutes before the maximum hold, and before a connector claim's own
-  lease end, ADR 0040), `io.firefly.baton.inbox.item_added`
+  lease end, ADR 0040; below), `io.firefly.baton.inbox.item_added`
   (to its member only), `io.firefly.baton.stream.reload`.
+- `io.firefly.baton.claim.lease_warning` is not journaled: `batonchain`, `batonseq` and `batontrust` are `null`,
+  `subject` is `claim:<clm_ id>`, and `data` is
+  `{"claim": "clm_…", "warning": "max_hold"|"lease", "ends_at": time|null, "session": "ses_…"|null,
+  "attribution": {"member": …}, "texts": []}`: `max_hold` before the maximum hold ends, `lease` before a connector
+  claim's own lease ends, `ends_at` the moment it ends, `session` the holding session, and the attribution's member
+  the holder, so `member=me` finds it. It goes to the readers of the claim's project; a claim of no project warns
+  its holder and admins only, and a service account's claim of no project warns no one.
 - Visibility: an event is sent to a reader who may see its project (or, for organization chain events, admins and
   auditors, and the member concerned); inbox events only to their member. Filtering is done per event at fan-out.
   `claim.parked` and `handoff.claims_adopted` go to the project's readers, with the `handoff` member removed for a
@@ -484,6 +491,15 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: contract gaps, fifth pass
+
+As the Backend engineer built them, before any entry exists:
+
+- **Added:** the data of the live event `io.firefly.baton.claim.lease_warning` (claim, warning, end, session,
+  holder) and its audience.
+- **Added:** `run.state_changed.reason` `handoff`, from `acceptHandoff` and the removal handover
+  (`deactivateMember`, `removeTeamMember`), which also emit `run.carried`.
 
 ### 2026-12-21: person confirmations
 

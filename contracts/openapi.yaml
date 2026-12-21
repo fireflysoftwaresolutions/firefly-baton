@@ -852,8 +852,9 @@ paths:
       tags: [teams]
       summary: Remove a member from a team
       description: 'A reason of 10 to 500 characters (422 reason-required). The member''s open work in the team''s
-        projects where they will hold no role moves as one handoff to work_to (previewTeamMemberRemoval lists it), and
-        their open take requests there are withdrawn (R59.4, D146). Removing or demoting the team''s last lead answers
+        projects where they will hold no role moves as one handoff to work_to (previewTeamMemberRemoval lists it), the
+        steps they hold in other people''s runs there are reassigned to work_to, and their open take requests there are
+        withdrawn (R59.4, D146, D190). Removing or demoting the team''s last lead answers
         409 last-lead. A lead acts from the console session with a sign-in under 15 minutes old, never with a token an
         agent holds (D143); an admin with the admin scope. Journaled team.member_removed with the handoff.'
       parameters:
@@ -3197,6 +3198,8 @@ paths:
       operationId: getClaimsMap
       tags: [projects]
       summary: 'The claims map: claimed and recently touched paths, from records only (OQ-8)'
+      description: 'Each claim''s queue_length counts only the waiters the reader may see: a source bound to several
+        projects can hold waiters of a project the reader may not see, which are neither listed nor counted (D185)'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - name: source
@@ -6571,6 +6574,16 @@ paths:
           examples: ['baton:playbook/market-research@1', 'org:playbook/vendor-due-diligence@3']
         description: 'Only runs pinned to exactly this playbook version (R49.2, ADR 0042); the page then carries total.
           With state running and blocked, the runs that stay on the version when a newer one is published'
+      - name: step
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        description: 'The run that holds this step, so a client that knows only a stp_ id finds its run and the step
+          among its steps: a page of one run, or of none when the step does not exist or its run is one the reader
+          may not see (the same empty page, R1.5). Combines with the other filters like any filter (D191)'
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -7370,6 +7383,8 @@ paths:
       operationId: listClaims
       tags: [claims]
       summary: List claims
+      description: 'The claims of projects the reader may see and those of no project; each queue_length and
+        queue_position counts only the waiters the reader may see (D185)'
       parameters:
       - name: project
         in: query
@@ -7485,6 +7500,7 @@ paths:
       operationId: getClaim
       tags: [claims]
       summary: Read a claim
+      description: 'Its queue_length and queue_position count only the waiters the reader may see (D185)'
       parameters:
       - {$ref: '#/components/parameters/P_claimId'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -7512,6 +7528,9 @@ paths:
       operationId: getClaimQueue
       tags: [claims]
       summary: The waiting requests that overlap a claim, in order
+      description: 'Only the waiters the reader may see: a source bound to several projects can hold waiters of a
+        project the reader may not see, which are neither listed nor counted (D185); waiters of no project are
+        listed'
       parameters:
       - {$ref: '#/components/parameters/P_claimId'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -11569,7 +11588,13 @@ components:
         examples: [pcf_01jfb0q4z6x8n2m4k6h8g0f2d4]
       description: 'The person confirmation of this exact request (ADR 0047): with the device token, a write that a
         token an agent holds could not make needs one the person approved in the console; without a valid one it
-        answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential'
+        answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the
+        member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters
+        sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so
+        an approval for one target (a board''s limits named by its query) cannot be used for another; it is used once,
+        in the write''s own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key,
+        so the retry with the same key and this header runs the write. A request whose every change baton cannot name
+        in its summary is not confirmable and answers 403 person-required. Ignored with any other credential'
     P_teamId:
       name: teamId
       in: path
@@ -12591,6 +12616,12 @@ components:
           type: boolean
           description: True when cards move between lanes (by person, agent or team); lanes by plan, milestone or
             priority only group in v1 (H5)
+        limits_version:
+          type: [integer, 'null']
+          minimum: 1
+          description: 'The version of the board''s WIP limits (BoardLimits.version), sent as putBoardLimits''
+            base_version by a client that changes some of them and keeps the rest; null when the board has no limits
+            or its scope takes none (initiative, mine)'
         generated_at: {type: string, format: date-time}
       required: [scope, by, columns, lanes, read_only, lane_moves, generated_at]
       additionalProperties: false
@@ -12729,6 +12760,12 @@ components:
         label: {type: string}
         count: {type: integer, minimum: 0}
         limit: {type: [integer, 'null'], minimum: 1, maximum: 999}
+        lane_limit:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 999
+          description: 'The column''s limit per lane (BoardLimits.columns[].lane_limit), whatever lanes the board
+            shows; each cell''s lane_limit and over_limit apply it. Null when the column has none'
         over_limit: {type: boolean, description: 'Shown as "4 of 3" with a warning in text and an icon (R57.6)'}
       required: [state, label, count, limit, over_limit]
       additionalProperties: false
@@ -12799,8 +12836,15 @@ components:
             additionalProperties: false
           maxItems: 6
           uniqueItems: true
-          description: The whole set; a column left out has no limit
-        base_version: {type: integer, minimum: 1}
+          description: 'The whole set; a column left out has no limit, its lane limit included, so a client that
+            changes one column sends every other column''s limit and lane_limit as the board read them
+            (BoardColumn.limit and lane_limit)'
+        base_version:
+          type: integer
+          minimum: 1
+          description: 'The limits version the client read (Board.limits_version or BoardLimits.version); 412
+            stale-version when the board''s limits changed since. A board without limits accepts any base_version,
+            or none'
       required: [columns]
       additionalProperties: false
     BoardMove:
@@ -13279,7 +13323,13 @@ components:
           - {type: 'null'}
         queue_position:
           type: [integer, 'null']
-        queue_length: {type: integer}
+          description: 'A waiting claim''s place in its queue, counting only the waiters ahead of it that the reader
+            may see (D185); null for a claim that does not wait'
+        queue_length:
+          type: integer
+          description: 'The waiting requests that overlap it, counting only those the reader may see: a source bound
+            to several projects can hold waiters of a project the reader may not see, which are neither listed nor
+            counted (D185)'
         wait_until:
           type: [string, 'null']
           format: date-time
@@ -13395,12 +13445,32 @@ components:
           pattern: ^src_[0-9a-hjkmnp-tv-z]{26}$
           examples: [src_01jfb0q4z6x8n2m4k6h8g0f2d4]
         root: {type: string}
+        root_claims:
+          type: array
+          items: {$ref: '#/components/schemas/ClaimsMapClaim'}
+          description: 'The claims whose pattern covers the root or overlaps it, which no node under the root shows,
+            such as reports/** or a claim of the whole source when the reader drilled into reports/2026 (D188); in
+            the order of the nodes'' claims, only those the reader may see; empty when there are none'
         nodes:
           type: array
           items: {$ref: '#/components/schemas/ClaimsMapNode'}
         built_from: {type: string, const: claims and journaled paths of the last 30 days}
       required: [project, source, root, nodes, built_from]
       additionalProperties: false
+    ClaimsMapClaim:
+      type: object
+      properties:
+        claim:
+          type: string
+          pattern: ^clm_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [clm_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        mode: {type: string}
+        holder: {$ref: '#/components/schemas/HolderSummary'}
+        lease_end: {$ref: '#/components/schemas/Seconds'}
+        queue_length: {type: integer, description: 'The waiters the reader may see, as Claim.queue_length (D185)'}
+      required: [claim, mode, holder, lease_end, queue_length]
+      additionalProperties: false
+      description: A claim on the claims map, on a node or over its root
     ClaimsMapNode:
       type: object
       properties:
@@ -13415,19 +13485,7 @@ components:
           enum: [dir, file, pattern]
         claims:
           type: array
-          items:
-            type: object
-            properties:
-              claim:
-                type: string
-                pattern: ^clm_[0-9a-hjkmnp-tv-z]{26}$
-                examples: [clm_01jfb0q4z6x8n2m4k6h8g0f2d4]
-              mode: {type: string}
-              holder: {$ref: '#/components/schemas/HolderSummary'}
-              lease_end: {$ref: '#/components/schemas/Seconds'}
-              queue_length: {type: integer}
-            required: [claim, mode, holder, lease_end, queue_length]
-            additionalProperties: false
+          items: {$ref: '#/components/schemas/ClaimsMapClaim'}
         recently_touched_at:
           type: [string, 'null']
           format: date-time
@@ -13533,7 +13591,7 @@ components:
           - {type: 'null'}
         granted_at: {type: string, format: date-time}
         lease_end: {$ref: '#/components/schemas/Seconds'}
-        queue_length: {type: integer}
+        queue_length: {type: integer, description: 'The waiters the reader may see, as Claim.queue_length (D185)'}
         overlap:
           type: string
           enum: [certain, possible]
@@ -16642,8 +16700,13 @@ components:
           minLength: 1
           maxLength: 200
         privacy_notice: {$ref: '#/components/schemas/PrivacyNotice'}
-        reason: {type: string, minLength: 10, maxLength: 2000, description: Required reason for a change of scope (at least
-            10 characters)}
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 2000
+          description: 'Why the admin makes the change, at least 10 characters, journaled in texts with
+            its org.settings_changed or org.surface_changed entry. Required with every change, a surface switch included: a client asks the person
+            for it (the CLI''s --reason) and never fills in a fixed text of its own, which would record no reason (D192)'
       required: [reason]
       additionalProperties: false
     OverviewReport:
@@ -16724,7 +16787,9 @@ components:
           type: string
           maxLength: 500
           description: 'What the request changes, in baton''s fixed words with names sanitized, such as "Set your
-            capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75"'
+            capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75": built from the validated request,
+            it names every field the request sets and the target its path or query names, never text the requester
+            chose'
         device: {$ref: '#/components/schemas/DeviceRef'}
         created_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
@@ -20865,16 +20930,20 @@ components:
                   type: string
                   pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
                   examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+                description: 'The steps they hold in other people''s runs, which the removal reassigns to the receiver
+                  (D190); the runs they own move with the handoff'
               take_requests:
                 type: array
                 items:
                   type: string
                   pattern: ^req_[0-9a-hjkmnp-tv-z]{26}$
                   examples: [req_01jfb0q4z6x8n2m4k6h8g0f2d4]
+                description: Their open take requests, which the removal withdraws (D190)
             required: [member, items, locks, claims, parked_claims, running_steps, take_requests]
             additionalProperties: false
-          description: Each person who will hold no role, in name order, with their open work in the projects concerned
-            (R58.3, R59.4); their take requests are withdrawn, the rest moves as one handoff
+          description: 'Each person who will hold no role, in name order, with their open work in the projects concerned
+            (R58.3, R59.4): their take requests are withdrawn, the steps they hold in other people''s runs are reassigned
+            to the receiver, and the rest moves as one handoff (D190)'
       required: [people]
       additionalProperties: false
     WorkUnit:

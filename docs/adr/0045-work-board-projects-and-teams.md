@@ -96,6 +96,8 @@ missing agent rule, and the reason and the handoff of a removal.
    a team that owns a project that is not archived answers 409 `work-in-flight` naming the projects.
    `removeTeamMember` takes a reason of 10 to 500 characters and `work_to`; `previewTeamMemberRemoval` lists the
    member's open work in the team's projects where they will hold no role, and the removal moves it as one handoff.
+   The removal also reassigns the steps the member holds in other people's runs to the receiver and withdraws the
+   member's open take requests (D190, amended 2026-12-21); a deactivation does the same in every project.
 8. **Capacity, capabilities and load (D152, D158, H1, OQ-96, OQ-101).** `Member.capacity` (1 to 50, default 5) and
    `Agent.capacity` (1 to 20, default 3). `setMemberWork` (`PUT /v1/members/{memberId}/work-profile`) sets a
    person's capacity and capabilities: the person from the console or the device CLI, or for capacity a lead of a

@@ -84,6 +84,7 @@ endpoints.
 | C-BE-32 | Bypass detection: commit and push paths without a recorded intent are counted per project and device; fail-open events from replays are counted with an alert above the project's baseline; hook state changes are journaled | e2e AB-30, AB-32, AB-33 | TM-05 |
 | C-BE-33 | Connector header tokens (pending D-2): a dedicated kind, 30 days, no rotation, bound to one `connector` device, scopes chosen at issue, never `admin`, `import` or `journal:export`, accepted only while the Claude connectors surface is on | e2e AB-25 | TM-15 |
 | C-BE-34 | Surface switches are enforced at every entry: MCP (connectors, ChatGPT app, header tokens) and REST (service, delegated and operator tokens under `api_tokens`); the console and local devices are always on | e2e: each family off answers 403 `surface-disabled` naming the surface and organization | TM-09 |
+| C-BE-35 | Person confirmations (D169, ADR 0047): with a device token, each of the 29 operations that carry `X-Baton-Confirmation` makes a write an agent's token could not make only with a confirmation the person approved in the console; without one it changes nothing, records a pending `pcf_` in its own unit and answers 403 `person-confirmation-required`. The confirmation binds member, device, operation, method, path, the SHA-256 of the query string sorted by name then value, and the SHA-256 of the RFC 8785 body; the write takes its row `FOR UPDATE` in its own transaction, checks approved, unused and `expires_at > now()` (5 minutes, database time), then sets it `used`. The refused call stores nothing under its `Idempotency-Key`. The summary is built from the validated request in baton's fixed words, names every field it sets and its target, and a request it cannot summarize in full answers 403 `person-required`. At most 5 pending per member (429 `rate-limited`); `approvePersonConfirmation` from the console session only; `getPersonConfirmation` to its member and asking device only (404 otherwise); the four `person_confirmation.*` entries journaled without digests or summary | Integration per operation: no header answers 403 and changes nothing; an approved confirmation replayed on another device, another board's query, another body, after use or after 5 minutes answers 403; the retry with the same key runs the write once; a summary test per operation compares the named fields with the fields the write changes; a sixth pending answers 429 | TM-28 |
 
 ## Senior engineer (Neo)
 
@@ -134,6 +135,7 @@ The MCP adapter, except `oauth/`.
 | C-AI-06 | Surface switches checked on every tool call; the tools that return person-written text (`baton_plan_get`, `baton_search`, `baton_briefing`, `baton_status`) follow decision D-1 for chat surfaces | e2e AB-60 | TM-09 |
 | C-AI-07 | Resources are filtered by the caller's rights (resource-not-found otherwise); prompts include other people's text only framed | MCP tests per resource and prompt | TM-01, TM-27 |
 | C-AI-08 | Tool errors carry the REST problem details only, with no stack trace or SQL | MCP test with an injected internal error | TM-27 |
+| C-AI-09 | At `/mcp` a device token never counts as the person: a tool whose write needs the person (D169) answers `person-required` to a device token sent through a header helper, and no confirmation flow exists there | MCP test per such tool with a device token | TM-28 |
 
 ## Security engineer (The Keymaker): `mcp-oauth`
 
@@ -183,6 +185,7 @@ CLI, SDK, hooks, git hooks, packaging, `integrations/`.
 | C-DX-13 | TLS verification always on; a custom CA through the standard environment variables only; no insecure flag in release builds | Unit: an untrusted certificate fails | TM-02 |
 | C-DX-14 | SDK helpers (Claude Agent SDK, OpenAI Agents SDK) take tokens from the environment or the credential store, never log them, and use the same server endpoints and answers as the CLI hooks | Unit with a fake transport capturing logs | TM-18 |
 | C-DX-15 | `baton journal verify --sink <url>` verifies a chain export offline against the sink's checkpoints with read-only sink credentials, independently of the server | e2e AB-56 | TM-06 |
+| C-DX-16 | The CLI's confirmation flow (D169): on 403 `person-confirmation-required` it prints baton's summary next to the console link, polls `getPersonConfirmation` at the given interval, sends the same request once with the same `Idempotency-Key` and `X-Baton-Confirmation`, exits 2 on decline or expiry, and declines on Ctrl-C; it never approves and never sends the header with another credential | Unit with a fake transport: the retry reuses the key and body; Ctrl-C sends the decline; the summary is printed as received | TM-28 |
 
 ## Frontend engineer (Trinity)
 
@@ -196,6 +199,7 @@ Console and MCP App board.
 | C-FE-04 | The MCP App renders other people's text as text nodes with `<bdi>`, and sends the model only the server's framed text | Bridge harness test with AB-02 and AB-03 payloads | TM-01 |
 | C-FE-05 | Builds from `npm ci` with the lockfile; install scripts disabled except an allowlist; no CDN or external origin at run time; the MCP App stays one self-contained file under its CSP | CI size and CSP check; `npm audit signatures` | TM-17 |
 | C-FE-06 | No token or personal data in `localStorage`, `sessionStorage` or IndexedDB; the console relies on the cookie | Component test of storage after sign-in | TM-02 |
+| C-FE-07 | The `/confirm/<pcf_ id>` page (D169): shows the device, the time and baton's summary as text, never text the requester chose; says when other confirmations of the member are pending; Decline is one click; Approve sends the CSRF header from the console session only; expired, used and declined states show no action; `frame-ancestors 'none'` (C-FE-02) | Component tests per state; e2e: an approval without the CSRF header is refused | TM-28, TM-22 |
 
 ## Migration engineer (The Trainman)
 

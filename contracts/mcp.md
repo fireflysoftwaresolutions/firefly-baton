@@ -178,8 +178,9 @@ Prompts never include other people's text unframed, and never a name or title ou
 ## Briefing for hosts without hooks
 
 A session started through `baton_session`, or whose hooks are inactive, gets these lines in its briefing (R11.5,
-R12.5): "Edits are not checked automatically in this host: call baton_check before editing and baton_claim for what
-you will change." and, for cloud sessions without a runner identity (D30), "This cloud session has no runner
+R12.5): "Changes are not checked automatically in this host: before you change shared work (a document, a sheet, a
+dataset or a file), claim the parts you will change with baton_claim; for files and folders, call baton_check
+first." and, for cloud sessions without a runner identity (D30), "This cloud session has no runner
 identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Compatibility tests

@@ -54,6 +54,7 @@ export type ClaimPage = components['schemas']['ClaimPage'];
 export type ClaimRequest = components['schemas']['ClaimRequest'];
 export type ClaimTokenBody = components['schemas']['ClaimTokenBody'];
 export type ClaimsMap = components['schemas']['ClaimsMap'];
+export type ClaimsMapClaim = components['schemas']['ClaimsMapClaim'];
 export type ClaimsMapNode = components['schemas']['ClaimsMapNode'];
 export type CloudEvent = components['schemas']['CloudEvent'];
 export type Comment = components['schemas']['Comment'];

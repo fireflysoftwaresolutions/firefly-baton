@@ -373,6 +373,7 @@ class Board(TypedDict):
     read_only: bool
     read_only_reason: NotRequired[Literal["archived_project", "as_of", "viewer"] | None]
     lane_moves: bool
+    limits_version: NotRequired[int | None]
     generated_at: str
 
 
@@ -458,6 +459,7 @@ class BoardColumn(TypedDict):
     label: str
     count: int
     limit: int | None
+    lane_limit: NotRequired[int | None]
     over_limit: bool
 
 
@@ -775,11 +777,14 @@ class ClaimsMap(TypedDict):
     project: str
     source: str
     root: str
+    root_claims: NotRequired[list[ClaimsMapClaim]]
     nodes: list[ClaimsMapNode]
     built_from: Literal["claims and journaled paths of the last 30 days"]
 
 
-class ClaimsMapNodeClaimsItem(TypedDict):
+class ClaimsMapClaim(TypedDict):
+    """A claim on the claims map, on a node or over its root"""
+
     claim: str
     mode: str
     holder: HolderSummary
@@ -791,7 +796,7 @@ class ClaimsMapNode(TypedDict):
     recently_touched_by: NotRequired[Attribution | None]
     path: str
     kind: Literal["dir", "file", "pattern"]
-    claims: list[ClaimsMapNodeClaimsItem]
+    claims: list[ClaimsMapClaim]
     recently_touched_at: NotRequired[str | None]
     children: int
 

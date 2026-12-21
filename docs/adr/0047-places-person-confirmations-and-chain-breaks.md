@@ -76,7 +76,9 @@ the import's integrity check (a modified importer gets nothing in).
      device, operation, method, path, query digest and body digest; anything else answers 403
      `person-confirmation-required` with a new confirmation. The query digest is the SHA-256 of the query string
      with its parameters sorted by name, then value (empty when there is none), so an approval for one board's
-     limits cannot be applied to another board. The summary the person reads names every field the request sets.
+     limits cannot be applied to another board. The summary the person reads names every field the request sets;
+     a request baton cannot summarize in full is not confirmable and answers 403 `person-required`. The refused call
+     stores nothing under its idempotency key, so the retry runs the write once.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
      agent (`person-required`), in 29 operations that carry the header. The parts of a write an agent may make
      alone need no confirmation. Admin tokens (a fresh console sign-in, one hour, ADR 0024) and console sessions
@@ -123,17 +125,25 @@ the import's integrity check (a modified importer gets nothing in).
 
 ## Threats
 
-Modeled from the Security engineer's notes on D169 and D170 (his lane was closed); the rows match
-[docs/security/threat-model.md](../security/threat-model.md).
+Modeled from the Security engineer's notes on D169 and D170, then completed by his review: the rows match
+[docs/security/threat-model.md](../security/threat-model.md), entry point EP-25 and its rows under E1 (the CLI), E4
+(the console), E5 (the REST API), E8 (MCP) and E13 (the importer), ranked as TM-28; the controls are C-BE-35,
+C-FE-07, C-DX-16 and C-AI-09 in [docs/security/controls.md](../security/controls.md).
 
 | Entry point | Threat (STRIDE) | Mitigation |
 | --- | --- | --- |
 | The 29 person-only writes with a device token | Elevation: an agent in the shell runs `baton` with the device token and changes capacity, away periods, assignments, or projects as the person | 403 `person-confirmation-required` without a confirmation the person approved in the console; one request, once, 5 minutes |
 | `X-Baton-Confirmation` | Tampering: an approval reused for another change, another device or after it was used | Bound to member, device, operation, method, path, the sorted query string's digest and the RFC 8785 body digest; used in the write's transaction under a row lock; expiry by database time |
+| `X-Baton-Confirmation` on `putBoardLimits` | Tampering: an approval for one board's limits used for another board, whose target is in the query | The sorted query string's digest is part of the binding (`person_confirmations.query_sha256`), so the same body for another board needs its own approval |
+| A refused write and its retry | Tampering or a lost write: the refused call's answer is replayed under its `Idempotency-Key`, or the retry runs twice | The refused call stores nothing under its key (the write's unit rolls back; the confirmation commits in its own unit), so the retry with the same key and the header runs the write once |
 | `approvePersonConfirmation` | Spoofing: the agent approves its own request | Console session only (an httpOnly cookie and the CSRF header an agent does not hold), the confirmation's member only; reading the browser's cookie store is same-user code, the residual risk of TM-02 |
-| `approvePersonConfirmation` | Elevation through habit: the person approves without reading | The page shows the device, the time and baton's own summary of the change, never text the requester chose; declining is one click; at most 5 pending |
+| `approvePersonConfirmation` | Spoofing by browser automation: an agent drives the person's signed-in browser (the DevTools protocol, a Playwright profile, computer use) to `/confirm/<pcf_ id>` and clicks Approve | Accepted for v1 as same-user code (D182, TM-02); each approval is journaled with its console session; to revisit with a passkey user-verification step on approval and DPoP (R17.6) |
+| `approvePersonConfirmation` | Elevation through habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never text the requester chose, and says when other confirmations of the member are pending; the CLI prints the same summary next to the link; declining is one click; at most 5 pending |
+| The confirmation's summary | Elevation by an incomplete summary: the body changes more than the summary says (a project's team next to its name), and the person approves the part they see | The summary is built from the validated request and names every field it sets and the target its path or query names; a request baton cannot summarize in full is not confirmable and answers 403 `person-required`; a test per operation compares the summary with the fields the write changes |
 | `getPersonConfirmation` | Information disclosure of what a person changes | Its member and its device only; 404 for anyone else |
 | A refused write that records a confirmation | Denial of service: an agent floods the person with confirmations | At most 5 pending per member (429); each journaled `person_confirmation.requested` |
+| `declinePersonConfirmation` from the asking device | Denial of service: an agent declines the person's pending confirmations of its device | Changes nothing but the confirmation's state; journaled `person_confirmation.declined`; the person runs the command again |
+| The confirmation's life | Repudiation: a person denies an approval, or a write leaves no trace of its confirmation | `person_confirmation.requested`, `.approved`, `.declined` and `.used` journaled with the operation and the device; the digests and the summary stay out of the payload |
 | Device token at `/mcp` | Elevation by the MCP path | A device token never counts as the person at `/mcp` for these writes (`person-required`) |
 | Claude Desktop connector tokens | Elevation: a local process reads the stored token and calls a confirmed chat tool without the host's confirmation | Accepted (D170): only `/mcp`, consented scopes, never `admin`, revocation within 5 seconds, every call journaled with the connector's device |
 | `createImport.chain_breaks` | Tampering: a modified importer hides a break or sends records past one | The server checks every record's hash and link as before; a record past a reported break refuses its batch |

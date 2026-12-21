@@ -416,7 +416,7 @@ export interface paths {
         post?: never;
         /**
          * Remove a member from a team
-         * @description A reason of 10 to 500 characters (422 reason-required). The member's open work in the team's projects where they will hold no role moves as one handoff to work_to (previewTeamMemberRemoval lists it), and their open take requests there are withdrawn (R59.4, D146). Removing or demoting the team's last lead answers 409 last-lead. A lead acts from the console session with a sign-in under 15 minutes old, never with a token an agent holds (D143); an admin with the admin scope. Journaled team.member_removed with the handoff.
+         * @description A reason of 10 to 500 characters (422 reason-required). The member's open work in the team's projects where they will hold no role moves as one handoff to work_to (previewTeamMemberRemoval lists it), the steps they hold in other people's runs there are reassigned to work_to, and their open take requests there are withdrawn (R59.4, D146, D190). Removing or demoting the team's last lead answers 409 last-lead. A lead acts from the console session with a sign-in under 15 minutes old, never with a token an agent holds (D143); an admin with the admin scope. Journaled team.member_removed with the handoff.
          */
         delete: operations["removeTeamMember"];
         options?: never;
@@ -1323,7 +1323,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The claims map: claimed and recently touched paths, from records only (OQ-8) */
+        /**
+         * The claims map: claimed and recently touched paths, from records only (OQ-8)
+         * @description Each claim's queue_length counts only the waiters the reader may see: a source bound to several projects can hold waiters of a project the reader may not see, which are neither listed nor counted (D185)
+         */
         get: operations["getClaimsMap"];
         put?: never;
         post?: never;
@@ -2756,7 +2759,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List claims */
+        /**
+         * List claims
+         * @description The claims of projects the reader may see and those of no project; each queue_length and queue_position counts only the waiters the reader may see (D185)
+         */
         get: operations["listClaims"];
         put?: never;
         /**
@@ -2777,7 +2783,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read a claim */
+        /**
+         * Read a claim
+         * @description Its queue_length and queue_position count only the waiters the reader may see (D185)
+         */
         get: operations["getClaim"];
         put?: never;
         post?: never;
@@ -2794,7 +2803,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The waiting requests that overlap a claim, in order */
+        /**
+         * The waiting requests that overlap a claim, in order
+         * @description Only the waiters the reader may see: a source bound to several projects can hold waiters of a project the reader may not see, which are neither listed nor counted (D185); waiters of no project are listed
+         */
         get: operations["getClaimQueue"];
         put?: never;
         post?: never;
@@ -4634,6 +4646,8 @@ export interface components {
             read_only_reason?: "archived_project" | "as_of" | "viewer" | null;
             /** @description True when cards move between lanes (by person, agent or team); lanes by plan, milestone or priority only group in v1 (H5) */
             lane_moves: boolean;
+            /** @description The version of the board's WIP limits (BoardLimits.version), sent as putBoardLimits' base_version by a client that changes some of them and keeps the rest; null when the board has no limits or its scope takes none (initiative, mine) */
+            limits_version?: number | null;
             /** Format: date-time */
             generated_at: string;
         };
@@ -4712,6 +4726,8 @@ export interface components {
             label: string;
             count: number;
             limit: number | null;
+            /** @description The column's limit per lane (BoardLimits.columns[].lane_limit), whatever lanes the board shows; each cell's lane_limit and over_limit apply it. Null when the column has none */
+            lane_limit?: number | null;
             /** @description Shown as "4 of 3" with a warning in text and an icon (R57.6) */
             over_limit: boolean;
         };
@@ -4741,13 +4757,14 @@ export interface components {
             version: number;
         };
         BoardLimitsPut: {
-            /** @description The whole set; a column left out has no limit */
+            /** @description The whole set; a column left out has no limit, its lane limit included, so a client that changes one column sends every other column's limit and lane_limit as the board read them (BoardColumn.limit and lane_limit) */
             columns: {
                 /** @enum {string} */
                 state: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done";
                 limit: number;
                 lane_limit?: number | null;
             }[];
+            /** @description The limits version the client read (Board.limits_version or BoardLimits.version); 412 stale-version when the board's limits changed since. A board without limits accepts any base_version, or none */
             base_version?: number;
         };
         /** @description One move, applied whole or refused whole (R57.7, EC-100); at most one of after and before. Lanes by plan, milestone or priority only group in v1, so a move names none of them (H5) */
@@ -5028,7 +5045,9 @@ export interface components {
             granted_at?: string | null;
             lease_end?: components["schemas"]["Seconds"] | null;
             hold_until?: components["schemas"]["Seconds"] | null;
+            /** @description A waiting claim's place in its queue, counting only the waiters ahead of it that the reader may see (D185); null for a claim that does not wait */
             queue_position?: number | null;
+            /** @description The waiting requests that overlap it, counting only those the reader may see: a source bound to several projects can hold waiters of a project the reader may not see, which are neither listed nor counted (D185) */
             queue_length: number;
             /** Format: date-time */
             wait_until?: string | null;
@@ -5094,9 +5113,21 @@ export interface components {
             /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             source: string;
             root: string;
+            /** @description The claims whose pattern covers the root or overlaps it, which no node under the root shows, such as reports/** or a claim of the whole source when the reader drilled into reports/2026 (D188); in the order of the nodes' claims, only those the reader may see; empty when there are none */
+            root_claims?: components["schemas"]["ClaimsMapClaim"][];
             nodes: components["schemas"]["ClaimsMapNode"][];
             /** @constant */
             built_from: "claims and journaled paths of the last 30 days";
+        };
+        /** @description A claim on the claims map, on a node or over its root */
+        ClaimsMapClaim: {
+            /** @example clm_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+            claim: string;
+            mode: string;
+            holder: components["schemas"]["HolderSummary"];
+            lease_end: components["schemas"]["Seconds"];
+            /** @description The waiters the reader may see, as Claim.queue_length (D185) */
+            queue_length: number;
         };
         ClaimsMapNode: {
             /** @description Who made the latest journaled edit under it in the last 24 hours, resolved at read time */
@@ -5104,14 +5135,7 @@ export interface components {
             path: string;
             /** @enum {string} */
             kind: "dir" | "file" | "pattern";
-            claims: {
-                /** @example clm_01jfb0q4z6x8n2m4k6h8g0f2d4 */
-                claim: string;
-                mode: string;
-                holder: components["schemas"]["HolderSummary"];
-                lease_end: components["schemas"]["Seconds"];
-                queue_length: number;
-            }[];
+            claims: components["schemas"]["ClaimsMapClaim"][];
             /** Format: date-time */
             recently_touched_at?: string | null;
             children: number;
@@ -5176,6 +5200,7 @@ export interface components {
             /** Format: date-time */
             granted_at: string;
             lease_end: components["schemas"]["Seconds"];
+            /** @description The waiters the reader may see, as Claim.queue_length (D185) */
             queue_length: number;
             /**
              * @description possible: two parts of one document named by different schemes, or a heading by id against a heading by text; listed to both holders, never a conflict (ADR 0031)
@@ -6934,7 +6959,7 @@ export interface components {
             surfaces?: components["schemas"]["SurfaceSwitches"];
             member_auto_join_group?: string | null;
             privacy_notice?: components["schemas"]["PrivacyNotice"];
-            /** @description Required reason for a change of scope (at least 10 characters) */
+            /** @description Why the admin makes the change, at least 10 characters, journaled in texts with its org.settings_changed or org.surface_changed entry. Required with every change, a surface switch included: a client asks the person for it (the CLI's --reason) and never fills in a fixed text of its own, which would record no reason (D192) */
             reason: string;
         };
         OverviewReport: {
@@ -6978,7 +7003,7 @@ export interface components {
             state: "pending" | "approved" | "declined" | "used" | "expired";
             /** @description The operationId of the request it confirms, such as setMemberWork */
             operation: string;
-            /** @description What the request changes, in baton's fixed words with names sanitized, such as "Set your capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75" */
+            /** @description What the request changes, in baton's fixed words with names sanitized, such as "Set your capacity to 8" or "Make Ben Okafor responsible for DOC-ihu5cyodam75": built from the validated request, it names every field the request sets and the target its path or query names, never text the requester chose */
             summary: string;
             device: components["schemas"]["DeviceRef"];
             /** Format: date-time */
@@ -9405,14 +9430,16 @@ export interface components {
             };
         };
         WorkToHandOver: {
-            /** @description Each person who will hold no role, in name order, with their open work in the projects concerned (R58.3, R59.4); their take requests are withdrawn, the rest moves as one handoff */
+            /** @description Each person who will hold no role, in name order, with their open work in the projects concerned (R58.3, R59.4): their take requests are withdrawn, the steps they hold in other people's runs are reassigned to the receiver, and the rest moves as one handoff (D190) */
             people: {
                 member: components["schemas"]["MemberRef"];
                 items: string[];
                 locks: string[];
                 claims: string[];
                 parked_claims: string[];
+                /** @description The steps they hold in other people's runs, which the removal reassigns to the receiver (D190); the runs they own move with the handoff */
                 running_steps: string[];
+                /** @description Their open take requests, which the removal withdraws (D190) */
                 take_requests: string[];
             }[];
         };
@@ -9580,7 +9607,7 @@ export interface components {
         IdempotencyKey: string;
         /** @description The ETag (version) the change is based on; required unless base_version is in the body */
         IfMatch: string;
-        /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+        /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
         PersonConfirmation: string;
         P_teamId: string;
         P_confirmationId: string;
@@ -9705,6 +9732,7 @@ export type SchemaClaimPage = components['schemas']['ClaimPage'];
 export type SchemaClaimRequest = components['schemas']['ClaimRequest'];
 export type SchemaClaimTokenBody = components['schemas']['ClaimTokenBody'];
 export type SchemaClaimsMap = components['schemas']['ClaimsMap'];
+export type SchemaClaimsMapClaim = components['schemas']['ClaimsMapClaim'];
 export type SchemaClaimsMapNode = components['schemas']['ClaimsMapNode'];
 export type SchemaCloudEvent = components['schemas']['CloudEvent'];
 export type SchemaComment = components['schemas']['Comment'];
@@ -11056,7 +11084,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -11140,7 +11168,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -11179,7 +11207,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -11781,7 +11809,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -12276,7 +12304,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path?: never;
@@ -12389,7 +12417,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -12433,7 +12461,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -12472,7 +12500,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -12588,7 +12616,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -12663,7 +12691,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -12705,7 +12733,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -14173,7 +14201,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -14254,7 +14282,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -14293,7 +14321,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -14335,7 +14363,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -14374,7 +14402,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15053,7 +15081,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path?: never;
@@ -15331,7 +15359,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15370,7 +15398,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -15409,7 +15437,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -15490,7 +15518,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -16390,6 +16418,8 @@ export interface operations {
                 owner?: string;
                 /** @description Only runs pinned to exactly this playbook version (R49.2, ADR 0042); the page then carries total. With state running and blocked, the runs that stay on the version when a newer one is published */
                 playbook?: string;
+                /** @description The run that holds this step, so a client that knows only a stp_ id finds its run and the step among its steps: a page of one run, or of none when the step does not exist or its run is one the reader may not see (the same empty page, R1.5). Combines with the other filters like any filter (D191) */
+                step?: string;
                 /** @description Opaque cursor from next_cursor */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -16611,7 +16641,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -16650,7 +16680,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16771,7 +16801,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
                 /** @description The ETag (version) the change is based on; required unless base_version is in the body */
                 "If-Match"?: components["parameters"]["IfMatch"];
@@ -16814,7 +16844,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18341,7 +18371,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18380,7 +18410,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -18528,7 +18558,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
@@ -20619,7 +20649,7 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
-                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. Ignored with any other credential */
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
                 "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
