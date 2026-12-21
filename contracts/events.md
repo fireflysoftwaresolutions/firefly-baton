@@ -235,7 +235,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `delegation.granted`, `delegation.revoked` | delegation | `service_account: uuid`, `scopes: [str]`, `projects: [uuid]`, `expires_at: time` | `createDelegation`, `revokeDelegation` |
 | `runner_environment.mapped`, `runner_environment.changed` | runner_environment | `platform: str`, `issuer: str`, `enabled: bool` | `createRunnerEnvironment`, `updateRunnerEnvironment` |
 | `policy.defaults_changed` | org | `policy_version: int`, `changed: [str]` | `putPolicyDefaults` |
-| `import.started`, `import.completed` | import | `source_system: devkit`, `dry_run: bool`, `counts?: {kind: int}` | `createImport`, `completeImport` |
+| `import.started`, `import.completed` | import | `source_system: devkit`, `dry_run: bool`, `counts?: {kind: int}`; `import.started` also `identity_map_sha256: str`, the lowercase hex of `SHA-256("baton-identity-map-v1\n" \|\| JCS(identity_map))` over the map as received (RFC 8785), computed by the server, never taken from the client: the journaled approval of the map (C-MG-02, D125). It verifies only until erasure scrubs the map; a journal export carries it out of the organization, and for a map of one entry it can confirm a guessed `user@machine` | `createImport`, `completeImport` |
 | `imported.audit_record` | import | `original_id: str`, `original_hash: str`, `original_prev: str`, `action: str`, `original_time: time`, `original_member: uuid` (the mapped member or the import placeholder; never the `user@machine` string, G-2) | `importBatch` |
 | `operation.reported` | org | `kind: str` (worktree_removed, cleanup, adoption, import, settings_restored, …), `target?: str` | `reportOperation` |
 | `data_request.created`, `data_request.approved`, `data_request.completed`, `data_request.refused` | data_request | `kind: export\|erasure`, `member: uuid` | `createDataRequest`, `approveDataRequest`, `system` |
@@ -255,7 +255,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `project.archived`, `project.unarchived` | project | — | `archiveProject`, `unarchiveProject` |
 | `project.grant_set`, `project.grant_removed` | project | `member: uuid`, `role?: contributor\|maintainer` | `putProjectGrant`, `deleteProjectGrant` |
 | `source.bound`, `source.unbound` | binding | `source: uuid`, `normalized_url: str`, `path_prefix: str` | `bindSource`, `unbindSource` |
-| `note.section_changed` | note | `section: str`, `version: int` | `updateNoteSection` |
+| `note.section_changed` | note | `section: str` (one of the four kinds or `other-<slug>`), `version: int`, `title?: str` (a section of kind other, on its first write and on a rename) | `updateNoteSection` |
 | `policy.changed` | project | `policy_version: int`, `changed: [str]` | `putProjectPolicy` |
 | `delivery_policy.revised` | project or initiative | `version: int`, `sha256: str` | `putDeliveryPolicy` |
 | `corpus.entry_added`, `corpus.entry_removed` | source | `entry: uuid`, `corpus_version: int`, `uri?: str`, `result?: uuid` | `addCorpusEntry`, `removeCorpusEntry` |
@@ -269,6 +269,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `initiative.created`, `initiative.changed` | initiative | `slug: str`, `changed?: [str]`, `status?: str` | `createInitiative`, `updateInitiative` |
 | `initiative.project_joined`, `initiative.project_left` | initiative | `project: uuid` | `joinInitiative`, `leaveInitiative` |
 | `initiative.workstream_changed` | initiative | `project: uuid`, `state: str`, `owner?: uuid` | `putWorkstream` |
+| `initiative.section_changed` | initiative | `section: str` (`decisions_gotchas`, `links` or `other-<slug>`), `version: int`, `title?: str` (as `note.section_changed`) | `updateInitiativeSection` |
 | `initiative.contract_changed` | contract | `kind: api\|event\|version`, `name: str`, `version_label: str`, `owner_project: uuid` | `createInitiativeContract`, `updateInitiativeContract` |
 | `initiative.risk_changed` | risk | `likelihood: str`, `impact: str`, `status: str` | `createRisk`, `updateRisk` |
 
@@ -455,6 +456,15 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: contract gaps, third pass
+
+From the devkit importer ([ADR 0015](../docs/adr/0015-devkit-importer-and-backend-contract.md), amended), before any
+entry exists:
+
+- **Added:** `import.started.identity_map_sha256`, the digest of the identity map the admin approved (C-MG-02, D125).
+- **Added:** `note.section_changed.title` for a section of kind other (D130); `section` may be `other-<slug>`.
+- **Added:** `initiative.section_changed` from the new `updateInitiativeSection` (D130, D131).
 
 ### 2026-12-21: contract gaps, second pass
 

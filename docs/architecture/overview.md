@@ -251,7 +251,7 @@ Each aggregate is the consistency boundary for its invariants; the repository po
 | Source | One per normalized remote URL or document base URI in the organization (R2.2). |
 | Binding (project, source, prefix) | Prefixes of one source are pairwise disjoint (R2.3, OQ-16); a source with no prefix belongs to one project only. |
 | Project grant | Explicit contributor or maintainer rights for a member outside the owning team, given by a maintainer or admin. |
-| Handoff note | One per project; sections purpose, current state, decisions and gotchas, links, each with its own version; a write names the version it was based on (R21.2, R21.3). |
+| Handoff note | One per project; sections purpose, current state, decisions and gotchas, links, and up to 30 of kind other with their own title (D130), each with its own version; a write names the version it was based on (R21.2, R21.3). An initiative keeps decisions and gotchas, links and kind other the same way. |
 | Initiative | Changed only by contributors or maintainers of a member project (R22.2); one workstream per member project. |
 | Policy | Versioned; values within the ranges of R8.1; organization defaults plus project overrides; a change needs a reason. |
 | Delivery policy | A versioned JSON document per project or initiative; a revision needs a reason. |
@@ -673,6 +673,11 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | [pyfly-native.md](pyfly-native.md) | pyfly in every layer, and which module serves each need |
 
 ## Changelog
+
+### 2026-12-21: note sections of kind other
+
+- **Changed:** a handoff note and an initiative keep authored sections of kind other, with their own title (D130,
+  [ADR 0015](../adr/0015-devkit-importer-and-backend-contract.md), amended).
 
 ### 2026-12-21: multipurpose work, procedures and time
 

@@ -614,7 +614,7 @@
       "type": "array",
       "items": {
        "type": "string",
-       "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+       "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
        "examples": [
         "T-ihu5cyodam75"
        ]
@@ -986,7 +986,7 @@
      },
      "parent": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1077,7 +1077,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1136,7 +1136,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1225,7 +1225,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1440,7 +1440,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -2096,7 +2096,7 @@
     "properties": {
      "plan": {
       "type": "string",
-      "pattern": "^P-[0-9a-z]{12,13}$",
+      "pattern": "^P-[0-9a-z]{11,13}$",
       "examples": [
        "P-ii8hy6i0cnzb"
       ]
@@ -2518,7 +2518,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$"
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$"
      },
      "step": {
       "type": "string",
@@ -2689,7 +2689,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$"
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$"
      },
      "title": {
       "type": "string",
@@ -3509,7 +3509,7 @@
     },
     "item": {
      "type": "string",
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -4858,7 +4858,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -6023,7 +6023,7 @@
    "properties": {
     "id": {
      "type": "string",
-     "pattern": "^P-[0-9a-z]{12,13}$",
+     "pattern": "^P-[0-9a-z]{11,13}$",
      "examples": [
       "P-ii8hy6i0cnzb"
      ]
@@ -6110,7 +6110,7 @@
       "string",
       "null"
      ],
-     "pattern": "^P-[0-9a-z]{12,13}$",
+     "pattern": "^P-[0-9a-z]{11,13}$",
      "examples": [
       "P-ii8hy6i0cnzb"
      ]
@@ -6467,7 +6467,7 @@
     },
     "item": {
      "type": "string",
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -6575,7 +6575,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -7715,7 +7715,7 @@
    "properties": {
     "id": {
      "type": "string",
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -7964,7 +7964,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -7976,7 +7976,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -8169,7 +8169,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -8963,7 +8963,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
      "examples": [
       "RS-ihu5cyodam75"
      ]

@@ -1330,6 +1330,7 @@ class Initiative(TypedDict):
     workstreams: list[Workstream]
     contracts: list[InitiativeContract]
     risks: list[Risk]
+    sections: NotRequired[list[NoteSection]]
     progress: NotRequired[InitiativeProgress]
     your_role: NotRequired[Literal["member", "viewer"]]
     version: int
@@ -2011,7 +2012,8 @@ class NoteGenerated(TypedDict):
 
 
 class NoteSection(TypedDict):
-    section: Literal["purpose", "current_state", "decisions_gotchas", "links"]
+    section: str
+    title: NotRequired[str]
     text: AuthoredText
     version: int
     updated_at: str
@@ -2019,9 +2021,10 @@ class NoteSection(TypedDict):
 
 
 class NoteSectionUpdate(TypedDict):
-    """If-Match or base_version required (R21.3)"""
+    """If-Match or base_version required once the section exists (R21.3). The first write of a section of kind other..."""
 
     text: str
+    title: NotRequired[str]
     base_version: NotRequired[int]
     reason: str
 

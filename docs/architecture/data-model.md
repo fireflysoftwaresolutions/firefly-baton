@@ -86,7 +86,7 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
   the principal, in the same insert or update: `member_id`, `agent_id`, `device_id`, `device_label`, `session_id`,
   `lane_id`, `service_account_id`, `on_behalf_member_id` and `trust` (the journal's values), named with the record's
   prefix where it has several (`ran_by_…`, `approver_…`, `updated_by_…`, `created_by_…`, `answered_by_…`). This
-  applies to `requests` (from and answered by), `handoffs` (sender), `comments`, `note_sections`, `policies`,
+  applies to `requests` (from and answered by), `handoffs` (sender), `comments`, `note_sections`, `initiative_sections`, `policies`,
   `plan_revisions`, `approvals`, `checks`, `results`, `corpus_entries` and `document_aliases`; the DDL below shows the member and agent
   columns, and the migrations add the rest by this rule. A sessionless write (the console, a device CLI call, a
   service account, a connector) has no other place to answer trust and device from. Attribution columns are an
@@ -707,12 +707,14 @@ CREATE INDEX project_grants_member_ix ON project_grants (org_id, member_id);
 CREATE TABLE note_sections (
   org_id      uuid NOT NULL,
   project_id  uuid NOT NULL,
-  section     text NOT NULL CHECK (section IN ('purpose', 'current_state', 'decisions_gotchas', 'links')),
+  section     text NOT NULL CHECK (section ~ '^(purpose|current_state|decisions_gotchas|links|other-[a-z0-9][a-z0-9-]{0,59})$'),
+  title       text CHECK (char_length(title) BETWEEN 1 AND 120 AND title !~ '[[:cntrl:]]'),   -- kind other only (D130)
   text_id     uuid NOT NULL,
   version     integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   updated_at  timestamptz NOT NULL DEFAULT now(),
   updated_by_member_id uuid,
   PRIMARY KEY (org_id, project_id, section),
+  CONSTRAINT note_sections_title_ck CHECK ((section LIKE 'other-%') = (title IS NOT NULL)),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
   FOREIGN KEY (org_id, text_id) REFERENCES texts (org_id, id)
 );
@@ -781,6 +783,21 @@ CREATE TABLE initiative_risks (
   FOREIGN KEY (org_id, initiative_id) REFERENCES initiatives (org_id, id)
 );
 
+CREATE TABLE initiative_sections (            -- the authored sections an initiative's fields do not hold (D130)
+  org_id         uuid NOT NULL,
+  initiative_id  uuid NOT NULL,
+  section        text NOT NULL CHECK (section ~ '^(decisions_gotchas|links|other-[a-z0-9][a-z0-9-]{0,59})$'),
+  title          text CHECK (char_length(title) BETWEEN 1 AND 120 AND title !~ '[[:cntrl:]]'),
+  text_id        uuid NOT NULL,
+  version        integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  updated_by_member_id uuid,
+  PRIMARY KEY (org_id, initiative_id, section),
+  CONSTRAINT initiative_sections_title_ck CHECK ((section LIKE 'other-%') = (title IS NOT NULL)),
+  FOREIGN KEY (org_id, initiative_id) REFERENCES initiatives (org_id, id),
+  FOREIGN KEY (org_id, text_id) REFERENCES texts (org_id, id)
+);
+
 CREATE TABLE policies (                      -- one row per version; the highest version is current
   org_id          uuid NOT NULL REFERENCES organizations (id),
   id              uuid NOT NULL,
@@ -830,7 +847,7 @@ the DDL of this page applies top to bottom.
 CREATE TABLE work_items (
   org_id              uuid NOT NULL REFERENCES organizations (id),
   id                  uuid NOT NULL,
-  human_id            text NOT NULL CHECK (human_id ~ '^[A-Z]{1,3}-[0-9a-z]{12,13}$'),   -- the type's prefix (ADR 0033)
+  human_id            text NOT NULL CHECK (human_id ~ '^[A-Z]{1,3}-[0-9a-z]{11,13}$'),   -- the type's prefix (ADR 0033)
   type                text NOT NULL,                 -- item_types.key
   template_ref        text NOT NULL CHECK (template_ref ~ '^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$'),
   fields              jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(fields) = 'object' AND pg_column_size(fields) <= 16384),
@@ -980,7 +997,7 @@ CREATE INDEX watchers_member_ix ON watchers (org_id, member_id);
 CREATE TABLE plans (
   org_id           uuid NOT NULL REFERENCES organizations (id),
   id               uuid NOT NULL,
-  human_id         text NOT NULL CHECK (human_id ~ '^P-[0-9a-z]{12,13}$'),
+  human_id         text NOT NULL CHECK (human_id ~ '^P-[0-9a-z]{11,13}$'),
   kind             text NOT NULL CHECK (kind IN ('plan', 'spec', 'spike', 'bugfix', 'adr', 'doc')),
   project_id       uuid,
   initiative_id    uuid,
@@ -2426,7 +2443,7 @@ entries are covered by the external sink.
 | Context | Tracked tables | Excluded (volatile, not journaled) columns |
 | --- | --- | --- |
 | Identity | `organizations`, `teams`, `team_members`, `members`, `service_accounts`, `agents`, `agent_capabilities`, `devices`, `delegations`, `tokens` | `devices.last_seen_at`, `tokens.last_used_at`, `tokens.last_used_ip` and every `last_*_at` |
-| Portfolio | `sources`, `projects`, `source_bindings`, `project_grants`, `note_sections`, `initiatives`, `initiative_projects`, `initiative_contracts`, `initiative_risks`, `policies`, `delivery_policies`, `document_aliases`, `corpus_entries`, `schema_documents`, `item_types` | — |
+| Portfolio | `sources`, `projects`, `source_bindings`, `project_grants`, `note_sections`, `initiatives`, `initiative_projects`, `initiative_contracts`, `initiative_risks`, `initiative_sections`, `policies`, `delivery_policies`, `document_aliases`, `corpus_entries`, `schema_documents`, `item_types` | — |
 | Work | `work_items`, `work_item_dependencies`, `labels`, `work_item_labels`, `comments`, `watchers`, `plans` | — |
 | Execution | `sessions`, `lanes`, `activities`, `progress_runs`, `run_steps`, `step_dependencies`, `decisions` | `sessions.last_heartbeat_at`, `last_activity_at`, `lease_end`, `turn_started_at`, `client_seq_high`; `run_steps.active_minutes`; `progress_runs.actual_active_minutes` |
 | Coordination | `claims`, `claim_patterns` | `claim_patterns.live` (follows `claims.state`) |
@@ -2711,6 +2728,22 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: contract gaps from the devkit importer
+
+From the third pass of contract gaps ([ADR 0015](../adr/0015-devkit-importer-and-backend-contract.md), amended):
+
+- **Changed:** the `work_items.human_id` and `plans.human_id` checks allow 11 to 13 characters after the prefix, as
+  `lessons.human_id` already does: devkit wrote 5-character time parts until 2026-12-16, so most real ids have 11.
+  Needs a new revision.
+- **Added:** `note_sections.section` takes `other-<slug>` for a section of kind other, with `note_sections.title`
+  (1 to 120 characters, no control characters), set exactly when the kind is other (`note_sections_title_ck`,
+  D130). A note holds at most 30 sections of kind other; the service counts them inside the write's transaction
+  while it holds the project row's lock (`SELECT … FOR UPDATE`; the initiative's row for `initiative_sections`), so two
+  concurrent first writes cannot both pass at 30. Needs a new revision.
+- **Added:** `initiative_sections`, the same shape for an initiative's authored sections its fields do not hold
+  (`decisions_gotchas`, `links`, kind other), written by `updateInitiativeSection` (D130, D131). Needs a new
+  revision.
 
 ### 2026-12-21: the build's schema changes, and evidence of results
 

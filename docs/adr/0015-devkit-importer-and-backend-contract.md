@@ -43,7 +43,8 @@ them on its first run (PO-2).
    history only (no live lock is granted from an import); initiative documents (`source.md`, `MIGRATION.md`,
    `docs/*`) become plans of kind `doc` scoped to the initiative (OQ-24 answer); `policies/<scope>.json` become
    delivery policy documents; `log/YYYY-MM.md` lines become `operation.reported` entries; `crew/` and `visual/` are
-   not imported (D14; images are out of scope).
+   not imported (D14; images are out of scope). Note and initiative sections map as
+   [Sections and decisions](#sections-and-decisions) says.
 7. **Identities.** Each `user@machine` maps through the job's identity map to a member and a device; an unmapped one
    becomes a placeholder member `unmapped: <user>@<machine>` and a device, which an admin can merge into a real
    member later (`POST /v1/members/{id}:merge`).
@@ -105,3 +106,80 @@ them on its first run (PO-2).
 > **Amended by [ADR 0030](0030-console-only-flows-and-imported-lesson-confirmation.md)** (2026-12-21): the importer
 > records each lesson's author as the member or placeholder it maps to, and confirms the importing member's own
 > lessons (D67).
+>
+> **Amended** (2026-12-21, contract gaps from the importer): ids of 11 characters, note and initiative sections of
+> kind other, decisions and `crew/`, and the identity map's digest, in the section below.
+
+## Amendment: what the importer met in real repositories
+
+### Ids of 11 characters
+
+devkit wrote 5-character time parts until 2026-12-16, so most real work item and plan ids have 11 characters after
+the prefix (1,194 of 2,016 items and 228 plans in the developer's repository). Work item ids are
+`^[A-Z]{1,3}-[0-9a-z]{11,13}$` and plan ids `^P-[0-9a-z]{11,13}$` everywhere they appear (openapi.yaml,
+mcp-tools.json, the `human_id` checks of data-model.md), as lesson ids already were. The change only widens what is
+accepted; uniqueness stays the database's.
+
+### Sections and decisions
+
+A devkit note or initiative README holds sections the four named kinds do not name. A section of kind **other**
+keeps each of them, with its own title, version and conflict check (D130):
+
+- Its key is `other-<slug>` (`^other-[a-z0-9][a-z0-9-]{0,59}$`), chosen by the writer and never renamed: the
+  importer slugs the heading and adds `-2`, `-3` on a clash. The title is separate (1 to 120 characters, one line,
+  no control characters), required on the first write and renamable later (D132).
+- A note or an initiative holds at most 30 of them; the service counts them inside the write's transaction under
+  the project's (or initiative's) row lock, so concurrent first writes cannot both pass. Titles go through the
+  secret scan on both sides like the text (R32.10) and reach agents only through `sanitize_inline()`.
+- `getNote` lists the four kinds in their order, then those of kind other in the order they were first written; its
+  Markdown form gives each its title as the heading.
+- An initiative keeps its sections the same way (`Initiative.sections`, `updateInitiativeSection`, scope `work`,
+  contributor of a member project, D131), for what its fields do not hold.
+
+| devkit section | Project note | Initiative |
+| --- | --- | --- |
+| Purpose | `purpose` | kind other |
+| Goal | kind other | `goal` |
+| Scope | kind other | `scope_in`, the whole text (devkit does not split in and out) |
+| Current state | `current_state` | `current_state` |
+| Decisions and gotchas | `decisions_gotchas` | `decisions_gotchas` |
+| Links | `links` | `links` |
+| Workstreams | kind other | kind other; the workstream records come from the `projects` front matter (`joinInitiative`) |
+| Risks and open questions | kind other | kind other; not parsed into risk records, whose likelihood and impact the text does not give |
+| Next steps, any other heading | kind other | kind other |
+| Tasks | not imported: devkit generates it from the items | not imported, likewise |
+| Session log | session lines (`writeSessionLogLine`), not a section | the same |
+
+**Decisions ride in sections, and `crew/` is skipped (D126).** baton has no record kind for devkit's crew roster or
+its numbered crew decisions, and the import adds none: a project's or initiative's decisions arrive as the text of
+its Decisions and gotchas section, and the importer parses `crew/` only to list each of its files in the import
+report as skipped, with the reason `the crew roster is not imported (D14)`. The record kinds stay `project`, `note`,
+`initiative`, `item`, `plan`, `session_line`, `lesson`, `delivery_policy`, `audit_record` and `operation`.
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| Kind other with a writer-chosen key (chosen) | One path per owner; the title can change without breaking links | **Chosen** (D130, D132) |
+| Import only the four kinds and report the rest | No contract change, but custom sections, Next steps and an initiative's Workstreams and Risks are lost | Rejected |
+| The title as the key | No slug, but a rename moves the section and breaks references and the conflict check | Rejected |
+| Fold an initiative's extra sections into `current_state` | No new operation, but they lose their own version, title, and conflict check | Rejected (D131) |
+| Crew and decision record kinds | Decisions as records, but a second decision model beside baton's own, for history only | Rejected (D126) |
+
+### The identity map's digest
+
+`import.started` carries `identity_map_sha256`, the lowercase hex of
+`SHA-256("baton-identity-map-v1\n" || JCS(identity_map))` over the map as the server received it, computed by the
+server and never taken from the client ([events.md](../../contracts/events.md)). An admin's non-dry-run
+`createImport` with step-up is the approval of the map, and the digest journals what was approved (C-MG-02, D125).
+It verifies only until erasure scrubs the map; a journal export carries it out of the organization, and for a map of
+one entry it can confirm a guessed `user@machine`. A keyed digest would remove that, but auditors outside baton
+could not verify it, so the plain digest stays, on the advice of the Security engineer (The Keymaker).
+
+### Consequences of the amendment
+
+- The Database engineer (Dozer) adds a revision: the widened `human_id` checks, `note_sections.section` and `title`
+  with `note_sections_title_ck`, and `initiative_sections`.
+- The Senior engineer (Neo) widens the portfolio's section names to the key pattern and adds the title, the limit of
+  30, `Initiative.sections` and `updateInitiativeSection`; the item and plan id patterns of the server's web models
+  and OpenAI tools widen to 11 characters.
+- The Migration engineer (The Trainman) maps sections by the mapping table of this amendment, writes `other-<slug>` keys, and reports
+  `crew/` as skipped.

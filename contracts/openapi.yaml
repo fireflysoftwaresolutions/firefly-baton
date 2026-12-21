@@ -2965,6 +2965,48 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+  /v1/initiatives/{initiativeId}/sections/{section}:
+    put:
+      operationId: updateInitiativeSection
+      tags: [initiatives]
+      summary: Change one authored section of an initiative against the version read (D130)
+      description: The same rules as updateNoteSection. The first write of a section of kind other creates it and
+        needs its title; an initiative holds at most 30 of them (422 validation at /section).
+      parameters:
+      - {$ref: '#/components/parameters/P_initiativeId'}
+      - {$ref: '#/components/parameters/P_initiativeSection'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NoteSectionUpdate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NoteSection'}
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [work]
+        roles: contributor of a member project
   /v1/initiatives/{initiativeId}/contracts:
     post:
       operationId: createInitiativeContract
@@ -3260,7 +3302,7 @@ paths:
         required: false
         schema:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
       - name: linked_branch
         in: query
@@ -4816,7 +4858,7 @@ paths:
         required: false
         schema:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
       - name: session
         in: query
@@ -6046,7 +6088,7 @@ paths:
         required: false
         schema:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
       - name: activity
         in: query
@@ -7589,7 +7631,7 @@ paths:
         required: false
         schema:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
       - name: member
         in: query
@@ -9261,7 +9303,7 @@ paths:
         required: false
         schema:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [RS-ihu5cyodam75]
       - name: step
         in: query
@@ -9751,7 +9793,20 @@ components:
       required: true
       schema:
         type: string
-        enum: [purpose, current_state, decisions_gotchas, links]
+        pattern: ^(purpose|current_state|decisions_gotchas|links|other-[a-z0-9][a-z0-9-]{0,59})$
+        examples: [current_state, other-risks-and-open-questions]
+      description: One of the four kinds, or other-<slug> for a section of kind other (its key, chosen by the writer
+        and never renamed; the title is separate)
+    P_initiativeSection:
+      name: section
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^(decisions_gotchas|links|other-[a-z0-9][a-z0-9-]{0,59})$
+        examples: [decisions_gotchas, other-workstreams]
+      description: decisions_gotchas, links, or other-<slug>; an initiative's goal, scope and current state are its
+        own fields (updateInitiative)
     P_initiativeId:
       name: initiativeId
       in: path
@@ -9787,7 +9842,7 @@ components:
       required: true
       schema:
         type: string
-        pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+        pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
         examples: [T-ihu5cyodam75]
     P_commentId:
       name: commentId
@@ -10151,7 +10206,7 @@ components:
           examples: [lan_01jfb0q4z6x8n2m4k6h8g0f2d4]
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         step:
           type: [string, 'null']
@@ -10192,7 +10247,7 @@ components:
       properties:
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         title: {type: string, minLength: 1, maxLength: 200}
         step:
@@ -10994,7 +11049,7 @@ components:
           examples: [cmt_01jfb0q4z6x8n2m4k6h8g0f2d4]
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         text: {$ref: '#/components/schemas/AuthoredText'}
         attribution: {$ref: '#/components/schemas/Attribution'}
@@ -11466,11 +11521,11 @@ components:
       properties:
         blocker:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         blocked:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         blocker_state:
           type: string
@@ -11483,7 +11538,7 @@ components:
       properties:
         blocker:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
       required: [blocker]
       additionalProperties: false
@@ -11756,7 +11811,7 @@ components:
           examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [RS-ihu5cyodam75]
         step:
           type: string
@@ -11920,7 +11975,7 @@ components:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         runs:
           type: array
@@ -12058,7 +12113,7 @@ components:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
           maxItems: 200
         runs:
@@ -12538,6 +12593,11 @@ components:
         risks:
           type: array
           items: {$ref: '#/components/schemas/Risk'}
+        sections:
+          type: array
+          items: {$ref: '#/components/schemas/NoteSection'}
+          description: The initiative's authored sections its fields do not hold (decisions_gotchas, links, then those
+            of kind other in the order they were first written), each with its own version (D130)
         progress:
           type: object
           properties:
@@ -13621,7 +13681,7 @@ components:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         results:
           type: array
@@ -13693,6 +13753,8 @@ components:
         sections:
           type: array
           items: {$ref: '#/components/schemas/NoteSection'}
+          description: The four named kinds in their order, then the sections of kind other in the order they were
+            first written
         generated: {$ref: '#/components/schemas/NoteGenerated'}
       required: [project, sections, generated]
       additionalProperties: false
@@ -13717,7 +13779,16 @@ components:
       properties:
         section:
           type: string
-          enum: [purpose, current_state, decisions_gotchas, links]
+          pattern: ^(purpose|current_state|decisions_gotchas|links|other-[a-z0-9][a-z0-9-]{0,59})$
+          description: The section's key. purpose, current_state, decisions_gotchas and links are the four named
+            kinds; other-<slug> is a section of kind other, which carries its own title (D130)
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: ^[^\x00-\x1f\x7f]+$
+          description: Only on a section of kind other, its heading; one line, no control characters; agents
+            receive it through sanitize_inline() like every title
         text: {$ref: '#/components/schemas/AuthoredText'}
         version: {type: integer, minimum: 1}
         updated_at: {type: string, format: date-time}
@@ -13731,11 +13802,20 @@ components:
       type: object
       properties:
         text: {type: string, minLength: 0, maxLength: 50000}
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: ^[^\x00-\x1f\x7f]+$
+          description: The heading of a section of kind other; required on its first write, optional later (a rename,
+            which keeps the key); 422 on the four named kinds
         base_version: {type: integer, minimum: 1}
         reason: {type: string, minLength: 1, maxLength: 2000}
       required: [text, reason]
       additionalProperties: false
-      description: If-Match or base_version required (R21.3)
+      description: If-Match or base_version required once the section exists (R21.3). The first write of a section of
+        kind other creates it; a note or an initiative holds at most 30 of them, counted inside the write's
+        transaction (422 validation at /section)
     Notice:
       type: object
       properties:
@@ -13890,7 +13970,7 @@ components:
       properties:
         id:
           type: string
-          pattern: ^P-[0-9a-z]{12,13}$
+          pattern: ^P-[0-9a-z]{11,13}$
           examples: [P-ii8hy6i0cnzb]
         uuid:
           type: string
@@ -13921,7 +14001,7 @@ components:
           - {type: 'null'}
         superseded_by:
           type: [string, 'null']
-          pattern: ^P-[0-9a-z]{12,13}$
+          pattern: ^P-[0-9a-z]{11,13}$
           examples: [P-ii8hy6i0cnzb]
         path_hint:
           type: [string, 'null']
@@ -14043,7 +14123,7 @@ components:
       properties:
         by:
           type: string
-          pattern: ^P-[0-9a-z]{12,13}$
+          pattern: ^P-[0-9a-z]{11,13}$
           examples: [P-ii8hy6i0cnzb]
         reason: {type: string, minLength: 10, maxLength: 2000, description: Required reason for a change of scope (at least
             10 characters)}
@@ -14081,7 +14161,7 @@ components:
           examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [RS-ihu5cyodam75]
           description: The work item the run serves; created from the playbook's item type when absent and title is given
         title: {type: string, minLength: 1, maxLength: 200}
@@ -14413,7 +14493,7 @@ components:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
           description: 'children-open: the open child items'
         current_count: {type: integer, minimum: 0, description: 'selection-changed: the count the selection has now'}
@@ -14610,25 +14690,25 @@ components:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         in_progress:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         next:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         blockers:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         risks:
           type: array
@@ -14775,7 +14855,7 @@ components:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         open_on_merged_branch:
           type: array
@@ -14784,7 +14864,7 @@ components:
             properties:
               item:
                 type: string
-                pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+                pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
                 examples: [T-ihu5cyodam75]
               branch: {type: string}
               merge_commit: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or
@@ -14797,7 +14877,7 @@ components:
             type: array
             items:
               type: string
-              pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+              pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
               examples: [T-ihu5cyodam75]
       required: [project, in_progress_without_lock, open_on_merged_branch, duplicates]
       additionalProperties: false
@@ -15058,7 +15138,7 @@ components:
           examples: ['environment:staging']
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         activity:
           type: string
@@ -15104,7 +15184,7 @@ components:
           examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
         item:
           type: [string, 'null']
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         attribution:
           anyOf:
@@ -15200,7 +15280,7 @@ components:
           examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
         item:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         session:
           type: string
@@ -15431,7 +15511,7 @@ components:
         playbook_digest: {type: [string, 'null'], pattern: '^[0-9a-f]{64}$'}
         item:
           type: [string, 'null']
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [RS-ihu5cyodam75]
         inputs:
           type: object
@@ -16159,19 +16239,19 @@ components:
                 type: array
                 items:
                   type: string
-                  pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+                  pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
                   examples: [T-ihu5cyodam75]
               started:
                 type: array
                 items:
                   type: string
-                  pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+                  pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
                   examples: [T-ihu5cyodam75]
               blocked:
                 type: array
                 items:
                   type: string
-                  pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+                  pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
                   examples: [T-ihu5cyodam75]
               results:
                 type: array
@@ -16916,7 +16996,7 @@ components:
       properties:
         id:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         uuid:
           type: string
@@ -17020,14 +17100,14 @@ components:
           type: [integer, 'null']
         parent:
           type: [string, 'null']
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         children_open: {type: integer}
         blocked_by_open:
           type: array
           items:
             type: string
-            pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
             examples: [T-ihu5cyodam75]
         labels:
           type: array
@@ -17113,7 +17193,7 @@ components:
         estimate_minutes: {type: integer, minimum: 1, maximum: 100000}
         parent:
           type: string
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         labels:
           type: array
@@ -17191,7 +17271,7 @@ components:
           maximum: 100000
         parent:
           type: [string, 'null']
-          pattern: ^[A-Z]{1,3}-[0-9a-z]{12,13}$
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
           examples: [T-ihu5cyodam75]
         initiative:
           type: [string, 'null']

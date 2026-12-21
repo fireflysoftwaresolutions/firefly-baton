@@ -77,7 +77,7 @@ Forces:
 
    Reserved, never a type prefix: `P` and `L` (plans and lessons), `D`, `E` and `M` (devkit's decisions,
    escalations and messages), `R`, `AC`, `EC`, `UC`, `OQ`, `NFR` and `PO` (requirement anchors in plans). Item ids
-   become `^[A-Z]{1,3}-[0-9a-z]{12,13}$`; devkit's four types keep their ids (R41.7). An admin may rename or hide a
+   become `^[A-Z]{1,3}-[0-9a-z]{11,13}$`; devkit's four types keep their ids (R41.7). An admin may rename or hide a
    built-in type, never change its prefix.
 
 ## Options considered
@@ -111,3 +111,6 @@ Pending the Security engineer's review.
 - The console shows each item's template version and offers "move to the current template" with a reason (R41.5).
 - A release that changes a built-in document ships a new version; the old one stays readable for the records that
   name it.
+
+> **Amended by [ADR 0015](0015-devkit-importer-and-backend-contract.md#ids-of-11-characters)** (2026-12-21): item
+> ids allow 11 to 13 characters after the prefix, because most real devkit ids have 11.
