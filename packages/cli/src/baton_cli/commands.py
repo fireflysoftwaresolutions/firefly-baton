@@ -36,9 +36,10 @@ def whoami(context: Context) -> int:
         me = client.get_me()
     member, organization, principal = me["member"], me["organization"], me["principal"]
     device = principal.get("device") or {}
+    name = member["display_name"] if member else "A service account acting for nobody"
     context.emit(
         me,
-        f"{member['display_name']} in {organization['name']} ({principal['kind']} token"
+        f"{name} in {organization['name']} ({principal['kind']} token"
         f"{', device ' + device.get('name', '') if device else ''}) at {context.origin()}",
     )
     return DONE
@@ -106,7 +107,8 @@ def status(context: Context) -> int:
         with context.client() as client:
             me = client.get_me()
             claims = list(client.iterate(client.list_claims, holder="me", live=True))
-        local["member"] = me["member"]["display_name"]
+        member = me["member"]
+        local["member"] = member["display_name"] if member else "a service account"
         local["claims"] = claims
         lines.append(f"member       {local['member']}")
         lines.append(f"claims       {len(claims)} live")
@@ -209,12 +211,17 @@ def renew_or_release(context: Context, claim_id: str, *, release: bool, fencing_
 def handoff(
     context: Context,
     *,
-    to: str,
+    to: str | None,
     claims: list[str],
     items: list[str],
     state: str | None,
     next_steps: str | None,
 ) -> int:
+    if not to:
+        raise CommandError(
+            "say who receives it: baton handoff --to <member or next-session>, or answer one with "
+            "baton handoff accept|decline <hof_ id>"
+        )
     held = context.held()
     tokens: list[dict[str, object]] = []
     for claim_id in claims:
@@ -235,8 +242,21 @@ def handoff(
     return DONE
 
 
-def items_list(context: Context, *, mine: bool, project_key: str | None, state: str | None, bucket: str | None) -> int:
-    filters: dict[str, Any] = {"open": True if state is None else None, "state": state, "bucket": bucket}
+def items_list(
+    context: Context,
+    *,
+    mine: bool,
+    project_key: str | None,
+    state: str | None,
+    bucket: str | None,
+    as_of: str | None = None,
+) -> int:
+    filters: dict[str, Any] = {
+        "open": True if state is None else None,
+        "state": state,
+        "bucket": bucket,
+        "as_of": as_of,
+    }
     if mine:
         filters["assignee"] = "me"
     with context.client() as client:
@@ -253,9 +273,9 @@ def items_list(context: Context, *, mine: bool, project_key: str | None, state: 
     return DONE
 
 
-def items_show(context: Context, item_id: str) -> int:
+def items_show(context: Context, item_id: str, *, as_of: str | None = None) -> int:
     with context.client() as client:
-        item = client.get_item(item_id)
+        item = client.get_item(item_id, as_of=as_of)
     context.emit(item, f"{item['id']}  {item['state']}  {item['bucket']}  {item['title']}")
     return DONE
 
@@ -318,7 +338,7 @@ def trace(context: Context, node: str, *, direction: str | None, hops: int | Non
         repository = _repository(context)
         node = "path:" + _wire(repository, context.cwd, node)
     with context.client() as client:
-        page = client.walk_trace(node, direction=direction, hops=hops)
+        page = client.walk_trace(node=node, direction=direction, hops=hops)
     lines = [json.dumps(edge, ensure_ascii=False, sort_keys=True) for edge in page.get("items", [])]
     context.emit(page, "\n".join(lines) or f"No trace links from {node}.")
     return DONE

@@ -1,12 +1,16 @@
 # `firefly-baton-cli`
 
-`firefly-baton-cli` installs the `baton` command. It signs a device in, answers the hooks of Claude Code and Codex,
+`firefly-baton-cli` installs the `baton` command for any kind of shared work: research, documents, data, and code.
+It plans who does what, shows what waits for you, claims a part of the work before anyone collides, hands work over,
+and keeps the ledger of results and changes. It also signs a device in, answers the hooks of Claude Code and Codex,
 installs the git hooks that check claims before a commit or a push, keeps each agent session alive in the
 background, and buffers events while the server cannot be reached, so baton never blocks your work.
 
 [Install](#install) · [Sign in](#sign-in) · [Install the hooks](#install-the-hooks) ·
-[Everyday commands](#everyday-commands) · [Exit codes](#exit-codes) · [What happens offline](#what-happens-offline) ·
-[Where it keeps things](#where-it-keeps-things) · [Fix problems](#fix-problems)
+[Everyday commands](#everyday-commands) · [From devkit](#from-devkit) · [In an agent session](#in-an-agent-session) ·
+[Confirm in the console](#confirm-in-the-console) · [Exit codes](#exit-codes) ·
+[What happens offline](#what-happens-offline) · [Where it keeps things](#where-it-keeps-things) ·
+[Fix problems](#fix-problems)
 
 ## Install
 
@@ -59,32 +63,117 @@ same options removes only baton's entries and puts a chained hook back.
 
 ## Everyday commands
 
+`baton <command> --help` shows every option with examples. Every command takes `--json` and prints the API's fields,
+every read takes `--as-of <position or time>` to read a past moment, and the reads that have a Markdown form take
+`--markdown` for a handoff note. `--debug` writes debug lines to stderr with tokens removed.
+
+### Plan and share the work
+
 | Command | What it does |
 | --- | --- |
-| `baton who src/api/users.py` | Who holds a path. Exits 3 when someone else does. |
-| `baton check <paths>` | Checks paths against live claims without claiming. |
-| `baton claim 'src/api/**' --reason "refund refactor"` | Claims paths or patterns of this repository; `--mode shared`, `--wait` to queue. |
-| `baton renew <claim>`, `baton release <claim>` | Renews or releases a claim with its current fencing token. |
-| `baton handoff --to <member> --claim <claim> --state "…" --next "…"` | Hands claims and items to a member, or to `next-session`. |
-| `baton tasks` | Your open work items. |
-| `baton task ls\|show\|add\|start\|edit\|done` | Lists, adds, starts (takes the item's lock on this branch), changes, and finishes work items. |
-| `baton trace src/api/users.py` | Walks the trace graph from a file, commit, item, or plan. |
-| `baton session start\|end\|ls` | Your sessions; claims you make in a terminal belong to this device's direct session. |
-| `baton status` | Your login, credential store, outage state, buffered events, and live claims. |
-| `baton whoami` | The member, organization, and token this device acts with. |
-| `baton doctor` | Checks the login, credential store, hooks, git hooks, heartbeats, and server. |
-| `baton replay` | Sends the events buffered during an outage. |
+| `baton plan new "EU heat pump brief" --kind plan --file brief.md` | Adds a plan, spec, spike, bug fix, decision record, or doc from a Markdown file. |
+| `baton plan revise\|approve\|supersede P-…` | Records a new version with a reason, approves one version (`--version <n>`), or replaces the plan. |
+| `baton plan work P-… [--markdown]` | Who does what: every item and step with its responsible, accountable, consulted, and informed. |
+| `baton plan distribute P-… --by capability,load [--apply --reason "…"]` | Proposes who takes the unassigned work; `--apply` makes the change. |
+| `baton work mine`, `baton work assign <unit> --to <who>` | The work you hold a role on; changes who does what on an item or a step. |
+| `baton work take <unit>`, `baton work answer <req_ id> accept\|decline` | Takes work, or asks whoever decides; answers a take request. |
+| `baton board [--project\|--plan\|--team\|--mine]`, `baton board move\|limits` | The work board; moves a card; sets work in progress limits. |
+| `baton task ls\|show\|add\|start\|edit\|done\|block\|cancel\|reopen\|delegate\|renew\|changelog\|reconcile` | Work items of any type, through their whole lifecycle. |
+| `baton run start "…" --steps "sources=1h; draft=2h after sources"` | A progress run with its steps; `baton run show\|note\|add\|end`. |
+| `baton step start\|close\|checkpoint\|resume\|reassign\|approve <stp_ id>` | A run's steps; a step closes only with evidence. |
+| `baton playbook list\|start` | Pinned procedures: market research, a document, a data analysis, a code change. |
 
-Every command takes `--json` and prints the API's fields. `--debug` writes debug lines to stderr with tokens
-removed.
+### Know what waits
+
+| Command | What it does |
+| --- | --- |
+| `baton inbox`, `baton inbox done\|take <inb_ id>` | Handoffs, requests, decisions, mentions, and work your team may take. |
+| `baton handoff ls\|show\|accept\|decline\|withdraw` | Answers handoffs; `accept --session <ses_ id>` gives that session the carried claims with new tokens, `--park` keeps them for a later session. |
+| `baton handoff --to <member> --item … --state "…" --next "…"` | Hands work and claims to a teammate, or to `next-session`. |
+| `baton standup`, `baton report`, `baton overview`, `baton presence` | What happened since a time, a project's report, every project, and who works on what now. |
+| `baton lesson add\|recur\|recall\|supersede\|retire\|merge` | Lessons from mistakes, recalled when work matches their anchors. |
+| `baton log "Interviewed 3 installers"` | A session line written by hand. |
+
+### Claim a part of the work
+
+| Command | What it does |
+| --- | --- |
+| `baton claim 'chapters/2/**' --reason "pricing chapter"` | Claims parts of the work; `--mode shared`, `--wait` to queue. |
+| `baton who <path>`, `baton check <paths>` | Who holds a part, or checks parts without claiming. Exits 3 when someone else holds one. |
+| `baton renew <claim>`, `baton release <claim>` | Renews or releases a claim with its current fencing token. |
+| `baton session start\|end\|ls`, `baton status`, `baton whoami` | Your sessions, this device's state and your live claims, and who this device acts as. |
+
+### Projects, sources, teams, and you
+
+| Command | What it does |
+| --- | --- |
+| `baton source bind <address> --kind documents\|folder\|dataset\|corpus\|uri\|git` | Binds a source to a project (maintainers); `baton source ls\|unbind`. |
+| `baton corpus add <corpus> <uri> --title "…"` | Adds an entry to a research corpus; baton records when you retrieved it and fetches nothing. |
+| `baton note show\|set`, `baton initiative …` | A project's handoff note, section by section; programmes across projects. |
+| `baton project create\|set\|archive\|overview`, `baton milestone add\|set\|close\|ls` | Projects and their milestones. |
+| `baton team ls\|show`, `baton team create\|set\|add\|remove` | Teams; changing them needs `baton login --admin`. |
+| `baton me capacity <n>`, `baton me away add <from> <to>` | Your capacity, capabilities, and away periods. |
+| `baton agent set --capabilities research,writing` | Your agents' capabilities, surfaces, and label. |
+| `baton org surface claude-connectors on` | Switches a surface family on or off (admins). |
+
+### The ledger
+
+| Command | What it does |
+| --- | --- |
+| `baton finding record --statement "…" --cite <uri> --quote "…"` | Records a finding with the sources it cites. |
+| `baton citation check <res_ id>` | Fetches each cited page from this device, compares the quote, and records a fact check. |
+| `baton journal verify [--file <export>]`, `baton export -o <file>` | Verifies a journal chain on the server, or an export offline; exports a chain. |
+| `baton verify state` | Checks that what baton reports agrees with its journal. |
+| `baton schema get\|validate`, `baton trace <node>` | Registry documents; the trace graph from a file, commit, item, or plan. |
+| `baton import devkit ~/Development/.handoff [--dry-run]` | Imports a devkit handoff repository; see [From devkit](#from-devkit). |
+| `baton doctor`, `baton replay` | Checks this device's setup; sends the events buffered during an outage. |
+
+## From devkit
+
+`baton import devkit <path>` reads a devkit handoff repository, shows what it holds and how each `user@machine`
+identity maps, asks before it writes (`--yes` skips the question), and reports what baton created, updated, and
+skipped. `--dry-run` asks the server what it would do and writes nothing; running it again imports only what
+changed. `--map ana@ana-mbp=me:ana-mbp` names the member (`me`, an email or an `mbr_` id) and, after the colon, the
+device; an identity you do not map becomes a placeholder member that an administrator can merge later. It needs the devkit
+importer beside the CLI: `uv tool install firefly-baton-cli --with firefly-baton-devkit-import`.
+
+| devkit | baton |
+| --- | --- |
+| `dev task add\|start\|done\|block\|cancel\|reopen\|delegate\|reconcile` | `baton task add\|start\|done\|block\|cancel\|reopen\|delegate\|reconcile` |
+| `dev plan new\|revise\|approve` | `baton plan new\|revise\|approve --version <n>` |
+| `dev progress start\|step\|note\|done`, `dev progress assign` | `baton run start\|note\|end`, `baton step close`, `baton work assign <stp_ id>` |
+| `dev lesson add\|recur\|supersede\|retire` | `baton lesson add\|recur\|supersede\|retire` |
+| `dev handoff --log "…"`, `dev note set` | `baton log "…"`, `baton note set` |
+| `dev standup`, `dev report`, `dev overview`, `dev team` | `baton standup`, `baton report`, `baton overview`, `baton presence` and `baton team show` |
+| `dev session claim`, `dev session tell` | `baton claim`, `baton handoff` |
+
+## In an agent session
+
+Inside an agent session (`BATON_SESSION` names it), the CLI sends that session's token, so baton applies an agent's
+rules to what the agent runs. A change to another person's work then answers that only a person may make it, and
+the CLI prints the console page and the command the person runs in their own terminal. Project, milestone, team,
+capacity, away and organization commands refuse to run inside an agent session at all. Assignments, take requests,
+distributions, board moves and lock renewals are never buffered: while baton is unreachable they print
+`baton is unreachable; nothing changed.` and exit 5.
+
+## Confirm in the console
+
+An agent with a shell can run the CLI with your device token, so a change only a person may make (another person's
+work, a plan's work or settings, a distribution, a take answer, a project, a milestone, a board limit, your capacity,
+capabilities or away periods) waits for you. The command prints
+`Confirm in the console: https://<server>/confirm/pcf_… (expires 14:05)` and opens that page in your browser; there
+you see the device, the time and what the change does, and approve or decline it. On approval the command sends the
+same request again and prints its answer as usual. A decline, or no answer before the time shown, changes nothing and
+exits 2; Ctrl-C declines it and exits 130. `--no-browser` prints the page without opening it, and the administrator token of
+`baton login --admin` needs no confirmation.
 
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Done |
-| 2 | Refused or invalid: a bad argument, not signed in, a problem the server reported |
-| 3 | Conflict: someone else holds the path or claim |
+| 2 | Refused or invalid: a bad argument, not signed in, a problem the server reported, a document that fails its schema |
+| 3 | Conflict: someone else holds a part, the journal or the state does not verify, a citation changed or is gone, a plan's body differs from its record, or an import completed with chain breaks or refused records |
 | 4 | Not found |
 | 5 | baton is unreachable; hooks work uncoordinated (fail open) |
 | 6 | Denied because baton is unreachable and the project fails closed |
@@ -120,6 +209,14 @@ which the MCP configurations call, prints a session token, never the device toke
 | `git pre-commit … overridden` | A repository set `hook.baton-pre-commit.command`: remove it with `git config --unset hook.baton-pre-commit.command`. |
 | Events wait in the buffer | `baton replay` once the server answers; `baton status` shows how many. |
 | `kernel keyring: tokens are cleared at reboot` | Expected on Linux without a Secret Service: sign in again after a reboot. |
+| `this needs an admin token` | Team membership and organization surfaces need one: `baton login --admin` (it lasts one hour), then repeat the command. |
+| `only a person may change this` | You ran it inside an agent session: open the console page it names, or run the command it prints in your own terminal. |
+| `no running run of yours holds stp_…` | Name the step's run: `--run <run_ id>`, or write the step as `run_…/stp_…`. |
+| `needs the devkit importer` | `uv tool install firefly-baton-cli --with firefly-baton-devkit-import`, then run `baton import devkit` again. |
+| `nothing was imported: … add --yes` | The import asks before it writes: run it in a terminal, or add `--yes` after a `--dry-run`. |
+| `Declined in the console; nothing changed.` | You, or someone signed in as you, declined it: run the command again and approve it on the page it prints. |
+| `Not confirmed in time; nothing changed.` | The confirmation lasts 5 minutes: run the command again and approve it sooner. |
+| `baton repeated a page cursor` | The server sent the same page twice; the command stopped instead of reading forever. Run it again, and report it if it repeats. |
 | A heartbeat stopped | The session's claims expire when it is idle; the next hook of the session starts a new session if the server ended it. |
 
 ## See also

@@ -2,6 +2,12 @@
 
 Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
 6 denied because baton is unreachable (fail closed). ``--json`` prints the API's fields (R14.2); text is for people.
+
+Which token a command sends: the admin token for the commands that need one (``baton login --admin``); inside an
+agent session (``BATON_SESSION`` names it) that session's token, so baton applies an agent's rules to what the agent
+runs (R46.7); otherwise the device token, whose person-only writes wait for the person's confirmation in the
+console (:mod:`baton_cli.confirm`). Commands that change people's settings, projects, milestones and teams refuse to
+run inside an agent session at all.
 """
 
 from __future__ import annotations
@@ -17,11 +23,13 @@ from typing import Any, TextIO, cast
 from baton_cli.hook.files import data_dir, read_json, write_json
 from baton_cli.hook.git import Repository, resolve_repository
 from baton_cli.hook.origin import select_origin
-from baton_cli.hook.secrets import device_item, read_secret, session_item
+from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
 from baton_sdk import BatonClient
 
 DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
 NOT_SIGNED_IN = "not signed in: run baton login --url https://<your baton server>"
+ADMIN_NEEDED = "this needs an admin token, which lasts one hour: run baton login --admin, then run the command again"
+AGENT_MARKERS = ("BATON_SESSION", "CLAUDECODE", "CODEX_THREAD_ID")
 
 
 class CommandError(Exception):
@@ -40,6 +48,8 @@ class Context:
     as_json: bool = False
     cwd: str = field(default_factory=os.getcwd)
     sleep: Callable[[float], None] | None = None
+    opener: Callable[[str], object] | None = None
+    no_browser: bool = False
 
     @property
     def data(self) -> Path:
@@ -60,13 +70,43 @@ class Context:
             raise CommandError(NOT_SIGNED_IN)
         return token
 
-    def client(self, *, authenticated: bool = True, origin: str | None = None) -> BatonClient:
+    def client(self, *, authenticated: bool = True, origin: str | None = None, admin: bool = False) -> BatonClient:
         target = origin or self.origin()
-        token = self.device_token() if authenticated else None
+        token: str | None = None
         options: dict[str, Any] = {}
+        if admin:
+            token = read_secret(admin_item(target), self.environment)
+            if not token:
+                raise CommandError(ADMIN_NEEDED)
+        elif authenticated:
+            token = self.agent_session_token(target)
+            if token is None:
+                from baton_cli.confirm import waiter
+
+                token = self.device_token()
+                options["confirm"] = waiter(self)
         if self.sleep is not None:
             options["sleep"] = self.sleep
         return BatonClient(target, token, **options)
+
+    def agent_session_token(self, origin: str) -> str | None:
+        """The token of the agent session this command runs in (``BATON_SESSION``), when the device stores it."""
+        session = self.environment.get("BATON_SESSION")
+        if not session or self.environment.get("BATON_TOKEN"):
+            return None
+        return read_secret(session_item(origin, session), self.environment)
+
+    def in_agent_session(self) -> bool:
+        """Whether an agent host runs this command (a Claude Code or Codex shell, or a named baton session)."""
+        return any(self.environment.get(name) for name in AGENT_MARKERS)
+
+    def require_person(self, command: str) -> None:
+        """Refuse a command that only the person may run with their own sign-in (hooks.md, "Agents")."""
+        if self.in_agent_session():
+            raise CommandError(
+                f"{command} changes settings only a person changes, with their own sign-in: run it in your own "
+                "terminal, outside the agent session"
+            )
 
     def repository(self) -> Repository | None:
         return resolve_repository(self.cwd)

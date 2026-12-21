@@ -22,10 +22,11 @@ from baton_sdk import BatonClient, BatonProblemError
 
 with BatonClient("https://baton.example.org", token) as baton:
     me = baton.get_me()
-    print(me["member"]["display_name"])
+    if me["member"] is not None:  # None for a service account acting for nobody
+        print(me["member"]["display_name"])
     try:
         outcome = baton.create_claim(
-            {"resource": {"kind": "path", "project": project_id, "patterns": ["src/api/**"]}, "mode": "exclusive"}
+            {"resource": {"kind": "path", "project": project_id, "patterns": ["chapters/2/**"]}, "mode": "exclusive"}
         )
     except BatonProblemError as problem:
         if problem.slug == "claim-conflict":
@@ -33,21 +34,26 @@ with BatonClient("https://baton.example.org", token) as baton:
         raise
     for claim in baton.iterate(baton.list_claims, holder="me", live=True):
         print(claim["id"], claim["resource_key"])
+    print(baton.get_plan_work_markdown("P-ii8hy6i0cnzb"))
 ```
 
 | Behavior | What the client does |
 | --- | --- |
-| Types | Each operation's request and answer are `TypedDict`s from `baton_sdk.models`, generated from `contracts/openapi.yaml`. |
+| Operations | One method per operation of `contracts/openapi.yaml`, named after its `operationId` in snake case (`getPlanWork` is `get_plan_work`), generated in `baton_sdk.operations`: path parameters first, then the body, then keyword-only query parameters, `version` for `If-Match`, `min_position`, `access_reason` and `idempotency_key`. A read that also answers Markdown has a second method ending in `_markdown` that returns the text. |
+| Types | Each operation's request and answer are `TypedDict`s from `baton_sdk.models`, generated from the same contract. |
+| Streams | `export_journal(chain=…)` yields a journal export's lines as they arrive; `stream_events(member="me")` yields the live events (`LiveEvent`). |
 | Idempotency | Every POST, PUT, PATCH and DELETE sends an `Idempotency-Key`: yours, or one generated per call and reused by its retries, so a retry never applies twice. |
 | Retries | Network errors, 429 (honoring `Retry-After`), 502, 503 and 504, three attempts with exponential backoff (`RetryPolicy`). |
 | Timeouts | 3 seconds to connect and 10 to read (`timeout=httpx.Timeout(...)`). |
 | Errors | An error answer raises `BatonProblemError` with the RFC 9457 body in `.problem`, its `.slug`, `.status`, `.title` and `.detail`; a server that cannot be reached raises `BatonUnavailableError`. |
-| Pages | `iterate(list_operation, **filters)` follows `next_cursor` through every page. |
+| Person confirmations | Pass `confirm=` a callable to wait for a person-only write the device token makes (ADR 0047): it gets the 403 `person-confirmation-required` problem, returns the `pcf_` id its person approved in the console, and the client sends the same request again with the same idempotency key and `X-Baton-Confirmation`. |
+| Pages | `iterate(list_operation, **filters)` follows `next_cursor` through every page, and stops with `BatonError` if the server repeats a cursor. |
 | Safety | Redirects are never followed, so a token never reaches another server; TLS is always verified (set `SSL_CERT_FILE` or `SSL_CERT_DIR` for a private CA); the token is never sent to the public sign-in endpoints. |
 
-## Regenerate the models
+## Regenerate the models and operations
 
-After a change of `contracts/openapi.yaml`, regenerate the models; a test fails while they differ from the contract:
+After a change of `contracts/openapi.yaml`, regenerate `baton_sdk/models.py` and `baton_sdk/operations.py`; a test
+fails while either differs from the contract:
 
 ```bash
 uv run python packages/sdk/tools/generate_models.py

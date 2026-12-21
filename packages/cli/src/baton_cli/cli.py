@@ -9,25 +9,42 @@ from collections.abc import Callable
 
 from baton_cli import commands, login
 from baton_cli.context import CONFLICT, DONE, INVALID, NOT_FOUND, UNREACHABLE, CommandError, Context
+from baton_cli.registry import AS_OF_HELP, Commands
 from baton_sdk import BatonError, BatonProblemError, BatonUnavailableError
 
 DESCRIPTION = """\
-baton coordinates people and their AI agents on shared code: claims on files before anyone collides, sessions,
-handoffs and a ledger of every change. Hooks for Claude Code, Codex and git call it for you; these commands are for
-you and your scripts. Every command takes --json for the API's fields.
+baton coordinates people and their AI agents on any shared work: research, documents, data and code. Plan who does
+what, claim a part of the work before anyone collides, hand work over, and keep a ledger of every result and change.
+Hooks for Claude Code, Codex and git call it for you; these commands are for you and your scripts. Every command
+takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
 6 denied because baton is unreachable (fail closed)
 """
+EXAMPLES = """\
+examples:
+  baton plan work P-ii8hy6i0cnzb                     who does what in a market research plan
+  baton work mine                                    the work you hold a role on
+  baton corpus add market-sources https://example.org/eu-heat-pumps-2026 --title "EU heat pump subsidies 2026"
+  baton board --project acme/market-study --by person
+  baton standup --since 2026-12-20T09:00:00Z
+  baton import devkit ~/Development/.handoff --dry-run
+"""
+UNREACHABLE_TEXT = "baton is unreachable; nothing changed."
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="baton", description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="baton", description=DESCRIPTION, epilog=EXAMPLES, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print the API's fields as JSON")
     common.add_argument("--debug", action="store_true", help="debug output on stderr, with tokens redacted")
+    common.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="when a change needs your confirmation in the console, print its page without opening the browser",
+    )
     sub = parser.add_subparsers(dest="command", metavar="<command>", required=True)
 
     def command(name: str, help_text: str) -> argparse.ArgumentParser:
@@ -65,8 +82,8 @@ def _parser() -> argparse.ArgumentParser:
         action.add_argument("claim", help="the clm_ id")
         action.add_argument("--fencing-token", type=int, help="the claim's current fencing token (default: remembered)")
 
-    hand = command("handoff", "hand claims and items to a member or your next session")
-    hand.add_argument("--to", required=True, help="a member id (mbr_…) or next-session")
+    hand = command("handoff", "hand claims and items to a teammate or your next session, and answer handoffs")
+    hand.add_argument("--to", help="a member (mbr_ id or email) or next-session, to propose a handoff")
     hand.add_argument("--claim", action="append", default=[], help="a claim to carry (repeat)")
     hand.add_argument("--item", action="append", default=[], help="a work item to pass on (repeat)")
     hand.add_argument("--state", help="the current state, for the receiver")
@@ -74,7 +91,7 @@ def _parser() -> argparse.ArgumentParser:
 
     tasks = command("tasks", "your open work items (the same as task ls --mine)")
     tasks.add_argument("--project", help="a project key such as acme/payments")
-    items = command("task", "list, show, add, start, change or finish work items")
+    items = command("task", "work items of any type: list, show, add, start, change, hand on and finish them")
     items_sub = items.add_subparsers(dest="action", required=True, metavar="<action>")
     listing = items_sub.add_parser("ls", help="list items", parents=[common])
     listing.add_argument("--mine", action="store_true", help="only items assigned to you")
@@ -83,11 +100,13 @@ def _parser() -> argparse.ArgumentParser:
         "--state", choices=["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
     )
     listing.add_argument("--bucket", choices=["now", "next", "later"])
+    listing.add_argument("--as-of", dest="as_of", metavar="<position or time>", help=AS_OF_HELP)
     show = items_sub.add_parser("show", help="one item", parents=[common])
-    show.add_argument("item", help="the item id, such as T-ihu5cyodam75")
+    show.add_argument("item", help="the item id, such as DOC-4d2kq8m1x0ab or T-ihu5cyodam75")
+    show.add_argument("--as-of", dest="as_of", metavar="<position or time>", help=AS_OF_HELP)
     add = items_sub.add_parser("add", help="add an item", parents=[common])
     add.add_argument("title")
-    add.add_argument("--type", choices=["task", "feature", "bug", "spike"], default="task")
+    add.add_argument("--type", default="task", help="the item type key: task, feature, bug, spike or your own")
     add.add_argument("--project", help="a project key (default: this repository's project)")
     add.add_argument("--bucket", choices=["now", "next", "later"])
     start = items_sub.add_parser("start", help="start an item: take its lock, linked to this branch", parents=[common])
@@ -130,6 +149,14 @@ def _parser() -> argparse.ArgumentParser:
     beat.add_argument("--parent", type=int, required=True)
     replay = command("replay", "send events buffered during an outage, in order")
     replay.add_argument("--origin", help=argparse.SUPPRESS)
+
+    from baton_cli import knowledge, ledger, migrate, portfolio, runs, work
+
+    top = Commands(sub, common)
+    work.register_task(Commands(items_sub, common))
+    knowledge.register_handoff(Commands(hand.add_subparsers(dest="handoff_action", metavar="<action>"), common))
+    for module in (work, runs, portfolio, knowledge, ledger, migrate):
+        module.register(top)
     return parser
 
 
@@ -141,26 +168,45 @@ def run(arguments: list[str], context: Context | None = None) -> int:
         return INVALID if exit_.code not in (0, None) else DONE
     ctx = context or Context(dict(os.environ))
     ctx.as_json = bool(getattr(options, "json", False))
+    ctx.no_browser = ctx.no_browser or bool(getattr(options, "no_browser", False))
     if getattr(options, "debug", False):
         ctx.environment["BATON_DEBUG"] = "1"
-    handler = _handler(options)
+    chosen = getattr(options, "handler", None)
+    handler: Callable[[Context], int] = (lambda c: chosen(c, options)) if chosen else _handler(options)
     try:
         return handler(ctx)
     except CommandError as error:
         ctx.warn(f"baton: {error}")
         return error.code
     except BatonProblemError as problem:
-        ctx.emit(problem.problem, "")
-        ctx.warn(f"baton: {problem.title}" + (f": {problem.detail}" if problem.detail else ""))
-        if problem.status == 404:
-            return NOT_FOUND
-        return CONFLICT if problem.status == 409 else INVALID
+        return _problem(ctx, problem)
     except BatonUnavailableError as error:
-        ctx.warn(f"baton unreachable ({error}); nothing was changed")
+        ctx.warn(f"{UNREACHABLE_TEXT} ({error})")
         return UNREACHABLE
     except BatonError as error:
         ctx.warn(f"baton: {error}")
         return INVALID
+
+
+def _problem(ctx: Context, problem: BatonProblemError) -> int:
+    """Problem details as one line that says what to do; ``--json`` prints the problem itself."""
+    ctx.emit(problem.problem, "")
+    ctx.warn(f"baton: {problem.title}" + (f": {problem.detail}" if problem.detail else ""))
+    how = problem.problem.get("how")
+    if problem.slug == "person-required" and how:
+        page = f"{ctx.origin()}{how['console_path']}"
+        command = how.get("command")
+        ctx.warn(
+            f"baton: only a person may change this: open {page}"
+            + (f", or run `{command}` in your own terminal, outside the agent session" if command else "")
+        )
+    elif problem.slug == "stale-version":
+        ctx.warn("baton: it changed since you read it; read it again and repeat the command")
+    elif problem.slug == "recent-sign-in-required":
+        ctx.warn("baton: this needs a fresh sign-in: run baton login --admin, then repeat the command")
+    if problem.status == 404:
+        return NOT_FOUND
+    return CONFLICT if problem.status == 409 else INVALID
 
 
 def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
@@ -212,9 +258,14 @@ def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
     if command == "task":
         actions = {
             "ls": lambda c: commands.items_list(
-                c, mine=options.mine, project_key=options.project, state=options.state, bucket=options.bucket
+                c,
+                mine=options.mine,
+                project_key=options.project,
+                state=options.state,
+                bucket=options.bucket,
+                as_of=options.as_of,
             ),
-            "show": lambda c: commands.items_show(c, options.item),
+            "show": lambda c: commands.items_show(c, options.item, as_of=options.as_of),
             "start": lambda c: commands.task_transition(c, options.item, "start", reason=None),
             "done": lambda c: commands.task_transition(c, options.item, "done", reason=options.reason),
             "edit": lambda c: commands.task_edit(

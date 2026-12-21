@@ -19,6 +19,7 @@ from typing import TypeVar, cast
 from baton_cli.hook.files import FileLock, read_json, write_json
 from baton_cli.hook.git import Repository
 from baton_protocol.hooks import HeldToken, PathEntry
+from baton_protocol.paths import PathRuleError, parse_pattern, path_key
 
 T = TypeVar("T")
 REPOSITORY_SECONDS = 10.0
@@ -121,9 +122,28 @@ class SessionCache:
                 continue
             fields = cast(dict[str, object], item)
             path, claim, fencing = fields.get("path"), fields.get("claim"), fields.get("fencing_token")
-            if isinstance(path, str) and isinstance(claim, str) and isinstance(fencing, int) and fold(path) in wanted:
+            if not isinstance(claim, str) or not isinstance(fencing, int):
+                continue
+            patterns = fields.get("patterns")
+            exact = isinstance(path, str) and fold(path) in wanted
+            covered = isinstance(patterns, list) and _covers(cast(list[object], patterns), paths, case_insensitive)
+            if exact or covered:
                 tokens[claim] = HeldToken(claim=claim, fencing_token=fencing)
         return tuple(tokens.values())
+
+
+def _covers(patterns: list[object], paths: tuple[PathEntry, ...], case_insensitive: bool) -> bool:
+    """Whether a claim's path patterns cover one of ``paths`` (a pattern that no longer parses covers nothing)."""
+    for written in patterns:
+        if not isinstance(written, str):
+            continue
+        try:
+            pattern = parse_pattern(written, case_sensitive=not case_insensitive)
+        except PathRuleError:
+            continue
+        if any(pattern.covers_path(path_key(entry.path, case_sensitive=not case_insensitive)) for entry in paths):
+            return True
+    return False
 
 
 # Changes, applied inside SessionCache.update -------------------------------------------------------------------
@@ -167,6 +187,37 @@ def remember_output(data: Data, tool_use_id: str, stdout: str, now: float) -> No
             del entries[key]
     entries[tool_use_id] = {"at": now, "stdout": stdout}
     data["dedupe"] = entries
+
+
+def adopt_claims(data: Data, claims: object) -> None:
+    """Keep the claims a session adopted (parked from an accepted handoff, D65) with their new tokens and patterns,
+    so the session's next edits under them present the tokens (R4.9). Only path claims cover edits."""
+    if not isinstance(claims, list):
+        return
+    held = data.get("held")
+    kept: list[object] = list(cast(list[object], held)) if isinstance(held, list) else []
+    for item in cast(list[object], claims):
+        if not isinstance(item, dict):
+            continue
+        claim = cast(dict[str, object], item)
+        resource = claim.get("resource")
+        fields = cast(dict[str, object], resource) if isinstance(resource, dict) else {}
+        if fields.get("kind") != "path" or not isinstance(claim.get("fencing_token"), int):
+            continue
+        kept = [
+            old
+            for old in kept
+            if not (isinstance(old, dict) and cast(dict[str, object], old).get("claim") == claim.get("id"))
+        ]
+        kept.append(
+            {
+                "claim": claim.get("id"),
+                "fencing_token": claim.get("fencing_token"),
+                "mode": claim.get("mode"),
+                "patterns": fields.get("patterns"),
+            }
+        )
+    data["held"] = kept
 
 
 def apply_answer(data: Data, answer: dict[str, object]) -> None:

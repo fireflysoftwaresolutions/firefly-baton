@@ -97,6 +97,16 @@ def _decoded(value: object, prefix: str) -> uuid.UUID | None:
         return None
 
 
+def _member_ref(member: uuid.UUID, names: Mapping[uuid.UUID, Any]) -> dict[str, Any]:
+    """A ``MemberRef``; a member the read did not find (erased, merged or left) reads as ``former member``."""
+    summary = names.get(member)
+    return {
+        "id": encode("mbr", member),
+        "display_name": summary.display_name if summary is not None else "former member",
+        "former": summary.former if summary is not None else True,
+    }
+
+
 @component
 class LiveResolver:
     """Each event once per batch: its attribution with the names readers see, and the free texts it carries
@@ -118,8 +128,12 @@ class LiveResolver:
         devices = {_decoded(a.get("device"), "dev") for a in attributions} - {None}
         text_ids = {_decoded(t.get("text"), "txt") for row in rows for t in self._texts(row)} - {None}
         identity = self._identity.get()
-        names = await identity.members(org_id, cast("set[uuid.UUID]", members)) if members else {}
         found_agents = await identity.agents(org_id, cast("set[uuid.UUID]", agents)) if agents else {}
+        persons = {a.member_id for a in found_agents.values() if a.member_id is not None}
+        systems = {a.service_account_id for a in found_agents.values() if a.service_account_id is not None}
+        wanted = cast("set[uuid.UUID]", members) | persons
+        names = await identity.members(org_id, wanted) if wanted else {}
+        accounts = await identity.service_account_names(org_id, systems) if systems else {}
         found_devices = await identity.devices(org_id, cast("set[uuid.UUID]", devices)) if devices else {}
         bodies = await self._journal.get().texts(org_id, sorted(cast("set[uuid.UUID]", text_ids))) if text_ids else {}
         resolved: dict[int, Mapping[str, Any]] = {}
@@ -127,18 +141,19 @@ class LiveResolver:
             people = dict(attribution)
             member = _decoded(attribution.get("member"), "mbr")
             if member is not None:
-                summary = names.get(member)
-                people["member"] = {
-                    "id": encode("mbr", member),
-                    "display_name": summary.display_name if summary is not None else "former member",
-                    "former": summary.former if summary is not None else True,
-                }
+                people["member"] = _member_ref(member, names)
             agent = _decoded(attribution.get("agent"), "agt")
             if agent is not None and agent in found_agents:
+                found = found_agents[agent]
+                system = found.service_account_id
                 people["agent"] = {
                     "id": encode("agt", agent),
-                    "host_kind": found_agents[agent].host_kind,
-                    "label": found_agents[agent].label,
+                    "host_kind": found.host_kind,
+                    "label": found.label,
+                    "member": _member_ref(found.member_id, names) if found.member_id is not None else None,
+                    "service_account": (
+                        {"id": encode("sva", system), "name": accounts.get(system, "")} if system is not None else None
+                    ),
                 }
             device = _decoded(attribution.get("device"), "dev")
             if device is not None and device in found_devices:

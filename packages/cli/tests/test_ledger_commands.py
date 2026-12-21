@@ -1,0 +1,258 @@
+"""The ledger from the CLI: journal verification on the server and offline, the export, state verification,
+findings, the citation check and schema validation (UC-14, R9.4, R44, R48, R50.8)."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from baton_cli_testing.cli import PROJECT, Baton, git_folder, signed_in
+
+from baton_protocol.canonical import canonical_json, checkpoint_digest, entry_hash
+
+if TYPE_CHECKING:
+    from baton_cli_testing.contract import ApiServer
+
+CHAIN = "chn_01jfb0q4z6x8n2m4k6h8g0f2d4"
+FINDING = "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+
+
+@pytest.fixture
+def baton(sandbox: dict[str, str], api: ApiServer, tmp_path: Path) -> Baton:
+    api.answer("resolveProject", {"project": {"id": PROJECT, "key": "acme/market-study"}, "coordinated": True})
+    return signed_in(sandbox, api.origin, git_folder(tmp_path / "market-study"))
+
+
+def ledger() -> Any:
+    """``baton_cli.ledger``, imported when a test runs, so a CLI without it fails the test, not its collection."""
+    import baton_cli.ledger
+
+    return baton_cli.ledger
+
+
+def export_lines(entries: int = 3) -> list[str]:
+    """A journal export built with the hash rules of contracts/events.md."""
+    lines = [
+        json.dumps(
+            {"format": "baton-journal-export", "v": 1, "org": "org_1", "chain": CHAIN, "from_seq": 1, "to_seq": entries}
+        )
+    ]
+    previous = "0" * 64
+    for seq in range(1, entries + 1):
+        content = {"seq": seq, "type": "item.changed", "subject": f"DOC-4d2kq8m1x0a{seq}"}
+        digest = entry_hash(canonical_json(content), previous)
+        lines.append(json.dumps({"entry": content, "prev_hash": previous, "hash": digest}))
+        previous = digest
+    body = {"v": 1, "chain": CHAIN, "first_seq": 1, "last_seq": entries, "last_hash": previous, "prev_checkpoint": None}
+    lines.append(json.dumps({"checkpoint": body, "digest": checkpoint_digest(body)}))
+    return lines
+
+
+def test_an_export_built_by_the_hash_rules_verifies_offline() -> None:
+    result = ledger().verify_export(io.StringIO("\n".join(export_lines()) + "\n"))
+
+    assert result["verified"] is True
+    assert (result["entries"], result["checkpoints_checked"]) == (3, 1)
+
+
+@pytest.mark.parametrize(
+    ("change", "failure"),
+    [
+        (lambda lines: lines[:2] + lines[3:], "reordered"),
+        (
+            lambda lines: [lines[0], lines[1], lines[2].replace("DOC-4d2kq8m1x0a2", "DOC-4d2kq8m1x0zz"), *lines[3:]],
+            "altered",
+        ),
+        (lambda lines: [*lines[:-1], lines[-1].replace('"last_seq": 3', '"last_seq": 2')], "checkpoint_mismatch"),
+    ],
+    ids=["an entry removed", "an entry changed", "a checkpoint changed"],
+)
+def test_a_tampered_export_fails_offline_at_the_first_bad_line(change: Any, failure: str) -> None:
+    result = ledger().verify_export(io.StringIO("\n".join(change(export_lines())) + "\n"))
+
+    assert (result["verified"], result["failure"]) == (False, failure)
+
+
+def test_journal_verify_of_a_file_needs_no_server_and_exits_3_when_it_does_not_verify(
+    sandbox: dict[str, str], tmp_path: Path
+) -> None:
+    good = tmp_path / "acme market study.jsonl"
+    good.write_text("\n".join(export_lines()) + "\n", encoding="utf-8")
+    bad = tmp_path / "tampered.jsonl"
+    bad.write_text("\n".join(export_lines()[:2] + export_lines()[3:]) + "\n", encoding="utf-8")
+    baton = Baton(sandbox, "https://baton.invalid", tmp_path)
+
+    assert baton("journal", "verify", "--file", str(good))[0] == 0
+    code, out, _ = baton("journal", "verify", "--file", str(bad))
+
+    assert code == 3
+    assert out == "NOT verified offline: reordered at line 3\n"
+
+
+def test_journal_verify_on_the_server_reports_the_first_break_and_exits_3(baton: Baton, api: ApiServer) -> None:
+    api.answer("verifyJournal", {"chain": CHAIN, "verified": False, "failure": "altered", "at_seq": 1204})
+
+    code, out, _ = baton("journal", "verify")
+
+    assert code == 3
+    assert api.calls("verifyJournal")[0].body == {"project": PROJECT}
+    assert out == "NOT verified: altered at entry 1204\n"
+
+
+def test_the_export_writes_every_line_to_the_file_named(baton: Baton, api: ApiServer, tmp_path: Path) -> None:
+    api.answer("listChains", {"items": [{"id": CHAIN, "kind": "project", "project": PROJECT}]})
+    api.answer("exportJournal", "\n".join(export_lines()) + "\n", raw=True)
+    target = tmp_path / "out" / "acme.jsonl"
+    target.parent.mkdir()
+
+    code, _, err = baton("export", "--output", str(target))
+
+    assert code == 0
+    assert target.read_text(encoding="utf-8").splitlines() == export_lines()
+    assert f"chain={CHAIN}" in api.calls("exportJournal")[0].path
+    assert "baton journal verify --file" in err
+
+
+def test_verify_state_exits_0_only_when_state_and_journal_agree(baton: Baton, api: ApiServer) -> None:
+    api.answer(
+        "verifyState",
+        {
+            "agree": False,
+            "position": 1204330,
+            "checked": {"claims": 10},
+            "difference": {
+                "family": "claims",
+                "subject": "clm_01jfb0q4z6x8n2m4k6h8g0f2d4",
+                "field": "state",
+                "journal_position": 1204300,
+            },
+        },
+    )
+
+    code, out, _ = baton("verify", "state", "--families", "claims,work_items")
+
+    assert code == 3
+    assert api.calls("verifyState")[0].body == {"families": ["claims", "work_items"]}
+    assert out.startswith("state DISAGREES with the journal: claims clm_01jfb0q4z6x8n2m4k6h8g0f2d4 state")
+
+
+def test_a_finding_is_recorded_with_one_quote_per_citation(baton: Baton, api: ApiServer) -> None:
+    api.answer("recordFinding", {"result": {"id": FINDING}})
+
+    code, out, _ = baton(
+        "finding",
+        "record",
+        "--statement",
+        "Germany pays up to 70% of a heat pump in 2026",
+        "--cite",
+        "https://example.org/beg-2026",
+        "--quote",
+        "bis zu 70 Prozent",
+        "--retrieved",
+        "2026-12-20T10:00:00Z",
+    )
+
+    assert code == 0
+    assert api.calls("recordFinding")[0].body == {
+        "statement": "Germany pays up to 70% of a heat pump in 2026",
+        "citations": [
+            {
+                "uri": "https://example.org/beg-2026",
+                "retrieved_at": "2026-12-20T10:00:00Z",
+                "selector": {"type": "TextQuoteSelector", "exact": "bis zu 70 Prozent"},
+            }
+        ],
+        "project": PROJECT,
+    }
+    assert out == f"Recorded finding {FINDING} with 1 citations.\n"
+
+
+def citation(number: int, uri: str, quote: str | None, **extra: Any) -> dict[str, Any]:
+    return {
+        "id": f"cit_01jfb0q4z6x8n2m4k6h8g0f2d{number}",
+        "uri": uri,
+        "quote": {"type": "TextQuoteSelector", "exact": quote} if quote else None,
+        **extra,
+    }
+
+
+def test_the_citation_check_fetches_each_source_and_records_one_outcome_per_citation(
+    baton: Baton, api: ApiServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages = {
+        "https://example.org/beg-2026": (
+            200,
+            "text/html; charset=utf-8",
+            b"<p>F\xc3\xb6rderung: bis&nbsp;zu\n70 Prozent</p><script>x</script>",
+        ),
+        "https://example.org/moved": (200, "text/plain", b"the page now says something else"),
+        "https://example.org/gone": (410, "text/plain", b""),
+        "https://example.org/same": (304, "", b""),
+    }
+    sent_headers: dict[str, dict[str, str]] = {}
+
+    def fetch(uri: str, headers: dict[str, str]) -> tuple[int, str, bytes]:
+        sent_headers[uri] = headers
+        return pages[uri]
+
+    monkeypatch.setattr(ledger(), "_fetch", fetch)
+    api.answer(
+        "getFinding",
+        {
+            "citations": [
+                citation(1, "https://example.org/beg-2026", "Bis zu 70 Prozent"),
+                citation(2, "https://example.org/moved", "up to 70 percent"),
+                citation(3, "https://example.org/gone", "up to 70 percent"),
+                citation(4, "https://example.org/same", "a quote", etag='"v7"'),
+                citation(5, "https://example.org/erased", None),
+            ]
+        },
+    )
+    api.answer("recordCheck", {"outcome": "failed"})
+
+    code, out, _ = baton("citation", "check", FINDING)
+
+    body = api.calls("recordCheck")[0].body
+    assert code == 3
+    assert (body["kind"], body["outcome"]) == ("fact_check", "failed")
+    assert [(c["citation"][-1], c["outcome"], c["http_status"]) for c in body["evidence"]["citations"]] == [
+        ("1", "unchanged", 200),
+        ("2", "changed", 200),
+        ("3", "gone", 410),
+        ("4", "unchanged", 304),
+    ]
+    assert sent_headers["https://example.org/same"]["If-None-Match"] == '"v7"'
+    assert "https://example.org/erased" not in sent_headers
+    assert out.startswith("fact check failed: 2 unchanged, 1 changed, 1 gone")
+
+
+def test_a_citation_check_with_nothing_to_fetch_records_nothing(baton: Baton, api: ApiServer) -> None:
+    api.answer("getFinding", {"citations": [citation(1, "https://example.org/erased", None)]})
+
+    code, _, err = baton("citation", "check", FINDING)
+
+    assert code == 2
+    assert "no citation this device can check" in err
+    assert api.calls("recordCheck") == []
+
+
+def test_schema_validate_exits_2_and_lists_the_errors_of_an_invalid_document(
+    baton: Baton, api: ApiServer, tmp_path: Path
+) -> None:
+    document = tmp_path / "item.json"
+    document.write_text(json.dumps({"title": "EU heat pumps"}), encoding="utf-8")
+    api.answer(
+        "validateAgainstSchema", {"valid": False, "errors": [{"pointer": "/fields/region", "message": "is required"}]}
+    )
+
+    code, out, _ = baton("schema", "validate", "org:item-type/research@2", str(document))
+
+    assert code == 2
+    assert api.calls("validateAgainstSchema")[0].body == {
+        "schema": "org:item-type/research@2",
+        "instance": {"title": "EU heat pumps"},
+    }
+    assert out == "item.json is NOT valid against org:item-type/research@2:\n  /fields/region: is required\n"

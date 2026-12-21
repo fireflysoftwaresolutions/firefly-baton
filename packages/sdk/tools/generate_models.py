@@ -1,16 +1,25 @@
-"""Generate ``baton_sdk/models.py``: one ``TypedDict`` per schema of contracts/openapi.yaml (R14.3).
+"""Generate the SDK from contracts/openapi.yaml (R14.3): ``baton_sdk/models.py`` and ``baton_sdk/operations.py``.
 
-The models are plain dictionaries at run time (the JSON the server sends) and precise types for the type checker:
-required properties are plain keys, the others ``NotRequired``; enums and constants are ``Literal``; nullable
-types are ``X | None``; inline objects become their own ``TypedDict`` named after their owner and property.
+``models.py`` has one ``TypedDict`` per schema. The models are plain dictionaries at run time (the JSON the server
+sends) and precise types for the type checker: required properties are plain keys, the others ``NotRequired``; enums
+and constants are ``Literal``; nullable types are ``X | None``; inline objects become their own ``TypedDict`` named
+after their owner and property.
 
-Run after every change of the contract; a test fails when the committed file differs from what this prints:
+``operations.py`` has one method per operation, named after its ``operationId`` in snake case: path parameters
+first and positional, then the body, then keyword-only query parameters (required ones first), the version a change
+is based on (``If-Match``), the position a read must reach (``Baton-Min-Position``), the reason for reading another
+member's record (``X-Baton-Access-Reason``) and the idempotency key. A read that also answers Markdown gets a second
+method ending in ``_markdown`` that returns the text. The journal export and the live event stream are streamed by
+hand-written methods of ``BatonClient``; the console's browser sign-in redirects have no method.
+
+Run after every change of the contract; a test fails when a committed file differs from what this prints:
 
     uv run python packages/sdk/tools/generate_models.py
 """
 
 from __future__ import annotations
 
+import json
 import keyword
 import re
 import subprocess
@@ -23,6 +32,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts" / "openapi.yaml"
 TARGET = ROOT / "packages" / "sdk" / "src" / "baton_sdk" / "models.py"
+OPERATIONS = ROOT / "packages" / "sdk" / "src" / "baton_sdk" / "operations.py"
 HEADER = '''"""Typed models of the firefly baton REST API, generated from contracts/openapi.yaml.
 
 Do not edit: run ``uv run python packages/sdk/tools/generate_models.py`` after a contract change. Each model is a
@@ -157,12 +167,10 @@ def render_schemas(schemas: dict[str, Any]) -> str:
     return HEADER + "\n\n" + body + "\n"
 
 
-def render(contract: Path) -> str:
-    """The formatted module for ``contract``, as ``ruff format`` with the repository's settings leaves it."""
-    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
-    text = render_schemas(document["components"]["schemas"])
+def _formatted(text: str, target: Path) -> str:
+    """``text`` as ``ruff format`` with the repository's settings leaves it."""
     formatted = subprocess.run(  # noqa: S603 (this interpreter runs ruff on generated text)
-        [sys.executable, "-m", "ruff", "format", "--stdin-filename", str(TARGET), "-"],
+        [sys.executable, "-m", "ruff", "format", "--stdin-filename", str(target), "-"],
         input=text,
         capture_output=True,
         text=True,
@@ -173,9 +181,222 @@ def render(contract: Path) -> str:
     return formatted.stdout
 
 
+def render(contract: Path) -> str:
+    """The formatted models module for ``contract``."""
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return _formatted(render_schemas(document["components"]["schemas"]), TARGET)
+
+
+# Operations ------------------------------------------------------------------------------------------------------
+
+OPERATIONS_HEADER = '''"""Typed operations of the firefly baton REST API, generated from contracts/openapi.yaml.
+
+Do not edit: run ``uv run python packages/sdk/tools/generate_models.py`` after a contract change. Each method sends
+one operation through :class:`baton_sdk.transport.Transport` and returns its answer as the generated model.
+"""
+
+# ruff: noqa: E501, I001
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+'''
+
+# The console's browser sign-in: each answers a redirect, which a client holding a token never follows.
+BROWSER_ONLY = frozenset({"consoleLogin", "consoleCallback"})
+# Written by hand in baton_sdk.client: the device grant's polling answers 400 while pending, the export and the
+# event stream are read as they arrive.
+HAND_WRITTEN = frozenset({"pollDeviceToken", "exportJournal", "streamEvents"})
+_HEADERS = {
+    "If-Match": ("version", "int | None", "etag(version)"),
+    "Baton-Min-Position": ("min_position", "int | str | None", "text(min_position)"),
+    "X-Baton-Access-Reason": ("access_reason", "str | None", "access_reason"),
+}
+_METHODS = ("get", "put", "post", "patch", "delete")
+MARKDOWN_QUERY = '"format": "markdown"'
+
+
+def snake(name: str) -> str:
+    """``getPlanWork`` -> ``get_plan_work``."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+
+
+def _python_name(name: str) -> str:
+    word = snake(re.sub(r"[^0-9A-Za-z_]", "_", name))
+    return word + "_" if keyword.iskeyword(word) else word
+
+
+def _resolve(document: dict[str, Any], node: Any) -> Any:
+    while isinstance(node, dict) and "$ref" in node:
+        target: Any = document
+        for part in str(node["$ref"]).split("/")[1:]:
+            target = target[part]
+        node = target
+    return node
+
+
+def _query_type(document: dict[str, Any], schema: Any) -> str:
+    schema = _resolve(document, schema) or {}
+    kind = schema.get("type")
+    kinds = [k for k in (kind if isinstance(kind, list) else [kind]) if k and k != "null"]
+    first = kinds[0] if kinds else "string"
+    return {"integer": "int", "boolean": "bool", "array": "Sequence[str]", "number": "float"}.get(first, "str")
+
+
+def _body_type(document: dict[str, Any], schema: Any, models: set[str]) -> str:
+    if isinstance(schema, dict) and "$ref" in schema:
+        name = str(schema["$ref"]).rsplit("/", 1)[1]
+        models.add(name)
+        return name
+    if isinstance(schema, dict):
+        for combinator in ("oneOf", "anyOf"):
+            if combinator in schema:
+                return _union([_body_type(document, member, models) for member in schema[combinator]])
+    return "Mapping[str, object]"
+
+
+def _answer_type(document: dict[str, Any], schema: Any, models: set[str]) -> str:
+    if isinstance(schema, dict) and "$ref" in schema:
+        name = str(schema["$ref"]).rsplit("/", 1)[1]
+        models.add(name)
+        return name
+    if isinstance(schema, dict) and schema.get("type") == "array":
+        return f"list[{_answer_type(document, schema.get('items', {}), models)}]"
+    return "dict[str, object]"
+
+
+def _operation(
+    document: dict[str, Any], method: str, path: str, op: dict[str, Any], shared: list[Any], models: set[str]
+) -> list[str]:
+    name = snake(op["operationId"])
+    parameters = [_resolve(document, p) for p in shared + list(op.get("parameters") or [])]
+    path_names = re.findall(r"\{([^}]+)\}", path)
+    positional = [f"{_python_name(p)}: str" for p in path_names]
+    route = path
+    for p in path_names:
+        route = route.replace("{" + p + "}", "{segment(" + _python_name(p) + ")}")
+    call: list[str] = []
+    body = _resolve(document, op.get("requestBody"))
+    if body:
+        content = body.get("content") or {}
+        kind = "application/json" if "application/json" in content else next(iter(content))
+        annotation = _body_type(document, content[kind].get("schema"), models)
+        positional.append(f"body: {annotation}" if body.get("required") else f"body: {annotation} | None = None")
+        if kind == "application/x-www-form-urlencoded":
+            call.append("form={key: str(value) for key, value in body.items()}")
+        else:
+            call.append("json=body")
+    required: list[str] = []
+    optional: list[str] = []
+    query: list[str] = []
+    for p in parameters:
+        if p["in"] != "query":
+            continue
+        if p["name"] == "format":
+            continue
+        python = _python_name(p["name"])
+        annotation = _query_type(document, p.get("schema"))
+        query.append(f"{json.dumps(p['name'])}: {python}")
+        if p.get("required"):
+            required.append(f"{python}: {annotation}")
+        else:
+            optional.append(f"{python}: {annotation} | None = None")
+    headers: list[str] = []
+    for p in parameters:
+        if p["in"] == "header" and p["name"] in _HEADERS:
+            python, annotation, value = _HEADERS[p["name"]]
+            optional.append(f"{python}: {annotation} = None")
+            headers.append(f"{json.dumps(p['name'])}: {value}")
+    mutation = method in ("post", "put", "patch", "delete")
+    if mutation:
+        optional.append("idempotency_key: str | None = None")
+        call.append("idempotency_key=idempotency_key")
+    if op.get("security") == []:
+        call.append("authenticated=False")
+    keywords = required + optional
+    signature = ", ".join(["self", *positional, *(["*", *keywords] if keywords else [])])
+    successes = {code: _resolve(document, answer) for code, answer in op["responses"].items() if code.startswith("2")}
+    json_types: list[str] = []
+    empty = False
+    markdown = False
+    for answer in successes.values():
+        content = answer.get("content") or {}
+        if not content:
+            empty = True
+        if "text/markdown" in content:
+            markdown = True
+        if "application/json" in content:
+            json_types.append(_answer_type(document, content["application/json"].get("schema"), models))
+    result = _union(json_types) if json_types else "None"
+    if empty and json_types:
+        result = _union([result, "None"])
+    summary = _summary(op.get("summary")) or op["operationId"]
+    doc = f'"""{summary.rstrip(".")} (``{method.upper()} {path}``)."""'
+
+    def send(extra_query: list[str]) -> str:
+        arguments = [json.dumps(method.upper()), f'f"{route}"' if path_names else json.dumps(path), *call]
+        entries = extra_query + query
+        if entries:
+            arguments.append("params={" + ", ".join(entries) + "}")
+        if headers:
+            arguments.append("headers={" + ", ".join(headers) + "}")
+        # A mutation's call gets one argument per line (ruff keeps a trailing comma's layout), so a path ending in a
+        # word such as tokens never shares a line with the idempotency key, which secret scanners read as a key.
+        trailing = "," if mutation else ""
+        return f"self.request({', '.join(arguments)}{trailing})"
+
+    lines = [f"    def {name}({signature}) -> {result}:", f"        {doc}"]
+    if not json_types:
+        lines += [f"        {send([])}", "        return None"]
+    elif empty:
+        lines.append(f"        return json_or_none({send([])})")
+    else:
+        lines.append(f"        return {send([])}.json()")
+    if markdown:
+        lines += [
+            "",
+            f"    def {name}_markdown({signature}) -> str:",
+            f'        """{summary.rstrip(".")}, as Markdown for a handoff note (``{method.upper()} {path}``)."""',
+            f"        return {send([MARKDOWN_QUERY])}.text",
+        ]
+    return lines
+
+
+def render_operations_text(document: dict[str, Any]) -> str:
+    """The operations module for ``document``, before formatting."""
+    models: set[str] = set()
+    methods: list[str] = []
+    for path, item in document["paths"].items():
+        shared = list(item.get("parameters") or [])
+        for method in _METHODS:
+            op = item.get(method)
+            if op is None or op["operationId"] in BROWSER_ONLY | HAND_WRITTEN:
+                continue
+            methods.append("\n".join(_operation(document, method, path, op, shared, models)))
+    joined = "\n".join(methods)
+    helpers = ["Transport", *(name for name in ("etag", "json_or_none", "segment", "text") if f"{name}(" in joined)]
+    imports = f"from baton_sdk.transport import {', '.join(helpers)}\n"
+    if models:
+        imports += "from baton_sdk.models import (" + ", ".join(sorted(models)) + ",)\n"
+    body = (
+        "class Operations(Transport):\n"
+        '    """Every operation of contracts/openapi.yaml, one method each, in the contract\'s order."""\n\n'
+        + "\n\n".join(methods)
+    )
+    return OPERATIONS_HEADER + imports + "\n\n" + body + "\n"
+
+
+def render_operations(contract: Path) -> str:
+    """The formatted operations module for ``contract``."""
+    document = yaml.safe_load(contract.read_text(encoding="utf-8"))
+    return _formatted(render_operations_text(document), OPERATIONS)
+
+
 def main() -> int:
     TARGET.write_text(render(CONTRACT), encoding="utf-8")
-    sys.stdout.write(f"wrote {TARGET.relative_to(ROOT)}\n")
+    OPERATIONS.write_text(render_operations(CONTRACT), encoding="utf-8")
+    for written in (TARGET, OPERATIONS):
+        sys.stdout.write(f"wrote {written.relative_to(ROOT)}\n")
     return 0
 
 

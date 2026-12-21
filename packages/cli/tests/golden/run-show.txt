@@ -1,0 +1,4 @@
+run_01jfb0q4z6x8n2m4k6h8g0f2d4  running  auto  EU heat pump brief
+1 of 3 steps · now 2 · 75m active of ~180m · ETA ~60m to 95m
+1  stp_01jfb0q4z6x8n2m4k6h8g0f2d4  done     Ana Ruiz  60m   sources
+2  stp_01jfb0q4z6x8n2m4k6h8g0f2d5  running  -         120m  draft

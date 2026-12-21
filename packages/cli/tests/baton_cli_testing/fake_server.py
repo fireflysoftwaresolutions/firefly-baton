@@ -29,6 +29,7 @@ class Reply:
     body: Any = None
     headers: dict[str, str] = field(default_factory=dict[str, str])
     delay: float = 0.0
+    text: bool = False
 
 
 Handler = Callable[[Recorded], Reply]
@@ -58,16 +59,18 @@ class FakeServer:
                 with server._lock:
                     server.requests.append(recorded)
                     server.arrivals.append(arrived)
-                route = server.routes.get((self.command, self.path.split("?", 1)[0]))
-                reply = route(recorded) if callable(route) else (route or Reply(404, {"type": "not-found"}))
+                reply = server.route(recorded) or Reply(404, {"type": "not-found"})
                 if reply.delay:
                     time.sleep(reply.delay)
-                payload = b"" if reply.body is None else json.dumps(reply.body).encode()
+                if reply.body is None:
+                    payload = b""
+                else:
+                    payload = str(reply.body).encode() if reply.text else json.dumps(reply.body).encode()
                 try:
                     self.send_response(reply.status)
                     for name, value in reply.headers.items():
                         self.send_header(name, value)
-                    if payload:
+                    if payload and "Content-Type" not in reply.headers:
                         self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()
@@ -81,6 +84,11 @@ class FakeServer:
         self._server.daemon_threads = True
         self.origin = f"http://127.0.0.1:{self._server.server_address[1]}"
         self._thread = threading.Thread(target=self._server.serve_forever, args=(0.01,), daemon=True)
+
+    def route(self, recorded: Recorded) -> Reply | None:
+        """The reply to one request: the programmed route of its method and path, if any."""
+        route = self.routes.get((recorded.method, recorded.path.split("?", 1)[0]))
+        return route(recorded) if callable(route) else route
 
     def start(self) -> None:
         self._thread.start()

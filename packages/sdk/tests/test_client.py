@@ -170,3 +170,116 @@ def test_timeouts_have_a_connect_budget_and_tls_verification_cannot_be_turned_of
     assert client.timeout.read == 10.0
     with pytest.raises(TypeError):
         BatonClient(ORIGIN, token=None, verify=False)  # type: ignore[call-arg]
+
+
+def test_the_journal_export_yields_its_lines_as_they_arrive_without_blank_ones() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, content=b'{"seq": 1}\n\n{"seq": 2}\n', headers={"Content-Type": "application/x-ndjson"}
+        )
+
+    client, _ = _client(handler)
+
+    lines = list(client.export_journal(chain="chn_01jfb0q4z6x8n2m4k6h8g0f2d4", from_seq=1))
+
+    assert lines == ['{"seq": 1}', '{"seq": 2}']
+    assert dict(seen[0].url.params) == {"chain": "chn_01jfb0q4z6x8n2m4k6h8g0f2d4", "from_seq": "1"}
+
+
+def test_the_journal_export_raises_the_problem_of_a_refused_export() -> None:
+    client, _ = _client(lambda request: _problem(403, "forbidden", detail="journal:export scope needed"))
+
+    with pytest.raises(BatonProblemError) as raised:
+        list(client.export_journal(chain="chn_01jfb0q4z6x8n2m4k6h8g0f2d4"))
+
+    assert (raised.value.status, raised.value.slug) == (403, "forbidden")
+
+
+def test_live_events_are_parsed_from_the_event_stream_with_their_ids_and_json_data() -> None:
+    body = (
+        b": keep-alive\n\n"
+        b'id: 41\nevent: claim.granted\ndata: {"claim":\ndata: "clm_1"}\n\n'
+        b"event: inbox.item\ndata: plain text\n\n"
+    )
+    client, _ = _client(
+        lambda request: httpx.Response(200, content=body, headers={"Content-Type": "text/event-stream"})
+    )
+
+    events = list(client.stream_events(member="me", last_event_id="40"))
+
+    assert [(event.id, event.event, event.data) for event in events] == [
+        ("41", "claim.granted", {"claim": "clm_1"}),
+        ("41", "inbox.item", "plain text"),
+    ]
+
+
+def test_paging_stops_with_an_error_when_the_server_repeats_a_cursor() -> None:
+    pages = [{"items": [1], "next_cursor": "c1"}, {"items": [2], "next_cursor": "c1"}]
+    calls: list[str | None] = []
+
+    def page(cursor: str | None = None) -> dict[str, object]:
+        calls.append(cursor)
+        if len(calls) > 2:
+            raise AssertionError("iterate followed a cursor it had already been given")
+        return pages[len(calls) - 1]
+
+    client, _ = _client(lambda request: httpx.Response(200, json={}))
+
+    with pytest.raises(BatonError, match="repeated"):
+        list(client.iterate(page))
+
+    assert calls == [None, "c1"]
+
+
+def _confirmation_required() -> httpx.Response:
+    confirmation = {
+        "id": "pcf_01jfb0q4z6x8n2m4k6h8g0f2d4",
+        "console_path": "/confirm/pcf_01jfb0q4z6x8n2m4k6h8g0f2d4",
+        "expires_at": "2030-01-01T00:00:00Z",
+        "poll_interval_seconds": 2,
+    }
+    return _problem(403, "person-confirmation-required", confirmation=confirmation)
+
+
+def test_a_write_the_person_confirms_is_sent_again_with_its_key_and_the_confirmation() -> None:
+    seen: list[httpx.Request] = []
+    asked: list[object] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if "x-baton-confirmation" not in request.headers:
+            return _confirmation_required()
+        return httpx.Response(200, json={"id": "mbr_1", "capacity": 8})
+
+    def confirm(transport: object, problem: dict[str, object]) -> str:
+        asked.append(problem.get("confirmation"))
+        return "pcf_01jfb0q4z6x8n2m4k6h8g0f2d4"
+
+    client, _ = _client(handler, confirm=confirm)
+
+    member = client.set_member_work("mbr_1", {"capacity": 8}, version=3)
+
+    assert member.get("capacity") == 8
+    assert len(asked) == 1
+    assert [request.headers.get("x-baton-confirmation") for request in seen] == [None, "pcf_01jfb0q4z6x8n2m4k6h8g0f2d4"]
+    assert seen[0].headers["idempotency-key"] == seen[1].headers["idempotency-key"]
+    assert seen[0].content == seen[1].content
+
+
+def test_a_confirmation_refused_again_on_the_resend_is_asked_once_more_and_then_raised() -> None:
+    asked: list[int] = []
+
+    def confirm(transport: object, problem: dict[str, object]) -> str:
+        asked.append(1)
+        return "pcf_01jfb0q4z6x8n2m4k6h8g0f2d4"
+
+    client, _ = _client(lambda request: _confirmation_required(), confirm=confirm)
+
+    with pytest.raises(BatonProblemError) as raised:
+        client.set_member_work("mbr_1", {"capacity": 8}, version=3)
+
+    assert raised.value.slug == "person-confirmation-required"
+    assert len(asked) == 2

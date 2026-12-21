@@ -207,7 +207,8 @@ class HookRun:
         if not isinstance(session_id, str):
             return self._render(event, "allow", "")
         project = _field(session, "project").get("key")
-        cache.update(lambda data: self._remember_start(data, session_id, project, answer))
+        adopted = _field(fields, "briefing").get("adopted_claims")
+        cache.update(lambda data: self._remember_start(data, session_id, project, answer, adopted))
         secret = _field(fields, "session_token").get("token")
         if isinstance(secret, str) and not selection.environment_token:
             self._store_session_token(origin, session_id, secret)
@@ -463,7 +464,12 @@ class HookRun:
             debug(self.environment, f"session token not stored, the device token stands in: {error}")
 
     def _remember_start(
-        self, data: dict[str, object], session: str, project: object, answer: dict[str, object]
+        self,
+        data: dict[str, object],
+        session: str,
+        project: object,
+        answer: dict[str, object],
+        adopted: object = None,
     ) -> None:
         if data.get("session") != session:
             data["held"] = []
@@ -472,6 +478,7 @@ class HookRun:
         if isinstance(project, str):
             data["project"] = project
         session_cache.apply_answer(data, answer)
+        session_cache.adopt_claims(data, adopted)
 
     def _start_heartbeat(self, cache: SessionCache) -> None:
         old = cache.data.get("heartbeat_pid")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import keyring
 import pytest
@@ -17,6 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from baton_cli_testing.directory_keyring import DirectoryKeyring
 from baton_cli_testing.fake_server import FakeServer
+
+if TYPE_CHECKING:
+    from baton_cli_testing.contract import ApiServer
 
 TEST_BACKEND = "baton_cli_testing.directory_keyring.DirectoryKeyring"
 
@@ -62,3 +66,16 @@ def server() -> Iterator[FakeServer]:
     fake.start()
     yield fake
     fake.stop()
+
+
+@pytest.fixture
+def api() -> Iterator[ApiServer]:
+    """The contract-checked server: every request and answer must match contracts/openapi.yaml."""
+    pytest.importorskip("jsonschema", reason="the contract checks need jsonschema, which the client floor env lacks")
+    from baton_cli_testing.contract import ApiServer
+
+    fake = ApiServer()
+    fake.start()
+    yield fake
+    fake.stop()
+    assert fake.violations == [], "\n".join(fake.violations)

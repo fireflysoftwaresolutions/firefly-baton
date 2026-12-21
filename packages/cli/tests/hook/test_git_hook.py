@@ -195,6 +195,32 @@ def test_post_commit_records_the_commit_with_its_parents_and_never_blocks(
     assert body["commit"]["author_email_sha256"] == hashlib.sha256(b"dev@example.invalid").hexdigest()
 
 
+def test_post_commit_hashes_the_author_email_trimmed_and_lowercased(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    sent = _events(server, _answer())
+    (repository / "src" / "users.py").write_text("c\n", encoding="utf-8")
+    _git(repository, "-c", "user.email=Ana.Ruiz@Acme.Example", "commit", "-q", "-am", "change")
+
+    run("post-commit", [], signed_in, cwd=str(repository))
+
+    assert sent[0].body["commit"]["author_email_sha256"] == hashlib.sha256(b"ana.ruiz@acme.example").hexdigest()
+
+
+def test_post_commit_without_an_author_email_leaves_the_hash_out(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    sent = _events(server, _answer())
+    (repository / "src" / "users.py").write_text("d\n", encoding="utf-8")
+    _git(repository, "-c", "user.email=", "commit", "-q", "-am", "change")
+
+    run("post-commit", [], signed_in, cwd=str(repository))
+
+    commit = sent[0].body["commit"]
+    assert "author_email_sha256" not in commit
+    assert commit["sha"] == _git(repository, "rev-parse", "HEAD")
+
+
 def test_pre_push_checks_the_paths_of_every_commit_the_remote_lacks(
     server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
 ) -> None:

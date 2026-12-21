@@ -77,6 +77,7 @@ ProblemType = Literal[
     "work-in-progress",
     "work-in-flight",
     "last-lead",
+    "person-confirmation-required",
 ]
 
 
@@ -1558,12 +1559,19 @@ class ImportBatch(TypedDict):
     records: list[ImportRecord]
 
 
+class ImportCreateChainBreaksItem(TypedDict):
+    file: str
+    first_bad_line: int
+    kind: Literal["edited", "unlinked", "unreadable"]
+
+
 class ImportCreate(TypedDict):
     source_system: Literal["devkit"]
     source_ref: str
     source_commit: NotRequired[str]
     dry_run: bool
     identity_map: NotRequired[dict[str, object]]
+    chain_breaks: NotRequired[list[ImportCreateChainBreaksItem]]
 
 
 class ImportPage(TypedDict):
@@ -1603,6 +1611,7 @@ class ImportRecord(TypedDict):
 class ImportReportChainBreaksItem(TypedDict):
     file: str
     first_bad_line: int
+    kind: NotRequired[Literal["edited", "unlinked", "unreadable"]]
 
 
 class ImportReportProblemsItem(TypedDict):
@@ -2439,6 +2448,7 @@ class Note(TypedDict):
 class NoteGenerated(TypedDict):
     """Computed from records, never edited (R21.4)"""
 
+    places: NotRequired[list[WorkPlace]]
     branches: NotRequired[list[str]]
     open_items: int
     now_items: int
@@ -2587,6 +2597,19 @@ class PartSelector(TypedDict):
     pages: NotRequired[str]
     quote: NotRequired[TextQuoteSelector]
     label: NotRequired[str]
+
+
+class PersonConfirmationView(TypedDict):
+    """A person-only write the device CLI asked for, waiting for its person (ADR 0047); only its member reads it"""
+
+    id: str
+    state: Literal["pending", "approved", "declined", "used", "expired"]
+    operation: str
+    summary: str
+    device: DeviceRef
+    created_at: str
+    expires_at: str
+    decided_at: str | None
 
 
 class PlanSettings(TypedDict):
@@ -2910,6 +2933,15 @@ class ProblemHow(TypedDict):
     command: NotRequired[str]
 
 
+class ProblemConfirmation(TypedDict):
+    """person-confirmation-required: the pending confirmation of this request (ADR 0047)"""
+
+    id: str
+    console_path: str
+    expires_at: str
+    poll_interval_seconds: int
+
+
 class ProblemBlocking(TypedDict):
     """work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1)"""
 
@@ -2928,6 +2960,7 @@ class Problem(TypedDict):
     """RFC 9457 problem details with baton extension members"""
 
     how: NotRequired[ProblemHow]
+    confirmation: NotRequired[ProblemConfirmation]
     session: NotRequired[SessionRef | None]
     blocking: NotRequired[ProblemBlocking]
     preview: NotRequired[DistributionPreview]
@@ -3847,6 +3880,8 @@ class SessionRef(TypedDict):
 
 
 class SessionStartRequestRepo(TypedDict):
+    """Git only: the repository a coding session runs in; place says where any session works"""
+
     remote: NotRequired[str]
     branch: NotRequired[str]
     head: NotRequired[str]

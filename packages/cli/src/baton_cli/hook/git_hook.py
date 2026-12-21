@@ -141,13 +141,13 @@ def _record_commit(repository: Repository, environment: Mapping[str, str], state
         return
     paths = _commit_paths(repository.root, [head])
     parents = _git(repository.root, "rev-parse", f"{head}^@").split()
-    email = _git(repository.root, "log", "-1", "--format=%ae", head).strip()
+    email = _git(repository.root, "log", "-1", "--format=%ae", head).strip().lower()
     event = _event("post-commit", repository, environment, paths[:PUSH_BATCH], 0, 1, uuid.uuid4().hex)
-    event["commit"] = {
-        "sha": head,
-        "parents": parents,
-        "author_email_sha256": hashlib.sha256(email.encode()).hexdigest(),
-    }
+    commit: dict[str, object] = {"sha": head, "parents": parents}
+    if email:
+        # Input only (G-3): the server maps it to a member and discards it; an empty email names nobody.
+        commit["author_email_sha256"] = hashlib.sha256(email.encode()).hexdigest()
+    event["commit"] = commit
     answer = _send(environment, event, BATCH_BUDGET, Path(data_dir(environment)))
     if answer is not None:
         state.learn(answer)

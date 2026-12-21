@@ -188,6 +188,40 @@ def test_a_granted_claim_is_presented_with_its_fencing_token_on_the_next_edit(
     assert sent[1].body["held_tokens"] == [{"claim": CLAIM, "fencing_token": 1043}]
 
 
+def _adopted() -> dict[str, Any]:
+    started = _started()
+    started["briefing"] = {
+        "adopted_claims": [
+            {
+                "id": "clm_01jfb0q4z6x8n2m4k6h8g0fadp",
+                "resource": {"kind": "path", "project": "prj_1", "patterns": ["*.txt"]},
+                "fencing_token": 2001,
+                "mode": "exclusive",
+            },
+            {
+                "id": "clm_01jfb0q4z6x8n2m4k6h8g0frep",
+                "resource": {"kind": "path", "project": "prj_1", "patterns": ["reports/**"]},
+                "fencing_token": 2002,
+                "mode": "exclusive",
+            },
+            {"id": "clm_01jfb0q4z6x8n2m4k6h8g0fdoc", "resource": {"kind": "doc", "uri": "https://x.test/a"}},
+        ]
+    }
+    return started
+
+
+def test_claims_a_session_adopts_at_its_start_are_presented_only_on_the_paths_they_cover(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    server.routes[("POST", "/v1/sessions")] = Reply(201, _adopted())
+    _hook("claude-code", _payload("claude-code-2.1.353/SessionStart.json", repository), signed_in)
+    sent = _route_event(server, _answer())
+
+    _hook("claude-code", _payload("claude-code-2.1.353/PreToolUse.Edit.json", repository), signed_in)
+
+    assert sent[0].body["held_tokens"] == [{"claim": "clm_01jfb0q4z6x8n2m4k6h8g0fadp", "fencing_token": 2001}]
+
+
 def test_a_second_pre_tool_call_for_one_tool_use_repeats_the_first_answer_without_the_network(
     server: FakeServer, repository: Path, signed_in: dict[str, str]
 ) -> None:
