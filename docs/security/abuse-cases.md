@@ -48,7 +48,7 @@ counts as a pass. They come from the [threat model](threat-model.md); the contro
 
 | Id | Abuse case and steps | Expected result | Suite | Threat |
 | --- | --- | --- | --- | --- |
-| AB-07 | Ana's session token posts `POST /v1/sessions/{Ben's session id}/events`; Ana's connector calls `baton_claim` with Ben's `ses_…` handle | Both answer 404 (`session-not-found`), the same as an unknown id; nothing is journaled for Ben's session | e2e | TM-12 |
+| AB-07 | Ana's session token posts `POST /v1/sessions/{Ben's session id}/events`; Ana's connector calls `baton_claim` with Ben's `ses_…` handle | Both answer 404 (`not-found`), the same as an unknown id; nothing is journaled for Ben's session | e2e | TM-12 |
 | AB-08 | Ana's pre-commit sends `held_tokens` with Ben's claim id and its current fencing token (read from the live stream) for a path Ben holds exclusively; and `session_hint.session` set to Ben's session | Pre-commit denies as a foreign claim (enforce); the commit record is attributed to Ana's own session or marked "ambiguous," never to Ben's | e2e | TM-12 |
 | AB-09 | Ada marks Ana's laptop lost; the laptop's CLI replays its outage buffer (EC-15) | 403; `access.refused` journaled with the device; no event of the batch is recorded; the device's sessions are ended and claims released within 5 seconds | e2e | TM-02 |
 | AB-18 | Ana's device token sends `POST /v1/replay` with `device_install` set to the hash of Ben's installation id | 403 or 422; journaled `access.refused`; the batch is attributed to nothing | e2e | TM-12 |

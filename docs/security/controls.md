@@ -127,7 +127,7 @@ The MCP adapter, except `oauth/`.
 | Id | Requirement | Proof | Threats |
 | --- | --- | --- | --- |
 | C-AI-01 | baton's middleware runs before pyfly's transport: authentication, the 401 and 403 challenges of mcp-auth.md, allowed hosts and origins (DNS rebinding), 64 KiB bodies | MCP test suite: a request with a foreign `Origin` or `Host` is refused; AB-54 | TM-03 |
-| C-AI-02 | A `session` argument resolves only to a session of the caller's principal (member and connector device, or the token's device); otherwise `session-not-found`, the same as an unknown id | MCP test AB-07 | TM-12 |
+| C-AI-02 | A `session` argument resolves only to a session of the caller's principal (member and connector device, or the token's device); otherwise `not-found`, the same as an unknown id | MCP test AB-07 | TM-12 |
 | C-AI-03 | Text parts frame every authored string through C-BE-15; the renderer never concatenates person-written text itself; budgets of the overview hold | A test per tool with the AB-04 fixture set | TM-01 |
 | C-AI-04 | `destructiveHint: true` on `baton_release`, `baton_handoff`, `baton_handoff_respond` (pending mcp-tools.json) and `baton_session_end` | Annotation test (R11.8) fails when any of them is false; AB-27 | TM-23 |
 | C-AI-05 | No row in `pyfly_mcp_sessions` before a token validates | MCP test AB-38 | TM-26 |

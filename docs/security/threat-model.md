@@ -229,7 +229,7 @@ refer to [controls.md](controls.md).
 | S | A token minted for another application of the same Keycloak realm is replayed at `/mcp` | `aud` must contain the canonical resource URI; the audience mapper sits only on the `baton-mcp` optional scope of baton's clients; `azp` must be a known baton client; `iss` exact; `alg` RS256 or ES256 only (C-SE-02) | Security engineer | designed and added |
 | S | An ID token is presented as an access token | Refused by audience and by `typ` (`Bearer` access tokens only) (C-SE-02) | Security engineer | added |
 | S | A revoked connector device is re-created by the next valid JWT, so revocation does nothing | A revocation watermark per (member, client): JWTs whose `auth_time` is before it are refused (C-SE-04) | Security engineer, Backend | added |
-| S | A `ses_…` handle of another member passed as `session` | Handles resolve only within the caller's principal; otherwise `session-not-found` (C-AI-02) | AI | added |
+| S | A `ses_…` handle of another member passed as `session` | Handles resolve only within the caller's principal; otherwise `not-found` (C-AI-02) | AI | added |
 | T | Token passthrough or confused deputy | baton never forwards tokens (mcp-auth.md) | AI | designed |
 | E | A prompt-injected agent releases claims, accepts handoffs or hands work away without the person noticing | `destructiveHint: true` on `baton_release`, `baton_handoff`, `baton_handoff_respond` (decline and accept) so Claude confirms them (C-AI-04) | AI | added |
 | I | Tool results reach the vendor cloud (T8) | Surface families off by default (D31); see [What baton sends to vendor clouds](#what-baton-sends-to-vendor-clouds) | AI, tech lead | designed, gap |
