@@ -11520,8 +11520,9 @@ components:
         only'}
     consoleSession: {type: apiKey, in: cookie, name: __Host-baton_session, description: Console session set by /auth/callback
         (backend for frontend)}
-    consoleCsrf: {type: apiKey, in: header, name: X-Baton-CSRF, description: Echo of the __Host-baton_csrf cookie; required
-        with the console session on every mutating call}
+    consoleCsrf: {type: apiKey, in: header, name: X-Baton-CSRF, description: 'Echo of the __Host-baton_csrf cookie; required
+        with the console session on every mutating call. During a pending sign-in, /auth/callback sets this cookie together
+        with __Host-baton_signin, chooseSignInOrganization checks it, and the session it creates gets a new one (D180)'}
     consoleSignIn: {type: apiKey, in: cookie, name: __Host-baton_signin, description: 'Pending console sign-in set by
         /auth/callback for 5 minutes when the person belongs to several organizations; it names no organization and
         reaches only listSignInOrganizations and chooseSignInOrganization (D160)'}
@@ -19366,6 +19367,11 @@ components:
             required: [slug, name]
             additionalProperties: false
           description: By name, then slug
+        email:
+          type: string
+          format: email
+          description: The signed-in person's email from the identity provider, shown only to that person so the chooser
+            can say who signed in (D181)
       required: [items]
       additionalProperties: false
     Source:

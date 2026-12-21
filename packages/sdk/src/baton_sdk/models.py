@@ -3933,6 +3933,7 @@ class SignInOrganizationsItemsItem(TypedDict):
 
 class SignInOrganizations(TypedDict):
     items: list[SignInOrganizationsItemsItem]
+    email: NotRequired[str]
 
 
 class Source(TypedDict):
