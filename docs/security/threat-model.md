@@ -138,6 +138,7 @@ Every entry point of the design. Each maps to the STRIDE elements below (column 
 | EP-21 | Checkpoint sink writes and reads | Sink credentials | E15 |
 | EP-22 | Distribution: PyPI, Homebrew tap, plugin marketplaces, the CI pipeline | Publisher identity | E19 |
 | EP-23 | Health, readiness and `GET /v1/meta` | None | E5 |
+| EP-24 | Keycloak's admin API of the baton realm (`/admin/realms/baton/…`), called by baton's scheduled cleanup and its revocation after a commit | Client credentials of the confidential `baton-resource`; its token carries the admin API audience (`kc-admin-api`) and three `realm-management` roles | E11 |
 
 ## STRIDE per element
 
@@ -260,12 +261,17 @@ refer to [controls.md](controls.md).
 | STRIDE | Threat and abuse case | Control | Owner | Status |
 | --- | --- | --- | --- | --- |
 | S | OAuth consent phishing through a vendor (R40): an attacker adds baton's connector to their own claude.ai or ChatGPT account, starts sign-in and sends the authorization link to a member; the member signs in and consents; the attacker's vendor account now holds the member's grant. PKCE does not help: the attacker's vendor session holds the verifier | The consent screen names the vendor and says "Continue only if you started this from your own account"; `prompt=consent` on every new client; a notice to the member's inbox and email at the first call of each new connector, with the client, vendor, IP and one-click revoke; Claude connectors and the ChatGPT app off by default (D31) (C-SE-05, C-BE-06) | Security engineer, Backend | added |
-| D | Any vendor user can trigger anonymous registration from the vendor's IP addresses and exhaust "Max Clients 200" | A cleanup job deletes registered clients with no successful sign-in within 24 hours; the cap sized at 5 per member; an alert at 80 % (C-SE-06) | Security engineer | added |
+| D | Any vendor user can trigger anonymous registration from the vendor's IP addresses and exhaust Max Clients (1,000 by default), after which no member can add a connector | The hourly cleanup deletes a registered connector client unused for 24 hours (no active connector device in baton, no session at Keycloak); Max Clients sized at 5 per member; an inbox notice to every admin at 80 % of the cap, counted as Keycloak counts it (every client of the realm) (C-SE-06) | Security engineer | built: `identity/application/registered_clients.py`; unit and Keycloak suite |
 | S | Shared `baton-claude` client secret: under R40 every member types it into their own connector, so it is no longer confidential | Treat `baton-claude` as a public client protected by PKCE S256 and exact redirect URIs; prefer per-user dynamic registration restricted to `claude.ai` and `claude.com` redirect hosts (C-SE-01) | Security engineer | gap |
 | E | Realm self-registration or user-editable attributes let someone mint a matching identity | Self-registration off; profile attributes `email` and `groups` read-only for users; `email_verified` required for invitation matching (C-SE-07, C-BE-04) | Security engineer, Backend | added |
 | E | A dynamically registered client asks for the client credentials grant and gets a token of its own with baton's MCP audience (found by the Keycloak suite: Keycloak granted it) | Client policy `baton-connectors-act-for-people`: a client with the `baton-mcp` default scope may authenticate only with `client-x509`, so no secret-based client credentials; baton also refuses any token without `auth_time` or whose subject is not a member (C-SE-07) | Security engineer | fixed; Keycloak suite `test_a_registered_client_gets_no_client_credentials_grant_and_no_protocol_mapper` |
 | E | A registered client adds its own protocol mapper (another audience, a hardcoded claim) | Allowed Protocol Mapper Types empty for anonymous and authenticated registration; the audience comes only from the `baton-mcp` scope ([ADR 0042](../adr/0042-role-scoped-writes-self-service-and-version-usage.md)) | Security engineer | fixed; Keycloak suite |
-| D | Trusted Hosts' sender check refuses the vendors' own registration calls, because their servers' addresses do not resolve to `chatgpt.com` or `claude.ai` | The release spike (R38.16) checks it on real accounts; fallback: turn `host-sending-registration-request-must-match` off and rely on the redirect host check, the 24-hour cleanup (C-SE-06) and the per-member cap | Security engineer | open: needs the spike |
+| D | Trusted Hosts' sender check refuses the vendors' own registration calls, because their servers' addresses do not resolve to `chatgpt.com` or `claude.ai` | The release check (R38.16, [connector-release-check.md](connector-release-check.md)) tells the two checks apart from Keycloak's log; fallback: turn `host-sending-registration-request-must-match` off and rely on the redirect host check, the 24-hour cleanup (C-SE-06) and the per-member cap | Security engineer, developer | open: the runbook is ready; needs the developer's accounts |
+| E | `baton-resource`'s token reached the admin API with no audience and no role (Keycloak 26.8 needs the `kc-admin-api` audience, and with Full Scope Disabled a role reaches a token only through a scope mapping): every admin call answered 401, so every dynamically registered connector was refused and no revocation could work (found by the Keycloak suite) | The realm declares `kc-admin-api` (Keycloak creates it only after the import reads the clients) as `baton-resource`'s default scope, and scope-maps its three roles; no other client gets the scope, and registration cannot request it (C-SE-01, C-SE-04, C-SE-06) | Security engineer | fixed; realm unit tests; Keycloak suite (a registered Claude client reaches `/mcp`) |
+| D | A connector that asks for `offline_access` got no token at all: the realm's default roles lacked `offline_access` (found by the Keycloak suite) | `offline_access` in the realm's default role | Security engineer | fixed; realm unit test; Keycloak suite |
+| E | `baton-resource` holds `manage-users` and `manage-clients` of the baton realm: its stolen secret could reset a person's password or change a client's redirect URIs | No `manage-realm`, `impersonation` or role of another realm; the secret only in the server's environment; the admin API and console not on the public host; Keycloak's admin events on. Keycloak has no narrower role that deletes a client or revokes a consent (D153) | Security engineer | accepted residual risk |
+| T | A vendor account moves its registered client's redirect URIs off the vendor's hosts with its registration access token, after baton read its vendor | Keycloak applies the anonymous policies, Trusted Hosts included, to updates with the registration access token | Security engineer | verified; Keycloak suite `test_a_registered_client_cannot_move_its_redirects_off_the_vendors_hosts_later` |
+| T | A vendor account keeps an unused client alive by rewriting its `baton.unused-since` attribute through the registration API | A mark in the future starts the 24 hours again; an abandoned client is still bounded by Max Clients and the notice at 80 % | Security engineer | accepted residual risk (low) |
 
 ### E12 Runner token exchange (TB8)
 
@@ -362,7 +368,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 10 | TM-06 | Journal rewrite by an operator or a compromised server beyond what a same-database chain detects | Medium | Low | D38 sink custody, full checkpoint verification, sink lag alert; signed checkpoints next release | Backend, Release engineer | AB-56, AB-57 |
 | 11 | TM-11 | CPU denial of service on the grant path: overlap of worst-case patterns (128 segments of 255 characters) runs about 10^9 character steps under the scope lock | Medium | Low | Tighter wildcard limits, a step budget, overlap computed before the lock where possible | Backend | AB-35 |
 | 12 | TM-12 | Object-level authorization gaps on handles: `session` arguments, `{sessionId}`, `session_hint`, `held_tokens`, `device_install` | Medium | Low | C-BE-12 to C-BE-14, C-AI-02 | Backend, AI | AB-07, AB-08, AB-18 |
-| 13 | TM-13 | Connector revocation undone by the next JWT; refresh tokens kept at vendors | Medium | Low | Revocation watermark on `auth_time` | Security engineer, Backend | AB-23 |
+| 13 | TM-13 | Connector revocation undone by the next JWT; refresh tokens kept at vendors | Medium | Low | Revocation watermark on `auth_time` (also at deactivation); the member's consent and sessions for the client revoked at Keycloak after the commit | Security engineer, Backend | AB-23 |
 | 14 | TM-14 | Invitation takeover through an unverified email; group-based auto-join; runner `email` claim | Medium | Low | `email_verified`, issuer-bound invitations, admin-managed groups, `sub` mapping | Backend, Security engineer | AB-19 |
 | 15 | TM-15 | Header-token connectors (R40): a long-lived baton token stored in the vendor's cloud, with no defined token kind | Medium | Low (needs contract) | A connector token kind: 30 days, no rotation, one connector device, chosen scopes, never `admin`, `import` or `journal:export`, under the Claude connectors switch | Architect, Backend | AB-25 |
 | 16 | TM-16 | Privileged operations reachable with agent-held tokens | Medium | Low | C-BE-08 | Backend | AB-26 |
@@ -425,8 +431,11 @@ session per 10 minutes.
   exhaustion; C-SE-05 and C-SE-06 address those.
 - **Refresh tokens at vendors.** Rotation on, offline sessions allowed for connectors. A member's deactivation or a
   connector revocation in baton takes effect at baton within 5 seconds regardless of Keycloak (member cache and
-  the revocation watermark); baton also asks Keycloak to revoke the member's offline sessions for that client
-  through a narrowly scoped admin client (C-SE-04).
+  the revocation watermark, which deactivation now sets for each of the member's OAuth clients, so a reactivation
+  does not bring back an old sign-in). After the revocation commits, baton revokes the member's consent and sessions
+  for that client at Keycloak (`DELETE users/{sub}/consents/{client}`, `manage-users`), at most three attempts,
+  journaled as `operation.reported` (`connector_sessions_revoked` or `connector_sessions_not_revoked`); the Keycloak
+  suite shows the vendor's offline refresh token then answers `invalid_grant` (C-SE-04).
 - **firefly id** stays console-only until it passes the checks of mcp-auth.md (D37).
 
 ### Cross-tenant access
@@ -607,6 +616,7 @@ rule for the `btn_` format (C-CI-04).
 | IP addresses | Access logs (14 days), device requests (1 day), new-network notices | Personal data | Retention as NFR-10; notices show country and network, not the full address |
 | Backups | Base backups and WAL | Erased data persists | Backup retention at most 30 days; erasures re-applied after restore (C-DB-09) |
 | Per-member time | Accounting | Performance surveillance | Visible to the member only; totals over at least 3 people (D21) |
+| A person's load and away periods (OQ-96) | Team management: availability used to distribute work | Reveals absence and, through a reason, health or family matters; performance surveillance | Visible to the person, their team leads and admins only; never in tool results to vendor clouds; dates and ids only in journal payloads, any reason as free text in `texts` so erasure scrubs it; kept while the membership lasts, erased with the member (ADR 0016); listed in the processing notice |
 
 ## Client credential decisions
 
@@ -646,6 +656,8 @@ Decided for the Technical researcher's consultation (R14.5, R39.5, Windows resea
 | D-3 | A check outside the member's machine (TM-05) | A: a pull request status check with a read-only service token that fails pull requests touching paths under another holder's exclusive claim in enforce projects, in v1. B: next release | **B**, recorded as the first next-release security item, because v1 targets advisory coordination |
 | D-4 | Lesson provenance (TM-01) | A: lessons written by an agent reach other members' sessions only after a person confirms them. B: every lesson reaches everyone, framed | **A** |
 | D-5 | `baton-claude` under R40 | A: per-user dynamic registration for `claude.ai` and `claude.com` redirect hosts, `baton-claude` kept as a public fallback. B: one shared client and secret typed by every member | **A** |
+| D153 | `baton-resource`'s roles for the revocation and the cleanup | A: `view-clients`, `manage-users`, `manage-clients` on the baton realm only. B: a second client for the cleanup (same process, same blast radius). C: no deletion, only the notice | **A**, taken in auto mode |
+| D154 | Journaling the revocation at Keycloak and the client deletion | A: `operation.reported` with three new kinds and the client id as target. B: new entry types first | **A**, taken in auto mode |
 
 ## Accepted residual risks
 
@@ -678,6 +690,13 @@ The Software architect owns the contracts; these need a change there (sent to th
 7. events.md: verification against every external checkpoint; no commit author email hash in hashed content.
 8. overview.md: correct "tool results hold metadata only" to the table in
    [What baton sends to vendor clouds](#what-baton-sends-to-vendor-clouds).
+9. mcp-auth.md ("Revocation watermark"): `baton-resource` holds three roles, not two (`view-clients`,
+   `manage-users`, `manage-clients`, D153); deactivation sets the watermark of each OAuth client; the cleanup's
+   "unused" means no active connector device and no session for 24 hours.
+10. events.md: the `operation.reported` kinds `connector_sessions_revoked`, `connector_sessions_not_revoked` and
+    `registered_client_deleted`, target the client id, attributed to `system` (D154).
+11. data-model.md and events.md: a person's load and away periods (OQ-96) as personal data: where they live, any
+    reason as a `texts` field, dates and ids only in journal payloads.
 
 ## Scans
 
@@ -693,8 +712,19 @@ docs and the brand assets with their build tooling):
 | `dev ci audit` | HIGH `no-pipeline`: no CI pipeline yet | Expected before the Release engineer's scaffold step; C-CI-05 applies when it lands |
 | Supply chain collector on `brand/tools` (the only manifest) | 4 direct and 23 transitive npm packages; no known advisory at the locked versions; no install scripts flagged; provenance for 2 of 4 (`@resvg/resvg-js` and `fontkit` publish without it); publisher concentration assessable for 2 of 4 | No action: build-time only, pinned exact versions with a lockfile |
 
-The scans run again after the scaffold step (Python and console manifests, workflows, containers) and in the release
-security review.
+Run again on 2026-12-21 after the `oauth-hardening` step, on the working tree with every crew member's changes:
+
+| Scan | Result | Decision |
+| --- | --- | --- |
+| `dev sec scan`, secrets (gitleaks) | 1 finding: `generic-api-key` at `console/e2e/fixtures/worlds/items.ts` line 56 | False positive: a work item id (`T-…`) in a console test fixture. The Release engineer adds an allowlist rule for item ids |
+| `dev sec scan`, dependencies (osv-scanner) | `minimatch` 10.2.6 (GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249), nested under `@typescript-eslint` in `console/package-lock.json` | Lint tooling only, never shipped; the Release engineer updates `@typescript-eslint` in the console's next dependency update |
+| `dev sec scan`, code (Semgrep `p/default`) | incomplete: 8 partial parses (Angular templates, `brand/tools/build.mjs`, `console/scripts/sync-brand.mjs`, the console API index); findings: `formatted-sql-query` in `e2e/harness/postgres.py` lines 214 and 215, `insecure-file-permissions` in `packages/cli/src/baton_cli/hook/files.py` line 45, `httpsconnection-detected` in `packages/cli/src/baton_cli/hook/transport.py`, `raw-html-concat` in a design prototype. None in the OAuth, identity or realm code | The harness interpolates its own random role passwords (not reachable input; the QA engineer quotes them with `format('%L')`); `0o700` is the user-only mode (false positive); the hook transport is the standard library client the hook start path requires, with an explicit TLS context (`_tls`), so certificates are verified; the prototype ships nothing |
+| `dev sec scan`, filesystem and IaC (Trivy) | no HIGH or CRITICAL findings | clean |
+| `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
+| `dev ci audit` | MEDIUM `no-container-scan`; LOW `no-path-filters`, `no-coverage` | The Release engineer's pipeline items |
+| Supply chain | no dependency added or changed by this step (the Keycloak admin client uses `httpx`, already a server dependency) | No action |
+
+The scans run again in the release security review.
 
 See also: [abuse-cases.md](abuse-cases.md), [controls.md](controls.md), [overview.md](../architecture/overview.md),
 [data-model.md](../architecture/data-model.md), [mcp-auth.md](../../contracts/mcp-auth.md).

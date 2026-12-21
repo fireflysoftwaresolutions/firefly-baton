@@ -3,9 +3,9 @@ in development mode with ``--import-realm`` and deploy/keycloak/realm-baton.json
 stack starts it, with the realm's placeholders filled from the environment; the whole baton server runs on a
 database of its own (one organization, as a deployment has) with ``/mcp``'s authorization server set to that realm.
 
-``keycloak`` starts once per module. ``application`` is the server; ``organization`` the deployment's organization,
-whose member Ana is the realm's user ``ana``. Sign-ins go through Keycloak's real login form (e2e/harness/keycloak.py),
-so every token a test holds was issued by a real authorization code flow with PKCE.
+``keycloak`` starts once per module. ``application`` is the server and ``context`` its beans; ``organization`` the
+deployment's organization, whose member Ana is the realm's user ``ana``. Sign-ins go through Keycloak's real login
+form (e2e/harness/keycloak.py), so every token a test holds was issued by a real authorization code flow with PKCE.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 import pytest
 import pytest_asyncio
+from pyfly.context import ApplicationContext
 from pyfly.core import PyFlyApplication
 
 from baton_server.app import BatonApplication, configuration_path, create_application
@@ -163,11 +164,21 @@ def environment(deployment: BatonDatabase, keycloak: RealmUnderTest, port: int) 
                 os.environ[key] = value
 
 
+@pytest.fixture(scope="module")
+def pyfly_application(environment: None) -> PyFlyApplication:
+    return PyFlyApplication(BatonApplication, config_path=configuration_path())
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
-async def application(environment: None, port: int) -> AsyncIterator[str]:
-    pyfly = PyFlyApplication(BatonApplication, config_path=configuration_path())
-    async with serving(create_application(pyfly), port) as url:
+async def application(pyfly_application: PyFlyApplication, port: int) -> AsyncIterator[str]:
+    async with serving(create_application(pyfly_application), port) as url:
         yield url
+
+
+@pytest.fixture(scope="module")
+def context(pyfly_application: PyFlyApplication, application: str) -> ApplicationContext:
+    """The running server's beans, for driving a service the way its handler does."""
+    return pyfly_application.context
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")

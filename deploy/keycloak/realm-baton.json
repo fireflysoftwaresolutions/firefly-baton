@@ -61,6 +61,28 @@
   ],
   "clientScopes": [
     {
+      "name": "kc-admin-api",
+      "description": "The admin API's audience, for baton's own admin client only (Keycloak's built-in scope, declared here so the import can give it to baton-resource)",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "admin-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-admin-api-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "lightweight.claim": "true",
+            "introspection.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
       "name": "basic",
       "description": "The subject and the sign-in time of every token (Keycloak's built-in basic scope)",
       "protocol": "openid-connect",
@@ -324,8 +346,27 @@
       {
         "name": "offline_access",
         "description": "Offline tokens for connectors that refresh while the person is away"
+      },
+      {
+        "name": "default-roles-baton",
+        "description": "What every person of the realm holds: offline tokens for their connectors, and their own account page",
+        "composite": true,
+        "composites": {
+          "realm": [
+            "offline_access"
+          ],
+          "client": {
+            "account": [
+              "view-profile",
+              "manage-account"
+            ]
+          }
+        }
       }
     ]
+  },
+  "defaultRole": {
+    "name": "default-roles-baton"
   },
   "scopeMappings": [
     {
@@ -335,6 +376,18 @@
       ]
     }
   ],
+  "clientScopeMappings": {
+    "realm-management": [
+      {
+        "client": "baton-resource",
+        "roles": [
+          "view-clients",
+          "manage-users",
+          "manage-clients"
+        ]
+      }
+    ]
+  },
   "users": [
     {
       "username": "service-account-baton-resource",
@@ -343,7 +396,9 @@
       "realmRoles": [],
       "clientRoles": {
         "realm-management": [
-          "view-clients"
+          "view-clients",
+          "manage-users",
+          "manage-clients"
         ]
       }
     }
@@ -387,7 +442,7 @@
     {
       "clientId": "baton-resource",
       "name": "firefly baton server",
-      "description": "baton's own client for the admin API: reads the redirect URIs of dynamically registered connector clients (view-clients only)",
+      "description": "baton's own client for the admin API of this realm: reads a registered connector client's redirect URIs (view-clients), revokes a revoked connector's sessions (manage-users), and deletes registered clients unused for 24 hours (manage-clients)",
       "enabled": true,
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
@@ -409,7 +464,8 @@
         "oauth2.device.authorization.grant.enabled": "false"
       },
       "defaultClientScopes": [
-        "basic"
+        "basic",
+        "kc-admin-api"
       ],
       "optionalClientScopes": []
     },

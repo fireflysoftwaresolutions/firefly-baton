@@ -1,4 +1,5 @@
-"""The Keycloak realm export carries the realm controls of the threat model (C-SE-01, C-SE-05, C-SE-06, C-SE-07)."""
+"""The Keycloak realm export carries the realm controls of the threat model (C-SE-01, C-SE-04, C-SE-05, C-SE-06,
+C-SE-07)."""
 
 from __future__ import annotations
 
@@ -7,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
+from baton_server.identity.adapters.oidc.keycloak import KeycloakProperties
 
 REALM_FILE = Path(__file__).resolve().parents[5] / "deploy" / "keycloak" / "realm-baton.json"
 TRUSTED_HOSTS = {"chatgpt.com", "chat.openai.com", "claude.ai", "claude.com"}
@@ -60,19 +63,64 @@ def test_every_client_must_use_pkce_s256_and_no_implicit_or_password_grant(realm
         assert client["serviceAccountsEnabled"] is (client["clientId"] == "baton-resource"), client["clientId"]
 
 
-def test_batons_admin_client_only_views_clients_and_never_gets_the_mcp_audience(realm: dict[str, Any]) -> None:
+ADMIN_ROLES = ["view-clients", "manage-users", "manage-clients"]
+
+
+def test_batons_admin_client_holds_three_roles_of_this_realm_and_never_gets_the_mcp_audience(
+    realm: dict[str, Any],
+) -> None:
     resource = _client(realm, "baton-resource")
     assert resource["publicClient"] is False
     assert resource["secret"] == "${BATON_RESOURCE_CLIENT_SECRET}"  # noqa: S105 - the placeholder, not a secret
     assert resource["standardFlowEnabled"] is False
     assert resource["redirectUris"] == []
     assert resource["fullScopeAllowed"] is False
-    assert resource["defaultClientScopes"] == ["basic"]
+    assert resource["defaultClientScopes"] == ["basic", "kc-admin-api"]
     assert resource["optionalClientScopes"] == []
     (account,) = [user for user in realm["users"] if user.get("serviceAccountClientId") == "baton-resource"]
-    assert account["clientRoles"] == {"realm-management": ["view-clients"]}
+    assert account["clientRoles"] == {"realm-management": ADMIN_ROLES}
     assert account["realmRoles"] == []
     assert [user["username"] for user in realm["users"]] == ["service-account-baton-resource"]
+
+
+def test_the_admin_clients_roles_reach_its_token_and_no_other_client_gets_a_realm_management_role(
+    realm: dict[str, Any],
+) -> None:
+    """With Full Scope Disabled a role reaches a token only through a scope mapping, and Keycloak's admin API
+    checks both the role and the mapping: without them every admin call answers 403 (C-SE-01, C-SE-04, C-SE-06)."""
+    mappings = realm["clientScopeMappings"]
+    assert list(mappings) == ["realm-management"]
+    assert mappings["realm-management"] == [{"client": "baton-resource", "roles": ADMIN_ROLES}]
+
+
+def test_only_batons_admin_client_gets_the_admin_api_audience(realm: dict[str, Any]) -> None:
+    """Keycloak creates ``kc-admin-api`` only after the import has read the clients, so the realm declares it; no
+    other client, default or registered, may carry the admin API's audience."""
+    (scope,) = [scope for scope in realm["clientScopes"] if scope["name"] == "kc-admin-api"]
+    assert [mapper["protocolMapper"] for mapper in scope["protocolMappers"]] == ["oidc-admin-api-audience-mapper"]
+    holders = [
+        client["clientId"]
+        for client in realm["clients"]
+        if "kc-admin-api" in client.get("defaultClientScopes", []) + client.get("optionalClientScopes", [])
+    ]
+    assert holders == ["baton-resource"]
+    assert "kc-admin-api" not in realm["defaultDefaultClientScopes"] + realm["defaultOptionalClientScopes"]
+    for policy in realm["components"]["org.keycloak.services.clientregistration.policy.ClientRegistrationPolicy"]:
+        assert "kc-admin-api" not in policy["config"].get("allowed-client-scopes", [])
+
+
+def test_every_person_may_hold_offline_tokens_for_a_connector(realm: dict[str, Any]) -> None:
+    """A connector that asks for offline_access gets no token at all unless the person holds the role."""
+    name = realm["defaultRole"]["name"]
+    (default_role,) = [role for role in realm["roles"]["realm"] if role["name"] == name]
+    assert default_role["composite"] is True
+    assert default_role["composites"]["realm"] == ["offline_access"]
+    assert {"clientScope": "offline_access", "roles": ["offline_access"]} in realm["scopeMappings"]
+
+
+def test_the_cleanups_cap_is_the_realms_max_clients_limit(realm: dict[str, Any]) -> None:
+    limit = _policies(realm, "anonymous")["max-clients"]["config"]["max-clients"]
+    assert limit == [str(KeycloakProperties().max_clients)]
 
 
 def test_the_console_client_is_confidential_with_one_exact_redirect_and_no_secret_in_the_file(
