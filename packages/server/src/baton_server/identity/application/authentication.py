@@ -16,7 +16,7 @@ from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from pyfly.container import service
+from pyfly.container import component, service
 from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.problems import ProblemType
@@ -55,7 +55,6 @@ USE_RECORD_INTERVAL = dt.timedelta(minutes=1)
 TRUST_OF_KIND = {
     TokenKind.DEVICE: TrustLevel.DEVICE_CLI,
     TokenKind.SESSION: TrustLevel.DEVICE_HOOK,
-    TokenKind.RUNNER: TrustLevel.CLOUD_RUNNER,
     TokenKind.DELEGATED: TrustLevel.SERVICE,
     TokenKind.SERVICE: TrustLevel.SERVICE,
     TokenKind.CONNECTOR: TrustLevel.MCP_CONNECTOR,
@@ -64,7 +63,6 @@ TRUST_OF_KIND = {
 SURFACE_OF_KIND = {
     TokenKind.DEVICE: Surface.LOCAL,
     TokenKind.SESSION: Surface.LOCAL,
-    TokenKind.RUNNER: Surface.LOCAL,
     TokenKind.ADMIN: Surface.LOCAL,
     TokenKind.DELEGATED: Surface.API_TOKENS,
     TokenKind.SERVICE: Surface.API_TOKENS,
@@ -81,6 +79,7 @@ class _Cached:
     monotonic: float
 
 
+@component
 class PrincipalCache:
     """Per-replica cache of resolved principals; every key is a token hash, every value names its organization.
 
@@ -156,7 +155,7 @@ class Authenticator(CallerAuthenticator):
         journal: Journal,
         facts: FactPublisher,
         clock: DatabaseClock,
-        cache: PrincipalCache | None = None,
+        cache: PrincipalCache,
     ) -> None:
         self._tokens = tokens
         self._members = members
@@ -168,7 +167,7 @@ class Authenticator(CallerAuthenticator):
         self._journal = journal
         self._facts = facts
         self._clock = clock
-        self.cache = cache or PrincipalCache()
+        self.cache = cache
 
     async def authenticate_bearer(self, presented: str, request_id: str) -> Principal:
         """A ``btn_…`` token from ``Authorization: Bearer``. Malformed tokens are refused with no lookup."""
@@ -350,7 +349,9 @@ async def revoke_family(
         events = [EntryDraft("token.revoked", "token", token_id, {"reason": "compromised"}) for token_id in ids]
         await journal.record(token.org_id, ChainRef.organization(token.org_id), events, attribution)
     if token.device_id is not None:
-        await facts.publish(DeviceCompromised(token.org_id, token.device_id, token.subject_member_id))
+        await facts.publish(
+            DeviceCompromised(org_id=token.org_id, device_id=token.device_id, member_id=token.subject_member_id)
+        )
     return len(ids)
 
 

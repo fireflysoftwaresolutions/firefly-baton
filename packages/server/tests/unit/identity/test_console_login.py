@@ -7,10 +7,11 @@ import uuid
 
 import pytest
 
+from baton_server.configuration import BatonProperties
 from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn
-from baton_server.identity.application.ports import Invitation, TeamMembership
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
 from baton_server.identity.domain.organization import Organization, TeamRole
+from baton_server.identity.domain.teams import Invitation, TeamMembership
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -30,9 +31,11 @@ class Provider:
     def __init__(self) -> None:
         self.claims: IdTokenClaims | None = None
 
-    def authorization_url(self, attempt: LoginAttempt, *, redirect_uri: str) -> str:
+    async def authorization_url(self, attempt: LoginAttempt, *, redirect_uri: str) -> str:
+        max_age = f"&max_age={attempt.max_age_seconds}" if attempt.max_age_seconds is not None else ""
         return (
-            f"{ISSUER}/auth?state={attempt.state}&code_challenge={attempt.code_challenge}&redirect_uri={redirect_uri}"
+            f"{ISSUER}/auth?state={attempt.state}&code_challenge={attempt.code_challenge}"
+            f"&redirect_uri={redirect_uri}{max_age}"
         )
 
     async def exchange(self, code: str, *, code_verifier: str, redirect_uri: str) -> IdTokenClaims:
@@ -95,6 +98,11 @@ class Teams:
         self.memberships.append(membership)
 
 
+class ConsoleStarter:
+    async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
+        return uuid.uuid4()
+
+
 class World:
     def __init__(self) -> None:
         self.clock = FixedClock()
@@ -112,21 +120,18 @@ class World:
         self.journal_store = store
         journal = Journal(store, self.clock, reader=store, texts=store, text_writer=store)
 
-        async def start_console_session(org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
-            return uuid.uuid4()
-
         self.service = ConsoleLoginService(
             self.provider,
             self.attempts,
             Organizations(self.state),
             Members(self.state),
             self.invitations,
-            self.teams,  # type: ignore[arg-type]
+            self.teams,
             ConsoleSessions(self.state),
             journal,
             self.clock,
-            start_console_session,
-            redirect_uri="https://baton.example.org/auth/callback",
+            ConsoleStarter(),
+            BatonProperties(profile="test", public_url="https://baton.example.org"),
         )
 
     def claims(self, nonce: str, **changes: object) -> IdTokenClaims:
@@ -165,10 +170,11 @@ async def test_the_callback_state_is_single_use() -> None:
         await world.service.take_attempt("forged-state")
 
 
-async def test_an_absolute_return_path_is_refused_at_login() -> None:
+async def test_an_absolute_return_path_returns_to_the_start_page() -> None:
     world = World()
-    with pytest.raises(ValidationFailed):
-        await world.service.start("https://evil.test/")
+    url = await world.service.start("https://evil.test/")
+    attempt = world.attempts.rows[url.split("state=")[1].split("&")[0]]
+    assert attempt.return_to == "/"
 
 
 async def test_a_wrong_nonce_is_refused() -> None:

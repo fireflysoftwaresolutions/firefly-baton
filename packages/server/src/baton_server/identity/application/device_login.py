@@ -5,9 +5,15 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from typing import Any
+
+from pyfly.container import service
 
 from baton_protocol.problems import ProblemType
+from baton_server.configuration import BatonProperties
+from baton_server.identity.application.authentication import require_step_up
 from baton_server.identity.application.outbound import ClientNetwork, RateLimiter
 from baton_server.identity.application.ports import (
     DeviceAuthorizationStore,
@@ -19,8 +25,8 @@ from baton_server.identity.application.ports import (
 from baton_server.identity.domain.device_login import (
     MAX_PENDING,
     POLL_INTERVAL_SECONDS,
-    ApprovalNeedsFreshSignIn,
     DeviceAuthorization,
+    DeviceLoginStatus,
     PollAnswer,
     hash_device_code,
     new_device_code,
@@ -34,8 +40,15 @@ from baton_server.identity.domain.tokens import AGENT_SCOPES, RevocationReason, 
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, RateLimited, Unavailable, ValidationFailed
-from baton_server.shared.kernel.events import ChainRef, DomainEvent
+from baton_server.shared.kernel.errors import (
+    Forbidden,
+    NotFound,
+    RateLimited,
+    Unavailable,
+    ValidationFailed,
+    with_aftermath,
+)
+from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
 
@@ -72,6 +85,7 @@ class OAuthDeviceError(Exception):
         self.description = description
 
 
+@service
 class DeviceLoginService:
     def __init__(
         self,
@@ -83,8 +97,7 @@ class DeviceLoginService:
         journal: Journal,
         limiter: RateLimiter,
         clock: DatabaseClock,
-        *,
-        verification_uri: str,
+        properties: BatonProperties,
     ) -> None:
         self._authorizations = authorizations
         self._organizations = organizations
@@ -94,7 +107,7 @@ class DeviceLoginService:
         self._journal = journal
         self._limiter = limiter
         self._clock = clock
-        self._verification_uri = verification_uri
+        self._verification_uri = properties.device_verification_uri
 
     async def request_code(
         self,
@@ -176,31 +189,35 @@ class DeviceLoginService:
     async def decide(
         self, principal: Principal, *, entered: str, approve: bool, device_name: str | None, signed_in_at: dt.datetime
     ) -> None:
-        """Approve or deny. Approval needs a sign-in under 5 minutes old; an admin-token request needs an admin."""
+        """Approve or deny. Approval needs a sign-in under 5 minutes old; an admin-token request needs an admin whose
+        sign-in is under 15 minutes old (ADR 0024). A refused approval still counts against the code: the count is
+        written in a unit of its own after the refusal rolls back (five lock the code)."""
         authorization = await self._pending(principal, entered)
         now = await self._clock.now()
         if not approve:
             authorization.deny(now)
             await self._authorizations.save(authorization)
             return
-        if authorization.purpose == "admin" and principal.org_role is not OrgRole.ADMIN:
-            authorization.record_failed_approval()
-            await self._authorizations.save(authorization)
-            raise Forbidden("Only an organization admin approves an admin token.")
         member_id = _member_of(principal)
-        name = device_name or proposed_device_name(authorization.requested_name, authorization.platform, 1)
         try:
+            if authorization.purpose == "admin":
+                require_step_up(principal, now)
+            name = device_name or proposed_device_name(authorization.requested_name, authorization.platform, 1)
             authorization.approve(
-                now=now,
-                org_id=principal.org_id,
-                member_id=member_id,
-                device_name=name,
-                signed_in_at=signed_in_at,
+                now=now, org_id=principal.org_id, member_id=member_id, device_name=name, signed_in_at=signed_in_at
             )
-        except ApprovalNeedsFreshSignIn:
-            await self._authorizations.save(authorization)
-            raise
+        except Forbidden as refused:
+            raise with_aftermath(refused, self._failed_approval(authorization.device_code_hash)) from None
         await self._authorizations.save(authorization)
+
+    def _failed_approval(self, device_code_hash: bytes) -> Callable[[], Coroutine[Any, Any, None]]:
+        async def record() -> None:
+            authorization = await self._authorizations.by_device_code(device_code_hash)
+            if authorization is not None:
+                authorization.record_failed_approval()
+                await self._authorizations.save(authorization)
+
+        return record
 
     async def poll(self, device_code: str) -> tuple[DeviceAuthorization, PollAnswer]:
         """First half of ``pollDeviceToken``, in a resolver transaction (no organization yet)."""
@@ -212,9 +229,19 @@ class DeviceLoginService:
         await self._authorizations.save(authorization)
         return authorization, answer
 
-    async def issue(self, authorization: DeviceAuthorization) -> IssuedDeviceToken:
-        """Second half, in the approving organization: register or reuse the device and issue its token once."""
-        if authorization.approved_org_id is None or authorization.approved_member_id is None:
+    async def issue(self, device_code_hash: bytes) -> IssuedDeviceToken:
+        """Second half, in the approving organization: register or reuse the device and issue its token once.
+
+        The authorization is read again in this unit (the store locks its row), so two polls racing on one approval
+        issue one token: the second finds it consumed and answers ``invalid_grant``."""
+        authorization = await self._authorizations.by_device_code(device_code_hash)
+        if authorization is None or authorization.status is DeviceLoginStatus.CONSUMED:
+            raise OAuthDeviceError("invalid_grant", "The code was used already.")
+        if (
+            authorization.status is not DeviceLoginStatus.APPROVED
+            or authorization.approved_org_id is None
+            or authorization.approved_member_id is None
+        ):
             raise OAuthDeviceError("authorization_pending", "Not approved yet.")
         org_id, member_id = authorization.approved_org_id, authorization.approved_member_id
         organization = await self._organizations.get(org_id)
@@ -222,13 +249,19 @@ class DeviceLoginService:
         if organization is None or member is None or not member.active:
             raise OAuthDeviceError("access_denied", "The approving membership is not active.")
         now = await self._clock.now()
-        attribution = Attribution(org_id=org_id, trust=TrustLevel.DEVICE_CLI, member_id=member_id)
-        events: list[DomainEvent] = []
+        events: list[EntryDraft] = []
+        admin = authorization.purpose == "admin"
         device = await self._devices.find_by_install(org_id, member_id, authorization.install_id_hash)
-        if device is not None and device.active:
+        if admin:
+            # An admin token is bound to the device this installation registered already; it rotates nothing.
+            if device is None or not device.active:
+                raise OAuthDeviceError("access_denied", "Run baton login on this machine before baton login --admin.")
+            if member.org_role is not OrgRole.ADMIN:
+                raise OAuthDeviceError("access_denied", "The approving member is no longer an admin.")
+        elif device is not None and device.active:
             reused = await self._tokens.revoke_where(org_id, now, RevocationReason.ROTATED, device_id=device.id)
             events.append(device.registered_event(reused=True))
-            events.extend(DomainEvent("token.revoked", "token", token.id, {"reason": "rotated"}) for token in reused)
+            events.extend(EntryDraft("token.revoked", "token", token.id, {"reason": "rotated"}) for token in reused)
         else:
             device, registered = Device.register_local(
                 org_id=org_id,
@@ -242,7 +275,6 @@ class DeviceLoginService:
             )
             await self._devices.add(device)
             events.extend(registered)
-        admin = authorization.purpose == "admin"
         secret = generate_token(TokenKind.ADMIN if admin else TokenKind.DEVICE)
         token = new_token(
             org_id=org_id,

@@ -1,26 +1,29 @@
-"""Outbound ports of the identity context: the OIDC provider, workload token verification, rate limits and the
-client network of a request. Implemented in ``identity.adapters.oidc`` and ``shared.web``."""
+"""Outbound ports of the identity context: the OIDC provider, the execution session behind a console sign-in, the
+rate limits of the device flow and the client network of a request. The provider is implemented in
+``identity.adapters.oidc``; the console session starter is execution's ``SessionService``; the limiter is
+``identity.application.limits``."""
 
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping
+import uuid
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
-from baton_server.identity.domain.runners import RunnerEnvironment
 
 
 class OidcProvider(Protocol):
-    def authorization_url(self, attempt: LoginAttempt, *, redirect_uri: str) -> str:
-        """The provider's authorization endpoint with ``state``, ``nonce``, PKCE S256 and ``max_age`` when set."""
+    async def authorization_url(self, attempt: LoginAttempt, *, redirect_uri: str) -> str:
+        """The provider's authorization endpoint with ``state``, ``nonce``, PKCE S256, and ``max_age`` with
+        ``prompt=login`` for a step-up sign-in."""
         ...
 
     async def exchange(self, code: str, *, code_verifier: str, redirect_uri: str) -> IdTokenClaims:
         """Redeem the code (confidential client) and return the ID token's claims after its signature is verified.
 
-        ``iss``, ``aud``, ``azp``, ``exp`` and ``nonce`` are checked by the caller (``check_id_token``).
+        ``iss``, ``aud``, ``azp``, ``exp``, ``nonce`` and ``auth_time`` are checked by the caller
+        (``check_id_token``). Raises ``Unauthorized`` when the provider refuses or answers something unusable.
         """
         ...
 
@@ -31,14 +34,9 @@ class OidcProvider(Protocol):
     def client_id(self) -> str: ...
 
 
-class WorkloadTokenVerifier(Protocol):
-    async def verify(self, token: str, environment: RunnerEnvironment) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
-        """Verify the signature against the environment's JWKS (HTTPS only, public addresses only, no redirects,
-        2-second timeout, 64 KiB cap) and return the header and the claims. Raises ``ValueError`` when invalid."""
-        ...
-
-    def unverified_issuer(self, token: str) -> str | None:
-        """The ``iss`` claim before verification, to find the candidate environments."""
+class ConsoleSessionStarter(Protocol):
+    async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
+        """The execution session behind a console sign-in (agent ``direct``, device web console), in the open unit."""
         ...
 
 

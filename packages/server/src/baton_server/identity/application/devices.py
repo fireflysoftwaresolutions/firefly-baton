@@ -1,0 +1,159 @@
+"""Devices and agents as their members and admins manage them (R1.3, R38.6, R46.1, C-BE-08, C-SE-04).
+
+A member sees and changes their own devices and agents; admins and auditors see everyone's. Revoking someone else's
+device is privileged (an admin with step-up). A revoked or lost device never validates again: its tokens are revoked
+in the same unit, its sessions end through ``DeviceRevoked``, and an OAuth connector device records the revocation
+watermark so a JWT signed in before it cannot re-create the device.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from pyfly.container import service
+
+from baton_server.identity.application.accounts import revoked_events
+from baton_server.identity.application.authentication import require_step_up
+from baton_server.identity.application.people import record
+from baton_server.identity.application.ports import (
+    AgentRepository,
+    ConnectorRevocationStore,
+    DeviceRepository,
+    TokenRevocationNotifier,
+    TokenStore,
+)
+from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind
+from baton_server.identity.domain.events import DeviceRevoked
+from baton_server.identity.domain.organization import require_reason
+from baton_server.identity.domain.tokens import RevocationReason
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.events import EntryDraft, TextField
+from baton_server.shared.kernel.facts import FactPublisher
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.kernel.versions import require_version
+
+OVERSEERS = (OrgRole.ADMIN, OrgRole.AUDITOR)
+
+
+def _member_scope(principal: Principal, member_id: uuid.UUID | None) -> uuid.UUID | None:
+    """The member a list is limited to: the caller's own unless an admin or auditor asks for another or for all."""
+    if principal.org_role in OVERSEERS:
+        return member_id
+    if principal.member_id is None:
+        raise Forbidden("Only members list devices and agents.")
+    if member_id is not None and member_id != principal.member_id:
+        raise Forbidden("Another member's devices and agents are open to admins and auditors only.")
+    return principal.member_id
+
+
+@service
+class DeviceService:
+    def __init__(
+        self,
+        devices: DeviceRepository,
+        agents: AgentRepository,
+        tokens: TokenStore,
+        notifier: TokenRevocationNotifier,
+        watermarks: ConnectorRevocationStore,
+        journal: Journal,
+        facts: FactPublisher,
+        clock: DatabaseClock,
+    ) -> None:
+        self._devices = devices
+        self._agents = agents
+        self._tokens = tokens
+        self._notifier = notifier
+        self._watermarks = watermarks
+        self._journal = journal
+        self._facts = facts
+        self._clock = clock
+
+    async def list(
+        self, principal: Principal, page: PageRequest, *, member_id: uuid.UUID | None, status: str | None
+    ) -> Page[Device]:
+        return await self._devices.list(
+            principal.org_id, page, member_id=_member_scope(principal, member_id), status=status
+        )
+
+    async def get(self, principal: Principal, device_id: uuid.UUID) -> Device:
+        """Another member's device answers 404 to a member (R1.5)."""
+        device = await self._devices.get(principal.org_id, device_id)
+        if device is None or not (principal.org_role in OVERSEERS or device.member_id == principal.member_id):
+            raise NotFound("device")
+        return device
+
+    async def rename(self, principal: Principal, device_id: uuid.UUID, *, based_on: int | None, name: str) -> Device:
+        device = await self.get(principal, device_id)
+        if device.member_id != principal.member_id:
+            raise Forbidden("Only the device's member renames it.")
+        previous = device.version
+        require_version(previous, based_on)
+        events = device.rename(name)
+        if events:
+            await self._devices.save(device, previous)
+            await record(self._journal, principal, events)
+        return device
+
+    async def revoke(self, principal: Principal, device_id: uuid.UUID, *, lost: bool, reason: str) -> Device:
+        text = require_reason(reason)
+        device = await self.get(principal, device_id)
+        own = device.member_id is not None and device.member_id == principal.member_id
+        now = await self._clock.now()
+        if not own:
+            if principal.org_role is not OrgRole.ADMIN:
+                raise NotFound("device")
+            require_step_up(principal, now)
+        tokens_reason = (
+            RevocationReason.LOST_DEVICE if lost else (RevocationReason.LOGOUT if own else RevocationReason.ADMIN)
+        )
+        revoked = await self._tokens.revoke_where(device.org_id, now, tokens_reason, device_id=device.id)
+        if revoked:
+            await self._notifier.token_revoked(device.org_id, [token.id for token in revoked])
+        previous = device.version
+        reason_field = TextField("reason", text, principal.member_id)
+        events = [
+            EntryDraft(event.type, event.subject_type, event.subject_id, event.payload, (reason_field,))
+            for event in device.revoke(now=now, lost=lost, tokens_revoked=len(revoked), sessions_ended=0)
+        ]
+        await self._devices.save(device, previous)
+        if (
+            device.kind is DeviceKind.CONNECTOR
+            and device.connector_auth is ConnectorAuth.OAUTH
+            and device.mcp_client_id is not None
+            and device.member_id is not None
+        ):
+            await self._watermarks.put(device.org_id, device.member_id, device.mcp_client_id, now)
+        await record(self._journal, principal, [*revoked_events(revoked, tokens_reason), *events])
+        await self._facts.publish(DeviceRevoked(org_id=device.org_id, device_id=device.id, lost=lost))
+        return device
+
+    async def list_agents(self, principal: Principal, page: PageRequest, *, member_id: uuid.UUID | None) -> Page[Agent]:
+        return await self._agents.list(principal.org_id, page, member_id=_member_scope(principal, member_id))
+
+    async def update_agent(
+        self,
+        principal: Principal,
+        agent_id: uuid.UUID,
+        *,
+        based_on: int | None,
+        label: str | None,
+        capabilities: list[str] | None,
+        surfaces: list[str] | None,
+    ) -> Agent:
+        """The agent's member only (an agent of a service account is changed by nobody here)."""
+        agent = await self._agents.get(principal.org_id, agent_id)
+        if agent is None or agent.member_id is None or agent.member_id != principal.member_id:
+            raise NotFound("agent")
+        previous = agent.version
+        require_version(previous, based_on)
+        events: list[EntryDraft] = []
+        if label is not None:
+            events += agent.relabel(label)
+        events += agent.describe(capabilities=capabilities, surfaces=surfaces)
+        if events:
+            await self._agents.save(agent, previous)
+            await record(self._journal, principal, events)
+        return agent

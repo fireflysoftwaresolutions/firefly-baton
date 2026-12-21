@@ -1,0 +1,841 @@
+"""Identity's command and query handlers on pyfly's buses.
+
+Commands of an authenticated caller run in the unit the command gateway opened (READ COMMITTED, the idempotency key
+in the same transaction, the retry around the whole unit); each handler's ``@transactional`` joins it. Queries run
+read-only. The public device flow and the console sign-in have no caller yet: their handlers open their own units,
+a resolver unit first (no organization set, only the definer lookups and the tables without row-level security
+answer) and then one in the organization the lookup found, and the provider's code exchange runs between units,
+never inside one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+from pyfly.container import service
+from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_handler
+from pyfly.data import Isolation, transactional
+from pyfly.data.transaction import TransactionTemplate
+
+from baton_protocol.problems import ProblemType
+from baton_server.identity.application.accounts import DelegationService, DelegationView, ServiceAccountService
+from baton_server.identity.application.console_login import ConsoleLoginService, validate_callback
+from baton_server.identity.application.device_login import (
+    DeviceCode,
+    DeviceLoginService,
+    IssuedDeviceToken,
+    oauth_error_for,
+)
+from baton_server.identity.application.devices import DeviceService
+from baton_server.identity.application.messages import (
+    AddTeamMember,
+    ApproveDevice,
+    CompleteConsoleLogin,
+    CreateConnectorToken,
+    CreateDelegatedToken,
+    CreateDelegation,
+    CreateInvitation,
+    CreateServiceAccount,
+    CreateServiceAccountToken,
+    CreateTeam,
+    DeactivateMember,
+    DeleteInvitation,
+    EndConsoleSession,
+    GetDevice,
+    GetDeviceApproval,
+    GetMe,
+    GetMember,
+    GetOrganization,
+    GetTeam,
+    ListAgents,
+    ListDelegations,
+    ListDevices,
+    ListInvitations,
+    ListMembers,
+    ListServiceAccounts,
+    ListTeams,
+    ListTokens,
+    MergeMember,
+    PollDeviceToken,
+    PreviewMemberMerge,
+    ReactivateMember,
+    ReissueToken,
+    RemoveTeamMember,
+    RequestDeviceCode,
+    RevokeDelegation,
+    RevokeDevice,
+    RevokeToken,
+    RotateToken,
+    StartConsoleLogin,
+    UpdateAgent,
+    UpdateDevice,
+    UpdateMember,
+    UpdateOrganization,
+    UpdateServiceAccount,
+    UpdateTeam,
+)
+from baton_server.identity.application.organization import OrganizationService
+from baton_server.identity.application.people import (
+    InvitationService,
+    MemberService,
+    MergePreview,
+    TeamService,
+    TeamView,
+)
+from baton_server.identity.application.ports import (
+    AgentRepository,
+    ConsoleSessionStore,
+    DeviceRepository,
+    MemberRepository,
+    OrganizationRepository,
+)
+from baton_server.identity.application.tokens import TokenSecret, TokenService
+from baton_server.identity.application.views import ApprovalView, MeView, SignedInView
+from baton_server.identity.domain.accounts import Delegation, ServiceAccount
+from baton_server.identity.domain.console import secret_hash
+from baton_server.identity.domain.device_login import PollAnswer, hash_device_code
+from baton_server.identity.domain.devices import Agent, Device
+from baton_server.identity.domain.organization import Member, Organization
+from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
+from baton_server.identity.domain.tokens import Token
+from baton_server.shared.kernel.errors import Forbidden, NotFound, Unauthorized
+from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.principal import OrgRole
+from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+
+
+async def _in_unit[T](
+    settings: TransactionSettings, work: Callable[[], Coroutine[Any, Any, T]], *, read_only: bool = False
+) -> T:
+    """One unit for ``settings``: a resolver unit (no organization yet) or one organization's."""
+    with bind_transaction_settings(settings):
+        return await TransactionTemplate(isolation=Isolation.READ_COMMITTED, read_only=read_only).execute(work)
+
+
+# -- the caller and the organization ---------------------------------------------------------------------------------
+
+
+@query_handler
+@service
+class GetMeHandler(QueryHandler[GetMe, MeView]):
+    def __init__(
+        self,
+        organizations: OrganizationRepository,
+        members: MemberRepository,
+        devices: DeviceRepository,
+        agents: AgentRepository,
+        console_sessions: ConsoleSessionStore,
+    ) -> None:
+        super().__init__()
+        self._organizations = organizations
+        self._members = members
+        self._devices = devices
+        self._agents = agents
+        self._console_sessions = console_sessions
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetMe) -> MeView:
+        principal = query.principal
+        organization = await self._organizations.get(principal.org_id)
+        if organization is None:
+            raise NotFound("organization")
+        member = await self._members.get(principal.org_id, principal.member_id) if principal.member_id else None
+        device = await self._devices.get(principal.org_id, principal.device_id) if principal.device_id else None
+        agent = await self._agents.get(principal.org_id, principal.agent_id) if principal.agent_id else None
+        console = None
+        csrf = None
+        if principal.console_session_id is not None:
+            console = await self._console_sessions.get(principal.org_id, principal.console_session_id)
+            if console is not None and query.csrf is not None and console.csrf_matches(query.csrf):
+                csrf = query.csrf
+        admin_until = principal.step_up_until if principal.org_role is OrgRole.ADMIN else None
+        return MeView(principal, member, organization, device, agent, console, csrf, admin_until)
+
+
+@query_handler
+@service
+class GetOrganizationHandler(QueryHandler[GetOrganization, Organization]):
+    def __init__(self, organizations: OrganizationService) -> None:
+        super().__init__()
+        self._organizations = organizations
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetOrganization) -> Organization:
+        return await self._organizations.get(query.principal)
+
+
+@command_handler
+@service
+class UpdateOrganizationHandler(CommandHandler[UpdateOrganization, Organization]):
+    def __init__(self, organizations: OrganizationService) -> None:
+        super().__init__()
+        self._organizations = organizations
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateOrganization) -> Organization:
+        group: Any = command.member_auto_join_group if command.member_auto_join_group_given else ...
+        return await self._organizations.update(
+            command.principal,
+            based_on=command.based_on,
+            reason=command.reason,
+            name=command.name,
+            retention_months=command.retention_months,
+            stale_end_minutes=command.stale_end_minutes,
+            idle_after_minutes=command.idle_after_minutes,
+            member_auto_join_group=group,
+            surfaces=command.surfaces,
+            legal_hold=command.legal_hold,
+            legal_hold_reason=command.legal_hold_reason,
+            privacy_notice=command.privacy_notice,
+        )
+
+
+# -- teams -----------------------------------------------------------------------------------------------------------
+
+
+@query_handler
+@service
+class ListTeamsHandler(QueryHandler[ListTeams, Page[Team]]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListTeams) -> Page[Team]:
+        return await self._teams.list(query.principal, query.page)
+
+
+@query_handler
+@service
+class GetTeamHandler(QueryHandler[GetTeam, TeamView]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetTeam) -> TeamView:
+        return await self._teams.get(query.principal, query.team_id)
+
+
+@command_handler
+@service
+class CreateTeamHandler(CommandHandler[CreateTeam, TeamView]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateTeam) -> TeamView:
+        return await self._teams.create(command.principal, name=command.name)
+
+
+@command_handler
+@service
+class UpdateTeamHandler(CommandHandler[UpdateTeam, TeamView]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateTeam) -> TeamView:
+        return await self._teams.update(
+            command.principal, command.team_id, based_on=command.based_on, name=command.name, archived=command.archived
+        )
+
+
+@command_handler
+@service
+class AddTeamMemberHandler(CommandHandler[AddTeamMember, TeamMembership]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: AddTeamMember) -> TeamMembership:
+        return await self._teams.put_member(command.principal, command.team_id, command.member_id, command.role)
+
+
+@command_handler
+@service
+class RemoveTeamMemberHandler(CommandHandler[RemoveTeamMember, None]):
+    def __init__(self, teams: TeamService) -> None:
+        super().__init__()
+        self._teams = teams
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RemoveTeamMember) -> None:
+        await self._teams.remove_member(command.principal, command.team_id, command.member_id)
+
+
+# -- members and invitations -----------------------------------------------------------------------------------------
+
+
+@query_handler
+@service
+class ListMembersHandler(QueryHandler[ListMembers, Page[Member]]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListMembers) -> Page[Member]:
+        return await self._members.list(
+            query.principal, query.page, status=query.status, team_id=query.team_id, name_prefix=query.name_prefix
+        )
+
+
+@query_handler
+@service
+class GetMemberHandler(QueryHandler[GetMember, Member]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetMember) -> Member:
+        return await self._members.get(query.principal, query.member_id)
+
+
+@command_handler
+@service
+class UpdateMemberHandler(CommandHandler[UpdateMember, Member]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateMember) -> Member:
+        return await self._members.update(
+            command.principal,
+            command.member_id,
+            based_on=command.based_on,
+            org_role=command.org_role,
+            display_name=command.display_name,
+            time_zone=command.time_zone,
+        )
+
+
+@command_handler
+@service
+class DeactivateMemberHandler(CommandHandler[DeactivateMember, Member]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: DeactivateMember) -> Member:
+        return await self._members.deactivate(
+            command.principal, command.member_id, successor_id=command.successor_id, reason=command.reason
+        )
+
+
+@command_handler
+@service
+class ReactivateMemberHandler(CommandHandler[ReactivateMember, Member]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ReactivateMember) -> Member:
+        return await self._members.reactivate(command.principal, command.member_id)
+
+
+@query_handler
+@service
+class PreviewMemberMergeHandler(QueryHandler[PreviewMemberMerge, MergePreview]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: PreviewMemberMerge) -> MergePreview:
+        return await self._members.preview_merge(query.principal, query.member_id, query.into_id)
+
+
+@command_handler
+@service
+class MergeMemberHandler(CommandHandler[MergeMember, Member]):
+    def __init__(self, members: MemberService) -> None:
+        super().__init__()
+        self._members = members
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: MergeMember) -> Member:
+        return await self._members.merge(
+            command.principal, command.member_id, into_id=command.into_id, reason=command.reason
+        )
+
+
+@query_handler
+@service
+class ListInvitationsHandler(QueryHandler[ListInvitations, Page[Invitation]]):
+    def __init__(self, invitations: InvitationService) -> None:
+        super().__init__()
+        self._invitations = invitations
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListInvitations) -> Page[Invitation]:
+        return await self._invitations.list(query.principal, query.page)
+
+
+@command_handler
+@service
+class CreateInvitationHandler(CommandHandler[CreateInvitation, Invitation]):
+    def __init__(self, invitations: InvitationService) -> None:
+        super().__init__()
+        self._invitations = invitations
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateInvitation) -> Invitation:
+        return await self._invitations.create(
+            command.principal,
+            email=command.email,
+            org_role=command.org_role,
+            team_id=command.team_id,
+            team_role=command.team_role,
+        )
+
+
+@command_handler
+@service
+class DeleteInvitationHandler(CommandHandler[DeleteInvitation, None]):
+    def __init__(self, invitations: InvitationService) -> None:
+        super().__init__()
+        self._invitations = invitations
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: DeleteInvitation) -> None:
+        await self._invitations.delete(command.principal, command.invitation_id)
+
+
+# -- service accounts and delegations --------------------------------------------------------------------------------
+
+
+@query_handler
+@service
+class ListServiceAccountsHandler(QueryHandler[ListServiceAccounts, Page[ServiceAccount]]):
+    def __init__(self, accounts: ServiceAccountService) -> None:
+        super().__init__()
+        self._accounts = accounts
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListServiceAccounts) -> Page[ServiceAccount]:
+        return await self._accounts.list(query.principal, query.page)
+
+
+@command_handler
+@service
+class CreateServiceAccountHandler(CommandHandler[CreateServiceAccount, ServiceAccount]):
+    def __init__(self, accounts: ServiceAccountService) -> None:
+        super().__init__()
+        self._accounts = accounts
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateServiceAccount) -> ServiceAccount:
+        return await self._accounts.create(command.principal, name=command.name)
+
+
+@command_handler
+@service
+class UpdateServiceAccountHandler(CommandHandler[UpdateServiceAccount, ServiceAccount]):
+    def __init__(self, accounts: ServiceAccountService) -> None:
+        super().__init__()
+        self._accounts = accounts
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateServiceAccount) -> ServiceAccount:
+        return await self._accounts.update(
+            command.principal,
+            command.service_account_id,
+            based_on=command.based_on,
+            active=command.active,
+            reason=command.reason,
+        )
+
+
+@command_handler
+@service
+class CreateServiceAccountTokenHandler(CommandHandler[CreateServiceAccountToken, TokenSecret]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateServiceAccountToken) -> TokenSecret:
+        return await self._tokens.create_service_token(
+            command.principal,
+            command.service_account_id,
+            scopes=command.scopes,
+            project_ids=command.project_ids,
+            expires_in_days=command.expires_in_days,
+        )
+
+
+@query_handler
+@service
+class ListDelegationsHandler(QueryHandler[ListDelegations, Page[Delegation]]):
+    def __init__(self, delegations: DelegationService) -> None:
+        super().__init__()
+        self._delegations = delegations
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListDelegations) -> Page[Delegation]:
+        return await self._delegations.list(query.principal, query.page)
+
+
+@command_handler
+@service
+class CreateDelegationHandler(CommandHandler[CreateDelegation, DelegationView]):
+    def __init__(self, delegations: DelegationService) -> None:
+        super().__init__()
+        self._delegations = delegations
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateDelegation) -> DelegationView:
+        return await self._delegations.create(
+            command.principal,
+            service_account_id=command.service_account_id,
+            scopes=command.scopes,
+            project_ids=command.project_ids,
+            days=command.expires_in_days,
+        )
+
+
+@command_handler
+@service
+class RevokeDelegationHandler(CommandHandler[RevokeDelegation, DelegationView]):
+    def __init__(self, delegations: DelegationService) -> None:
+        super().__init__()
+        self._delegations = delegations
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RevokeDelegation) -> DelegationView:
+        return await self._delegations.revoke(command.principal, command.delegation_id)
+
+
+@command_handler
+@service
+class CreateDelegatedTokenHandler(CommandHandler[CreateDelegatedToken, TokenSecret]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateDelegatedToken) -> TokenSecret:
+        return await self._tokens.create_delegated_token(command.principal, command.delegation_id)
+
+
+# -- agents, devices and tokens --------------------------------------------------------------------------------------
+
+
+@query_handler
+@service
+class ListAgentsHandler(QueryHandler[ListAgents, Page[Agent]]):
+    def __init__(self, devices: DeviceService) -> None:
+        super().__init__()
+        self._devices = devices
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListAgents) -> Page[Agent]:
+        return await self._devices.list_agents(query.principal, query.page, member_id=query.member_id)
+
+
+@command_handler
+@service
+class UpdateAgentHandler(CommandHandler[UpdateAgent, Agent]):
+    def __init__(self, devices: DeviceService) -> None:
+        super().__init__()
+        self._devices = devices
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateAgent) -> Agent:
+        return await self._devices.update_agent(
+            command.principal,
+            command.agent_id,
+            based_on=command.based_on,
+            label=command.label,
+            capabilities=list(command.capabilities) if command.capabilities is not None else None,
+            surfaces=list(command.surfaces) if command.surfaces is not None else None,
+        )
+
+
+@query_handler
+@service
+class ListDevicesHandler(QueryHandler[ListDevices, Page[Device]]):
+    def __init__(self, devices: DeviceService) -> None:
+        super().__init__()
+        self._devices = devices
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListDevices) -> Page[Device]:
+        return await self._devices.list(query.principal, query.page, member_id=query.member_id, status=query.status)
+
+
+@query_handler
+@service
+class GetDeviceHandler(QueryHandler[GetDevice, Device]):
+    def __init__(self, devices: DeviceService) -> None:
+        super().__init__()
+        self._devices = devices
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetDevice) -> Device:
+        return await self._devices.get(query.principal, query.device_id)
+
+
+@command_handler
+@service
+class UpdateDeviceHandler(CommandHandler[UpdateDevice, Device]):
+    def __init__(self, devices: DeviceService) -> None:
+        super().__init__()
+        self._devices = devices
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: UpdateDevice) -> Device:
+        return await self._devices.rename(
+            command.principal, command.device_id, based_on=command.based_on, name=command.name
+        )
+
+
+@command_handler
+@service
+class RevokeDeviceHandler(CommandHandler[RevokeDevice, Device]):
+    def __init__(self, devices: DeviceService) -> None:
+        super().__init__()
+        self._devices = devices
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RevokeDevice) -> Device:
+        return await self._devices.revoke(
+            command.principal, command.device_id, lost=command.lost, reason=command.reason
+        )
+
+
+@query_handler
+@service
+class ListTokensHandler(QueryHandler[ListTokens, Page[Token]]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListTokens) -> Page[Token]:
+        return await self._tokens.list_tokens(query.principal, query.page, device_id=query.device_id, kind=query.kind)
+
+
+@command_handler
+@service
+class RevokeTokenHandler(CommandHandler[RevokeToken, Token]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RevokeToken) -> Token:
+        return await self._tokens.revoke(
+            command.principal,
+            command.token_id,
+            reason=command.reason,
+            compromised=command.compromised,
+            usable_from=command.usable_from,
+        )
+
+
+@command_handler
+@service
+class RotateTokenHandler(CommandHandler[RotateToken, TokenSecret]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RotateToken) -> TokenSecret:
+        return await self._tokens.rotate_current(command.principal)
+
+
+@command_handler
+@service
+class CreateConnectorTokenHandler(CommandHandler[CreateConnectorToken, TokenSecret]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: CreateConnectorToken) -> TokenSecret:
+        return await self._tokens.create_connector_token(
+            command.principal, name=command.name, scopes=command.scopes, project_ids=command.project_ids
+        )
+
+
+@command_handler
+@service
+class ReissueTokenHandler(CommandHandler[ReissueToken, TokenSecret]):
+    def __init__(self, tokens: TokenService) -> None:
+        super().__init__()
+        self._tokens = tokens
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ReissueToken) -> TokenSecret:
+        return await self._tokens.reissue(command.principal, command.token_id)
+
+
+# -- the device flow (RFC 8628) --------------------------------------------------------------------------------------
+
+
+@command_handler
+@service
+class RequestDeviceCodeHandler(CommandHandler[RequestDeviceCode, DeviceCode]):
+    def __init__(self, logins: DeviceLoginService) -> None:
+        super().__init__()
+        self._logins = logins
+
+    async def do_handle(self, command: RequestDeviceCode) -> DeviceCode:
+        async def work() -> DeviceCode:
+            return await self._logins.request_code(
+                device_name=command.device_name,
+                platform=command.platform,
+                install_id_hash_hex=command.install_id_hash,
+                network=command.network,
+                os_version=command.os_version,
+                organization=command.organization,
+                purpose=command.purpose,
+            )
+
+        return await _in_unit(TransactionSettings.resolver(command.request_id), work)
+
+
+@command_handler
+@service
+class PollDeviceTokenHandler(CommandHandler[PollDeviceToken, IssuedDeviceToken]):
+    """The poll's state (slow down, expiry) commits in the resolver unit before any error answer; the token is
+    issued in a unit of the approving organization."""
+
+    def __init__(self, logins: DeviceLoginService) -> None:
+        super().__init__()
+        self._logins = logins
+
+    async def do_handle(self, command: PollDeviceToken) -> IssuedDeviceToken:
+        authorization, answer = await _in_unit(
+            TransactionSettings.resolver(command.request_id), lambda: self._logins.poll(command.device_code)
+        )
+        if answer is not PollAnswer.ISSUE or authorization.approved_org_id is None:
+            raise oauth_error_for(answer if answer is not PollAnswer.ISSUE else PollAnswer.AUTHORIZATION_PENDING)
+        code_hash = hash_device_code(command.device_code)
+        return await _in_unit(
+            TransactionSettings(authorization.approved_org_id, authorization.approved_member_id, command.request_id),
+            lambda: self._logins.issue(code_hash),
+        )
+
+
+@query_handler
+@service
+class GetDeviceApprovalHandler(QueryHandler[GetDeviceApproval, ApprovalView]):
+    def __init__(self, logins: DeviceLoginService) -> None:
+        super().__init__()
+        self._logins = logins
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetDeviceApproval) -> ApprovalView:
+        authorization, reused, proposed = await self._logins.approval_view(query.principal, query.user_code)
+        return ApprovalView(authorization, proposed, reused)
+
+
+@command_handler
+@service
+class ApproveDeviceHandler(CommandHandler[ApproveDevice, None]):
+    def __init__(self, logins: DeviceLoginService, console_sessions: ConsoleSessionStore) -> None:
+        super().__init__()
+        self._logins = logins
+        self._console_sessions = console_sessions
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ApproveDevice) -> None:
+        principal = command.principal
+        if principal.console_session_id is None:
+            raise Forbidden("Device logins are approved in the console.")
+        session = await self._console_sessions.get(principal.org_id, principal.console_session_id)
+        if session is None:
+            raise Unauthorized("The console session ended; sign in again.")
+        await self._logins.decide(
+            principal,
+            entered=command.user_code,
+            approve=command.approve,
+            device_name=command.device_name,
+            signed_in_at=session.auth_time,
+        )
+
+
+# -- the console sign-in through the backend for frontend ------------------------------------------------------------
+
+
+@command_handler
+@service
+class StartConsoleLoginHandler(CommandHandler[StartConsoleLogin, str]):
+    def __init__(self, logins: ConsoleLoginService) -> None:
+        super().__init__()
+        self._logins = logins
+
+    async def do_handle(self, command: StartConsoleLogin) -> str:
+        return await _in_unit(
+            TransactionSettings.resolver(command.request_id),
+            lambda: self._logins.start(command.return_to, step_up=command.step_up),
+        )
+
+
+@command_handler
+@service
+class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInView]):
+    """The attempt is taken (single use) in a resolver unit that commits even when the sign-in fails later; the
+    provider's code exchange runs outside any unit; the member and session are written in the organization's."""
+
+    def __init__(
+        self,
+        logins: ConsoleLoginService,
+        organizations: OrganizationRepository,
+        console_sessions: ConsoleSessionStore,
+    ) -> None:
+        super().__init__()
+        self._logins = logins
+        self._organizations = organizations
+        self._console_sessions = console_sessions
+
+    async def do_handle(self, command: CompleteConsoleLogin) -> SignedInView:
+        code, state = validate_callback(command.code, command.state, None)
+        resolver = TransactionSettings.resolver(command.request_id)
+        attempt = await _in_unit(resolver, lambda: self._logins.take_attempt(state))
+        claims = await self._logins.redeem(attempt, code)
+        organizations = await _in_unit(resolver, self._organizations.list_ids, read_only=True)
+        if len(organizations) != 1:
+            raise Forbidden("This deployment has no single organization to sign in to.", slug=ProblemType.ACCESS_DENIED)
+        org_id = organizations[0]
+        replaces = None
+        if command.replaces_cookie and command.replaces_cookie.isascii() and 20 <= len(command.replaces_cookie) <= 200:
+            cookie_hash = secret_hash(command.replaces_cookie)
+            found = await _in_unit(resolver, lambda: self._console_sessions.resolve(cookie_hash), read_only=True)
+            replaces = found[1] if found is not None and found[0] == org_id else None
+
+        async def sign_in() -> SignedInView:
+            signed = await self._logins.sign_in(org_id, attempt, claims, replaces=replaces)
+            return SignedInView(signed.cookie, signed.csrf, signed.return_to, signed.session.expires_at)
+
+        return await _in_unit(TransactionSettings.system(org_id, command.request_id), sign_in)
+
+
+@command_handler
+@service
+class EndConsoleSessionHandler(CommandHandler[EndConsoleSession, None]):
+    def __init__(self, logins: ConsoleLoginService, console_sessions: ConsoleSessionStore) -> None:
+        super().__init__()
+        self._logins = logins
+        self._console_sessions = console_sessions
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: EndConsoleSession) -> None:
+        principal = command.principal
+        if principal.console_session_id is None:
+            raise Forbidden("Only a console session signs out here.")
+        session = await self._console_sessions.get(principal.org_id, principal.console_session_id)
+        if session is not None:
+            await self._logins.logout(session)

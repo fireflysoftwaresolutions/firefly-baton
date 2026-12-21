@@ -5,13 +5,14 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
-from baton_server.identity.application.ports import Delegation, ResolvedToken, ServiceAccount
+from baton_server.identity.application.ports import Delegation, MergeCounts, ResolvedToken, ServiceAccount
 from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
-from baton_server.identity.domain.devices import Device
+from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, MemberStatus, Organization
+from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 
@@ -25,6 +26,12 @@ class MemoryIdentity:
         self.service_accounts: dict[uuid.UUID, ServiceAccount] = {}
         self.console: dict[uuid.UUID, ConsoleSession] = {}
         self.authorizations: dict[uuid.UUID, DeviceAuthorization] = {}
+        self.delegations: dict[uuid.UUID, Delegation] = {}
+        self.teams: dict[uuid.UUID, Team] = {}
+        self.memberships: dict[tuple[uuid.UUID, uuid.UUID], TeamMembership] = {}
+        self.invitations: dict[uuid.UUID, Invitation] = {}
+        self.agents: dict[uuid.UUID, Agent] = {}
+        self.watermarks: dict[tuple[uuid.UUID, str], dt.datetime] = {}
         self.resolve_calls = 0
         self.notified: list[uuid.UUID] = []
         self.uses: list[uuid.UUID] = []
@@ -42,6 +49,9 @@ class Organizations:
 
     async def count(self) -> int:
         return len(self.state.organizations)
+
+    async def list_ids(self) -> Sequence[uuid.UUID]:
+        return sorted(self.state.organizations)
 
     async def add(self, organization: Organization) -> None:
         self.state.organizations[organization.id] = organization
@@ -68,11 +78,23 @@ class Members:
             None,
         )
 
+    async def find_by_email_sha256(self, org_id: uuid.UUID, digest: bytes) -> Member | None:
+        import hashlib
+
+        return next(
+            (
+                m
+                for m in self.state.members.values()
+                if m.org_id == org_id
+                and m.active
+                and m.email is not None
+                and hashlib.sha256(m.email.strip().lower().encode()).digest() == digest
+            ),
+            None,
+        )
+
     async def find_by_email(self, org_id: uuid.UUID, email: str) -> Member | None:
         return next((m for m in self.state.members.values() if m.org_id == org_id and m.email == email), None)
-
-    async def find_by_runner_subject(self, org_id: uuid.UUID, environment_id: uuid.UUID, subject: str) -> Member | None:
-        return None
 
     async def add(self, member: Member) -> None:
         self.state.members[member.id] = member
@@ -80,14 +102,36 @@ class Members:
     async def save(self, member: Member, based_on: int) -> None:
         self.state.members[member.id] = member
 
+    async def count_active_people(self, org_id: uuid.UUID) -> int:
+        return sum(
+            1 for m in self.state.members.values() if m.org_id == org_id and m.active and m.kind.value == "person"
+        )
+
     async def count_active_admins(self, org_id: uuid.UUID) -> int:
         return sum(
             1 for m in self.state.members.values() if m.org_id == org_id and m.org_role.value == "admin" and m.active
         )
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest, *, status: str | None = None) -> Page[Member]:
-        rows = [m for m in self.state.members.values() if m.org_id == org_id]
-        return page_of(rows[: page.limit + 1], page, lambda row: Cursor(None, row.id))
+    async def get_many(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Member]:
+        return {m.id: m for m in self.state.members.values() if m.org_id == org_id and m.id in member_ids}
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        status: str | None = None,
+        team_id: uuid.UUID | None = None,
+        name_prefix: str | None = None,
+    ) -> Page[Member]:
+        rows = [
+            m
+            for m in self.state.members.values()
+            if m.org_id == org_id
+            and (status is None or m.status.value == status)
+            and (name_prefix is None or m.display_name.casefold().startswith(name_prefix.casefold()))
+        ]
+        return page_of(rows[: page.limit + 1], page, lambda row: Cursor((None,), row.id))
 
     async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
         return {m.id: m.display_name for m in self.state.members.values() if m.id in member_ids}
@@ -99,6 +143,9 @@ class Devices:
 
     async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None:
         return self.state.devices.get(device_id)
+
+    async def get_many(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Device]:
+        return {d.id: d for d in self.state.devices.values() if d.id in device_ids}
 
     async def find_by_install(self, org_id: uuid.UUID, member_id: uuid.UUID, install_id_hash: bytes) -> Device | None:
         return next(
@@ -113,9 +160,6 @@ class Devices:
     async def find_connector(self, org_id: uuid.UUID, member_id: uuid.UUID, client_id: str) -> Device | None:
         return next((d for d in self.state.devices.values() if d.mcp_client_id == client_id), None)
 
-    async def find_cloud(self, org_id: uuid.UUID, member_id: uuid.UUID, environment_id: uuid.UUID) -> Device | None:
-        return next((d for d in self.state.devices.values() if d.runner_environment_id == environment_id), None)
-
     async def count_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
         return sum(1 for d in self.state.devices.values() if d.member_id == member_id)
 
@@ -125,9 +169,20 @@ class Devices:
     async def save(self, device: Device, based_on: int) -> None:
         self.state.devices[device.id] = device
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Device]:
-        rows = list(self.state.devices.values())
-        return page_of(rows[: page.limit + 1], page, lambda row: Cursor(None, row.id))
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None = None,
+        status: str | None = None,
+    ) -> Page[Device]:
+        rows = [
+            d
+            for d in self.state.devices.values()
+            if (member_id is None or d.member_id == member_id) and (status is None or d.status.value == status)
+        ]
+        return page_of(rows[: page.limit + 1], page, lambda row: Cursor((None,), row.id))
 
     async def touch(self, org_id: uuid.UUID, device_id: uuid.UUID, at: dt.datetime) -> None:
         self.state.devices[device_id].last_seen_at = at
@@ -173,6 +228,8 @@ class Tokens:
         device_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
         member_id: uuid.UUID | None = None,
+        service_account_id: uuid.UUID | None = None,
+        delegation_id: uuid.UUID | None = None,
     ) -> Sequence[Token]:
         revoked = []
         for token in self.state.tokens.values():
@@ -182,16 +239,33 @@ class Tokens:
                 (device_id and token.device_id == device_id)
                 or (session_id and token.session_id == session_id)
                 or (member_id and token.subject_member_id == member_id)
+                or (
+                    service_account_id
+                    and service_account_id in (token.subject_service_account_id, token.actor_service_account_id)
+                )
+                or (delegation_id and token.delegation_id == delegation_id)
             ):
                 token.revoked_at, token.revoked_reason = at, reason
                 revoked.append(token)
         return revoked
 
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None, kind: TokenKind | None = None
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None = None,
+        kind: TokenKind | None = None,
+        device_id: uuid.UUID | None = None,
     ) -> Page[Token]:
-        rows = [t for t in self.state.tokens.values() if member_id is None or t.subject_member_id == member_id]
-        return page_of(rows[: page.limit + 1], page, lambda row: Cursor(None, row.id))
+        rows = [
+            t
+            for t in self.state.tokens.values()
+            if (member_id is None or t.subject_member_id == member_id)
+            and (kind is None or t.kind is kind)
+            and (device_id is None or t.device_id == device_id)
+        ]
+        return page_of(rows[: page.limit + 1], page, lambda row: Cursor((None,), row.id))
 
     async def record_use(
         self, org_id: uuid.UUID, token_id: uuid.UUID, at: dt.datetime, expires_at: dt.datetime
@@ -215,6 +289,11 @@ class ServiceAccounts:
 
     async def get(self, org_id: uuid.UUID, service_account_id: uuid.UUID) -> ServiceAccount | None:
         return self.state.service_accounts.get(service_account_id)
+
+    async def get_many(
+        self, org_id: uuid.UUID, service_account_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ServiceAccount]:
+        return {a.id: a for a in self.state.service_accounts.values() if a.id in service_account_ids}
 
     async def add(self, account: ServiceAccount) -> None:
         self.state.service_accounts[account.id] = account
@@ -296,21 +375,170 @@ def active_member(org_id: uuid.UUID, member_id: uuid.UUID, now: dt.datetime, rol
 
 
 class Delegations:
-    """No delegations exist in these tests."""
+    def __init__(self, state: MemoryIdentity | None = None) -> None:
+        self.state = state or MemoryIdentity()
 
     async def get(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None:
-        return None
+        return self.state.delegations.get(delegation_id)
 
     async def add(self, delegation: Delegation) -> None:
-        raise AssertionError("not used")
+        self.state.delegations[delegation.id] = delegation
 
     async def revoke(self, org_id: uuid.UUID, delegation_id: uuid.UUID, at: dt.datetime) -> bool:
-        return False
+        delegation = self.state.delegations.get(delegation_id)
+        if delegation is None:
+            return False
+        delegation.revoked_at = delegation.revoked_at or at
+        return True
 
     async def revoke_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime) -> Sequence[uuid.UUID]:
-        return []
+        ended = [d.id for d in self.state.delegations.values() if d.member_id == member_id and d.revoked_at is None]
+        for delegation_id in ended:
+            self.state.delegations[delegation_id].revoked_at = at
+        return ended
 
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None = None,
+        service_account_id: uuid.UUID | None = None,
     ) -> Page[Delegation]:
-        return Page([], None)
+        rows = [
+            d
+            for d in self.state.delegations.values()
+            if (member_id is None or d.member_id == member_id)
+            and (service_account_id is None or d.service_account_id == service_account_id)
+        ]
+        return Page(rows, None)
+
+
+class Teams:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None:
+        return self.state.teams.get(team_id)
+
+    async def add(self, team: Team) -> None:
+        self.state.teams[team.id] = team
+
+    async def save(self, team: Team, based_on: int) -> None:
+        self.state.teams[team.id] = team
+
+    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Team]:
+        return Page(sorted(self.state.teams.values(), key=lambda team: (team.name, str(team.id))), None)
+
+    async def put_member(self, org_id: uuid.UUID, membership: TeamMembership) -> None:
+        self.state.memberships[(membership.team_id, membership.member_id)] = membership
+
+    async def remove_member(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        return self.state.memberships.pop((team_id, member_id), None) is not None
+
+    async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]:
+        return [m for m in self.state.memberships.values() if m.member_id == member_id]
+
+    async def members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamMembership]:
+        return [m for m in self.state.memberships.values() if m.team_id == team_id]
+
+    async def membership(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> TeamMembership | None:
+        return self.state.memberships.get((team_id, member_id))
+
+
+class Invitations:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def get(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> Invitation | None:
+        return self.state.invitations.get(invitation_id)
+
+    async def find_open_for(
+        self, org_id: uuid.UUID, *, email: str | None, issuer: str, subject: str
+    ) -> Invitation | None:
+        return next(
+            (i for i in self.state.invitations.values() if i.accepted_at is None and email and i.email == email), None
+        )
+
+    async def add(self, invitation: Invitation) -> None:
+        self.state.invitations[invitation.id] = invitation
+
+    async def accept(self, org_id: uuid.UUID, invitation_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime) -> bool:
+        invitation = self.state.invitations[invitation_id]
+        if invitation.accepted_at is not None:
+            return False
+        invitation.accepted_at, invitation.member_id = at, member_id
+        return True
+
+    async def list_open(self, org_id: uuid.UUID, page: PageRequest) -> Page[Invitation]:
+        return Page([i for i in self.state.invitations.values() if i.accepted_at is None], None)
+
+    async def delete(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> bool:
+        return self.state.invitations.pop(invitation_id, None) is not None
+
+
+class Agents:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def get(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> Agent | None:
+        return self.state.agents.get(agent_id)
+
+    async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]:
+        return {a.id: a for a in self.state.agents.values() if a.id in agent_ids}
+
+    async def find(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_id: uuid.UUID | None,
+        service_account_id: uuid.UUID | None,
+        host_kind: str,
+        label: str,
+    ) -> Agent | None:
+        return next(
+            (
+                a
+                for a in self.state.agents.values()
+                if (a.member_id, a.service_account_id, a.host_kind, a.label)
+                == (member_id, service_account_id, host_kind, label)
+            ),
+            None,
+        )
+
+    async def add(self, agent: Agent) -> None:
+        self.state.agents[agent.id] = agent
+
+    async def save(self, agent: Agent, based_on: int) -> None:
+        self.state.agents[agent.id] = agent
+
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
+        return Page([a for a in self.state.agents.values() if member_id is None or a.member_id == member_id], None)
+
+
+class Watermarks:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    async def put(self, org_id: uuid.UUID, member_id: uuid.UUID, mcp_client_id: str, not_before: dt.datetime) -> None:
+        key = (member_id, mcp_client_id)
+        known = self.state.watermarks.get(key)
+        self.state.watermarks[key] = max(known, not_before) if known is not None else not_before
+
+    async def not_before(self, org_id: uuid.UUID, member_id: uuid.UUID, mcp_client_id: str) -> dt.datetime | None:
+        return self.state.watermarks.get((member_id, mcp_client_id))
+
+
+class References:
+    """Placeholder references: counts set by the test, moves recorded."""
+
+    def __init__(self, counts: MergeCounts | None = None) -> None:
+        self.counts = counts or MergeCounts(imported_records=3, items=2)
+        self.moves: list[tuple[uuid.UUID, uuid.UUID]] = []
+
+    async def count(self, org_id: uuid.UUID, placeholder_id: uuid.UUID) -> MergeCounts:
+        return self.counts
+
+    async def move(self, org_id: uuid.UUID, placeholder_id: uuid.UUID, into_id: uuid.UUID) -> MergeCounts:
+        self.moves.append((placeholder_id, into_id))
+        return self.counts

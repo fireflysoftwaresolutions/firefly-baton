@@ -1,0 +1,395 @@
+"""Identity's commands and queries on pyfly's buses, shared by REST and MCP (R11.3).
+
+Each carries the caller first (none for the public device flow and console sign-in); the controller builds it from
+the request with ids already decoded from their TypeIDs. Versioned writes carry ``based_on``, the version of
+``If-Match``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+from pyfly.cqrs import Command, Query
+
+from baton_server.identity.application.accounts import DelegationView
+from baton_server.identity.application.device_login import DeviceCode, IssuedDeviceToken
+from baton_server.identity.application.outbound import ClientNetwork
+from baton_server.identity.application.people import MergePreview, TeamView
+from baton_server.identity.application.ports import MergeCounts
+from baton_server.identity.application.tokens import TokenSecret
+from baton_server.identity.application.views import ApprovalView, MeView, SignedInView
+from baton_server.identity.domain.accounts import Delegation, ServiceAccount
+from baton_server.identity.domain.devices import Agent, Device
+from baton_server.identity.domain.organization import Member, Organization
+from baton_server.identity.domain.teams import Invitation, Team, TeamMembership, TeamRole
+from baton_server.identity.domain.tokens import Token, TokenKind
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
+
+__all__ = ["MergeCounts"]
+
+# -- the caller and the organization ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GetMe(Query[MeView]):
+    principal: Principal
+    csrf: str | None = None
+    """The console's CSRF cookie as the request sent it; answered back only when it matches the session."""
+
+
+@dataclass(frozen=True)
+class GetOrganization(Query[Organization]):
+    principal: Principal
+
+
+@dataclass(frozen=True)
+class UpdateOrganization(Command[Organization]):
+    principal: Principal
+    based_on: int | None
+    reason: str
+    name: str | None = None
+    retention_months: int | None = None
+    stale_end_minutes: int | None = None
+    idle_after_minutes: int | None = None
+    member_auto_join_group: str | None = None
+    member_auto_join_group_given: bool = False
+    surfaces: Mapping[Surface, bool] = field(default_factory=dict[Surface, bool])
+    legal_hold: bool | None = None
+    legal_hold_reason: str | None = None
+    privacy_notice: Mapping[str, str] | None = None
+
+
+# -- teams -----------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListTeams(Query[Page[Team]]):
+    principal: Principal
+    page: PageRequest
+
+
+@dataclass(frozen=True)
+class GetTeam(Query[TeamView]):
+    principal: Principal
+    team_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class CreateTeam(Command[TeamView]):
+    principal: Principal
+    name: str
+
+
+@dataclass(frozen=True)
+class UpdateTeam(Command[TeamView]):
+    principal: Principal
+    team_id: uuid.UUID
+    based_on: int | None
+    name: str | None = None
+    archived: bool | None = None
+
+
+@dataclass(frozen=True)
+class AddTeamMember(Command[TeamMembership]):
+    principal: Principal
+    team_id: uuid.UUID
+    member_id: uuid.UUID
+    role: TeamRole
+
+
+@dataclass(frozen=True)
+class RemoveTeamMember(Command[None]):
+    principal: Principal
+    team_id: uuid.UUID
+    member_id: uuid.UUID
+
+
+# -- members and invitations -----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListMembers(Query[Page[Member]]):
+    principal: Principal
+    page: PageRequest
+    status: str | None = None
+    team_id: uuid.UUID | None = None
+    name_prefix: str | None = None
+
+
+@dataclass(frozen=True)
+class GetMember(Query[Member]):
+    principal: Principal
+    member_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UpdateMember(Command[Member]):
+    principal: Principal
+    member_id: uuid.UUID
+    based_on: int | None
+    org_role: OrgRole | None = None
+    display_name: str | None = None
+    time_zone: str | None = None
+
+
+@dataclass(frozen=True)
+class DeactivateMember(Command[Member]):
+    principal: Principal
+    member_id: uuid.UUID
+    reason: str
+    successor_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class ReactivateMember(Command[Member]):
+    principal: Principal
+    member_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class PreviewMemberMerge(Query[MergePreview]):
+    principal: Principal
+    member_id: uuid.UUID
+    into_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class MergeMember(Command[Member]):
+    principal: Principal
+    member_id: uuid.UUID
+    into_id: uuid.UUID
+    reason: str
+
+
+@dataclass(frozen=True)
+class ListInvitations(Query[Page[Invitation]]):
+    principal: Principal
+    page: PageRequest
+
+
+@dataclass(frozen=True)
+class CreateInvitation(Command[Invitation]):
+    principal: Principal
+    email: str
+    org_role: OrgRole = OrgRole.MEMBER
+    team_id: uuid.UUID | None = None
+    team_role: TeamRole | None = None
+
+
+@dataclass(frozen=True)
+class DeleteInvitation(Command[None]):
+    principal: Principal
+    invitation_id: uuid.UUID
+
+
+# -- service accounts and delegations --------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListServiceAccounts(Query[Page[ServiceAccount]]):
+    principal: Principal
+    page: PageRequest
+
+
+@dataclass(frozen=True)
+class CreateServiceAccount(Command[ServiceAccount]):
+    principal: Principal
+    name: str
+
+
+@dataclass(frozen=True)
+class UpdateServiceAccount(Command[ServiceAccount]):
+    principal: Principal
+    service_account_id: uuid.UUID
+    based_on: int | None
+    active: bool
+    reason: str
+
+
+@dataclass(frozen=True)
+class CreateServiceAccountToken(Command[TokenSecret]):
+    principal: Principal
+    service_account_id: uuid.UUID
+    scopes: frozenset[Scope]
+    expires_in_days: int
+    project_ids: frozenset[uuid.UUID] | None = None
+
+
+@dataclass(frozen=True)
+class ListDelegations(Query[Page[Delegation]]):
+    principal: Principal
+    page: PageRequest
+
+
+@dataclass(frozen=True)
+class CreateDelegation(Command[DelegationView]):
+    principal: Principal
+    service_account_id: uuid.UUID
+    scopes: frozenset[Scope]
+    project_ids: frozenset[uuid.UUID]
+    expires_in_days: int
+
+
+@dataclass(frozen=True)
+class RevokeDelegation(Command[DelegationView]):
+    principal: Principal
+    delegation_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class CreateDelegatedToken(Command[TokenSecret]):
+    principal: Principal
+    delegation_id: uuid.UUID
+
+
+# -- agents, devices and tokens --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListAgents(Query[Page[Agent]]):
+    principal: Principal
+    page: PageRequest
+    member_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class UpdateAgent(Command[Agent]):
+    principal: Principal
+    agent_id: uuid.UUID
+    based_on: int | None
+    label: str | None = None
+    capabilities: tuple[str, ...] | None = None
+    surfaces: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ListDevices(Query[Page[Device]]):
+    principal: Principal
+    page: PageRequest
+    member_id: uuid.UUID | None = None
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class GetDevice(Query[Device]):
+    principal: Principal
+    device_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class UpdateDevice(Command[Device]):
+    principal: Principal
+    device_id: uuid.UUID
+    based_on: int | None
+    name: str
+
+
+@dataclass(frozen=True)
+class RevokeDevice(Command[Device]):
+    principal: Principal
+    device_id: uuid.UUID
+    reason: str
+    lost: bool = False
+
+
+@dataclass(frozen=True)
+class ListTokens(Query[Page[Token]]):
+    principal: Principal
+    page: PageRequest
+    device_id: uuid.UUID | None = None
+    kind: TokenKind | None = None
+
+
+@dataclass(frozen=True)
+class RevokeToken(Command[Token]):
+    principal: Principal
+    token_id: uuid.UUID
+    reason: str
+    compromised: bool = False
+    usable_from: dt.datetime | None = None
+
+
+@dataclass(frozen=True)
+class RotateToken(Command[TokenSecret]):
+    principal: Principal
+
+
+@dataclass(frozen=True)
+class CreateConnectorToken(Command[TokenSecret]):
+    principal: Principal
+    name: str
+    scopes: frozenset[Scope]
+    project_ids: frozenset[uuid.UUID] | None = None
+
+
+@dataclass(frozen=True)
+class ReissueToken(Command[TokenSecret]):
+    """A replay of a token-issuing call under the same key (D54): revoke the token issued then, issue a successor."""
+
+    principal: Principal
+    token_id: uuid.UUID
+
+
+# -- the device flow (RFC 8628) --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RequestDeviceCode(Command[DeviceCode]):
+    request_id: str
+    device_name: str
+    platform: str
+    install_id_hash: str
+    network: ClientNetwork
+    os_version: str | None = None
+    organization: str | None = None
+    purpose: str = "device"
+
+
+@dataclass(frozen=True)
+class PollDeviceToken(Command[IssuedDeviceToken]):
+    request_id: str
+    device_code: str
+
+
+@dataclass(frozen=True)
+class GetDeviceApproval(Query[ApprovalView]):
+    principal: Principal
+    user_code: str
+
+
+@dataclass(frozen=True)
+class ApproveDevice(Command[None]):
+    principal: Principal
+    user_code: str
+    approve: bool
+    device_name: str | None = None
+
+
+# -- the console sign-in through the backend for frontend ------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StartConsoleLogin(Command[str]):
+    """Answers the provider URL to redirect to."""
+
+    request_id: str
+    return_to: str | None = None
+    step_up: bool = False
+
+
+@dataclass(frozen=True)
+class CompleteConsoleLogin(Command[SignedInView]):
+    request_id: str
+    code: str
+    state: str
+    replaces_cookie: str | None = None
+    """The live console cookie of a step-up sign-in, whose session the new one replaces."""
+
+
+@dataclass(frozen=True)
+class EndConsoleSession(Command[None]):
+    principal: Principal

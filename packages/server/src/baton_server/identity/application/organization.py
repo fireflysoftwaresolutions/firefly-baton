@@ -1,5 +1,5 @@
-"""The organization, its members and agents: settings and surface switches with step-up (C-BE-08), bootstrap
-(C-BE-09), roles and the last admin, agent registration on a first session (R1.3), runner token exchange (C-BE-10)."""
+"""The organization and its directory: settings and surface switches with step-up (C-BE-08, D31), bootstrap
+(C-BE-09), member and team lookups for other contexts, and agent registration on a first session (R1.3)."""
 
 from __future__ import annotations
 
@@ -7,43 +7,31 @@ import datetime as dt
 import re
 import unicodedata
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from pyfly.container import service
 
 from baton_server.identity.application.authentication import require_step_up
-from baton_server.identity.application.outbound import WorkloadTokenVerifier
 from baton_server.identity.application.ports import (
     AgentRepository,
-    DeviceRepository,
-    Invitation,
     InvitationRepository,
     MemberRepository,
     OrganizationRepository,
-    RunnerEnvironmentRepository,
-    Team,
     TeamRepository,
-    TokenStore,
 )
-from baton_server.identity.domain.devices import Agent, Device
-from baton_server.identity.domain.organization import (
-    Member,
-    MemberStatus,
-    Organization,
-    TeamRole,
-    require_bootstrap_allowed,
-)
-from baton_server.identity.domain.runners import RunnerEnvironment, check_workload_claims
-from baton_server.identity.domain.tokens import AGENT_SCOPES, TokenKind, generate_token, new_token
+from baton_server.identity.domain.devices import Agent
+from baton_server.identity.domain.organization import MemberStatus, Organization, require_bootstrap_allowed
+from baton_server.identity.domain.teams import Invitation, Team, TeamRole
 from baton_server.journal.application.api import Journal
-from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, Unauthorized, ValidationFailed
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
+from baton_server.shared.kernel.versions import require_version
 
 BOOTSTRAP_INVITATION_LIFETIME = dt.timedelta(days=30)
 _HANDLE_SEPARATORS = re.compile(r"[\W_]+")
@@ -108,12 +96,11 @@ class OrganizationService:
         surfaces: Mapping[Surface, bool] | None = None,
         legal_hold: bool | None = None,
         legal_hold_reason: str | None = None,
+        privacy_notice: Mapping[str, str] | None = None,
     ) -> Organization:
         """``updateOrganization``: admin with step-up; surface switches and settings each journaled."""
         require_step_up(principal, await self._clock.now())
         organization = await self.get(principal)
-        from baton_server.shared.kernel.versions import require_version
-
         require_version(organization.version, based_on)
         previous = organization.version
         events = organization.change(
@@ -126,6 +113,7 @@ class OrganizationService:
             surfaces=dict(surfaces or {}),
             legal_hold=legal_hold,
             legal_hold_reason=legal_hold_reason,
+            privacy_notice=dict(privacy_notice) if privacy_notice is not None else None,
             author_member_id=principal.member_id,
         )
         if events:
@@ -174,14 +162,13 @@ class OrganizationService:
         return organization, invitation
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, MemberSummary]:
-        found: dict[uuid.UUID, MemberSummary] = {}
-        for member_id in dict.fromkeys(member_ids):
-            member = await self._members.get(org_id, member_id)
-            if member is not None:
-                found[member_id] = MemberSummary(
-                    member.id, member.display_name, handle_of(member.display_name), member.status
-                )
-        return found
+        if not member_ids:
+            return {}
+        found = await self._members.get_many(org_id, set(member_ids))
+        return {
+            member_id: MemberSummary(member.id, member.display_name, handle_of(member.display_name), member.status)
+            for member_id, member in found.items()
+        }
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, TeamRole]:
         return {
@@ -224,12 +211,10 @@ class OrganizationService:
             page = PageRequest.of(500, chunk.next_cursor)
 
     async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
-        members: dict[uuid.UUID, uuid.UUID] = {}
-        for agent_id in dict.fromkeys(agent_ids):
-            agent = await self._agents.get(org_id, agent_id)
-            if agent is not None and agent.member_id is not None:
-                members[agent_id] = agent.member_id
-        return members
+        if not agent_ids:
+            return {}
+        found = await self._agents.get_many(org_id, set(agent_ids))
+        return {agent_id: agent.member_id for agent_id, agent in found.items() if agent.member_id is not None}
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]:
         agents: list[uuid.UUID] = []
@@ -272,107 +257,3 @@ class OrganizationService:
             principal.org_id, ChainRef.organization(principal.org_id), events, principal.attribution()
         )
         return agent, True
-
-
-@dataclass(frozen=True, slots=True)
-class RunnerToken:
-    secret: str
-    expires_in: int
-    device: Device
-    member: Member
-
-    def __repr__(self) -> str:
-        return f"RunnerToken(device={self.device.id})"
-
-
-class RunnerExchangeService:
-    """``exchangeToken`` (RFC 8693): a platform workload token from a mapped environment becomes a runner token."""
-
-    def __init__(
-        self,
-        environments: RunnerEnvironmentRepository,
-        members: MemberRepository,
-        devices: DeviceRepository,
-        tokens: TokenStore,
-        verifier: WorkloadTokenVerifier,
-        journal: Journal,
-        clock: DatabaseClock,
-    ) -> None:
-        self._environments = environments
-        self._members = members
-        self._devices = devices
-        self._tokens = tokens
-        self._verifier = verifier
-        self._journal = journal
-        self._clock = clock
-
-    async def candidates(self, subject_token: str) -> Sequence[RunnerEnvironment]:
-        """Resolver transaction: the environments mapped for the token's issuer (nothing is trusted yet)."""
-        issuer = self._verifier.unverified_issuer(subject_token)
-        if issuer is None:
-            raise Unauthorized("The workload token was not accepted.")
-        return await self._environments.find_for_issuer(issuer)
-
-    async def verify(
-        self, subject_token: str, environments: Sequence[RunnerEnvironment]
-    ) -> tuple[RunnerEnvironment, dt.datetime, str, str]:
-        """Outside any transaction: the JWKS fetch is a network call. Returns the environment, expiry, jti, member."""
-        now = await self._clock.now()
-        for environment in environments:
-            try:
-                header, claims = await self._verifier.verify(subject_token, environment)
-                identity = check_workload_claims(environment, header, claims, now=now)
-            except ValueError:
-                continue
-            return environment, identity.expires_at, identity.jti, identity.member_value
-        raise Unauthorized("The workload token was not accepted.")
-
-    async def exchange(
-        self, environment: RunnerEnvironment, *, expires_at: dt.datetime, jti: str, member_value: str
-    ) -> RunnerToken:
-        """In the environment's organization: single-use jti, the mapped member, the cloud device, the token."""
-        org_id = environment.org_id
-        if not await self._environments.use_token_id(org_id, environment.id, jti, expires_at):
-            raise Unauthorized("The workload token was used already.")
-        if environment.member_claim == "email":
-            member = await self._members.find_by_email(org_id, member_value)
-        else:
-            member = await self._members.find_by_runner_subject(org_id, environment.id, member_value)
-        if member is None or not member.active:
-            raise Forbidden("The workload token names no active member.")
-        now = await self._clock.now()
-        events = []
-        device = await self._devices.find_cloud(org_id, member.id, environment.id)
-        if device is None:
-            device, registered = Device.register_cloud(
-                org_id=org_id,
-                device_id=uuid7(),
-                member_id=member.id,
-                environment_id=environment.id,
-                environment_name=environment.name,
-                runner_platform=environment.platform,
-                now=now,
-            )
-            await self._devices.add(device)
-            events.extend(registered)
-        secret = generate_token(TokenKind.RUNNER)
-        token = new_token(
-            org_id=org_id,
-            token_id=uuid7(),
-            secret=secret,
-            scopes=AGENT_SCOPES,
-            now=now,
-            subject_member_id=member.id,
-            device_id=device.id,
-        )
-        await self._tokens.add(token)
-        events.append(token.issued_event())
-        attribution = Attribution(
-            org_id=org_id,
-            trust=TrustLevel.CLOUD_RUNNER,
-            member_id=member.id,
-            device_id=device.id,
-            device_label=DeviceLabel.RUNNER,
-        )
-        await self._journal.record(org_id, ChainRef.organization(org_id), events, attribution)
-        return RunnerToken(secret.plaintext, int((token.expires_at - now).total_seconds()), device, member)

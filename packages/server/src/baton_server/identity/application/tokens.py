@@ -12,8 +12,10 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from pyfly.container import service
+
 from baton_protocol.problems import ProblemType
-from baton_server.identity.application.authentication import revoke_family
+from baton_server.identity.application.authentication import require_step_up, revoke_family
 from baton_server.identity.application.ports import (
     DelegationRepository,
     DeviceRepository,
@@ -40,8 +42,8 @@ from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
-from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
-from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
+from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
@@ -58,6 +60,7 @@ class TokenSecret:
         return f"TokenSecret(token={self.token.id})"
 
 
+@service
 class TokenService:
     def __init__(
         self,
@@ -68,7 +71,7 @@ class TokenService:
         delegations: DelegationRepository,
         notifier: TokenRevocationNotifier,
         journal: Journal,
-        facts: FactBus,
+        facts: FactPublisher,
         clock: DatabaseClock,
     ) -> None:
         self._tokens = tokens
@@ -81,13 +84,13 @@ class TokenService:
         self._facts = facts
         self._clock = clock
 
-    async def _record(self, principal: Principal, events: Sequence[DomainEvent]) -> None:
+    async def _record(self, principal: Principal, events: Sequence[EntryDraft]) -> None:
         await self._journal.record(
             principal.org_id, ChainRef.organization(principal.org_id), events, principal.attribution()
         )
 
     async def _store(
-        self, principal: Principal, token: Token, secret: IssuedSecret, extra: Sequence[DomainEvent] = ()
+        self, principal: Principal, token: Token, secret: IssuedSecret, extra: Sequence[EntryDraft] = ()
     ) -> TokenSecret:
         await self._tokens.add(token)
         await self._record(principal, [*extra, token.issued_event()])
@@ -169,7 +172,7 @@ class TokenService:
         await self._record(
             principal,
             [
-                DomainEvent(
+                EntryDraft(
                     "token.rotated",
                     "token",
                     previous.id,
@@ -217,22 +220,24 @@ class TokenService:
         if token is None or not self._may_manage(principal, token):
             raise NotFound("token")
         now = await self._clock.now()
+        if not self._own(principal, token):
+            require_step_up(principal, now)
         if token.revoked_at is not None and token.revoked_reason is not RevocationReason.ROTATED:
             raise Conflict(ProblemType.TOKEN_REVOKED, "The token is already revoked.")
         revocation = (
             RevocationReason.COMPROMISED
             if compromised
-            else (RevocationReason.ADMIN if principal.member_id != token.subject_member_id else RevocationReason.LOGOUT)
+            else (RevocationReason.LOGOUT if self._own(principal, token) else RevocationReason.ADMIN)
         )
         reason_text = (TextField("reason", text, principal.member_id),)
         events = [
-            DomainEvent(event.type, event.subject_type, event.subject_id, event.payload, reason_text)
+            EntryDraft(event.type, event.subject_type, event.subject_id, event.payload, reason_text)
             for event in token.revoke(now, revocation)
         ]
         if compromised:
             start = usable_from or token.created_at
             events.append(
-                DomainEvent(
+                EntryDraft(
                     "token.compromise_reported",
                     "token",
                     token.id,
@@ -243,21 +248,35 @@ class TokenService:
         await self._notifier.token_revoked(principal.org_id, [token.id])
         await self._record(principal, events)
         if token.session_id is not None:
-            await self._facts.publish(SessionTokensRevoked(principal.org_id, (token.session_id,), revocation.value))
+            await self._facts.publish(
+                SessionTokensRevoked(org_id=principal.org_id, session_ids=(token.session_id,), reason=revocation.value)
+            )
         return token
 
     @staticmethod
-    def _may_manage(principal: Principal, token: Token) -> bool:
-        return principal.org_role is OrgRole.ADMIN or (
-            principal.member_id is not None and principal.member_id == token.subject_member_id
-        )
+    def _own(principal: Principal, token: Token) -> bool:
+        return principal.member_id is not None and principal.member_id == token.subject_member_id
 
-    async def list_tokens(self, principal: Principal, page: PageRequest) -> Page[Token]:
+    @classmethod
+    def _may_manage(cls, principal: Principal, token: Token) -> bool:
+        return principal.org_role is OrgRole.ADMIN or cls._own(principal, token)
+
+    async def list_tokens(
+        self,
+        principal: Principal,
+        page: PageRequest,
+        *,
+        device_id: uuid.UUID | None = None,
+        kind: TokenKind | None = None,
+    ) -> Page[Token]:
         """Own tokens; admins see all. Never with secrets."""
-        member = None if principal.org_role is OrgRole.ADMIN else principal.member_id
-        if member is None and principal.org_role is not OrgRole.ADMIN:
+        if principal.org_role is OrgRole.ADMIN:
+            member = None
+        elif principal.member_id is not None:
+            member = principal.member_id
+        else:
             raise Forbidden("Only members list tokens.")
-        return await self._tokens.list(principal.org_id, page, member_id=member)
+        return await self._tokens.list(principal.org_id, page, member_id=member, kind=kind, device_id=device_id)
 
     async def revoke_for_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
         """When a session ends its token ends with it (published to execution through the api)."""
@@ -282,7 +301,6 @@ class TokenService:
             org_id=principal.org_id,
             device_id=uuid7(),
             member_id=principal.member_id,
-            client_id=f"header:{uuid7()}",
             host="claude-ai",
             now=now,
             name=name,
@@ -310,7 +328,9 @@ class TokenService:
         project_ids: frozenset[uuid.UUID] | None,
         expires_in_days: int,
     ) -> TokenSecret:
-        """Scopes fixed at issue, never admin; only while the API tokens surface is on (C-BE-07)."""
+        """Scopes fixed at issue, never admin; only while the API tokens surface is on (C-BE-07); an admin with a fresh
+        sign-in or an admin token issues them (C-BE-08)."""
+        require_step_up(principal, await self._clock.now())
         organization = await self._organizations.get(principal.org_id)
         if organization is None:
             raise NotFound("organization")

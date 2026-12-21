@@ -1,27 +1,53 @@
-"""Ports of the identity context (layout.md, "Ports per aggregate"). The Database engineer implements them.
+"""Ports of the identity context (layout.md, "Ports per aggregate"). The Database engineer implements them as pyfly
+``@repository`` classes that name the port as an explicit base, so the container injects them by the port's type.
 
-Every method runs inside the open unit of work (``shared.kernel.transactions.UnitOfWork``) and uses its ambient
-transaction. ``save`` methods take the version the change was based on and raise ``StaleVersion`` when the row
-moved. Lookups that run before the organization is known (a presented token, a console cookie, a device code, a
-runner issuer, an organization slug) go through the security-definer resolvers of data-model.md.
+Every method runs inside the open pyfly unit and uses its session. ``save`` methods take the version the change was
+based on and raise ``StaleVersion`` when the row moved. Lookups that run before the organization is known (a
+presented token, a console cookie, a device code, an organization slug) go through the security-definer resolvers
+of data-model.md. The runner exchange and its environments are the next release (ADR 0041): no port here.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
 from baton_server.identity.domain.device_login import DeviceAuthorization
 from baton_server.identity.domain.devices import Agent, Device
-from baton_server.identity.domain.organization import Member, Organization, TeamRole
-from baton_server.identity.domain.runners import RunnerEnvironment
+from baton_server.identity.domain.organization import Member, Organization
+from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Scope
+
+__all__ = [
+    "AgentRepository",
+    "ConnectorRevocationStore",
+    "ConsoleSessionStore",
+    "Delegation",
+    "DelegationRepository",
+    "DeviceAuthorizationStore",
+    "DeviceRepository",
+    "Invitation",
+    "InvitationRepository",
+    "LoginAttemptStore",
+    "MemberRepository",
+    "MergeCounts",
+    "OrganizationRepository",
+    "PlaceholderReferences",
+    "ResolvedToken",
+    "ServiceAccount",
+    "ServiceAccountRepository",
+    "Team",
+    "TeamMembership",
+    "TeamRepository",
+    "TokenRevocationNotifier",
+    "TokenStore",
+]
 
 
 class OrganizationRepository(Protocol):
@@ -31,25 +57,13 @@ class OrganizationRepository(Protocol):
         ...
 
     async def count(self) -> int: ...
+    async def list_ids(self) -> Sequence[uuid.UUID]:
+        """Through ``baton_organizations``: every organization of the deployment (the console callback signs in to the
+        deployment's one organization)."""
+        ...
+
     async def add(self, organization: Organization) -> None: ...
     async def save(self, organization: Organization, based_on: int) -> None: ...
-
-
-@dataclass(frozen=True, slots=True)
-class Team:
-    org_id: uuid.UUID
-    id: uuid.UUID
-    name: str
-    created_at: dt.datetime
-    archived_at: dt.datetime | None = None
-    version: int = 1
-
-
-@dataclass(frozen=True, slots=True)
-class TeamMembership:
-    team_id: uuid.UUID
-    member_id: uuid.UUID
-    role: TeamRole
 
 
 class TeamRepository(Protocol):
@@ -61,43 +75,48 @@ class TeamRepository(Protocol):
     async def remove_member(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> bool: ...
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]: ...
     async def members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamMembership]: ...
+    async def membership(
+        self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID
+    ) -> TeamMembership | None: ...
 
 
 class MemberRepository(Protocol):
     async def get(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None: ...
+    async def get_many(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Member]:
+        """One query; unknown ids are left out."""
+        ...
+
     async def find_by_oidc(self, org_id: uuid.UUID, issuer: str, subject: str) -> Member | None: ...
     async def find_by_email(self, org_id: uuid.UUID, email: str) -> Member | None: ...
-    async def find_by_runner_subject(self, org_id: uuid.UUID, environment_id: uuid.UUID, subject: str) -> Member | None:
-        """The member an admin mapped to a runner token's ``sub`` (C-BE-10: an explicit per-member value)."""
+    async def find_by_email_sha256(self, org_id: uuid.UUID, digest: bytes) -> Member | None:
+        """The active member whose verified email, trimmed and lowercased, has this SHA-256 (G-3); the digest is
+        compared in the query and never stored or logged."""
         ...
 
     async def add(self, member: Member) -> None: ...
     async def save(self, member: Member, based_on: int) -> None: ...
     async def count_active_admins(self, org_id: uuid.UUID) -> int: ...
-    async def list(self, org_id: uuid.UUID, page: PageRequest, *, status: str | None = None) -> Page[Member]: ...
+    async def count_active_people(self, org_id: uuid.UUID) -> int:
+        """Members of kind person with status active (placeholders and service accounts are not members)."""
+        ...
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        status: str | None = None,
+        team_id: uuid.UUID | None = None,
+        name_prefix: str | None = None,
+    ) -> Page[Member]:
+        """Sorted by display name, then id; ``name_prefix`` matches the display name's start, case-insensitively."""
+        ...
+
     async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]: ...
 
 
-@dataclass(frozen=True, slots=True)
-class Invitation:
-    """An open invitation; a bootstrap invitation names the admin's OIDC issuer and subject instead of an email."""
-
-    org_id: uuid.UUID
-    id: uuid.UUID
-    org_role: OrgRole
-    invited_by: uuid.UUID | None
-    expires_at: dt.datetime
-    created_at: dt.datetime
-    email: str | None = None
-    oidc_issuer: str | None = None
-    oidc_subject: str | None = None
-    team_id: uuid.UUID | None = None
-    team_role: TeamRole | None = None
-    accepted_at: dt.datetime | None = None
-    member_id: uuid.UUID | None = None
-
-
 class InvitationRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> Invitation | None: ...
     async def find_open_for(
         self, org_id: uuid.UUID, *, email: str | None, issuer: str, subject: str
     ) -> Invitation | None:
@@ -115,6 +134,7 @@ class InvitationRepository(Protocol):
 
 class AgentRepository(Protocol):
     async def get(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> Agent | None: ...
+    async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]: ...
     async def find(
         self,
         org_id: uuid.UUID,
@@ -136,16 +156,21 @@ class AgentRepository(Protocol):
 
 class DeviceRepository(Protocol):
     async def get(self, org_id: uuid.UUID, device_id: uuid.UUID) -> Device | None: ...
+    async def get_many(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Device]: ...
     async def find_by_install(
         self, org_id: uuid.UUID, member_id: uuid.UUID, install_id_hash: bytes
     ) -> Device | None: ...
     async def find_connector(self, org_id: uuid.UUID, member_id: uuid.UUID, client_id: str) -> Device | None: ...
-    async def find_cloud(self, org_id: uuid.UUID, member_id: uuid.UUID, environment_id: uuid.UUID) -> Device | None: ...
     async def count_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int: ...
     async def add(self, device: Device) -> None: ...
     async def save(self, device: Device, based_on: int) -> None: ...
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None = None,
+        status: str | None = None,
     ) -> Page[Device]: ...
     async def touch(self, org_id: uuid.UUID, device_id: uuid.UUID, at: dt.datetime) -> None: ...
 
@@ -182,9 +207,21 @@ class TokenStore(Protocol):
         device_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
         member_id: uuid.UUID | None = None,
-    ) -> Sequence[Token]: ...
+        service_account_id: uuid.UUID | None = None,
+        delegation_id: uuid.UUID | None = None,
+    ) -> Sequence[Token]:
+        """Revoke the live tokens matching every given filter (``service_account_id`` matches the subject or the
+        actor); returns them."""
+        ...
+
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None, kind: TokenKind | None = None
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None = None,
+        kind: TokenKind | None = None,
+        device_id: uuid.UUID | None = None,
     ) -> Page[Token]: ...
     async def record_use(
         self, org_id: uuid.UUID, token_id: uuid.UUID, at: dt.datetime, expires_at: dt.datetime
@@ -199,19 +236,6 @@ class TokenRevocationNotifier(Protocol):
         ...
 
 
-@dataclass(frozen=True, slots=True)
-class Delegation:
-    org_id: uuid.UUID
-    id: uuid.UUID
-    member_id: uuid.UUID
-    service_account_id: uuid.UUID
-    scopes: frozenset[Scope]
-    project_ids: frozenset[uuid.UUID]
-    expires_at: dt.datetime
-    created_at: dt.datetime
-    revoked_at: dt.datetime | None = None
-
-
 class DelegationRepository(Protocol):
     async def get(self, org_id: uuid.UUID, delegation_id: uuid.UUID) -> Delegation | None: ...
     async def add(self, delegation: Delegation) -> None: ...
@@ -220,47 +244,33 @@ class DelegationRepository(Protocol):
         self, org_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime
     ) -> Sequence[uuid.UUID]: ...
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        member_id: uuid.UUID | None = None,
+        service_account_id: uuid.UUID | None = None,
     ) -> Page[Delegation]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class ServiceAccount:
-    org_id: uuid.UUID
-    id: uuid.UUID
-    name: str
-    active: bool
-    created_by: uuid.UUID
-    created_at: dt.datetime
-    version: int = 1
 
 
 class ServiceAccountRepository(Protocol):
     async def get(self, org_id: uuid.UUID, service_account_id: uuid.UUID) -> ServiceAccount | None: ...
+    async def get_many(
+        self, org_id: uuid.UUID, service_account_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ServiceAccount]: ...
     async def add(self, account: ServiceAccount) -> None: ...
     async def save(self, account: ServiceAccount, based_on: int) -> None: ...
     async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[ServiceAccount]: ...
-
-
-class RunnerEnvironmentRepository(Protocol):
-    async def find_for_issuer(self, issuer: str) -> Sequence[RunnerEnvironment]:
-        """Through a definer resolver: the enabled environments mapped for an issuer, in any organization."""
-        ...
-
-    async def get(self, org_id: uuid.UUID, environment_id: uuid.UUID) -> RunnerEnvironment | None: ...
-    async def add(self, environment: RunnerEnvironment) -> None: ...
-    async def save(self, environment: RunnerEnvironment, based_on: int) -> None: ...
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[RunnerEnvironment]: ...
-    async def use_token_id(self, org_id: uuid.UUID, environment_id: uuid.UUID, jti: str, until: dt.datetime) -> bool:
-        """Record a workload token id; False when it was used before (single use for its lifetime)."""
-        ...
 
 
 class DeviceAuthorizationStore(Protocol):
     """``device_authorizations`` (no row-level security: a request precedes the organization)."""
 
     async def add(self, authorization: DeviceAuthorization) -> None: ...
-    async def by_device_code(self, device_code_hash: bytes) -> DeviceAuthorization | None: ...
+    async def by_device_code(self, device_code_hash: bytes) -> DeviceAuthorization | None:
+        """The row, locked for the rest of the unit (``FOR UPDATE``): poll and issue change it."""
+        ...
+
     async def pending_by_user_code(self, user_code: str) -> DeviceAuthorization | None: ...
     async def save(self, authorization: DeviceAuthorization) -> None: ...
     async def count_pending(self, at: dt.datetime) -> int: ...
@@ -283,4 +293,36 @@ class LoginAttemptStore(Protocol):
     async def put(self, attempt: LoginAttempt) -> None: ...
     async def take(self, state: str) -> LoginAttempt | None:
         """Remove and return the attempt for ``state``; None when unknown or already used."""
+        ...
+
+
+class ConnectorRevocationStore(Protocol):
+    """``connector_revocations``: the watermark per member and OAuth client (C-SE-04)."""
+
+    async def put(self, org_id: uuid.UUID, member_id: uuid.UUID, mcp_client_id: str, not_before: dt.datetime) -> None:
+        """Insert or move the watermark forward (a later ``not_before`` wins; an earlier one changes nothing)."""
+        ...
+
+    async def not_before(self, org_id: uuid.UUID, member_id: uuid.UUID, mcp_client_id: str) -> dt.datetime | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class MergeCounts:
+    """What merging a placeholder moves (openapi ``MemberMergePreview.counts``)."""
+
+    imported_records: int = 0
+    items: int = 0
+    plans: int = 0
+    lessons: int = 0
+    comments: int = 0
+    session_lines: int = 0
+
+
+class PlaceholderReferences(Protocol):
+    """The rows of several contexts that name an import placeholder (R32.3). Journal entries are never rewritten:
+    readers resolve ``members.merged_into_member_id``."""
+
+    async def count(self, org_id: uuid.UUID, placeholder_id: uuid.UUID) -> MergeCounts: ...
+    async def move(self, org_id: uuid.UUID, placeholder_id: uuid.UUID, into_id: uuid.UUID) -> MergeCounts:
+        """Re-point every reference but journal entries to ``into_id`` in the open unit; returns what moved."""
         ...

@@ -1,4 +1,6 @@
-"""The organization, its teams and members, and the rules that protect them (overview, "Identity and access")."""
+"""The organization, its teams, members and invitations, and the rules that protect them (overview, "Identity and
+access"): surface switches (D31), the last admin (C-BE-09), team leads, single-use invitations (C-BE-04) and the
+merge of an import placeholder into a member (R32.3)."""
 
 from __future__ import annotations
 
@@ -8,10 +10,24 @@ import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from pyfly.domain import AggregateRoot
+
 from baton_protocol.problems import ProblemType
-from baton_server.shared.kernel.errors import Conflict, Forbidden, ValidationFailed
-from baton_server.shared.kernel.events import DomainEvent, TextField
+from baton_server.identity.domain.teams import TeamRole
+from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.events import EntryDraft, TextField
 from baton_server.shared.kernel.principal import OrgRole, Surface
+
+__all__ = [
+    "Member",
+    "MemberKind",
+    "MemberStatus",
+    "Organization",
+    "TeamRole",
+    "require_bootstrap_allowed",
+    "require_reason",
+    "valid_time_zone",
+]
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
 REASON_MIN = 10
@@ -29,9 +45,9 @@ def require_reason(reason: str | None, *, minimum: int = REASON_MIN, maximum: in
     return text
 
 
-@dataclass(slots=True)
-class Organization:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Organization(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored organization has its id
     slug: str
     name: str
     default_team_id: uuid.UUID
@@ -41,6 +57,7 @@ class Organization:
     stale_end_minutes: int = 60
     idle_after_minutes: int = 15
     member_auto_join_group: str | None = None
+    privacy_notice: dict[str, str] | None = None
     surfaces: dict[Surface, bool] = field(
         default_factory=lambda: {
             Surface.CLAUDE_CONNECTORS: False,
@@ -53,14 +70,14 @@ class Organization:
     @classmethod
     def found(
         cls, *, org_id: uuid.UUID, slug: str, name: str, default_team_id: uuid.UUID, now: dt.datetime
-    ) -> tuple[Organization, list[DomainEvent]]:
+    ) -> tuple[Organization, list[EntryDraft]]:
         if not _SLUG.match(slug):
             raise ValidationFailed("A slug is 2 to 63 lowercase letters, digits or '-'.", errors=[("/slug", "format")])
         title = " ".join(name.split())
         if not 1 <= len(title) <= 200:
             raise ValidationFailed("A name is 1 to 200 characters.", errors=[("/name", "length")])
         organization = cls(id=org_id, slug=slug, name=title, default_team_id=default_team_id, created_at=now)
-        return organization, [DomainEvent("org.created", "org", org_id, {"slug": slug})]
+        return organization, [EntryDraft("org.created", "org", org_id, {"slug": slug})]
 
     def surface_enabled(self, surface: Surface) -> bool:
         """Local devices and the console are always on; each switchable family is off by default (D31)."""
@@ -88,8 +105,9 @@ class Organization:
         surfaces: dict[Surface, bool] | None = None,
         legal_hold: bool | None = None,
         legal_hold_reason: str | None = None,
+        privacy_notice: dict[str, str] | None = None,
         author_member_id: uuid.UUID | None = None,
-    ) -> list[DomainEvent]:
+    ) -> list[EntryDraft]:
         """Apply an update; one entry for the settings, one per surface switch, one for a legal hold change."""
         require_reason(reason)
         changed: list[str] = []
@@ -116,12 +134,15 @@ class Organization:
             group = member_auto_join_group if isinstance(member_auto_join_group, str) else None
             self.member_auto_join_group = group
             changed.append("member_auto_join_group")
-        events: list[DomainEvent] = []
+        if privacy_notice is not None and privacy_notice != self.privacy_notice:
+            self.privacy_notice = dict(privacy_notice)
+            changed.append("privacy_notice")
+        events: list[EntryDraft] = []
         reason_text = TextField("reason", reason, author_member_id)
         if changed:
             self.version += 1
             events.append(
-                DomainEvent(
+                EntryDraft(
                     "org.settings_changed",
                     "org",
                     self.id,
@@ -146,7 +167,7 @@ class Organization:
                 self.version += 1
                 changed.append("surfaces")
             events.append(
-                DomainEvent(
+                EntryDraft(
                     "org.surface_changed",
                     "org",
                     self.id,
@@ -160,7 +181,7 @@ class Organization:
                 self.version += 1
             hold_reason = require_reason(legal_hold_reason or reason, minimum=1, maximum=500)
             events.append(
-                DomainEvent(
+                EntryDraft(
                     "org.legal_hold_set" if legal_hold else "org.legal_hold_released",
                     "org",
                     self.id,
@@ -183,10 +204,10 @@ class MemberKind(StrEnum):
     PLACEHOLDER = "placeholder"
 
 
-@dataclass(slots=True)
-class Member:
+@dataclass(slots=True, eq=False)
+class Member(AggregateRoot[uuid.UUID]):
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored member has its id
     kind: MemberKind
     status: MemberStatus
     org_role: OrgRole
@@ -198,6 +219,7 @@ class Member:
     time_zone: str = "UTC"
     placeholder_identity: str | None = None
     deactivated_at: dt.datetime | None = None
+    merged_into_member_id: uuid.UUID | None = None
     version: int = 1
 
     @property
@@ -208,18 +230,18 @@ class Member:
         if not self.active:
             raise Forbidden("The membership is not active.", slug=ProblemType.MEMBERSHIP_INACTIVE)
 
-    def change_role(self, role: OrgRole, *, active_admins: int) -> list[DomainEvent]:
+    def change_role(self, role: OrgRole, *, active_admins: int) -> list[EntryDraft]:
         if role is self.org_role:
             return []
         if self.org_role is OrgRole.ADMIN and active_admins <= 1:
             raise Forbidden("The last active admin cannot be demoted.")
         self.org_role = role
         self.version += 1
-        return [DomainEvent("member.role_changed", "member", self.id, {"org_role": role.value})]
+        return [EntryDraft("member.role_changed", "member", self.id, {"org_role": role.value})]
 
     def deactivate(
         self, *, now: dt.datetime, successor_id: uuid.UUID, handoff_id: uuid.UUID, active_admins: int
-    ) -> list[DomainEvent]:
+    ) -> list[EntryDraft]:
         if self.status is not MemberStatus.ACTIVE:
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "Only an active member can be deactivated.")
         if self.org_role is OrgRole.ADMIN and active_admins <= 1:
@@ -230,26 +252,68 @@ class Member:
         self.deactivated_at = now
         self.version += 1
         return [
-            DomainEvent(
+            EntryDraft(
                 "member.deactivated", "member", self.id, {"successor": str(successor_id), "handoff": str(handoff_id)}
             )
         ]
 
-    def reactivate(self) -> list[DomainEvent]:
+    def reactivate(self) -> list[EntryDraft]:
         if self.status is not MemberStatus.DEACTIVATED:
             raise Conflict(ProblemType.TRANSITION_NOT_ALLOWED, "Only a deactivated member can be reactivated.")
         self.status = MemberStatus.ACTIVE
         self.deactivated_at = None
         self.version += 1
-        return [DomainEvent("member.reactivated", "member", self.id, {})]
+        return [EntryDraft("member.reactivated", "member", self.id, {})]
+
+    @property
+    def former(self) -> bool:
+        """Shown as a former member: deactivated, erased or merged into another member."""
+        return self.status in (MemberStatus.DEACTIVATED, MemberStatus.ERASED) or self.merged_into_member_id is not None
+
+    def change_profile(self, *, display_name: str | None = None, time_zone: str | None = None) -> bool:
+        """A member's own name and time zone (updateMember); True when something changed."""
+        changed = False
+        if display_name is not None:
+            name = " ".join(display_name.split())
+            if not 1 <= len(name) <= 120:
+                raise ValidationFailed("A display name is 1 to 120 characters.", errors=[("/display_name", "length")])
+            if name != self.display_name:
+                self.display_name, changed = name, True
+        if time_zone is not None:
+            zone = valid_time_zone(time_zone)
+            if zone != self.time_zone:
+                self.time_zone, changed = zone, True
+        if changed:
+            self.version += 1
+        return changed
+
+    def merge_into(self, target: Member) -> list[EntryDraft]:
+        """An import placeholder becomes part of an active person (R32.3); it cannot be undone."""
+        if self.kind is not MemberKind.PLACEHOLDER or self.merged_into_member_id is not None:
+            raise TransitionNotAllowed("member", self.kind.value, "merge", [])
+        if target.kind is not MemberKind.PERSON or not target.active or target.org_id != self.org_id:
+            raise TransitionNotAllowed("member", f"{target.kind.value} {target.status.value}", "receive a merge", [])
+        self.merged_into_member_id = target.id
+        self.status = MemberStatus.DEACTIVATED
+        self.version += 1
+        return [EntryDraft("member.merged", "member", self.id, {"into": str(target.id)})]
+
+
+def valid_time_zone(value: str) -> str:
+    """An IANA time zone name the server knows (``Europe/Madrid``, ``UTC``)."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    zone = value.strip()
+    if not 1 <= len(zone) <= 60 or ".." in zone or zone.startswith("/"):
+        raise ValidationFailed("time_zone is an IANA time zone.", errors=[("/time_zone", "unknown")])
+    try:
+        ZoneInfo(zone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValidationFailed("time_zone is an IANA time zone.", errors=[("/time_zone", "unknown")]) from None
+    return zone
 
 
 def require_bootstrap_allowed(existing_organizations: int, *, allow_additional: bool) -> None:
     """``baton-server bootstrap`` refuses when any organization exists (C-BE-09)."""
     if existing_organizations > 0 and not allow_additional:
         raise Forbidden("An organization exists already; bootstrap runs once per deployment.")
-
-
-class TeamRole(StrEnum):
-    LEAD = "lead"
-    MEMBER = "member"

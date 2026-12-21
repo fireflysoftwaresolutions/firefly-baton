@@ -1,4 +1,4 @@
-"""Identity rules: token format and kinds, rotation and reuse, device login, console checks, organization, runners."""
+"""Identity rules: token format and kinds, rotation and reuse, device login, console checks, organization."""
 
 import datetime as dt
 import hashlib
@@ -29,7 +29,6 @@ from baton_server.identity.domain.organization import (
     Organization,
     require_bootstrap_allowed,
 )
-from baton_server.identity.domain.runners import RunnerEnvironment, check_workload_claims
 from baton_server.identity.domain.tokens import (
     MAX_LIFETIME,
     Token,
@@ -62,8 +61,24 @@ def test_a_token_has_the_scannable_format_and_only_its_hash_is_kept() -> None:
 
 def test_every_kind_has_its_own_code() -> None:
     assert {generate_token(kind).plaintext.split("_")[1] for kind in TokenKind} == {
-        "dev", "ses", "run", "del", "svc", "con", "adm",
+        "dev", "ses", "del", "svc", "con", "adm",
     }  # fmt: skip
+
+
+def test_a_runner_token_is_refused_before_any_lookup() -> None:
+    """The runner exchange is the next release (ADR 0041): a well-formed btn_run_ token has no kind in v1."""
+    device = generate_token(TokenKind.DEVICE).plaintext
+    _, _, secret, _ = device.split("_")
+    body = f"btn_run_{secret}"
+    import zlib
+
+    from baton_server.identity.domain.tokens import BASE62
+
+    number, characters = zlib.crc32(body.encode()), []
+    for _ in range(6):
+        number, remainder = divmod(number, 62)
+        characters.append(BASE62[remainder])
+    assert parse_token(f"{body}_{''.join(reversed(characters))}") is None
 
 
 @pytest.mark.parametrize("change", ["check", "secret", "kind", "prefix", "length", "unicode"])
@@ -85,7 +100,6 @@ def test_agent_held_tokens_never_carry_admin() -> None:
     for kind in (
         TokenKind.DEVICE,
         TokenKind.SESSION,
-        TokenKind.RUNNER,
         TokenKind.CONNECTOR,
         TokenKind.SERVICE,
         TokenKind.DELEGATED,
@@ -103,7 +117,6 @@ def test_connector_tokens_never_import_or_export_the_journal() -> None:
 
 
 def test_lifetimes_are_capped_per_kind() -> None:
-    assert MAX_LIFETIME[TokenKind.RUNNER] == dt.timedelta(hours=12)
     assert MAX_LIFETIME[TokenKind.CONNECTOR] == dt.timedelta(days=30)
     assert MAX_LIFETIME[TokenKind.ADMIN] == dt.timedelta(hours=1)
     token = new_token(
@@ -169,13 +182,17 @@ def test_a_successor_keeps_the_family_of_the_first_token() -> None:
     assert third.family == first.id
 
 
-def test_a_device_token_slides_its_expiry_on_use() -> None:
+def test_a_device_token_never_outlives_ninety_days_from_its_creation_and_slides_by_rotation() -> None:
+    """The database refuses expires_at past created_at + 2160 hours (data-model.md): a use never moves the expiry
+    past that; the 90-day sliding window comes from the daily rotation, whose successor starts its own 90 days."""
     token = device_token()
     later = START + dt.timedelta(days=30)
     token.touch(later)
-    assert token.expires_at == later + dt.timedelta(days=90)
-    assert token.usable_at(START + dt.timedelta(days=119)) is TokenState.ACTIVE
-    assert token.usable_at(START + dt.timedelta(days=121)) is TokenState.EXPIRED
+    assert token.expires_at == START + dt.timedelta(days=90)
+    assert token.last_used_at == later
+    assert token.rotation_due(later)
+    successor, _ = token.rotate(later, uuid.uuid4(), b"s" * 32)
+    assert successor.expires_at == later + dt.timedelta(days=90)
 
 
 def test_user_codes_use_the_twenty_consonants() -> None:
@@ -254,8 +271,7 @@ def test_an_ordinary_host_name_is_proposed_as_is() -> None:
     "value", ["https://evil.test/", "//evil.test/x", "/\\evil.test", "javascript:alert(1)", "board"]
 )
 def test_return_to_accepts_only_console_paths(value: str) -> None:
-    with pytest.raises(ValidationFailed):
-        safe_return_to(value)
+    assert safe_return_to(value) == "/"
 
 
 def test_return_to_keeps_a_console_path() -> None:
@@ -388,57 +404,3 @@ def test_bootstrap_runs_once() -> None:
     with pytest.raises(Forbidden):
         require_bootstrap_allowed(1, allow_additional=False)
     require_bootstrap_allowed(1, allow_additional=True)
-
-
-ENVIRONMENT = RunnerEnvironment(
-    org_id=ORG,
-    id=uuid.uuid4(),
-    platform="claude-code-self-hosted",
-    name="ci",
-    issuer="https://runner.example",
-    audience="baton",
-    jwks_uri="https://runner.example/jwks",
-    environment_claim="environment",
-    environment_value="prod-ci",
-    member_claim="email",
-)
-
-
-def workload(**changes: object) -> dict[str, object]:
-    issued = int(START.timestamp())
-    values: dict[str, object] = {
-        "iss": "https://runner.example",
-        "aud": ["baton"],
-        "environment": "prod-ci",
-        "iat": issued,
-        "exp": issued + 600,
-        "jti": "j-1",
-        "email": "ana@example.org",
-        "email_verified": True,
-    }
-    values.update(changes)
-    return {key: value for key, value in values.items() if value is not None}
-
-
-def test_a_workload_token_of_a_mapped_environment_names_its_member() -> None:
-    identity = check_workload_claims(ENVIRONMENT, {"alg": "RS256"}, workload(), now=START)
-    assert (identity.jti, identity.member_value) == ("j-1", "ana@example.org")
-
-
-@pytest.mark.parametrize(
-    ("header", "changes"),
-    [
-        ({"alg": "HS256"}, {}),
-        ({"alg": "none"}, {}),
-        ({"alg": "ES256"}, {"iss": "https://other.example"}),
-        ({"alg": "ES256"}, {"aud": "someone"}),
-        ({"alg": "ES256"}, {"environment": "dev"}),
-        ({"alg": "ES256"}, {"exp": int(START.timestamp()) + 7200}),
-        ({"alg": "ES256"}, {"iat": int(START.timestamp()) - 3600, "exp": int(START.timestamp()) - 60}),
-        ({"alg": "ES256"}, {"jti": None}),
-        ({"alg": "ES256"}, {"email_verified": False}),
-    ],
-)
-def test_workload_tokens_that_break_a_rule_are_refused(header: dict[str, object], changes: dict[str, object]) -> None:
-    with pytest.raises(ValidationFailed):
-        check_workload_claims(ENVIRONMENT, header, workload(**changes), now=START)

@@ -16,6 +16,8 @@ import uuid
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from pyfly.domain import AggregateRoot, ValueObject
+
 from baton_server.shared.kernel.errors import ValidationFailed
 
 LOGIN_LIFETIME = dt.timedelta(minutes=10)
@@ -23,6 +25,7 @@ ABSOLUTE_LIFETIME = dt.timedelta(hours=12)
 IDLE_LIFETIME = dt.timedelta(hours=8)
 IDLE_WARNING = dt.timedelta(minutes=2)
 STEP_UP_WINDOW = dt.timedelta(minutes=15)
+AUTH_TIME_LEEWAY = dt.timedelta(seconds=60)
 DEFAULT_RETURN = "/"
 _RETURN_PATH = re.compile(r"^/(?![/\\])[A-Za-z0-9._~!$&'()*+,;=:@%/?#-]*$")
 
@@ -32,12 +35,13 @@ def secret_hash(value: str) -> bytes:
 
 
 def safe_return_to(value: str | None) -> str:
-    """A relative console path only: no scheme, no host, no ``//`` or ``/\\`` prefix (open redirect, C-BE-03)."""
-    if value is None or value == "":
+    """A relative console path only: no scheme, no host, no ``//`` or ``/\\`` prefix, at most 500 characters;
+    anything else returns to the start page (open redirect, C-BE-03; openapi ``consoleLogin``)."""
+    if not value:
         return DEFAULT_RETURN
     parts = urlsplit(value)
-    if parts.scheme or parts.netloc or not _RETURN_PATH.match(value) or len(value) > 500:
-        raise ValidationFailed("return_to is a console path such as /board.", errors=[("/return_to", "not relative")])
+    if parts.scheme or parts.netloc or len(value) > 500 or not _RETURN_PATH.match(value):
+        return DEFAULT_RETURN
     return value
 
 
@@ -47,7 +51,7 @@ def pkce_challenge(verifier: str) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class LoginAttempt:
+class LoginAttempt(ValueObject):
     """One sign-in in flight, kept server side until its callback (single use, 10 minutes)."""
 
     state: str
@@ -77,7 +81,7 @@ class LoginAttempt:
 
 
 @dataclass(frozen=True, slots=True)
-class IdTokenClaims:
+class IdTokenClaims(ValueObject):
     """The claims of a validated ID token the callback needs."""
 
     issuer: str
@@ -93,8 +97,17 @@ class IdTokenClaims:
     groups: tuple[str, ...] = ()
 
 
-def check_id_token(claims: IdTokenClaims, *, issuer: str, client_id: str, nonce: str, now: dt.datetime) -> None:
-    """``iss``, ``aud``, ``azp``, ``exp`` and ``nonce`` of an ID token (OIDC Core 3.1.3.7, C-BE-03)."""
+def check_id_token(
+    claims: IdTokenClaims,
+    *,
+    issuer: str,
+    client_id: str,
+    nonce: str,
+    now: dt.datetime,
+    max_age_seconds: int | None = None,
+) -> None:
+    """``iss``, ``aud``, ``azp``, ``exp`` and ``nonce`` of an ID token (OIDC Core 3.1.3.7, C-BE-03); with
+    ``max_age`` (a step-up sign-in) also an ``auth_time`` no older than it (OIDC Core 3.1.2.1, C-BE-08)."""
     problems: list[tuple[str, str]] = []
     if claims.issuer != issuer:
         problems.append(("/iss", "unexpected issuer"))
@@ -108,14 +121,26 @@ def check_id_token(claims: IdTokenClaims, *, issuer: str, client_id: str, nonce:
         problems.append(("/exp", "expired"))
     if claims.nonce is None or not secrets.compare_digest(claims.nonce, nonce):
         problems.append(("/nonce", "does not match the login"))
+    if max_age_seconds is not None and (
+        claims.auth_time is None or now - claims.auth_time > dt.timedelta(seconds=max_age_seconds) + AUTH_TIME_LEEWAY
+    ):
+        problems.append(("/auth_time", "not a fresh sign-in"))
     if problems:
         raise ValidationFailed("The sign-in could not be verified.", errors=problems)
 
 
-@dataclass(slots=True)
-class ConsoleSession:
+def signed_in_at(claims: IdTokenClaims, now: dt.datetime) -> dt.datetime:
+    """When the person signed in at the provider. An ID token without ``auth_time`` proves no recent sign-in, so it
+    counts as older than the step-up window: privileged work and device approval then ask for a fresh sign-in."""
+    if claims.auth_time is None:
+        return now - STEP_UP_WINDOW - dt.timedelta(seconds=1)
+    return min(claims.auth_time, now)
+
+
+@dataclass(slots=True, eq=False)
+class ConsoleSession(AggregateRoot[uuid.UUID]):
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored session has its id
     session_hash: bytes = field(repr=False)
     csrf_hash: bytes = field(repr=False)
     member_id: uuid.UUID

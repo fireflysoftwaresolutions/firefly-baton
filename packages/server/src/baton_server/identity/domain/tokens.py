@@ -15,9 +15,12 @@ import zlib
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from pyfly.domain import AggregateRoot, ValueObject
+
+from baton_protocol.canonical import format_time
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.errors import Unauthorized, ValidationFailed
-from baton_server.shared.kernel.events import DomainEvent
+from baton_server.shared.kernel.events import EntryDraft
 from baton_server.shared.kernel.principal import Scope
 
 BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -29,7 +32,6 @@ MAX_TOKEN_LENGTH = 1280
 class TokenKind(StrEnum):
     DEVICE = "device"
     SESSION = "session"
-    RUNNER = "runner"
     DELEGATED = "delegated"
     SERVICE = "service"
     CONNECTOR = "connector"
@@ -47,7 +49,6 @@ class TokenKind(StrEnum):
 _CODES = {
     TokenKind.DEVICE: "dev",
     TokenKind.SESSION: "ses",
-    TokenKind.RUNNER: "run",
     TokenKind.DELEGATED: "del",
     TokenKind.SERVICE: "svc",
     TokenKind.CONNECTOR: "con",
@@ -55,11 +56,11 @@ _CODES = {
 }
 _KINDS_BY_CODE = {code: kind for kind, code in _CODES.items()}
 
-# Longest lifetime per kind (ADR 0009, C-BE-10, C-BE-33, C-BE-08).
+# Longest lifetime per kind (ADR 0009, C-BE-33, C-BE-08). The runner kind is reserved for the next release (ADR
+# 0041): it has no code here, so a ``btn_run_`` token is refused before any lookup.
 MAX_LIFETIME: dict[TokenKind, dt.timedelta] = {
     TokenKind.DEVICE: dt.timedelta(days=90),
     TokenKind.SESSION: dt.timedelta(hours=12),
-    TokenKind.RUNNER: dt.timedelta(hours=12),
     TokenKind.DELEGATED: dt.timedelta(days=30),
     TokenKind.SERVICE: dt.timedelta(days=365),
     TokenKind.CONNECTOR: dt.timedelta(days=30),
@@ -74,7 +75,6 @@ AGENT_SCOPES: frozenset[Scope] = frozenset(Scope) - {Scope.ADMIN}
 FORBIDDEN_SCOPES: dict[TokenKind, frozenset[Scope]] = {
     TokenKind.DEVICE: frozenset({Scope.ADMIN}),
     TokenKind.SESSION: frozenset({Scope.ADMIN}),
-    TokenKind.RUNNER: frozenset({Scope.ADMIN}),
     TokenKind.CONNECTOR: frozenset({Scope.ADMIN, Scope.IMPORT, Scope.JOURNAL_EXPORT}),
     TokenKind.DELEGATED: frozenset({Scope.ADMIN}),
     TokenKind.SERVICE: frozenset({Scope.ADMIN}),
@@ -102,7 +102,7 @@ def hash_token(token: str) -> bytes:
 
 
 @dataclass(frozen=True, slots=True)
-class IssuedSecret:
+class IssuedSecret(ValueObject):
     """A new token: the plain text to show once and the hash to store."""
 
     plaintext: str = field(repr=False)
@@ -161,12 +161,12 @@ class RevocationReason(StrEnum):
     SURFACE_DISABLED = "surface_disabled"
 
 
-@dataclass(slots=True)
-class Token:
+@dataclass(slots=True, eq=False)
+class Token(AggregateRoot[uuid.UUID]):
     """A token record. ``family_id`` is the first token of a rotation line (the device token and its successors)."""
 
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored token has its id
     kind: TokenKind
     token_hash: bytes = field(repr=False)
     scopes: frozenset[Scope]
@@ -216,18 +216,21 @@ class Token:
             raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
 
     def touch(self, now: dt.datetime) -> None:
-        """Record a use; a device token slides its expiry, never past 90 days from the last use."""
+        """Record a use. A sliding token's expiry moves with the use but never past its kind's longest lifetime from
+        its creation (the database's CHECK on ``tokens``); a device token slides past that by its daily rotation,
+        whose successor starts a new 90 days (ADR 0009)."""
         self.last_used_at = now
         if self.sliding_days is not None and self.revoked_at is None:
-            self.expires_at = max(self.expires_at, now + dt.timedelta(days=self.sliding_days))
+            slid = max(self.expires_at, now + dt.timedelta(days=self.sliding_days))
+            self.expires_at = min(slid, self.created_at + MAX_LIFETIME[self.kind])
 
-    def revoke(self, now: dt.datetime, reason: RevocationReason) -> list[DomainEvent]:
+    def revoke(self, now: dt.datetime, reason: RevocationReason) -> list[EntryDraft]:
         if self.revoked_at is not None and self.revoked_reason is not RevocationReason.ROTATED:
             return []
         self.revoked_at = now
         self.revoked_reason = reason
         self.grace_until = None
-        return [DomainEvent("token.revoked", "token", self.id, {"reason": reason.value})]
+        return [EntryDraft("token.revoked", "token", self.id, {"reason": reason.value})]
 
     def rotation_due(self, now: dt.datetime) -> bool:
         """Device tokens rotate on use at most daily."""
@@ -235,7 +238,7 @@ class Token:
 
     def rotate(
         self, now: dt.datetime, successor_id: uuid.UUID, successor_hash: bytes
-    ) -> tuple[Token, list[DomainEvent]]:
+    ) -> tuple[Token, list[EntryDraft]]:
         """Issue the successor; this token keeps working for the 10-minute grace (ADR 0009).
 
         A second rotation from the same token is a reuse: the caller revokes the whole family (C-BE-11).
@@ -267,15 +270,13 @@ class Token:
         self.revoked_reason = RevocationReason.ROTATED
         self.grace_until = now + ROTATION_GRACE
         events = [
-            DomainEvent("token.rotated", "token", self.id, {"successor": str(successor_id)}),
+            EntryDraft("token.rotated", "token", self.id, {"successor": str(successor_id)}),
             successor.issued_event(),
         ]
         return successor, events
 
-    def issued_event(self) -> DomainEvent:
-        from baton_protocol.canonical import format_time
-
-        return DomainEvent(
+    def issued_event(self) -> EntryDraft:
+        return EntryDraft(
             "token.issued",
             "token",
             self.id,
@@ -338,8 +339,8 @@ def new_token(
         setattr(token, name, value)
     if kind is TokenKind.SESSION and (token.session_id is None or token.device_id is None):
         raise ValueError("a session token names one session and one device")
-    if kind is TokenKind.CONNECTOR and token.device_id is None:
-        raise ValueError("a connector token is bound to one connector device")
+    if kind in (TokenKind.CONNECTOR, TokenKind.ADMIN) and (token.device_id is None or token.subject_member_id is None):
+        raise ValueError("a connector or admin token is bound to one device of one member")
     if kind is TokenKind.DELEGATED and (token.delegation_id is None or token.subject_member_id is None):
         raise ValueError("a delegated token names its delegation and member")
     if (token.subject_member_id is None) == (token.subject_service_account_id is None):

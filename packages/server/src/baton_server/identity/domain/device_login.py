@@ -15,7 +15,10 @@ import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from baton_server.shared.kernel.errors import ValidationFailed
+from pyfly.domain import AggregateRoot
+
+from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.errors import Forbidden, ValidationFailed
 
 USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"
 CODE_LIFETIME = dt.timedelta(minutes=10)
@@ -84,9 +87,9 @@ class PollAnswer(StrEnum):
     ISSUE = "issue"
 
 
-@dataclass(slots=True)
-class DeviceAuthorization:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class DeviceAuthorization(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored authorization has its id
     device_code_hash: bytes = field(repr=False)
     user_code: str
     requested_name: str
@@ -201,5 +204,9 @@ class DeviceAuthorization:
         self.device_id = device_id
 
 
-class ApprovalNeedsFreshSignIn(Exception):  # noqa: N818 - answered by redirecting to a new sign-in
-    """The approving person signed in more than 5 minutes ago (C-BE-05, AB-15)."""
+class ApprovalNeedsFreshSignIn(Forbidden):
+    """The approving person signed in more than 5 minutes ago (C-BE-05, AB-15): 403 ``recent-sign-in-required``, and
+    the console signs in again with ``step_up=true``."""
+
+    def __init__(self) -> None:
+        super().__init__("Sign in again to approve a device login.", slug=ProblemType.RECENT_SIGN_IN_REQUIRED)

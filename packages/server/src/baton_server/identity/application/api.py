@@ -1,32 +1,51 @@
 """The identity context's published interface (layout.md rule 3: other contexts import only this and
-``identity.domain.events``)."""
+``identity.domain.events``). ``IdentityApi`` is a pyfly bean; the other contexts' directory ports are satisfied by
+it through the composition root."""
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+
+from pyfly.container import service
 
 from baton_server.identity.application.authentication import Authenticator, PrincipalCache, require_step_up
 from baton_server.identity.application.commands import BootstrapOrganization, OrganizationBootstrapped
+from baton_server.identity.application.history import HistoryAccess
 from baton_server.identity.application.organization import MemberSummary, OrganizationService, handle_of
-from baton_server.identity.application.ports import DeviceRepository, OrganizationRepository
+from baton_server.identity.application.outbound import ConsoleSessionStarter
+from baton_server.identity.application.ports import (
+    AgentRepository,
+    DeviceRepository,
+    MemberRepository,
+    OrganizationRepository,
+    ServiceAccountRepository,
+)
+from baton_server.identity.application.references import References
 from baton_server.identity.application.tokens import TokenSecret, TokenService
 from baton_server.identity.domain.devices import Agent, Device, DeviceKind
+from baton_server.identity.domain.history import HistoryOperation, HistoryRead
 from baton_server.identity.domain.organization import MemberStatus, Organization, TeamRole
+from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.principal import Principal, Surface
 
 __all__ = [
     "Agent",
     "BootstrapOrganization",
+    "ConsoleSessionStarter",
     "Device",
     "DeviceKind",
+    "HistoryOperation",
+    "HistoryRead",
     "IdentityApi",
     "MemberStatus",
     "MemberSummary",
     "Organization",
     "OrganizationBootstrapped",
     "PrincipalCache",
+    "References",
     "TeamRole",
     "TokenSecret",
     "handle_of",
@@ -34,8 +53,10 @@ __all__ = [
 ]
 
 
+@service
 class IdentityApi:
-    """What other contexts may ask of identity: who people are, their teams, agents, devices and tokens."""
+    """What other contexts may ask of identity: who people are, their teams, agents, devices and tokens, the
+    references their answers carry, and the history access reason (D51)."""
 
     def __init__(
         self,
@@ -44,12 +65,20 @@ class IdentityApi:
         tokens: TokenService,
         organization_repository: OrganizationRepository,
         devices: DeviceRepository,
+        member_repository: MemberRepository,
+        agent_repository: AgentRepository,
+        service_accounts: ServiceAccountRepository,
+        history: HistoryAccess,
     ) -> None:
         self.authenticator = authenticator
         self._organizations = organizations
         self._tokens = tokens
         self._organization_repository = organization_repository
         self._devices = devices
+        self._members = member_repository
+        self._agents = agent_repository
+        self._service_accounts = service_accounts
+        self._history = history
 
     async def organization(self, org_id: uuid.UUID) -> Organization:
         organization = await self._organization_repository.get(org_id)
@@ -61,7 +90,74 @@ class IdentityApi:
         (await self.organization(org_id)).require_surface(surface)
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, MemberSummary]:
+        """One query for the whole collection; unknown ids are left out."""
         return await self._organizations.members(org_id, member_ids)
+
+    async def member_of_email_sha256(self, org_id: uuid.UUID, digest: str) -> uuid.UUID | None:
+        """The member a commit's ``author_email_sha256`` names (hooks.md, G-3), or None; a value that is not 64 hex
+        characters names nobody. The caller passes the digest on and drops it."""
+        if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
+            return None
+        member = await self._members.find_by_email_sha256(org_id, bytes.fromhex(digest))
+        return member.id if member is not None and member.active else None
+
+    async def active_member_count(self, org_id: uuid.UUID) -> int:
+        """The organization's active people (R33.8: a one-member organization approves its own results)."""
+        return await self._members.count_active_people(org_id)
+
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]:
+        return await self._agents.get_many(org_id, agent_ids) if agent_ids else {}
+
+    async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Device]:
+        return await self._devices.get_many(org_id, device_ids) if device_ids else {}
+
+    async def references(
+        self,
+        org_id: uuid.UUID,
+        *,
+        members: Collection[uuid.UUID] = (),
+        agents: Collection[uuid.UUID] = (),
+        devices: Collection[uuid.UUID] = (),
+        service_accounts: Collection[uuid.UUID] = (),
+    ) -> References:
+        """Everything one answer names, one repository call per kind that is asked for."""
+        return References(
+            members=await self._members.get_many(org_id, set(members)) if members else {},
+            agents=await self._agents.get_many(org_id, set(agents)) if agents else {},
+            devices=await self._devices.get_many(org_id, set(devices)) if devices else {},
+            service_accounts=(
+                await self._service_accounts.get_many(org_id, set(service_accounts)) if service_accounts else {}
+            ),
+        )
+
+    @staticmethod
+    def attribution_body(
+        attribution: Attribution,
+        references: References,
+        *,
+        at: dt.datetime,
+        session: dict[str, object] | None = None,
+        lane: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        return references.attribution_body(attribution, at=at, session=session, lane=lane)
+
+    async def permit_history_read(
+        self,
+        principal: Principal,
+        *,
+        subject_member_id: uuid.UUID,
+        operation: HistoryOperation,
+        filters: Sequence[str],
+        reason_header: str | None,
+    ) -> HistoryRead | None:
+        """D51: call before a history query that names another member; it records the read in its own unit."""
+        return await self._history.permit(
+            principal,
+            subject_member_id=subject_member_id,
+            operation=operation,
+            filters=filters,
+            reason_header=reason_header,
+        )
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, TeamRole]:
         return await self._organizations.teams_of(org_id, member_id)

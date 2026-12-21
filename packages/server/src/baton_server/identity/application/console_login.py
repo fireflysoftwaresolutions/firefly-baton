@@ -5,31 +5,37 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from baton_server.identity.application.outbound import OidcProvider
+from pyfly.container import service
+
+from baton_protocol.problems import ProblemType
+from baton_server.configuration import BatonProperties
+from baton_server.identity.application.outbound import ConsoleSessionStarter, OidcProvider
 from baton_server.identity.application.ports import (
     ConsoleSessionStore,
     InvitationRepository,
     LoginAttemptStore,
     MemberRepository,
     OrganizationRepository,
-    TeamMembership,
     TeamRepository,
 )
-from baton_server.identity.domain.console import ConsoleSession, IdTokenClaims, LoginAttempt, check_id_token
-from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, TeamRole
+from baton_server.identity.domain.console import (
+    ConsoleSession,
+    IdTokenClaims,
+    LoginAttempt,
+    check_id_token,
+    signed_in_at,
+)
+from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
+from baton_server.identity.domain.teams import TeamMembership, TeamRole
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
-from baton_server.shared.kernel.events import ChainRef, DomainEvent
+from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole
-
-# Starts the console's own execution session (agent 'direct', device web console); wired to execution's api.
-type ConsoleSessionStarter = Callable[[uuid.UUID, uuid.UUID], Awaitable[uuid.UUID]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +47,7 @@ class SignedIn:
     joined: bool
 
 
+@service
 class ConsoleLoginService:
     def __init__(
         self,
@@ -53,9 +60,8 @@ class ConsoleLoginService:
         sessions: ConsoleSessionStore,
         journal: Journal,
         clock: DatabaseClock,
-        start_console_session: ConsoleSessionStarter,
-        *,
-        redirect_uri: str,
+        sessions_starter: ConsoleSessionStarter,
+        properties: BatonProperties,
     ) -> None:
         self._provider = provider
         self._attempts = attempts
@@ -66,8 +72,8 @@ class ConsoleLoginService:
         self._sessions = sessions
         self._journal = journal
         self._clock = clock
-        self._start_console_session = start_console_session
-        self._redirect_uri = redirect_uri
+        self._sessions_starter = sessions_starter
+        self._redirect_uri = properties.callback_uri
 
     async def start(self, return_to: str | None, *, step_up: bool = False) -> str:
         """Keep ``state``, ``nonce`` and the PKCE verifier server side; answer the provider URL to redirect to."""
@@ -75,7 +81,7 @@ class ConsoleLoginService:
             return_to=return_to, now=await self._clock.now(), max_age_seconds=0 if step_up else None
         )
         await self._attempts.put(attempt)
-        return self._provider.authorization_url(attempt, redirect_uri=self._redirect_uri)
+        return await self._provider.authorization_url(attempt, redirect_uri=self._redirect_uri)
 
     async def take_attempt(self, state: str) -> LoginAttempt:
         """Single use: a replayed callback or a foreign ``state`` finds nothing (C-BE-03)."""
@@ -95,23 +101,37 @@ class ConsoleLoginService:
             client_id=self._provider.client_id,
             nonce=attempt.nonce,
             now=await self._clock.now(),
+            max_age_seconds=attempt.max_age_seconds,
         )
         return claims
 
-    async def sign_in(self, org_id: uuid.UUID, attempt: LoginAttempt, claims: IdTokenClaims) -> SignedIn:
-        """Find or join the member, then open a new console session (a fresh id after every login)."""
+    async def sign_in(
+        self,
+        org_id: uuid.UUID,
+        attempt: LoginAttempt,
+        claims: IdTokenClaims,
+        *,
+        replaces: uuid.UUID | None = None,
+    ) -> SignedIn:
+        """Find or join the member, then open a new console session (a fresh id after every login, C-BE-03). A
+        step-up sign-in from a live session ends that session (``replaces``) so one browser keeps one session."""
         now = await self._clock.now()
         member, joined_via = await self._member_for(org_id, claims)
         if not member.active:
-            raise Forbidden("The membership is not active.")
-        baton_session_id = await self._start_console_session(org_id, member.id)
+            raise Forbidden("The membership is not active.", slug=ProblemType.MEMBERSHIP_INACTIVE)
+        if replaces is not None:
+            previous = await self._sessions.get(org_id, replaces)
+            if previous is not None and previous.member_id == member.id and previous.ended_at is None:
+                previous.end(now)
+                await self._sessions.save(previous)
+        baton_session_id = await self._sessions_starter.start_console_session(org_id, member.id)
         session, cookie, csrf = ConsoleSession.open(
             org_id=org_id,
             session_id=uuid7(),
             member_id=member.id,
             baton_session_id=baton_session_id,
             now=now,
-            auth_time=claims.auth_time or now,
+            auth_time=signed_in_at(claims, now),
         )
         await self._sessions.add(session)
         if joined_via is not None:
@@ -121,7 +141,7 @@ class ConsoleLoginService:
             await self._journal.record(
                 org_id,
                 ChainRef.organization(org_id),
-                [DomainEvent("member.joined", "member", member.id, {"via": joined_via})],
+                [EntryDraft("member.joined", "member", member.id, {"via": joined_via})],
                 attribution,
             )
         return SignedIn(session, cookie, csrf, attempt.return_to, joined_via is not None)

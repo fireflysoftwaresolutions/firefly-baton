@@ -5,8 +5,9 @@ import uuid
 
 import pytest
 
+from baton_server.configuration import BatonProperties
 from baton_server.identity.application.authentication import Authenticator, PrincipalCache, require_step_up
-from baton_server.identity.application.device_login import DeviceLoginService
+from baton_server.identity.application.device_login import DeviceLoginService, OAuthDeviceError
 from baton_server.identity.application.outbound import ClientNetwork
 from baton_server.identity.application.tokens import TokenService
 from baton_server.identity.domain.console import ConsoleSession
@@ -90,7 +91,7 @@ class World:
             self.journal,
             self.limiter,
             self.clock,
-            verification_uri="https://baton.example/device",
+            BatonProperties(profile="test", public_url="https://baton.example"),
         )
         self.token_service = TokenService(
             self.tokens,
@@ -137,7 +138,7 @@ class World:
         self.clock.advance(seconds=6)
         authorization, answer = await self.device_login.poll(code.device_code)
         assert answer is PollAnswer.ISSUE
-        return (await self.device_login.issue(authorization)).access_token
+        return (await self.device_login.issue(authorization.device_code_hash)).access_token
 
 
 async def test_a_malformed_token_is_refused_without_a_lookup() -> None:
@@ -293,7 +294,8 @@ async def test_connector_tokens_need_the_console_and_the_claude_surface() -> Non
     )
     assert issued.token.kind is TokenKind.CONNECTOR
     assert issued.token.expires_at == START + dt.timedelta(days=30)
-    assert world.state.devices[issued.token.device_id].name == "claude.ai personal"  # type: ignore[index]
+    assert issued.token.device_id is not None
+    assert world.state.devices[issued.token.device_id].name == "claude.ai personal"
 
 
 async def test_device_code_requests_are_limited_per_address() -> None:
@@ -334,31 +336,101 @@ async def test_approval_needs_a_fresh_sign_in() -> None:
         )
 
 
-async def test_only_an_admin_approves_an_admin_token() -> None:
-    world = World()
+async def _admin_request(world: World, install: str) -> tuple[str, str]:
     code = await world.device_login.request_code(
         device_name="x",
-        platform="macos",
-        install_id_hash_hex="cd" * 32,
+        platform="linux",
+        install_id_hash_hex=install,
         network=ClientNetwork(None, None, None),
         purpose="admin",
     )
+    return code.user_code, code.device_code
+
+
+async def test_only_an_admin_approves_an_admin_token() -> None:
+    world = World()
+    await world.login()
+    user_code, device_code = await _admin_request(world, "ab" * 32)
     with pytest.raises(Forbidden):
         await world.device_login.decide(
-            world.console(), entered=code.user_code, approve=True, device_name=None, signed_in_at=START
+            world.console(), entered=user_code, approve=True, device_name=None, signed_in_at=world.clock.current
         )
     await world.device_login.decide(
-        world.console(OrgRole.ADMIN), entered=code.user_code, approve=True, device_name=None, signed_in_at=START
+        world.console(OrgRole.ADMIN),
+        entered=user_code,
+        approve=True,
+        device_name=None,
+        signed_in_at=world.clock.current,
     )
     world.clock.advance(seconds=6)
-    authorization, _ = await world.device_login.poll(code.device_code)
-    issued = await world.device_login.issue(authorization)
+    authorization, _ = await world.device_login.poll(device_code)
+    issued = await world.device_login.issue(authorization.device_code_hash)
     assert issued.token_kind is TokenKind.ADMIN
+    assert issued.expires_in == 3600
     principal = await world.authenticator.authenticate_bearer(issued.access_token, "r1")
+    assert principal.scopes == {Scope.ADMIN, Scope.READ}
     require_step_up(principal, world.clock.current)
     world.clock.advance(hours=1)
     with pytest.raises(Forbidden):
         require_step_up(principal, world.clock.current)
+
+
+async def test_an_admin_token_binds_to_the_registered_device_and_keeps_its_device_token() -> None:
+    """ADR 0024: baton login --admin is bound to the device already registered and rotates nothing."""
+    world = World()
+    device_token = await world.login()
+    device_id = next(iter(world.state.devices))
+    user_code, device_code = await _admin_request(world, "ab" * 32)
+    await world.device_login.decide(
+        world.console(OrgRole.ADMIN),
+        entered=user_code,
+        approve=True,
+        device_name=None,
+        signed_in_at=world.clock.current,
+    )
+    world.clock.advance(seconds=6)
+    authorization, _ = await world.device_login.poll(device_code)
+    issued = await world.device_login.issue(authorization.device_code_hash)
+    assert issued.device.id == device_id
+    assert len(world.state.devices) == 1
+    world.ticks += 10
+    still = await world.authenticator.authenticate_bearer(device_token, "r2")
+    assert still.device_id == device_id
+
+
+async def test_an_admin_token_needs_a_device_registered_by_this_installation() -> None:
+    world = World()
+    user_code, device_code = await _admin_request(world, "ef" * 32)
+    await world.device_login.decide(
+        world.console(OrgRole.ADMIN),
+        entered=user_code,
+        approve=True,
+        device_name=None,
+        signed_in_at=world.clock.current,
+    )
+    world.clock.advance(seconds=6)
+    authorization, _ = await world.device_login.poll(device_code)
+    with pytest.raises(OAuthDeviceError) as refused:
+        await world.device_login.issue(authorization.device_code_hash)
+    assert refused.value.error == "access_denied"
+    assert world.state.devices == {}
+
+
+async def test_a_consumed_code_issues_no_second_token() -> None:
+    world = World()
+    code = await world.device_login.request_code(
+        device_name="x", platform="linux", install_id_hash_hex="12" * 32, network=ClientNetwork(None, None, None)
+    )
+    await world.device_login.decide(
+        world.console(), entered=code.user_code, approve=True, device_name=None, signed_in_at=world.clock.current
+    )
+    world.clock.advance(seconds=6)
+    authorization, _ = await world.device_login.poll(code.device_code)
+    await world.device_login.issue(authorization.device_code_hash)
+    with pytest.raises(OAuthDeviceError) as again:
+        await world.device_login.issue(authorization.device_code_hash)
+    assert again.value.error == "invalid_grant"
+    assert sum(1 for token in world.state.tokens.values() if token.kind is TokenKind.DEVICE) == 1
 
 
 async def test_wrong_codes_count_against_the_console_session() -> None:
