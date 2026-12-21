@@ -1,6 +1,6 @@
 {
   "name": "firefly baton",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "copyright": "Copyright 2026 Firefly Software Foundation",
   "assets": [
     {
@@ -15,253 +15,253 @@
     },
     {
       "path": "README.md",
-      "sha256": "c4ae30f22db89e1bc35993d843519015f1682039ee694d5092766f1bdfc56468",
-      "bytes": 7297
+      "sha256": "59f080ae41915dc2266e94764c2b8985d7f00ee562c4279de6f872078976f985",
+      "bytes": 14345
     },
     {
       "path": "contrast.json",
-      "sha256": "580bfdc0d94bd951380a3508980992324fe9684eaad9e03f2235833b975a7dff",
-      "bytes": 42381
+      "sha256": "5351a5e4b21f25d05aed48d8a85818eacc0ebc57630a2752682b9079378b5ce9",
+      "bytes": 112911
     },
     {
       "path": "exports/baton-symbol-color-128.png",
-      "sha256": "7f8381196afa20a207fd40012a40a5425fcd15d89af2b49aa6a2331ae464dc89",
-      "bytes": 1549
+      "sha256": "def117ad61083b6404a4d3c55a9c1b39530dda0b7136be2f1c75662956001074",
+      "bytes": 1477
     },
     {
       "path": "exports/baton-symbol-color-16.png",
-      "sha256": "f917229a71b74a1732ccd31ec5db757c315dd0f353144e56b4ec0a60db615f81",
-      "bytes": 247
+      "sha256": "846c98c4f1b96c8b418b296f919569f8ce952cbd90afc72a2ccee80a2e60fe3c",
+      "bytes": 253
     },
     {
       "path": "exports/baton-symbol-color-24.png",
-      "sha256": "ac1b047d1e6c38f7aefed2c2f231fff731e474a45a47a176f6fcd19dbee6dbfd",
-      "bytes": 419
+      "sha256": "11a6d4984d895255141e2ed8805aa4a1158acbda5f97e4b939ed8ac81a5e714f",
+      "bytes": 397
     },
     {
       "path": "exports/baton-symbol-color-256.png",
-      "sha256": "5cbf4b93d759b4b1f70319e88255e6225868b9feb7e025a7068c20b2c5d2e6a0",
-      "bytes": 3380
+      "sha256": "f4189349a120d67fdba0109a0ed11a35155cd3044f728f4fc92cd6a99eb40d02",
+      "bytes": 3151
     },
     {
       "path": "exports/baton-symbol-color-32.png",
-      "sha256": "4bc6bc507d23d9c30d95d57c6dcb7e49d76b4ffbd8ca697e623527ecaabfcd93",
-      "bytes": 451
+      "sha256": "84cf16ed95602100ee54b605d1c407a1561aef94f078539c66b0cfeb6d5dd53a",
+      "bytes": 410
     },
     {
       "path": "exports/baton-symbol-color-48.png",
-      "sha256": "3ffdbc2c6245799c3e4098ec14b6ae2f109ee622ed33db81a4c57fa3b0b4c8c9",
-      "bytes": 613
+      "sha256": "8b84c21cc1c60e64a52f5e484e9148eeb8740ad37043b8fc24e4ae3b84139275",
+      "bytes": 568
     },
     {
       "path": "exports/baton-symbol-color-512.png",
-      "sha256": "f4c5423b15a9303ce962af1834a472a27bc196d5ee919afb61c36ec44b7c63d0",
-      "bytes": 7594
+      "sha256": "ff2c0ac80eb72fd97cc83f1b19b8aedd5b90c712e4604f52b5cccf700a97d186",
+      "bytes": 7203
     },
     {
       "path": "exports/baton-symbol-color-64.png",
-      "sha256": "183d28e477477fbee8fba3cdca10c9302d964da41d0f10e804240b8c296174bb",
-      "bytes": 779
+      "sha256": "b3597ebfe8f2a24086a1fcca597b8ac7af5ad5caf699aae5f8e5d4313d492985",
+      "bytes": 745
     },
     {
       "path": "exports/baton-symbol-mono-black-128.png",
-      "sha256": "2b621cac5bf22e2d90c2fba9eed4352ce4300427f9d7517eec0f265cffd441c4",
-      "bytes": 1517
+      "sha256": "166a915203fc545b09a543409d335f280a620998eb43fbd4814846fd1d5dcd9c",
+      "bytes": 1454
     },
     {
       "path": "exports/baton-symbol-mono-black-16.png",
-      "sha256": "8210a1cbd18ed229f7253eaa5fc9d87dcd17265d9a3dd24e46b7a08e602f7985",
-      "bytes": 238
+      "sha256": "a3ad9519c5b50a45d957b84ddcb4047ee5128a76e6a959a53ffa7aac7e62a923",
+      "bytes": 240
     },
     {
       "path": "exports/baton-symbol-mono-black-24.png",
-      "sha256": "faa4348a061bcd4c2ac7d12156ad08c479982b97d252d2f13bcbb6055cac75a1",
-      "bytes": 402
+      "sha256": "f082000e6cde49ad6ab1728edc935ad58917ae980bea2e2b7c70f13171984d88",
+      "bytes": 381
     },
     {
       "path": "exports/baton-symbol-mono-black-256.png",
-      "sha256": "f2619e4ed1dbdfcafb473ddf362f517f73fcd506bf828dbd93c54f9ba7fcece4",
-      "bytes": 3368
+      "sha256": "f1446f485422239edeaa58db0e7d58bbb205a311b4d48b31e95bc3804c93ae8a",
+      "bytes": 3142
     },
     {
       "path": "exports/baton-symbol-mono-black-32.png",
-      "sha256": "aab75998a6b9173431d6f7ff43d7fd8a845e8b32370659c327687bc62a58caa0",
-      "bytes": 435
+      "sha256": "c628d2003186058611cfcb1ae35f3f938fdba9e3f3ef8725787532dc2c8c9957",
+      "bytes": 396
     },
     {
       "path": "exports/baton-symbol-mono-black-48.png",
-      "sha256": "281e608afd87a247b23aea723cc4f2bb6fccf41536172b2fe35800296b895770",
-      "bytes": 608
+      "sha256": "26dba8a36c4f48a2cdf1656e9e923dc2b80485116d5293fd18617e2af370abab",
+      "bytes": 560
     },
     {
       "path": "exports/baton-symbol-mono-black-512.png",
-      "sha256": "a7b3c6463f1f1cb024b1f5bef3b23d61acbc00c291b78347fc07c9d11c0caf62",
-      "bytes": 7522
+      "sha256": "4d14bb3df4dbd7bf616d4f5c1344f276777eae979bc6043804c04006bc69e888",
+      "bytes": 7131
     },
     {
       "path": "exports/baton-symbol-mono-black-64.png",
-      "sha256": "27f227c625b3c7cb2a195fc5d1ff4e7701d3f9ce1a21d86bd00e1340e2274104",
-      "bytes": 755
+      "sha256": "db7706eb0938902d38d030376f9695ecf45b40641e2fb2fa0a819efed1806fa4",
+      "bytes": 731
     },
     {
       "path": "exports/baton-symbol-mono-white-128.png",
-      "sha256": "b3044b0200b055d7921978cead1eeafc9ebf6f7369e8601cc3ab750db86bd5e3",
-      "bytes": 1651
+      "sha256": "479f1b9c50fac033628ad204d0a612988e7a2e41e658ebe7fdd9b4fb4182e7e6",
+      "bytes": 1612
     },
     {
       "path": "exports/baton-symbol-mono-white-16.png",
-      "sha256": "d7ee22cbfeeac881271e4723622c008174212f53d047c5c77a8b872afcd17d29",
-      "bytes": 234
+      "sha256": "d7bc9b89069547925dac268768af9aef213f8d29641bc22a9af23c341da960ee",
+      "bytes": 236
     },
     {
       "path": "exports/baton-symbol-mono-white-24.png",
-      "sha256": "8c2e79f0a9698154b33b92dcca721e26501f738c2e66ecf0a82fd9fb2c8fdfbc",
-      "bytes": 377
+      "sha256": "f5aff9aca3938d6112b5a95d0f546793b5f58b4ef8c1e4402633148cd2ac7bdb",
+      "bytes": 362
     },
     {
       "path": "exports/baton-symbol-mono-white-256.png",
-      "sha256": "7651d4ed9524376b57a467b0478dd6ef96de18b4fb039d5a6bf0b41340fd164e",
-      "bytes": 3697
+      "sha256": "74b9439899ced08e10bc7693312bb171d05c21224b0760210345acbc4947d4d6",
+      "bytes": 3426
     },
     {
       "path": "exports/baton-symbol-mono-white-32.png",
-      "sha256": "240efbd6aea50bd919bbba97b051eff03fbd3bc39196faefdba023c545dd5580",
-      "bytes": 434
+      "sha256": "3daeb64a1aa0a80c72785acc65da328075f502b6ead68a1eec85a5a9bac4161b",
+      "bytes": 397
     },
     {
       "path": "exports/baton-symbol-mono-white-48.png",
-      "sha256": "cb1bfc999508c680b56c2eb33b6aaab8db61aab9e5a6b1f20e054de833ad824a",
-      "bytes": 630
+      "sha256": "b846c070ffbf7f25bc0aa9ea34f52edefad9d54cfe3d908966bdd1553abba175",
+      "bytes": 571
     },
     {
       "path": "exports/baton-symbol-mono-white-512.png",
-      "sha256": "66c8b8c475f85cdac7de7b177b02f53104a724d6b069683cd473f40ef104fc74",
-      "bytes": 8284
+      "sha256": "837dba8945df7b9ea49a87d32091e652286d6ce5b1520e1da4d2b0dafee78832",
+      "bytes": 7778
     },
     {
       "path": "exports/baton-symbol-mono-white-64.png",
-      "sha256": "9ffaec4758f98d9a1035dc722725260a7684a4a868511fd624d694b1be13a6dd",
-      "bytes": 811
+      "sha256": "c65e7ff70b25db554935d9623c857af861405879cf74314522ce044c773e6ed7",
+      "bytes": 773
     },
     {
       "path": "exports/baton-symbol-reversed-128.png",
-      "sha256": "5d0e7e1e2f044d9508b6ed175e02850ca68701d980d207557eceecf33599a1ed",
-      "bytes": 1637
+      "sha256": "a2a2e9258846a94c792b59809d7a60799db58359f8cadea305fe509fb534f21f",
+      "bytes": 1573
     },
     {
       "path": "exports/baton-symbol-reversed-16.png",
-      "sha256": "763561d3dba0a18383e63392dadc458536bdd1fd02d9d744394ea16ef1d6e1b6",
-      "bytes": 252
+      "sha256": "77ac27413d09d4b98fe3ce613d68b584c8804019e9ebd374f881b6275a78bfbf",
+      "bytes": 268
     },
     {
       "path": "exports/baton-symbol-reversed-24.png",
-      "sha256": "12c986e23b693b4ee656db9cb42023e7e27d4eaaefa79365c759f84d467db93c",
-      "bytes": 449
+      "sha256": "369edc3d65cd3efaf0256224806c0af595dcfc6ec78a36b4907f5634874c7f15",
+      "bytes": 406
     },
     {
       "path": "exports/baton-symbol-reversed-256.png",
-      "sha256": "bc3e325ad31adef1d88c629a22775f65c8b225aa5bd77fa97093194f0051b879",
-      "bytes": 3449
+      "sha256": "9509b87e7864b3e9c2b59cefb76ea88250fa482841ce3b026d34479f7e1aa8bc",
+      "bytes": 3279
     },
     {
       "path": "exports/baton-symbol-reversed-32.png",
-      "sha256": "54251daf8b0421b63f5b7cf852a6f49b96eae306997afb76cdc857a55cae18b2",
-      "bytes": 469
-    },
-    {
-      "path": "exports/baton-symbol-reversed-48.png",
-      "sha256": "7c67263434a0ae2ae487d9c2162d3ac1946c91f0e862c5ba8b50b041a4eb26ab",
-      "bytes": 646
-    },
-    {
-      "path": "exports/baton-symbol-reversed-512.png",
-      "sha256": "1406d5f42dbab0ac90f08589d794bbe4e3f1264e0626280dba4420837d6aee0d",
-      "bytes": 7851
-    },
-    {
-      "path": "exports/baton-symbol-reversed-64.png",
-      "sha256": "4bd1fd860a1a73f569df6f7ef9cac14220e86b2e13d5fb1de3db0212f657bf91",
-      "bytes": 826
-    },
-    {
-      "path": "exports/firefly-baton-lockup-color-1600.png",
-      "sha256": "3e3bcec20c5580b3cffc7f7a8d93a7cf3d4e7d0968a84d031b51620af0c55fe5",
-      "bytes": 28863
-    },
-    {
-      "path": "exports/firefly-baton-lockup-mono-black-1600.png",
-      "sha256": "7b779cb0e2c41e2789b07887cc43b12434fd2da4d30db97e6b91795eff448084",
-      "bytes": 26791
-    },
-    {
-      "path": "exports/firefly-baton-lockup-mono-white-1600.png",
-      "sha256": "6cb0149dbac6c401dd4cd2a1431d70a71a28dc135c78f05b4077167079ac83f1",
-      "bytes": 30910
-    },
-    {
-      "path": "exports/firefly-baton-lockup-reversed-1600.png",
-      "sha256": "842b259095a55144d9b67093666789f0b9e845946b1f9c5ac65f616c4422256a",
-      "bytes": 29763
-    },
-    {
-      "path": "exports/repository-banner-dark.png",
-      "sha256": "46adf4b56e32af8475a2b3350351e2b2275f8b4fab79354657e2f77c96884716",
-      "bytes": 40012
-    },
-    {
-      "path": "exports/repository-banner.png",
-      "sha256": "615fd73c2bc79c115fe6b41cb1bc7a69344151dbc954543e50c82db089b3af82",
-      "bytes": 40512
-    },
-    {
-      "path": "exports/social-preview.png",
-      "sha256": "3df3a8ff3c9a12695554e9f6d8e75532dc1bfb49b1cd8a35cd7262cc06ea2c62",
-      "bytes": 46022
-    },
-    {
-      "path": "favicon/apple-touch-icon.png",
-      "sha256": "1a9ae20fec6a26e6a53d70661871b0566b1053d8a07c39c09250ff755248348c",
-      "bytes": 1816
-    },
-    {
-      "path": "favicon/favicon-16.png",
-      "sha256": "84825474170e7ae28fd369272e10059b1f17ea666d1e8ecb0a744c6b5b6f6af9",
-      "bytes": 337
-    },
-    {
-      "path": "favicon/favicon-32.png",
-      "sha256": "534516216d40fcf301007ff317472529b8e7e26886f606f908300319b1fd7695",
-      "bytes": 598
-    },
-    {
-      "path": "favicon/favicon-48.png",
-      "sha256": "07515ad686ef01cd960b83e3725f9da38b0d249ae7c3ad7d22a6baa5c4c42b97",
-      "bytes": 899
-    },
-    {
-      "path": "favicon/favicon.ico",
-      "sha256": "40862f295a63105bd1128115b89dbdd68c8f47c12d64b627f7bfbf76b5ca4ce1",
-      "bytes": 1888
-    },
-    {
-      "path": "favicon/favicon.svg",
-      "sha256": "70080621fd27c63f4a16c8821308b4633264acfcff80b26251b5cfb4270c6b93",
+      "sha256": "0a28c8bde0ab6aeb91024352c224bfd259cf40ad71ccff01b82a1b1008b34c12",
       "bytes": 424
     },
     {
+      "path": "exports/baton-symbol-reversed-48.png",
+      "sha256": "61b960e241203f715baadb82b91672e7c66974371e0dec89fe5e7eb022f011c2",
+      "bytes": 597
+    },
+    {
+      "path": "exports/baton-symbol-reversed-512.png",
+      "sha256": "a8c934772070c1db9ac6c0964fbcb959c93c8e0d0a79e4ef5eb18790ebb2a35c",
+      "bytes": 7500
+    },
+    {
+      "path": "exports/baton-symbol-reversed-64.png",
+      "sha256": "22beb98c720e4c3260b810638608b1ef86b3796c0f67ca27103fd44bfbb77ceb",
+      "bytes": 783
+    },
+    {
+      "path": "exports/firefly-baton-lockup-color-1600.png",
+      "sha256": "b00c1afde4e2d7b68e8e6608d353dded196a4f4d905587df67db42ef17ffd14b",
+      "bytes": 28842
+    },
+    {
+      "path": "exports/firefly-baton-lockup-mono-black-1600.png",
+      "sha256": "09bba17dd4d4444eb9da9039c58f3f25e7b02ce004a439c0468b015c7782ca0a",
+      "bytes": 26809
+    },
+    {
+      "path": "exports/firefly-baton-lockup-mono-white-1600.png",
+      "sha256": "9181a9ec42ed2484ceb030f64a8a33922c7783c27e012b0653658e26999e1e5e",
+      "bytes": 30918
+    },
+    {
+      "path": "exports/firefly-baton-lockup-reversed-1600.png",
+      "sha256": "f01e374bec84b401122059c21186e79f078b62c0fbf81544250b3bdf3aaa12a8",
+      "bytes": 29768
+    },
+    {
+      "path": "exports/repository-banner-dark.png",
+      "sha256": "3f5269701d764510dbbeac51f9d6211011d2ff8fa79804b493c4d3e5e086bfb8",
+      "bytes": 38965
+    },
+    {
+      "path": "exports/repository-banner.png",
+      "sha256": "c0bd2d111a6eb0897811fc88e192d4aec49ff8eb5137250c142ff21568e40a22",
+      "bytes": 39509
+    },
+    {
+      "path": "exports/social-preview.png",
+      "sha256": "a92bf730f8b7578031e1e8fab98de6cf03bcac7526d80b6652b230b34254dacd",
+      "bytes": 44944
+    },
+    {
+      "path": "favicon/apple-touch-icon.png",
+      "sha256": "93f3ad10c02c52d91558e8f9e10a21ee9d874d3d211db17c94073fd9d4ae3307",
+      "bytes": 1744
+    },
+    {
+      "path": "favicon/favicon-16.png",
+      "sha256": "4f1ddc110cbb1db3a9a3fde5e17dbe5bba9910b861ff70fa0b1c8bb3553c5c43",
+      "bytes": 343
+    },
+    {
+      "path": "favicon/favicon-32.png",
+      "sha256": "980b1dae60da1874ef3eb4fe69248c82f3b3b8c08296e4b4d446c63933783ddd",
+      "bytes": 575
+    },
+    {
+      "path": "favicon/favicon-48.png",
+      "sha256": "7561f3444c7b8e5bb3c0f1382afbb9a97ebc13fea284e1b3d114b016592ea9a7",
+      "bytes": 844
+    },
+    {
+      "path": "favicon/favicon.ico",
+      "sha256": "71dc70662b25b435be993da9939213be34e045928988291e1ea07b54244d4d7e",
+      "bytes": 1816
+    },
+    {
+      "path": "favicon/favicon.svg",
+      "sha256": "ff27c8c97462f8df7cfdf3af1299bed9572ad30b5baa0f87e08686384c016750",
+      "bytes": 430
+    },
+    {
       "path": "favicon/icon-192.png",
-      "sha256": "0c070740f8249c404661e9d3009fbf876766fd53342ca8f5118d8bc3dcdf3060",
-      "bytes": 3158
+      "sha256": "bdc6075bf69eac983d79a765746146c64113e1277b44d3ded84740033ae0e025",
+      "bytes": 3048
     },
     {
       "path": "favicon/icon-512.png",
-      "sha256": "8cfd3b923411738134fbce3a753a49b5c36cb96b5a2d417249bfac7d6ed95cbc",
-      "bytes": 9377
+      "sha256": "4051ba10e3cd0298f8838db77972ab07e039ea57655b1577a5e34905fbded72d",
+      "bytes": 9119
     },
     {
       "path": "favicon/icon-maskable-512.png",
-      "sha256": "7b6bc448384625e526037fe9463ad668b42e48bc9e5eac414e9c3ca5dda11e0b",
-      "bytes": 5717
+      "sha256": "f45916f04054eede211e3555fb48e0a363b378e29ac00ca019302106663df0b8",
+      "bytes": 5462
     },
     {
       "path": "favicon/site.webmanifest",
@@ -280,103 +280,103 @@
     },
     {
       "path": "index.html",
-      "sha256": "9255cf4cef4c91421bf84112322264867b23c02db6a3c592662695fca6fe254b",
-      "bytes": 23455
+      "sha256": "d371eed5d5bef473cf493aed0c55e66e4c88ecae5dcb2faf60e7ede4b32f2d8b",
+      "bytes": 55068
     },
     {
       "path": "logos/baton-symbol-color.svg",
-      "sha256": "86fcb5d833b2e18ee75fd742903620582cf1b0e3d25dd162ccd4e0e2eddea28e",
-      "bytes": 376
+      "sha256": "99b1c87e90cfdf0bed19c4a8da71176c152d27b7d737f7037a6ff51c60c1457e",
+      "bytes": 382
     },
     {
       "path": "logos/baton-symbol-mono-black.svg",
-      "sha256": "c5487d26f90bb638ece9d97b6f3aa8aa63708a9bc02a64fe1d3a181c9e0550d8",
-      "bytes": 376
+      "sha256": "ab10ed56560f6c8ee568ee459142aa26c88f89f701633e365e6eb51df914cbea",
+      "bytes": 382
     },
     {
       "path": "logos/baton-symbol-mono-white.svg",
-      "sha256": "2f755af822ea4961d6f283e2bfa95be033352a50c5495c76d3941507e5801364",
-      "bytes": 376
+      "sha256": "e8b32151253fc95e1d88505f337eda043ff724d450f1213d07b7d7c985b38d19",
+      "bytes": 382
     },
     {
       "path": "logos/baton-symbol-reversed.svg",
-      "sha256": "6a3e6418f82fb8536021751499f11b891180c878c98e55c02710f2f9794250ec",
-      "bytes": 376
+      "sha256": "6b0c7f77641eff81965cd3661ddb03cf67cdf570f17ff68ee9600f13fceebf0d",
+      "bytes": 382
     },
     {
       "path": "logos/baton-wordmark-color.svg",
-      "sha256": "918ff2f27b805c5f0ccb23ecb0ddfe501431fa58d610fc944a7e13229387296b",
+      "sha256": "05dd9f2b51fbe8dbdcbb7fd42b8a96cb944945aafa00fa65a2137d0bb272d959",
       "bytes": 2665
     },
     {
       "path": "logos/baton-wordmark-mono-black.svg",
-      "sha256": "dd22aca29838edf13aaf2379e1af95c8e17f6074a4ccf80bf925d1b46698f90f",
+      "sha256": "c00a61209b4c4c9cfb0cb7c0851ac59411257d76e3f910d5f9569f3e65b15d74",
       "bytes": 2665
     },
     {
       "path": "logos/baton-wordmark-mono-white.svg",
-      "sha256": "ff2ca15fd050953c38cc33a260847382ac9614ee92346d41d5947b9e9e637f6c",
+      "sha256": "33692d57dd16417d7ea4ccc9666d54314962b2bf9823a703476e891fc1ab7490",
       "bytes": 2665
     },
     {
       "path": "logos/baton-wordmark-reversed.svg",
-      "sha256": "e1dab7544e58ab9730866930131113122e928d431f171ceb34a19f605f7d9eb2",
+      "sha256": "6672f539957aa8101cce5ddadad61d305745be0be9168801ea337bf80e05229f",
       "bytes": 2665
     },
     {
       "path": "logos/firefly-baton-compact-color.svg",
-      "sha256": "d8bf648936aacd58491997817aee78782e3c714ebef16fb64a904403b8c50304",
+      "sha256": "87b470bc479f123b6614e6c45ea18564aa15a76add57094504c43940bc78f9b6",
       "bytes": 5197
     },
     {
       "path": "logos/firefly-baton-compact-mono-black.svg",
-      "sha256": "117b06c23c1e4403b5ffcb13f44ebcf4d6662a37258d4eb57826457867e3394e",
+      "sha256": "eb0ab65b29e0727721846b6e211bf4c71c89d1cf477a89a84ec7a6bddf4948c3",
       "bytes": 4884
     },
     {
       "path": "logos/firefly-baton-compact-mono-white.svg",
-      "sha256": "0ea3fcde371731eaeecf33e82193fe7209d5f42b94355e0b04f1b65abe4877da",
+      "sha256": "e9dc440d4ce128f2357a7cbba50a7ffe2247ac75ae5a3bf9e35bcd9944601341",
       "bytes": 4884
     },
     {
       "path": "logos/firefly-baton-compact-reversed.svg",
-      "sha256": "4ab36cbd4df97f4130a9b8b72e4537e6628f72aeb179d5850dba81dbe2e9ffe3",
+      "sha256": "41c5ebfff94600e3ff93c4126b020110d7a91b684c8fc304e69d91626dd55ec4",
       "bytes": 5197
     },
     {
       "path": "logos/firefly-baton-lockup-color.svg",
-      "sha256": "30080cec4fa40157e6a87476d1268761c53684e7e51ffee76a0d5fec8a273718",
+      "sha256": "4df282aa2d9e12bce92c6e6b385fd261aaccfffe8ef0f7815ca6d8cf02e404ed",
       "bytes": 5022
     },
     {
       "path": "logos/firefly-baton-lockup-mono-black.svg",
-      "sha256": "01ffdc9047e3345b19c3d8fc6be2daca15c77c497dedda764da357dacb4d0aa5",
+      "sha256": "ea22ff190ea58a67518d8d96f4e0650c39590081fb614b134dea8b0e885a3ddd",
       "bytes": 4709
     },
     {
       "path": "logos/firefly-baton-lockup-mono-white.svg",
-      "sha256": "539a2910b8c021b814cfc32141a233783ac5084bb799a49f9ca1ec05cc93b010",
+      "sha256": "9d88aee4e56918aa92eccf87887406ca9904fef670b783d6f21d7d0027345891",
       "bytes": 4709
     },
     {
       "path": "logos/firefly-baton-lockup-reversed.svg",
-      "sha256": "23d10a8c1327b43c98449ec5d5191e5ec8c93d17c704401ad325cf878f5e534f",
+      "sha256": "c0a6b90652a4e76e544024bf2058fb0ea10801d13b4c1e35a0b682ec4e8c33c4",
       "bytes": 5022
     },
     {
       "path": "repository-banner-dark.svg",
-      "sha256": "3da25044b9092f421963eb57c6fd5e04dcdb84dfc0b3859b0d3d9da46c1eb45e",
-      "bytes": 37368
+      "sha256": "8f75c7dd551e16bfd0838963cac082d9727d28ce4b7adb531bf3cafc71db9362",
+      "bytes": 35518
     },
     {
       "path": "repository-banner.svg",
-      "sha256": "bf009deebdea97c2ddce581f0dbdf58ebb0cac441be2723e8c753dd805a07aa9",
-      "bytes": 37370
+      "sha256": "b6ff84221900b12fde76deebf9ec337905ef6b03bee49d6525ca84d36e99cb3a",
+      "bytes": 35520
     },
     {
       "path": "social-preview.svg",
-      "sha256": "d56a26683b71eba53a74cefcbdf904c6d1adbed6f1667537de87b711b6b5de90",
-      "bytes": 37369
+      "sha256": "11bdbb206bd897d2933759c81e9ee1c107ef5dce0f4b1db0693e85ff0a602fd5",
+      "bytes": 35519
     },
     {
       "path": "source/firefly-color.svg",
@@ -400,13 +400,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "cb75d4b49acb3ff743d7d467a7a61b5b7da11ef651cead0a5df3bd1e93254de1",
-      "bytes": 8796
+      "sha256": "c69836b0ebdac2dc5cbe3e64883600b4846897f0519c2f1c6b976177d849aef2",
+      "bytes": 19425
     },
     {
       "path": "tokens.json",
-      "sha256": "6960fd2fa5238fcee5efe7f4f1013c9fd5408a7f644d2186eb982e277839045e",
-      "bytes": 10519
+      "sha256": "13f738a35e42bf4d1395d691545fd1a10336431de1a8d386efa0baeb1ddc9f3d",
+      "bytes": 23744
     },
     {
       "path": "tools/.gitignore",
@@ -415,8 +415,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "647ed6fe31b1804139b9eed05dce6b34e8bfb7e791a282843b903499c21eeaab",
-      "bytes": 31715
+      "sha256": "77e61e85a4ec7dc948c58e535e3afc1db1c7e08eeab7c29a2df02fab2e8d6415",
+      "bytes": 36044
     },
     {
       "path": "tools/package-lock.json",

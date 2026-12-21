@@ -15,7 +15,8 @@ h1{font-size:clamp(32px,4vw,44px);font-weight:500;line-height:1.15;letter-spacin
 h2{font-size:28px;font-weight:500;letter-spacing:-.02em;margin:72px 0 16px}
 h3{font:var(--type-title-sm);margin:0 0 16px}
 h4{font:var(--type-label);margin:24px 0 8px;color:var(--muted)}
-p{max-width:64ch;margin:0 0 16px}
+p{max-width:60ch;margin:0 0 16px;text-wrap:pretty}
+.rules li{text-wrap:pretty}
 .lead{font-size:19px;max-width:60ch}
 .muted{color:#62645b}
 a{color:#855414;text-underline-offset:4px}
@@ -108,6 +109,111 @@ ul{list-style:none;margin:0;padding:0}
     --session-stale-edge: #a77b00;
     --session-stale-solid: #a77b00;
     --session-stale-on-solid: #10110f;
+    --handoff-proposed-ink: #664a84;
+    --handoff-proposed-bg: #eee7f4;
+    --handoff-proposed-edge: #7d61a0;
+    --handoff-acknowledged-ink: #664a84;
+    --handoff-acknowledged-bg: #eee7f4;
+    --handoff-acknowledged-edge: #7d61a0;
+    --handoff-accepted-ink: #3b6a32;
+    --handoff-accepted-bg: #e5f0e1;
+    --handoff-accepted-edge: #447a3a;
+    --handoff-declined-ink: #575950;
+    --handoff-declined-bg: #efede7;
+    --handoff-declined-edge: #858580;
+    --handoff-expired-ink: #62645b;
+    --handoff-expired-bg: #efede7;
+    --handoff-expired-edge: #858580;
+    --handoff-withdrawn-ink: #62645b;
+    --handoff-withdrawn-bg: #efede7;
+    --handoff-withdrawn-edge: #858580;
+    --result-recorded-ink: #575950;
+    --result-recorded-bg: #efede7;
+    --result-recorded-edge: #858580;
+    --result-passed-ink: #3b6a32;
+    --result-passed-bg: #e5f0e1;
+    --result-passed-edge: #447a3a;
+    --result-partial-ink: #7a5a00;
+    --result-partial-bg: #f7efd2;
+    --result-partial-edge: #a77b00;
+    --result-failed-ink: #a33325;
+    --result-failed-bg: #fbe5e1;
+    --result-failed-edge: #b93a2b;
+    --result-approved-ink: #3b6a32;
+    --result-approved-bg: #e5f0e1;
+    --result-approved-edge: #447a3a;
+    --result-rejected-ink: #a33325;
+    --result-rejected-bg: #fbe5e1;
+    --result-rejected-edge: #b93a2b;
+    --result-superseded-ink: #62645b;
+    --result-superseded-bg: #efede7;
+    --result-superseded-edge: #858580;
+    --source-observed-ink: #3d5867;
+    --source-observed-bg: #e4ebef;
+    --source-observed-edge: #557587;
+    --source-reported-ink: #575950;
+    --source-reported-bg: #efede7;
+    --source-reported-edge: #858580;
+    --source-unattributed-ink: #7a5a00;
+    --source-unattributed-bg: #f7efd2;
+    --source-unattributed-edge: #a77b00;
+    --item-backlog-ink: #575950;
+    --item-backlog-bg: #efede7;
+    --item-backlog-edge: #858580;
+    --item-ready-ink: #3d5867;
+    --item-ready-bg: #e4ebef;
+    --item-ready-edge: #557587;
+    --item-in-progress-ink: #3d5867;
+    --item-in-progress-bg: #e4ebef;
+    --item-in-progress-edge: #557587;
+    --item-blocked-ink: #7a5a00;
+    --item-blocked-bg: #f7efd2;
+    --item-blocked-edge: #a77b00;
+    --item-in-review-ink: #664a84;
+    --item-in-review-bg: #eee7f4;
+    --item-in-review-edge: #7d61a0;
+    --item-done-ink: #3b6a32;
+    --item-done-bg: #e5f0e1;
+    --item-done-edge: #447a3a;
+    --item-canceled-ink: #62645b;
+    --item-canceled-bg: #efede7;
+    --item-canceled-edge: #858580;
+    --bucket-now-ink: #3d5867;
+    --bucket-now-bg: #e4ebef;
+    --bucket-now-edge: #557587;
+    --bucket-next-ink: #575950;
+    --bucket-next-bg: #efede7;
+    --bucket-next-edge: #858580;
+    --bucket-later-ink: #575950;
+    --bucket-later-bg: #efede7;
+    --bucket-later-edge: #858580;
+    --request-open-ink: #664a84;
+    --request-open-bg: #eee7f4;
+    --request-open-edge: #7d61a0;
+    --request-answered-ink: #3b6a32;
+    --request-answered-bg: #e5f0e1;
+    --request-answered-edge: #447a3a;
+    --request-declined-ink: #575950;
+    --request-declined-bg: #efede7;
+    --request-declined-edge: #858580;
+    --request-expired-ink: #62645b;
+    --request-expired-bg: #efede7;
+    --request-expired-edge: #858580;
+    --request-withdrawn-ink: #62645b;
+    --request-withdrawn-bg: #efede7;
+    --request-withdrawn-edge: #858580;
+    --trust-verified-hook-ink: #3b6a32;
+    --trust-verified-hook-bg: #e5f0e1;
+    --trust-verified-hook-edge: #447a3a;
+    --trust-cloud-runner-ink: #3d5867;
+    --trust-cloud-runner-bg: #e4ebef;
+    --trust-cloud-runner-edge: #557587;
+    --trust-self-reported-ink: #575950;
+    --trust-self-reported-bg: #efede7;
+    --trust-self-reported-edge: #858580;
+    --trust-replayed-ink: #7a5a00;
+    --trust-replayed-bg: #f7efd2;
+    --trust-replayed-edge: #a77b00;
     --shadow-0: none;
     --shadow-1: 0 1px 2px rgb(16 17 15 / 0.08);
     --shadow-2: 0 8px 24px rgb(16 17 15 / 0.12);
@@ -186,6 +292,111 @@ ul{list-style:none;margin:0;padding:0}
     --session-stale-edge: #e8c85f;
     --session-stale-solid: #e8c85f;
     --session-stale-on-solid: #10110f;
+    --handoff-proposed-ink: #c4b0dc;
+    --handoff-proposed-bg: #2b2632;
+    --handoff-proposed-edge: #a991c6;
+    --handoff-acknowledged-ink: #c4b0dc;
+    --handoff-acknowledged-bg: #2b2632;
+    --handoff-acknowledged-edge: #a991c6;
+    --handoff-accepted-ink: #97c08c;
+    --handoff-accepted-bg: #262c23;
+    --handoff-accepted-edge: #97c08c;
+    --handoff-declined-ink: #bfb8ab;
+    --handoff-declined-bg: #272725;
+    --handoff-declined-edge: #8d8d86;
+    --handoff-expired-ink: #9d9c97;
+    --handoff-expired-bg: #272725;
+    --handoff-expired-edge: #767672;
+    --handoff-withdrawn-ink: #9d9c97;
+    --handoff-withdrawn-bg: #272725;
+    --handoff-withdrawn-edge: #767672;
+    --result-recorded-ink: #bfb8ab;
+    --result-recorded-bg: #272725;
+    --result-recorded-edge: #8d8d86;
+    --result-passed-ink: #97c08c;
+    --result-passed-bg: #262c23;
+    --result-passed-edge: #97c08c;
+    --result-partial-ink: #e8c85f;
+    --result-partial-bg: #2f2c1e;
+    --result-partial-edge: #e8c85f;
+    --result-failed-ink: #f0938a;
+    --result-failed-bg: #33231f;
+    --result-failed-edge: #f0938a;
+    --result-approved-ink: #97c08c;
+    --result-approved-bg: #262c23;
+    --result-approved-edge: #97c08c;
+    --result-rejected-ink: #f0938a;
+    --result-rejected-bg: #33231f;
+    --result-rejected-edge: #f0938a;
+    --result-superseded-ink: #9d9c97;
+    --result-superseded-bg: #272725;
+    --result-superseded-edge: #767672;
+    --source-observed-ink: #9db7c6;
+    --source-observed-bg: #222a2e;
+    --source-observed-edge: #7f9fb1;
+    --source-reported-ink: #bfb8ab;
+    --source-reported-bg: #272725;
+    --source-reported-edge: #8d8d86;
+    --source-unattributed-ink: #e8c85f;
+    --source-unattributed-bg: #2f2c1e;
+    --source-unattributed-edge: #e8c85f;
+    --item-backlog-ink: #bfb8ab;
+    --item-backlog-bg: #272725;
+    --item-backlog-edge: #8d8d86;
+    --item-ready-ink: #9db7c6;
+    --item-ready-bg: #222a2e;
+    --item-ready-edge: #7f9fb1;
+    --item-in-progress-ink: #9db7c6;
+    --item-in-progress-bg: #222a2e;
+    --item-in-progress-edge: #7f9fb1;
+    --item-blocked-ink: #e8c85f;
+    --item-blocked-bg: #2f2c1e;
+    --item-blocked-edge: #e8c85f;
+    --item-in-review-ink: #c4b0dc;
+    --item-in-review-bg: #2b2632;
+    --item-in-review-edge: #a991c6;
+    --item-done-ink: #97c08c;
+    --item-done-bg: #262c23;
+    --item-done-edge: #97c08c;
+    --item-canceled-ink: #9d9c97;
+    --item-canceled-bg: #272725;
+    --item-canceled-edge: #767672;
+    --bucket-now-ink: #9db7c6;
+    --bucket-now-bg: #222a2e;
+    --bucket-now-edge: #7f9fb1;
+    --bucket-next-ink: #bfb8ab;
+    --bucket-next-bg: #272725;
+    --bucket-next-edge: #8d8d86;
+    --bucket-later-ink: #bfb8ab;
+    --bucket-later-bg: #272725;
+    --bucket-later-edge: #8d8d86;
+    --request-open-ink: #c4b0dc;
+    --request-open-bg: #2b2632;
+    --request-open-edge: #a991c6;
+    --request-answered-ink: #97c08c;
+    --request-answered-bg: #262c23;
+    --request-answered-edge: #97c08c;
+    --request-declined-ink: #bfb8ab;
+    --request-declined-bg: #272725;
+    --request-declined-edge: #8d8d86;
+    --request-expired-ink: #9d9c97;
+    --request-expired-bg: #272725;
+    --request-expired-edge: #767672;
+    --request-withdrawn-ink: #9d9c97;
+    --request-withdrawn-bg: #272725;
+    --request-withdrawn-edge: #767672;
+    --trust-verified-hook-ink: #97c08c;
+    --trust-verified-hook-bg: #262c23;
+    --trust-verified-hook-edge: #97c08c;
+    --trust-cloud-runner-ink: #9db7c6;
+    --trust-cloud-runner-bg: #222a2e;
+    --trust-cloud-runner-edge: #7f9fb1;
+    --trust-self-reported-ink: #bfb8ab;
+    --trust-self-reported-bg: #272725;
+    --trust-self-reported-edge: #8d8d86;
+    --trust-replayed-ink: #e8c85f;
+    --trust-replayed-bg: #2f2c1e;
+    --trust-replayed-edge: #e8c85f;
     --shadow-0: none;
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-2: 0 8px 24px rgb(0 0 0 / 0.5);
@@ -204,6 +415,48 @@ ul{list-style:none;margin:0;padding:0}
 .chip.claim-waiting{color:var(--claim-waiting-ink);background:var(--claim-waiting-bg);border:1px solid var(--claim-waiting-edge)}.bar-waiting{background:var(--claim-waiting-solid);border:1px solid var(--claim-waiting-edge)}
 .chip.claim-expired{color:var(--claim-expired-ink);background:var(--claim-expired-bg);border:1px dotted var(--claim-expired-edge)}.bar-expired{background:transparent;border:2px dotted var(--claim-expired-edge)}
 .chip.claim-expired{text-decoration:line-through}
+.chip.handoff-proposed{color:var(--handoff-proposed-ink);background:var(--handoff-proposed-bg);border:1px dashed var(--handoff-proposed-edge)}
+.chip.handoff-acknowledged{color:var(--handoff-acknowledged-ink);background:var(--handoff-acknowledged-bg);border:1px solid var(--handoff-acknowledged-edge)}
+.chip.handoff-accepted{color:var(--handoff-accepted-ink);background:var(--handoff-accepted-bg);border:1px solid var(--handoff-accepted-edge)}
+.chip.handoff-declined{color:var(--handoff-declined-ink);background:var(--handoff-declined-bg);border:1px solid var(--handoff-declined-edge)}
+.chip.handoff-expired{color:var(--handoff-expired-ink);background:var(--handoff-expired-bg);border:1px dotted var(--handoff-expired-edge)}
+.chip.handoff-withdrawn{color:var(--handoff-withdrawn-ink);background:var(--handoff-withdrawn-bg);border:1px dotted var(--handoff-withdrawn-edge)}
+.chip.result-recorded{color:var(--result-recorded-ink);background:var(--result-recorded-bg);border:1px dashed var(--result-recorded-edge)}
+.chip.result-passed{color:var(--result-passed-ink);background:var(--result-passed-bg);border:1px solid var(--result-passed-edge)}
+.chip.result-partial{color:var(--result-partial-ink);background:var(--result-partial-bg);border:1px solid var(--result-partial-edge)}
+.chip.result-failed{color:var(--result-failed-ink);background:var(--result-failed-bg);border:1px solid var(--result-failed-edge)}
+.chip.result-approved{color:var(--result-approved-ink);background:var(--result-approved-bg);border:3px double var(--result-approved-edge)}
+.chip.result-rejected{color:var(--result-rejected-ink);background:var(--result-rejected-bg);border:3px double var(--result-rejected-edge)}
+.chip.result-superseded{color:var(--result-superseded-ink);background:var(--result-superseded-bg);border:1px dotted var(--result-superseded-edge)}
+.chip.source-observed{color:var(--source-observed-ink);background:var(--source-observed-bg);border:1px solid var(--source-observed-edge)}
+.chip.source-reported{color:var(--source-reported-ink);background:var(--source-reported-bg);border:1px dashed var(--source-reported-edge)}
+.chip.source-unattributed{color:var(--source-unattributed-ink);background:var(--source-unattributed-bg);border:1px solid var(--source-unattributed-edge)}
+.chip.item-backlog{color:var(--item-backlog-ink);background:var(--item-backlog-bg);border:1px dashed var(--item-backlog-edge)}
+.chip.item-ready{color:var(--item-ready-ink);background:var(--item-ready-bg);border:1px dashed var(--item-ready-edge)}
+.chip.item-in-progress{color:var(--item-in-progress-ink);background:var(--item-in-progress-bg);border:1px solid var(--item-in-progress-edge)}
+.chip.item-blocked{color:var(--item-blocked-ink);background:var(--item-blocked-bg);border:1px solid var(--item-blocked-edge)}
+.chip.item-in-review{color:var(--item-in-review-ink);background:var(--item-in-review-bg);border:1px solid var(--item-in-review-edge)}
+.chip.item-done{color:var(--item-done-ink);background:var(--item-done-bg);border:1px solid var(--item-done-edge)}
+.chip.item-canceled{color:var(--item-canceled-ink);background:var(--item-canceled-bg);border:1px dotted var(--item-canceled-edge)}
+.chip.bucket-now{color:var(--bucket-now-ink);background:var(--bucket-now-bg);border:1px solid var(--bucket-now-edge)}
+.chip.bucket-next{color:var(--bucket-next-ink);background:var(--bucket-next-bg);border:1px solid var(--bucket-next-edge)}
+.chip.bucket-later{color:var(--bucket-later-ink);background:var(--bucket-later-bg);border:1px dashed var(--bucket-later-edge)}
+.chip.request-open{color:var(--request-open-ink);background:var(--request-open-bg);border:1px dashed var(--request-open-edge)}
+.chip.request-answered{color:var(--request-answered-ink);background:var(--request-answered-bg);border:1px solid var(--request-answered-edge)}
+.chip.request-declined{color:var(--request-declined-ink);background:var(--request-declined-bg);border:1px solid var(--request-declined-edge)}
+.chip.request-expired{color:var(--request-expired-ink);background:var(--request-expired-bg);border:1px dotted var(--request-expired-edge)}
+.chip.request-withdrawn{color:var(--request-withdrawn-ink);background:var(--request-withdrawn-bg);border:1px dotted var(--request-withdrawn-edge)}
+.chip.trust-verified-hook{color:var(--trust-verified-hook-ink);background:var(--trust-verified-hook-bg);border:1px solid var(--trust-verified-hook-edge)}
+.chip.trust-cloud-runner{color:var(--trust-cloud-runner-ink);background:var(--trust-cloud-runner-bg);border:1px solid var(--trust-cloud-runner-edge)}
+.chip.trust-self-reported{color:var(--trust-self-reported-ink);background:var(--trust-self-reported-bg);border:1px dashed var(--trust-self-reported-edge)}
+.chip.trust-replayed{color:var(--trust-replayed-ink);background:var(--trust-replayed-bg);border:1px dashed var(--trust-replayed-edge)}
+.legend li{grid-template-columns:112px minmax(0,1fr) auto;gap:4px 12px}
+.legend .meaning{color:var(--text);font:var(--type-small)}
+.legend .cue{display:grid;justify-items:end;gap:2px}
+.legend .token{font:var(--type-code);color:var(--text)}
+.legend .icon{font:var(--type-code);color:var(--muted)}
+.rules{max-width:60ch;margin:0 0 24px;padding-left:20px;list-style:disc}
+.rules li{margin:0 0 8px}
 .map{position:relative;height:152px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 0}
 .bar{position:absolute;left:var(--at);width:var(--len);height:14px;border-radius:var(--radius-pill)}
 .bar-exclusive{top:12px}.bar-shared{top:34px}.bar-intent{top:56px}.bar-conflict{top:78px}.bar-waiting{top:100px}.bar-expired{top:122px}
@@ -226,10 +479,10 @@ button{font:var(--type-button);border-radius:var(--radius-sm);padding:8px 14px;m
 code{font-family:var(--font-mono);font-size:.9em}
 footer{margin-top:72px;padding-top:24px;border-top:1px solid #d8d4ca;font-size:14px;color:#62645b;display:flex;gap:24px;flex-wrap:wrap}
 @media (pointer:coarse),(max-width:760px){button,figcaption a,.actions a{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}figcaption a{padding:0 8px}}
-@media (max-width:760px){main{padding:32px 16px}.split,.grid{grid-template-columns:minmax(0,1fr)}.sample{height:120px;padding:20px}.swatches{grid-template-columns:repeat(2,minmax(0,1fr))}.rows li{grid-template-columns:minmax(0,1fr)}.rows .when{grid-column:1}.theme{--pad:16px}}
+@media (max-width:760px){.rows.legend li{grid-template-columns:auto minmax(0,1fr)}.legend .meaning{grid-column:1 / -1;grid-row:2}.legend .cue{grid-row:1;grid-column:2}main{padding:32px 16px}.split,.grid{grid-template-columns:minmax(0,1fr)}.sample{height:120px;padding:20px}.swatches{grid-template-columns:repeat(2,minmax(0,1fr))}.rows li{grid-template-columns:minmax(0,1fr)}.rows .when{grid-column:1}.theme{--pad:16px}}
 </style>
 <main>
-<picture><source media="(prefers-color-scheme: dark)" srcset="repository-banner-dark.svg"><img class="banner" src="repository-banner.svg" width="1280" height="480" alt="Claim the work. Pass it on. Trace every change. People and their AI agents, never on the same work. A baton passes from a person to an agent and on to another agent; only the current holder carries amber."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="repository-banner-dark.svg"><img class="banner" src="repository-banner.svg" width="1280" height="480" alt="Claim the work. Pass it on. Trace every change. The live ledger for people and their AI agents. A baton passes from a person to an agent and on to another agent; only the current holder carries amber."></picture>
 <h1>The firefly baton identity</h1>
 <p class="lead">baton tells people and their AI agents who is working on what. Claim a task, a file or a document before you change it, pass it on with a note when you stop, and find every change in the journal. This page holds the mark, the lockups and the console tokens.</p>
 
@@ -241,7 +494,7 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid #d8d4ca;font-size:1
 <figure><img src="logos/baton-symbol-color.svg" width="16" alt=""><figcaption>16</figcaption></figure>
 <figure class="tile"><img src="favicon/favicon.svg" width="32" alt="favicon"></figure>
 </div><div>
-<p>A lowercase b. Its bowl is a running track, a straight back and one round turn. Its ascender is the baton: an amber capsule held half a stroke above the letter, because only the runner holding the baton runs. The first b of the wordmark repeats it.</p>
+<p>A lowercase b. Its bowl is a running track, a straight back and one round turn. Its stem rises a little above the bowl, so the letter never reads as a D, and the rest of the ascender is the baton: an amber capsule held half a stroke above the stem, because only the runner holding the baton runs. The first b of the wordmark repeats it.</p>
 <p class="muted">Smallest size 16 px; the shapes sit on a 6-unit grid, so edges are sharp at 16, 32 and 48 px. Keep one stroke of clear space on every side. Keep the baton amber, upright and apart from the letter; don't rotate, outline or recolor the parts.</p>
 </div></div>
 
@@ -250,7 +503,7 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid #d8d4ca;font-size:1
 <div class="grid"><figure><div class="sample"><img src="logos/firefly-baton-lockup-color.svg" alt="firefly baton lockup, color"></div><figcaption>color <a href="logos/firefly-baton-lockup-color.svg" download>SVG</a> <a href="exports/firefly-baton-lockup-color-1600.png" download>PNG</a></figcaption></figure><figure><div class="sample on-dark"><img src="logos/firefly-baton-lockup-reversed.svg" alt="firefly baton lockup, reversed"></div><figcaption>reversed <a href="logos/firefly-baton-lockup-reversed.svg" download>SVG</a> <a href="exports/firefly-baton-lockup-reversed-1600.png" download>PNG</a></figcaption></figure><figure><div class="sample"><img src="logos/firefly-baton-lockup-mono-black.svg" alt="firefly baton lockup, mono black"></div><figcaption>mono black <a href="logos/firefly-baton-lockup-mono-black.svg" download>SVG</a> <a href="exports/firefly-baton-lockup-mono-black-1600.png" download>PNG</a></figcaption></figure><figure><div class="sample on-dark"><img src="logos/firefly-baton-lockup-mono-white.svg" alt="firefly baton lockup, mono white"></div><figcaption>mono white <a href="logos/firefly-baton-lockup-mono-white.svg" download>SVG</a> <a href="exports/firefly-baton-lockup-mono-white-1600.png" download>PNG</a></figcaption></figure></div>
 
 <h2>Console states</h2>
-<p>A claim or a session state never relies on color alone: each has its label, a border style or shape, and a Firefly icon in the console. Every pair below passes WCAG 2.2 AA; <a href="contrast.json">contrast.json</a> lists all 252.</p>
+<p>A claim or a session state never relies on color alone: each has its label, a border style or shape, and a Firefly icon in the console. Every pair below passes WCAG 2.2 AA; <a href="contrast.json">contrast.json</a> lists all 672.</p>
 <div class="grid"><section class="theme theme-light" aria-labelledby="t-light"><h3 id="t-light">Light theme</h3>
 <h4>Claims</h4><ul class="rows"><li><span class="chip claim-exclusive">Exclusive</span><code>src/api/**</code><span class="who">Ana Ruiz with Claude Code on ana-mbp</span><span class="when">Renews until 14:20</span></li><li><span class="chip claim-shared">Shared</span><code>docs/architecture.md</code><span class="who">Three holders</span><span class="when">Blocks exclusive claims</span></li><li><span class="chip claim-intent">Intent</span><code>src/billing/</code><span class="who">Ben Okafor with Codex</span><span class="when">Plans to start after lunch</span></li><li><span class="chip claim-conflict">Conflict</span><code>src/api/users.py</code><span class="who">Ben Okafor’s agent asked; Ana Ruiz holds src/api/**</span><span class="when">Wait, ask for a handoff or pick other work</span></li><li><span class="chip claim-waiting">Waiting</span><code>release/26.12</code><span class="who">Ben Okafor, second in the queue</span><span class="when">Granted when the holder releases</span></li><li><span class="chip claim-expired">Expired</span><code>migrations/0042_leases.py</code><span class="who">Lin Park’s session on lin-desktop</span><span class="when">Lease ran out at 09:12</span></li></ul>
 <h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent has a dashed outline, expired a dotted outline"><span class="bar bar-exclusive" style="--at:4%;--len:44%"></span><span class="bar bar-shared" style="--at:22%;--len:30%"></span><span class="bar bar-intent" style="--at:40%;--len:24%"></span><span class="bar bar-conflict" style="--at:10%;--len:36%"></span><span class="bar bar-waiting" style="--at:56%;--len:28%"></span><span class="bar bar-expired" style="--at:30%;--len:22%"></span></div>
@@ -260,6 +513,25 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid #d8d4ca;font-size:1
 <h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent has a dashed outline, expired a dotted outline"><span class="bar bar-exclusive" style="--at:4%;--len:44%"></span><span class="bar bar-shared" style="--at:22%;--len:30%"></span><span class="bar bar-intent" style="--at:40%;--len:24%"></span><span class="bar bar-conflict" style="--at:10%;--len:36%"></span><span class="bar bar-waiting" style="--at:56%;--len:28%"></span><span class="bar bar-expired" style="--at:30%;--len:22%"></span></div>
 <h4>Sessions</h4><ul class="rows"><li><span class="session session-active"><span class="dot" aria-hidden="true"></span>Active</span><span class="who strong">Ana Ruiz</span><span class="who">Claude Code on ana-mbp</span><span class="when">Last heartbeat 4 s ago</span></li><li><span class="session session-idle"><span class="dot" aria-hidden="true"></span>Idle</span><span class="who strong">Ben Okafor</span><span class="who">Codex on ben-thinkpad</span><span class="when">No activity for 12 min</span></li><li><span class="session session-stale"><span class="dot" aria-hidden="true"></span>Stale</span><span class="who strong">Lin Park</span><span class="who">Gemini CLI on lin-desktop</span><span class="when">Heartbeats stopped 6 min ago; 2 claims expire at 14:31</span></li></ul>
 <div class="actions"><button type="button" class="primary">Claim src/api/**</button><button type="button" class="secondary">Ask for a handoff</button><a href="#t-dark">View journal</a></div></section></div>
+
+<h2>Ledger states</h2>
+<p>Handoffs, results, work items, requests and journal entries share two cues, so a reader learns them once. The label and the icon name the state.</p>
+<ul class="rules"><li><strong>Hue, the kind of outcome.</strong> Violet waits on a person, slate is in motion, green went well, ochre needs attention, red failed or was turned down, gray has no outcome yet or has ended. Amber stays with the holder.</li><li><strong>Border, the point in its life.</strong> Dashed has not been acted on, solid is live or settled, double is a person’s verdict, dotted closed without an outcome.</li></ul>
+<div class="grid"><section class="theme theme-light" aria-labelledby="l-light"><h3 id="l-light">Light theme</h3>
+<h4>Handoffs</h4><ul class="rows legend"><li><span class="chip handoff-proposed">Proposed</span><span class="meaning">Sent. The receiver has not opened it yet.</span><span class="cue"><code class="token">--handoff-proposed-*</code><code class="icon">icon send</code></span></li><li><span class="chip handoff-acknowledged">Seen</span><span class="meaning">The receiver opened it and has not answered yet.</span><span class="cue"><code class="token">--handoff-acknowledged-*</code><code class="icon">icon monitoring</code></span></li><li><span class="chip handoff-accepted">Accepted</span><span class="meaning">The receiver took it. Its claims moved with new tokens.</span><span class="cue"><code class="token">--handoff-accepted-*</code><code class="icon">icon success</code></span></li><li><span class="chip handoff-declined">Declined</span><span class="meaning">The receiver said no, with a reason. The claims went back to the sender.</span><span class="cue"><code class="token">--handoff-declined-*</code><code class="icon">icon close</code></span></li><li><span class="chip handoff-expired">Expired</span><span class="meaning">Nobody accepted in time. The claims went back to the sender or were released.</span><span class="cue"><code class="token">--handoff-expired-*</code><code class="icon">icon time</code></span></li><li><span class="chip handoff-withdrawn">Withdrawn</span><span class="meaning">The sender took it back before an answer.</span><span class="cue"><code class="token">--handoff-withdrawn-*</code><code class="icon">icon arrow-left</code></span></li></ul>
+<h4>Result verification</h4><ul class="rows legend"><li><span class="chip result-recorded">Recorded</span><span class="meaning">Saved, with no check attached yet.</span><span class="cue"><code class="token">--result-recorded-*</code><code class="icon">icon document</code></span></li><li><span class="chip result-passed">Passed</span><span class="meaning">Every attached check passed. It can be approved.</span><span class="cue"><code class="token">--result-passed-*</code><code class="icon">icon check</code></span></li><li><span class="chip result-partial">Partial</span><span class="meaning">Some checks passed and some did not.</span><span class="cue"><code class="token">--result-partial-*</code><code class="icon">icon warning</code></span></li><li><span class="chip result-failed">Failed</span><span class="meaning">A check failed. Fix it and record a new result.</span><span class="cue"><code class="token">--result-failed-*</code><code class="icon">icon error</code></span></li><li><span class="chip result-approved">Approved</span><span class="meaning">A person signed it off against the named checks.</span><span class="cue"><code class="token">--result-approved-*</code><code class="icon">icon approval</code></span></li><li><span class="chip result-rejected">Rejected</span><span class="meaning">A person turned it down, with a reason.</span><span class="cue"><code class="token">--result-rejected-*</code><code class="icon">icon close</code></span></li><li><span class="chip result-superseded">Superseded</span><span class="meaning">A newer result replaced it. Follow the link to the new one.</span><span class="cue"><code class="token">--result-superseded-*</code><code class="icon">icon link</code></span></li></ul>
+<h4>Result source</h4><ul class="rows legend"><li><span class="chip source-observed">Observed</span><span class="meaning">baton saw it happen: a git hook or a CI webhook.</span><span class="cue"><code class="token">--source-observed-*</code><code class="icon">icon monitoring</code></span></li><li><span class="chip source-reported">Reported</span><span class="meaning">An agent said so. baton did not see it.</span><span class="cue"><code class="token">--source-reported-*</code><code class="icon">icon message</code></span></li><li><span class="chip source-unattributed">Unattributed</span><span class="meaning">No session made it, such as a commit made outside baton. It counts against journal coverage.</span><span class="cue"><code class="token">--source-unattributed-*</code><code class="icon">icon help</code></span></li></ul>
+<h4>Work items</h4><ul class="rows legend"><li><span class="chip item-backlog">Backlog</span><span class="meaning">Not refined yet. Not ready to start.</span><span class="cue"><code class="token">--item-backlog-*</code><code class="icon">icon backlog</code></span></li><li><span class="chip item-ready">Ready</span><span class="meaning">Refined, with done-when criteria. Anyone may start it.</span><span class="cue"><code class="token">--item-ready-*</code><code class="icon">icon milestone</code></span></li><li><span class="chip item-in-progress">In progress</span><span class="meaning">Someone holds its lock and works on it.</span><span class="cue"><code class="token">--item-in-progress-*</code><code class="icon">icon pending</code></span></li><li><span class="chip item-blocked">Blocked</span><span class="meaning">Waiting on something outside the team, with a reason.</span><span class="cue"><code class="token">--item-blocked-*</code><code class="icon">icon warning</code></span></li><li><span class="chip item-in-review">In review</span><span class="meaning">Submitted. Waiting for a reviewer.</span><span class="cue"><code class="token">--item-in-review-*</code><code class="icon">icon search</code></span></li><li><span class="chip item-done">Done</span><span class="meaning">Finished, with its evidence linked.</span><span class="cue"><code class="token">--item-done-*</code><code class="icon">icon success</code></span></li><li><span class="chip item-canceled">Canceled</span><span class="meaning">Stopped, with a reason. It can be reopened.</span><span class="cue"><code class="token">--item-canceled-*</code><code class="icon">icon close</code></span></li></ul>
+<h4>Buckets</h4><ul class="rows legend"><li><span class="chip bucket-now">Now</span><span class="meaning">Worked on in this cycle.</span><span class="cue"><code class="token">--bucket-now-*</code><code class="icon">icon objective</code></span></li><li><span class="chip bucket-next">Next</span><span class="meaning">Starts when the current work is done.</span><span class="cue"><code class="token">--bucket-next-*</code><code class="icon">icon chevron-right</code></span></li><li><span class="chip bucket-later">Later</span><span class="meaning">Kept, not planned yet.</span><span class="cue"><code class="token">--bucket-later-*</code><code class="icon">icon roadmap</code></span></li></ul>
+<h4>Requests</h4><ul class="rows legend"><li><span class="chip request-open">Open</span><span class="meaning">Waiting for an answer until its due time.</span><span class="cue"><code class="token">--request-open-*</code><code class="icon">icon notification</code></span></li><li><span class="chip request-answered">Answered</span><span class="meaning">The person answered. The answer is recorded.</span><span class="cue"><code class="token">--request-answered-*</code><code class="icon">icon check</code></span></li><li><span class="chip request-declined">Declined</span><span class="meaning">The person said no, with a reason.</span><span class="cue"><code class="token">--request-declined-*</code><code class="icon">icon close</code></span></li><li><span class="chip request-expired">Expired</span><span class="meaning">The due time passed with no answer. The asker was told.</span><span class="cue"><code class="token">--request-expired-*</code><code class="icon">icon time</code></span></li><li><span class="chip request-withdrawn">Withdrawn</span><span class="meaning">The asker took it back.</span><span class="cue"><code class="token">--request-withdrawn-*</code><code class="icon">icon arrow-left</code></span></li></ul>
+<h4>Journal entry trust</h4><ul class="rows legend"><li><span class="chip trust-verified-hook">Verified hook</span><span class="meaning">A trusted hook on a registered device saw it happen.</span><span class="cue"><code class="token">--trust-verified-hook-*</code><code class="icon">icon controls</code></span></li><li><span class="chip trust-cloud-runner">Cloud runner</span><span class="meaning">A hosted agent did it. The runner’s token names it; there is no device.</span><span class="cue"><code class="token">--trust-cloud-runner-*</code><code class="icon">icon cloud</code></span></li><li><span class="chip trust-self-reported">Self-reported</span><span class="meaning">The agent reported it through MCP. Nothing on the machine checked it.</span><span class="cue"><code class="token">--trust-self-reported-*</code><code class="icon">icon message</code></span></li><li><span class="chip trust-replayed">Replayed</span><span class="meaning">Recorded on the device during an outage and sent later. Its time is the device’s.</span><span class="cue"><code class="token">--trust-replayed-*</code><code class="icon">icon sync</code></span></li></ul></section><section class="theme theme-dark" aria-labelledby="l-dark"><h3 id="l-dark">Dark theme</h3>
+<h4>Handoffs</h4><ul class="rows legend"><li><span class="chip handoff-proposed">Proposed</span><span class="meaning">Sent. The receiver has not opened it yet.</span><span class="cue"><code class="token">--handoff-proposed-*</code><code class="icon">icon send</code></span></li><li><span class="chip handoff-acknowledged">Seen</span><span class="meaning">The receiver opened it and has not answered yet.</span><span class="cue"><code class="token">--handoff-acknowledged-*</code><code class="icon">icon monitoring</code></span></li><li><span class="chip handoff-accepted">Accepted</span><span class="meaning">The receiver took it. Its claims moved with new tokens.</span><span class="cue"><code class="token">--handoff-accepted-*</code><code class="icon">icon success</code></span></li><li><span class="chip handoff-declined">Declined</span><span class="meaning">The receiver said no, with a reason. The claims went back to the sender.</span><span class="cue"><code class="token">--handoff-declined-*</code><code class="icon">icon close</code></span></li><li><span class="chip handoff-expired">Expired</span><span class="meaning">Nobody accepted in time. The claims went back to the sender or were released.</span><span class="cue"><code class="token">--handoff-expired-*</code><code class="icon">icon time</code></span></li><li><span class="chip handoff-withdrawn">Withdrawn</span><span class="meaning">The sender took it back before an answer.</span><span class="cue"><code class="token">--handoff-withdrawn-*</code><code class="icon">icon arrow-left</code></span></li></ul>
+<h4>Result verification</h4><ul class="rows legend"><li><span class="chip result-recorded">Recorded</span><span class="meaning">Saved, with no check attached yet.</span><span class="cue"><code class="token">--result-recorded-*</code><code class="icon">icon document</code></span></li><li><span class="chip result-passed">Passed</span><span class="meaning">Every attached check passed. It can be approved.</span><span class="cue"><code class="token">--result-passed-*</code><code class="icon">icon check</code></span></li><li><span class="chip result-partial">Partial</span><span class="meaning">Some checks passed and some did not.</span><span class="cue"><code class="token">--result-partial-*</code><code class="icon">icon warning</code></span></li><li><span class="chip result-failed">Failed</span><span class="meaning">A check failed. Fix it and record a new result.</span><span class="cue"><code class="token">--result-failed-*</code><code class="icon">icon error</code></span></li><li><span class="chip result-approved">Approved</span><span class="meaning">A person signed it off against the named checks.</span><span class="cue"><code class="token">--result-approved-*</code><code class="icon">icon approval</code></span></li><li><span class="chip result-rejected">Rejected</span><span class="meaning">A person turned it down, with a reason.</span><span class="cue"><code class="token">--result-rejected-*</code><code class="icon">icon close</code></span></li><li><span class="chip result-superseded">Superseded</span><span class="meaning">A newer result replaced it. Follow the link to the new one.</span><span class="cue"><code class="token">--result-superseded-*</code><code class="icon">icon link</code></span></li></ul>
+<h4>Result source</h4><ul class="rows legend"><li><span class="chip source-observed">Observed</span><span class="meaning">baton saw it happen: a git hook or a CI webhook.</span><span class="cue"><code class="token">--source-observed-*</code><code class="icon">icon monitoring</code></span></li><li><span class="chip source-reported">Reported</span><span class="meaning">An agent said so. baton did not see it.</span><span class="cue"><code class="token">--source-reported-*</code><code class="icon">icon message</code></span></li><li><span class="chip source-unattributed">Unattributed</span><span class="meaning">No session made it, such as a commit made outside baton. It counts against journal coverage.</span><span class="cue"><code class="token">--source-unattributed-*</code><code class="icon">icon help</code></span></li></ul>
+<h4>Work items</h4><ul class="rows legend"><li><span class="chip item-backlog">Backlog</span><span class="meaning">Not refined yet. Not ready to start.</span><span class="cue"><code class="token">--item-backlog-*</code><code class="icon">icon backlog</code></span></li><li><span class="chip item-ready">Ready</span><span class="meaning">Refined, with done-when criteria. Anyone may start it.</span><span class="cue"><code class="token">--item-ready-*</code><code class="icon">icon milestone</code></span></li><li><span class="chip item-in-progress">In progress</span><span class="meaning">Someone holds its lock and works on it.</span><span class="cue"><code class="token">--item-in-progress-*</code><code class="icon">icon pending</code></span></li><li><span class="chip item-blocked">Blocked</span><span class="meaning">Waiting on something outside the team, with a reason.</span><span class="cue"><code class="token">--item-blocked-*</code><code class="icon">icon warning</code></span></li><li><span class="chip item-in-review">In review</span><span class="meaning">Submitted. Waiting for a reviewer.</span><span class="cue"><code class="token">--item-in-review-*</code><code class="icon">icon search</code></span></li><li><span class="chip item-done">Done</span><span class="meaning">Finished, with its evidence linked.</span><span class="cue"><code class="token">--item-done-*</code><code class="icon">icon success</code></span></li><li><span class="chip item-canceled">Canceled</span><span class="meaning">Stopped, with a reason. It can be reopened.</span><span class="cue"><code class="token">--item-canceled-*</code><code class="icon">icon close</code></span></li></ul>
+<h4>Buckets</h4><ul class="rows legend"><li><span class="chip bucket-now">Now</span><span class="meaning">Worked on in this cycle.</span><span class="cue"><code class="token">--bucket-now-*</code><code class="icon">icon objective</code></span></li><li><span class="chip bucket-next">Next</span><span class="meaning">Starts when the current work is done.</span><span class="cue"><code class="token">--bucket-next-*</code><code class="icon">icon chevron-right</code></span></li><li><span class="chip bucket-later">Later</span><span class="meaning">Kept, not planned yet.</span><span class="cue"><code class="token">--bucket-later-*</code><code class="icon">icon roadmap</code></span></li></ul>
+<h4>Requests</h4><ul class="rows legend"><li><span class="chip request-open">Open</span><span class="meaning">Waiting for an answer until its due time.</span><span class="cue"><code class="token">--request-open-*</code><code class="icon">icon notification</code></span></li><li><span class="chip request-answered">Answered</span><span class="meaning">The person answered. The answer is recorded.</span><span class="cue"><code class="token">--request-answered-*</code><code class="icon">icon check</code></span></li><li><span class="chip request-declined">Declined</span><span class="meaning">The person said no, with a reason.</span><span class="cue"><code class="token">--request-declined-*</code><code class="icon">icon close</code></span></li><li><span class="chip request-expired">Expired</span><span class="meaning">The due time passed with no answer. The asker was told.</span><span class="cue"><code class="token">--request-expired-*</code><code class="icon">icon time</code></span></li><li><span class="chip request-withdrawn">Withdrawn</span><span class="meaning">The asker took it back.</span><span class="cue"><code class="token">--request-withdrawn-*</code><code class="icon">icon arrow-left</code></span></li></ul>
+<h4>Journal entry trust</h4><ul class="rows legend"><li><span class="chip trust-verified-hook">Verified hook</span><span class="meaning">A trusted hook on a registered device saw it happen.</span><span class="cue"><code class="token">--trust-verified-hook-*</code><code class="icon">icon controls</code></span></li><li><span class="chip trust-cloud-runner">Cloud runner</span><span class="meaning">A hosted agent did it. The runner’s token names it; there is no device.</span><span class="cue"><code class="token">--trust-cloud-runner-*</code><code class="icon">icon cloud</code></span></li><li><span class="chip trust-self-reported">Self-reported</span><span class="meaning">The agent reported it through MCP. Nothing on the machine checked it.</span><span class="cue"><code class="token">--trust-self-reported-*</code><code class="icon">icon message</code></span></li><li><span class="chip trust-replayed">Replayed</span><span class="meaning">Recorded on the device during an outage and sent later. Its time is the device’s.</span><span class="cue"><code class="token">--trust-replayed-*</code><code class="icon">icon sync</code></span></li></ul></section></div>
 
 <h2>Color</h2>
 <p>Charcoal and paper carry the brand. Amber is the baton: the current holder, the primary action and focus on dark. Gold carries amber-family text on light, where amber cannot.</p>

@@ -40,8 +40,32 @@ function ratio(a, b) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+// ---------------------------------------------------------------- states
+// Every state group in tokens.states, and the CSS prefix of its tokens. A
+// state never relies on color alone: it needs a label, a border or a shape,
+// and an icon no other state of its group uses.
+const PREFIX = {claims: 'claim', sessions: 'session', handoffs: 'handoff', results: 'result', sources: 'source', items: 'item', buckets: 'bucket', requests: 'request', trust: 'trust'};
+const BORDERS = ['solid', 'dashed', 'dotted', 'double'];
+const stateGroups = Object.entries(tokens.states).filter(([, v]) => v && typeof v === 'object' && Object.values(v).every(d => d && typeof d === 'object' && d.light && d.dark));
+const cueErrors = [];
+for (const [group, states] of stateGroups) {
+  if (!PREFIX[group]) cueErrors.push(`${group}: no CSS prefix in PREFIX`);
+  const icons = new Map();
+  for (const [state, d] of Object.entries(states)) {
+    if (!d.label || !d.meaning) cueErrors.push(`${group}.${state}: needs a label and a meaning`);
+    if (!d.icon) cueErrors.push(`${group}.${state}: needs an icon`);
+    if (!(BORDERS.includes(d.border) || d.shape)) cueErrors.push(`${group}.${state}: needs a border (${BORDERS.join(', ')}) or a shape`);
+    if (icons.has(d.icon)) cueErrors.push(`${group}.${state}: icon ${d.icon} is already ${group}.${icons.get(d.icon)}`);
+    icons.set(d.icon, state);
+  }
+}
+if (cueErrors.length) {
+  for (const e of cueErrors) console.error(`state cue ${e}`);
+  process.exit(1);
+}
+
 const pairs = [];
-const need = (theme, what, fg, bg, min) => pairs.push({theme, what, fg, bg, ratio: Math.round(ratio(fg, bg) * 100) / 100, min});
+const need =(theme, what, fg, bg, min) => pairs.push({theme, what, fg, bg, ratio: Math.round(ratio(fg, bg) * 100) / 100, min});
 const TEXT = tokens.contrast.text, UI = tokens.contrast.nonText;
 for (const [name, t] of Object.entries(tokens.themes)) {
   const grounds = ['canvas', 'surface', 'raised', 'sunken', 'hover', 'selected'];
@@ -59,8 +83,7 @@ for (const [name, t] of Object.entries(tokens.themes)) {
     for (const g of ['canvas', 'surface']) need(name, `${s} ink on ${g}`, t[s].ink, t[g], TEXT);
   }
   need(name, 'danger onSolid on solid', t.danger.onSolid, t.danger.solid, TEXT);
-  for (const [group, states] of Object.entries(tokens.states)) {
-    if (typeof states !== 'object') continue;
+  for (const [group, states] of stateGroups) {
     for (const [state, def] of Object.entries(states)) {
       const c = def[name];
       need(name, `${group}.${state} ink on its bg`, c.ink, c.bg, TEXT);
@@ -90,21 +113,24 @@ if (failed.length) {
 // ---------------------------------------------------------------- the mark
 // A lowercase b on a 6-unit grid of a 96 box, so every edge lands on a whole
 // pixel at 16, 32 and 48 px. The bowl is a running track (a straight back and
-// a round turn); the ascender is the baton, an amber capsule held just above
-// the letter, half a stroke apart.
+// a round turn). The stem rises a quarter of the bowl above it, so the
+// charcoal shape alone is a b, never a capital D; the baton, an amber capsule,
+// sits on the stem half a stroke apart. See brand/README.md, "Why the stem
+// rises", for the legibility test that chose it.
 const MARK = {
-  body: 'M12 36H57A27 27 0 0 1 57 90H12ZM24 48V78H57A15 15 0 0 0 57 48Z',
-  baton: 'M12 12A6 6 0 0 1 24 12V24A6 6 0 0 1 12 24Z',
+  body: 'M12 30H24V42H60A24 24 0 0 1 60 90H12ZM24 54V78H60A12 12 0 0 0 60 54Z',
+  baton: 'M12 12A6 6 0 0 1 24 12V18A6 6 0 0 1 12 18Z',
 };
 const mark = (ink, accent) => `<path fill="${ink}" fill-rule="evenodd" d="${MARK.body}"/><path fill="${accent}" d="${MARK.baton}"/>`;
 
 // ---------------------------------------------------------------- lettering
-// The first b of "baton" repeats the mark: Manrope's stem stops at the
-// x-height and the ascender becomes the amber baton, a third of a stem above.
+// The first b of "baton" repeats the mark: Manrope's stem stops a little
+// above the x-height and the rest of the ascender becomes the amber baton, a
+// third of a stem above it, with its top where the original capsule's was.
 const B_STEM_FROM = 'L139 1440L318 1440';
-const B_STEM_TO = 'L139 1080L318 1080';
+const B_STEM_TO = 'L139 1200L318 1200';
 const batonCapsule = (() => {
-  const x0 = 139, x1 = 318, y0 = 1140, y1 = 1500, r = (x1 - x0) / 2;
+  const x0 = 139, x1 = 318, y0 = 1260, y1 = 1500, r = (x1 - x0) / 2;
   return `M${x0} ${y0 + r}V${y1 - r}A${r} ${r} 0 0 0 ${x1} ${y1 - r}V${y0 + r}A${r} ${r} 0 0 0 ${x0} ${y0 + r}Z`;
 })();
 function glyphRun(text, ink, accent) {
@@ -234,7 +260,7 @@ function relay(theme) {
 
 // ---------------------------------------------------------------- banners
 const HEADLINE = ['Claim the work.', 'Pass it on.', 'Trace every change.'];
-const SUBLINE = 'People and their AI agents, never on the same work.';
+const SUBLINE = 'The live ledger for people and their AI agents.';
 function banner({width, height, theme, lockupWidth, lockupAt, size, lead, firstBaseline, subSize, subGap, art}) {
   const dark = theme === 'dark';
   const ground = dark ? P.charcoal : P.paper;
@@ -279,10 +305,8 @@ function themeVars(name) {
     if (typeof v === 'object') for (const [kk, vv] of Object.entries(v)) out.push(`--${kebab(k)}-${kebab(kk)}: ${vv};`);
     else out.push(`--${kebab(k)}: ${v};`);
   }
-  for (const [group, states] of Object.entries(tokens.states)) {
-    if (typeof states !== 'object') continue;
-    const prefix = group === 'claims' ? 'claim' : 'session';
-    for (const [state, def] of Object.entries(states)) for (const [kk, vv] of Object.entries(def[name])) if (vv) out.push(`--${prefix}-${state}-${kebab(kk)}: ${vv};`);
+  for (const [group, states] of stateGroups) {
+    for (const [state, def] of Object.entries(states)) for (const [kk, vv] of Object.entries(def[name])) if (vv) out.push(`--${PREFIX[group]}-${kebab(state)}-${kebab(kk)}: ${vv};`);
   }
   for (const [lvl, v] of Object.entries(tokens.elevation[name])) out.push(`--shadow-${lvl}: ${v};`);
   return `color-scheme: ${t.colorScheme};\n  ${out.join('\n  ')}`;
@@ -342,6 +366,25 @@ const statePanel = name => `<section class="theme theme-${name}" aria-labelledby
 <div class="actions"><button type="button" class="primary">Claim src/api/**</button><button type="button" class="secondary">Ask for a handoff</button><a href="#t-${name}">View journal</a></div></section>`;
 const claimCss = Object.entries(tokens.states.claims).map(([s, d]) => `.chip.claim-${s}{color:var(--claim-${s}-ink);background:var(--claim-${s}-bg);border:${d.border === 'double' ? '3px double' : `1px ${d.border}`} var(--claim-${s}-edge)}` +
   (tokens.states.claims[s].light.solid ? `.bar-${s}{background:var(--claim-${s}-solid);border:1px solid var(--claim-${s}-edge)}` : `.bar-${s}{background:transparent;border:2px ${d.border} var(--claim-${s}-edge)}`)).join('\n');
+// The ledger: what a handoff, a result, a work item and a request are in now,
+// and how far the journal can trust an entry. Chips only; each row says what
+// the state means and names its icon.
+const LEDGER = [
+  ['handoffs', 'Handoffs'],
+  ['results', 'Result verification'],
+  ['sources', 'Result source'],
+  ['items', 'Work items'],
+  ['buckets', 'Buckets'],
+  ['requests', 'Requests'],
+  ['trust', 'Journal entry trust'],
+];
+const chipBorder = (d, edge) => `${d.border === 'double' ? '3px double' : `1px ${d.border}`} ${edge}`;
+const ledgerPanel = name => `<section class="theme theme-${name}" aria-labelledby="l-${name}"><h3 id="l-${name}">${name === 'light' ? 'Light theme' : 'Dark theme'}</h3>
+${LEDGER.map(([group, title]) => `<h4>${title}</h4><ul class="rows legend">${Object.entries(tokens.states[group]).map(([s, d]) => `<li><span class="chip ${PREFIX[group]}-${kebab(s)}">${esc(d.label)}</span><span class="meaning">${esc(d.meaning)}</span><span class="cue"><code class="token">--${PREFIX[group]}-${kebab(s)}-*</code><code class="icon">icon ${esc(d.icon)}</code></span></li>`).join('')}</ul>`).join('\n')}</section>`;
+const ledgerCss = LEDGER.flatMap(([group]) => Object.entries(tokens.states[group]).map(([s, d]) => {
+  const v = `${PREFIX[group]}-${kebab(s)}`;
+  return `.chip.${v}{color:var(--${v}-ink);background:var(--${v}-bg);border:${chipBorder(d, `var(--${v}-edge)`)}}`;
+})).join('\n');
 const sessionCss = Object.keys(tokens.states.sessions).map(s => `.session-${s}{color:var(--session-${s}-ink)}`).join('');
 const lockupRows = variants.map(([name]) => `<figure><div class="sample${name === 'reversed' || name === 'mono-white' ? ' on-dark' : ''}"><img src="logos/firefly-baton-lockup-${name}.svg" alt="firefly baton lockup, ${name.replace('-', ' ')}"></div><figcaption>${name.replace('-', ' ')} <a href="logos/firefly-baton-lockup-${name}.svg" download>SVG</a> <a href="exports/firefly-baton-lockup-${name}-1600.png" download>PNG</a></figcaption></figure>`).join('');
 const swatches = ['charcoal', 'paper', 'amber', 'ink', 'muted', 'gold', 'stone', 'slate'].map(k => `<li><span class="swatch" style="background:${P[k]}"></span><span>${k}</span><code>${P[k]}</code></li>`).join('');
@@ -362,7 +405,8 @@ h1{font-size:clamp(32px,4vw,44px);font-weight:500;line-height:1.15;letter-spacin
 h2{font-size:28px;font-weight:500;letter-spacing:-.02em;margin:72px 0 16px}
 h3{font:var(--type-title-sm);margin:0 0 16px}
 h4{font:var(--type-label);margin:24px 0 8px;color:var(--muted)}
-p{max-width:64ch;margin:0 0 16px}
+p{max-width:60ch;margin:0 0 16px;text-wrap:pretty}
+.rules li{text-wrap:pretty}
 .lead{font-size:19px;max-width:60ch}
 .muted{color:${P.muted}}
 a{color:${P.gold};text-underline-offset:4px}
@@ -392,6 +436,14 @@ ul{list-style:none;margin:0;padding:0}
 .chip{display:inline-flex;justify-self:start;align-items:center;font:var(--type-caption);padding:2px 8px;border-radius:var(--radius-xs)}
 ${claimCss}
 .chip.claim-expired{text-decoration:line-through}
+${ledgerCss}
+.legend li{grid-template-columns:112px minmax(0,1fr) auto;gap:4px 12px}
+.legend .meaning{color:var(--text);font:var(--type-small)}
+.legend .cue{display:grid;justify-items:end;gap:2px}
+.legend .token{font:var(--type-code);color:var(--text)}
+.legend .icon{font:var(--type-code);color:var(--muted)}
+.rules{max-width:60ch;margin:0 0 24px;padding-left:20px;list-style:disc}
+.rules li{margin:0 0 8px}
 .map{position:relative;height:152px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 0}
 .bar{position:absolute;left:var(--at);width:var(--len);height:14px;border-radius:var(--radius-pill)}
 ${Object.keys(tokens.states.claims).map((s, i) => `.bar-${s}{top:${12 + i * 22}px}`).join('')}
@@ -414,7 +466,7 @@ button{font:var(--type-button);border-radius:var(--radius-sm);padding:8px 14px;m
 code{font-family:var(--font-mono);font-size:.9em}
 footer{margin-top:72px;padding-top:24px;border-top:1px solid ${P.line};font-size:14px;color:${P.muted};display:flex;gap:24px;flex-wrap:wrap}
 @media (pointer:coarse),(max-width:760px){button,figcaption a,.actions a{min-height:${tokens.layout.targetTouch}px;min-width:${tokens.layout.targetTouch}px;display:inline-flex;align-items:center;justify-content:center}figcaption a{padding:0 8px}}
-@media (max-width:760px){main{padding:32px 16px}.split,.grid{grid-template-columns:minmax(0,1fr)}.sample{height:120px;padding:20px}.swatches{grid-template-columns:repeat(2,minmax(0,1fr))}.rows li{grid-template-columns:minmax(0,1fr)}.rows .when{grid-column:1}.theme{--pad:16px}}
+@media (max-width:760px){.rows.legend li{grid-template-columns:auto minmax(0,1fr)}.legend .meaning{grid-column:1 / -1;grid-row:2}.legend .cue{grid-row:1;grid-column:2}main{padding:32px 16px}.split,.grid{grid-template-columns:minmax(0,1fr)}.sample{height:120px;padding:20px}.swatches{grid-template-columns:repeat(2,minmax(0,1fr))}.rows li{grid-template-columns:minmax(0,1fr)}.rows .when{grid-column:1}.theme{--pad:16px}}
 </style>
 <main>
 <picture><source media="(prefers-color-scheme: dark)" srcset="repository-banner-dark.svg"><img class="banner" src="repository-banner.svg" width="1280" height="480" alt="${esc(HEADLINE.join(' ') + ' ' + SUBLINE)} A baton passes from a person to an agent and on to another agent; only the current holder carries amber."></picture>
@@ -429,7 +481,7 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid ${P.line};font-size
 <figure><img src="logos/baton-symbol-color.svg" width="16" alt=""><figcaption>16</figcaption></figure>
 <figure class="tile"><img src="favicon/favicon.svg" width="32" alt="favicon"></figure>
 </div><div>
-<p>A lowercase b. Its bowl is a running track, a straight back and one round turn. Its ascender is the baton: an amber capsule held half a stroke above the letter, because only the runner holding the baton runs. The first b of the wordmark repeats it.</p>
+<p>A lowercase b. Its bowl is a running track, a straight back and one round turn. Its stem rises a little above the bowl, so the letter never reads as a D, and the rest of the ascender is the baton: an amber capsule held half a stroke above the stem, because only the runner holding the baton runs. The first b of the wordmark repeats it.</p>
 <p class="muted">Smallest size 16 px; the shapes sit on a 6-unit grid, so edges are sharp at 16, 32 and 48 px. Keep one stroke of clear space on every side. Keep the baton amber, upright and apart from the letter; don't rotate, outline or recolor the parts.</p>
 </div></div>
 
@@ -440,6 +492,11 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid ${P.line};font-size
 <h2>Console states</h2>
 <p>A claim or a session state never relies on color alone: each has its label, a border style or shape, and a Firefly icon in the console. Every pair below passes WCAG 2.2 AA; <a href="contrast.json">contrast.json</a> lists all ${pairs.length}.</p>
 <div class="grid">${statePanel('light')}${statePanel('dark')}</div>
+
+<h2>Ledger states</h2>
+<p>Handoffs, results, work items, requests and journal entries share two cues, so a reader learns them once. The label and the icon name the state.</p>
+<ul class="rules"><li><strong>Hue, the kind of outcome.</strong> Violet waits on a person, slate is in motion, green went well, ochre needs attention, red failed or was turned down, gray has no outcome yet or has ended. Amber stays with the holder.</li><li><strong>Border, the point in its life.</strong> Dashed has not been acted on, solid is live or settled, double is a person’s verdict, dotted closed without an outcome.</li></ul>
+<div class="grid">${ledgerPanel('light')}${ledgerPanel('dark')}</div>
 
 <h2>Color</h2>
 <p>Charcoal and paper carry the brand. Amber is the baton: the current holder, the primary action and focus on dark. Gold carries amber-family text on light, where amber cannot.</p>
