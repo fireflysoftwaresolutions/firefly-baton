@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1264" height="1312" viewBox="0 0 1264 1312" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">firefly baton v1 · data flows and trust boundaries</title>
+<desc id="dk-desc">Agents on a member's device reach the baton server through the CLI and hooks with baton tokens; chat surfaces reach it from vendor clouds with Keycloak OAuth tokens; people use the console through a cookie session. The server is the only writer of PostgreSQL and of the external checkpoint sink.</desc>
+<rect width="1264" height="1312" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">FIREFLY BATON V1 · DATA FLOWS AND TRUST BOUNDARIES</text>
+<g transform="translate(88.0,152.0)">
+<rect x="0.0" y="-48.0" width="560.0" height="192.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="16.0" y="-24.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">BROWSER</text>
+<rect x="-24.0" y="256.0" width="576.0" height="336.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="-8.0" y="280.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">MEMBER DEVICE</text>
+<rect x="-24.0" y="672.0" width="576.0" height="160.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="-8.0" y="696.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">VENDOR CLOUDS</text>
+<rect x="768.0" y="336.0" width="232.0" height="488.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="784.0" y="360.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">BATON DEPLOYMENT</text>
+<rect x="768.0" y="928.0" width="232.0" height="168.0" rx="12" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1" stroke-dasharray="6 4"/>
+<text x="784.0" y="952.0" font-size="12" font-weight="600" fill="#62645B" text-anchor="start" letter-spacing="0.48">SEPARATE CUSTODY</text>
+<path d="M156.0,56.0 L312.5,56.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,56.0 312.0,60.0 312.0,52.0" fill="#62645B"/>
+<rect x="215.7" y="44.0" width="44.7" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="238.0" y="60.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">uses</text>
+<path d="M176.0,352.0 L312.5,352.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,352.0 312.0,356.0 312.0,348.0" fill="#62645B"/>
+<rect x="205.3" y="340.0" width="85.4" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="248.0" y="356.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">hook JSON</text>
+<path d="M424.0,392.0 L424.0,476.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="424.0,484.0 420.0,476.0 428.0,476.0" fill="#62645B"/>
+<rect x="378.2" y="426.0" width="91.6" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="424.0" y="442.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">token, buffer</text>
+<path d="M176.0,760.0 L312.5,760.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,760.0 312.0,764.0 312.0,756.0" fill="#62645B"/>
+<rect x="213.5" y="748.0" width="68.9" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="248.0" y="764.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">tool calls</text>
+<path d="M528.0,56.0 L652.0,56.0 Q664.0,56.0 664.0,68.0 L664.0,399.0 Q664.0,411.0 676.0,411.0 L788.5,411.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="796.0,411.0 788.0,415.0 788.0,407.0" fill="#62645B"/>
+<rect x="546.1" y="44.0" width="99.8" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="596.0" y="60.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">cookie, CSRF</text>
+<path d="M528.0,352.0 L652.0,352.0 Q664.0,352.0 664.0,364.0 L664.0,413.0 Q664.0,425.0 676.0,425.0 L788.5,425.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="796.0,425.0 788.0,429.0 788.0,421.0" fill="#62645B"/>
+<rect x="552.4" y="340.0" width="87.1" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="596.0" y="356.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">baton token</text>
+<path d="M528.0,760.0 L545.6,760.0 Q557.6,760.0 557.6,748.0 L557.6,451.0 Q557.6,439.0 569.6,439.0 L788.5,439.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="796.0,439.0 788.0,443.0 788.0,435.0" fill="#62645B"/>
+<rect x="514.5" y="587.5" width="86.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="557.6" y="603.5" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">OAuth JWT</text>
+<path d="M424.0,984.0 L424.0,936.0 Q424.0,924.0 436.0,924.0 L600.0,924.0 Q612.0,924.0 612.0,912.0 L612.0,482.4 Q612.0,470.4 624.0,470.4 L771.3,470.4 Q780.0,470.4 780.0,461.7 L780.0,457.2 Q780.0,453.0 784.2,453.0 L788.5,453.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="796.0,453.0 788.0,457.0 788.0,449.0" fill="#62645B"/>
+<rect x="470.0" y="912.0" width="96.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="518.0" y="928.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">service token</text>
+<path d="M980.0,420.0 L1048.8,420.0 Q1060.8,420.0 1060.8,408.0 L1060.8,96.0 Q1060.8,84.0 1048.8,84.0 L1008.0,84.0 Q996.0,84.0 996.0,72.0 L996.0,60.2 Q996.0,56.0 991.8,56.0 L987.5,56.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="980.0,56.0 988.0,52.0 988.0,60.0" fill="#62645B"/>
+<rect x="1013.2" y="240.0" width="95.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1060.8" y="256.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">OIDC, JWKS</text>
+<path d="M888.0,472.0 L888.0,708.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="888.0,716.0 884.0,708.0 892.0,708.0" fill="#62645B"/>
+<rect x="841.8" y="582.0" width="92.3" height="24.0" rx="11.0" fill="#EAE7DF"/>
+<text x="888.0" y="598.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">SQL, org set</text>
+<path d="M980.0,444.0 L1048.8,444.0 Q1060.8,444.0 1060.8,456.0 L1060.8,1012.0 Q1060.8,1024.0 1048.8,1024.0 L987.5,1024.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="980.0,1024.0 988.0,1020.0 988.0,1028.0" fill="#62645B"/>
+<rect x="1016.9" y="722.0" width="87.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1060.8" y="738.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">checkpoints</text>
+<circle cx="88.0" cy="12.0" r="9" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/><path d="M71.0,40.0 Q71.0,24.0 88.0,24.0 Q105.0,24.0 105.0,40.0 Z" fill="#FFFFFF" stroke="#62645B" stroke-width="1.5"/>
+<text x="88.0" y="67.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Member</text>
+<text x="88.0" y="89.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">browser</text>
+<rect x="320.0" y="16.0" width="208.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="424.0" y="50.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Console</text>
+<text x="424.0" y="72.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">Angular SPA</text>
+<rect x="0.0" y="312.0" width="176.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="88.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Local agent host</text>
+<text x="88.0" y="368.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">Claude Code, Codex</text>
+<rect x="320.0" y="312.0" width="208.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="424.0" y="346.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">baton CLI and hooks</text>
+<text x="424.0" y="368.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">plus git hooks</text>
+<path d="M320.0,492.0 A104.0,8 0 0 1 528.0,492.0 L528.0,564.0 A104.0,8 0 0 1 320.0,564.0 Z" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/><path d="M320.0,492.0 A104.0,8 0 0 0 528.0,492.0" fill="none" stroke="#6B8795" stroke-width="1.5"/>
+<text x="424.0" y="530.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Local state</text>
+<text x="424.0" y="552.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">keychain, outage buffer</text>
+<rect x="320.0" y="720.0" width="208.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="424.0" y="754.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Chat surface</text>
+<text x="424.0" y="776.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">claude.ai, ChatGPT</text>
+<rect x="0.0" y="720.0" width="176.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="88.0" y="754.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">MCP App board</text>
+<text x="88.0" y="776.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">vendor iframe</text>
+<rect x="320.0" y="984.0" width="208.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="424.0" y="1018.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Integrations</text>
+<text x="424.0" y="1040.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">SDK, CI, runners</text>
+<rect x="796.0" y="392.0" width="184.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="888.0" y="426.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">baton server</text>
+<text x="888.0" y="448.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">REST, MCP, SSE, BFF</text>
+<rect x="796.0" y="16.0" width="184.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="888.0" y="50.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Keycloak</text>
+<text x="888.0" y="72.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">OIDC, OAuth 2.1</text>
+<path d="M796.0,724.0 A92.0,8 0 0 1 980.0,724.0 L980.0,796.0 A92.0,8 0 0 1 796.0,796.0 Z" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/><path d="M796.0,724.0 A92.0,8 0 0 0 980.0,724.0" fill="none" stroke="#6B8795" stroke-width="1.5"/>
+<text x="888.0" y="762.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">PostgreSQL 17</text>
+<text x="888.0" y="784.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">RLS, journal</text>
+<path d="M796.0,988.0 A92.0,8 0 0 1 980.0,988.0 L980.0,1060.0 A92.0,8 0 0 1 796.0,1060.0 Z" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/><path d="M796.0,988.0 A92.0,8 0 0 0 980.0,988.0" fill="none" stroke="#6B8795" stroke-width="1.5"/>
+<text x="888.0" y="1026.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Checkpoint sink</text>
+<text x="888.0" y="1048.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">object lock</text>
+</g>
+</g>
+</svg>
