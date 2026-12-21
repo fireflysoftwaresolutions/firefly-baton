@@ -10,11 +10,9 @@ Implementer: DevEx engineer (Kid), the `packaging` step; files under `integratio
 | --- | --- | --- |
 | Claude Code plugin `baton` | `integrations/claude-code-plugin/` | `.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`, `skills/baton/SKILL.md`, `commands/` |
 | Claude Code marketplace | `integrations/claude-code-marketplace/.claude-plugin/marketplace.json` | One entry: the plugin, pinned to a release tag |
-| Claude Code managed snippet | `integrations/managed/claude-code-managed-settings.json` | The same hooks for `allowManagedHooksOnly` organizations; `onFailure: "block"` only for fail-closed projects |
 | Claude Code web and cloud | `integrations/claude-code-cloud/` | `.claude/settings.json` hooks and `.mcp.json` to commit in a repository, the runner token exchange note, the network allowlist entry |
 | Codex plugin `baton` | `integrations/codex-plugin/` | plugin manifest, `hooks.json` (stable wrapper commands), `mcp.json` with `http_headers_helper`, `skills/baton/SKILL.md`, an AGENTS.md snippet |
 | Codex marketplace | `integrations/codex-marketplace/.agents/plugins/marketplace.json` | One entry: the plugin |
-| Codex managed snippet | `integrations/managed/codex-requirements.toml` | Managed hooks for enterprises |
 | Codex cloud setup | `integrations/codex-cloud/setup.sh` | Installs the CLI and the git hooks in the environment |
 | Portable skill | `integrations/skill/baton/SKILL.md` (+ `references/`) | The one source of the skill; copied into both plugins at build time |
 | ChatGPT app definition | `integrations/chatgpt-app/` | App metadata (name, description, icons from `brand/`), the MCP URL, auth notes, tool list check |

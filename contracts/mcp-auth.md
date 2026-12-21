@@ -76,8 +76,8 @@ Claude Code and Codex plugins; operator tokens of the Claude API and the OpenAI 
 
 | Host | Registration | Client id and type | Redirect URIs | Surface family |
 | --- | --- | --- | --- | --- |
-| claude.ai (web, mobile), Claude Desktop chat and Cowork | Pre-registered: the organization owner enters the client id and secret in the custom connector's advanced settings | `baton-claude`, confidential, PKCE S256 required | `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` | `claude_connectors` |
-| ChatGPT app (Business, Enterprise workspaces) | Keycloak dynamic client registration (RFC 7591, anonymous) restricted by client registration policies | assigned at registration, public, PKCE S256 | `https://chatgpt.com/connector_platform_oauth_redirect` (and `https://chat.openai.com/…` while ChatGPT still uses it) | `chatgpt_app` |
+| claude.ai (web, mobile), Claude Desktop chat and Cowork | Pre-registered: each member enters the client id and secret in their own custom connector's advanced settings, or sends a baton connector token as a fixed bearer header ([ADR 0023](../docs/adr/0023-individual-plans-only.md)) | `baton-claude`, confidential, PKCE S256 required | `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` | `claude_connectors` |
+| ChatGPT app (best effort on Plus and Pro, [ADR 0023](../docs/adr/0023-individual-plans-only.md)) | Keycloak dynamic client registration (RFC 7591, anonymous) restricted by client registration policies | assigned at registration, public, PKCE S256 | `https://chatgpt.com/connector_platform_oauth_redirect` (and `https://chat.openai.com/…` while ChatGPT still uses it) | `chatgpt_app` |
 | Claude Code, when a person adds the server by hand | Pre-registered public client, `claude mcp add --transport http … --client-id baton-claude-code --callback-port 33418` | `baton-claude-code`, public | `http://localhost:33418/callback` | local |
 | Codex, when a person runs `codex mcp login` | Pre-registered public client, `--oauth-client-id baton-codex` | `baton-codex`, public | loopback `http://127.0.0.1/*` | local |
 | VS Code (Copilot agent mode) | Pre-registered public client in `.vscode/mcp.json` (`oauth.clientId`) | `baton-vscode`, public | `https://vscode.dev/redirect`, loopback | local |
@@ -96,8 +96,8 @@ ChatGPT spike fails:** a baton-hosted authorization front that accepts ChatGPT's
 client id, validates the document (HTTPS, redirect host `chatgpt.com`), and maps it to a pre-registered Keycloak
 client; designed only if needed.
 
-**Proof before the release check (R38.16):** the `mcp-oauth` step runs a spike with a real ChatGPT Business or
-Enterprise workspace and a real Claude organization (sign-in, one tool call, a claim seen on the console board) and
+**Proof before the release check (R38.16):** the `mcp-oauth` step runs a spike with the developer's own ChatGPT Plus or
+Pro account and their own Claude account (individual plans, [ADR 0023](../docs/adr/0023-individual-plans-only.md)) (sign-in, one tool call, a claim seen on the console board) and
 records the result; it needs the developer's accounts (overview, Decisions needed 4).
 
 ## Keycloak realm settings (delivered as `deploy/keycloak/realm-baton.json`)

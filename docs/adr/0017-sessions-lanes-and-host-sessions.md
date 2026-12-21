@@ -50,3 +50,5 @@ no hooks. Every record carries a session (R1.2).
 ## Consequences
 
 - The board shows lanes under their session; accounting sums agent time per session, not per lane.
+
+> **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.

@@ -54,3 +54,5 @@ v1 ships, from `integrations/` ([packaging.md](../../contracts/packaging.md) has
 
 - The DevEx engineer owns `integrations/` and keeps manifest versions in step with the CLI.
 - Managed snippets are documentation the organization's admin deploys; baton cannot install them.
+
+> **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.

@@ -85,3 +85,5 @@ attribution chain member → agent → device → session must live somewhere ev
 - The device approval page is part of the console (Frontend engineer) and of the threat model (phishing of user codes).
 - Keycloak 26.8.2 or later is the reference provider; firefly id is supported for console sign-in once it passes the
   same OIDC checks, and for MCP connectors once it passes the checks of [mcp-auth.md](../../contracts/mcp-auth.md).
+
+> **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.

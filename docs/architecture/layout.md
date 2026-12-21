@@ -32,7 +32,7 @@ firefly-baton/
 │   ├── cli/                  firefly-baton-cli           → src/baton_cli/        (Python 3.11+; the `baton` command)
 │   └── devkit-import/        firefly-baton-devkit-import → src/baton_import/     (Python 3.11+)
 ├── console/                  Angular 22 workspace: projects/console, projects/live-board, projects/baton-ui
-├── integrations/             host packages: Claude Code and Codex plugins, marketplaces, skill, ChatGPT app, managed snippets
+├── integrations/             host packages: Claude Code and Codex plugins, marketplaces, skill, ChatGPT app
 ├── e2e/                      end-to-end suite (pytest): harness/, scenarios/, contract/devkit/, perf/
 ├── contracts/                openapi.yaml, mcp-tools.json and the contract documents
 ├── deploy/                   docker/ (server image), compose/ (local stack), keycloak/ (realm), postgres/ (settings, roles)
@@ -188,7 +188,7 @@ brackets follow devkit's catalog.
 | 14 | `cli-sdk-hooks` [devex] | DevEx engineer | 2 (protocol), contracts; integrates with 9 | SDK, CLI, Claude Code and Codex parsers and renderers with fixtures, git hooks, outage buffer, heartbeat, credentials on three platforms |
 | 15 | `mcp` [ai] | AI engineer | 4, then 7 to 12 as they land | the MCP server on both protocol versions, every tool, resources, prompts |
 | 16 | `mcp-oauth` [security] | Security engineer | 4, 15 | resource metadata, challenges, Keycloak realm, the ChatGPT and Claude spike |
-| 17 | `packaging` [devex] | DevEx engineer | 14, 15 | plugins, marketplaces, skill, ChatGPT app definition, managed snippets, SDK helpers |
+| 17 | `packaging` [devex] | DevEx engineer | 14, 15 | plugins, marketplaces, skill, ChatGPT app definition, SDK helpers |
 | 18 | `console` [frontend] | Frontend engineer | 4, then the read APIs | board, claims map, trace explorer, project and note, items and plans, inbox actions, administration |
 | 19 | `mcp-app` [frontend] | Frontend engineer | 15, 18's `baton-ui` | the live board app |
 | 20 | `devkit-import` [migration] | Migration engineer | 6, 10, 11, 12 | importer, import API appliers, devkit contract tests |

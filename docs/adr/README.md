@@ -28,3 +28,4 @@ its options and mark the old one superseded.
 | [0020](0020-identifiers.md) | TypeID-style ids for platform records, devkit short ids for items, plans and lessons | Accepted |
 | [0021](0021-search-on-postgresql.md) | Search on PostgreSQL full-text and trigram indexes | Accepted |
 | [0022](0022-client-platforms.md) | Client platforms macOS, Windows and Linux | Accepted |
+| [0023](0023-individual-plans-only.md) | v1 runs on individual Claude and ChatGPT plans only | Accepted |

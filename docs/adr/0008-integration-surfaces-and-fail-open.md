@@ -73,3 +73,5 @@ NFR-4).
 - An enforced project is as strict as its git hooks, which `--no-verify` bypasses (R13.7); the coverage metric counts
   commits without a session.
 - The CLI must start in under 100 ms before any network call: no heavy imports on the hook path.
+
+> **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.

@@ -35,7 +35,7 @@ packages/sdk            baton_sdk: typed client; Claude Agent SDK and OpenAI Age
 packages/cli            baton_cli: the `baton` command, hook adapters, git hooks, heartbeat, outage buffer
 packages/devkit-import  baton_import: devkit handoff repository importer
 console/                Angular workspace: console, live-board (MCP App), baton-ui
-integrations/           Claude Code and Codex plugins, skill, ChatGPT app, managed snippets
+integrations/           Claude Code and Codex plugins, skill, ChatGPT app
 e2e/                    end-to-end suite against a real server and PostgreSQL
 contracts/              REST, MCP, hooks, events contracts
 ```
