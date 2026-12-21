@@ -24,7 +24,7 @@ dependencies = [
     "firefly-baton-protocol",
     # pyfly comes from its git tag (see [tool.uv.sources]); PyPI's "pyfly" is an unrelated project. The exact
     # version makes an install that ignores the source fail instead of picking up that project.
-    "pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache]==26.11.8",
+    "pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache,scheduling]==26.11.8",
     "asyncpg>=0.32.0",
     "alembic>=1.20.1",
     # Validates payloads and registry documents against their published JSON Schemas (ADR 0033).

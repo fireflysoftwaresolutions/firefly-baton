@@ -51,7 +51,7 @@ firefly-baton/
 | Distribution | Import package | Python | Depends on | Purpose |
 | --- | --- | --- | --- | --- |
 | `firefly-baton-protocol` | `baton_protocol` | 3.11+ | standard library only | Shared by every client and the server: path normalization and the pattern language (`paths`), the canonical hook event (`hooks`), TypeID codec (`ids`), canonical JSON and journal hashing (`canonical`), problem type slugs (`problems`) |
-| `firefly-baton-server` | `baton_server` | 3.13 | `pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache]` from git tag `v26.11.08`, `asyncpg`, `alembic`, `baton_protocol` | The server |
+| `firefly-baton-server` | `baton_server` | 3.13 | `pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache,scheduling]` from git tag `v26.11.08`, `asyncpg`, `alembic`, `jsonschema`, `baton_protocol` | The server |
 | `firefly-baton-sdk` | `baton_sdk` | 3.11+ | `httpx`, `baton_protocol`; extras `claude-agent-sdk`, `openai-agents` | Typed client for every operation; host SDK helpers |
 | `firefly-baton-cli` | `baton_cli` | 3.11+ | `baton_sdk`, `baton_protocol`, `keyring`, `platformdirs`; extra `watch` adds `watchfiles==1.3.0` | The `baton` command, hook adapters, git hooks, heartbeat, outage buffer, and `baton watch` (`baton_cli.watch`, ADR 0039) |
 | `firefly-baton-devkit-import` | `baton_import` | 3.11+ | `baton_sdk`, `baton_protocol` | Parses a devkit handoff repository into import records |
