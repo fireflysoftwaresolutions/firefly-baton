@@ -1,0 +1,200 @@
+"""Plans and specs (R26): revisions with a hash and a reason, approval and its reset, anchors, kind doc."""
+
+import datetime as dt
+import hashlib
+import uuid
+
+import pytest
+
+from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.events import TextField
+from baton_server.work.domain.plans import Plan, PlanKind, PlanState, body_sha256, parse_anchors
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-bbbbbbbbbbbb")
+ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
+BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
+NOW = dt.datetime(2026, 12, 21, 10, 0, tzinfo=dt.UTC)
+
+SPEC = """# Invoice export
+
+## Requirements
+
+- **R1** (v1) Export a month of invoices.
+- **R1.2** (v1) As CSV.
+
+### AC-3 The file opens in a spreadsheet
+
+```markdown
+- **R9** inside a code block is not an anchor
+```
+"""
+
+
+def body(text: str, member: uuid.UUID = ANA) -> TextField:
+    return TextField("body", text, member, text_id=uuid.uuid4())
+
+
+def reason(text: str = "first draft", member: uuid.UUID = ANA) -> TextField:
+    return TextField("reason", text, member, text_id=uuid.uuid4())
+
+
+def plan(kind: PlanKind = PlanKind.SPEC, text: str = SPEC) -> Plan:
+    created, _, _ = Plan.create(
+        id=uuid.uuid4(),
+        org_id=ORG,
+        human_id="P-i1jk00abcdef",
+        kind=kind,
+        project_id=PROJECT,
+        initiative_id=None,
+        title="Invoice export",
+        body=body(text),
+        reason=reason(),
+        member_id=ANA,
+        now=NOW,
+    )
+    return created
+
+
+def test_anchors_are_requirement_ids_at_a_heading_or_a_bold_bullet_lead() -> None:
+    anchors = parse_anchors(SPEC)
+    assert list(anchors) == ["R1", "R1.2", "AC-3"]
+    assert anchors["AC-3"] == "The file opens in a spreadsheet"
+    assert anchors["R1.2"] == "(v1) As CSV."
+
+
+def test_the_body_hash_is_sha256_of_its_utf8_bytes() -> None:
+    assert body_sha256("café") == hashlib.sha256("café".encode()).hexdigest()
+
+
+def test_creating_a_plan_records_version_one_in_draft_with_its_anchors() -> None:
+    created, revision, events = Plan.create(
+        id=uuid.uuid4(),
+        org_id=ORG,
+        human_id="P-i1jk00abcdef",
+        kind=PlanKind.SPEC,
+        project_id=PROJECT,
+        initiative_id=None,
+        title="Invoice export",
+        body=body(SPEC),
+        reason=reason(),
+        member_id=ANA,
+        now=NOW,
+    )
+    assert (created.state, created.version, revision.version) == (PlanState.DRAFT, 1, 1)
+    assert sorted(created.anchors) == ["AC-3", "R1", "R1.2"]
+    assert events[0].payload == {
+        "human_id": "P-i1jk00abcdef",
+        "kind": "spec",
+        "version": 1,
+        "sha256": body_sha256(SPEC),
+    }
+
+
+def test_a_doc_has_no_state_and_no_anchors() -> None:
+    doc = plan(PlanKind.DOC)
+    assert (doc.state, doc.anchors) == (None, {})
+    with pytest.raises(TransitionNotAllowed):
+        doc.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+
+
+def test_a_revision_needs_a_reason_and_the_version_it_revises() -> None:
+    spec = plan()
+    with pytest.raises(ValidationFailed) as raised:
+        spec.revise(body=body(SPEC), reason=None, title=None, based_on=1, member_id=ANA, now=NOW)
+    assert raised.value.slug is ProblemType.REASON_REQUIRED
+    with pytest.raises(StaleVersion):
+        spec.revise(body=body(SPEC), reason=reason("typo"), title=None, based_on=4, member_id=ANA, now=NOW)
+
+
+def test_a_revision_ends_removed_anchors_and_adds_new_ones() -> None:
+    spec = plan()
+    changed = SPEC.replace("- **R1.2** (v1) As CSV.", "- **R2** (v1) As XLSX.")
+    _, events = spec.revise(
+        body=body(changed), reason=reason("XLSX too"), title=None, based_on=1, member_id=ANA, now=NOW
+    )
+    assert events[0].payload["anchors_added"] == ["R2"]
+    assert events[0].payload["anchors_removed"] == ["R1.2"]
+    assert spec.anchors["R1.2"].last_version == 1
+    assert spec.anchors["R2"].first_version == 2
+
+
+def test_the_last_revisers_member_cannot_approve() -> None:
+    spec = plan()
+    with pytest.raises(Forbidden) as raised:
+        spec.approve(version=1, approver=ANA, approver_may_approve=True, reason=None, now=NOW)
+    assert raised.value.slug is ProblemType.SELF_APPROVAL
+
+
+def test_an_approval_names_the_version_it_covers_and_bumps_the_plan() -> None:
+    spec = plan()
+    revision, events = spec.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+    assert (spec.state, spec.approved_version, spec.version, revision.body_changed) == (PlanState.APPROVED, 1, 2, False)
+    assert events[0].payload["version"] == 1
+
+
+def test_an_approval_of_an_older_version_is_stale() -> None:
+    spec = plan()
+    spec.revise(body=body(SPEC + "\nmore"), reason=reason("more"), title=None, based_on=1, member_id=ANA, now=NOW)
+    with pytest.raises(StaleVersion):
+        spec.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+
+
+def test_a_changed_body_returns_an_approved_plan_to_draft_and_names_the_approval() -> None:
+    spec = plan()
+    spec.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+    revision, events = spec.revise(
+        body=body(SPEC + "\nmore"), reason=reason("more"), title=None, based_on=2, member_id=ANA, now=NOW
+    )
+    assert (spec.state, spec.approved_version, revision.approval_covered_version) == (PlanState.DRAFT, None, 1)
+    assert events[0].payload["approval_reset_from"] == 1
+
+
+def test_the_same_body_keeps_the_approval() -> None:
+    spec = plan()
+    spec.approve(version=1, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+    _, events = spec.revise(
+        body=body(SPEC), reason=reason("title only"), title="Export", based_on=2, member_id=ANA, now=NOW
+    )
+    assert (spec.state, spec.approved_version, spec.title) == (PlanState.APPROVED, 1, "Export")
+    assert events[0].payload["body_changed"] is False
+
+
+def test_an_approver_outside_the_policy_is_refused() -> None:
+    with pytest.raises(Forbidden):
+        plan().approve(version=1, approver=BEN, approver_may_approve=False, reason=None, now=NOW)
+
+
+def test_a_superseded_plan_is_terminal() -> None:
+    spec = plan()
+    other = uuid.uuid4()
+    events = spec.supersede(by_plan_id=other, reason=reason("replaced by the v2 spec"))
+    assert (spec.state, spec.superseded_by_plan_id, events[0].payload) == (
+        PlanState.SUPERSEDED,
+        other,
+        {"by": str(other)},
+    )
+    with pytest.raises(TransitionNotAllowed):
+        spec.revise(body=body("x"), reason=reason("late"), title=None, based_on=spec.version, member_id=ANA, now=NOW)
+
+
+def test_a_plan_cannot_supersede_itself() -> None:
+    spec = plan()
+    with pytest.raises(ValidationFailed):
+        spec.supersede(by_plan_id=spec.id, reason=reason("replaced by itself"))
+
+
+def test_a_body_hash_check_reports_drift() -> None:
+    spec = plan()
+    assert spec.check_body(body_sha256(SPEC)) == []
+    events = spec.check_body("0" * 64)
+    assert events[0].type == "plan.body_drift_detected"
+    assert events[0].payload == {"recorded_sha256": body_sha256(SPEC), "received_sha256": "0" * 64}
+
+
+def test_a_title_only_revision_does_not_make_its_member_the_bodys_author() -> None:
+    spec = plan()
+    spec.revise(body=body(SPEC, BEN), reason=reason("title", BEN), title="Export", based_on=1, member_id=BEN, now=NOW)
+    spec.approve(version=2, approver=BEN, approver_may_approve=True, reason=None, now=NOW)
+    assert spec.approved_by_member_id == BEN

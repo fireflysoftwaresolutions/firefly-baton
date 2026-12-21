@@ -1,0 +1,274 @@
+"""Ports of the portfolio context (layout.md, "Ports per aggregate").
+
+The Database engineer implements the repositories in ``portfolio/adapters/persistence``; the identity context's
+``IdentityApi`` satisfies ``Directory``. Every method runs in the unit of work the caller opened (the web layer or a
+job), takes the organization explicitly and returns domain objects whose free texts are ``TextField`` values with
+their ``text_id`` and body (an erased body reads as ``""``).
+
+Conventions every repository follows:
+
+- ``save(record, based_on=n)`` updates only when the stored version is ``n`` and raises ``StaleVersion`` with the
+  stored version otherwise (``UPDATE … WHERE version = n``, zero rows).
+- ``add`` raises ``DuplicateRecord`` when a unique key the caller chose (project key, initiative slug) is taken, and
+  ``StaleVersion`` when the row it inserts is a version that already exists (note sections, policy versions).
+- Lists return ``Page`` objects built with ``page_of`` from up to ``limit + 1`` rows in the stated order.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.delivery import DeliveryPolicy
+from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
+from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
+from baton_server.portfolio.domain.sources import Binding, Source, SourceKind
+from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal
+
+
+class DuplicateRecord(ValidationFailed):
+    """A unique name the caller chose is taken (answered as 422 with the field's pointer)."""
+
+    def __init__(self, pointer: str) -> None:
+        super().__init__(f"{pointer.rsplit('/', 1)[-1]} is already in use.", errors=[(pointer, "already in use")])
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAccessRow:
+    """What the visible-projects helper needs of every project (60 projects at the v1 scale)."""
+
+    id: uuid.UUID
+    team_id: uuid.UUID
+    visibility: Visibility
+    status: ProjectStatus
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectQuery:
+    """Filters of ``listProjects``; ``visible`` limits the rows to the projects the caller may see."""
+
+    visible: frozenset[uuid.UUID]
+    status: ProjectStatus | None = None
+    team_id: uuid.UUID | None = None
+    tag: str | None = None
+    text: str | None = None
+
+
+class ProjectRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Project | None: ...
+    async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None: ...
+    async def add(self, project: Project) -> None: ...
+    async def save(self, project: Project, *, based_on: int) -> None: ...
+    async def list(self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest) -> Page[Project]:
+        """Ordered by ``(key, id)``; ``text`` matches key or name case-insensitively, ``tag`` one tag exactly."""
+        ...
+
+    async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]: ...
+    async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BoundSource:
+    binding: Binding
+    source: Source
+
+
+class SourceRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None: ...
+    async def find(self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str) -> Source | None: ...
+    async def ensure(self, source: Source) -> Source:
+        """Insert the source or, when its ``(kind, normalized_url)`` exists, return the stored one."""
+        ...
+
+
+class BindingRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, binding_id: uuid.UUID) -> Binding | None: ...
+    async def live_for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[BoundSource]:
+        """Live bindings of a project with their sources, ordered by ``(created_at, id)``."""
+        ...
+
+    async def live_for_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Sequence[Binding]: ...
+    async def add(self, binding: Binding) -> None:
+        """Raises ``BindingOverlap`` (portfolio.domain.sources) when the exclusion constraint refuses the prefix."""
+        ...
+
+    async def save(self, binding: Binding) -> None:
+        """Stores ``unbound_at``."""
+        ...
+
+
+class GrantRepository(Protocol):
+    async def for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[ProjectGrant]: ...
+    async def for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[ProjectGrant]: ...
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> ProjectGrant | None: ...
+    async def put(self, grant: ProjectGrant) -> None:
+        """Insert or replace the grant of ``(project, member)``."""
+        ...
+
+    async def remove(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> bool: ...
+
+
+class NoteRepository(Protocol):
+    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
+        """The sections written so far, in the order purpose, current state, decisions and gotchas, links."""
+        ...
+
+    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None: ...
+    async def add(self, section: NoteSection) -> None:
+        """Raises ``StaleVersion`` with the stored version when the section was written meanwhile."""
+        ...
+
+    async def save(self, section: NoteSection, *, based_on: int) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeQuery:
+    """Initiatives with at least one live member project in ``visible`` (R22.2: readers of one of its projects)."""
+
+    visible: frozenset[uuid.UUID]
+    status: str | None = None
+    project_id: uuid.UUID | None = None
+
+
+class InitiativeRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None: ...
+    async def add(self, initiative: Initiative) -> None:
+        """Raises ``DuplicateRecord("/slug")`` when the slug is taken."""
+        ...
+
+    async def save(self, initiative: Initiative, *, based_on: int) -> None: ...
+    async def list(self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest) -> Page[Initiative]:
+        """Ordered by ``(slug, id)``."""
+        ...
+
+    async def workstreams(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Workstream]:
+        """Every workstream, members and those that left, ordered by ``joined_at``."""
+        ...
+
+    async def workstream(
+        self, org_id: uuid.UUID, initiative_id: uuid.UUID, project_id: uuid.UUID
+    ) -> Workstream | None: ...
+    async def add_workstream(self, workstream: Workstream) -> None: ...
+    async def save_workstream(self, workstream: Workstream, *, based_on: int) -> None: ...
+    async def memberships(self, org_id: uuid.UUID) -> Sequence[tuple[uuid.UUID, uuid.UUID]]:
+        """Every live ``(initiative_id, project_id)`` membership: initiative visibility follows its projects."""
+        ...
+
+    async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        """Initiatives the project is a live member of."""
+        ...
+
+    async def contracts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeContract]: ...
+    async def contract(self, org_id: uuid.UUID, contract_id: uuid.UUID) -> InitiativeContract | None: ...
+    async def add_contract(self, contract: InitiativeContract) -> None: ...
+    async def save_contract(self, contract: InitiativeContract, *, based_on: int) -> None: ...
+    async def risks(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Risk]: ...
+    async def risk(self, org_id: uuid.UUID, risk_id: uuid.UUID) -> Risk | None: ...
+    async def add_risk(self, risk: Risk) -> None: ...
+    async def save_risk(self, risk: Risk, *, based_on: int) -> None: ...
+
+
+class PolicyRepository(Protocol):
+    async def current(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> PolicyVersion | None:
+        """The highest stored version of the organization defaults (``None``) or of a project's overrides."""
+        ...
+
+    async def add(self, version: PolicyVersion) -> None:
+        """Insert a version; ``StaleVersion`` when ``(project, version)`` was stored meanwhile."""
+        ...
+
+    async def versions(self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest) -> Page[PolicyVersion]:
+        """Stored versions, newest first."""
+        ...
+
+
+class DeliveryPolicyRepository(Protocol):
+    async def current(
+        self, org_id: uuid.UUID, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+    ) -> DeliveryPolicy | None: ...
+    async def add(self, policy: DeliveryPolicy) -> None:
+        """Insert a version; ``StaleVersion`` when it was stored meanwhile."""
+        ...
+
+
+class MemberSummary(Protocol):
+    """A member as the identity context describes it (``identity.application.api.MemberSummary``)."""
+
+    @property
+    def id(self) -> uuid.UUID: ...
+    @property
+    def display_name(self) -> str: ...
+    @property
+    def handle(self) -> str: ...
+    @property
+    def former(self) -> bool: ...
+
+
+class Directory(Protocol):
+    """The identity context's read side (``IdentityApi`` satisfies it)."""
+
+    async def members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, MemberSummary]: ...
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
+        """The member's teams and its role in each (``lead`` or ``member``)."""
+        ...
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def default_team(self, org_id: uuid.UUID) -> uuid.UUID: ...
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """Team names for the ``team`` objects of projects and assignees; unknown ids are left out."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class NoteFacts:
+    """The generated part of a note (R21.4), computed from records."""
+
+    open_items: int
+    now_items: int
+    live_sessions: int
+    active_claims: int
+    branches: tuple[str, ...] = ()
+    latest_commits: tuple[str, ...] = ()
+
+
+class NoteFactsSource(Protocol):
+    """Counts other contexts own (work items, sessions, claims); wired by the composition root."""
+
+    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> NoteFacts: ...
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeProgress:
+    items_open: int
+    items_done: int
+
+
+class InitiativeProgressSource(Protocol):
+    """Work items linked to an initiative (R22.3), counted by the work context."""
+
+    async def initiative_progress(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> InitiativeProgress: ...
+
+
+class Mentions(Protocol):
+    """The inbox context's mention delivery (R37.4): parses ``@member-handle`` and ``@team-name`` in a text, records
+    the mentions and notifies the people mentioned."""
+
+    async def mention(
+        self,
+        principal: Principal,
+        *,
+        source_type: str,
+        source_id: uuid.UUID,
+        text: str,
+        project_id: uuid.UUID | None,
+        ref: str,
+    ) -> None: ...

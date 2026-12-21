@@ -1,0 +1,298 @@
+"""Inbox use cases: requests to members, teams and agents; one inbox; team assignments; mentions; expiry."""
+
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_server.inbox.application.services import InboxDeps, InboxService
+from baton_server.inbox.domain.events import TeamAssignmentTaken
+from baton_server.inbox.domain.inbox import InboxKind
+from baton_server.inbox.domain.requests import RequestState
+from baton_server.journal.application.api import Entry
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from packages.server.tests.unit.inbox.fakes import Directory, MemoryInbox, MemoryMentions, MemoryRequests
+from packages.server.tests.unit.portfolio.fakes import (
+    FixedNoteFacts,
+    MemoryBindings,
+    MemoryDeliveryPolicies,
+    MemoryGrants,
+    MemoryInitiatives,
+    MemoryNotes,
+    MemoryPolicies,
+    MemoryProjects,
+    MemorySources,
+    journal,
+)
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
+OTHER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000bb")
+ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
+BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
+CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
+BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
+
+
+def principal(member: uuid.UUID, *, agent: uuid.UUID | None = None) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=ALL_SCOPES,
+        trust=TrustLevel.DEVICE_CLI,
+        surface=Surface.LOCAL,
+        member_id=member,
+        org_role=OrgRole.MEMBER,
+        agent_id=agent,
+    )
+
+
+class Harness:
+    def __init__(self) -> None:
+        self.journal, self.memory, self.clock = journal()
+        self.directory = Directory()
+        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+            self.directory.person(member, name)
+        self.directory.join(ANA, TEAM, "lead")
+        self.directory.join(BEN, TEAM, "member")
+        self.directory.join(CARL, OTHER, "lead")
+        self.directory.teams = {TEAM: "payments", OTHER: "web"}
+        self.directory.agents = {BENS_AGENT: BEN}
+        sources = MemorySources()
+        self.portfolio = PortfolioService(
+            PortfolioDeps(
+                projects=MemoryProjects(),
+                sources=sources,
+                bindings=MemoryBindings(sources),
+                grants=MemoryGrants(),
+                notes=MemoryNotes(),
+                initiatives=MemoryInitiatives(),
+                policies=MemoryPolicies(),
+                delivery=MemoryDeliveryPolicies(),
+                directory=self.directory,
+                journal=self.journal,
+                clock=self.clock,
+                note_facts=FixedNoteFacts(),
+            )
+        )
+        self.inbox = MemoryInbox()
+        self.mentions = MemoryMentions()
+        self.bus = FactBus()
+        self.taken: list[TeamAssignmentTaken] = []
+
+        async def remember(fact: TeamAssignmentTaken) -> None:
+            self.taken.append(fact)
+
+        self.bus.subscribe(TeamAssignmentTaken, remember)
+        self.service = InboxService(
+            InboxDeps(
+                requests=MemoryRequests(),
+                inbox=self.inbox,
+                mentions=self.mentions,
+                directory=self.directory,
+                portfolio=PortfolioApi(self.portfolio),
+                journal=self.journal,
+                clock=self.clock,
+                bus=self.bus,
+            )
+        )
+        self.project = uuid.UUID(int=0)
+
+    async def setup(self, visibility: str = "organization") -> None:
+        view = await self.portfolio.register_project(
+            principal(ANA),
+            ProjectRegistration(key="acme/payments", name="Payments", team_id=TEAM, visibility=visibility),
+        )
+        self.project = view.project.id
+
+    def entries(self, entry_type: str) -> list[Entry]:
+        return [e for entries in self.memory.entries_by_chain.values() for e in entries if e.type == entry_type]
+
+
+@pytest.fixture
+async def harness() -> Harness:
+    built = Harness()
+    await built.setup()
+    return built
+
+
+async def test_a_question_reaches_the_addressees_inbox_due_by_the_policys_default(harness: Harness) -> None:
+    view = await harness.service.create_request(
+        principal(ANA), kind="question", to_member_id=BEN, project_id=harness.project, text="Which rounding mode?"
+    )
+    assert view.request.due_at == harness.clock.current + dt.timedelta(hours=24)
+    (item,) = harness.inbox.of(BEN)
+    assert (item.kind, item.ref_type, item.actions()) == (
+        InboxKind.REQUEST,
+        "request",
+        ["open", "answer", "decline", "done"],
+    )
+    (sent,) = harness.entries("request.sent")
+    assert harness.memory.chain_refs[sent.chain_id].owner_id == harness.project
+
+
+async def test_answering_closes_the_addressees_copy_and_tells_the_sender(harness: Harness) -> None:
+    view = await harness.service.create_request(principal(ANA), kind="question", to_member_id=BEN, text="Which?")
+    await harness.service.answer_request(principal(BEN), view.request.id, text="Banker's rounding")
+    assert [item.done for item in harness.inbox.of(BEN)] == [True]
+    (notice,) = harness.inbox.of(ANA)
+    assert notice.kind is InboxKind.NOTICE
+    stored = await harness.service.request(principal(ANA), view.request.id)
+    assert (stored.request.state, stored.request.answer_text and stored.request.answer_text.text) == (
+        RequestState.ANSWERED,
+        "Banker's rounding",
+    )
+
+
+async def test_a_team_request_fans_out_and_any_member_answers(harness: Harness) -> None:
+    view = await harness.service.create_request(principal(CARL), kind="review", to_team_id=TEAM, text="Review?")
+    assert sorted(item.member_id for item in harness.inbox.rows.values()) == [ANA, BEN]
+    await harness.service.answer_request(principal(BEN), view.request.id, text="Done")
+    assert all(item.done for item in harness.inbox.rows.values() if item.member_id in (ANA, BEN))
+
+
+async def test_a_request_to_an_agent_lands_in_its_members_inbox_and_its_agent_answers(harness: Harness) -> None:
+    view = await harness.service.create_request(principal(ANA), kind="question", to_agent_id=BENS_AGENT, text="Status?")
+    assert [item.member_id for item in harness.inbox.rows.values()] == [BEN]
+    page = await harness.service.list_requests(principal(BEN), direction="received", limit=None, cursor=None)
+    assert [r.request.id for r in page.items] == [view.request.id]
+    await harness.service.answer_request(principal(BEN, agent=BENS_AGENT), view.request.id, text="Green")
+
+
+async def test_an_approval_request_is_answered_only_by_its_person(harness: Harness) -> None:
+    view = await harness.service.create_request(principal(ANA), kind="approval", to_member_id=BEN, text="Approve?")
+    with pytest.raises(Forbidden):
+        await harness.service.answer_request(principal(BEN, agent=BENS_AGENT), view.request.id, text="ok")
+    assert harness.inbox.of(BEN)[0].kind is InboxKind.APPROVAL
+
+
+async def test_a_request_about_an_invisible_project_is_refused() -> None:
+    harness = Harness()
+    await harness.setup(visibility="team")
+    with pytest.raises(NotFound):
+        await harness.service.create_request(
+            principal(CARL), kind="question", to_member_id=BEN, project_id=harness.project, text="?"
+        )
+
+
+async def test_others_do_not_read_a_request(harness: Harness) -> None:
+    view = await harness.service.create_request(principal(ANA), kind="question", to_member_id=BEN, text="?")
+    with pytest.raises(NotFound):
+        await harness.service.request(principal(CARL), view.request.id)
+
+
+async def test_the_sweeper_expires_due_requests_and_tells_the_sender(harness: Harness) -> None:
+    view = await harness.service.create_request(
+        principal(ANA), kind="question", to_member_id=BEN, text="?", due_hours=1
+    )
+    assert await harness.service.expire_due(ORG) == 0
+    harness.clock.advance(hours=1)
+    assert await harness.service.expire_due(ORG) == 1
+    assert (await harness.service.request(principal(ANA), view.request.id)).request.state is RequestState.EXPIRED
+    assert harness.entries("request.expired")[0].attribution.trust is TrustLevel.SYSTEM
+
+
+async def test_taking_a_team_assignment_closes_the_others_and_publishes_the_fact(harness: Harness) -> None:
+    await harness.service.notify(
+        ORG,
+        member_ids=[ANA, BEN],
+        kind="team_assignment",
+        ref_type="item",
+        ref_id="T-i1jk00abcdef",
+        summary="assigned to your team",
+        project_id=harness.project,
+        group_key="item:x:team:y",
+    )
+    bens = harness.inbox.of(BEN)[0]
+    view = await harness.service.take(principal(BEN), bens.id)
+    assert view.item.taken_by_member_id == BEN
+    assert harness.inbox.of(ANA)[0].done
+    assert [(fact.ref_id, fact.member_id) for fact in harness.taken] == [("T-i1jk00abcdef", BEN)]
+
+
+async def test_a_member_marks_only_their_own_items_done(harness: Harness) -> None:
+    await harness.service.notify(
+        ORG,
+        member_ids=[BEN],
+        kind="notice",
+        ref_type="item",
+        ref_id="T-i1jk00abcdef",
+        summary="changed",
+        project_id=None,
+    )
+    item = harness.inbox.of(BEN)[0]
+    with pytest.raises(NotFound):
+        await harness.service.mark_done(principal(ANA), item.id)
+    await harness.service.mark_done(principal(BEN), item.id)
+    assert harness.inbox.of(BEN)[0].done
+
+
+async def test_the_inbox_leaves_out_items_of_projects_the_member_can_no_longer_see() -> None:
+    harness = Harness()
+    await harness.setup(visibility="team")
+    await harness.service.notify(
+        ORG,
+        member_ids=[CARL],
+        kind="notice",
+        ref_type="item",
+        ref_id="T-i1jk00abcdef",
+        summary="changed",
+        project_id=harness.project,
+    )
+    page = await harness.service.list_inbox(principal(CARL), limit=None, cursor=None)
+    assert page.items == []
+
+
+async def test_a_mention_notifies_the_member_and_every_member_of_a_team_once(harness: Harness) -> None:
+    source = uuid.uuid4()
+    targets = await harness.service.mention(
+        principal(CARL),
+        source_type="comment",
+        source_id=source,
+        text="@ben and @payments, see this; @ben",
+        project_id=harness.project,
+        ref="item:T-i1jk00abcdef",
+    )
+    assert [(t.member_id, t.team_id) for t in targets] == [(BEN, None), (None, TEAM)]
+    assert sorted(item.member_id for item in harness.inbox.rows.values()) == [ANA, BEN]
+    await harness.service.mention(
+        principal(CARL),
+        source_type="comment",
+        source_id=source,
+        text="@ben edited",
+        project_id=harness.project,
+        ref="item:T-i1jk00abcdef",
+    )
+    assert len(harness.inbox.of(BEN)) == 1
+    assert harness.mentions.rows[("comment", source)] == [targets[0]]
+
+
+async def test_a_mention_of_someone_who_cannot_see_the_project_notifies_nobody() -> None:
+    harness = Harness()
+    await harness.setup(visibility="team")
+    await harness.service.mention(
+        principal(BEN),
+        source_type="comment",
+        source_id=uuid.uuid4(),
+        text="@carl look",
+        project_id=harness.project,
+        ref="item:T-i1jk00abcdef",
+    )
+    assert harness.inbox.of(CARL) == []
+
+
+async def test_the_author_is_not_notified_of_their_own_mention(harness: Harness) -> None:
+    await harness.service.mention(
+        principal(BEN),
+        source_type="comment",
+        source_id=uuid.uuid4(),
+        text="@ben note",
+        project_id=harness.project,
+        ref="item:T-i1jk00abcdef",
+    )
+    assert harness.inbox.of(BEN) == []

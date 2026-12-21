@@ -1,0 +1,159 @@
+"""The work context's published interface (layout.md rule 3), in the caller's unit of work.
+
+The composition root subscribes ``on_item_lock_expired`` to coordination's ``ItemLockExpired`` fact; portfolio and
+knowledge keep their search documents through ``index`` and ``unindex``; the briefing and the reports read items
+through the rest.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+
+from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.inbox.domain.events import TeamAssignmentTaken
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.work.application.plans import PlanService
+from baton_server.work.application.ports import ItemCounts, ItemLocks, ItemQuery, SearchIndex, WorkItemRepository
+from baton_server.work.application.services import WorkService
+from baton_server.work.application.views import ItemView
+from baton_server.work.domain.ids import new_human_id
+from baton_server.work.domain.items import ItemState, WorkItem
+from baton_server.work.domain.search import DocumentKind, SearchDocument
+
+OPEN_ITEMS_LIMIT = 5_000
+
+__all__ = [
+    "DocumentKind",
+    "InitiativeProgress",
+    "ItemCounts",
+    "ItemList",
+    "ItemSummary",
+    "ItemView",
+    "SearchDocument",
+    "WorkApi",
+    "new_human_id",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeProgress:
+    items_open: int
+    items_done: int
+
+
+@dataclass(frozen=True, slots=True)
+class ItemSummary:
+    id: uuid.UUID
+    human_id: str
+    title: str
+    state: ItemState
+    project_id: uuid.UUID | None
+    initiative_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemList:
+    """Up to ``limit`` items and how many there are in all (the briefing shows 5 and counts the rest)."""
+
+    items: list[ItemView]
+    total: int
+
+
+class WorkApi:
+    def __init__(
+        self,
+        service: WorkService,
+        plans: PlanService,
+        items: WorkItemRepository,
+        search: SearchIndex,
+        locks: ItemLocks,
+        portfolio: PortfolioApi,
+    ) -> None:
+        self.service = service
+        self.plans = plans
+        self._items = items
+        self._search = search
+        self._locks = locks
+        self._portfolio = portfolio
+
+    async def on_item_lock_expired(self, fact: ItemLockExpired) -> None:
+        await self.service.on_item_lock_expired(fact)
+
+    async def on_team_assignment_taken(self, fact: TeamAssignmentTaken) -> None:
+        await self.service.on_team_assignment_taken(fact)
+
+    async def index(self, org_id: uuid.UUID, document: SearchDocument) -> None:
+        await self._search.upsert(org_id, document)
+
+    async def unindex(self, org_id: uuid.UUID, kind: DocumentKind, record_id: uuid.UUID) -> None:
+        await self._search.remove(org_id, kind, record_id)
+
+    async def initiative_progress(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> InitiativeProgress:
+        counts = await self._items.initiative_counts(org_id, initiative_id)
+        return InitiativeProgress(counts.open, counts.done)
+
+    async def item_counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> ItemCounts:
+        return await self._items.counts(org_id, project_id)
+
+    async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
+        return await self._items.open_branches(org_id, project_id)
+
+    async def summaries(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ItemSummary]:
+        found = await self._items.many(org_id, item_ids)
+        return {
+            item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
+            for item in found.values()
+        }
+
+    async def open_items(
+        self, principal: Principal, project_ids: Collection[uuid.UUID], *, initiative_id: uuid.UUID | None = None
+    ) -> list[WorkItem]:
+        """Every open item of the projects (or of the initiative) the caller may see, for the reports (R31.3)."""
+        roles = await self._portfolio.roles(principal)
+        initiatives = await self._portfolio.initiatives(principal)
+        query = ItemQuery(
+            visible_projects=frozenset(p for p in project_ids if p in roles),
+            visible_initiatives=frozenset({initiative_id})
+            if initiative_id is not None and initiative_id in initiatives
+            else frozenset(),
+            initiative_id=initiative_id,
+            open=True,
+        )
+        found: list[WorkItem] = []
+        cursor: str | None = None
+        while len(found) < OPEN_ITEMS_LIMIT:
+            page = await self._items.list(principal.org_id, query, PageRequest.of(500, cursor))
+            found.extend(page.items)
+            if page.next_cursor is None:
+                break
+            cursor = page.next_cursor
+        return found[:OPEN_ITEMS_LIMIT]
+
+    async def now_items(self, principal: Principal, project_ids: Collection[uuid.UUID], *, limit: int = 5) -> ItemList:
+        """The caller's open items in bucket Now (R29.4), among projects it may see."""
+        if principal.member_id is None:
+            return ItemList([], 0)
+        roles = await self._portfolio.roles(principal)
+        visible = [project_id for project_id in project_ids if project_id in roles]
+        page = await self._items.now_items(principal.org_id, principal.member_id, visible, 200)
+        views = await self.service.views(principal, list(page.items)[:limit], dict(roles))
+        return ItemList(views, len(page.items))
+
+    async def locked_by_others(self, principal: Principal, project_id: uuid.UUID, *, limit: int = 5) -> ItemList:
+        """Items of the project whose lock another member holds (R29.4)."""
+        roles = await self._portfolio.roles(principal)
+        if project_id not in roles:
+            return ItemList([], 0)
+        running = list(await self._items.in_progress(principal.org_id, project_id))
+        locks = await self._locks.item_locks(principal.org_id, [item.id for item in running])
+        others = [
+            item for item in running if item.id in locks and locks[item.id].holder_member_id != principal.member_id
+        ]
+        views = await self.service.views(
+            principal, others[:limit], {project_id: roles.get(project_id, ProjectRole.VIEWER)}
+        )
+        return ItemList(views, len(others))

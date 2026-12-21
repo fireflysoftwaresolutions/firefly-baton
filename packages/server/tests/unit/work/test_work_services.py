@@ -1,0 +1,454 @@
+"""Work item use cases over the real portfolio: rights, locks through coordination, dependencies, hierarchy,
+comments and mentions, watchers, labels, reconcile, merges, lock expiry, changelog and search."""
+
+import uuid
+from typing import Any
+
+import pytest
+
+from baton_protocol.problems import ProblemType
+from baton_server.coordination.domain.events import ItemLockExpired
+from baton_server.inbox.domain.events import TeamAssignmentTaken
+from baton_server.journal.application.api import Entry
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from baton_server.work.application.services import (
+    ItemFilters,
+    ItemUpdate,
+    NewItem,
+    TransitionInput,
+    WorkDeps,
+    WorkService,
+)
+from baton_server.work.domain.items import ItemState
+from packages.server.tests.unit.portfolio.fakes import (
+    FakeDirectory,
+    FixedNoteFacts,
+    MemoryBindings,
+    MemoryDeliveryPolicies,
+    MemoryGrants,
+    MemoryInitiatives,
+    MemoryNotes,
+    MemoryPolicies,
+    MemoryProjects,
+    MemorySources,
+    journal,
+)
+from packages.server.tests.unit.work.fakes import (
+    FakeCoordination,
+    FakeMerges,
+    FakeSessions,
+    MemoryComments,
+    MemoryGraph,
+    MemoryItems,
+    MemoryLabels,
+    MemorySearch,
+    MemoryWatches,
+    RecordingInbox,
+)
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
+OTHER_TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000bb")
+ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")  # lead
+BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")  # member
+CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")  # other team
+SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
+WHY = "the customer asked for it on the call"
+
+
+def principal(member: uuid.UUID) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=ALL_SCOPES,
+        trust=TrustLevel.DEVICE_CLI,
+        surface=Surface.LOCAL,
+        member_id=member,
+        org_role=OrgRole.MEMBER,
+    )
+
+
+class Harness:
+    def __init__(self) -> None:
+        self.journal, self.memory, self.clock = journal()
+        self.directory = FakeDirectory()
+        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
+            self.directory.person(member, name)
+        self.directory.join(ANA, TEAM, "lead")
+        self.directory.join(BEN, TEAM, "member")
+        self.directory.join(CARL, OTHER_TEAM, "lead")
+        self.directory.teams = {TEAM: "Payments", OTHER_TEAM: "Web"}
+        sources = MemorySources()
+        self.portfolio = PortfolioService(
+            PortfolioDeps(
+                projects=MemoryProjects(),
+                sources=sources,
+                bindings=MemoryBindings(sources),
+                grants=MemoryGrants(),
+                notes=MemoryNotes(),
+                initiatives=MemoryInitiatives(),
+                policies=MemoryPolicies(),
+                delivery=MemoryDeliveryPolicies(),
+                directory=self.directory,
+                journal=self.journal,
+                clock=self.clock,
+                note_facts=FixedNoteFacts(),
+            )
+        )
+        self.items = MemoryItems()
+        self.graph = MemoryGraph(self.items)
+        self.locks = FakeCoordination()
+        self.inbox = RecordingInbox({"ben": BEN})
+        self.merges = FakeMerges()
+        self.search = MemorySearch()
+        self.labels = MemoryLabels()
+        self.service = WorkService(
+            WorkDeps(
+                items=self.items,
+                graph=self.graph,
+                labels=self.labels,
+                comments=MemoryComments(),
+                watches=MemoryWatches(),
+                search=self.search,
+                portfolio=PortfolioApi(self.portfolio),
+                locks=self.locks,
+                directory=self.directory,
+                journal=self.journal,
+                clock=self.clock,
+                inbox=self.inbox,
+                merges=self.merges,
+                sessions=FakeSessions({SESSION: "feat/export"}),
+            )
+        )
+        self.project = uuid.UUID(int=0)
+
+    async def setup(self, visibility: str = "organization") -> None:
+        view = await self.portfolio.register_project(
+            principal(ANA),
+            ProjectRegistration(key="acme/payments", name="Payments", team_id=TEAM, visibility=visibility),
+        )
+        self.project = view.project.id
+
+    async def new(self, title: str = "Export invoices", by: uuid.UUID = BEN, **kwargs: Any) -> str:
+        view = await self.service.create_item(
+            principal(by), NewItem(type="task", title=title, project_id=self.project, **kwargs)
+        )
+        return view.item.human_id
+
+    def entries(self, entry_type: str) -> list[Entry]:
+        return [e for entries in self.memory.entries_by_chain.values() for e in entries if e.type == entry_type]
+
+
+@pytest.fixture
+async def harness() -> Harness:
+    built = Harness()
+    await built.setup()
+    return built
+
+
+# Items and rights --------------------------------------------------------------------------------------------------
+
+
+async def test_a_contributor_adds_an_item_to_the_projects_chain(harness: Harness) -> None:
+    view = await harness.service.create_item(
+        principal(BEN), NewItem(type="bug", title="Totals", project_id=harness.project)
+    )
+    (entry,) = harness.entries("item.created")
+    assert entry.payload["human_id"] == view.item.human_id
+    assert view.item.human_id.startswith("B-")
+    assert (entry.project_id, entry.attribution.item_id) == (harness.project, view.item.id)
+
+
+async def test_a_viewer_reads_items_but_cannot_add_one(harness: Harness) -> None:
+    human_id = await harness.new()
+    assert (await harness.service.item(principal(CARL), human_id)).item.human_id == human_id
+    with pytest.raises(Forbidden):
+        await harness.new(by=CARL)
+
+
+async def test_an_item_of_a_team_project_is_invisible_outside_the_team() -> None:
+    harness = Harness()
+    await harness.setup(visibility="team")
+    human_id = await harness.new()
+    with pytest.raises(NotFound):
+        await harness.service.item(principal(CARL), human_id)
+    page = await harness.service.list_items(principal(CARL), ItemFilters(), limit=None, cursor=None)
+    assert page.items == []
+
+
+async def test_an_unknown_label_is_refused_and_a_created_one_is_attached(harness: Harness) -> None:
+    with pytest.raises(ValidationFailed):
+        await harness.new(labels=["billing"])
+    await harness.service.create_label(principal(BEN), name="Billing", color=None)
+    human_id = await harness.new(labels=["billing"])
+    assert (await harness.service.item(principal(ANA), human_id)).label_names == ["Billing"]
+
+
+# Locks -------------------------------------------------------------------------------------------------------------
+
+
+async def test_start_takes_the_lock_on_the_sessions_branch(harness: Harness) -> None:
+    human_id = await harness.new()
+    view = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", session_id=SESSION))
+    assert (view.item.state, view.item.linked_branch) == (ItemState.IN_PROGRESS, "feat/export")
+    assert view.lock is not None
+    assert view.lock.holder_member_id == BEN
+
+
+async def test_another_member_cannot_start_or_edit_a_locked_item_but_can_label_it(harness: Harness) -> None:
+    human_id = await harness.new()
+    await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
+    with pytest.raises(Conflict) as raised:
+        await harness.service.update_item(
+            principal(ANA), human_id, ItemUpdate(priority="high"), based_on=2, reason=None
+        )
+    assert raised.value.slug is ProblemType.ITEM_LOCKED
+    await harness.service.create_label(principal(ANA), name="billing", color=None)
+    view = await harness.service.update_item(
+        principal(ANA), human_id, ItemUpdate(labels=["billing"]), based_on=2, reason=None
+    )
+    assert view.label_names == ["billing"]
+
+
+async def test_done_releases_the_lock_as_item_closed(harness: Harness) -> None:
+    human_id = await harness.new()
+    view = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
+    await harness.service.transition_item(principal(BEN), human_id, TransitionInput("done"))
+    assert harness.locks.released == [(view.item.id, "item_closed")]
+    assert harness.locks.locks == {}
+
+
+async def test_delegating_releases_the_lock_and_puts_the_item_in_the_teammates_inbox(harness: Harness) -> None:
+    human_id = await harness.new()
+    await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
+    view = await harness.service.delegate_item(principal(BEN), human_id, to_member_id=ANA, reason=WHY, based_on=2)
+    assert (view.item.assignee_member_id, view.item.state, view.lock) == (ANA, ItemState.READY, None)
+    assert {"members": [ANA], "kind": "delegated_item", "ref": human_id, "group": None} in harness.inbox.notified
+
+
+async def test_delegating_to_someone_who_cannot_see_the_project_is_refused() -> None:
+    harness = Harness()
+    await harness.setup(visibility="team")
+    human_id = await harness.new()
+    with pytest.raises(ValidationFailed):
+        await harness.service.delegate_item(principal(ANA), human_id, to_member_id=CARL, reason=WHY, based_on=1)
+
+
+async def test_an_expired_lock_returns_the_item_to_ready_as_a_system_entry(harness: Harness) -> None:
+    human_id = await harness.new()
+    view = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
+    lock = harness.locks.locks.pop(view.item.id)
+    await harness.service.on_item_lock_expired(ItemLockExpired(ORG, view.item.id, lock.claim_id, BEN))
+    assert (await harness.service.item(principal(BEN), human_id)).item.state is ItemState.READY
+    expired = [e for e in harness.entries("item.transitioned") if e.payload["event"] == "lock_expired"]
+    assert expired[0].attribution.trust is TrustLevel.SYSTEM
+    assert expired[0].payload["lock_holder"] == str(BEN)
+
+
+# Dependencies and hierarchy ----------------------------------------------------------------------------------------
+
+
+async def test_a_dependency_that_closes_a_cycle_is_refused(harness: Harness) -> None:
+    a, b, c = await harness.new("a"), await harness.new("b"), await harness.new("c")
+    await harness.service.add_dependency(principal(BEN), b, a)  # a blocks b
+    await harness.service.add_dependency(principal(BEN), c, b)  # b blocks c
+    with pytest.raises(Conflict) as raised:
+        await harness.service.add_dependency(principal(BEN), a, c)  # c blocks a: a cycle
+    assert raised.value.slug is ProblemType.DEPENDENCY_CYCLE
+    assert (await harness.service.item(principal(BEN), c)).blocked_by_open == [b]
+
+
+async def test_an_item_cannot_move_under_its_own_child(harness: Harness) -> None:
+    parent = await harness.new("parent")
+    child = await harness.new("child", parent=parent)
+    with pytest.raises(ValidationFailed):
+        await harness.service.update_item(principal(BEN), parent, ItemUpdate(parent=child), based_on=1, reason=None)
+
+
+async def test_a_parent_closes_only_when_the_reason_names_its_open_children(harness: Harness) -> None:
+    parent = await harness.new("parent")
+    child = await harness.new("child", parent=parent)
+    await harness.service.transition_item(principal(BEN), parent, TransitionInput("start", branch="feat/p"))
+    with pytest.raises(Conflict) as raised:
+        await harness.service.transition_item(principal(BEN), parent, TransitionInput("done", reason=WHY))
+    assert raised.value.slug is ProblemType.CHILDREN_OPEN
+    view = await harness.service.transition_item(
+        principal(BEN), parent, TransitionInput("done", reason=f"{child} moves on")
+    )
+    assert view.item.state is ItemState.DONE
+
+
+async def test_moving_a_subtree_shifts_the_depth_of_its_descendants(harness: Harness) -> None:
+    top = await harness.new("top")
+    middle = await harness.new("middle")
+    leaf = await harness.new("leaf", parent=middle)
+    await harness.service.update_item(principal(BEN), middle, ItemUpdate(parent=top), based_on=1, reason=None)
+    assert (await harness.service.item(principal(BEN), leaf)).item.depth == 2
+
+
+async def test_a_sixth_level_is_refused(harness: Harness) -> None:
+    current = await harness.new("level 0")
+    for level in range(1, 5):
+        current = await harness.new(f"level {level}", parent=current)
+    with pytest.raises(ValidationFailed):
+        await harness.new("level 5", parent=current)
+
+
+# Comments, mentions, watchers --------------------------------------------------------------------------------------
+
+
+async def test_a_comment_mentions_a_member_and_notifies_the_watchers(harness: Harness) -> None:
+    human_id = await harness.new()
+    await harness.service.watch(principal(CARL), human_id, watching=True)
+    view = await harness.service.add_comment(principal(ANA), human_id, "@ben the totals look off")
+    assert view.comment.mentions == (BEN,)
+    (added,) = harness.entries("comment.added")
+    assert added.payload["mentions"] == [str(BEN)]
+    assert {"members": [CARL], "kind": "notice", "ref": human_id, "group": None} in harness.inbox.notified
+
+
+async def test_a_deleted_comment_leaves_the_search_index(harness: Harness) -> None:
+    human_id = await harness.new()
+    view = await harness.service.add_comment(principal(BEN), human_id, "rounding glitch in totals")
+    assert (
+        await harness.service.search(principal(ANA), "glitch", kinds=None, project_id=None, limit=None, cursor=None)
+    ).items
+    await harness.service.delete_comment(principal(BEN), view.comment.id)
+    hits = await harness.service.search(principal(ANA), "glitch", kinds=None, project_id=None, limit=None, cursor=None)
+    assert hits.items == []
+
+
+async def test_only_the_author_or_a_maintainer_deletes_a_comment(harness: Harness) -> None:
+    human_id = await harness.new()
+    view = await harness.service.add_comment(principal(BEN), human_id, "first")
+    with pytest.raises(Forbidden):
+        await harness.service.delete_comment(principal(CARL), view.comment.id)
+    await harness.service.delete_comment(principal(ANA), view.comment.id)
+
+
+async def test_a_team_assignment_reaches_every_team_member_with_one_group(harness: Harness) -> None:
+    human_id = await harness.new(assignee_team_id=TEAM, by=ANA)
+    team_notice = next(n for n in harness.inbox.notified if n["kind"] == "team_assignment")
+    assert team_notice["members"] == [BEN]
+    assert str(team_notice["group"]).endswith(f":team:{TEAM}")
+    assert team_notice["ref"] == human_id
+
+
+# Changelog ---------------------------------------------------------------------------------------------------------
+
+
+async def test_the_changelog_lists_each_change_newest_first_with_its_reason(harness: Harness) -> None:
+    human_id = await harness.new()
+    await harness.service.update_item(
+        principal(BEN), human_id, ItemUpdate(title="Export invoices as CSV"), based_on=1, reason=WHY
+    )
+    page = await harness.service.changelog(principal(CARL), human_id, limit=None, cursor=None)
+    assert [line.type for line in page.items] == ["item.changed", "item.created"]
+    assert (page.items[0].reason, page.items[0].version) == (WHY, 2)
+
+
+# Reconcile and merges ----------------------------------------------------------------------------------------------
+
+
+async def test_a_reported_merge_closes_the_open_items_of_its_branch(harness: Harness) -> None:
+    first, second, other = await harness.new("a"), await harness.new("b"), await harness.new("c")
+    for human_id, branch in ((first, "feat/x"), (second, "feat/x"), (other, "feat/y")):
+        await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch=branch))
+    result = await harness.service.report_merge(
+        principal(BEN),
+        project_id=harness.project,
+        branch="feat/x",
+        into="main",
+        merge_commit="a" * 40,
+        pull_request="https://github.com/acme/payments/pull/7",
+        reason=None,
+    )
+    assert sorted(result.items_closed) == sorted([first, second])
+    assert result.results == [uuid.UUID(int=1)]
+    assert (await harness.service.item(principal(BEN), other)).item.state is ItemState.IN_PROGRESS
+    (merged,) = harness.entries("merge.reported")
+    assert merged.payload["merge_commit"] == "a" * 40
+
+
+async def test_reconcile_lists_and_fixes_items_in_progress_without_a_lock(harness: Harness) -> None:
+    human_id = await harness.new("Export invoices")
+    duplicate = await harness.new("export  INVOICES")
+    view = await harness.service.transition_item(principal(BEN), human_id, TransitionInput("start", branch="feat/x"))
+    harness.locks.locks.pop(view.item.id)
+    report = await harness.service.reconcile_report(principal(CARL), harness.project)
+    assert report.in_progress_without_lock == [human_id]
+    assert report.duplicates == [sorted([human_id, duplicate])]
+    fixed = await harness.service.apply_reconcile(
+        principal(BEN), harness.project, fix_locks=True, close_merged=False, reason=WHY
+    )
+    assert fixed.in_progress_without_lock == []
+    assert [e.payload["fix"] for e in harness.entries("item.reconciled")] == ["lock_missing"]
+
+
+async def test_reconcile_closes_items_linked_to_an_already_merged_branch(harness: Harness) -> None:
+    await harness.service.report_merge(
+        principal(BEN),
+        project_id=harness.project,
+        branch="feat/old",
+        into="main",
+        merge_commit="b" * 40,
+        pull_request=None,
+        reason=None,
+    )
+    late = await harness.new("late")
+    await harness.service.transition_item(principal(BEN), late, TransitionInput("start", branch="feat/old"))
+    report = await harness.service.reconcile_report(principal(BEN), harness.project)
+    assert [(entry.human_id, entry.merge_commit) for entry in report.open_on_merged_branch] == [(late, "b" * 40)]
+    await harness.service.apply_reconcile(
+        principal(BEN), harness.project, fix_locks=False, close_merged=True, reason=WHY
+    )
+    assert (await harness.service.item(principal(BEN), late)).item.state is ItemState.DONE
+
+
+# Search ------------------------------------------------------------------------------------------------------------
+
+
+async def test_search_never_returns_a_document_of_an_invisible_project() -> None:
+    harness = Harness()
+    await harness.setup(visibility="team")
+    await harness.new("Refund ledger export")
+    assert (
+        await harness.service.search(principal(BEN), "refund", kinds=None, project_id=None, limit=None, cursor=None)
+    ).items
+    hits = await harness.service.search(principal(CARL), "refund", kinds=None, project_id=None, limit=None, cursor=None)
+    assert hits.items == []
+
+
+async def test_search_pages_through_its_window(harness: Harness) -> None:
+    for n in range(3):
+        await harness.new(f"Invoice export {n}")
+    first = await harness.service.search(
+        principal(BEN), "invoice", kinds=["item"], project_id=None, limit=2, cursor=None
+    )
+    assert len(first.items) == 2
+    assert first.next_cursor is not None
+    second = await harness.service.search(
+        principal(BEN), "invoice", kinds=["item"], project_id=None, limit=2, cursor=first.next_cursor
+    )
+    assert len(second.items) == 1
+    assert second.next_cursor is None
+
+
+async def test_an_item_closed_at_creation_is_refused_outside_an_import(harness: Harness) -> None:
+    with pytest.raises(ValidationFailed):
+        await harness.new(state="done")
+
+
+async def test_taking_a_team_assignment_assigns_the_item_to_the_taker(harness: Harness) -> None:
+    human_id = await harness.new(assignee_team_id=TEAM, by=ANA)
+    await harness.service.on_team_assignment_taken(
+        TeamAssignmentTaken(ORG, "item", human_id, BEN, principal(BEN).attribution())
+    )
+    item = (await harness.service.item(principal(ANA), human_id)).item
+    assert (item.assignee_member_id, item.assignee_team_id) == (BEN, None)
+    assigned = harness.entries("item.assigned")[-1]
+    assert (assigned.attribution.member_id, assigned.payload["to_member"]) == (BEN, str(BEN))

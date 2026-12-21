@@ -1,0 +1,1010 @@
+"""Portfolio use cases: projects, sources and bindings, grants, notes, policies, delivery policies, initiatives,
+reported operations.
+
+Each method runs in the unit of work the caller opened (the web layer's ``command`` or ``query``, a job), checks
+the caller's rights first, changes the records, and appends one journal entry per domain event in the same
+transaction (R9.1). Free texts are stored once with ``Journal.store_text``; the record and its entry share the row.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from baton_server.journal.application.api import ClientInfo, Journal
+from baton_server.portfolio.application.access import ProjectAccess, require_scope
+from baton_server.portfolio.application.ports import (
+    BindingRepository,
+    BoundSource,
+    DeliveryPolicyRepository,
+    Directory,
+    GrantRepository,
+    InitiativeProgress,
+    InitiativeProgressSource,
+    InitiativeQuery,
+    InitiativeRepository,
+    Mentions,
+    NoteFacts,
+    NoteFactsSource,
+    NoteRepository,
+    PolicyRepository,
+    ProjectQuery,
+    ProjectRepository,
+    SourceRepository,
+)
+from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.delivery import DeliveryPolicy
+from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, ProjectAccessChanged, ProjectArchived
+from baton_server.portfolio.domain.initiatives import (
+    LONG_TEXT_LIMIT,
+    NEXT_STEP_LIMIT,
+    Initiative,
+    InitiativeChanges,
+    InitiativeContract,
+    Risk,
+    Workstream,
+    WorkstreamState,
+)
+from baton_server.portfolio.domain.notes import SECTION_LIMIT, NoteSection, SectionName
+from baton_server.portfolio.domain.policies import PolicyVersion, effective_policy
+from baton_server.portfolio.domain.projects import Project, ProjectChanges, ProjectStatus, Visibility
+from baton_server.portfolio.domain.sources import (
+    Binding,
+    BindingOverlap,
+    Source,
+    SourceKind,
+    binding_for_path,
+    normalize_path_prefix,
+    normalize_source_url,
+    overlapping,
+)
+from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, parse_enum
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
+from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+
+REASON_LIMIT = 2_000
+ProjectChangesInput = ProjectChanges
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectRegistration:
+    key: str
+    name: str
+    team_id: uuid.UUID | None = None
+    visibility: str = Visibility.ORGANIZATION.value
+    remote_url: str | None = None
+    default_branch: str | None = None
+    stack: list[str] | None = None
+    commands: dict[str, Any] | None = None
+    tags: list[str] | None = None
+    imported: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectView:
+    project: Project
+    role: ProjectRole
+    team_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Resolution:
+    project: ProjectView | None
+    source: Source | None
+    binding: Binding | None
+
+    @property
+    def coordinated(self) -> bool:
+        return self.project is not None
+
+
+@dataclass(frozen=True, slots=True)
+class NoteView:
+    project_id: uuid.UUID
+    sections: list[NoteSection]
+    facts: NoteFacts
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyView:
+    project_id: uuid.UUID | None
+    version: PolicyVersion
+    effective: dict[str, Any]
+    overrides: list[str]
+
+
+@dataclass(frozen=True, slots=True)
+class EffectivePolicy:
+    """The policy coordination applies (R8.4: new grants at once, existing claims at their next renewal)."""
+
+    values: dict[str, Any]
+    defaults_version: int
+    project_version: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeView:
+    initiative: Initiative
+    workstreams: list[Workstream]
+    contracts: list[InitiativeContract]
+    risks: list[Risk]
+    member: bool
+    progress: InitiativeProgress | None
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeAccessRow:
+    id: uuid.UUID
+    slug: str
+    member: bool
+    project_ids: frozenset[uuid.UUID]
+
+
+@dataclass(slots=True)
+class PortfolioDeps:
+    projects: ProjectRepository
+    sources: SourceRepository
+    bindings: BindingRepository
+    grants: GrantRepository
+    notes: NoteRepository
+    initiatives: InitiativeRepository
+    policies: PolicyRepository
+    delivery: DeliveryPolicyRepository
+    directory: Directory
+    journal: Journal
+    clock: DatabaseClock
+    note_facts: NoteFactsSource
+    progress: InitiativeProgressSource | None = None
+    mentions: Mentions | None = None
+    bus: FactBus = field(default_factory=FactBus)
+
+
+def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list[DomainEvent]:
+    extra = tuple(text for text in texts if text is not None)
+    return [dataclasses.replace(event, texts=event.texts + extra) for event in events]
+
+
+class PortfolioService:
+    def __init__(self, deps: PortfolioDeps) -> None:
+        self._d = deps
+        self.access = ProjectAccess(deps.projects, deps.grants, deps.directory)
+
+    # -- shared steps --------------------------------------------------------------------------------------------
+
+    async def _text(self, principal: Principal, field_name: str, text: str, limit: int) -> TextField:
+        return await self._d.journal.store_text(
+            principal.org_id, field_name, text, author_member_id=principal.member_id, limit=limit
+        )
+
+    async def _optional_text(
+        self, principal: Principal, field_name: str, text: str | None, limit: int
+    ) -> TextField | None:
+        """An optional long text: absent or empty means no text."""
+        if text is None or text == "":
+            return None
+        return await self._text(principal, field_name, text, limit)
+
+    async def _record(
+        self,
+        principal: Principal,
+        chain: ChainRef,
+        events: Sequence[DomainEvent],
+        *,
+        project_id: uuid.UUID | None,
+        client: ClientInfo | None = None,
+    ) -> None:
+        await self._d.journal.record(
+            principal.org_id, chain, events, principal.attribution(), project_id=project_id, client=client
+        )
+
+    async def _view(self, principal: Principal, project: Project, role: ProjectRole) -> ProjectView:
+        names = await self._d.directory.team_names(principal.org_id, [project.team_id])
+        return ProjectView(project, role, names.get(project.team_id))
+
+    async def _require_team(self, org_id: uuid.UUID, team_id: uuid.UUID) -> None:
+        if team_id not in await self._d.directory.team_names(org_id, [team_id]):
+            raise ValidationFailed("No such team.", errors=[("/team", "unknown team")])
+
+    # -- projects ------------------------------------------------------------------------------------------------
+
+    async def register_project(self, principal: Principal, registration: ProjectRegistration) -> ProjectView:
+        require_scope(principal, Scope.WORK)
+        team_id = registration.team_id or await self._d.directory.default_team(principal.org_id)
+        await self._require_team(principal.org_id, team_id)
+        lead = False
+        if principal.member_id is not None:
+            lead = (await self._d.directory.teams_of(principal.org_id, principal.member_id)).get(team_id) == "lead"
+        if not (lead or principal.is_admin()):
+            raise Forbidden("An admin or a lead of the owning team registers a project.")
+        project, events = Project.register(
+            id=uuid7(),
+            org_id=principal.org_id,
+            key=registration.key,
+            name=registration.name,
+            team_id=team_id,
+            visibility=registration.visibility,
+            now=await self._d.clock.now(),
+            remote_url=registration.remote_url,
+            default_branch=registration.default_branch,
+            stack=registration.stack,
+            commands=registration.commands,
+            tags=registration.tags,
+            imported=registration.imported,
+        )
+        await self._d.projects.add(project)
+        await self._record(principal, ChainRef.project(project.id), events, project_id=project.id)
+        return await self._view(principal, project, ProjectRole.MAINTAINER)
+
+    async def project(self, principal: Principal, project_id: uuid.UUID) -> ProjectView:
+        project, role = await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
+        return await self._view(principal, project, role)
+
+    async def list_projects(
+        self,
+        principal: Principal,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        status: str | None = None,
+        team_id: uuid.UUID | None = None,
+        tag: str | None = None,
+        text: str | None = None,
+    ) -> Page[ProjectView]:
+        require_scope(principal, Scope.READ)
+        roles = await self.access.roles(principal)
+        query = ProjectQuery(
+            visible=frozenset(roles),
+            status=parse_enum(ProjectStatus, status, "/status") if status else None,
+            team_id=team_id,
+            tag=tag,
+            text=text,
+        )
+        page = await self._d.projects.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        names = await self._d.directory.team_names(principal.org_id, {p.team_id for p in page.items})
+        views = [ProjectView(p, roles[p.id], names.get(p.team_id)) for p in page.items]
+        return Page(views, page.next_cursor)
+
+    async def update_project(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        changes: ProjectChanges,
+        based_on: int | None,
+        reason: str | None = None,
+    ) -> ProjectView:
+        project, role = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        if not isinstance(changes.team_id, Unset):
+            await self._require_team(principal.org_id, changes.team_id)
+        stored = project.version
+        events = project.change(changes, based_on=based_on)
+        why = await self._optional_text(principal, "reason", reason, REASON_LIMIT)
+        await self._d.projects.save(project, based_on=stored)
+        await self._record(principal, ChainRef.project(project.id), _with_texts(events, why), project_id=project.id)
+        if events[0].payload["changed"] and {"team", "visibility"} & set(events[0].payload["changed"]):
+            await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project.id))
+        return await self._view(principal, project, role)
+
+    async def archive_project(self, principal: Principal, project_id: uuid.UUID) -> ProjectView:
+        return await self._set_archived(principal, project_id, archived=True)
+
+    async def unarchive_project(self, principal: Principal, project_id: uuid.UUID) -> ProjectView:
+        return await self._set_archived(principal, project_id, archived=False)
+
+    async def _set_archived(self, principal: Principal, project_id: uuid.UUID, *, archived: bool) -> ProjectView:
+        project, role = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        stored = project.version
+        events = project.archive(await self._d.clock.now()) if archived else project.unarchive()
+        await self._d.projects.save(project, based_on=stored)
+        await self._record(principal, ChainRef.project(project.id), events, project_id=project.id)
+        await self._d.bus.publish(ProjectArchived(principal.org_id, project.id, archived))
+        return await self._view(principal, project, role)
+
+    async def resolve(
+        self, principal: Principal, *, key: str | None = None, remote: str | None = None, path: str | None = None
+    ) -> Resolution:
+        """The project of a key, or of a repository remote and a path in it (session start, R2.2, R2.4)."""
+        require_scope(principal, Scope.READ)
+        if (key is None) == (remote is None):
+            raise ValidationFailed("Send key, or remote with an optional path.", errors=[("/key", "key or remote")])
+        roles = await self.access.roles(principal)
+        if key is not None:
+            project = await self._d.projects.get_by_key(principal.org_id, key)
+            if project is None or project.id not in roles:
+                return Resolution(None, None, None)
+            return Resolution(await self._view(principal, project, roles[project.id]), None, None)
+        source = await self._d.sources.find(
+            principal.org_id, SourceKind.GIT, normalize_source_url(SourceKind.GIT, remote or "")
+        )
+        if source is None:
+            return Resolution(None, None, None)
+        binding = binding_for_path(await self._d.bindings.live_for_source(principal.org_id, source.id), path)
+        if binding is None or binding.project_id not in roles:
+            return Resolution(None, source, None)
+        project = await self._d.projects.get(principal.org_id, binding.project_id)
+        if project is None:
+            return Resolution(None, source, None)
+        return Resolution(await self._view(principal, project, roles[project.id]), source, binding)
+
+    # -- sources and bindings ------------------------------------------------------------------------------------
+
+    async def bindings(self, principal: Principal, project_id: uuid.UUID) -> Sequence[BoundSource]:
+        await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
+        return await self._d.bindings.live_for_project(principal.org_id, project_id)
+
+    async def bind_source(
+        self, principal: Principal, project_id: uuid.UUID, *, url: str, kind: str, path_prefix: str = ""
+    ) -> BoundSource:
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        project.ensure_writable()
+        source_kind = parse_enum(SourceKind, kind, "/kind")
+        prefix = normalize_path_prefix(path_prefix)
+        now = await self._d.clock.now()
+        candidate = Source(uuid7(), principal.org_id, source_kind, normalize_source_url(source_kind, url), url, now)
+        source = await self._d.sources.ensure(candidate)
+        if overlapping(await self._d.bindings.live_for_source(principal.org_id, source.id), source.id, prefix):
+            raise BindingOverlap
+        binding, events = Binding.bind(
+            id=uuid7(),
+            org_id=principal.org_id,
+            project_id=project_id,
+            source_id=source.id,
+            normalized_url=source.normalized_url,
+            path_prefix=prefix,
+            now=now,
+        )
+        await self._d.bindings.add(binding)
+        await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
+        await self._d.bus.publish(BindingChanged(principal.org_id, project_id, source.id))
+        return BoundSource(binding, source)
+
+    async def unbind_source(self, principal: Principal, project_id: uuid.UUID, binding_id: uuid.UUID) -> None:
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        project.ensure_writable()
+        binding = await self._d.bindings.get(principal.org_id, binding_id)
+        if binding is None or binding.project_id != project_id or not binding.live:
+            raise NotFound("binding")
+        events = binding.unbind(await self._d.clock.now())
+        await self._d.bindings.save(binding)
+        await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
+        await self._d.bus.publish(BindingChanged(principal.org_id, project_id, binding.source_id))
+
+    # -- grants --------------------------------------------------------------------------------------------------
+
+    async def grants(self, principal: Principal, project_id: uuid.UUID) -> Sequence[ProjectGrant]:
+        await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
+        return await self._d.grants.for_project(principal.org_id, project_id)
+
+    async def put_grant(
+        self, principal: Principal, project_id: uuid.UUID, member_id: uuid.UUID, *, role: str, reason: str
+    ) -> ProjectGrant:
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        if member_id not in await self._d.directory.members(principal.org_id, [member_id]):
+            raise NotFound("member")
+        if project.team_id in await self._d.directory.teams_of(principal.org_id, member_id):
+            raise ValidationFailed(
+                "The member is in the owning team, which gives its rights; grants are for members outside it.",
+                errors=[("/member", "in the owning team")],
+            )
+        if principal.member_id is None:
+            raise Forbidden("A person grants project rights.")
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        grant, events = ProjectGrant.give(
+            org_id=principal.org_id,
+            project_id=project_id,
+            member_id=member_id,
+            role=role,
+            granted_by=principal.member_id,
+            reason=why,
+            now=await self._d.clock.now(),
+        )
+        await self._d.grants.put(grant)
+        await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
+        await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project_id))
+        return grant
+
+    async def delete_grant(self, principal: Principal, project_id: uuid.UUID, member_id: uuid.UUID) -> None:
+        await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        grant = await self._d.grants.get(principal.org_id, project_id, member_id)
+        if grant is None:
+            raise NotFound("grant")
+        await self._d.grants.remove(principal.org_id, project_id, member_id)
+        await self._record(principal, ChainRef.project(project_id), grant.removal(), project_id=project_id)
+        await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project_id))
+
+    # -- notes ---------------------------------------------------------------------------------------------------
+
+    async def note(self, principal: Principal, project_id: uuid.UUID) -> NoteView:
+        await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
+        sections = list(await self._d.notes.sections(principal.org_id, project_id))
+        facts = await self._d.note_facts.note_facts(principal.org_id, project_id)
+        return NoteView(project_id, sections, facts)
+
+    async def write_note_section(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        section: SectionName | str,
+        text: str,
+        *,
+        reason: str,
+        based_on: int | None,
+    ) -> NoteSection:
+        project, _ = await self.access.require(principal, project_id, ProjectRole.CONTRIBUTOR, scope=Scope.WORK)
+        project.ensure_writable()
+        name = parse_enum(SectionName, section, "/section")
+        if len(text) > SECTION_LIMIT:
+            raise ValidationFailed("A note section is at most 50,000 characters.", errors=[("/text", "too long")])
+        current = await self._d.notes.section(principal.org_id, project_id, name)
+        body = await self._text(principal, "text", text, SECTION_LIMIT)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        now = await self._d.clock.now()
+        if current is None:
+            current, events = NoteSection.write(principal.org_id, project_id, name, body, based_on, now, why)
+            await self._d.notes.add(current)
+        else:
+            stored = current.version
+            events = current.revise(body, based_on=based_on, now=now, reason=why)
+            await self._d.notes.save(current, based_on=stored)
+        await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
+        if self._d.mentions is not None and text:
+            await self._d.mentions.mention(
+                principal,
+                source_type="note_section",
+                source_id=project_id,
+                text=text,
+                project_id=project_id,
+                ref=f"note:{project.key}#{name.value}",
+            )
+        return current
+
+    async def note_section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
+        return await self._d.notes.section(org_id, project_id, section)
+
+    # -- policies ------------------------------------------------------------------------------------------------
+
+    async def _defaults(self, org_id: uuid.UUID) -> PolicyVersion:
+        stored = await self._d.policies.current(org_id, None)
+        return stored or PolicyVersion.builtin_defaults(org_id, await self._d.clock.now())
+
+    async def _overrides(self, project: Project) -> PolicyVersion:
+        stored = await self._d.policies.current(project.org_id, project.id)
+        return stored or PolicyVersion.no_overrides(project.org_id, project.id, project.created_at)
+
+    async def effective_policy(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> EffectivePolicy:
+        defaults = await self._defaults(org_id)
+        if project_id is None:
+            return EffectivePolicy(dict(defaults.document), defaults.version, None)
+        overrides = await self._d.policies.current(org_id, project_id)
+        if overrides is None:
+            return EffectivePolicy(dict(defaults.document), defaults.version, 1)
+        return EffectivePolicy(
+            effective_policy(defaults.document, overrides.document), defaults.version, overrides.version
+        )
+
+    async def project_policy(self, principal: Principal, project_id: uuid.UUID) -> PolicyView:
+        project, _ = await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
+        return await self._policy_view(project)
+
+    async def _policy_view(self, project: Project) -> PolicyView:
+        defaults = await self._defaults(project.org_id)
+        overrides = await self._overrides(project)
+        return PolicyView(
+            project.id, overrides, effective_policy(defaults.document, overrides.document), sorted(overrides.document)
+        )
+
+    async def put_project_policy(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        document: Mapping[str, Any],
+        *,
+        reason: str,
+        based_on: int | None,
+    ) -> PolicyView:
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.ADMIN)
+        project.ensure_writable()
+        current = await self._overrides(project)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        revised, events = current.revise(
+            document,
+            based_on=based_on,
+            reason=why,
+            member_id=principal.member_id,
+            now=await self._d.clock.now(),
+            version_id=uuid7(),
+        )
+        await self._d.policies.add(revised)
+        await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
+        await self._d.bus.publish(PolicyChanged(principal.org_id, project_id, revised.version))
+        return await self._policy_view(project)
+
+    async def policy_versions(
+        self, principal: Principal, project_id: uuid.UUID, *, limit: int | None, cursor: str | None
+    ) -> Page[PolicyVersion]:
+        await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
+        return await self._d.policies.versions(principal.org_id, project_id, PageRequest.of(limit, cursor))
+
+    async def policy_defaults(self, principal: Principal) -> PolicyView:
+        require_scope(principal, Scope.READ)
+        defaults = await self._defaults(principal.org_id)
+        return PolicyView(None, defaults, dict(defaults.document), [])
+
+    async def put_policy_defaults(
+        self, principal: Principal, document: Mapping[str, Any], *, reason: str, based_on: int | None
+    ) -> PolicyView:
+        require_scope(principal, Scope.ADMIN)
+        now = await self._d.clock.now()
+        if not principal.is_admin():
+            raise Forbidden("An organization admin changes the policy defaults.")
+        if not principal.stepped_up(now):
+            raise Forbidden(
+                "Changing the policy defaults needs a fresh sign-in (under 15 minutes) or an admin token.",
+                extensions={"step_up": True},
+            )
+        current = await self._defaults(principal.org_id)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        revised, events = current.revise(
+            document, based_on=based_on, reason=why, member_id=principal.member_id, now=now, version_id=uuid7()
+        )
+        await self._d.policies.add(revised)
+        await self._record(principal, ChainRef.organization(principal.org_id), events, project_id=None)
+        await self._d.bus.publish(PolicyChanged(principal.org_id, None, revised.version))
+        return PolicyView(None, revised, dict(revised.document), [])
+
+    # -- delivery policies ---------------------------------------------------------------------------------------
+
+    async def _delivery_scope(
+        self, principal: Principal, *, project_id: uuid.UUID | None, initiative_id: uuid.UUID | None, write: bool
+    ) -> ChainRef:
+        if (project_id is None) == (initiative_id is None):
+            raise ValueError("a delivery policy belongs to one project or one initiative")
+        if project_id is not None:
+            needed = ProjectRole.MAINTAINER if write else ProjectRole.VIEWER
+            project, _ = await self.access.require(
+                principal, project_id, needed, scope=Scope.WORK if write else Scope.READ
+            )
+            if write:
+                project.ensure_writable()
+            return ChainRef.project(project_id)
+        if initiative_id is None:
+            raise ValueError("a delivery policy belongs to one project or one initiative")
+        await self._require_initiative(principal, initiative_id, write=write)
+        return ChainRef.initiative(initiative_id)
+
+    async def delivery_policy(
+        self, principal: Principal, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+    ) -> DeliveryPolicy:
+        await self._delivery_scope(principal, project_id=project_id, initiative_id=initiative_id, write=False)
+        policy = await self._d.delivery.current(principal.org_id, project_id=project_id, initiative_id=initiative_id)
+        if policy is None:
+            raise NotFound("delivery policy")
+        return policy
+
+    async def put_delivery_policy(
+        self,
+        principal: Principal,
+        document: Mapping[str, Any],
+        *,
+        reason: str,
+        based_on: int | None,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        imported: bool = False,
+    ) -> DeliveryPolicy:
+        chain = await self._delivery_scope(principal, project_id=project_id, initiative_id=initiative_id, write=True)
+        current = await self._d.delivery.current(principal.org_id, project_id=project_id, initiative_id=initiative_id)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        policy, events = DeliveryPolicy.revise(
+            current,
+            org_id=principal.org_id,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            document=document,
+            based_on=based_on,
+            reason=why,
+            now=await self._d.clock.now(),
+            version_id=uuid7(),
+            imported=imported,
+        )
+        await self._d.delivery.add(policy)
+        await self._record(principal, chain, events, project_id=project_id)
+        return policy
+
+    # -- initiatives ---------------------------------------------------------------------------------------------
+
+    async def _members(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> list[Workstream]:
+        return [w for w in await self._d.initiatives.workstreams(org_id, initiative_id) if w.member]
+
+    async def _require_initiative(
+        self, principal: Principal, initiative_id: uuid.UUID, *, write: bool
+    ) -> tuple[Initiative, list[Workstream], dict[uuid.UUID, ProjectRole]]:
+        """Readers of one member project read it; contributors of one change it (R22.2)."""
+        initiative = await self._d.initiatives.get(principal.org_id, initiative_id)
+        roles = await self.access.roles(principal)
+        members = await self._members(principal.org_id, initiative_id) if initiative is not None else []
+        if initiative is None or not any(w.project_id in roles for w in members):
+            raise NotFound("initiative")
+        require_scope(principal, Scope.WORK if write else Scope.READ)
+        if write and not any(
+            w.project_id in roles and roles[w.project_id].at_least(ProjectRole.CONTRIBUTOR) for w in members
+        ):
+            raise Forbidden("Contributors or maintainers of a member project change an initiative (R22.2).")
+        return initiative, members, roles
+
+    async def _initiative_view(
+        self,
+        principal: Principal,
+        initiative: Initiative,
+        members: list[Workstream],
+        roles: Mapping[uuid.UUID, ProjectRole],
+    ) -> InitiativeView:
+        org_id = principal.org_id
+        contracts = list(await self._d.initiatives.contracts(org_id, initiative.id))
+        risks = list(await self._d.initiatives.risks(org_id, initiative.id))
+        member = any(w.project_id in roles and roles[w.project_id].at_least(ProjectRole.CONTRIBUTOR) for w in members)
+        progress = await self._d.progress.initiative_progress(org_id, initiative.id) if self._d.progress else None
+        return InitiativeView(initiative, members, contracts, risks, member, progress)
+
+    async def projects_by_id(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Project]:
+        return await self._d.projects.many(org_id, project_ids)
+
+    async def initiative_access(
+        self, org_id: uuid.UUID, roles: Mapping[uuid.UUID, ProjectRole]
+    ) -> dict[uuid.UUID, InitiativeAccessRow]:
+        """Initiatives with a member project in ``roles``, and whether a contributor role on one makes the caller a
+        member who may change them (R22.2)."""
+        members: dict[uuid.UUID, set[uuid.UUID]] = {}
+        for initiative_id, project_id in await self._d.initiatives.memberships(org_id):
+            members.setdefault(initiative_id, set()).add(project_id)
+        visible = {iid: pids for iid, pids in members.items() if pids & roles.keys()}
+        slugs = await self.initiative_slugs(org_id, visible)
+        return {
+            iid: InitiativeAccessRow(
+                iid,
+                slugs.get(iid, ""),
+                any(roles[p].at_least(ProjectRole.CONTRIBUTOR) for p in pids if p in roles),
+                frozenset(pids),
+            )
+            for iid, pids in visible.items()
+        }
+
+    async def initiatives_by_id(self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]) -> list[Initiative]:
+        found = [await self._d.initiatives.get(org_id, iid) for iid in initiative_ids]
+        return [initiative for initiative in found if initiative is not None]
+
+    async def initiative_slugs(self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        found = [await self._d.initiatives.get(org_id, iid) for iid in initiative_ids]
+        return {initiative.id: initiative.slug for initiative in found if initiative is not None}
+
+    async def initiative_project_ids(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> list[uuid.UUID]:
+        return [w.project_id for w in await self._members(org_id, initiative_id)]
+
+    async def initiative(self, principal: Principal, initiative_id: uuid.UUID) -> InitiativeView:
+        initiative, members, roles = await self._require_initiative(principal, initiative_id, write=False)
+        return await self._initiative_view(principal, initiative, members, roles)
+
+    async def list_initiatives(
+        self,
+        principal: Principal,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        status: str | None = None,
+        project_id: uuid.UUID | None = None,
+    ) -> Page[InitiativeView]:
+        require_scope(principal, Scope.READ)
+        roles = await self.access.roles(principal)
+        query = InitiativeQuery(visible=frozenset(roles), status=status, project_id=project_id)
+        page = await self._d.initiatives.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        views = [
+            await self._initiative_view(principal, item, await self._members(principal.org_id, item.id), roles)
+            for item in page.items
+        ]
+        return Page(views, page.next_cursor)
+
+    async def create_initiative(
+        self,
+        principal: Principal,
+        *,
+        slug: str,
+        name: str,
+        project_ids: Sequence[uuid.UUID],
+        goal: str | None = None,
+        scope_in: str | None = None,
+        scope_out: str | None = None,
+        imported: bool = False,
+    ) -> InitiativeView:
+        require_scope(principal, Scope.WORK)
+        roles = await self.access.roles(principal)
+        for project_id in project_ids:
+            if project_id not in roles:
+                raise NotFound("project")
+            if not roles[project_id].at_least(ProjectRole.CONTRIBUTOR):
+                raise Forbidden("Creating an initiative needs contributor rights on every listed project.")
+        initiative, workstreams, events = Initiative.create(
+            id=uuid7(),
+            org_id=principal.org_id,
+            slug=slug,
+            name=name,
+            goal=await self._optional_text(principal, "goal", goal, LONG_TEXT_LIMIT),
+            scope_in=await self._optional_text(principal, "scope_in", scope_in, LONG_TEXT_LIMIT),
+            scope_out=await self._optional_text(principal, "scope_out", scope_out, LONG_TEXT_LIMIT),
+            project_ids=list(project_ids),
+            now=await self._d.clock.now(),
+            imported=imported,
+        )
+        await self._d.initiatives.add(initiative)
+        for workstream in workstreams:
+            await self._d.initiatives.add_workstream(workstream)
+        await self._record(principal, ChainRef.initiative(initiative.id), events, project_id=None)
+        return await self._initiative_view(principal, initiative, workstreams, roles)
+
+    async def update_initiative(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        *,
+        reason: str,
+        based_on: int | None,
+        name: str | Unset = UNSET,
+        status: str | Unset = UNSET,
+        goal: str | Unset = UNSET,
+        scope_in: str | Unset = UNSET,
+        scope_out: str | Unset = UNSET,
+        current_state: str | Unset = UNSET,
+    ) -> InitiativeView:
+        initiative, members, roles = await self._require_initiative(principal, initiative_id, write=True)
+
+        async def text(field_name: str, value: str | Unset) -> TextField | Unset | None:
+            if isinstance(value, Unset):
+                return UNSET
+            return await self._optional_text(principal, field_name, value, LONG_TEXT_LIMIT)
+
+        changes = InitiativeChanges(
+            name=name,
+            status=status,
+            goal=await text("goal", goal),
+            scope_in=await text("scope_in", scope_in),
+            scope_out=await text("scope_out", scope_out),
+            current_state=await text("current_state", current_state),
+        )
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        stored = initiative.version
+        events = initiative.change(changes, based_on=based_on, reason=why)
+        await self._d.initiatives.save(initiative, based_on=stored)
+        await self._record(principal, ChainRef.initiative(initiative.id), events, project_id=None)
+        return await self._initiative_view(principal, initiative, members, roles)
+
+    async def join_initiative(
+        self, principal: Principal, initiative_id: uuid.UUID, project_id: uuid.UUID, *, reason: str
+    ) -> Workstream:
+        initiative, _, roles = await self._require_initiative(principal, initiative_id, write=True)
+        if project_id not in roles:
+            raise NotFound("project")
+        if not roles[project_id].at_least(ProjectRole.CONTRIBUTOR):
+            raise Forbidden("Joining needs contributor rights on the joining project.")
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        now = await self._d.clock.now()
+        existing = await self._d.initiatives.workstream(principal.org_id, initiative_id, project_id)
+        if existing is None:
+            workstream = Workstream.join(principal.org_id, initiative_id, project_id, now)
+            await self._d.initiatives.add_workstream(workstream)
+        else:
+            stored = existing.version
+            existing.rejoin(now)
+            await self._d.initiatives.save_workstream(existing, based_on=stored)
+            workstream = existing
+        events = _with_texts([initiative.joined(project_id)], why)
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=project_id)
+        return workstream
+
+    async def leave_initiative(self, principal: Principal, initiative_id: uuid.UUID, project_id: uuid.UUID) -> None:
+        initiative, members, _ = await self._require_initiative(principal, initiative_id, write=False)
+        await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        workstream = next((w for w in members if w.project_id == project_id), None)
+        if workstream is None:
+            raise NotFound("workstream")
+        if len(members) == 1:
+            raise ValidationFailed(
+                "The last member project cannot leave; archive the initiative instead.",
+                errors=[("/project", "last member")],
+            )
+        stored = workstream.version
+        workstream.leave(await self._d.clock.now())
+        await self._d.initiatives.save_workstream(workstream, based_on=stored)
+        await self._record(
+            principal, ChainRef.initiative(initiative_id), [initiative.left(project_id)], project_id=project_id
+        )
+
+    async def put_workstream(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        project_id: uuid.UUID,
+        *,
+        state: str,
+        owner_member_id: uuid.UUID | None,
+        next_step: str | None,
+        based_on: int | None,
+        reason: str | None = None,
+    ) -> Workstream:
+        await self._require_initiative(principal, initiative_id, write=True)
+        workstream = await self._d.initiatives.workstream(principal.org_id, initiative_id, project_id)
+        if workstream is None or not workstream.member:
+            raise NotFound("workstream")
+        if owner_member_id is not None and owner_member_id not in await self._d.directory.members(
+            principal.org_id, [owner_member_id]
+        ):
+            raise ValidationFailed("No such member.", errors=[("/owner", "unknown member")])
+        parse_enum(WorkstreamState, state, "/state")
+        step = await self._optional_text(principal, "next_step", next_step, NEXT_STEP_LIMIT)
+        why = await self._optional_text(principal, "reason", reason, REASON_LIMIT)
+        stored = workstream.version
+        events = workstream.put(
+            owner_member_id=owner_member_id, state=state, next_step=step, based_on=based_on, reason=why
+        )
+        await self._d.initiatives.save_workstream(workstream, based_on=stored)
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=project_id)
+        return workstream
+
+    async def _owner_is_member(self, org_id: uuid.UUID, initiative_id: uuid.UUID, owner_project_id: uuid.UUID) -> None:
+        if owner_project_id not in await self.initiative_project_ids(org_id, initiative_id):
+            raise ValidationFailed(
+                "The owner project is a member project of the initiative.", errors=[("/owner_project", "not a member")]
+            )
+
+    async def record_contract(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        *,
+        kind: str,
+        name: str,
+        version_label: str,
+        owner_project_id: uuid.UUID,
+        description: str | None = None,
+    ) -> InitiativeContract:
+        await self._require_initiative(principal, initiative_id, write=True)
+        await self._owner_is_member(principal.org_id, initiative_id, owner_project_id)
+        contract, events = InitiativeContract.record(
+            id=uuid7(),
+            org_id=principal.org_id,
+            initiative_id=initiative_id,
+            kind=kind,
+            name=name,
+            version_label=version_label,
+            owner_project_id=owner_project_id,
+            description=await self._optional_text(principal, "description", description, LONG_TEXT_LIMIT),
+            now=await self._d.clock.now(),
+        )
+        await self._d.initiatives.add_contract(contract)
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=None)
+        return contract
+
+    async def update_contract(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        contract_id: uuid.UUID,
+        *,
+        kind: str,
+        name: str,
+        version_label: str,
+        owner_project_id: uuid.UUID,
+        description: str | None,
+        based_on: int | None,
+        reason: str | None = None,
+    ) -> InitiativeContract:
+        await self._require_initiative(principal, initiative_id, write=True)
+        contract = await self._d.initiatives.contract(principal.org_id, contract_id)
+        if contract is None or contract.initiative_id != initiative_id:
+            raise NotFound("contract")
+        await self._owner_is_member(principal.org_id, initiative_id, owner_project_id)
+        stored = contract.version
+        events = contract.update(
+            kind=kind,
+            name=name,
+            version_label=version_label,
+            owner_project_id=owner_project_id,
+            description=await self._optional_text(principal, "description", description, LONG_TEXT_LIMIT),
+            based_on=based_on,
+            reason=await self._optional_text(principal, "reason", reason, REASON_LIMIT),
+        )
+        await self._d.initiatives.save_contract(contract, based_on=stored)
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=None)
+        return contract
+
+    async def record_risk(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        *,
+        title: str,
+        likelihood: str,
+        impact: str,
+        status: str | None = None,
+        mitigation: str | None = None,
+    ) -> Risk:
+        await self._require_initiative(principal, initiative_id, write=True)
+        risk, events = Risk.record(
+            id=uuid7(),
+            org_id=principal.org_id,
+            initiative_id=initiative_id,
+            title=title,
+            likelihood=likelihood,
+            impact=impact,
+            status=status,
+            mitigation=await self._optional_text(principal, "mitigation", mitigation, LONG_TEXT_LIMIT),
+            now=await self._d.clock.now(),
+        )
+        await self._d.initiatives.add_risk(risk)
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=None)
+        return risk
+
+    async def update_risk(
+        self,
+        principal: Principal,
+        initiative_id: uuid.UUID,
+        risk_id: uuid.UUID,
+        *,
+        title: str,
+        likelihood: str,
+        impact: str,
+        status: str | None,
+        mitigation: str | None,
+        based_on: int | None,
+        reason: str | None = None,
+    ) -> Risk:
+        await self._require_initiative(principal, initiative_id, write=True)
+        risk = await self._d.initiatives.risk(principal.org_id, risk_id)
+        if risk is None or risk.initiative_id != initiative_id:
+            raise NotFound("risk")
+        stored = risk.version
+        events = risk.update(
+            title=title,
+            likelihood=likelihood,
+            impact=impact,
+            status=status,
+            mitigation=await self._optional_text(principal, "mitigation", mitigation, LONG_TEXT_LIMIT),
+            based_on=based_on,
+            reason=await self._optional_text(principal, "reason", reason, REASON_LIMIT),
+        )
+        await self._d.initiatives.save_risk(risk, based_on=stored)
+        await self._record(principal, ChainRef.initiative(initiative_id), events, project_id=None)
+        return risk
+
+    # -- reported operations -------------------------------------------------------------------------------------
+
+    async def report_operation(
+        self,
+        principal: Principal,
+        *,
+        kind: str,
+        target: str | None,
+        project_id: uuid.UUID | None,
+        at: dt.datetime | None = None,
+    ) -> None:
+        """A devkit operation (worktree removal, cleanup, adoption) on the organization chain."""
+        require_scope(principal, Scope.WORK)
+        if project_id is not None:
+            await self.access.require(principal, project_id, ProjectRole.VIEWER)
+        payload = {
+            "kind": bounded_text(kind, pointer="/kind", minimum=1, maximum=60),
+            "target": bounded_text(target, pointer="/target", minimum=1, maximum=300) if target else None,
+        }
+        event = DomainEvent("operation.reported", "org", principal.org_id, payload)
+        client = ClientInfo(time=at) if at is not None else None
+        await self._record(
+            principal, ChainRef.organization(principal.org_id), [event], project_id=project_id, client=client
+        )

@@ -1,0 +1,362 @@
+"""In-memory portfolio ports with the database's rules: version checks, unique keys, disjoint bindings."""
+
+import copy
+import dataclasses
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+
+from baton_server.journal.application.api import Journal
+from baton_server.portfolio.application.ports import (
+    BoundSource,
+    DuplicateRecord,
+    InitiativeQuery,
+    NoteFacts,
+    ProjectAccessRow,
+    ProjectQuery,
+)
+from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.delivery import DeliveryPolicy
+from baton_server.portfolio.domain.initiatives import Initiative, InitiativeContract, Risk, Workstream
+from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.portfolio.domain.projects import Project
+from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind, prefixes_overlap
+from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from packages.server.tests.unit.journal.fakes import MemoryJournal
+from packages.server.tests.unit.shared.clock import FixedClock
+
+
+def _after[T](rows: list[T], page: PageRequest, key: object) -> list[T]:
+    if page.after is None:
+        return rows
+    ids = [getattr(row, "id", None) for row in rows]
+    if page.after.id in ids:
+        return rows[ids.index(page.after.id) + 1 :]
+    return rows
+
+
+class MemoryProjects:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Project] = {}
+
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Project | None:
+        row = self.rows.get(project_id)
+        return copy.deepcopy(row) if row and row.org_id == org_id else None
+
+    async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None:
+        return next((copy.deepcopy(p) for p in self.rows.values() if p.org_id == org_id and p.key == key), None)
+
+    async def add(self, project: Project) -> None:
+        if any(p.org_id == project.org_id and p.key == project.key for p in self.rows.values()):
+            raise DuplicateRecord("/key")
+        self.rows[project.id] = copy.deepcopy(project)
+
+    async def save(self, project: Project, *, based_on: int) -> None:
+        stored = self.rows[project.id]
+        if stored.version != based_on:
+            raise StaleVersion(stored.version)
+        self.rows[project.id] = copy.deepcopy(project)
+
+    async def list(self, org_id: uuid.UUID, query: ProjectQuery, page: PageRequest) -> Page[Project]:
+        rows = sorted(
+            (
+                p
+                for p in self.rows.values()
+                if p.org_id == org_id
+                and p.id in query.visible
+                and (query.status is None or p.status is query.status)
+                and (query.team_id is None or p.team_id == query.team_id)
+                and (query.tag is None or query.tag in p.tags)
+                and (query.text is None or query.text.lower() in (p.key + " " + p.name).lower())
+            ),
+            key=lambda p: (p.key, p.id),
+        )
+        rows = _after(rows, page, None)
+        return page_of(rows[: page.limit + 1], page, lambda p: Cursor(p.key, p.id))
+
+    async def access_rows(self, org_id: uuid.UUID) -> Sequence[ProjectAccessRow]:
+        return [
+            ProjectAccessRow(p.id, p.team_id, p.visibility, p.status) for p in self.rows.values() if p.org_id == org_id
+        ]
+
+    async def many(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Project]:
+        return {pid: copy.deepcopy(self.rows[pid]) for pid in project_ids if pid in self.rows}
+
+
+class MemorySources:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Source] = {}
+
+    async def get(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Source | None:
+        return self.rows.get(source_id)
+
+    async def find(self, org_id: uuid.UUID, kind: SourceKind, normalized_url: str) -> Source | None:
+        return next(
+            (s for s in self.rows.values() if (s.org_id, s.kind, s.normalized_url) == (org_id, kind, normalized_url)),
+            None,
+        )
+
+    async def ensure(self, source: Source) -> Source:
+        existing = await self.find(source.org_id, source.kind, source.normalized_url)
+        if existing is not None:
+            return existing
+        self.rows[source.id] = source
+        return source
+
+
+class MemoryBindings:
+    def __init__(self, sources: MemorySources) -> None:
+        self.rows: dict[uuid.UUID, Binding] = {}
+        self._sources = sources
+
+    async def get(self, org_id: uuid.UUID, binding_id: uuid.UUID) -> Binding | None:
+        return copy.deepcopy(self.rows.get(binding_id))
+
+    async def live_for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[BoundSource]:
+        return [
+            BoundSource(copy.deepcopy(b), self._sources.rows[b.source_id])
+            for b in sorted(self.rows.values(), key=lambda b: (b.created_at, b.id))
+            if b.project_id == project_id and b.live
+        ]
+
+    async def live_for_source(self, org_id: uuid.UUID, source_id: uuid.UUID) -> Sequence[Binding]:
+        return [copy.deepcopy(b) for b in self.rows.values() if b.source_id == source_id and b.live]
+
+    async def add(self, binding: Binding) -> None:
+        for other in self.rows.values():
+            if (
+                other.live
+                and other.source_id == binding.source_id
+                and prefixes_overlap(other.path_prefix, binding.path_prefix)
+            ):
+                raise BindingOverlap
+        self.rows[binding.id] = copy.deepcopy(binding)
+
+    async def save(self, binding: Binding) -> None:
+        self.rows[binding.id] = copy.deepcopy(binding)
+
+
+class MemoryGrants:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[uuid.UUID, uuid.UUID], ProjectGrant] = {}
+
+    async def for_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[ProjectGrant]:
+        return [g for (pid, _), g in self.rows.items() if pid == project_id]
+
+    async def for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[ProjectGrant]:
+        return [g for (_, mid), g in self.rows.items() if mid == member_id]
+
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> ProjectGrant | None:
+        return self.rows.get((project_id, member_id))
+
+    async def put(self, grant: ProjectGrant) -> None:
+        self.rows[(grant.project_id, grant.member_id)] = grant
+
+    async def remove(self, org_id: uuid.UUID, project_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        return self.rows.pop((project_id, member_id), None) is not None
+
+
+class MemoryNotes:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[uuid.UUID, SectionName], NoteSection] = {}
+
+    async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
+        order = list(SectionName)
+        found = [copy.deepcopy(s) for (pid, _), s in self.rows.items() if pid == project_id]
+        return sorted(found, key=lambda s: order.index(s.section))
+
+    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
+        return copy.deepcopy(self.rows.get((project_id, section)))
+
+    async def add(self, section: NoteSection) -> None:
+        key = (section.project_id, section.section)
+        if key in self.rows:
+            raise StaleVersion(self.rows[key].version)
+        self.rows[key] = copy.deepcopy(section)
+
+    async def save(self, section: NoteSection, *, based_on: int) -> None:
+        key = (section.project_id, section.section)
+        if self.rows[key].version != based_on:
+            raise StaleVersion(self.rows[key].version)
+        self.rows[key] = copy.deepcopy(section)
+
+
+class MemoryInitiatives:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Initiative] = {}
+        self.streams: dict[tuple[uuid.UUID, uuid.UUID], Workstream] = {}
+        self.contract_rows: dict[uuid.UUID, InitiativeContract] = {}
+        self.risk_rows: dict[uuid.UUID, Risk] = {}
+
+    async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
+        return copy.deepcopy(self.rows.get(initiative_id))
+
+    async def add(self, initiative: Initiative) -> None:
+        if any(i.slug == initiative.slug for i in self.rows.values()):
+            raise DuplicateRecord("/slug")
+        self.rows[initiative.id] = copy.deepcopy(initiative)
+
+    async def save(self, initiative: Initiative, *, based_on: int) -> None:
+        if self.rows[initiative.id].version != based_on:
+            raise StaleVersion(self.rows[initiative.id].version)
+        self.rows[initiative.id] = copy.deepcopy(initiative)
+
+    async def list(self, org_id: uuid.UUID, query: InitiativeQuery, page: PageRequest) -> Page[Initiative]:
+        def visible(initiative: Initiative) -> bool:
+            members = [w.project_id for (iid, _), w in self.streams.items() if iid == initiative.id and w.member]
+            return any(pid in query.visible for pid in members) and (
+                query.project_id is None or query.project_id in members
+            )
+
+        rows = sorted(
+            (
+                copy.deepcopy(i)
+                for i in self.rows.values()
+                if visible(i) and (query.status is None or i.status.value == query.status)
+            ),
+            key=lambda i: (i.slug, i.id),
+        )
+        return page_of(_after(rows, page, None)[: page.limit + 1], page, lambda i: Cursor(i.slug, i.id))
+
+    async def workstreams(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Workstream]:
+        rows = [copy.deepcopy(w) for (iid, _), w in self.streams.items() if iid == initiative_id]
+        return sorted(rows, key=lambda w: w.joined_at)
+
+    async def workstream(self, org_id: uuid.UUID, initiative_id: uuid.UUID, project_id: uuid.UUID) -> Workstream | None:
+        return copy.deepcopy(self.streams.get((initiative_id, project_id)))
+
+    async def add_workstream(self, workstream: Workstream) -> None:
+        self.streams[(workstream.initiative_id, workstream.project_id)] = copy.deepcopy(workstream)
+
+    async def save_workstream(self, workstream: Workstream, *, based_on: int) -> None:
+        key = (workstream.initiative_id, workstream.project_id)
+        if self.streams[key].version != based_on:
+            raise StaleVersion(self.streams[key].version)
+        self.streams[key] = copy.deepcopy(workstream)
+
+    async def memberships(self, org_id: uuid.UUID) -> Sequence[tuple[uuid.UUID, uuid.UUID]]:
+        return [(iid, pid) for (iid, pid), w in self.streams.items() if w.member]
+
+    async def initiatives_of_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return [iid for (iid, pid), w in self.streams.items() if pid == project_id and w.member]
+
+    async def contracts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[InitiativeContract]:
+        return [copy.deepcopy(c) for c in self.contract_rows.values() if c.initiative_id == initiative_id]
+
+    async def contract(self, org_id: uuid.UUID, contract_id: uuid.UUID) -> InitiativeContract | None:
+        return copy.deepcopy(self.contract_rows.get(contract_id))
+
+    async def add_contract(self, contract: InitiativeContract) -> None:
+        self.contract_rows[contract.id] = copy.deepcopy(contract)
+
+    async def save_contract(self, contract: InitiativeContract, *, based_on: int) -> None:
+        if self.contract_rows[contract.id].version != based_on:
+            raise StaleVersion(self.contract_rows[contract.id].version)
+        self.contract_rows[contract.id] = copy.deepcopy(contract)
+
+    async def risks(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Sequence[Risk]:
+        return [copy.deepcopy(r) for r in self.risk_rows.values() if r.initiative_id == initiative_id]
+
+    async def risk(self, org_id: uuid.UUID, risk_id: uuid.UUID) -> Risk | None:
+        return copy.deepcopy(self.risk_rows.get(risk_id))
+
+    async def add_risk(self, risk: Risk) -> None:
+        self.risk_rows[risk.id] = copy.deepcopy(risk)
+
+    async def save_risk(self, risk: Risk, *, based_on: int) -> None:
+        if self.risk_rows[risk.id].version != based_on:
+            raise StaleVersion(self.risk_rows[risk.id].version)
+        self.risk_rows[risk.id] = copy.deepcopy(risk)
+
+
+class MemoryPolicies:
+    def __init__(self) -> None:
+        self.rows: list[PolicyVersion] = []
+
+    async def current(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> PolicyVersion | None:
+        mine = [v for v in self.rows if v.project_id == project_id]
+        return max(mine, key=lambda v: v.version, default=None)
+
+    async def add(self, version: PolicyVersion) -> None:
+        if any(v.project_id == version.project_id and v.version == version.version for v in self.rows):
+            current = await self.current(version.org_id, version.project_id)
+            raise StaleVersion(current.version if current else 1)
+        self.rows.append(version)
+
+    async def versions(self, org_id: uuid.UUID, project_id: uuid.UUID | None, page: PageRequest) -> Page[PolicyVersion]:
+        mine = sorted((v for v in self.rows if v.project_id == project_id), key=lambda v: -v.version)
+        if page.after is not None:
+            mine = [v for v in mine if v.version < int(page.after.sort_key or 0)]
+        return page_of(mine[: page.limit + 1], page, lambda v: Cursor(v.version, v.id or uuid.UUID(int=0)))
+
+
+class MemoryDeliveryPolicies:
+    def __init__(self) -> None:
+        self.rows: list[DeliveryPolicy] = []
+
+    async def current(
+        self, org_id: uuid.UUID, *, project_id: uuid.UUID | None = None, initiative_id: uuid.UUID | None = None
+    ) -> DeliveryPolicy | None:
+        mine = [p for p in self.rows if p.project_id == project_id and p.initiative_id == initiative_id]
+        return max(mine, key=lambda p: p.version, default=None)
+
+    async def add(self, policy: DeliveryPolicy) -> None:
+        current = await self.current(policy.org_id, project_id=policy.project_id, initiative_id=policy.initiative_id)
+        if current is not None and current.version >= policy.version:
+            raise StaleVersion(current.version)
+        self.rows.append(policy)
+
+
+@dataclasses.dataclass(frozen=True)
+class Person:
+    id: uuid.UUID
+    display_name: str
+    handle: str
+    former: bool = False
+
+
+class FakeDirectory:
+    """Members and teams as the identity context answers them."""
+
+    def __init__(self) -> None:
+        self.people: dict[uuid.UUID, Person] = {}
+        self.team_roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+        self.teams: dict[uuid.UUID, str] = {}
+        self.default: uuid.UUID | None = None
+
+    def person(self, member_id: uuid.UUID, name: str) -> None:
+        self.people[member_id] = Person(member_id, name, name.lower())
+
+    def join(self, member_id: uuid.UUID, team_id: uuid.UUID, role: str) -> None:
+        self.team_roles.setdefault(member_id, {})[team_id] = role
+
+    async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Person]:
+        return {mid: self.people[mid] for mid in member_ids if mid in self.people}
+
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
+        return dict(self.team_roles.get(member_id, {}))
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return [mid for mid, teams in self.team_roles.items() if team_id in teams]
+
+    async def default_team(self, org_id: uuid.UUID) -> uuid.UUID:
+        assert self.default is not None
+        return self.default
+
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {tid: self.teams[tid] for tid in team_ids if tid in self.teams}
+
+
+class FixedNoteFacts:
+    def __init__(self) -> None:
+        self.facts = NoteFacts(open_items=0, now_items=0, live_sessions=0, active_claims=0)
+
+    async def note_facts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> NoteFacts:
+        return self.facts
+
+
+def journal() -> tuple[Journal, MemoryJournal, FixedClock]:
+    memory = MemoryJournal()
+    clock = FixedClock()
+    return Journal(memory, clock, reader=memory, texts=memory, text_writer=memory), memory, clock

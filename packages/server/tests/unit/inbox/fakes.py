@@ -1,0 +1,147 @@
+"""In-memory inbox ports and a directory that resolves handles and team names as the identity context does."""
+
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+
+from baton_server.inbox.application.ports import Direction, InboxQuery, MentionTarget, RequestQuery
+from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.inbox.domain.requests import Request
+from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from packages.server.tests.unit.portfolio.fakes import FakeDirectory
+
+
+class Directory(FakeDirectory):
+    def __init__(self) -> None:
+        super().__init__()
+        self.agents: dict[uuid.UUID, uuid.UUID] = {}
+
+    async def resolve_handles(
+        self, org_id: uuid.UUID, handles: Collection[str], candidates: Collection[uuid.UUID] | None = None
+    ) -> Mapping[str, uuid.UUID]:
+        found = {person.handle: person.id for person in self.people.values()}
+        return {handle: found[handle] for handle in handles if handle in found}
+
+    async def resolve_team_names(self, org_id: uuid.UUID, names: Collection[str]) -> Mapping[str, uuid.UUID]:
+        found = {name.lower(): team for team, name in self.teams.items()}
+        return {name: found[name] for name in names if name in found}
+
+    async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
+        return {agent: self.agents[agent] for agent in agent_ids if agent in self.agents}
+
+    async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return [agent for agent, member in self.agents.items() if member == member_id]
+
+
+def _after[T](rows: list[T], page: PageRequest) -> list[T]:
+    if page.after is None:
+        return rows
+    ids = [getattr(row, "id", None) for row in rows]
+    return rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+
+
+class MemoryRequests:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Request] = {}
+
+    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID) -> Request | None:
+        return copy.deepcopy(self.rows.get(request_id))
+
+    async def add(self, request: Request) -> None:
+        self.rows[request.id] = copy.deepcopy(request)
+
+    async def save(self, request: Request, *, based_on: int) -> None:
+        if self.rows[request.id].version != based_on:
+            raise StaleVersion(self.rows[request.id].version)
+        self.rows[request.id] = copy.deepcopy(request)
+
+    async def list(self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest) -> Page[Request]:
+        def received(r: Request) -> bool:
+            return (
+                r.to.member_id == query.member_id or r.to.team_id in query.team_ids or r.to.agent_id in query.agent_ids
+            )
+
+        def keep(r: Request) -> bool:
+            sent = r.from_member_id == query.member_id
+            matches = {None: sent or received(r), Direction.SENT: sent, Direction.RECEIVED: received(r)}[
+                query.direction
+            ]
+            return (
+                matches
+                and (query.state is None or r.state is query.state)
+                and (query.project_id is None or r.project_id == query.project_id)
+            )
+
+        rows = sorted((copy.deepcopy(r) for r in self.rows.values() if keep(r)), key=lambda r: (r.created_at, r.id))
+        return page_of(_after(rows[::-1], page)[: page.limit + 1], page, lambda r: Cursor(None, r.id))
+
+    async def due(self, org_id: uuid.UUID, now: dt.datetime, limit: int) -> Sequence[Request]:
+        return [copy.deepcopy(r) for r in self.rows.values() if r.state.value == "open" and r.due_at <= now][:limit]
+
+
+class MemoryInbox:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, InboxItem] = {}
+
+    async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> InboxItem | None:
+        return copy.deepcopy(self.rows.get(item_id))
+
+    async def add(self, item: InboxItem) -> None:
+        self.rows[item.id] = copy.deepcopy(item)
+
+    async def save(self, item: InboxItem) -> None:
+        self.rows[item.id] = copy.deepcopy(item)
+
+    async def list(self, org_id: uuid.UUID, query: InboxQuery, page: PageRequest) -> Page[InboxItem]:
+        rows = [
+            copy.deepcopy(i)
+            for i in self.rows.values()
+            if i.member_id == query.member_id
+            and (query.done is None or i.done == query.done)
+            and (query.kind is None or i.kind is query.kind)
+            and (query.project_id is None or i.project_id == query.project_id)
+            and (query.visible_projects is None or i.project_id is None or i.project_id in query.visible_projects)
+        ]
+        rows.sort(key=lambda i: (i.done, -i.created_at.timestamp(), i.id))
+        return page_of(_after(rows, page)[: page.limit + 1], page, lambda i: Cursor(None, i.id))
+
+    async def group(self, org_id: uuid.UUID, group_key: str) -> Sequence[InboxItem]:
+        return [copy.deepcopy(i) for i in self.rows.values() if i.group_key == group_key and not i.done]
+
+    async def open_for_ref(self, org_id: uuid.UUID, ref_type: str, ref_id: str) -> Sequence[InboxItem]:
+        return [
+            copy.deepcopy(i) for i in self.rows.values() if (i.ref_type, i.ref_id) == (ref_type, ref_id) and not i.done
+        ]
+
+    async def has_open(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, kind: InboxKind, ref_type: str, ref_id: str
+    ) -> bool:
+        return any(
+            (i.member_id, i.kind, i.ref_type, i.ref_id) == (member_id, kind, ref_type, ref_id) and not i.done
+            for i in self.rows.values()
+        )
+
+    async def open_count(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        return len([i for i in self.rows.values() if i.member_id == member_id and not i.done])
+
+    def of(self, member_id: uuid.UUID) -> list[InboxItem]:
+        return [i for i in self.rows.values() if i.member_id == member_id]
+
+
+class MemoryMentions:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, uuid.UUID], list[MentionTarget]] = {}
+
+    async def replace(
+        self, org_id: uuid.UUID, source_type: str, source_id: uuid.UUID, targets: Sequence[MentionTarget]
+    ) -> None:
+        self.rows[(source_type, source_id)] = list(targets)
+
+    async def for_sources(
+        self, org_id: uuid.UUID, source_type: str, source_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[MentionTarget]]:
+        return {sid: self.rows.get((source_type, sid), []) for sid in source_ids}

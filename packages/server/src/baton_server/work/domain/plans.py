@@ -1,0 +1,290 @@
+"""Plans and specs (R26): kinds plan, spec, spike, bugfix, adr and doc; versioned bodies with their SHA-256.
+
+States draft, approved and superseded (terminal). Every revision stores the full body, its hash and a reason. An
+approval names the version it covers and bumps the plan; a revision that changes the body of an approved plan
+returns it to draft and names the version the approval covered, one that keeps the body keeps the approval (R26.4).
+Requirement and criterion ids at the start of a heading or a bullet's bold lead become anchors (R26.5, OQ-22). A doc
+has versions only: no state, no approval, no anchors (R26.7).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import re
+import uuid
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Final
+
+from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.events import DomainEvent, TextField
+from baton_server.shared.kernel.versions import require_version
+from baton_server.work.domain.values import bounded_text, require_reason
+
+BODY_LIMIT: Final = 200_000
+HEADING_LIMIT: Final = 300
+_ID: Final = r"(R\d{1,4}(?:\.\d{1,4})?|AC-\d{1,5})"
+_HEADING: Final = re.compile(rf"^ {{0,3}}#{{1,6}}\s+{_ID}(?=[\s:.,)\-]|$)[\s:.\-]*(.*?)\s*#*\s*$")
+_BULLET: Final = re.compile(rf"^\s*(?:[-*+]|\d+[.)])\s+\*\*{_ID}\*\*[\s:.\-]*(.*?)\s*$")
+_FENCE: Final = re.compile(r"^\s{0,3}(```|~~~)")
+
+
+class PlanKind(StrEnum):
+    PLAN = "plan"
+    SPEC = "spec"
+    SPIKE = "spike"
+    BUGFIX = "bugfix"
+    ADR = "adr"
+    DOC = "doc"
+
+
+class PlanState(StrEnum):
+    DRAFT = "draft"
+    APPROVED = "approved"
+    SUPERSEDED = "superseded"
+
+
+def body_sha256(body: str) -> str:
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def parse_anchors(body: str) -> dict[str, str | None]:
+    """Anchor id → the text after it on its line, in order of first appearance, outside fenced code."""
+    anchors: dict[str, str | None] = {}
+    fence: str | None = None
+    for line in body.splitlines():
+        opened = _FENCE.match(line)
+        if opened is not None:
+            marker = opened.group(1)
+            fence = None if fence == marker else (fence or marker)
+            continue
+        if fence is not None:
+            continue
+        match = _HEADING.match(line) or _BULLET.match(line)
+        if match is not None and match.group(1) not in anchors:
+            heading = match.group(2).strip()[:HEADING_LIMIT]
+            anchors[match.group(1)] = heading or None
+    return anchors
+
+
+@dataclass(slots=True)
+class Anchor:
+    anchor: str
+    heading: str | None
+    first_version: int
+    last_version: int | None = None
+
+    @property
+    def present(self) -> bool:
+        return self.last_version is None
+
+
+@dataclass(frozen=True, slots=True)
+class Revision:
+    plan_id: uuid.UUID
+    version: int
+    body: TextField
+    sha256: str
+    body_changed: bool
+    reason: TextField | None
+    created_at: dt.datetime
+    member_id: uuid.UUID | None
+    approval_covered_version: int | None = None
+    attribution: Attribution | None = None
+
+
+@dataclass(slots=True)
+class Plan:
+    id: uuid.UUID
+    org_id: uuid.UUID
+    human_id: str
+    kind: PlanKind
+    project_id: uuid.UUID | None
+    initiative_id: uuid.UUID | None
+    title: str
+    body: TextField
+    sha256: str
+    created_at: dt.datetime
+    updated_at: dt.datetime
+    state: PlanState | None = PlanState.DRAFT
+    version: int = 1
+    path_hint: str | None = None
+    approved_version: int | None = None
+    approved_by_member_id: uuid.UUID | None = None
+    approved_at: dt.datetime | None = None
+    superseded_by_plan_id: uuid.UUID | None = None
+    last_revised_by_member_id: uuid.UUID | None = None
+    """The member of the last revision that changed the body: the body's author, who may not approve it."""
+    imported: bool = False
+    anchors: dict[str, Anchor] = field(default_factory=dict[str, Anchor])
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        id: uuid.UUID,
+        org_id: uuid.UUID,
+        human_id: str,
+        kind: PlanKind | str,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        title: str,
+        body: TextField,
+        reason: TextField | None,
+        member_id: uuid.UUID | None,
+        now: dt.datetime,
+        path_hint: str | None = None,
+        imported: bool = False,
+    ) -> tuple[Plan, Revision, list[DomainEvent]]:
+        chosen = PlanKind(kind)
+        if (project_id is None) == (initiative_id is None):
+            raise ValidationFailed("A plan belongs to one project or one initiative.", errors=[("/project", "scope")])
+        if len(body.text) > BODY_LIMIT:
+            raise ValidationFailed("A plan body is at most 200,000 characters.", errors=[("/body", "too long")])
+        sha = body_sha256(body.text)
+        plan = cls(
+            id=id,
+            org_id=org_id,
+            human_id=human_id,
+            kind=chosen,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            title=bounded_text(title, pointer="/title", minimum=1, maximum=200),
+            body=body,
+            sha256=sha,
+            created_at=now,
+            updated_at=now,
+            state=None if chosen is PlanKind.DOC else PlanState.DRAFT,
+            path_hint=bounded_text(path_hint, pointer="/path_hint", minimum=1, maximum=300) if path_hint else None,
+            last_revised_by_member_id=member_id,
+            imported=imported,
+        )
+        if chosen is not PlanKind.DOC:
+            plan.anchors = {anchor: Anchor(anchor, heading, 1) for anchor, heading in parse_anchors(body.text).items()}
+        revision = Revision(id, 1, body, sha, True, reason, now, member_id)
+        payload = {"human_id": human_id, "kind": chosen.value, "version": 1, "sha256": sha}
+        texts = (body, reason) if reason is not None else (body,)
+        return plan, revision, [DomainEvent("plan.created", "plan", id, payload, texts)]
+
+    @property
+    def present_anchors(self) -> list[Anchor]:
+        return [anchor for anchor in self.anchors.values() if anchor.present]
+
+    def _refuse_if_superseded(self, event: str) -> None:
+        if self.state is PlanState.SUPERSEDED:
+            raise TransitionNotAllowed("plan", self.state.value, event, [])
+
+    def revise(
+        self,
+        *,
+        body: TextField,
+        reason: TextField | None,
+        title: str | None,
+        based_on: int | None,
+        member_id: uuid.UUID | None,
+        now: dt.datetime,
+    ) -> tuple[Revision, list[DomainEvent]]:
+        self._refuse_if_superseded("revise")
+        why = require_reason(reason, minimum=1)
+        next_version = require_version(self.version, based_on)
+        if len(body.text) > BODY_LIMIT:
+            raise ValidationFailed("A plan body is at most 200,000 characters.", errors=[("/body", "too long")])
+        sha = body_sha256(body.text)
+        changed = sha != self.sha256
+        covered: int | None = None
+        if changed and self.state is PlanState.APPROVED:
+            covered = self.approved_version
+            self.state = PlanState.DRAFT
+            self.approved_version = None
+            self.approved_by_member_id = None
+            self.approved_at = None
+        added: list[str] = []
+        removed: list[str] = []
+        if self.kind is not PlanKind.DOC:
+            found = parse_anchors(body.text)
+            for anchor in self.present_anchors:
+                if anchor.anchor not in found:
+                    anchor.last_version = self.version
+                    removed.append(anchor.anchor)
+            for name, heading in found.items():
+                current = self.anchors.get(name)
+                if current is None:
+                    self.anchors[name] = Anchor(name, heading, next_version)
+                    added.append(name)
+                elif not current.present:
+                    current.last_version = None
+                    current.heading = heading
+                    added.append(name)
+                else:
+                    current.heading = heading
+        if title is not None:
+            self.title = bounded_text(title, pointer="/title", minimum=1, maximum=200)
+        self.body = body
+        self.sha256 = sha
+        self.version = next_version
+        self.updated_at = now
+        if changed:
+            self.last_revised_by_member_id = member_id
+        revision = Revision(self.id, next_version, body, sha, changed, why, now, member_id, covered)
+        payload: dict[str, Any] = {
+            "version": next_version,
+            "sha256": sha,
+            "body_changed": changed,
+            "approval_reset_from": covered,
+            "anchors_added": sorted(added),
+            "anchors_removed": sorted(removed),
+        }
+        texts = (body, why) if changed else (why,)
+        return revision, [DomainEvent("plan.revised", "plan", self.id, payload, texts)]
+
+    def approve(
+        self,
+        *,
+        version: int,
+        approver: uuid.UUID,
+        approver_may_approve: bool,
+        reason: TextField | None,
+        now: dt.datetime,
+        approval_id: uuid.UUID | None = None,
+    ) -> tuple[Revision, list[DomainEvent]]:
+        """Approve the current version; the plan moves to the next version with the same body."""
+        if self.kind is PlanKind.DOC or self.state is not PlanState.DRAFT:
+            state = self.state.value if self.state is not None else "doc"
+            raise TransitionNotAllowed("plan", state, "approve", ["revise"] if self.state is PlanState.APPROVED else [])
+        if version != self.version:
+            raise StaleVersion(self.version)
+        if approver == self.last_revised_by_member_id:
+            raise Forbidden("The member who made the last revision cannot approve it.", slug=ProblemType.SELF_APPROVAL)
+        if not approver_may_approve:
+            raise Forbidden("The policy does not let this member approve plans of the project.")
+        self.state = PlanState.APPROVED
+        self.approved_version = version
+        self.approved_by_member_id = approver
+        self.approved_at = now
+        self.version = version + 1
+        self.updated_at = now
+        revision = Revision(self.id, self.version, self.body, self.sha256, False, reason, now, approver)
+        payload = {"version": version, "approval": str(approval_id) if approval_id else None}
+        texts = (reason,) if reason is not None else ()
+        return revision, [DomainEvent("plan.approved", "plan", self.id, payload, texts)]
+
+    def supersede(self, *, by_plan_id: uuid.UUID, reason: TextField) -> list[DomainEvent]:
+        if self.kind is PlanKind.DOC or self.state is PlanState.SUPERSEDED:
+            state = self.state.value if self.state is not None else "doc"
+            raise TransitionNotAllowed("plan", state, "supersede", [])
+        if by_plan_id == self.id:
+            raise ValidationFailed("A plan cannot supersede itself.", errors=[("/by", "the same plan")])
+        require_reason(reason)
+        self.state = PlanState.SUPERSEDED
+        self.superseded_by_plan_id = by_plan_id
+        return [DomainEvent("plan.superseded", "plan", self.id, {"by": str(by_plan_id)}, (reason,))]
+
+    def check_body(self, received_sha256: str) -> list[DomainEvent]:
+        """A body devkit holds against the recorded hash: drift is a body changed without a revision (R26.6)."""
+        if received_sha256 == self.sha256:
+            return []
+        payload = {"recorded_sha256": self.sha256, "received_sha256": received_sha256}
+        return [DomainEvent("plan.body_drift_detected", "plan", self.id, payload)]

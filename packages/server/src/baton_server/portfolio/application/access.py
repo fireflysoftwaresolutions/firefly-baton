@@ -1,0 +1,94 @@
+"""Who may see and change which project: the one helper behind lists, search, reports and the trace walk (C-SN-03).
+
+Rights are computed per call from current team roles and grants (C-BE-02), never stored. An invisible project
+answers 404 like an unknown one (R1.5); a visible project the caller may not change answers 403.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping
+
+from baton_protocol.problems import ProblemType
+from baton_server.portfolio.application.ports import Directory, GrantRepository, ProjectAccessRow, ProjectRepository
+from baton_server.portfolio.domain.access import TeamRole, project_role
+from baton_server.portfolio.domain.projects import Project, Visibility
+from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.principal import Principal, PrincipalKind, ProjectRole, Scope
+
+
+def require_scope(principal: Principal, scope: Scope) -> None:
+    if not principal.has_scope(scope):
+        raise Forbidden(
+            f"The token lacks the {scope.value} scope this operation needs.",
+            slug=ProblemType.INSUFFICIENT_SCOPE,
+            extensions={"scope": scope.value},
+        )
+
+
+def at_least(role: ProjectRole | None, needed: ProjectRole) -> bool:
+    return role is not None and role.at_least(needed)
+
+
+class ProjectAccess:
+    def __init__(self, projects: ProjectRepository, grants: GrantRepository, directory: Directory) -> None:
+        self._projects = projects
+        self._grants = grants
+        self._directory = directory
+
+    async def roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
+        """Every project the caller may see, with the caller's role on it."""
+        rows = await self._projects.access_rows(principal.org_id)
+        teams: Mapping[uuid.UUID, str] = {}
+        grants: dict[uuid.UUID, ProjectRole] = {}
+        if principal.member_id is not None:
+            teams = await self._directory.teams_of(principal.org_id, principal.member_id)
+            grants = {
+                grant.project_id: grant.role
+                for grant in await self._grants.for_member(principal.org_id, principal.member_id)
+            }
+        roles: dict[uuid.UUID, ProjectRole] = {}
+        for row in rows:
+            role = self._role(principal, row, teams, grants)
+            if role is not None and principal.can_see_project(row.id):
+                roles[row.id] = role
+        return roles
+
+    async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return frozenset(await self.roles(principal))
+
+    async def role(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        return (await self.roles(principal)).get(project_id)
+
+    async def require(
+        self, principal: Principal, project_id: uuid.UUID, needed: ProjectRole, *, scope: Scope | None = None
+    ) -> tuple[Project, ProjectRole]:
+        """The project and the caller's role on it; 404 when invisible, 403 below ``needed`` or without ``scope``."""
+        project = await self._projects.get(principal.org_id, project_id)
+        role = await self.role(principal, project_id) if project is not None else None
+        if project is None or role is None:
+            raise NotFound("project")
+        if scope is not None:
+            require_scope(principal, scope)
+        if not role.at_least(needed):
+            raise Forbidden(f"This needs the {needed.value} role on the project.", extensions={"role": role.value})
+        return project, role
+
+    @staticmethod
+    def _role(
+        principal: Principal,
+        row: ProjectAccessRow,
+        teams: Mapping[uuid.UUID, str],
+        grants: Mapping[uuid.UUID, ProjectRole],
+    ) -> ProjectRole | None:
+        if principal.kind is PrincipalKind.SERVICE_ACCOUNT and principal.member_id is None:
+            # A service account acting for itself works like a contributor where its token reaches (R17.5).
+            listed = principal.project_ids is not None and row.id in principal.project_ids
+            return ProjectRole.CONTRIBUTOR if listed or row.visibility is Visibility.ORGANIZATION else None
+        team_role = teams.get(row.team_id)
+        return project_role(
+            org_role=principal.org_role,
+            team_role=TeamRole(team_role) if team_role is not None else None,
+            grant=grants.get(row.id),
+            visibility=row.visibility,
+        )

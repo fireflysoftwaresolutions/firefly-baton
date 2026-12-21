@@ -1,0 +1,394 @@
+"""Plan and spec use cases (R26): create, read a version, list, revise, approve, supersede, anchors, body drift.
+
+Plans live in a project or an initiative and follow their rights: contributors write and revise, maintainers
+supersede, and approval follows the policy (``approvals.plan_approvers``; agents only when
+``approvals.agent_approvals_for`` lists ``plan``), never by the member who wrote the current body (R26.3).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
+from baton_server.journal.application.api import Journal
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
+from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from baton_server.work.application.ports import Directory, Inbox, PlanQuery, PlanRepository, SearchIndex
+from baton_server.work.application.services import require_scope
+from baton_server.work.application.views import Person, PlanView, RevisionView
+from baton_server.work.domain.ids import new_human_id
+from baton_server.work.domain.plans import BODY_LIMIT, Anchor, Plan, PlanKind, PlanState
+from baton_server.work.domain.search import plan_document
+from baton_server.work.domain.values import parse_enum
+
+REASON_LIMIT = 2_000
+
+
+class PlanApprovals(Protocol):
+    """The ledger's approval records (``approval.recorded``, R33): ``plan.approved`` names the approval it made."""
+
+    async def record_plan_approval(
+        self, principal: Principal, *, plan_id: uuid.UUID, version: int, project_id: uuid.UUID | None
+    ) -> uuid.UUID: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BodyCheck:
+    matches: bool
+    recorded_sha256: str
+    version: int
+
+
+@dataclass(slots=True)
+class PlanDeps:
+    plans: PlanRepository
+    search: SearchIndex
+    portfolio: PortfolioApi
+    directory: Directory
+    journal: Journal
+    clock: DatabaseClock
+    inbox: Inbox | None = None
+    approvals: PlanApprovals | None = None
+
+
+class PlanService:
+    def __init__(self, deps: PlanDeps) -> None:
+        self._d = deps
+
+    # -- shared steps --------------------------------------------------------------------------------------------
+
+    async def _text(self, principal: Principal, field_name: str, text: str, limit: int) -> TextField:
+        return await self._d.journal.store_text(
+            principal.org_id, field_name, text, author_member_id=principal.member_id, limit=limit
+        )
+
+    async def resolve_plan(self, org_id: uuid.UUID, ref: str) -> Plan:
+        plan: Plan | None = None
+        if is_human_id(ref, "P"):
+            plan = await self._d.plans.get_by_human_id(org_id, ref)
+        elif is_typeid(ref, "pln"):
+            try:
+                plan = await self._d.plans.get(org_id, decode(ref, "pln"))
+            except InvalidTypeIdError:
+                plan = None
+        if plan is None:
+            raise NotFound("plan")
+        return plan
+
+    async def _role(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        needed: ProjectRole,
+        scope: Scope,
+        writable: bool = False,
+    ) -> ProjectRole:
+        """The caller's role on the plan's scope; for an initiative, its best role among the member projects."""
+        if project_id is not None:
+            info = await self._d.portfolio.require_project(
+                principal, project_id, needed, scope=scope, writable=writable
+            )
+            return info.role or ProjectRole.VIEWER
+        if initiative_id is None:
+            raise NotFound("plan")
+        access = await self._d.portfolio.require_initiative(
+            principal, initiative_id, write=needed is not ProjectRole.VIEWER
+        )
+        roles = await self._d.portfolio.roles(principal)
+        held = [roles[pid] for pid in access.project_ids if pid in roles]
+        best = max(held, key=lambda role: {"viewer": 0, "contributor": 1, "maintainer": 2}[role.value])
+        if not best.at_least(needed):
+            raise Forbidden(f"This needs the {needed.value} role on a member project.")
+        return best
+
+    def _chain(self, plan: Plan) -> ChainRef:
+        if plan.project_id is not None:
+            return ChainRef.project(plan.project_id)
+        if plan.initiative_id is None:
+            raise ValueError("a plan belongs to a project or an initiative")
+        return ChainRef.initiative(plan.initiative_id)
+
+    async def _record(self, principal: Principal, plan: Plan, events: Sequence[DomainEvent]) -> None:
+        if events:
+            await self._d.journal.record(
+                principal.org_id, self._chain(plan), events, principal.attribution(), project_id=plan.project_id
+            )
+
+    async def _mention(self, principal: Principal, plan: Plan, body: str) -> None:
+        if self._d.inbox is not None and "@" in body:
+            await self._d.inbox.mention(
+                principal,
+                source_type="plan_revision",
+                source_id=plan.id,
+                text=body,
+                project_id=plan.project_id,
+                ref=f"plan:{plan.human_id}",
+            )
+
+    async def _people(self, org_id: uuid.UUID, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, Person]:
+        wanted = {member for member in ids if member is not None}
+        found = await self._d.directory.members(org_id, wanted)
+        return {m.id: Person(m.id, m.display_name, m.former) for m in found.values()}
+
+    async def _view(self, principal: Principal, plan: Plan, *, body_version: int | None = None) -> PlanView:
+        org_id = principal.org_id
+        projects = await self._d.portfolio.projects(org_id, [plan.project_id] if plan.project_id else [])
+        slugs = await self._d.portfolio.initiative_slugs(org_id, [plan.initiative_id] if plan.initiative_id else [])
+        superseded: str | None = None
+        if plan.superseded_by_plan_id is not None:
+            other = await self._d.plans.get(org_id, plan.superseded_by_plan_id)
+            superseded = other.human_id if other else None
+        people = await self._people(org_id, {plan.approved_by_member_id, plan.body.author_member_id})
+        return PlanView(
+            plan,
+            projects[plan.project_id].key if plan.project_id is not None and plan.project_id in projects else None,
+            slugs.get(plan.initiative_id) if plan.initiative_id else None,
+            people,
+            superseded,
+            body_version,
+        )
+
+    # -- use cases -----------------------------------------------------------------------------------------------
+
+    async def create_plan(
+        self,
+        principal: Principal,
+        *,
+        kind: str,
+        title: str,
+        body: str,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        path_hint: str | None = None,
+        reason: str | None = None,
+        imported: bool = False,
+    ) -> PlanView:
+        await self._role(
+            principal,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            needed=ProjectRole.CONTRIBUTOR,
+            scope=Scope.PLANS,
+            writable=True,
+        )
+        chosen = parse_enum(PlanKind, kind, "/kind")
+        now = await self._d.clock.now()
+        stored_body = await self._text(principal, "body", body, BODY_LIMIT)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT) if reason else None
+        plan, revision, events = Plan.create(
+            id=uuid7(),
+            org_id=principal.org_id,
+            human_id=new_human_id("plan", now),
+            kind=chosen,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            title=title,
+            body=stored_body,
+            reason=why,
+            member_id=principal.member_id,
+            now=now,
+            path_hint=path_hint,
+            imported=imported,
+        )
+        revision = dataclasses.replace(revision, attribution=principal.attribution())
+        await self._d.plans.add(plan, revision)
+        await self._d.search.upsert(principal.org_id, plan_document(plan))
+        await self._record(principal, plan, events)
+        await self._mention(principal, plan, body)
+        return await self._view(principal, plan)
+
+    async def plan(self, principal: Principal, ref: str, *, version: int | None = None) -> PlanView:
+        plan = await self.resolve_plan(principal.org_id, ref)
+        await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.VIEWER,
+            scope=Scope.READ,
+        )
+        if version is None or version == plan.version:
+            return await self._view(principal, plan)
+        revision = await self._d.plans.revision(principal.org_id, plan.id, version)
+        if revision is None:
+            raise NotFound("plan version")
+        past = dataclasses.replace(plan, body=revision.body, sha256=revision.sha256)
+        return await self._view(principal, past, body_version=version)
+
+    async def list_plans(
+        self,
+        principal: Principal,
+        *,
+        limit: int | None,
+        cursor: str | None,
+        project_id: uuid.UUID | None = None,
+        initiative_id: uuid.UUID | None = None,
+        kind: str | None = None,
+        state: str | None = None,
+        text: str | None = None,
+    ) -> Page[PlanView]:
+        require_scope(principal, Scope.READ)
+        roles = await self._d.portfolio.roles(principal)
+        initiatives = await self._d.portfolio.initiatives(principal)
+        query = PlanQuery(
+            visible_projects=frozenset(roles),
+            visible_initiatives=frozenset(initiatives),
+            project_id=project_id,
+            initiative_id=initiative_id,
+            kind=parse_enum(PlanKind, kind, "/kind") if kind else None,
+            state=parse_enum(PlanState, state, "/state") if state else None,
+            text=text,
+        )
+        page = await self._d.plans.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        return Page([await self._view(principal, plan) for plan in page.items], page.next_cursor)
+
+    async def revise_plan(
+        self, principal: Principal, ref: str, *, body: str, title: str | None, reason: str, based_on: int | None
+    ) -> PlanView:
+        plan = await self.resolve_plan(principal.org_id, ref)
+        await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.CONTRIBUTOR,
+            scope=Scope.PLANS,
+            writable=True,
+        )
+        stored_body = plan.body if body == plan.body.text else await self._text(principal, "body", body, BODY_LIMIT)
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        stored = plan.version
+        revision, events = plan.revise(
+            body=stored_body,
+            reason=why,
+            title=title,
+            based_on=based_on,
+            member_id=principal.member_id,
+            now=await self._d.clock.now(),
+        )
+        revision = dataclasses.replace(revision, attribution=principal.attribution())
+        await self._d.plans.save(plan, based_on=stored, revision=revision)
+        await self._d.search.upsert(principal.org_id, plan_document(plan))
+        await self._record(principal, plan, events)
+        if revision.body_changed:
+            await self._mention(principal, plan, body)
+        return await self._view(principal, plan)
+
+    async def revisions(
+        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None
+    ) -> Page[RevisionView]:
+        plan = await self.resolve_plan(principal.org_id, ref)
+        await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.VIEWER,
+            scope=Scope.READ,
+        )
+        page = await self._d.plans.revisions(principal.org_id, plan.id, PageRequest.of(limit, cursor))
+        ids: set[uuid.UUID | None] = {r.member_id for r in page.items} | {
+            r.reason.author_member_id for r in page.items if r.reason
+        }
+        people = await self._people(principal.org_id, ids)
+        return Page([RevisionView(revision, people) for revision in page.items], page.next_cursor)
+
+    async def _may_approve(self, principal: Principal, plan: Plan, role: ProjectRole) -> bool:
+        policy = (await self._d.portfolio.effective_policy(principal.org_id, plan.project_id)).values
+        approvals: dict[str, Any] = dict(policy.get("approvals", {}))
+        needed = (
+            ProjectRole.CONTRIBUTOR if approvals.get("plan_approvers") == "contributors" else ProjectRole.MAINTAINER
+        )
+        if principal.agent_id is not None and "plan" not in approvals.get("agent_approvals_for", []):
+            return False
+        return role.at_least(needed)
+
+    async def approve_plan(self, principal: Principal, ref: str, *, version: int, reason: str | None) -> PlanView:
+        plan = await self.resolve_plan(principal.org_id, ref)
+        role = await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.CONTRIBUTOR,
+            scope=Scope.PLANS,
+            writable=True,
+        )
+        if principal.member_id is None:
+            raise Forbidden("A person approves a plan.")
+        why = await self._text(principal, "reason", reason, REASON_LIMIT) if reason else None
+        approval_id: uuid.UUID | None = None
+        if self._d.approvals is not None:
+            approval_id = await self._d.approvals.record_plan_approval(
+                principal, plan_id=plan.id, version=version, project_id=plan.project_id
+            )
+        stored = plan.version
+        revision, events = plan.approve(
+            version=version,
+            approver=principal.member_id,
+            approver_may_approve=await self._may_approve(principal, plan, role),
+            reason=why,
+            now=await self._d.clock.now(),
+            approval_id=approval_id,
+        )
+        revision = dataclasses.replace(revision, attribution=principal.attribution())
+        await self._d.plans.save(plan, based_on=stored, revision=revision)
+        await self._record(principal, plan, events)
+        return await self._view(principal, plan)
+
+    async def supersede_plan(self, principal: Principal, ref: str, *, by: str, reason: str) -> PlanView:
+        plan = await self.resolve_plan(principal.org_id, ref)
+        await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.MAINTAINER,
+            scope=Scope.PLANS,
+            writable=True,
+        )
+        successor = await self.resolve_plan(principal.org_id, by)
+        await self._role(
+            principal,
+            project_id=successor.project_id,
+            initiative_id=successor.initiative_id,
+            needed=ProjectRole.VIEWER,
+            scope=Scope.READ,
+        )
+        why = await self._text(principal, "reason", reason, REASON_LIMIT)
+        stored = plan.version
+        events = plan.supersede(by_plan_id=successor.id, reason=why)
+        await self._d.plans.save(plan, based_on=stored, revision=None)
+        await self._record(principal, plan, events)
+        return await self._view(principal, plan)
+
+    async def anchors(self, principal: Principal, ref: str) -> tuple[Plan, list[Anchor]]:
+        plan = await self.resolve_plan(principal.org_id, ref)
+        await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.VIEWER,
+            scope=Scope.READ,
+        )
+        return plan, sorted(plan.anchors.values(), key=lambda anchor: (anchor.first_version, anchor.anchor))
+
+    async def verify_body(self, principal: Principal, ref: str, *, sha256: str) -> BodyCheck:
+        """devkit's copy of the body against the recorded hash; drift is journaled (R26.6)."""
+        plan = await self.resolve_plan(principal.org_id, ref)
+        await self._role(
+            principal,
+            project_id=plan.project_id,
+            initiative_id=plan.initiative_id,
+            needed=ProjectRole.VIEWER,
+            scope=Scope.PLANS,
+        )
+        events = plan.check_body(sha256)
+        await self._record(principal, plan, events)
+        return BodyCheck(not events, plan.sha256, plan.version)

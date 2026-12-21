@@ -1,0 +1,148 @@
+"""The portfolio's published interface (layout.md rule 3): projects, roles, visibility, policy and initiatives as
+other contexts need them. Everything runs in the caller's unit of work.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+
+from baton_server.portfolio.application.access import require_scope
+from baton_server.portfolio.application.ports import NoteFacts
+from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
+from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
+from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, ProjectAccessChanged, ProjectArchived
+from baton_server.portfolio.domain.initiatives import Risk
+from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
+from baton_server.shared.kernel.errors import Forbidden, NotFound
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+
+__all__ = [
+    "BindingChanged",
+    "EffectivePolicy",
+    "InitiativeAccess",
+    "InitiativeSummary",
+    "NoteFacts",
+    "NoteSection",
+    "PolicyChanged",
+    "PortfolioApi",
+    "ProjectAccessChanged",
+    "ProjectArchived",
+    "ProjectInfo",
+    "Resolution",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeSummary:
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectInfo:
+    id: uuid.UUID
+    key: str
+    name: str
+    team_id: uuid.UUID
+    visibility: Visibility
+    status: ProjectStatus
+    role: ProjectRole | None
+    stack: tuple[str, ...] = ()
+    priority: str = "normal"
+
+    @classmethod
+    def of(cls, project: Project, role: ProjectRole | None) -> ProjectInfo:
+        return cls(
+            project.id,
+            project.key,
+            project.name,
+            project.team_id,
+            project.visibility,
+            project.status,
+            role,
+            tuple(project.stack),
+            project.priority.value,
+        )
+
+    @property
+    def archived(self) -> bool:
+        return self.status is ProjectStatus.ARCHIVED
+
+
+class PortfolioApi:
+    def __init__(self, service: PortfolioService) -> None:
+        self._service = service
+
+    async def roles(self, principal: Principal) -> dict[uuid.UUID, ProjectRole]:
+        """Every project the caller may see and the caller's role on it (C-SN-03)."""
+        return await self._service.access.roles(principal)
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return await self._service.access.visible(principal)
+
+    async def require_project(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        role: ProjectRole,
+        *,
+        scope: Scope | None = None,
+        writable: bool = False,
+    ) -> ProjectInfo:
+        """404 when invisible, 403 below ``role`` or without ``scope``, 409 archived-project when ``writable``."""
+        project, held = await self._service.access.require(principal, project_id, role, scope=scope)
+        if writable:
+            project.ensure_writable()
+        return ProjectInfo.of(project, held)
+
+    async def projects(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, ProjectInfo]:
+        """Projects by id with no role (for rendering references the caller was already allowed to read)."""
+        found = await self._service.projects_by_id(org_id, project_ids)
+        return {project.id: ProjectInfo.of(project, None) for project in found.values()}
+
+    async def note_section(self, principal: Principal, project_id: uuid.UUID, section: str) -> NoteSection | None:
+        """One section of a project's note the caller may read (the briefing's current-state digest)."""
+        await self._service.access.require(principal, project_id, ProjectRole.VIEWER)
+        return await self._service.note_section(principal.org_id, project_id, SectionName(section))
+
+    async def effective_policy(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> EffectivePolicy:
+        return await self._service.effective_policy(org_id, project_id)
+
+    async def resolve(self, principal: Principal, *, remote: str, path: str | None) -> Resolution:
+        return await self._service.resolve(principal, remote=remote, path=path)
+
+    async def initiatives(self, principal: Principal) -> dict[uuid.UUID, InitiativeAccess]:
+        """Initiatives the caller may read (a member project it may see), and whether it may change each."""
+        roles = await self._service.access.roles(principal)
+        return await self._service.initiative_access(principal.org_id, roles)
+
+    async def require_initiative(
+        self, principal: Principal, initiative_id: uuid.UUID, *, write: bool
+    ) -> InitiativeAccess:
+        require_scope(principal, Scope.WORK if write else Scope.READ)
+        access = (await self.initiatives(principal)).get(initiative_id)
+        if access is None:
+            raise NotFound("initiative")
+        if write and not access.member:
+            raise Forbidden("Contributors or maintainers of a member project change its records (R22.2).")
+        return access
+
+    async def initiative_risks(self, principal: Principal, initiative_id: uuid.UUID) -> Sequence[Risk]:
+        view = await self._service.initiative(principal, initiative_id)
+        return view.risks
+
+    async def initiative_summaries(
+        self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, InitiativeSummary]:
+        found = await self._service.initiatives_by_id(org_id, initiative_ids)
+        return {i.id: InitiativeSummary(i.id, i.slug, i.name, i.status.value) for i in found}
+
+    async def initiative_slugs(
+        self, org_id: uuid.UUID, initiative_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, str]:
+        return await self._service.initiative_slugs(org_id, initiative_ids)

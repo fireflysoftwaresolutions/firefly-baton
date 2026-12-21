@@ -1,0 +1,1 @@
+"""The inbox domain layer."""

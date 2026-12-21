@@ -1,0 +1,39 @@
+"""The per-replica cache of active lessons (data-model.md, "Knowledge"): 60 seconds, keys under the organization
+(C-BE-21), evicted for the organization on every lesson change and on ``NOTIFY baton_lessons_changed``.
+
+The age of an entry is measured with a monotonic clock: it decides only how fresh a cache is, never a lease.
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Callable, Sequence
+from typing import Final
+
+from baton_server.knowledge.domain.lessons import Lesson
+
+TTL_SECONDS: Final = 60.0
+
+
+class ReplicaLessonCache:
+    def __init__(self, *, ttl_seconds: float = TTL_SECONDS, monotonic: Callable[[], float] = time.monotonic) -> None:
+        self._ttl = ttl_seconds
+        self._monotonic = monotonic
+        self._entries: dict[uuid.UUID, dict[str, tuple[float, tuple[Lesson, ...]]]] = {}
+
+    async def get(self, org_id: uuid.UUID, key: str) -> Sequence[Lesson] | None:
+        entry = self._entries.get(org_id, {}).get(key)
+        if entry is None:
+            return None
+        stored_at, lessons = entry
+        if self._monotonic() - stored_at >= self._ttl:
+            del self._entries[org_id][key]
+            return None
+        return lessons
+
+    async def put(self, org_id: uuid.UUID, key: str, lessons: Sequence[Lesson]) -> None:
+        self._entries.setdefault(org_id, {})[key] = (self._monotonic(), tuple(lessons))
+
+    async def evict(self, org_id: uuid.UUID) -> None:
+        self._entries.pop(org_id, None)

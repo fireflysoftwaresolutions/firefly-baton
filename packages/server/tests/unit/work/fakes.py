@@ -1,0 +1,465 @@
+"""In-memory work ports with the database's rules, a coordination double holding item locks, an inbox recorder."""
+
+import copy
+import dataclasses
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+
+from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.errors import Conflict, StaleVersion
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from baton_server.shared.kernel.principal import Principal
+from baton_server.work.application.ports import (
+    DependencyRow,
+    DuplicateRecord,
+    ItemCounts,
+    ItemQuery,
+    PlanQuery,
+    SearchHit,
+    TitleRow,
+)
+from baton_server.work.domain.comments import Comment
+from baton_server.work.domain.items import WorkItem
+from baton_server.work.domain.labels import Label, label_key
+from baton_server.work.domain.plans import Plan, Revision
+from baton_server.work.domain.search import DocumentKind, SearchDocument
+
+
+def _from_cursor[T](rows: list[T], page: PageRequest) -> list[T]:
+    if page.after is None:
+        return rows
+    ids = [getattr(row, "id", None) for row in rows]
+    return rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+
+
+class MemoryItems:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, WorkItem] = {}
+
+    async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> WorkItem | None:
+        return copy.deepcopy(self.rows.get(item_id))
+
+    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> WorkItem | None:
+        return next((copy.deepcopy(i) for i in self.rows.values() if i.human_id == human_id), None)
+
+    async def many(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, WorkItem]:
+        return {i: copy.deepcopy(self.rows[i]) for i in item_ids if i in self.rows}
+
+    async def add(self, item: WorkItem) -> None:
+        self.rows[item.id] = copy.deepcopy(item)
+
+    async def save(self, item: WorkItem, *, based_on: int) -> None:
+        if self.rows[item.id].version != based_on:
+            raise StaleVersion(self.rows[item.id].version)
+        self.rows[item.id] = copy.deepcopy(item)
+
+    async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
+        def keep(i: WorkItem) -> bool:
+            visible = i.project_id in query.visible_projects or (
+                i.project_id is None and i.initiative_id in query.visible_initiatives
+            )
+            return (
+                visible
+                and (query.project_id is None or i.project_id == query.project_id)
+                and (query.state is None or i.state is query.state)
+                and (query.open is None or i.state.open == query.open)
+                and (query.bucket is None or i.bucket is query.bucket)
+                and (query.assignee_member_id is None or i.assignee_member_id == query.assignee_member_id)
+                and (query.label_id is None or query.label_id in i.labels)
+                and (query.parent_id is None or i.parent_id == query.parent_id)
+                and (query.linked_branch is None or i.linked_branch == query.linked_branch)
+                and (query.text is None or query.text.lower() in (i.human_id + " " + i.title).lower())
+            )
+
+        rows = sorted((copy.deepcopy(i) for i in self.rows.values() if keep(i)), key=lambda i: (i.created_at, i.id))
+        rows = _from_cursor(rows, page)
+        return page_of(rows[: page.limit + 1], page, lambda i: Cursor(None, i.id))
+
+    async def children(self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest) -> Page[WorkItem]:
+        rows = sorted((copy.deepcopy(i) for i in self.rows.values() if i.parent_id == parent_id), key=lambda i: i.id)
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda i: Cursor(None, i.id))
+
+    async def open_children(self, org_id: uuid.UUID, parent_id: uuid.UUID) -> Sequence[str]:
+        return [i.human_id for i in self.rows.values() if i.parent_id == parent_id and i.state.open]
+
+    async def child_counts(self, org_id: uuid.UUID, parent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]:
+        return {p: len([i for i in self.rows.values() if i.parent_id == p and i.state.open]) for p in parent_ids}
+
+    async def subtree_height(self, org_id: uuid.UUID, item_id: uuid.UUID) -> int:
+        kids = [i for i in self.rows.values() if i.parent_id == item_id]
+        return 0 if not kids else 1 + max([await self.subtree_height(org_id, k.id) for k in kids])
+
+    async def is_ancestor(self, org_id: uuid.UUID, ancestor_id: uuid.UUID, item_id: uuid.UUID) -> bool:
+        current = self.rows.get(item_id)
+        while current is not None and current.parent_id is not None:
+            if current.parent_id == ancestor_id:
+                return True
+            current = self.rows.get(current.parent_id)
+        return False
+
+    async def shift_depths(self, org_id: uuid.UUID, root_id: uuid.UUID, delta: int) -> None:
+        for child in [i for i in self.rows.values() if i.parent_id == root_id]:
+            child.depth += delta
+            await self.shift_depths(org_id, child.id, delta)
+
+    async def open_on_branch(self, org_id: uuid.UUID, project_id: uuid.UUID, branch: str) -> Sequence[WorkItem]:
+        return [
+            copy.deepcopy(i)
+            for i in self.rows.values()
+            if i.project_id == project_id and i.linked_branch == branch and i.state.open
+        ]
+
+    async def in_progress(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WorkItem]:
+        return [
+            copy.deepcopy(i)
+            for i in self.rows.values()
+            if i.project_id == project_id and i.state.value == "in_progress"
+        ]
+
+    async def open_branches(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[str]:
+        return sorted(
+            {
+                i.linked_branch
+                for i in self.rows.values()
+                if i.project_id == project_id and i.state.open and i.linked_branch
+            }
+        )
+
+    async def open_titles(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[TitleRow]:
+        return [
+            TitleRow(i.id, i.human_id, i.title)
+            for i in self.rows.values()
+            if i.project_id == project_id and i.state.open
+        ]
+
+    async def counts(self, org_id: uuid.UUID, project_id: uuid.UUID) -> ItemCounts:
+        mine = [i for i in self.rows.values() if i.project_id == project_id]
+        return ItemCounts(
+            len([i for i in mine if i.state.open]),
+            len([i for i in mine if i.state.open and i.bucket.value == "now"]),
+            len([i for i in mine if i.state.value == "done"]),
+        )
+
+    async def initiative_counts(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> ItemCounts:
+        mine = [i for i in self.rows.values() if i.initiative_id == initiative_id]
+        return ItemCounts(len([i for i in mine if i.state.open]), 0, len([i for i in mine if i.state.value == "done"]))
+
+    async def now_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID], limit: int
+    ) -> Page[WorkItem]:
+        mine = [
+            copy.deepcopy(i)
+            for i in self.rows.values()
+            if i.assignee_member_id == member_id
+            and i.project_id in project_ids
+            and i.state.open
+            and i.bucket.value == "now"
+        ]
+        return Page(mine[:limit], "more" if len(mine) > limit else None)
+
+
+class MemoryGraph:
+    def __init__(self, items: MemoryItems) -> None:
+        self.edges: dict[tuple[uuid.UUID, uuid.UUID], dt.datetime] = {}
+        self.locked = 0
+        self._items = items
+
+    async def lock(self, org_id: uuid.UUID) -> None:
+        self.locked += 1
+
+    async def reaches(self, org_id: uuid.UUID, start: uuid.UUID, goal: uuid.UUID) -> bool:
+        frontier, seen = [start], set[uuid.UUID]()
+        while frontier:
+            node = frontier.pop()
+            if node == goal:
+                return True
+            seen.add(node)
+            frontier.extend(b for (a, b) in self.edges if a == node and b not in seen)
+        return False
+
+    async def add(self, org_id: uuid.UUID, blocker: uuid.UUID, blocked: uuid.UUID, member_id: uuid.UUID | None) -> bool:
+        if self.locked == 0:
+            raise AssertionError("dependency edges change only under the dependency lock")
+        if (blocker, blocked) in self.edges:
+            return False
+        self.edges[(blocker, blocked)] = dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
+        return True
+
+    async def remove(self, org_id: uuid.UUID, blocker: uuid.UUID, blocked: uuid.UUID) -> bool:
+        return self.edges.pop((blocker, blocked), None) is not None
+
+    def _row(self, blocker: uuid.UUID, blocked: uuid.UUID) -> DependencyRow:
+        a, b = self._items.rows[blocker], self._items.rows[blocked]
+        return DependencyRow(blocker, blocked, a.human_id, b.human_id, a.state, self.edges[(blocker, blocked)])
+
+    async def blockers(self, org_id: uuid.UUID, item_id: uuid.UUID) -> Sequence[DependencyRow]:
+        return [self._row(a, b) for (a, b) in self.edges if b == item_id]
+
+    async def blocking(self, org_id: uuid.UUID, item_id: uuid.UUID) -> Sequence[DependencyRow]:
+        return [self._row(a, b) for (a, b) in self.edges if a == item_id]
+
+    async def open_blockers(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[str]]:
+        return {
+            item: [
+                self._items.rows[a].human_id for (a, b) in self.edges if b == item and self._items.rows[a].state.open
+            ]
+            for item in item_ids
+        }
+
+
+class MemoryLabels:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Label] = {}
+
+    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Label]:
+        rows = sorted(self.rows.values(), key=lambda label: (label_key(label.name), label.id))
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda label: Cursor(None, label.id))
+
+    async def add(self, label: Label) -> None:
+        if any(label_key(other.name) == label_key(label.name) for other in self.rows.values()):
+            raise DuplicateRecord("/name")
+        self.rows[label.id] = label
+
+    async def by_keys(self, org_id: uuid.UUID, keys: Collection[str]) -> Mapping[str, Label]:
+        return {label_key(label.name): label for label in self.rows.values() if label_key(label.name) in keys}
+
+    async def many(self, org_id: uuid.UUID, label_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Label]:
+        return {label_id: self.rows[label_id] for label_id in label_ids if label_id in self.rows}
+
+
+class MemoryComments:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Comment] = {}
+
+    async def get(self, org_id: uuid.UUID, comment_id: uuid.UUID) -> Comment | None:
+        return copy.deepcopy(self.rows.get(comment_id))
+
+    async def add(self, comment: Comment) -> None:
+        self.rows[comment.id] = copy.deepcopy(comment)
+
+    async def save(self, comment: Comment, *, based_on: int) -> None:
+        if self.rows[comment.id].version != based_on:
+            raise StaleVersion(self.rows[comment.id].version)
+        self.rows[comment.id] = copy.deepcopy(comment)
+
+    async def for_item(self, org_id: uuid.UUID, item_id: uuid.UUID, page: PageRequest) -> Page[Comment]:
+        rows = sorted((c for c in self.rows.values() if c.item_id == item_id), key=lambda c: (c.created_at, c.id))
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda c: Cursor(None, c.id))
+
+
+class MemoryWatches:
+    def __init__(self) -> None:
+        self.rows: set[tuple[uuid.UUID, uuid.UUID]] = set()
+
+    async def add(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        if (item_id, member_id) in self.rows:
+            return False
+        self.rows.add((item_id, member_id))
+        return True
+
+    async def remove(self, org_id: uuid.UUID, item_id: uuid.UUID, member_id: uuid.UUID) -> bool:
+        if (item_id, member_id) not in self.rows:
+            return False
+        self.rows.discard((item_id, member_id))
+        return True
+
+    async def watchers(self, org_id: uuid.UUID, item_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return sorted(member for item, member in self.rows if item == item_id)
+
+    async def watching(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        return {item for item, member in self.rows if member == member_id and item in item_ids}
+
+
+class MemorySearch:
+    """Word matching instead of full-text ranking; enough to check visibility and paging."""
+
+    def __init__(self) -> None:
+        self.documents: dict[tuple[DocumentKind, uuid.UUID], SearchDocument] = {}
+
+    async def upsert(self, org_id: uuid.UUID, document: SearchDocument) -> None:
+        self.documents[(document.kind, document.record_id)] = document
+
+    async def remove(self, org_id: uuid.UUID, kind: DocumentKind, record_id: uuid.UUID) -> None:
+        self.documents.pop((kind, record_id), None)
+
+    async def search(
+        self,
+        org_id: uuid.UUID,
+        query: str,
+        *,
+        project_ids: Collection[uuid.UUID],
+        kinds: Collection[DocumentKind],
+        limit: int,
+        offset: int,
+    ) -> Sequence[SearchHit]:
+        words = query.lower().split()
+        hits = [
+            SearchHit(d.kind, d.record_id, d.title, d.body[:200], d.project_id, d.initiative_id, 1.0)
+            for d in sorted(self.documents.values(), key=lambda d: d.record_id)
+            if d.kind in kinds
+            and (d.project_id in project_ids or d.project_id is None)
+            and all(word in (d.title + " " + d.body).lower() for word in words)
+        ]
+        return hits[offset : offset + limit]
+
+
+@dataclasses.dataclass(frozen=True)
+class Lock:
+    claim_id: uuid.UUID
+    item_id: uuid.UUID
+    holder_member_id: uuid.UUID
+    linked_branch: str | None
+    lease_end: dt.datetime
+    seconds_remaining: int
+
+
+class FakeCoordination:
+    """Item locks as coordination grants them: one member at a time, ``item_locked`` for anyone else."""
+
+    def __init__(self) -> None:
+        self.locks: dict[uuid.UUID, Lock] = {}
+        self.released: list[tuple[uuid.UUID, str]] = []
+
+    async def lock_item(
+        self, principal: Principal, *, item_id: uuid.UUID, project_id: uuid.UUID, branch: str | None
+    ) -> Lock:
+        held = self.locks.get(item_id)
+        if held is not None and held.holder_member_id != principal.member_id:
+            raise Conflict(ProblemType.ITEM_LOCKED, "locked", extensions={"holder": str(held.holder_member_id)})
+        assert principal.member_id is not None
+        lock = Lock(
+            uuid.uuid4(), item_id, principal.member_id, branch, dt.datetime(2026, 12, 21, 18, tzinfo=dt.UTC), 28800
+        )
+        self.locks[item_id] = lock
+        return lock
+
+    async def release_item_lock(self, principal: Principal, *, item_id: uuid.UUID, reason: str) -> bool:
+        self.released.append((item_id, reason))
+        return self.locks.pop(item_id, None) is not None
+
+    async def item_locks(self, org_id: uuid.UUID, item_ids: Sequence[uuid.UUID]) -> Mapping[uuid.UUID, Lock]:
+        return {item_id: self.locks[item_id] for item_id in item_ids if item_id in self.locks}
+
+
+@dataclasses.dataclass(frozen=True)
+class Target:
+    member_id: uuid.UUID | None
+    team_id: uuid.UUID | None
+
+
+class RecordingInbox:
+    """Records what the work context hands the inbox; resolves ``@name`` to the people given at construction."""
+
+    def __init__(self, handles: Mapping[str, uuid.UUID]) -> None:
+        self.handles = dict(handles)
+        self.notified: list[dict[str, object]] = []
+        self.mentions: list[dict[str, object]] = []
+
+    async def mention(
+        self,
+        principal: Principal,
+        *,
+        source_type: str,
+        source_id: uuid.UUID,
+        text: str,
+        project_id: uuid.UUID | None,
+        ref: str,
+    ) -> Sequence[Target]:
+        found = [Target(member, None) for handle, member in self.handles.items() if f"@{handle}" in text]
+        self.mentions.append({"source_type": source_type, "source_id": source_id, "ref": ref, "found": found})
+        return found
+
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_ids: Collection[uuid.UUID],
+        kind: str,
+        ref_type: str,
+        ref_id: str,
+        summary: str,
+        project_id: uuid.UUID | None,
+        group_key: str | None = None,
+        exclude: uuid.UUID | None = None,
+    ) -> None:
+        self.notified.append(
+            {
+                "members": sorted(m for m in member_ids if m != exclude),
+                "kind": kind,
+                "ref": ref_id,
+                "group": group_key,
+            }
+        )
+
+
+class FakeMerges:
+    def __init__(self) -> None:
+        self.recorded: list[tuple[str, list[uuid.UUID]]] = []
+
+    async def record_merge(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str,
+        merge_commit: str,
+        pull_request: str | None,
+        item_ids: Sequence[uuid.UUID],
+    ) -> Sequence[uuid.UUID]:
+        self.recorded.append((merge_commit, list(item_ids)))
+        return [uuid.UUID(int=len(self.recorded))]
+
+
+class MemoryPlans:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Plan] = {}
+        self.revision_rows: dict[tuple[uuid.UUID, int], Revision] = {}
+
+    async def get(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> Plan | None:
+        return copy.deepcopy(self.rows.get(plan_id))
+
+    async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
+        return next((copy.deepcopy(p) for p in self.rows.values() if p.human_id == human_id), None)
+
+    async def add(self, plan: Plan, revision: Revision) -> None:
+        self.rows[plan.id] = copy.deepcopy(plan)
+        self.revision_rows[(plan.id, revision.version)] = revision
+
+    async def save(self, plan: Plan, *, based_on: int, revision: Revision | None) -> None:
+        if self.rows[plan.id].version != based_on:
+            raise StaleVersion(self.rows[plan.id].version)
+        self.rows[plan.id] = copy.deepcopy(plan)
+        if revision is not None:
+            self.revision_rows[(plan.id, revision.version)] = revision
+
+    async def list(self, org_id: uuid.UUID, query: PlanQuery, page: PageRequest) -> Page[Plan]:
+        rows = [
+            copy.deepcopy(p)
+            for p in self.rows.values()
+            if (p.project_id in query.visible_projects or p.initiative_id in query.visible_initiatives)
+            and (query.project_id is None or p.project_id == query.project_id)
+            and (query.kind is None or p.kind is query.kind)
+            and (query.state is None or p.state is query.state)
+        ]
+        rows.sort(key=lambda p: (p.updated_at, p.id), reverse=True)
+        return page_of(_from_cursor(rows, page)[: page.limit + 1], page, lambda p: Cursor(None, p.id))
+
+    async def revisions(self, org_id: uuid.UUID, plan_id: uuid.UUID, page: PageRequest) -> Page[Revision]:
+        rows = sorted((r for (pid, _), r in self.revision_rows.items() if pid == plan_id), key=lambda r: -r.version)
+        return page_of(rows[: page.limit + 1], page, lambda r: Cursor(r.version, r.plan_id))
+
+    async def revision(self, org_id: uuid.UUID, plan_id: uuid.UUID, version: int) -> Revision | None:
+        return self.revision_rows.get((plan_id, version))
+
+
+class FakeSessions:
+    def __init__(self, branches: Mapping[uuid.UUID, str]) -> None:
+        self.branches = dict(branches)
+
+    async def session_branch(self, principal: Principal, session_id: uuid.UUID) -> str | None:
+        return self.branches.get(session_id)
