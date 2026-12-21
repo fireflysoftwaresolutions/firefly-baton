@@ -1,4 +1,4 @@
-"""Members, teams and invitations: the directory an admin manages (R1.4, R16.12, R32.3, UC-22, C-BE-04, C-BE-08,
+"""Members and invitations: the directory an admin manages (R1.4, R16.12, R32.3, UC-22, C-BE-04, C-BE-08,
 C-BE-09).
 
 Privileged changes (roles, deactivation, reactivation, merging a placeholder, invitations that grant admin or
@@ -30,16 +30,10 @@ from baton_server.identity.application.ports import (
     TokenStore,
 )
 from baton_server.identity.domain.events import MemberDeactivated
-from baton_server.identity.domain.organization import Member, MemberKind, Organization, require_reason
-from baton_server.identity.domain.teams import (
-    Invitation,
-    Team,
-    TeamMembership,
-    TeamRole,
-    membership_events,
-)
+from baton_server.identity.domain.organization import Member, MemberKind, require_reason
+from baton_server.identity.domain.teams import Invitation, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import RevocationReason
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
@@ -75,12 +69,6 @@ def _profile_events(member: Member, *, display_name: str | None, time_zone: str 
 def require_admin(principal: Principal) -> None:
     if principal.org_role is not OrgRole.ADMIN:
         raise Forbidden("This operation needs an organization admin.")
-
-
-@dataclass(frozen=True, slots=True)
-class TeamView:
-    team: Team
-    members: tuple[TeamMembership, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,11 +116,14 @@ class MemberService:
         status: str | None = None,
         team_id: uuid.UUID | None = None,
         name_prefix: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Member]:
-        return await self._members.list(principal.org_id, page, status=status, team_id=team_id, name_prefix=name_prefix)
+        return await self._members.list(
+            principal.org_id, page, status=status, team_id=team_id, name_prefix=name_prefix, moment=moment
+        )
 
-    async def get(self, principal: Principal, member_id: uuid.UUID) -> Member:
-        member = await self._members.get(principal.org_id, member_id)
+    async def get(self, principal: Principal, member_id: uuid.UUID, *, moment: AsOf | None = None) -> Member:
+        member = await self._members.get(principal.org_id, member_id, moment=moment)
         if member is None:
             raise NotFound("member")
         return member
@@ -309,126 +300,6 @@ class MemberService:
 def _joined_order(membership: TeamMembership) -> tuple[str, str]:
     added = membership.added_at.isoformat() if membership.added_at is not None else ""
     return added, str(membership.member_id)
-
-
-@service
-class TeamService:
-    def __init__(
-        self,
-        teams: TeamRepository,
-        members: MemberRepository,
-        organizations: OrganizationRepository,
-        journal: Journal,
-        clock: DatabaseClock,
-    ) -> None:
-        self._teams = teams
-        self._members = members
-        self._organizations = organizations
-        self._journal = journal
-        self._clock = clock
-
-    async def list(self, principal: Principal, page: PageRequest) -> Page[Team]:
-        return await self._teams.list(principal.org_id, page)
-
-    async def get(self, principal: Principal, team_id: uuid.UUID) -> TeamView:
-        team = await self._teams.get(principal.org_id, team_id)
-        if team is None:
-            raise NotFound("team")
-        return TeamView(team, tuple(await self._teams.members(principal.org_id, team_id)))
-
-    async def create(self, principal: Principal, *, name: str) -> TeamView:
-        require_admin(principal)
-        team, event = Team.create(org_id=principal.org_id, team_id=uuid7(), name=name, now=await self._clock.now())
-        await self._teams.add(team)
-        await record(self._journal, principal, [event])
-        return TeamView(team)
-
-    async def update(
-        self, principal: Principal, team_id: uuid.UUID, *, based_on: int | None, name: str | None, archived: bool | None
-    ) -> TeamView:
-        require_admin(principal)
-        view = await self.get(principal, team_id)
-        team = view.team
-        previous = team.version
-        require_version(previous, based_on)
-        organization = await self._organization(principal)
-        events = team.change(
-            now=await self._clock.now(),
-            name=name,
-            archived=archived,
-            default_team=team.id == organization.default_team_id,
-        )
-        if team.version != previous:
-            await self._teams.save(team, previous)
-            await record(self._journal, principal, events)
-        return view
-
-    async def put_member(
-        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID, role: TeamRole
-    ) -> TeamMembership:
-        """addTeamMember: an admin with a fresh sign-in, or a lead of this team in the console (ADR 0042); only an
-        admin makes or unmakes a lead; only active people join."""
-        team, before = await self._team_and_membership(principal, team_id, member_id)
-        changes_lead = role is TeamRole.LEAD or (before is not None and before.role is TeamRole.LEAD)
-        await self._authorize_team_change(principal, team, changes_lead=changes_lead)
-        member = await self._members.get(principal.org_id, member_id)
-        if member is None:
-            raise NotFound("member")
-        if not member.active or member.kind is not MemberKind.PERSON:
-            raise TransitionNotAllowed("member", member.status.value, "join a team", [])
-        membership = TeamMembership(team.id, member.id, role, before.added_at if before is not None else None)
-        await self._teams.put_member(principal.org_id, membership)
-        await record(self._journal, principal, membership_events(team.id, member.id, before, role))
-        return await self._teams.membership(principal.org_id, team.id, member.id) or membership
-
-    async def remove_member(self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID) -> None:
-        """removeTeamMember: as ``put_member``; a lead may also remove themself."""
-        team, before = await self._team_and_membership(principal, team_id, member_id)
-        if before is None:
-            raise NotFound("team member")
-        removes_a_lead = before.role is TeamRole.LEAD and member_id != principal.member_id
-        await self._authorize_team_change(principal, team, changes_lead=removes_a_lead)
-        await self._teams.remove_member(principal.org_id, team.id, member_id)
-        await record(self._journal, principal, membership_events(team.id, member_id, before, None))
-
-    async def _team_and_membership(
-        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID
-    ) -> tuple[Team, TeamMembership | None]:
-        team = await self._teams.get(principal.org_id, team_id)
-        if team is None:
-            raise NotFound("team")
-        return team, await self._teams.membership(principal.org_id, team.id, member_id)
-
-    async def _authorize_team_change(self, principal: Principal, team: Team, *, changes_lead: bool) -> None:
-        """An admin whose sign-in is under 15 minutes old (or an admin token) changes any team; a lead of this team
-        changes its members from the console session only, never a lead's place (ADR 0042, C-BE-08)."""
-        if team.archived:
-            raise TransitionNotAllowed("team", "archived", "change its members", [])
-        now = await self._clock.now()
-        if principal.org_role is OrgRole.ADMIN and principal.stepped_up(now):
-            return
-        lead = await self._role_of_caller(principal, team.id) is TeamRole.LEAD
-        if lead and principal.surface is Surface.CONSOLE:
-            if changes_lead:
-                raise Forbidden("Only an admin makes or removes a team lead.")
-            return
-        if principal.org_role is OrgRole.ADMIN:
-            require_step_up(principal, now)
-        if lead:
-            raise Forbidden("A team lead changes the team's members in the console.")
-        raise Forbidden("Only an admin or a lead of this team changes its members.")
-
-    async def _role_of_caller(self, principal: Principal, team_id: uuid.UUID) -> TeamRole | None:
-        if principal.member_id is None:
-            return None
-        membership = await self._teams.membership(principal.org_id, team_id, principal.member_id)
-        return membership.role if membership is not None else None
-
-    async def _organization(self, principal: Principal) -> Organization:
-        organization = await self._organizations.get(principal.org_id)
-        if organization is None:
-            raise NotFound("organization")
-        return organization
 
 
 @service

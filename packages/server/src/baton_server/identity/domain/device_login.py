@@ -110,6 +110,7 @@ class DeviceAuthorization(AggregateRoot[uuid.UUID]):
     approved_name: str | None = None
     device_id: uuid.UUID | None = None
     purpose: str = "device"
+    used_at: dt.datetime | None = None
 
     @classmethod
     def request(
@@ -197,11 +198,29 @@ class DeviceAuthorization(AggregateRoot[uuid.UUID]):
         if self.failed_approvals >= MAX_FAILED_APPROVALS and self.status is DeviceLoginStatus.PENDING:
             self.status = DeviceLoginStatus.DENIED
 
-    def consume(self, device_id: uuid.UUID) -> None:
+    def consume(self, device_id: uuid.UUID, now: dt.datetime) -> None:
         if self.status is not DeviceLoginStatus.APPROVED:
             raise ValueError("only an approved request is consumed")
         self.status = DeviceLoginStatus.CONSUMED
         self.device_id = device_id
+        self.used_at = now
+
+    @property
+    def locked(self) -> bool:
+        """The code was entered wrong too often: the flow must restart (the count stays on the server)."""
+        return self.failed_approvals >= MAX_FAILED_APPROVALS
+
+    def view_state(self, now: dt.datetime) -> str:
+        """``DeviceApprovalView.state``: pending, approved, denied, expired or used (ADR 0046)."""
+        if self.status is DeviceLoginStatus.CONSUMED:
+            return "used"
+        if self.status is DeviceLoginStatus.APPROVED:
+            return "approved"
+        if self.status is DeviceLoginStatus.DENIED:
+            return "denied"
+        if self.status is DeviceLoginStatus.EXPIRED or now >= self.expires_at:
+            return "expired"
+        return "pending"
 
 
 class ApprovalNeedsFreshSignIn(Forbidden):

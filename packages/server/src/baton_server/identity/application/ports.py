@@ -1,31 +1,37 @@
 """Ports of the identity context (layout.md, "Ports per aggregate"). The Database engineer implements them as pyfly
 ``@repository`` classes that name the port as an explicit base, so the container injects them by the port's type.
 
-Every method runs inside the open pyfly unit and uses its session. ``save`` methods take the version the change was
-based on and raise ``StaleVersion`` when the row moved. Lookups that run before the organization is known (a
-presented token, a console cookie, a device code, an organization slug) go through the security-definer resolvers
-of data-model.md. The runner exchange and its environments are the next release (ADR 0041): no port here.
+Every method runs inside the open pyfly unit and uses its session. A read that takes ``moment`` answers the state
+as of that resolved journal position (ADR 0036, through ``AsOfReader``) in the open ``REPEATABLE READ READ ONLY``
+unit, and ``None`` for a record that did not exist then; without it, the present. ``save`` methods take the
+version the change was based on and raise ``StaleVersion`` when the row moved. Lookups that run before the
+organization is known (a presented token, a console cookie, a device code, an organization slug) go through the
+security-definer resolvers of data-model.md. The runner exchange and its environments are the next release (ADR 0041): no port here.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
+from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
 from baton_server.identity.domain.device_login import DeviceAuthorization
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Page, PageRequest
 
 __all__ = [
     "AgentRepository",
+    "AwayPeriod",
+    "AwayPeriodRepository",
     "ConnectorRevocationStore",
     "ConsoleSessionStore",
     "Delegation",
@@ -35,15 +41,18 @@ __all__ = [
     "Invitation",
     "InvitationRepository",
     "LoginAttemptStore",
+    "MemberNotices",
     "MemberRepository",
     "MergeCounts",
     "OrganizationRepository",
     "PlaceholderReferences",
+    "ProjectDirectory",
     "ResolvedToken",
     "ServiceAccount",
     "ServiceAccountRepository",
     "Team",
     "TeamMembership",
+    "TeamProject",
     "TeamRepository",
     "TokenRevocationNotifier",
     "TokenStore",
@@ -51,12 +60,17 @@ __all__ = [
 
 
 class OrganizationRepository(Protocol):
-    async def get(self, org_id: uuid.UUID) -> Organization | None: ...
+    async def get(self, org_id: uuid.UUID, *, moment: AsOf | None = None) -> Organization | None: ...
     async def get_by_slug(self, slug: str) -> Organization | None:
         """Through ``baton_organization_by_slug`` (the device page and bootstrap name an organization)."""
         ...
 
     async def count(self) -> int: ...
+    async def next_pseudonym(self, org_id: uuid.UUID) -> int:
+        """Increment ``organizations.pseudonym_counter`` and answer the new value (``UPDATE … RETURNING``), for the
+        name an erased member keeps (``former member 7``)."""
+        ...
+
     async def list_ids(self) -> Sequence[uuid.UUID]:
         """Through ``baton_organizations``: every organization of the deployment (the console callback signs in to the
         deployment's one organization)."""
@@ -67,22 +81,30 @@ class OrganizationRepository(Protocol):
 
 
 class TeamRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None: ...
+    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: AsOf | None = None) -> Team | None: ...
     async def add(self, team: Team) -> None: ...
     async def save(self, team: Team, based_on: int) -> None: ...
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Team]: ...
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None) -> Page[Team]: ...
     async def put_member(self, org_id: uuid.UUID, membership: TeamMembership) -> None: ...
     async def remove_member(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> bool: ...
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]: ...
-    async def members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamMembership]: ...
+    async def members(
+        self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[TeamMembership]: ...
     async def membership(
         self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID
     ) -> TeamMembership | None: ...
+    async def lock(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None:
+        """The team, its row locked for the rest of the unit (``FOR UPDATE``): membership changes check that a lead
+        remains under it, so two concurrent demotions cannot both pass (D143)."""
+        ...
 
 
 class MemberRepository(Protocol):
-    async def get(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None: ...
-    async def get_many(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Member]:
+    async def get(self, org_id: uuid.UUID, member_id: uuid.UUID, *, moment: AsOf | None = None) -> Member | None: ...
+    async def get_many(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, Member]:
         """One query; unknown ids are left out."""
         ...
 
@@ -108,11 +130,31 @@ class MemberRepository(Protocol):
         status: str | None = None,
         team_id: uuid.UUID | None = None,
         name_prefix: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Member]:
         """Sorted by display name, then id; ``name_prefix`` matches the display name's start, case-insensitively."""
         ...
 
     async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]: ...
+    async def lock(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
+        """The member, its row locked for the rest of the unit (``FOR UPDATE``): capabilities and away periods are
+        counted under it (data-model.md)."""
+        ...
+
+    async def capabilities(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, tuple[str, ...]]:
+        """``member_capabilities``, each tuple sorted, in one query; members with none are left out (D158)."""
+        ...
+
+    async def set_capabilities(self, org_id: uuid.UUID, member_id: uuid.UUID, capabilities: Collection[str]) -> None:
+        """Replace the person's whole set."""
+        ...
+
+    async def erase_history(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """``baton_erase_member_history(member)`` in the open unit, after the erased member row is saved and their
+        away periods are deleted; answers the rows it rewrote or removed (ADR 0036)."""
+        ...
 
 
 class InvitationRepository(Protocol):
@@ -130,6 +172,45 @@ class InvitationRepository(Protocol):
 
     async def list_open(self, org_id: uuid.UUID, page: PageRequest) -> Page[Invitation]: ...
     async def delete(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> bool: ...
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID, email: str | None) -> int:
+        """Erasure: the invitations the member accepted or that name their email (case-insensitively)."""
+        ...
+
+
+class AwayPeriodRepository(Protocol):
+    """``member_away_periods`` (R59.7): dates here, the note in ``texts``."""
+
+    async def add(self, period: AwayPeriod) -> None: ...
+    async def get(self, org_id: uuid.UUID, period_id: uuid.UUID) -> AwayPeriod | None: ...
+    async def delete(self, org_id: uuid.UUID, period_id: uuid.UUID) -> bool: ...
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        ends_on_or_after: dt.date,
+        moment: AsOf | None = None,
+    ) -> Page[AwayPeriod]:
+        """The person's periods that end on or after the day, by ``starts_on`` then id."""
+        ...
+
+    async def upcoming(
+        self,
+        org_id: uuid.UUID,
+        member_ids: Collection[uuid.UUID],
+        *,
+        ends_on_or_after: dt.date,
+        moment: AsOf | None = None,
+    ) -> dict[uuid.UUID, list[AwayPeriod]]:
+        """For each member with any, their periods that end on or after the day, by ``starts_on`` then id; one
+        query (a person has at most 20 such periods)."""
+        ...
+
+    async def count_upcoming(self, org_id: uuid.UUID, member_id: uuid.UUID, *, ends_on_or_after: dt.date) -> int: ...
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: the member's current periods, before ``MemberRepository.erase_history``."""
+        ...
 
 
 class AgentRepository(Protocol):
@@ -173,6 +254,9 @@ class DeviceRepository(Protocol):
         status: str | None = None,
     ) -> Page[Device]: ...
     async def touch(self, org_id: uuid.UUID, device_id: uuid.UUID, at: dt.datetime) -> None: ...
+    async def pseudonymize_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure: rename each of the member's devices ``former device <k>`` (k from 1 by created_at, then id)."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +356,11 @@ class DeviceAuthorizationStore(Protocol):
         ...
 
     async def pending_by_user_code(self, user_code: str) -> DeviceAuthorization | None: ...
+    async def latest_by_user_code(self, user_code: str) -> DeviceAuthorization | None:
+        """The newest authorization with this user code in any status that is not yet removed (the approval page
+        says used, denied or locked, ADR 0046)."""
+        ...
+
     async def save(self, authorization: DeviceAuthorization) -> None: ...
     async def count_pending(self, at: dt.datetime) -> int: ...
 
@@ -326,3 +415,30 @@ class PlaceholderReferences(Protocol):
     async def move(self, org_id: uuid.UUID, placeholder_id: uuid.UUID, into_id: uuid.UUID) -> MergeCounts:
         """Re-point every reference but journal entries to ``into_id`` in the open unit; returns what moved."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class TeamProject:
+    """A project a team owns, as the portfolio answers it."""
+
+    id: uuid.UUID
+    key: str
+    archived: bool
+
+
+class ProjectDirectory(Protocol):
+    """What identity asks the portfolio (bound in ``bindings``): a team's projects, and who holds a role on which
+    project through its team or a grant (D152's "share a project")."""
+
+    async def team_projects(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamProject]: ...
+    async def projects_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]: ...
+
+
+class MemberNotices(Protocol):
+    """Tell people of a change made to them (R59.2, R59.5), in their inbox, in the open unit."""
+
+    async def tell(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, summary: str, ref_type: str, ref_id: str
+    ) -> None: ...

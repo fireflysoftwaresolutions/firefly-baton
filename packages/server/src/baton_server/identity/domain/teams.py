@@ -1,9 +1,11 @@
-"""Teams and their members, and invitations to the organization (R1.4, C-BE-04).
+"""Teams and their members, and invitations to the organization (R1.4, R59.1, R59.2, C-BE-04, D143, D146).
 
-A team has a unique name among the organization's unarchived teams (the database's ``teams_name_uq``); an admin or a
-lead of the team changes its members, and only an admin makes or removes a lead. An invitation names an email, a
-role and optionally a team; it is single use and expires after 14 days (the bootstrap binding of the first admin
-names an issuer and subject instead, C-BE-09).
+A team has a unique name among the organization's unarchived teams (the database's ``teams_name_uq``) and keeps at
+least one lead: creating it names its leads, and removing or demoting the last one is refused (409 ``last-lead``).
+An admin or a lead of the team changes its members; a removal names a reason of 10 to 500 characters and the member
+who takes the removed member's open work as one handoff. An invitation names an email, a role and optionally a team;
+it is single use and expires after 14 days (the bootstrap binding of the first admin names an issuer and subject
+instead, C-BE-09).
 """
 
 from __future__ import annotations
@@ -11,16 +13,20 @@ from __future__ import annotations
 import datetime as dt
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
 from pyfly.domain import AggregateRoot, ValueObject
 
-from baton_server.shared.kernel.errors import Forbidden, ValidationFailed
-from baton_server.shared.kernel.events import EntryDraft
+from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.errors import LastLead, ValidationFailed
+from baton_server.shared.kernel.events import EntryDraft, TextField
 from baton_server.shared.kernel.principal import OrgRole
 
 INVITATION_LIFETIME = dt.timedelta(days=14)
+LEADS_MAX = 20
+REMOVAL_REASON = (10, 500)
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
 
 
@@ -46,9 +52,16 @@ class Team(AggregateRoot[uuid.UUID]):
     version: int = 1
 
     @classmethod
-    def create(cls, *, org_id: uuid.UUID, team_id: uuid.UUID, name: str, now: dt.datetime) -> tuple[Team, EntryDraft]:
+    def create(
+        cls, *, org_id: uuid.UUID, team_id: uuid.UUID, name: str, now: dt.datetime, leads: Sequence[uuid.UUID]
+    ) -> tuple[Team, EntryDraft]:
+        """A new team with 1 to 20 leads (R59.1); ``team.created`` names them."""
+        chosen = list(dict.fromkeys(leads))
+        if not 1 <= len(chosen) <= LEADS_MAX:
+            raise ValidationFailed(f"A team has 1 to {LEADS_MAX} leads.", errors=[("/leads", "count")])
         team = cls(org_id=org_id, id=team_id, name=_team_name(name), created_at=now)
-        return team, EntryDraft("team.created", "team", team_id, {"name": team.name})
+        payload: dict[str, object] = {"name": team.name, "leads": sorted(str(lead) for lead in chosen)}
+        return team, EntryDraft("team.created", "team", team_id, payload)
 
     @property
     def archived(self) -> bool:
@@ -85,28 +98,48 @@ class TeamMembership(ValueObject):
     added_at: dt.datetime | None = None
 
 
-def require_team_manager(
-    *, org_role: OrgRole | None, caller_team_role: TeamRole | None, changes_lead: bool, archived: bool
+def require_a_lead_remains(
+    team: Team, members: Sequence[TeamMembership], member_id: uuid.UUID, role: TeamRole | None
 ) -> None:
-    """Admins manage every team; a lead manages the members of their own team but never makes or removes a lead."""
-    if archived:
-        raise ValidationFailed("An archived team's members do not change.", errors=[("/team", "archived")])
-    if org_role is OrgRole.ADMIN:
+    """A team keeps at least one lead (D143, EC-106): demoting or removing ``member_id`` must leave another."""
+    current = next((m for m in members if m.member_id == member_id), None)
+    if current is None or current.role is not TeamRole.LEAD or role is TeamRole.LEAD:
         return
-    if caller_team_role is not TeamRole.LEAD:
-        raise Forbidden("Only an admin or a lead of this team changes its members.")
-    if changes_lead:
-        raise Forbidden("Only an admin makes or removes a team lead.")
+    if not any(m.role is TeamRole.LEAD and m.member_id != member_id for m in members):
+        raise LastLead(team.name)
+
+
+def removal_reason(reason: str | None) -> str:
+    """A removal says why, in 10 to 500 characters (R59.2): 422 ``reason-required`` otherwise."""
+    text = " ".join((reason or "").split())
+    low, high = REMOVAL_REASON
+    if not low <= len(text) <= high:
+        raise ValidationFailed(
+            f"Say why the member leaves the team ({low} to {high} characters).",
+            errors=[("/reason", "missing or out of range")],
+            slug=ProblemType.REASON_REQUIRED,
+        )
+    return text
 
 
 def membership_events(
-    team_id: uuid.UUID, member_id: uuid.UUID, before: TeamMembership | None, role: TeamRole | None
+    team_id: uuid.UUID,
+    member_id: uuid.UUID,
+    before: TeamMembership | None,
+    role: TeamRole | None,
+    *,
+    handoff_id: uuid.UUID | None = None,
+    reason: TextField | None = None,
 ) -> list[EntryDraft]:
-    """``team.member_added``, ``team.role_changed`` or ``team.member_removed`` for one change (none when equal)."""
+    """``team.member_added``, ``team.role_changed`` or ``team.member_removed`` for one change (none when equal). A
+    removal names the handoff that moves the member's open work, and its reason travels as a text (D146)."""
     if role is None:
         if before is None:
             return []
-        return [EntryDraft("team.member_removed", "team", team_id, {"member": str(member_id)})]
+        payload: dict[str, object] = {"member": str(member_id)}
+        if handoff_id is not None:
+            payload["handoff"] = str(handoff_id)
+        return [EntryDraft("team.member_removed", "team", team_id, payload, (reason,) if reason is not None else ())]
     if before is None:
         return [EntryDraft("team.member_added", "team", team_id, {"member": str(member_id), "role": role.value})]
     if before.role is role:

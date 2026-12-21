@@ -22,6 +22,7 @@ from baton_server.identity.application.ports import (
     OrganizationRepository,
     TokenStore,
 )
+from baton_server.identity.application.views import ApprovalView
 from baton_server.identity.domain.device_login import (
     MAX_PENDING,
     POLL_INTERVAL_SECONDS,
@@ -163,17 +164,35 @@ class DeviceLoginService:
             interval=POLL_INTERVAL_SECONDS,
         )
 
-    async def approval_view(self, principal: Principal, entered: str) -> tuple[DeviceAuthorization, Device | None, str]:
-        """The pending request a signed-in person is about to approve; wrong codes count against the session."""
-        authorization = await self._pending(principal, entered)
+    async def approval_view(self, principal: Principal, entered: str) -> ApprovalView:
+        """The pending request a signed-in person is about to approve; wrong codes count against the session.
+
+        A request that is no longer pending still answers, with its state (ADR 0046), to the person who approved it
+        (approved or used, with ``used_at``), and to anyone who enters a code that failed approvals locked (the
+        flow must restart; the count stays here). Every other closed request answers 404, like an unknown code."""
+        authorization = await self._shown(principal, entered)
         member_id = _member_of(principal)
         reused = await self._devices.find_by_install(principal.org_id, member_id, authorization.install_id_hash)
         ordinal = await self._devices.count_for_member(principal.org_id, member_id) + 1
-        return (
+        return ApprovalView(
             authorization,
-            reused,
             proposed_device_name(authorization.requested_name, authorization.platform, ordinal),
+            reused,
+            authorization.view_state(await self._clock.now()),
         )
+
+    async def _shown(self, principal: Principal, entered: str) -> DeviceAuthorization:
+        if principal.console_session_id is None or principal.member_id is None:
+            raise Forbidden("Device logins are approved in the console.")
+        code = normalize_user_code(entered)
+        now = await self._clock.now()
+        pending = await self._authorizations.pending_by_user_code(code) if code else None
+        if pending is not None and pending.is_open(now):
+            return pending
+        latest = await self._authorizations.latest_by_user_code(code) if code else None
+        if latest is not None and (latest.locked or _approved_by(latest, principal)):
+            return latest
+        return await self._pending(principal, entered)
 
     async def _pending(self, principal: Principal, entered: str) -> DeviceAuthorization:
         if principal.console_session_id is None or principal.member_id is None:
@@ -293,7 +312,7 @@ class DeviceLoginService:
         )
         await self._tokens.add(token)
         events.append(token.issued_event())
-        authorization.consume(device.id)
+        authorization.consume(device.id, now)
         await self._authorizations.save(authorization)
         attribution = Attribution(org_id=org_id, trust=TrustLevel.DEVICE_CLI, member_id=member_id, device_id=device.id)
         await self._journal.record(org_id, ChainRef.organization(org_id), events, attribution)
@@ -315,6 +334,14 @@ class DeviceLoginService:
             organization=organization,
             token_kind=token.kind,
         )
+
+
+def _approved_by(authorization: DeviceAuthorization, principal: Principal) -> bool:
+    return (
+        authorization.approved_member_id is not None
+        and authorization.approved_member_id == principal.member_id
+        and authorization.approved_org_id == principal.org_id
+    )
 
 
 def _member_of(principal: Principal) -> uuid.UUID:

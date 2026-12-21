@@ -18,6 +18,7 @@ from baton_server.identity.application.authentication import (
 )
 from baton_server.identity.application.commands import BootstrapOrganization, OrganizationBootstrapped
 from baton_server.identity.application.connectors import ConnectorSignIn, ConnectorTokenAuthenticator
+from baton_server.identity.application.erasure import ErasedMember, MemberErasure
 from baton_server.identity.application.history import HistoryAccess
 from baton_server.identity.application.imports import IdentityMapping, ImportIdentities, ImportIdentity
 from baton_server.identity.application.organization import MemberSummary, OrganizationService, handle_of
@@ -31,21 +32,31 @@ from baton_server.identity.application.ports import (
 )
 from baton_server.identity.application.references import References
 from baton_server.identity.application.tokens import TokenSecret, TokenService
+from baton_server.identity.application.work_profiles import (
+    RosterRow,
+    TeamRoster,
+    WorkFacts,
+    WorkProfileService,
+)
+from baton_server.identity.domain.availability import Availability
 from baton_server.identity.domain.devices import Agent, Device, DeviceKind
 from baton_server.identity.domain.history import HistoryOperation, HistoryRead
 from baton_server.identity.domain.organization import MemberStatus, Organization, TeamRole
+from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.principal import Principal, Surface
 
 __all__ = [
     "Agent",
+    "Availability",
     "BootstrapOrganization",
     "ConnectorSignIn",
     "ConnectorTokenAuthenticator",
     "ConsoleSessionStarter",
     "Device",
     "DeviceKind",
+    "ErasedMember",
     "HistoryOperation",
     "HistoryRead",
     "IdentityApi",
@@ -57,8 +68,11 @@ __all__ = [
     "OrganizationBootstrapped",
     "PrincipalCache",
     "References",
+    "RosterRow",
     "TeamRole",
+    "TeamRoster",
     "TokenSecret",
+    "WorkFacts",
     "handle_of",
     "require_recent_sign_in",
     "require_step_up",
@@ -82,6 +96,8 @@ class IdentityApi:
         service_accounts: ServiceAccountRepository,
         history: HistoryAccess,
         imports: ImportIdentities,
+        profiles: WorkProfileService,
+        erasure: MemberErasure,
     ) -> None:
         self.authenticator = authenticator
         self._organizations = organizations
@@ -93,6 +109,8 @@ class IdentityApi:
         self._service_accounts = service_accounts
         self._history = history
         self._imports = imports
+        self._profiles = profiles
+        self._erasure = erasure
 
     async def resolve_import_identities(
         self, principal: Principal, identities: Sequence[str], identity_map: Mapping[str, IdentityMapping]
@@ -189,6 +207,31 @@ class IdentityApi:
             filters=filters,
             reason_header=reason_header,
         )
+
+    async def team_roster(self, principal: Principal, team_id: uuid.UUID) -> TeamRoster:
+        """Identity's part of the team view (R31.6): each active person in name order with role, capacity, agents,
+        and the capabilities and availability this reader may see (D152, H1). Load and current work are the work
+        contexts' to add, over the projects the reader may see; nothing is ordered by load (R36.2)."""
+        return await self._profiles.roster(principal, team_id)
+
+    async def work_facts(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, WorkFacts]:
+        """Capacity, capabilities and availability of each active person, for routing work (distributions, take
+        requests, warnings over capacity). These are not reader-filtered: show a reader only what D152 lets them see
+        (``Member.availability`` and the team view do)."""
+        return await self._profiles.work_facts(org_id, member_ids)
+
+    async def work_limits(self, org_id: uuid.UUID) -> WorkLimits:
+        """The organization's limits on open take requests (R56.7) and on the units of one distribution (ADR 0044)."""
+        organization = await self.organization(org_id)
+        return WorkLimits(
+            take_requests_per_person=organization.take_requests_per_person,
+            take_requests_per_agent=organization.take_requests_per_agent,
+            distribution_units=organization.distribution_units,
+        )
+
+    async def erase_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> ErasedMember:
+        """An approved erasure's identity part, in the caller's unit (ADR 0016): see ``MemberErasure``."""
+        return await self._erasure.erase(org_id, member_id)
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, TeamRole]:
         return await self._organizations.teams_of(org_id, member_id)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 from pyfly.cqrs import Command, Query
@@ -17,15 +17,19 @@ from pyfly.cqrs import Command, Query
 from baton_server.identity.application.accounts import DelegationView
 from baton_server.identity.application.device_login import DeviceCode, IssuedDeviceToken
 from baton_server.identity.application.outbound import ClientNetwork
-from baton_server.identity.application.people import MergePreview, TeamView
+from baton_server.identity.application.people import MergePreview
 from baton_server.identity.application.ports import MergeCounts
+from baton_server.identity.application.teams import TeamView
 from baton_server.identity.application.tokens import TokenSecret
 from baton_server.identity.application.views import ApprovalView, MeView, SignedInView
+from baton_server.identity.application.work_profiles import AwayPeriods, MemberProfile
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
+from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import Token, TokenKind
+from baton_server.journal.application.api import AsOf, TextView
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
 
@@ -44,6 +48,7 @@ class GetMe(Query[MeView]):
 @dataclass(frozen=True)
 class GetOrganization(Query[Organization]):
     principal: Principal
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -70,18 +75,21 @@ class UpdateOrganization(Command[Organization]):
 class ListTeams(Query[Page[Team]]):
     principal: Principal
     page: PageRequest
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
 class GetTeam(Query[TeamView]):
     principal: Principal
     team_id: uuid.UUID
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
 class CreateTeam(Command[TeamView]):
     principal: Principal
     name: str
+    leads: tuple[uuid.UUID, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -102,28 +110,68 @@ class AddTeamMember(Command[TeamMembership]):
 
 
 @dataclass(frozen=True)
-class RemoveTeamMember(Command[None]):
+class RemoveTeamMember(Command[uuid.UUID]):
+    """Answers the handoff that moves the member's open work (D146)."""
+
     principal: Principal
     team_id: uuid.UUID
     member_id: uuid.UUID
+    reason: str | None = None
+    work_to: uuid.UUID | None = None
 
 
 # -- members and invitations -----------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class ListMembers(Query[Page[Member]]):
+class ListMembers(Query[Page[MemberProfile]]):
     principal: Principal
     page: PageRequest
     status: str | None = None
     team_id: uuid.UUID | None = None
     name_prefix: str | None = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
-class GetMember(Query[Member]):
+class GetMember(Query[MemberProfile]):
     principal: Principal
     member_id: uuid.UUID
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class SetMemberWork(Command[MemberProfile]):
+    principal: Principal
+    member_id: uuid.UUID
+    based_on: int | None
+    capacity: int | None = None
+    capabilities: Sequence[str] | None = None
+
+
+@dataclass(frozen=True)
+class ListAwayPeriods(Query[AwayPeriods]):
+    principal: Principal
+    member_id: uuid.UUID
+    page: PageRequest
+    from_day: dt.date | None = None
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class AddAwayPeriod(Command[tuple[AwayPeriod, TextView | None]]):
+    principal: Principal
+    member_id: uuid.UUID
+    starts_on: dt.date
+    ends_on: dt.date
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class RemoveAwayPeriod(Command[None]):
+    principal: Principal
+    member_id: uuid.UUID
+    period_id: uuid.UUID
 
 
 @dataclass(frozen=True)
@@ -274,6 +322,7 @@ class UpdateAgent(Command[Agent]):
     label: str | None = None
     capabilities: tuple[str, ...] | None = None
     surfaces: tuple[str, ...] | None = None
+    capacity: int | None = None
 
 
 @dataclass(frozen=True)

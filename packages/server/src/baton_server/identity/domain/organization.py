@@ -66,6 +66,11 @@ class Organization(AggregateRoot[uuid.UUID]):
         }
     )
     version: int = 1
+    time_zone: str | None = None
+    """The organization's IANA time zone for due dates of projects that name none (D148); None means UTC."""
+    take_requests_per_person: int = 10
+    take_requests_per_agent: int = 3
+    distribution_units: int = 500
 
     @classmethod
     def found(
@@ -221,6 +226,9 @@ class Member(AggregateRoot[uuid.UUID]):
     deactivated_at: dt.datetime | None = None
     merged_into_member_id: uuid.UUID | None = None
     version: int = 1
+    capacity: int = 5
+    erased_at: dt.datetime | None = None
+    pseudonym_no: int | None = None
 
     @property
     def active(self) -> bool:
@@ -286,6 +294,39 @@ class Member(AggregateRoot[uuid.UUID]):
         if changed:
             self.version += 1
         return changed
+
+    def set_capacity(self, capacity: int) -> bool:
+        """A person's capacity (1 to 50, R59.5); True when it changed. Who may set it is the caller's check."""
+        if not 1 <= capacity <= 50:
+            raise ValidationFailed("capacity is 1 to 50.", errors=[("/capacity", "range")])
+        if capacity == self.capacity:
+            return False
+        self.capacity = capacity
+        self.version += 1
+        return True
+
+    def capabilities_changed(self) -> None:
+        """The person's capabilities live in their own rows; the member's version still moves, so its ETag does."""
+        self.version += 1
+
+    def erase(self, *, pseudonym_no: int, now: dt.datetime) -> None:
+        """An approved erasure (ADR 0016): the name becomes ``former member <n>``, the email and the sign-in identity
+        go, and the status is ``erased``. The ``member.erased`` entry is written by the caller, with the count of
+        texts erased."""
+        if self.status is MemberStatus.ERASED:
+            raise TransitionNotAllowed("member", self.status.value, "erase", [])
+        if pseudonym_no < 1:
+            raise ValueError("a pseudonym number starts at 1")
+        self.display_name = f"former member {pseudonym_no}"
+        self.email = None
+        self.oidc_issuer = None
+        self.oidc_subject = None
+        if self.kind is MemberKind.PLACEHOLDER:
+            self.placeholder_identity = f"erased:{pseudonym_no}"
+        self.status = MemberStatus.ERASED
+        self.erased_at = now
+        self.pseudonym_no = pseudonym_no
+        self.version += 1
 
     def merge_into(self, target: Member) -> list[EntryDraft]:
         """An import placeholder becomes part of an active person (R32.3); it cannot be undone."""

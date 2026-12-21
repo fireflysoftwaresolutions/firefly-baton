@@ -33,6 +33,8 @@ class ApprovalView:
     authorization: DeviceAuthorization
     proposed_name: str
     reuses_device: Device | None
+    state: str = "pending"
+    """pending, approved, denied, expired or used, at the database's time of the read (ADR 0046)."""
 
 
 @dataclass(frozen=True, slots=True)

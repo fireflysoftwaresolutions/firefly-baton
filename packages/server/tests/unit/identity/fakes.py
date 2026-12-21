@@ -5,15 +5,23 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
-from baton_server.identity.application.ports import Delegation, MergeCounts, ResolvedToken, ServiceAccount
+from baton_server.identity.application.ports import (
+    Delegation,
+    MergeCounts,
+    ResolvedToken,
+    ServiceAccount,
+    TeamProject,
+)
+from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, MemberStatus, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 
 
@@ -32,16 +40,29 @@ class MemoryIdentity:
         self.invitations: dict[uuid.UUID, Invitation] = {}
         self.agents: dict[uuid.UUID, Agent] = {}
         self.watermarks: dict[tuple[uuid.UUID, str], dt.datetime] = {}
+        self.capabilities: dict[uuid.UUID, tuple[str, ...]] = {}
+        self.away: dict[uuid.UUID, AwayPeriod] = {}
+        self.erased_histories: list[uuid.UUID] = []
+        self.pseudonym_counter = 0
+        self.moments: list[AsOf] = []
+        """The memory identity keeps no versions: a read asked for a past moment answers the present and records the
+        moment here, so a test checks that the read passed its moment on (the SQL is tested against PostgreSQL)."""
         self.resolve_calls = 0
         self.notified: list[uuid.UUID] = []
         self.uses: list[uuid.UUID] = []
+
+
+def _seen(state: MemoryIdentity, moment: AsOf | None) -> None:
+    if moment is not None:
+        state.moments.append(moment)
 
 
 class Organizations:
     def __init__(self, state: MemoryIdentity) -> None:
         self.state = state
 
-    async def get(self, org_id: uuid.UUID) -> Organization | None:
+    async def get(self, org_id: uuid.UUID, *, moment: AsOf | None = None) -> Organization | None:
+        _seen(self.state, moment)
         return self.state.organizations.get(org_id)
 
     async def get_by_slug(self, slug: str) -> Organization | None:
@@ -59,12 +80,17 @@ class Organizations:
     async def save(self, organization: Organization, based_on: int) -> None:
         self.state.organizations[organization.id] = organization
 
+    async def next_pseudonym(self, org_id: uuid.UUID) -> int:
+        self.state.pseudonym_counter += 1
+        return self.state.pseudonym_counter
+
 
 class Members:
     def __init__(self, state: MemoryIdentity) -> None:
         self.state = state
 
-    async def get(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
+    async def get(self, org_id: uuid.UUID, member_id: uuid.UUID, *, moment: AsOf | None = None) -> Member | None:
+        _seen(self.state, moment)
         member = self.state.members.get(member_id)
         return member if member is not None and member.org_id == org_id else None
 
@@ -112,7 +138,10 @@ class Members:
             1 for m in self.state.members.values() if m.org_id == org_id and m.org_role.value == "admin" and m.active
         )
 
-    async def get_many(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Member]:
+    async def get_many(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, Member]:
+        _seen(self.state, moment)
         return {m.id: m for m in self.state.members.values() if m.org_id == org_id and m.id in member_ids}
 
     async def list(
@@ -123,7 +152,9 @@ class Members:
         status: str | None = None,
         team_id: uuid.UUID | None = None,
         name_prefix: str | None = None,
+        moment: AsOf | None = None,
     ) -> Page[Member]:
+        _seen(self.state, moment)
         rows = [
             m
             for m in self.state.members.values()
@@ -135,6 +166,28 @@ class Members:
 
     async def display_names(self, org_id: uuid.UUID, member_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
         return {m.id: m.display_name for m in self.state.members.values() if m.id in member_ids}
+
+    async def lock(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Member | None:
+        return await self.get(org_id, member_id)
+
+    async def capabilities(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> dict[uuid.UUID, tuple[str, ...]]:
+        _seen(self.state, moment)
+        return {m: tuple(sorted(c)) for m, c in self.state.capabilities.items() if m in member_ids and c}
+
+    async def set_capabilities(self, org_id: uuid.UUID, member_id: uuid.UUID, capabilities: Collection[str]) -> None:
+        self.state.capabilities[member_id] = tuple(sorted(capabilities))
+
+    async def erase_history(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """As ``baton_erase_member_history``: the member is erased and has no current away period first."""
+        member = self.state.members[member_id]
+        if member.status is not MemberStatus.ERASED:
+            raise RuntimeError("member is not erased: pseudonymize the state rows first")
+        if any(period.member_id == member_id for period in self.state.away.values()):
+            raise RuntimeError("member still has away periods: delete them first")
+        self.state.erased_histories.append(member_id)
+        return 1
 
 
 class Devices:
@@ -168,6 +221,14 @@ class Devices:
 
     async def save(self, device: Device, based_on: int) -> None:
         self.state.devices[device.id] = device
+
+    async def pseudonymize_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        mine = sorted(
+            (d for d in self.state.devices.values() if d.member_id == member_id), key=lambda d: (d.created_at, d.id)
+        )
+        for number, device in enumerate(mine, start=1):
+            device.name = f"former device {number}"
+        return len(mine)
 
     async def list(
         self,
@@ -355,6 +416,10 @@ class Authorizations:
     async def count_pending(self, at: dt.datetime) -> int:
         return sum(1 for a in self.state.authorizations.values() if a.is_open(at))
 
+    async def latest_by_user_code(self, user_code: str) -> DeviceAuthorization | None:
+        found = [a for a in self.state.authorizations.values() if a.user_code == user_code]
+        return max(found, key=lambda a: (a.created_at, a.id)) if found else None
+
 
 class OpenLimiter:
     """Allows ``limit`` calls per key, then answers the window as the wait."""
@@ -418,7 +483,8 @@ class Teams:
     def __init__(self, state: MemoryIdentity) -> None:
         self.state = state
 
-    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None:
+    async def get(self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: AsOf | None = None) -> Team | None:
+        _seen(self.state, moment)
         return self.state.teams.get(team_id)
 
     async def add(self, team: Team) -> None:
@@ -427,7 +493,8 @@ class Teams:
     async def save(self, team: Team, based_on: int) -> None:
         self.state.teams[team.id] = team
 
-    async def list(self, org_id: uuid.UUID, page: PageRequest) -> Page[Team]:
+    async def list(self, org_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None) -> Page[Team]:
+        _seen(self.state, moment)
         return Page(sorted(self.state.teams.values(), key=lambda team: (team.name, str(team.id))), None)
 
     async def put_member(self, org_id: uuid.UUID, membership: TeamMembership) -> None:
@@ -439,11 +506,17 @@ class Teams:
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]:
         return [m for m in self.state.memberships.values() if m.member_id == member_id]
 
-    async def members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamMembership]:
+    async def members(
+        self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> Sequence[TeamMembership]:
+        _seen(self.state, moment)
         return [m for m in self.state.memberships.values() if m.team_id == team_id]
 
     async def membership(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> TeamMembership | None:
         return self.state.memberships.get((team_id, member_id))
+
+    async def lock(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Team | None:
+        return self.state.teams.get(team_id)
 
 
 class Invitations:
@@ -475,6 +548,95 @@ class Invitations:
 
     async def delete(self, org_id: uuid.UUID, invitation_id: uuid.UUID) -> bool:
         return self.state.invitations.pop(invitation_id, None) is not None
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID, email: str | None) -> int:
+        gone = [
+            i.id
+            for i in self.state.invitations.values()
+            if i.member_id == member_id or (email is not None and (i.email or "").lower() == email.lower())
+        ]
+        for invitation_id in gone:
+            del self.state.invitations[invitation_id]
+        return len(gone)
+
+
+class AwayPeriods:
+    def __init__(self, state: MemoryIdentity) -> None:
+        self.state = state
+
+    def _of(self, member_id: uuid.UUID, ends_on_or_after: dt.date) -> list[AwayPeriod]:
+        return sorted(
+            (p for p in self.state.away.values() if p.member_id == member_id and p.ends_on >= ends_on_or_after),
+            key=lambda p: (p.starts_on, p.id),
+        )
+
+    async def add(self, period: AwayPeriod) -> None:
+        self.state.away[period.id] = period
+
+    async def get(self, org_id: uuid.UUID, period_id: uuid.UUID) -> AwayPeriod | None:
+        return self.state.away.get(period_id)
+
+    async def delete(self, org_id: uuid.UUID, period_id: uuid.UUID) -> bool:
+        return self.state.away.pop(period_id, None) is not None
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        ends_on_or_after: dt.date,
+        moment: AsOf | None = None,
+    ) -> Page[AwayPeriod]:
+        _seen(self.state, moment)
+        return Page(self._of(member_id, ends_on_or_after), None)
+
+    async def upcoming(
+        self,
+        org_id: uuid.UUID,
+        member_ids: Collection[uuid.UUID],
+        *,
+        ends_on_or_after: dt.date,
+        moment: AsOf | None = None,
+    ) -> dict[uuid.UUID, list[AwayPeriod]]:
+        _seen(self.state, moment)
+        found = {member_id: self._of(member_id, ends_on_or_after) for member_id in member_ids}
+        return {member_id: periods for member_id, periods in found.items() if periods}
+
+    async def count_upcoming(self, org_id: uuid.UUID, member_id: uuid.UUID, *, ends_on_or_after: dt.date) -> int:
+        return len(self._of(member_id, ends_on_or_after))
+
+    async def delete_for_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        gone = [p.id for p in self.state.away.values() if p.member_id == member_id]
+        for period_id in gone:
+            del self.state.away[period_id]
+        return len(gone)
+
+
+class Projects:
+    """The portfolio as identity sees it: projects per team, and the projects each person holds a role on."""
+
+    def __init__(self) -> None:
+        self.owned: dict[uuid.UUID, list[TeamProject]] = {}
+        self.held: dict[uuid.UUID, frozenset[uuid.UUID]] = {}
+
+    async def team_projects(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[TeamProject]:
+        return list(self.owned.get(team_id, []))
+
+    async def projects_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]:
+        return {member_id: self.held.get(member_id, frozenset()) for member_id in member_ids}
+
+
+class Notices:
+    def __init__(self) -> None:
+        self.told: list[tuple[uuid.UUID, str]] = []
+
+    async def tell(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], *, summary: str, ref_type: str, ref_id: str
+    ) -> None:
+        self.told += [(member_id, summary) for member_id in member_ids]
 
 
 class Agents:

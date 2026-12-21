@@ -190,6 +190,7 @@ class Agent(AggregateRoot[uuid.UUID]):
     capabilities: tuple[str, ...] = ()
     surfaces: tuple[str, ...] = ()
     version: int = 1
+    capacity: int = 3
 
     @classmethod
     def register(
@@ -218,6 +219,17 @@ class Agent(AggregateRoot[uuid.UUID]):
         return agent, [
             EntryDraft("agent.registered", "agent", agent_id, {"host_kind": host_kind, "label": agent.label})
         ]
+
+    def set_capacity(self, capacity: int) -> list[EntryDraft]:
+        """Its own capacity, counted inside its person's (1 to 20, R46.8, H4): ``agent.capacity_changed``. Only its
+        person sets it (F11): the caller refuses a token an agent holds."""
+        if isinstance(capacity, bool) or not 1 <= capacity <= 20:
+            raise ValidationFailed("capacity is 1 to 20.", errors=[("/capacity", "range")])
+        if capacity == self.capacity:
+            return []
+        self.capacity = capacity
+        self.version += 1
+        return [EntryDraft("agent.capacity_changed", "agent", self.id, {"capacity": capacity})]
 
     def relabel(self, label: str) -> list[EntryDraft]:
         new_label = _agent_label(label)

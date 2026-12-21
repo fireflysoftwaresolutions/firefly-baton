@@ -438,6 +438,25 @@ session per 10 minutes.
   suite shows the vendor's offline refresh token then answers `invalid_grant` (C-SE-04).
 - **firefly id** stays console-only until it passes the checks of mcp-auth.md (D37).
 
+### Teams, capacity and away periods (ADR 0045, as built)
+
+Entry points: `createTeam`, `updateTeam`, `addTeamMember`, `removeTeamMember`, `setMemberWork`, `updateAgent`'s
+capacity, `listAwayPeriods`, `addAwayPeriod`, `removeAwayPeriod`, `getMember` and `listMembers` (their capabilities
+and availability), `IdentityApi.team_roster` behind `reportTeam`, and `IdentityApi.erase_member` behind an approved
+erasure.
+
+| STRIDE | Threat | Control as built |
+| --- | --- | --- |
+| E | A prompt-injected agent renames or archives a team, adds people to it (and so to its projects), or raises its own or its person's capacity | Every team write refuses a token an agent holds (`updateTeam` 403 `person-required`; membership 403); capacity and capabilities answer 403 `person-required` with how the person acts (`channel_of` of the assignment rule, deny by default) |
+| E | A lead with a stale console session changes membership | A lead changes membership only from the console with a sign-in under 15 minutes old (403 `recent-sign-in-required`); an admin needs the admin scope (fresh sign-in or admin token) |
+| T | Two concurrent demotions leave a team without a lead | Membership changes lock the team row (`FOR UPDATE`) before the last-lead check (409 `last-lead`) |
+| D | Archiving a team strands active projects | 409 `work-in-flight` naming the projects while any is not archived |
+| R | A member is removed and their work silently orphaned | A reason of 10 to 500 characters (422 `reason-required`) in `texts`; `team.member_removed` names the handoff; `TeamMemberRemoved` lets the handoffs context move the open work as one handoff in the same unit |
+| I | Away dates, notes or capabilities leak to colleagues who share nothing with the person | The service filters per reader (`Viewer`): dates to sharers, the note and capabilities to the person and their leads; `listAwayPeriods` answers 404 to a reader who may not see dates |
+| I | Notes reach the hash chain | `member.away_added` carries the period id and dates; the note is a `texts` commitment, erased with the member by `baton_erase_member_history` |
+| D | A flood of away periods | At most 20 that have not ended and none ending more than a year ahead, counted under the member row's lock |
+| I | Erasure leaves personal data in history | One unit: the member and devices pseudonymized, away periods, capabilities and invitations deleted, texts erased, then `baton_erase_member_history`; `member.erased` attributed to `system` |
+
 ### Cross-tenant access
 
 v1 runs one organization per deployment (D24), so cross-tenant risk is low today; the schema is multi-tenant ready
@@ -616,7 +635,8 @@ rule for the `btn_` format (C-CI-04).
 | IP addresses | Access logs (14 days), device requests (1 day), new-network notices | Personal data | Retention as NFR-10; notices show country and network, not the full address |
 | Backups | Base backups and WAL | Erased data persists | Backup retention at most 30 days; erasures re-applied after restore (C-DB-09) |
 | Per-member time | Accounting | Performance surveillance | Visible to the member only; totals over at least 3 people (D21) |
-| A person's load and away periods (OQ-96) | Team management: availability used to distribute work | Reveals absence and, through a reason, health or family matters; performance surveillance | Visible to the person, their team leads and admins only; never in tool results to vendor clouds; dates and ids only in journal payloads, any reason as free text in `texts` so erasure scrubs it; kept while the membership lasts, erased with the member (ADR 0016); listed in the processing notice |
+| A person's load and away periods (OQ-96, D152) | Team management: availability used to distribute work; load counted at read time, never stored | Reveals absence and, through a note, health or family matters; performance surveillance | Away dates only to the person and to readers who share a team or a project with them (a team in common, or the project's team or a grant; never organization-wide visibility); an admin reads the dates to manage them, never the note; the note only to the person and the leads of their teams; load only over projects the reader may see, never ordered or ranked; dates and ids only in journal payloads, the note in `texts` so erasure scrubs it; kept while the membership lasts, erased with the member (ADR 0016); listed in the processing notice |
+| A person's capabilities and capacity (D158, R59.5) | `member_capabilities`, `members.capacity` | Profiling; an agent raising its person's capacity or listing a capability to attract work | Capabilities set by the person only and read by the person and the leads of their teams; capacity set by the person or a lead of one of their teams, who is told; never through a token an agent holds (403 `person-required`, F11) |
 
 ## Client credential decisions
 

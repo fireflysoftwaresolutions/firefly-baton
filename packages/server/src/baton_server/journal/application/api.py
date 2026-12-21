@@ -10,6 +10,7 @@ that subclasses ``EntryObserver``), in ``@order``.
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,11 +19,13 @@ from typing import Protocol
 from pyfly.container import service
 
 from baton_server.journal.application.ports import (
+    AsOf,
     ChainReader,
     EntryQuery,
     JournalExtent,
     JournalPort,
     PositionPort,
+    RetentionGateway,
     TextStore,
     TextView,
 )
@@ -33,7 +36,17 @@ from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 
-__all__ = ["ChainBatch", "ClientInfo", "Entry", "EntryObserver", "EntryQuery", "Journal", "JournalExtent", "TextView"]
+__all__ = [
+    "AsOf",
+    "ChainBatch",
+    "ClientInfo",
+    "Entry",
+    "EntryObserver",
+    "EntryQuery",
+    "Journal",
+    "JournalExtent",
+    "TextView",
+]
 
 
 class EntryObserver(Protocol):
@@ -69,6 +82,7 @@ class Journal:
         text_writer: TextWriter | None = None,
         observers: list[EntryObserver] | None = None,
         positions: PositionPort | None = None,
+        retention: RetentionGateway | None = None,
     ) -> None:
         self._port = port
         self._clock = clock
@@ -77,6 +91,7 @@ class Journal:
         self._text_writer = text_writer
         self._observers = list(observers or ())
         self._positions = positions
+        self._retention = retention
 
     async def store_text(
         self, org_id: uuid.UUID, field: str, text: str, *, author_member_id: uuid.UUID | None, limit: int
@@ -108,6 +123,26 @@ class Journal:
         if self._positions is None:
             raise RuntimeError("the journal was built without its positions")
         return await self._positions.extent(org_id)
+
+    async def head(self, org_id: uuid.UUID) -> int:
+        """The organization's head position in the caller's unit: what a current read answers as its position."""
+        if self._positions is None:
+            raise RuntimeError("the journal was built without its positions")
+        return await self._positions.head(org_id)
+
+    async def resolve_as_of(self, org_id: uuid.UUID, as_of: int | dt.datetime) -> AsOf:
+        """In the open ``REPEATABLE READ READ ONLY`` unit: the position a past moment reads at (ADR 0036); past the
+        head ``as-of-in-future``, before the oldest kept position ``as-of-before-retention``."""
+        if self._positions is None:
+            raise RuntimeError("the journal was built without its positions")
+        return await self._positions.resolve(org_id, as_of)
+
+    async def erase_member_texts(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Erasure of a member (ADR 0016), in the caller's unit: the bodies and salts of every text they wrote go,
+        every commitment (and so every hash) stays; answers how many texts were erased."""
+        if self._retention is None:
+            raise RuntimeError("the journal was built without its retention gateway")
+        return await self._retention.erase_texts(org_id, member_id)
 
     def add_observer(self, observer: EntryObserver) -> None:
         self._observers.append(observer)

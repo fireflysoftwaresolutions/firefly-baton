@@ -45,6 +45,20 @@ class MemberDeactivated:
 
 
 @dataclass(frozen=True, slots=True)
+class TeamMemberRemoved:
+    """A member left a team (R59.4, D146): their open work in ``project_ids`` where they hold no other role moves to
+    ``work_to`` as the one handoff ``handoff_id``, and their open take requests there are withdrawn. The reason is
+    the journal entry's text (``team.member_removed``)."""
+
+    org_id: uuid.UUID
+    team_id: uuid.UUID
+    member_id: uuid.UUID
+    work_to: uuid.UUID
+    handoff_id: uuid.UUID
+    project_ids: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DeviceRegistered:
     """A member's new device: a local device after a device login approval (C-BE-05) or an OAuth connector at its
     first call (C-BE-06). The inbox gives the member a notice with a link to revoke it.
@@ -77,6 +91,7 @@ IdentityFact = (
     | DeviceRevoked
     | DeviceCompromised
     | MemberDeactivated
+    | TeamMemberRemoved
     | DeviceRegistered
     | ConnectorTokenExpiring
 )

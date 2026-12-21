@@ -86,7 +86,10 @@ async def test_bootstrap_creates_the_organization_its_team_and_the_admin_binding
     assert settings is not None
     assert settings.org_id == done.organization_id
     assert settings.member_id is None
-    assert [entry.type for entries in store.entries_by_chain.values() for entry in entries] == ["org.created"]
+    entries = [entry for chain in store.entries_by_chain.values() for entry in chain]
+    assert [entry.type for entry in entries] == ["org.created", "team.created", "member.invited"]
+    assert [entry.subject_id for entry in entries[1:]] == [str(team.id), str(invitation.id)]
+    assert all(ISSUER not in str(entry.payload) and "sub-omar" not in str(entry.payload) for entry in entries)
 
 
 async def test_bootstrap_refuses_a_second_organization_unless_asked(transactions: MemoryTransactionManager) -> None:

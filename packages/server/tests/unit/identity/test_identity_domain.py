@@ -230,7 +230,7 @@ def test_an_approved_code_issues_once() -> None:
     request = authorization()
     request.approve(now=START, org_id=ORG, member_id=ANA, device_name="Build box", signed_in_at=START)
     assert request.poll(START + dt.timedelta(seconds=6)) is PollAnswer.ISSUE
-    request.consume(DEVICE)
+    request.consume(DEVICE, START + dt.timedelta(seconds=6))
     assert request.poll(START + dt.timedelta(seconds=12)) is PollAnswer.INVALID_GRANT
 
 

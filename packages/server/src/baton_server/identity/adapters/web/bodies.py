@@ -10,24 +10,29 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
-from baton_server.identity.application.people import MergePreview, TeamView
+from baton_server.identity.application.people import MergePreview
 from baton_server.identity.application.references import member_ref
+from baton_server.identity.application.teams import TeamView
 from baton_server.identity.application.tokens import TokenSecret
 from baton_server.identity.application.views import ApprovalView, MeView
+from baton_server.identity.application.work_profiles import MemberProfile
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
+from baton_server.identity.domain.availability import Availability, AwayPeriod
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import Token
+from baton_server.journal.application.api import TextView
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
+from baton_server.shared.web.representation import authored_text
 
 type Json = dict[str, Any]
 
@@ -38,6 +43,8 @@ ConnectorScopeName = Literal["read", "claims", "work", "plans", "ledger", "hando
 RoleName = Literal["admin", "auditor", "member"]
 TeamRoleName = Literal["lead", "member"]
 TYPEID = r"^[a-z]{2,8}_[0-7][0-9a-hjkmnp-tv-z]{25}$"
+MEMBER_ID = r"^mbr_[0-9a-hjkmnp-tv-z]{26}$"
+CAPABILITY = r"^[a-z][a-z0-9_]{0,39}$"
 
 
 class _Body(BaseModel):
@@ -114,6 +121,13 @@ class OrganizationUpdateBody(_Body):
 
 class TeamCreateBody(_Body):
     name: str = Field(min_length=1, max_length=100)
+    leads: list[Annotated[str, Field(pattern=MEMBER_ID)]] | None = Field(default=None, min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def _distinct_leads(self) -> TeamCreateBody:
+        if self.leads is not None and len(set(self.leads)) != len(self.leads):
+            raise ValueError("each lead is named once")
+        return self
 
 
 class TeamUpdateBody(_Body):
@@ -123,6 +137,36 @@ class TeamUpdateBody(_Body):
 
 class TeamMemberPutBody(_Body):
     role: TeamRoleName
+
+
+class TeamMemberRemoveBody(_Body):
+    """``TeamMemberRemove``: the reason (10 to 500 characters; checked by the service, so a missing or short one
+    answers 422 ``reason-required``) and who takes the member's open work, the caller by default (D146)."""
+
+    reason: str | None = Field(default=None, max_length=2000)
+    work_to: str | None = Field(default=None, pattern=MEMBER_ID)
+
+
+class MemberWorkProfileBody(_Body):
+    """``MemberWorkProfile``: at least one field; capabilities are the person's own (D158)."""
+
+    capacity: int | None = Field(default=None, ge=1, le=50, strict=True)
+    capabilities: list[Annotated[str, Field(pattern=CAPABILITY)]] | None = Field(default=None, max_length=20)
+    base_version: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _something(self) -> MemberWorkProfileBody:
+        if not self.model_fields_set:
+            raise ValueError("set capacity, capabilities or both")
+        if self.capabilities is not None and len(set(self.capabilities)) != len(self.capabilities):
+            raise ValueError("each capability is listed once")
+        return self
+
+
+class AwayPeriodCreateBody(_Body):
+    starts_on: dt.date
+    ends_on: dt.date
+    note: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class MemberUpdateBody(_Body):
@@ -184,6 +228,7 @@ class DelegationCreateBody(_Body):
 
 
 class AgentUpdateBody(_Body):
+    capacity: int | None = Field(default=None, ge=1, le=20, strict=True)
     label: str | None = Field(default=None, min_length=0, max_length=80)
     capabilities: list[str] | None = Field(default=None, max_length=20)
     surfaces: list[str] | None = Field(default=None, max_length=20)
@@ -255,9 +300,49 @@ def organization_body(organization: Organization) -> Json:
     }
 
 
+def availability_body(found: Availability | None) -> Json | None:
+    if found is None:
+        return None
+    return {
+        "away": found.away,
+        "until": found.until.isoformat() if found.until is not None else None,
+        "next": {"starts_on": found.next[0].isoformat(), "ends_on": found.next[1].isoformat()}
+        if found.next is not None
+        else None,
+    }
+
+
+def profile_body(profile: MemberProfile, viewer: Principal | None = None) -> Json:
+    """A member with the capabilities and availability this reader may see (D152, H1): capabilities left out when
+    hidden, availability null."""
+    body = member_body(profile.member, viewer)
+    if profile.capabilities is not None:
+        body["capabilities"] = list(profile.capabilities)
+    body["availability"] = availability_body(profile.availability)
+    return body
+
+
+def away_period_body(period: AwayPeriod, member: Json, note: TextView | None, author: Json | None) -> Json:
+    """``AwayPeriod``: the note only when this reader may read it and it is not erased."""
+    shown = (
+        authored_text(note.body, author, limit=200)
+        if note is not None and note.body is not None and not note.erased
+        else None
+    )
+    return {
+        "id": encode("awy", period.id),
+        "member": member,
+        "starts_on": period.starts_on.isoformat(),
+        "ends_on": period.ends_on.isoformat(),
+        "note": shown,
+        "created_at": format_time(period.created_at),
+    }
+
+
 def member_body(member: Member, viewer: Principal | None = None) -> Json:
     sees_email = viewer is not None and (viewer.org_role is OrgRole.ADMIN or viewer.member_id == member.id)
     return {
+        "capacity": member.capacity,
         "id": encode("mbr", member.id),
         "kind": member.kind.value,
         "status": member.status.value,
@@ -351,6 +436,7 @@ def agent_body(agent: Agent, members: dict[uuid.UUID, Member]) -> Json:
         "version": agent.version,
         "capabilities": list(agent.capabilities),
         "surfaces": list(agent.surfaces),
+        "capacity": agent.capacity,
     }
 
 
@@ -414,6 +500,9 @@ def merge_preview_body(preview: MergePreview) -> Json:
 def approval_body(view: ApprovalView) -> Json:
     authorization = view.authorization
     return {
+        "state": view.state,
+        "used_at": _time(authorization.used_at),
+        "locked": authorization.locked,
         "user_code": authorization.user_code,
         "device_name": view.proposed_name,
         "platform": authorization.platform,

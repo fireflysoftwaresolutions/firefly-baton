@@ -1,0 +1,308 @@
+"""Teams, their leads and their members (R59.1, R59.2, R59.4, D143, D146; ADR 0045 decision 7).
+
+Who may do what:
+
+- **Create** a team: an admin with the admin scope (a console sign-in under 15 minutes old, or an admin token). It
+  names 1 to 20 leads, the creating admin by default.
+- **Rename**: an admin with the admin scope, or a lead of the team from the console session. **Archive**: an admin
+  with the admin scope; refused with 409 ``work-in-flight`` naming the projects while the team owns one that is not
+  archived.
+- **Membership** (add, promote, demote, remove): an admin with the admin scope, or a lead of the team from the
+  console with a sign-in under 15 minutes old. The team keeps at least one lead (409 ``last-lead``). A removal says
+  why (10 to 500 characters) and names who takes the member's open work, the caller by default; it is journaled with
+  the handoff, and ``TeamMemberRemoved`` lets the handoffs context move that work as one handoff in the same unit.
+
+A token an agent holds never changes a team: every write answers 403 ``person-required`` (renames and archives) or
+403 (membership) for it. Every change is journaled in the organization's chain and the member it concerns is told.
+Membership changes run under the team row's lock, so two concurrent demotions cannot leave a team without a lead.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from pyfly.container import service
+
+from baton_protocol.ids import encode
+from baton_server.identity.application.authentication import require_recent_sign_in, require_step_up
+from baton_server.identity.application.people import record, require_admin
+from baton_server.identity.application.ports import (
+    MemberNotices,
+    MemberRepository,
+    OrganizationRepository,
+    ProjectDirectory,
+    TeamRepository,
+)
+from baton_server.identity.domain.events import TeamMemberRemoved
+from baton_server.identity.domain.organization import Member, MemberKind, Organization
+from baton_server.identity.domain.teams import (
+    Team,
+    TeamMembership,
+    TeamRole,
+    membership_events,
+    removal_reason,
+    require_a_lead_remains,
+)
+from baton_server.journal.application.api import AsOf, Journal
+from baton_server.shared.kernel.assignment import Channel, channel_of
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import (
+    Forbidden,
+    NotFound,
+    PersonRequired,
+    TransitionNotAllowed,
+    ValidationFailed,
+    WorkInFlight,
+)
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.facts import FactPublisher
+from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.kernel.text import sanitize_inline
+from baton_server.shared.kernel.versions import require_version
+
+
+@dataclass(frozen=True, slots=True)
+class TeamView:
+    team: Team
+    members: tuple[TeamMembership, ...] = ()
+
+
+def _console_path(team_id: uuid.UUID) -> str:
+    return f"/teams/{encode('team', team_id)}"
+
+
+def _by_agent(principal: Principal) -> bool:
+    """A session, connector, delegated or service token: one an agent holds (R46.7)."""
+    return channel_of(principal) is Channel.AGENT
+
+
+@service
+class TeamService:
+    def __init__(
+        self,
+        teams: TeamRepository,
+        members: MemberRepository,
+        organizations: OrganizationRepository,
+        projects: ProjectDirectory,
+        notices: MemberNotices,
+        journal: Journal,
+        facts: FactPublisher,
+        clock: DatabaseClock,
+    ) -> None:
+        self._teams = teams
+        self._members = members
+        self._organizations = organizations
+        self._projects = projects
+        self._notices = notices
+        self._journal = journal
+        self._facts = facts
+        self._clock = clock
+
+    async def list(self, principal: Principal, page: PageRequest, *, moment: AsOf | None = None) -> Page[Team]:
+        return await self._teams.list(principal.org_id, page, moment=moment)
+
+    async def get(self, principal: Principal, team_id: uuid.UUID, *, moment: AsOf | None = None) -> TeamView:
+        team = await self._teams.get(principal.org_id, team_id, moment=moment)
+        if team is None:
+            raise NotFound("team")
+        return TeamView(team, tuple(await self._teams.members(principal.org_id, team_id, moment=moment)))
+
+    async def create(self, principal: Principal, *, name: str, leads: Sequence[uuid.UUID] | None = None) -> TeamView:
+        """createTeam: the leads, the creating admin by default, are active people (R59.1)."""
+        require_admin(principal)
+        now = await self._clock.now()
+        require_step_up(principal, now)
+        if leads is None:
+            if principal.member_id is None:
+                raise ValidationFailed("Name the team's leads.", errors=[("/leads", "required")])
+            leads = [principal.member_id]
+        chosen = list(dict.fromkeys(leads))
+        people = await self._members.get_many(principal.org_id, chosen) if chosen else {}
+        for index, lead in enumerate(chosen):
+            if not _active_person(people.get(lead)):
+                raise ValidationFailed("A lead is an active person.", errors=[(f"/leads/{index}", "not active")])
+        team, event = Team.create(org_id=principal.org_id, team_id=uuid7(), name=name, now=now, leads=chosen)
+        await self._teams.add(team)
+        for lead in chosen:
+            await self._teams.put_member(principal.org_id, TeamMembership(team.id, lead, TeamRole.LEAD))
+        await record(self._journal, principal, [event])
+        await self._tell(principal, [lead for lead in chosen if lead != principal.member_id], team, "lead")
+        return TeamView(team, tuple(await self._teams.members(principal.org_id, team.id)))
+
+    async def update(
+        self, principal: Principal, team_id: uuid.UUID, *, based_on: int | None, name: str | None, archived: bool | None
+    ) -> TeamView:
+        """updateTeam: an admin with the admin scope renames or archives; a lead renames from the console session;
+        archiving waits until no project of the team is active (409 ``work-in-flight``)."""
+        if _by_agent(principal):
+            raise PersonRequired(
+                "Rename or archive a team yourself, in the console.", console_path=_console_path(team_id)
+            )
+        team = await self._teams.lock(principal.org_id, team_id)
+        if team is None:
+            raise NotFound("team")
+        now = await self._clock.now()
+        if archived is not None:
+            require_step_up(principal, now)
+        elif not await self._may_rename(principal, team, now):
+            if principal.org_role is OrgRole.ADMIN:
+                require_step_up(principal, now)
+            raise Forbidden("An admin, or a lead of this team in the console, renames it.")
+        previous = team.version
+        require_version(previous, based_on)
+        if archived and not team.archived:
+            owned = await self._projects.team_projects(team.org_id, team.id)
+            active = [project for project in owned if not project.archived]
+            if active:
+                raise WorkInFlight(
+                    f"{team.name} owns projects that are not archived: archive or move them first.",
+                    projects=[encode("prj", project.id) for project in active],
+                )
+        organization = await self._organization(principal)
+        events = team.change(
+            now=now, name=name, archived=archived, default_team=team.id == organization.default_team_id
+        )
+        if team.version != previous:
+            await self._teams.save(team, previous)
+            await record(self._journal, principal, events)
+        return TeamView(team, tuple(await self._teams.members(principal.org_id, team.id)))
+
+    async def put_member(
+        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID, role: TeamRole
+    ) -> TeamMembership:
+        """addTeamMember: add, promote or demote; only active people join; the last lead stays (D143)."""
+        team = await self._authorized_team(principal, team_id)
+        current = await self._teams.members(principal.org_id, team.id)
+        before = next((m for m in current if m.member_id == member_id), None)
+        member = await self._members.get(principal.org_id, member_id)
+        if member is None:
+            raise NotFound("member")
+        if not _active_person(member):
+            raise TransitionNotAllowed("member", member.status.value, "join a team", [])
+        require_a_lead_remains(team, current, member_id, role)
+        membership = TeamMembership(team.id, member.id, role, before.added_at if before is not None else None)
+        events = membership_events(team.id, member.id, before, role)
+        if events:
+            await self._teams.put_member(principal.org_id, membership)
+            await record(self._journal, principal, events)
+            await self._tell(principal, [member.id], team, role.value)
+        return await self._teams.membership(principal.org_id, team.id, member.id) or membership
+
+    async def remove_member(
+        self,
+        principal: Principal,
+        team_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        reason: str | None,
+        work_to: uuid.UUID | None = None,
+    ) -> uuid.UUID:
+        """removeTeamMember: the reason, the last lead, and who takes the member's open work (the caller by default);
+        answers the handoff's id. The work in the team's projects moves as that one handoff (D146)."""
+        text = removal_reason(reason)
+        team = await self._authorized_team(principal, team_id)
+        current = await self._teams.members(principal.org_id, team.id)
+        before = next((m for m in current if m.member_id == member_id), None)
+        if before is None:
+            raise NotFound("team member")
+        require_a_lead_remains(team, current, member_id, None)
+        receiver = await self._receiver(principal, member_id, work_to)
+        handoff_id = uuid7()
+        projects = tuple(project.id for project in await self._projects.team_projects(team.org_id, team.id))
+        await self._teams.remove_member(principal.org_id, team.id, member_id)
+        reason_field = TextField("reason", text, principal.member_id)
+        await record(
+            self._journal,
+            principal,
+            membership_events(team.id, member_id, before, None, handoff_id=handoff_id, reason=reason_field),
+        )
+        await self._facts.publish(
+            TeamMemberRemoved(
+                org_id=team.org_id,
+                team_id=team.id,
+                member_id=member_id,
+                work_to=receiver,
+                handoff_id=handoff_id,
+                project_ids=projects,
+            )
+        )
+        if member_id != principal.member_id:
+            await self._notices.tell(
+                team.org_id,
+                [member_id],
+                summary=f"You left the team {sanitize_inline(team.name)}; your open work there was handed over.",
+                ref_type="team",
+                ref_id=encode("team", team.id),
+            )
+        return handoff_id
+
+    async def _receiver(self, principal: Principal, member_id: uuid.UUID, work_to: uuid.UUID | None) -> uuid.UUID:
+        """Who takes the work: an active person other than the one leaving, the caller by default."""
+        chosen = work_to if work_to is not None else principal.member_id
+        if chosen is None:
+            raise ValidationFailed("Name who takes the member's open work.", errors=[("/work_to", "required")])
+        receiver = await self._members.get(principal.org_id, chosen)
+        if not _active_person(receiver) or chosen == member_id:
+            raise ValidationFailed(
+                "The open work goes to another active person.", errors=[("/work_to", "not an active person")]
+            )
+        return chosen
+
+    async def _authorized_team(self, principal: Principal, team_id: uuid.UUID) -> Team:
+        """The team, locked, after the membership rights (D143): an admin with the admin scope changes any team; a
+        lead of this team changes its members from the console with a sign-in under 15 minutes old; never a token
+        an agent holds."""
+        team = await self._teams.lock(principal.org_id, team_id)
+        if team is None:
+            raise NotFound("team")
+        if team.archived:
+            raise TransitionNotAllowed("team", "archived", "change its members", [])
+        now = await self._clock.now()
+        if principal.org_role is OrgRole.ADMIN and principal.stepped_up(now):
+            return team
+        lead = await self._leads(principal, team.id)
+        if lead and not _by_agent(principal) and principal.console_session_id is not None:
+            require_recent_sign_in(principal, now)
+            return team
+        if principal.org_role is OrgRole.ADMIN:
+            require_step_up(principal, now)
+        if lead:
+            raise Forbidden("A team lead changes the team's members in the console.")
+        raise Forbidden("Only an admin or a lead of this team changes its members.")
+
+    async def _may_rename(self, principal: Principal, team: Team, now: dt.datetime) -> bool:
+        if principal.org_role is OrgRole.ADMIN and principal.stepped_up(now):
+            return True
+        return principal.console_session_id is not None and await self._leads(principal, team.id)
+
+    async def _leads(self, principal: Principal, team_id: uuid.UUID) -> bool:
+        if principal.member_id is None:
+            return False
+        membership = await self._teams.membership(principal.org_id, team_id, principal.member_id)
+        return membership is not None and membership.role is TeamRole.LEAD
+
+    async def _tell(self, principal: Principal, member_ids: Sequence[uuid.UUID], team: Team, role: str) -> None:
+        told = [member_id for member_id in member_ids if member_id != principal.member_id]
+        if told:
+            await self._notices.tell(
+                team.org_id,
+                told,
+                summary=f"You are now a {role} of the team {sanitize_inline(team.name)}.",
+                ref_type="team",
+                ref_id=encode("team", team.id),
+            )
+
+    async def _organization(self, principal: Principal) -> Organization:
+        organization = await self._organizations.get(principal.org_id)
+        if organization is None:
+            raise NotFound("organization")
+        return organization
+
+
+def _active_person(member: Member | None) -> bool:
+    return member is not None and member.active and member.kind is MemberKind.PERSON

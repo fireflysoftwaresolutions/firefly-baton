@@ -1,0 +1,104 @@
+"""Reads of state with their journal position, now or ``as_of`` a past moment (R51, ADR 0036), for every context.
+
+A controller passes the ``as_of`` query parameter through :func:`parse_as_of` and runs its query inside
+:meth:`StateReads.read`. The read runs in one ``REPEATABLE READ READ ONLY`` unit (the query handler's own
+``@transactional`` joins it), so the state and the position it answers come from one snapshot:
+
+- without ``as_of``, the unit reads the organization's head first and the query reads the present (``moment`` is
+  ``None``); the answer carries ``Baton-Journal-Position: <head>``;
+- with ``as_of``, the journal resolves the moment in that unit (a position, or a time that resolves to the greatest
+  position committed at or before it; 422 ``as-of-in-future`` or ``as-of-before-retention`` otherwise) and the query
+  reads the tracked tables as of it through the persistence layer's ``AsOfReader``; the answer carries
+  ``Baton-Journal-Position: <position>`` and ``Baton-As-Of: <its commit time>``.
+
+``ReadAt.headers()`` renders both headers. The query receives the resolved moment (the journal's ``AsOf``: position,
+commit time and head) and passes it to its repositories' ``moment`` keyword; a repository that keeps no versions
+refuses it.
+
+Example::
+
+    found, at = await reads.read(principal, parse_as_of(as_of), lambda moment: ask(queries, GetTeam(..., moment)))
+    return JSONResponse(team_body(found), headers=at.headers())
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Final
+
+from pyfly.container import component
+from pyfly.data.transaction import Isolation, TransactionTemplate
+
+from baton_protocol.canonical import format_time
+from baton_server.journal.application.api import AsOf, Journal
+from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.principal import Principal
+
+AS_OF_PARAMETER: Final = "as_of"
+JOURNAL_POSITION_HEADER: Final = "Baton-Journal-Position"
+AS_OF_HEADER: Final = "Baton-As-Of"
+
+_POSITION = re.compile(r"^[1-9][0-9]{0,18}$")
+_TIME = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$")
+_POSITION_MAX: Final = 2**63 - 1
+
+
+def parse_as_of(value: str | None) -> int | dt.datetime | None:
+    """The contract's ``AsOf``: a journal position (1 to 2^63 - 1) or an RFC 3339 time with its offset; 422
+    ``validation`` on ``/query/as_of`` otherwise."""
+    if value is None:
+        return None
+    if _POSITION.match(value):
+        position = int(value)
+        if position <= _POSITION_MAX:
+            return position
+    elif _TIME.match(value):
+        try:
+            return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    raise ValidationFailed(
+        "as_of is a journal position or an RFC 3339 time with its offset.",
+        errors=[(f"/query/{AS_OF_PARAMETER}", "a position or a time")],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ReadAt:
+    """Where a read stands in the journal: the position it reflects and, for ``as_of``, that position's commit
+    time."""
+
+    position: int
+    as_of: dt.datetime | None = None
+
+    def headers(self) -> dict[str, str]:
+        found = {JOURNAL_POSITION_HEADER: str(self.position)}
+        if self.as_of is not None:
+            found[AS_OF_HEADER] = format_time(self.as_of)
+        return found
+
+
+@component
+class StateReads:
+    def __init__(self, journal: Journal) -> None:
+        self._journal = journal
+
+    async def read[T](
+        self,
+        principal: Principal,
+        as_of: int | dt.datetime | None,
+        query: Callable[[AsOf | None], Awaitable[T]],
+    ) -> tuple[T, ReadAt]:
+        """Run ``query`` in one ``REPEATABLE READ READ ONLY`` unit with the moment it reads at (``None`` for now)."""
+
+        async def unit() -> tuple[T, ReadAt]:
+            if as_of is None:
+                head = await self._journal.head(principal.org_id)
+                return await query(None), ReadAt(head)
+            moment = await self._journal.resolve_as_of(principal.org_id, as_of)
+            return await query(moment), ReadAt(moment.position, moment.committed_at)
+
+        return await TransactionTemplate(isolation=Isolation.REPEATABLE_READ, read_only=True).execute(unit)

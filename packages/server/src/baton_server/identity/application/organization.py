@@ -23,11 +23,11 @@ from baton_server.identity.application.ports import (
 from baton_server.identity.domain.devices import Agent
 from baton_server.identity.domain.organization import MemberStatus, Organization, require_bootstrap_allowed
 from baton_server.identity.domain.teams import Invitation, Team, TeamRole
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
-from baton_server.shared.kernel.events import ChainRef
+from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
@@ -76,8 +76,8 @@ class OrganizationService:
         self._journal = journal
         self._clock = clock
 
-    async def get(self, principal: Principal) -> Organization:
-        organization = await self._organizations.get(principal.org_id)
+    async def get(self, principal: Principal, *, moment: AsOf | None = None) -> Organization:
+        organization = await self._organizations.get(principal.org_id, moment=moment)
         if organization is None:
             raise NotFound("organization")
         return organization
@@ -133,7 +133,9 @@ class OrganizationService:
         admin_subject: str,
         allow_additional: bool = False,
     ) -> tuple[Organization, Invitation]:
-        """``baton-server bootstrap``: the organization ``org_id``, its default team and a single-use admin binding.
+        """``baton-server bootstrap``: the organization ``org_id``, its default team and a single-use admin binding,
+        each journaled (``org.created``, ``team.created``, ``member.invited``; the binding's issuer and subject stay out
+        of the entry).
 
         The caller binds ``org_id`` as the transaction's organization before the unit begins, so the inserts pass
         row-level security."""
@@ -158,7 +160,14 @@ class OrganizationService:
             team_role=TeamRole.LEAD,
         )
         await self._invitations.add(invitation)
-        await self._journal.record(org_id, ChainRef.organization(org_id), events, Attribution.system(org_id))
+        writes = [
+            *events,
+            EntryDraft("team.created", "team", team_id, {"name": "Everyone"}),
+            EntryDraft(
+                "member.invited", "invitation", invitation.id, {"org_role": OrgRole.ADMIN.value, "team": str(team_id)}
+            ),
+        ]
+        await self._journal.record(org_id, ChainRef.organization(org_id), writes, Attribution.system(org_id))
         return organization, invitation
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, MemberSummary]:

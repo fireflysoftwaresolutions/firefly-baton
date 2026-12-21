@@ -1,0 +1,251 @@
+"""Teams with leads (R59.1, R59.2, R59.4, D143, D146): who creates, renames, archives and changes the members of a
+team, the last lead, and a removal's reason and handoff."""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_protocol.problems import ProblemType
+from baton_server.identity.application.ports import TeamProject
+from baton_server.identity.domain.events import TeamMemberRemoved
+from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
+from baton_server.identity.domain.teams import Team, TeamMembership, TeamRole
+from baton_server.identity.domain.tokens import TokenKind
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Forbidden, LastLead, PersonRequired, ValidationFailed, WorkInFlight
+from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
+from packages.server.tests.unit.identity.test_identity_access import BEA, Directory
+from packages.server.tests.unit.identity.test_identity_services import ANA, ORG
+from packages.server.tests.unit.shared.clock import START
+
+CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
+FRESH = dt.timedelta(minutes=1)
+STALE = dt.timedelta(minutes=20)
+REASON = "moved to the data team in May"
+
+
+def _world() -> tuple[Directory, Team]:
+    """Ana leads Research; Bea is a member; Carl is an active person outside it."""
+    world = Directory()
+    world.state.members[CARL] = Member(ORG, CARL, MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.MEMBER, "Carl", START)
+    team = Team(ORG, uuid.uuid4(), "Research", START)
+    world.state.teams[team.id] = team
+    world.state.memberships[(team.id, ANA)] = TeamMembership(team.id, ANA, TeamRole.LEAD, START)
+    world.state.memberships[(team.id, BEA)] = TeamMembership(team.id, BEA, TeamRole.MEMBER, START)
+    return world, team
+
+
+def _agent(principal: Principal) -> Principal:
+    """The same person through a session token their agent holds."""
+    return dataclasses.replace(
+        principal,
+        console_session_id=None,
+        token_kind=TokenKind.SESSION.value,
+        trust=TrustLevel.DEVICE_HOOK,
+        surface=Surface.LOCAL,
+    )
+
+
+def _entries(world: Directory, entry_type: str) -> list[dict[str, object]]:
+    return [
+        dict(entry.payload)
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == entry_type
+    ]
+
+
+# -- creating and changing a team ------------------------------------------------------------------------------------
+
+
+async def test_a_new_team_is_led_by_the_creating_admin_unless_it_names_its_leads() -> None:
+    world, _ = _world()
+    admin = world.as_member(BEA, OrgRole.ADMIN, signed_in=FRESH)
+
+    mine = await world.team_service.create(admin, name="Writing")
+    named = await world.team_service.create(admin, name="Data", leads=[CARL, ANA])
+
+    assert [(m.member_id, m.role) for m in mine.members] == [(BEA, TeamRole.LEAD)]
+    assert {(m.member_id, m.role) for m in named.members} == {(CARL, TeamRole.LEAD), (ANA, TeamRole.LEAD)}
+    assert _entries(world, "team.created")[1] == {"name": "Data", "leads": sorted([str(ANA), str(CARL)])}
+    assert {member for member, _ in world.notices.told} == {CARL, ANA}
+
+
+async def test_a_team_is_created_only_by_an_admin_signed_in_recently_with_active_leads() -> None:
+    world, _ = _world()
+    world.state.members[CARL].status = MemberStatus.DEACTIVATED
+
+    with pytest.raises(Forbidden) as stale:
+        await world.team_service.create(world.as_member(BEA, OrgRole.ADMIN, signed_in=STALE), name="Writing")
+    with pytest.raises(ValidationFailed) as inactive:
+        await world.team_service.create(
+            world.as_member(BEA, OrgRole.ADMIN, signed_in=FRESH), name="Writing", leads=[CARL]
+        )
+
+    assert stale.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+    assert inactive.value.extensions["errors"] == [{"pointer": "/leads/0", "message": "not active"}]
+
+
+async def test_a_lead_renames_the_team_from_the_console_but_never_archives_it() -> None:
+    world, team = _world()
+    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=3))
+
+    renamed = await world.team_service.update(lead, team.id, based_on=1, name="Desk research", archived=None)
+    with pytest.raises(Forbidden):
+        await world.team_service.update(lead, team.id, based_on=renamed.team.version, name=None, archived=True)
+    with pytest.raises(Forbidden):
+        await world.team_service.update(
+            world.as_member(BEA, OrgRole.MEMBER, signed_in=FRESH), team.id, based_on=None, name="Mine", archived=None
+        )
+
+    assert renamed.team.name == "Desk research"
+    assert _entries(world, "team.renamed") == [{"name": "Desk research"}]
+
+
+async def test_an_agent_token_never_renames_or_archives_a_team() -> None:
+    world, team = _world()
+    admin = world.as_member(ANA, OrgRole.ADMIN, signed_in=FRESH)
+
+    with pytest.raises(PersonRequired) as refused:
+        await world.team_service.update(_agent(admin), team.id, based_on=1, name="Hijacked", archived=None)
+
+    assert refused.value.extensions["how"]["console_path"].startswith("/teams/team_")
+    assert world.state.teams[team.id].name == "Research"
+
+
+async def test_archiving_a_team_waits_until_none_of_its_projects_is_active_and_names_them() -> None:
+    world, team = _world()
+    active, done = uuid.uuid4(), uuid.uuid4()
+    world.projects.owned[team.id] = [
+        TeamProject(active, "acme/market-study", False),
+        TeamProject(done, "acme/old", True),
+    ]
+    admin = world.as_member(BEA, OrgRole.ADMIN, signed_in=FRESH)
+
+    with pytest.raises(WorkInFlight) as refused:
+        await world.team_service.update(admin, team.id, based_on=1, name=None, archived=True)
+    assert not world.state.teams[team.id].archived
+    world.projects.owned[team.id] = [TeamProject(done, "acme/old", True)]
+    archived = await world.team_service.update(admin, team.id, based_on=1, name=None, archived=True)
+
+    from baton_protocol.ids import encode
+
+    assert refused.value.extensions["blocking"] == {"projects": [encode("prj", active)]}
+    assert archived.team.archived
+
+
+async def test_an_admin_whose_sign_in_is_old_does_not_archive_a_team() -> None:
+    world, team = _world()
+
+    with pytest.raises(Forbidden) as stale:
+        await world.team_service.update(
+            world.as_member(BEA, OrgRole.ADMIN, signed_in=STALE), team.id, based_on=1, name=None, archived=True
+        )
+
+    assert stale.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+
+
+# -- membership and the last lead -------------------------------------------------------------------------------------
+
+
+async def test_a_lead_promotes_and_demotes_from_the_console_with_a_recent_sign_in() -> None:
+    world, team = _world()
+    fresh = world.as_member(ANA, OrgRole.MEMBER, signed_in=FRESH)
+    stale = world.as_member(ANA, OrgRole.MEMBER, signed_in=STALE)
+
+    with pytest.raises(Forbidden) as old:
+        await world.team_service.put_member(stale, team.id, BEA, TeamRole.LEAD)
+    promoted = await world.team_service.put_member(fresh, team.id, BEA, TeamRole.LEAD)
+    demoted = await world.team_service.put_member(fresh, team.id, ANA, TeamRole.MEMBER)
+
+    assert old.value.slug is ProblemType.RECENT_SIGN_IN_REQUIRED
+    assert (promoted.role, demoted.role) == (TeamRole.LEAD, TeamRole.MEMBER)
+    assert (BEA, "You are now a lead of the team Research.") in world.notices.told
+
+
+async def test_the_last_lead_is_neither_demoted_nor_removed() -> None:
+    world, team = _world()
+    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=FRESH)
+
+    with pytest.raises(LastLead) as demoted:
+        await world.team_service.put_member(lead, team.id, ANA, TeamRole.MEMBER)
+    with pytest.raises(LastLead):
+        await world.team_service.remove_member(lead, team.id, ANA, reason=REASON, work_to=BEA)
+
+    assert demoted.value.slug is ProblemType.LAST_LEAD
+    assert demoted.value.detail == "Research needs at least one lead."
+    assert world.state.memberships[(team.id, ANA)].role is TeamRole.LEAD
+
+
+async def test_an_agent_token_of_a_lead_changes_no_member() -> None:
+    world, team = _world()
+    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=FRESH)
+
+    with pytest.raises(Forbidden):
+        await world.team_service.put_member(_agent(lead), team.id, CARL, TeamRole.MEMBER)
+    with pytest.raises(Forbidden):
+        await world.team_service.remove_member(_agent(lead), team.id, BEA, reason=REASON)
+
+    assert (team.id, CARL) not in world.state.memberships
+    assert (team.id, BEA) in world.state.memberships
+
+
+# -- removal -----------------------------------------------------------------------------------------------------------
+
+
+async def test_a_removal_says_why_and_hands_the_open_work_to_the_caller_by_default() -> None:
+    world, team = _world()
+    project = uuid.uuid4()
+    world.projects.owned[team.id] = [TeamProject(project, "acme/market-study", False)]
+    seen: list[TeamMemberRemoved] = []
+
+    async def capture(fact: TeamMemberRemoved) -> None:
+        seen.append(fact)
+
+    world.facts.subscribe(TeamMemberRemoved, capture)
+    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=FRESH)
+
+    handoff = await world.team_service.remove_member(lead, team.id, BEA, reason=REASON)
+
+    (fact,) = seen
+    assert (fact.member_id, fact.work_to, fact.handoff_id, fact.project_ids) == (BEA, ANA, handoff, (project,))
+    assert _entries(world, "team.member_removed") == [{"member": str(BEA), "handoff": str(handoff)}]
+    (entry,) = [
+        entry for entries in world.journal_store.entries_by_chain.values() for entry in entries
+        if entry.type == "team.member_removed"
+    ]  # fmt: skip
+    assert REASON not in str(entry.payload)
+    assert [field for field, _, _ in entry.text_refs] == ["reason"]
+    assert (team.id, BEA) not in world.state.memberships
+    assert [member for member, _ in world.notices.told] == [BEA]
+
+
+async def test_a_removal_without_a_reason_of_ten_characters_changes_nothing() -> None:
+    world, team = _world()
+    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=FRESH)
+
+    with pytest.raises(ValidationFailed) as short:
+        await world.team_service.remove_member(lead, team.id, BEA, reason="left")
+    with pytest.raises(ValidationFailed) as missing:
+        await world.team_service.remove_member(lead, team.id, BEA, reason=None)
+
+    assert short.value.slug is missing.value.slug is ProblemType.REASON_REQUIRED
+    assert (team.id, BEA) in world.state.memberships
+
+
+async def test_the_open_work_goes_to_another_active_person() -> None:
+    world, team = _world()
+    world.state.members[CARL].status = MemberStatus.DEACTIVATED
+    admin = world.as_member(ANA, OrgRole.ADMIN, signed_in=FRESH)
+
+    with pytest.raises(ValidationFailed) as to_self:
+        await world.team_service.remove_member(admin, team.id, BEA, reason=REASON, work_to=BEA)
+    with pytest.raises(ValidationFailed) as to_inactive:
+        await world.team_service.remove_member(admin, team.id, BEA, reason=REASON, work_to=CARL)
+
+    assert to_self.value.extensions["errors"] == to_inactive.value.extensions["errors"]
+    assert (team.id, BEA) in world.state.memberships

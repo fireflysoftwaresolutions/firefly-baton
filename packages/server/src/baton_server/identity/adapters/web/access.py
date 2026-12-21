@@ -254,7 +254,9 @@ class DeviceController:
         if_match: Header[str | None] = None,
     ) -> Response:
         if not body.model_fields_set:
-            raise ValidationFailed("Change at least one of label, capabilities and surfaces.", errors=[("", "empty")])
+            raise ValidationFailed(
+                "Change at least one of capacity, label, capabilities and surfaces.", errors=[("", "empty")]
+            )
         principal = current_principal()
         command = UpdateAgent(
             principal,
@@ -263,6 +265,7 @@ class DeviceController:
             label=body.label,
             capabilities=tuple(body.capabilities) if body.capabilities is not None else None,
             surfaces=tuple(body.surfaces) if body.surfaces is not None else None,
+            capacity=body.capacity,
         )
         known = await self._identity.references(
             principal.org_id, members=[principal.member_id] if principal.member_id else []

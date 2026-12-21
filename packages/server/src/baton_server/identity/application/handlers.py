@@ -30,6 +30,7 @@ from baton_server.identity.application.device_login import (
 )
 from baton_server.identity.application.devices import DeviceService
 from baton_server.identity.application.messages import (
+    AddAwayPeriod,
     AddTeamMember,
     ApproveDevice,
     CompleteConsoleLogin,
@@ -50,6 +51,7 @@ from baton_server.identity.application.messages import (
     GetOrganization,
     GetTeam,
     ListAgents,
+    ListAwayPeriods,
     ListDelegations,
     ListDevices,
     ListInvitations,
@@ -62,12 +64,14 @@ from baton_server.identity.application.messages import (
     PreviewMemberMerge,
     ReactivateMember,
     ReissueToken,
+    RemoveAwayPeriod,
     RemoveTeamMember,
     RequestDeviceCode,
     RevokeDelegation,
     RevokeDevice,
     RevokeToken,
     RotateToken,
+    SetMemberWork,
     StartConsoleLogin,
     UpdateAgent,
     UpdateDevice,
@@ -78,13 +82,7 @@ from baton_server.identity.application.messages import (
     UpdateTeam,
 )
 from baton_server.identity.application.organization import OrganizationService
-from baton_server.identity.application.people import (
-    InvitationService,
-    MemberService,
-    MergePreview,
-    TeamService,
-    TeamView,
-)
+from baton_server.identity.application.people import InvitationService, MemberService, MergePreview
 from baton_server.identity.application.ports import (
     AgentRepository,
     ConsoleSessionStore,
@@ -92,15 +90,19 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     OrganizationRepository,
 )
+from baton_server.identity.application.teams import TeamService, TeamView
 from baton_server.identity.application.tokens import TokenSecret, TokenService
 from baton_server.identity.application.views import ApprovalView, MeView, SignedInView
+from baton_server.identity.application.work_profiles import AwayPeriods, MemberProfile, WorkProfileService
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
+from baton_server.identity.domain.availability import AwayPeriod
 from baton_server.identity.domain.console import IdTokenClaims, secret_hash
 from baton_server.identity.domain.device_login import PollAnswer, hash_device_code
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import Token
+from baton_server.journal.application.api import TextView
 from baton_server.shared.kernel.errors import Forbidden, NotFound, Unauthorized
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import OrgRole, Principal
@@ -168,7 +170,7 @@ class GetOrganizationHandler(QueryHandler[GetOrganization, Organization]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetOrganization) -> Organization:
-        return await self._organizations.get(query.principal)
+        return await self._organizations.get(query.principal, moment=query.moment)
 
 
 @command_handler
@@ -209,7 +211,7 @@ class ListTeamsHandler(QueryHandler[ListTeams, Page[Team]]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: ListTeams) -> Page[Team]:
-        return await self._teams.list(query.principal, query.page)
+        return await self._teams.list(query.principal, query.page, moment=query.moment)
 
 
 @query_handler
@@ -221,7 +223,7 @@ class GetTeamHandler(QueryHandler[GetTeam, TeamView]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetTeam) -> TeamView:
-        return await self._teams.get(query.principal, query.team_id)
+        return await self._teams.get(query.principal, query.team_id, moment=query.moment)
 
 
 @command_handler
@@ -233,7 +235,7 @@ class CreateTeamHandler(CommandHandler[CreateTeam, TeamView]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: CreateTeam) -> TeamView:
-        return await self._teams.create(command.principal, name=command.name)
+        return await self._teams.create(command.principal, name=command.name, leads=command.leads)
 
 
 @command_handler
@@ -264,14 +266,16 @@ class AddTeamMemberHandler(CommandHandler[AddTeamMember, TeamMembership]):
 
 @command_handler
 @service
-class RemoveTeamMemberHandler(CommandHandler[RemoveTeamMember, None]):
+class RemoveTeamMemberHandler(CommandHandler[RemoveTeamMember, uuid.UUID]):
     def __init__(self, teams: TeamService) -> None:
         super().__init__()
         self._teams = teams
 
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def do_handle(self, command: RemoveTeamMember) -> None:
-        await self._teams.remove_member(command.principal, command.team_id, command.member_id)
+    async def do_handle(self, command: RemoveTeamMember) -> uuid.UUID:
+        return await self._teams.remove_member(
+            command.principal, command.team_id, command.member_id, reason=command.reason, work_to=command.work_to
+        )
 
 
 # -- members and invitations -----------------------------------------------------------------------------------------
@@ -279,28 +283,99 @@ class RemoveTeamMemberHandler(CommandHandler[RemoveTeamMember, None]):
 
 @query_handler
 @service
-class ListMembersHandler(QueryHandler[ListMembers, Page[Member]]):
-    def __init__(self, members: MemberService) -> None:
+class ListMembersHandler(QueryHandler[ListMembers, Page[MemberProfile]]):
+    def __init__(self, members: MemberService, profiles: WorkProfileService) -> None:
         super().__init__()
         self._members = members
+        self._profiles = profiles
 
     @transactional(read_only=True)
-    async def do_handle(self, query: ListMembers) -> Page[Member]:
-        return await self._members.list(
-            query.principal, query.page, status=query.status, team_id=query.team_id, name_prefix=query.name_prefix
+    async def do_handle(self, query: ListMembers) -> Page[MemberProfile]:
+        page = await self._members.list(
+            query.principal,
+            query.page,
+            status=query.status,
+            team_id=query.team_id,
+            name_prefix=query.name_prefix,
+            moment=query.moment,
+        )
+        return Page(await self._profiles.profiles(query.principal, page.items, moment=query.moment), page.next_cursor)
+
+
+@query_handler
+@service
+class GetMemberHandler(QueryHandler[GetMember, MemberProfile]):
+    def __init__(self, members: MemberService, profiles: WorkProfileService) -> None:
+        super().__init__()
+        self._members = members
+        self._profiles = profiles
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: GetMember) -> MemberProfile:
+        member = await self._members.get(query.principal, query.member_id, moment=query.moment)
+        return await self._profiles.profile(query.principal, member, moment=query.moment)
+
+
+@command_handler
+@service
+class SetMemberWorkHandler(CommandHandler[SetMemberWork, MemberProfile]):
+    def __init__(self, profiles: WorkProfileService) -> None:
+        super().__init__()
+        self._profiles = profiles
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: SetMemberWork) -> MemberProfile:
+        return await self._profiles.set_work(
+            command.principal,
+            command.member_id,
+            based_on=command.based_on,
+            capacity=command.capacity,
+            capabilities=command.capabilities,
         )
 
 
 @query_handler
 @service
-class GetMemberHandler(QueryHandler[GetMember, Member]):
-    def __init__(self, members: MemberService) -> None:
+class ListAwayPeriodsHandler(QueryHandler[ListAwayPeriods, AwayPeriods]):
+    def __init__(self, profiles: WorkProfileService) -> None:
         super().__init__()
-        self._members = members
+        self._profiles = profiles
 
     @transactional(read_only=True)
-    async def do_handle(self, query: GetMember) -> Member:
-        return await self._members.get(query.principal, query.member_id)
+    async def do_handle(self, query: ListAwayPeriods) -> AwayPeriods:
+        return await self._profiles.list_away(
+            query.principal, query.member_id, query.page, from_day=query.from_day, moment=query.moment
+        )
+
+
+@command_handler
+@service
+class AddAwayPeriodHandler(CommandHandler[AddAwayPeriod, tuple[AwayPeriod, TextView | None]]):
+    def __init__(self, profiles: WorkProfileService) -> None:
+        super().__init__()
+        self._profiles = profiles
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: AddAwayPeriod) -> tuple[AwayPeriod, TextView | None]:
+        return await self._profiles.add_away(
+            command.principal,
+            command.member_id,
+            starts_on=command.starts_on,
+            ends_on=command.ends_on,
+            note=command.note,
+        )
+
+
+@command_handler
+@service
+class RemoveAwayPeriodHandler(CommandHandler[RemoveAwayPeriod, None]):
+    def __init__(self, profiles: WorkProfileService) -> None:
+        super().__init__()
+        self._profiles = profiles
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: RemoveAwayPeriod) -> None:
+        await self._profiles.remove_away(command.principal, command.member_id, command.period_id)
 
 
 @command_handler
@@ -584,6 +659,7 @@ class UpdateAgentHandler(CommandHandler[UpdateAgent, Agent]):
             label=command.label,
             capabilities=list(command.capabilities) if command.capabilities is not None else None,
             surfaces=list(command.surfaces) if command.surfaces is not None else None,
+            capacity=command.capacity,
         )
 
 
@@ -764,8 +840,7 @@ class GetDeviceApprovalHandler(QueryHandler[GetDeviceApproval, ApprovalView]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetDeviceApproval) -> ApprovalView:
-        authorization, reused, proposed = await self._logins.approval_view(query.principal, query.user_code)
-        return ApprovalView(authorization, proposed, reused)
+        return await self._logins.approval_view(query.principal, query.user_code)
 
 
 @command_handler

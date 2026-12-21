@@ -16,7 +16,8 @@ from baton_server.identity.application.authentication import console_principal, 
 from baton_server.identity.application.devices import DeviceService
 from baton_server.identity.application.history import HistoryAccess
 from baton_server.identity.application.outbound import ClientNetwork
-from baton_server.identity.application.people import InvitationService, MemberService, TeamService
+from baton_server.identity.application.people import InvitationService, MemberService
+from baton_server.identity.application.teams import TeamService
 from baton_server.identity.domain.accounts import ServiceAccount
 from baton_server.identity.domain.console import ConsoleSession, IdTokenClaims, check_id_token, signed_in_at
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device
@@ -43,6 +44,8 @@ from packages.server.tests.unit.identity.fakes import (
     ConsoleSessions,
     Delegations,
     Invitations,
+    Notices,
+    Projects,
     References,
     ServiceAccounts,
     Teams,
@@ -81,7 +84,18 @@ class Directory(World):
             self.facts,
             self.clock,
         )
-        self.team_service = TeamService(self.teams, self.members, self.organizations, self.journal, self.clock)
+        self.projects = Projects()
+        self.notices = Notices()
+        self.team_service = TeamService(
+            self.teams,
+            self.members,
+            self.organizations,
+            self.projects,
+            self.notices,
+            self.journal,
+            self.facts,
+            self.clock,
+        )
         self.invitation_service = InvitationService(Invitations(self.state), self.teams, self.journal, self.clock)
         self.device_service = DeviceService(
             self.devices,
@@ -547,7 +561,7 @@ def _team_with_lead(world: Directory) -> Team:
 async def test_a_team_lead_acts_on_their_team_only_from_the_console() -> None:
     world = Directory()
     team = _team_with_lead(world)
-    console = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
+    console = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(minutes=1))
     agent = dataclasses.replace(console, surface=Surface.LOCAL, trust=TrustLevel.DEVICE_HOOK, console_session_id=None)
 
     with pytest.raises(Forbidden, match="console"):
@@ -572,19 +586,6 @@ async def test_an_admin_changes_any_team_after_a_fresh_sign_in_only() -> None:
     assert made.role is TeamRole.LEAD
 
 
-async def test_a_lead_may_leave_their_team_but_not_remove_another_lead() -> None:
-    world = Directory()
-    team = _team_with_lead(world)
-    world.state.memberships[(team.id, BEA)] = TeamMembership(team.id, BEA, TeamRole.LEAD, START)
-    ana = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
-
-    with pytest.raises(Forbidden, match="lead"):
-        await world.team_service.remove_member(ana, team.id, BEA)
-    await world.team_service.remove_member(ana, team.id, ANA)
-
-    assert (team.id, ANA) not in world.state.memberships
-
-
 async def test_archived_teams_and_inactive_people_answer_409() -> None:
     world = Directory()
     team = _team_with_lead(world)
@@ -596,21 +597,6 @@ async def test_archived_teams_and_inactive_people_answer_409() -> None:
     team.archived_at = START
     with pytest.raises(TransitionNotAllowed):
         await world.team_service.put_member(admin, team.id, BEA, TeamRole.MEMBER)
-
-
-async def test_a_team_lead_adds_members_but_never_makes_a_lead() -> None:
-    world = Directory()
-    team = Team(ORG, uuid.uuid4(), "Core", START)
-    world.state.teams[team.id] = team
-    world.state.memberships[(team.id, ANA)] = TeamMembership(team.id, ANA, TeamRole.LEAD, START)
-    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
-    added = await world.team_service.put_member(lead, team.id, BEA, TeamRole.MEMBER)
-    assert added.role is TeamRole.MEMBER
-    with pytest.raises(Forbidden, match="lead"):
-        await world.team_service.put_member(lead, team.id, BEA, TeamRole.LEAD)
-    outsider = world.as_member(BEA, OrgRole.MEMBER, signed_in=dt.timedelta(hours=1))
-    with pytest.raises(Forbidden):
-        await world.team_service.remove_member(outsider, team.id, ANA)
 
 
 async def test_inviting_an_admin_needs_step_up_and_the_journal_never_holds_the_email() -> None:
