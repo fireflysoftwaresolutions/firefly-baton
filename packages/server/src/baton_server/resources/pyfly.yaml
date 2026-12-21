@@ -1,0 +1,112 @@
+# The baton server's configuration (ADR 0028). Every key can be set from the environment as PYFLY_<KEY>
+# (baton.public-url from PYFLY_BATON_PUBLIC_URL, pyfly.data.relational.url from PYFLY_DATA_RELATIONAL_URL), and
+# PYFLY_PROFILES_ACTIVE picks the profile: pyfly-dev.yaml, pyfly-test.yaml or pyfly-prod.yaml.
+pyfly:
+  app:
+    name: "firefly baton"
+    description: "The live ledger for people and their AI agents"
+  profiles:
+    active: "prod"
+  banner:
+    mode: "OFF"
+  server:
+    host: "0.0.0.0"
+    port: 8080
+    # Uvicorn on asyncio: the server runs on Linux, macOS and Windows (ADR 0022); no uvloop requirement.
+    type: "uvicorn"
+    event-loop: "asyncio"
+    graceful-timeout: 30
+  web:
+    # baton's problem advice renders the contract's RFC 9457 problems; pyfly's problem mode writes about:blank.
+    problem-details:
+      enabled: false
+    request-logging:
+      enabled: true
+    json:
+      exclude-none: false
+  # The actuator answers on its own internal port only: health, liveness, readiness, info and metrics.
+  management:
+    endpoints:
+      web:
+        base-path: "/actuator"
+        exposure:
+          include: "health,info,prometheus"
+    endpoint:
+      health:
+        show-details: "never"
+        show-components: "never"
+    server:
+      port: 9090
+  data:
+    enabled: true
+    relational:
+      enabled: true
+      url: "${PYFLY_DATA_RELATIONAL_URL:}"
+      # Alembic owns the schema (uv run alembic upgrade head); the server never issues DDL.
+      ddl-auto: "none"
+      hide-parameters: true
+      pool:
+        size: 20
+        max-overflow: 10
+        timeout: 5
+        pre-ping: true
+      connect-args:
+        timeout: 5
+        command_timeout: 30
+  cqrs:
+    enabled: true
+    # Rights are checked by @pre_authorize on the controllers and by the handlers, not by the bus.
+    authorization:
+      enabled: false
+    # Claim and item state is always read from PostgreSQL; caches are explicit @cacheable beans (R53.4).
+    query:
+      caching_enabled: false
+  eda:
+    provider: "postgres"
+    outbox:
+      auto-create-tables: false
+  scheduling:
+    enabled: true
+  security:
+    enabled: true
+    # baton's ConsoleCsrfFilter checks the contract's X-Baton-CSRF header and baton_csrf cookie instead.
+    csrf:
+      enabled: false
+  logging:
+    level:
+      root: "INFO"
+    format: "json"
+    redaction:
+      enabled: true
+      engine: "regex"
+      entities: ["EMAIL", "JWT", "BEARER_TOKEN", "URL_CREDENTIALS"]
+      mask: "placeholder"
+      extra-patterns:
+        BATON_TOKEN: "btn_[a-z]{3}_[0-9A-Za-z]{43}_[0-9A-Za-z]{6}"
+        OAUTH_PARAMETER: "(?i)\\b(?:code|state|device_code|access_token|refresh_token|id_token)=[^&\\s\"]+"
+      preserve-patterns:
+        TYPEID: "\\b[a-z]{2,4}_[0-9a-hjkmnp-tv-z]{26}\\b"
+      deny-fields: ["password", "token", "secret", "authorization", "cookie", "set-cookie", "x-baton-access-reason",
+        "access_reason", "x-baton-csrf", "client_secret", "code", "device_code", "state"]
+      # Server access logs and anything else written to stdout and stderr pass the same redaction.
+      streams:
+        enabled: true
+  observability:
+    metrics:
+      enabled: true
+    tracing:
+      enabled: true
+
+baton:
+  profile: "prod"
+  public-url: "${PYFLY_BATON_PUBLIC_URL:}"
+  oidc:
+    issuer: ""
+    client-id: ""
+    client-secret: ""
+  trusted-proxies: ""
+  checkpoint-sink:
+    kind: "none"
+    directory: ""
+  geo:
+    country-header: ""

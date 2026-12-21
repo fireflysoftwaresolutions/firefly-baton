@@ -1,0 +1,104 @@
+"""The baton server as one pyfly application (ADR 0028): component scanning of ``baton_server``, the ASGI app from
+pyfly's ``create_app`` and the lifecycle of the application context.
+
+``create_application()`` loads ``pyfly.yaml`` and its profile from the package (``baton_server/resources``), scans
+every stereotype of the server (services, CQRS handlers, repositories, controllers, filters, the problem advice),
+and serves the controllers on pyfly's filter chain; the actuator answers on its internal port. The OpenAPI document
+is ``contracts/openapi.yaml``, not one generated from the controllers. Errors that escape a controller (an unknown
+route, a failure outside the chain) answer as the contract's problems too.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from importlib import metadata, resources
+from pathlib import Path
+
+from fastapi import FastAPI
+from pyfly.container import bean, configuration
+from pyfly.context import ApplicationContext, ApplicationEventPublisher
+from pyfly.core import PyFlyApplication, pyfly_application
+from pyfly.kernel import MethodNotAllowedException
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import Response
+
+from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.facts import FactPublisher
+from baton_server.shared.web.problems import problem_response
+
+NAME = "firefly baton"
+VERSION = metadata.version("firefly-baton-server")
+
+type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+
+
+@pyfly_application(
+    name=NAME,
+    version=VERSION,
+    scan_packages=["baton_server"],
+    description="The live ledger for people and their AI agents",
+)
+class BatonApplication:
+    """The application class pyfly reads: its name, version and the packages it scans."""
+
+
+@configuration
+class CompositionRoot:
+    """What the contexts depend on through the shared kernel's ports, bound to pyfly's own beans."""
+
+    @bean
+    def facts(self, events: ApplicationEventPublisher) -> FactPublisher:
+        """In-process facts between contexts go through pyfly's event publisher; listeners without a phase run
+        inline, in the publishing transaction."""
+        return events
+
+
+def configuration_path() -> Path:
+    """``pyfly.yaml`` packaged with the server; its profiles sit next to it."""
+    return Path(str(resources.files("baton_server.resources").joinpath("pyfly.yaml")))
+
+
+async def _unmatched(request: Request, error: Exception) -> Response:
+    if isinstance(error, HTTPException) and error.status_code == 405:
+        return problem_response(MethodNotAllowedException("This operation does not accept the method."))
+    if isinstance(error, HTTPException) and error.status_code == 404:
+        return problem_response(NotFound("operation"))
+    return problem_response(error)
+
+
+def web_application(context: ApplicationContext, lifespan: Lifespan) -> FastAPI:
+    """pyfly's FastAPI app on ``context``, with baton's problems for whatever no controller answered."""
+    app = create_web_app(context, lifespan)
+    app.add_exception_handler(HTTPException, _unmatched)
+    app.add_exception_handler(Exception, _unmatched)
+    return app
+
+
+def create_web_app(context: ApplicationContext, lifespan: Lifespan) -> FastAPI:
+    from pyfly.web.adapters.fastapi.app import create_app
+
+    return create_app(
+        title=NAME,
+        version=VERSION,
+        context=context,
+        lifespan=lifespan,
+        docs_enabled=False,
+        actuator_enabled=True,
+    )
+
+
+def create_application(application: PyFlyApplication | None = None) -> FastAPI:
+    """The served ASGI app; the context starts and stops with the server's lifespan."""
+    pyfly = application or PyFlyApplication(BatonApplication, config_path=configuration_path())
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        await pyfly.startup()
+        try:
+            yield
+        finally:
+            await pyfly.shutdown()
+
+    return web_application(pyfly.context, lifespan)

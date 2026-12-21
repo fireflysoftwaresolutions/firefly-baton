@@ -11,6 +11,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Protocol, runtime_checkable
 
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 
@@ -149,3 +150,18 @@ class Principal:
             lane_id=lane_id,
             extra=dict(self.extra),
         )
+
+
+@runtime_checkable
+class CallerAuthenticator(Protocol):
+    """Resolves a request's credentials into a ``Principal`` (identity implements it; the web filter calls it).
+
+    Both raise ``Unauthorized`` for credentials that resolve to no live caller, and ``authenticate_console``
+    raises ``Forbidden`` for a mutating call whose ``X-Baton-CSRF`` does not match the session's.
+    """
+
+    async def authenticate_bearer(self, presented: str, request_id: str) -> Principal: ...
+
+    async def authenticate_console_cookie(
+        self, cookie: str, *, csrf: str | None, mutating: bool, request_id: str
+    ) -> Principal: ...

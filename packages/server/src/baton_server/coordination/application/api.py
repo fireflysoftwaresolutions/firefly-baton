@@ -16,7 +16,7 @@ from baton_server.coordination.application.claims import (
     HeldToken,
     LostToken,
 )
-from baton_server.coordination.application.ports import ClaimFilter, ClaimReader
+from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, SessionLeases
 from baton_server.coordination.domain.claims import Claim, ClaimState, Holder, LeaseClass, Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
 from baton_server.coordination.domain.scope import Outcome, PathAnswer, PathCheck
@@ -46,6 +46,7 @@ __all__ = [
     "PathAnswer",
     "PathCheck",
     "ResourceKind",
+    "SessionLeases",
 ]
 
 

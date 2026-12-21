@@ -1,66 +1,114 @@
 # ruff: noqa: N818 - the names are the problem types of the contract (TransitionNotAllowed, StaleVersion).
-"""Domain errors. Each carries the problem type slug and HTTP status the web layer answers with (RFC 9457).
+"""Domain errors as ``pyfly.kernel`` exceptions (ADR 0028): ``code`` is the contract's problem slug and
+``context`` holds the problem's extension members, so pyfly's exception handling and baton's problem advice see one
+hierarchy.
+
+Each class here is the pyfly exception of its kind (``Conflict`` is a ``ConflictException``, ``NotFound`` a
+``ResourceNotFoundException``) with the contract's slug, title and status, for refusals that carry structured
+members (``TransitionNotAllowed``, ``StaleVersion``, ``RateLimited``). Code may equally raise a ``pyfly.kernel``
+exception directly with ``code=ProblemType.X.value``; the problem advice renders both the same way.
 
 Messages hold no secrets, personal data, free text or ids of other organizations (C-BE-24): the detail is written
-for the caller, and extension members carry the structured facts.
+for the caller, and the context carries the structured facts.
 """
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from typing import Any, ClassVar, cast
+
+from pyfly.kernel import (
+    ConflictException,
+    ForbiddenException,
+    InvalidRequestException,
+    PreconditionFailedException,
+    PyFlyException,
+    RateLimitException,
+    ResourceNotFoundException,
+    ServiceUnavailableException,
+    UnauthorizedException,
+    ValidationException,
+)
 
 from baton_protocol.problems import ProblemType
 
+type Aftermath = Callable[[], Coroutine[Any, Any, None]]
 
-class DomainError(Exception):
-    """Base of every error a use case raises on purpose."""
+_AFTERMATH = "__baton_aftermath__"
+_SLUGS = frozenset(item.value for item in ProblemType)
 
-    slug: ProblemType = ProblemType.BAD_REQUEST
-    status: int = 400
-    title: str = "Bad request"
 
-    def __init__(self, detail: str, *, extensions: Mapping[str, Any] | None = None) -> None:
-        super().__init__(detail)
+def with_aftermath[E: PyFlyException](error: E, aftermath: Aftermath) -> E:
+    """Attach work that must commit although this refusal rolls the transaction back (a refused break, a rejected
+    fencing token): the command gateway runs it in a separate unit after the rollback, then re-raises."""
+    setattr(error, _AFTERMATH, aftermath)
+    return error
+
+
+def aftermath_of(error: BaseException) -> Aftermath | None:
+    work = getattr(error, _AFTERMATH, None)
+    return cast("Aftermath", work) if callable(work) else None
+
+
+class DomainError(PyFlyException):
+    """Base of the refusals below: the slug is the exception's ``code``, the members its ``context``."""
+
+    default_slug: ClassVar[ProblemType] = ProblemType.BAD_REQUEST
+    status: ClassVar[int] = 400
+    title: ClassVar[str] = "Bad request"
+
+    def __init__(
+        self, detail: str, *, extensions: Mapping[str, Any] | None = None, slug: ProblemType | None = None
+    ) -> None:
+        super().__init__(detail, code=str(slug or self.default_slug), context=dict(extensions or {}))
         self.detail = detail
-        self.extensions: dict[str, Any] = dict(extensions or {})
-        self.aftermath: Callable[[], Awaitable[None]] | None = None
 
-    def recording(self, aftermath: Callable[[], Awaitable[None]]) -> DomainError:
-        """Attach work that must commit although this refusal rolls the transaction back (a refused break, a
-        rejected fencing token): the web layer runs it in a separate unit of work after the rollback."""
-        self.aftermath = aftermath
-        return self
+    @property
+    def slug(self) -> ProblemType:
+        return ProblemType(self.code) if self.code in _SLUGS else self.default_slug
+
+    @property
+    def extensions(self) -> dict[str, Any]:
+        return self.context
+
+    @property
+    def aftermath(self) -> Aftermath | None:
+        return aftermath_of(self)
+
+    def recording(self, aftermath: Aftermath) -> DomainError:
+        return with_aftermath(self, aftermath)
 
 
-class ValidationFailed(DomainError):
-    slug = ProblemType.VALIDATION
+class BadRequest(DomainError, InvalidRequestException):
+    pass
+
+
+class ValidationFailed(DomainError, ValidationException):
+    default_slug = ProblemType.VALIDATION
     status = 422
     title = "Validation failed"
 
     def __init__(self, detail: str, *, errors: Sequence[tuple[str, str]] = (), slug: ProblemType | None = None) -> None:
         super().__init__(
-            detail, extensions={"errors": [{"pointer": pointer, "message": message} for pointer, message in errors]}
+            detail,
+            extensions={"errors": [{"pointer": pointer, "message": message} for pointer, message in errors]},
+            slug=slug,
         )
-        if slug is not None:
-            self.slug = slug
 
 
-class Unauthorized(DomainError):
-    slug = ProblemType.UNAUTHORIZED
+class Unauthorized(DomainError, UnauthorizedException):
+    default_slug = ProblemType.UNAUTHORIZED
     status = 401
     title = "Authentication required"
 
     def __init__(
         self, detail: str = "A valid baton token or console session is required.", *, slug: ProblemType | None = None
     ) -> None:
-        super().__init__(detail)
-        if slug is not None:
-            self.slug = slug
+        super().__init__(detail, slug=slug)
 
 
-class Forbidden(DomainError):
-    slug = ProblemType.FORBIDDEN
+class Forbidden(DomainError, ForbiddenException):
+    default_slug = ProblemType.FORBIDDEN
     status = 403
     title = "Forbidden"
 
@@ -71,15 +119,13 @@ class Forbidden(DomainError):
         slug: ProblemType | None = None,
         extensions: Mapping[str, Any] | None = None,
     ) -> None:
-        super().__init__(detail, extensions=extensions)
-        if slug is not None:
-            self.slug = slug
+        super().__init__(detail, extensions=extensions, slug=slug)
 
 
-class NotFound(DomainError):
+class NotFound(DomainError, ResourceNotFoundException):
     """Unknown, invisible and other organizations' resources answer the same way (R1.5)."""
 
-    slug = ProblemType.NOT_FOUND
+    default_slug = ProblemType.NOT_FOUND
     status = 404
     title = "Not found"
 
@@ -88,19 +134,18 @@ class NotFound(DomainError):
         self.kind = kind
 
 
-class Conflict(DomainError):
+class Conflict(DomainError, ConflictException):
     status = 409
     title = "Conflict"
 
     def __init__(self, slug: ProblemType, detail: str, *, extensions: Mapping[str, Any] | None = None) -> None:
-        super().__init__(detail, extensions=extensions)
-        self.slug = slug
+        super().__init__(detail, extensions=extensions, slug=slug)
 
 
-class TransitionNotAllowed(DomainError):
+class TransitionNotAllowed(DomainError, ConflictException):
     """A state machine refused an event; the answer lists the events it allows from the current state (R2.6)."""
 
-    slug = ProblemType.TRANSITION_NOT_ALLOWED
+    default_slug = ProblemType.TRANSITION_NOT_ALLOWED
     status = 409
     title = "Transition not allowed"
 
@@ -114,8 +159,8 @@ class TransitionNotAllowed(DomainError):
         self.allowed = tuple(sorted(allowed))
 
 
-class StaleVersion(DomainError):
-    slug = ProblemType.STALE_VERSION
+class StaleVersion(DomainError, PreconditionFailedException):
+    default_slug = ProblemType.STALE_VERSION
     status = 412
     title = "Stale version"
 
@@ -127,8 +172,10 @@ class StaleVersion(DomainError):
         self.current_version = current_version
 
 
-class PreconditionRequired(DomainError):
-    slug = ProblemType.PRECONDITION_REQUIRED
+class PreconditionRequired(DomainError, PreconditionFailedException):
+    """428: pyfly has no class of its own for it, so the problem advice takes the status from the slug."""
+
+    default_slug = ProblemType.PRECONDITION_REQUIRED
     status = 428
     title = "Precondition required"
 
@@ -136,8 +183,8 @@ class PreconditionRequired(DomainError):
         super().__init__("Send If-Match with the version you read, or base_version in the body.")
 
 
-class RateLimited(DomainError):
-    slug = ProblemType.RATE_LIMITED
+class RateLimited(DomainError, RateLimitException):
+    default_slug = ProblemType.RATE_LIMITED
     status = 429
     title = "Too many requests"
 
@@ -146,8 +193,8 @@ class RateLimited(DomainError):
         self.retry_after_seconds = retry_after_seconds
 
 
-class Unavailable(DomainError):
-    slug = ProblemType.UNAVAILABLE
+class Unavailable(DomainError, ServiceUnavailableException):
+    default_slug = ProblemType.UNAVAILABLE
     status = 503
     title = "Unavailable"
 

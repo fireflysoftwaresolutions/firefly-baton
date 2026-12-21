@@ -34,7 +34,7 @@ from packages.server.tests.unit.identity.fakes import (
 )
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
-from packages.server.tests.unit.shared.uow import InlineUnitOfWork
+from packages.server.tests.unit.shared.transactions import active_transactions
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
@@ -44,7 +44,7 @@ class World:
     def __init__(self) -> None:
         self.state = MemoryIdentity()
         self.clock = FixedClock()
-        self.uow = InlineUnitOfWork()
+        self.transactions = active_transactions()
         self.journal_store = MemoryJournal()
         self.journal = Journal(
             self.journal_store,
@@ -68,7 +68,6 @@ class World:
         self.notifier = Notifier(self.state)
         self.limiter = OpenLimiter()
         self.authenticator = Authenticator(
-            self.uow,
             self.tokens,
             self.members,
             self.organizations,
@@ -146,7 +145,7 @@ async def test_a_malformed_token_is_refused_without_a_lookup() -> None:
     with pytest.raises(Unauthorized):
         await world.authenticator.authenticate_bearer("btn_dev_" + "x" * 43 + "_AAAAAA", "r1")
     assert world.state.resolve_calls == 0
-    assert world.uow.settings == []
+    assert world.transactions.settings == []
 
 
 async def test_the_device_login_issues_a_working_device_token_once() -> None:
@@ -158,8 +157,11 @@ async def test_the_device_login_issues_a_working_device_token_once() -> None:
     assert Scope.ADMIN not in principal.scopes
     assert principal.surface is Surface.LOCAL
     assert {"device.registered", "token.issued"} <= set(world.journaled())
-    assert world.uow.settings[0].org_id is None
-    assert world.uow.settings[1].org_id == ORG
+    resolver, caller = world.transactions.settings
+    assert resolver is not None
+    assert resolver.org_id is None
+    assert caller is not None
+    assert caller.org_id == ORG
 
 
 async def test_the_principal_is_cached_for_two_seconds() -> None:

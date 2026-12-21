@@ -1,7 +1,8 @@
-"""Domain events: what an aggregate transition raises, and what the journal records (one entry per event).
+"""Journal entry drafts: what the journal records for a state change (one entry per draft).
 
-Every transition method returns the events it raised; the application service appends one journal entry per event
-in the same transaction (overview, "State machines on the aggregates"). Payloads hold metadata only (R9.7): ids as
+Every transition method returns the drafts of the facts it produced; the application service appends one journal
+entry per draft in the same transaction (overview, "State machines on the aggregates"). In-process reactions between
+contexts use ``pyfly.domain.DomainEvent`` instead, raised by the aggregates. Payloads hold metadata only (R9.7): ids as
 UUID strings, paths, hashes, tool names, outcomes, counts, states. Free text travels as ``TextField`` values that
 the journal stores as salted commitments, never inside the payload.
 """
@@ -67,8 +68,8 @@ class PathMention:
 
 
 @dataclass(frozen=True, slots=True)
-class DomainEvent:
-    """One fact. ``type`` is the catalog type of contracts/events.md (``claim.granted``)."""
+class EntryDraft:
+    """One fact for the journal. ``type`` is the catalog type of contracts/events.md (``claim.granted``)."""
 
     type: str
     subject_type: str
@@ -78,9 +79,14 @@ class DomainEvent:
     type_version: int = 1
     paths: tuple[PathMention, ...] = ()
 
-    def with_payload(self, **values: Any) -> DomainEvent:
+    def with_payload(self, **values: Any) -> EntryDraft:
         merged = dict(self.payload)
         merged.update(values)
-        return DomainEvent(
+        return EntryDraft(
             self.type, self.subject_type, self.subject_id, merged, self.texts, self.type_version, self.paths
         )
+
+
+# The name the contexts used before aggregates raised pyfly.domain.DomainEvent; it goes once every context uses
+# EntryDraft.
+DomainEvent = EntryDraft

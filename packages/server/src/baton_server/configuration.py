@@ -1,46 +1,120 @@
-"""Typed settings of the baton server, read from pyfly's ``Config`` (12-factor: every key binds from the
-environment as ``PYFLY_<KEY>``, for example ``baton.public-url`` from ``PYFLY_BATON_PUBLIC_URL``).
+"""The baton server's typed properties: the ``baton.*`` keys of ``pyfly.yaml`` and its profiles, bound by pyfly
+(``@config_properties``), with every key also read from the environment as ``PYFLY_<KEY>`` (12-factor:
+``baton.public-url`` from ``PYFLY_BATON_PUBLIC_URL``).
 
-Profiles: ``dev`` and ``test`` allow a plain-HTTP loopback origin, where the console cookie drops the ``__Host-``
-prefix and ``Secure`` (browsers refuse them without TLS); ``prod`` requires HTTPS and always uses them.
+Profiles: ``dev`` and ``test`` allow a plain-HTTP loopback origin, where the console cookies drop the ``__Host-``
+prefix and ``Secure`` (browsers refuse them without TLS); ``prod`` requires HTTPS, always uses them, and needs the
+identity provider. A value the server cannot run with stops it at startup, naming the key.
 """
 
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Protocol
+from typing import Literal, Self
 from urllib.parse import urlsplit
 
-PROFILES = ("dev", "test", "prod")
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pyfly.container import component
+from pyfly.core import config_properties
+
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
-class ConfigurationError(ValueError):
-    """A setting the server refuses to start with."""
+class OidcProperties(BaseModel):
+    """``baton.oidc.*``: the console's OpenID Connect client at the identity provider (D37)."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    issuer: str | None = None
+    client_id: str | None = None
+    client_secret: SecretStr | None = None
+
+    @field_validator("issuer", "client_id", "client_secret", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def _all_or_none(self) -> Self:
+        given = (self.issuer, self.client_id, self.client_secret)
+        if any(value is not None for value in given) and not all(value is not None for value in given):
+            raise ValueError("baton.oidc needs issuer, client-id and client-secret together")
+        return self
+
+    @property
+    def configured(self) -> bool:
+        return self.issuer is not None
 
 
-class ConfigSource(Protocol):
-    def get(self, key: str, default: object = None) -> object: ...
+class CheckpointSinkProperties(BaseModel):
+    """``baton.checkpoint-sink.*``: where journal checkpoints are archived outside the database (R9.12)."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    kind: Literal["none", "directory"] = "none"
+    directory: str | None = None
+
+    @model_validator(mode="after")
+    def _directory_needs_a_path(self) -> Self:
+        if self.kind == "directory" and not (self.directory or "").strip():
+            raise ValueError("baton.checkpoint-sink.directory is required when kind is directory")
+        return self
 
 
-@dataclass(frozen=True, slots=True)
-class OidcSettings:
-    issuer: str
-    client_id: str
-    client_secret: str = field(repr=False)
+class GeoProperties(BaseModel):
+    """``baton.geo.*``: the proxy header that carries the caller's country, when one is trusted."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    country_header: str | None = None
+
+    @field_validator("country_header", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
 
-@dataclass(frozen=True, slots=True)
-class BatonSettings:
-    profile: str
+@component
+@config_properties("baton")
+class BatonProperties(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    profile: Literal["dev", "test", "prod"] = "prod"
     public_url: str
-    oidc: OidcSettings | None
-    trusted_proxies: frozenset[str]
-    checkpoint_directory: Path | None
-    country_header: str | None
+    oidc: OidcProperties = Field(default_factory=OidcProperties)
+    trusted_proxies: str = ""
+    checkpoint_sink: CheckpointSinkProperties = Field(default_factory=CheckpointSinkProperties)
+    geo: GeoProperties = Field(default_factory=GeoProperties)
+
+    @field_validator("public_url", mode="after")
+    @classmethod
+    def _an_origin(cls, value: str) -> str:
+        value = value.strip()
+        parts = urlsplit(value)
+        if parts.scheme not in ("https", "http") or not parts.hostname or parts.path not in ("", "/") or parts.query:
+            raise ValueError("baton.public-url is an origin such as https://baton.example.org")
+        return value.rstrip("/")
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _proxies(cls, value: object) -> str:
+        entries = value if isinstance(value, list) else str(value or "").split(",")
+        for entry in (str(item).strip() for item in entries):
+            if entry:
+                try:
+                    ipaddress.ip_address(entry)
+                except ValueError as error:
+                    raise ValueError(f"baton.trusted-proxies holds {entry!r}, which is not an IP address") from error
+        return ",".join(str(item).strip() for item in entries if str(item).strip())
+
+    @model_validator(mode="after")
+    def _fits_the_profile(self) -> Self:
+        parts = urlsplit(self.public_url)
+        if parts.scheme == "http" and (self.profile == "prod" or parts.hostname not in _LOOPBACK_HOSTS):
+            raise ValueError("baton.public-url uses HTTPS except for a loopback origin in the dev and test profiles")
+        if self.profile == "prod" and not self.oidc.configured:
+            raise ValueError("the prod profile needs baton.oidc.issuer, client-id and client-secret")
+        return self
 
     @property
     def secure_origin(self) -> bool:
@@ -56,77 +130,16 @@ class BatonSettings:
 
     @property
     def mcp_resource(self) -> str:
-        return self.public_url.rstrip("/") + "/mcp"
+        return self.public_url + "/mcp"
 
     @property
     def device_verification_uri(self) -> str:
-        return self.public_url.rstrip("/") + "/device"
+        return self.public_url + "/device"
 
     @property
     def callback_uri(self) -> str:
-        return self.public_url.rstrip("/") + "/auth/callback"
+        return self.public_url + "/auth/callback"
 
-
-def _text(config: ConfigSource, key: str) -> str | None:
-    value = config.get(key)
-    if value is None:
-        return None
-    text = str(value).strip()
-    return text or None
-
-
-def load_settings(config: ConfigSource) -> BatonSettings:
-    """Read and validate; raise ``ConfigurationError`` naming the key for anything unusable."""
-    profile = (_text(config, "pyfly.profiles.active") or "prod").split(",")[0].strip()
-    if profile not in PROFILES:
-        raise ConfigurationError(f"pyfly.profiles.active is one of {', '.join(PROFILES)}")
-    public_url = _text(config, "baton.public-url")
-    if public_url is None:
-        raise ConfigurationError(
-            "baton.public-url (PYFLY_BATON_PUBLIC_URL) is required: the origin people and agents use"
-        )
-    parts = urlsplit(public_url)
-    if parts.scheme not in ("https", "http") or not parts.hostname or parts.path not in ("", "/") or parts.query:
-        raise ConfigurationError("baton.public-url is an origin such as https://baton.example.org")
-    if parts.scheme == "http" and (profile == "prod" or parts.hostname not in _LOOPBACK_HOSTS):
-        raise ConfigurationError(
-            "baton.public-url uses HTTPS except for a loopback origin in the dev and test profiles"
-        )
-    issuer, client_id, secret = (
-        _text(config, "baton.oidc.issuer"),
-        _text(config, "baton.oidc.client-id"),
-        _text(config, "baton.oidc.client-secret"),
-    )
-    if any((issuer, client_id, secret)) and not all((issuer, client_id, secret)):
-        raise ConfigurationError("baton.oidc needs issuer, client-id and client-secret together")
-    oidc = OidcSettings(issuer, client_id, secret) if issuer and client_id and secret else None
-    if profile == "prod" and oidc is None:
-        raise ConfigurationError("the prod profile needs baton.oidc.issuer, client-id and client-secret")
-    proxies: set[str] = set()
-    for entry in (_text(config, "baton.trusted-proxies") or "").split(","):
-        entry = entry.strip()
-        if not entry:
-            continue
-        try:
-            proxies.add(str(ipaddress.ip_address(entry)))
-        except ValueError as error:
-            raise ConfigurationError(f"baton.trusted-proxies holds {entry!r}, which is not an IP address") from error
-    sink = _text(config, "baton.checkpoint-sink.directory")
-    return BatonSettings(
-        profile=profile,
-        public_url=public_url.rstrip("/"),
-        oidc=oidc,
-        trusted_proxies=frozenset(proxies),
-        checkpoint_directory=Path(sink) if sink else None,
-        country_header=_text(config, "baton.geo.country-header"),
-    )
-
-
-class MappingConfig:
-    """A ``ConfigSource`` over a plain mapping of dotted keys (tests, the bootstrap command)."""
-
-    def __init__(self, values: Mapping[str, object]) -> None:
-        self._values = dict(values)
-
-    def get(self, key: str, default: object = None) -> object:
-        return self._values.get(key, default)
+    @property
+    def trusted_proxy_addresses(self) -> frozenset[str]:
+        return frozenset(str(ipaddress.ip_address(entry)) for entry in self.trusted_proxies.split(",") if entry)

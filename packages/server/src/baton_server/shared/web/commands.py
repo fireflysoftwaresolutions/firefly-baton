@@ -1,9 +1,15 @@
-"""Running a request's use case in one unit of work, with its idempotency key in the same transaction (ADR 0014).
+"""Sending a mutating request's command in one unit of work, with its idempotency key in the same transaction
+(ADR 0014, ADR 0028).
 
-``command`` opens the unit of work for the caller's organization, checks ``Idempotency-Key`` first (a replay returns
-the stored answer with ``Idempotency-Replayed: true``; the same key with another body answers 422), runs the work,
-stores the answer (secret fields removed) and commits. When the work raises a refusal that records something
-anyway (a refused break, a rejected fencing token), that record is written in a separate unit after the rollback.
+Controllers, the MCP tools and the hook endpoints send every mutating command through ``CommandGateway.send``. It
+opens one ``READ COMMITTED`` unit with pyfly's ``TransactionTemplate``; inside it, ``Idempotency-Key`` is checked
+first (a replay returns the stored answer with ``Idempotency-Replayed: true``; the same key with another request
+answers 422), then the command goes on pyfly's ``CommandBus`` (the handler's ``@transactional`` joins the unit), the
+answer is rendered and stored without its secret fields, and the unit commits. pyfly's ``@retry`` runs the whole
+unit again on a serialization failure, a deadlock or a lock timeout. The bus wraps a handler's error in
+``CommandProcessingException``; the gateway raises the error inside, so the retry, the problem advice and the
+caller see the refusal itself. A refusal that records something anyway (a
+refused break, a rejected fencing token) carries an aftermath, run in a unit of its own after the rollback.
 """
 
 from __future__ import annotations
@@ -11,45 +17,39 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol
+from dataclasses import dataclass, field
+from typing import Any, cast
 
+from pyfly.container import component
+from pyfly.cqrs import Command, CommandBus
+from pyfly.cqrs.exceptions import CommandProcessingException
+from pyfly.data.transaction import Isolation, TransactionTemplate
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from baton_server.shared.kernel.errors import DomainError
-from baton_server.shared.kernel.transactions import TransactionSettings, UnitOfWork
-from baton_server.shared.web.context import current_principal, request_id
+from baton_server.shared.kernel.errors import aftermath_of
+from baton_server.shared.kernel.idempotency import IdempotencyGate, IdempotencyRequest, StoredResponse
+from baton_server.shared.persistence.retryable import retry_transient
+from baton_server.shared.web.principal import optional_principal
+from baton_server.shared.web.problems import unwrap
 
 REPLAYED = "Idempotency-Replayed"
 
 
 @dataclass(frozen=True, slots=True)
 class Answer:
-    """What a use case answers: a JSON body (or none), a status and headers."""
+    """What an operation answers: a JSON body (or none), a status and headers."""
 
     body: Any
     status: int = 200
-    headers: Mapping[str, str] | None = None
+    headers: Mapping[str, str] = field(default_factory=dict[str, str])
 
+    def stored(self) -> StoredResponse:
+        return StoredResponse(self.status, self.body, dict(self.headers))
 
-class IdempotencyGate(Protocol):
-    """``shared.persistence.idempotency.IdempotencyStore`` behind a small interface."""
-
-    async def begin(
-        self, org_id: Any, principal_id: Any, key: str, method: str, route: str, body_sha256: bytes
-    ) -> Answer | None: ...
-    async def complete(
-        self,
-        org_id: Any,
-        principal_id: Any,
-        key: str,
-        method: str,
-        route: str,
-        body_sha256: bytes,
-        answer: Answer,
-        secret_fields: Iterable[str],
-    ) -> None: ...
+    @classmethod
+    def of(cls, stored: StoredResponse) -> Answer:
+        return cls(stored.body, stored.status_code, dict(stored.headers))
 
 
 def route_template(request: Request) -> str:
@@ -70,63 +70,80 @@ def body_digest(body: bytes) -> bytes:
 
 
 def to_response(answer: Answer, *, replayed: bool = False) -> Response:
-    headers = dict(answer.headers or {})
+    headers = dict(answer.headers)
     headers.setdefault("Cache-Control", "no-store")
     if replayed:
         headers[REPLAYED] = "true"
     if answer.body is None:
-        return Response(status_code=answer.status if answer.status != 200 else 204, headers=headers)
+        return Response(status_code=204 if answer.status == 200 else answer.status, headers=headers)
     return JSONResponse(answer.body, status_code=answer.status, headers=headers)
 
 
-class Commands:
-    def __init__(self, uow: UnitOfWork, idempotency: IdempotencyGate) -> None:
-        self._uow = uow
+@component
+class CommandGateway:
+    def __init__(self, commands: CommandBus, idempotency: IdempotencyGate) -> None:
+        self._commands = commands
         self._idempotency = idempotency
 
-    async def command(
+    async def send[R](
         self,
         request: Request,
-        work: Callable[[], Awaitable[Answer]],
+        command: Command[R],
+        render: Callable[[R], Answer],
         *,
-        secret_fields: Iterable[str] = (),
+        omit: Iterable[str] = (),
         on_replay: Callable[[Answer], Awaitable[Answer]] | None = None,
     ) -> Response:
-        principal = current_principal(request)
-        settings = TransactionSettings.for_principal(principal, request_id(request))
-        key = request.headers.get("idempotency-key")
-        principal_id = principal.token_id or principal.console_session_id or principal.member_id
-        body = await request.body()
-        digest = body_digest(body)
-        method, route = request.method, route_template(request)
+        """Run ``command`` once per idempotency key. ``omit`` names the answer fields never stored (token secrets);
+        ``on_replay`` turns a stored answer into the replay's answer inside the same unit (a token-issuing
+        operation revokes the token issued under the key and issues a new one)."""
+        call = await self._idempotent_call(request)
         replayed = False
 
-        async def run() -> Answer:
+        async def unit() -> Answer:
             nonlocal replayed
-            if key is not None and principal_id is not None:
-                stored = await self._idempotency.begin(principal.org_id, principal_id, key, method, route, digest)
+            replayed = False
+            if call is not None:
+                stored = await self._idempotency.begin(call)
                 if stored is not None:
                     replayed = True
-                    return await on_replay(stored) if on_replay is not None else stored
-            answer = await work()
-            if key is not None and principal_id is not None:
-                await self._idempotency.complete(
-                    principal.org_id, principal_id, key, method, route, digest, answer, secret_fields
-                )
+                    first = Answer.of(stored)
+                    return await on_replay(first) if on_replay is not None else first
+            try:
+                result = await self._commands.send(command)
+            except CommandProcessingException as wrapped:
+                raise unwrap(wrapped) from wrapped
+            answer = render(cast("R", result))
+            if call is not None:
+                await self._idempotency.complete(call, answer.stored(), secret_fields=omit)
             return answer
 
+        @retry_transient
+        async def attempt() -> Answer:
+            return await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(unit)
+
         try:
-            answer = await self._uow.run(settings, run)
-        except DomainError as error:
-            if error.aftermath is not None:
-                await self._uow.run(settings, error.aftermath)
+            answer = await attempt()
+        except Exception as error:
+            aftermath = aftermath_of(error)
+            if aftermath is not None:
+                await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(aftermath)
             raise
         return to_response(answer, replayed=replayed)
 
-    async def query(
-        self, request: Request, work: Callable[[], Awaitable[Answer]], *, snapshot: bool = False
-    ) -> Response:
-        principal = current_principal(request)
-        settings = TransactionSettings.for_principal(principal, request_id(request))
-        answer = await self._uow.run(settings, work, read_only=True)
-        return to_response(answer)
+    async def _idempotent_call(self, request: Request) -> IdempotencyRequest | None:
+        key = request.headers.get("idempotency-key")
+        principal = optional_principal()
+        if key is None or principal is None:
+            return None
+        principal_id = principal.token_id or principal.console_session_id or principal.member_id
+        if principal_id is None:
+            return None
+        return IdempotencyRequest(
+            org_id=principal.org_id,
+            principal_id=principal_id,
+            key=key,
+            method=request.method,
+            route=route_template(request),
+            body_sha256=body_digest(await request.body()),
+        )

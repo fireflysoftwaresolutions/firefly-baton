@@ -55,6 +55,21 @@ class ProblemType(StrEnum):
     SELECTION_CHANGED = "selection-changed"
     SESSION_NOT_ELIGIBLE = "session-not-eligible"
     RECENT_SIGN_IN_REQUIRED = "recent-sign-in-required"
+    CREDENTIALS_IN_ADDRESS = "credentials-in-address"
+    ALIAS_CONFLICT = "alias-conflict"
+    SCHEMA_VERSION_UNKNOWN = "schema-version-unknown"
+    SCHEMA_WITHDRAWN = "schema-withdrawn"
+    SCHEMA_TOO_EXPENSIVE = "schema-too-expensive"
+    ITEM_TYPE_TAKEN = "item-type-taken"
+    CITATION_REQUIRED = "citation-required"
+    ENTRY_CRITERIA_UNMET = "entry-criteria-unmet"
+    EXIT_CRITERIA_UNMET = "exit-criteria-unmet"
+    CAPABILITY_MISSING = "capability-missing"
+    AS_OF_IN_FUTURE = "as-of-in-future"
+    AS_OF_BEFORE_RETENTION = "as-of-before-retention"
+    AS_OF_ON_WRITE = "as-of-on-write"
+    VERIFICATION_RUNNING = "verification-running"
+    SESSION_ENDED = "session-ended"
 
 
 def problem_type_uri(slug: str) -> str:

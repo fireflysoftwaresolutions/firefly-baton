@@ -1,0 +1,108 @@
+"""Which token buckets a request takes (C-BE-20): per principal, per session, per console session, per address."""
+
+import uuid
+
+from pyfly.core import Config
+from starlette.requests import Request
+
+from baton_server.configuration import BatonProperties
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.principal import Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.web.principal import security_context_for
+from baton_server.shared.web.security import (
+    CLAIMS_AND_CHECKS,
+    CODE_ENTRY,
+    DEVICE_CODES,
+    DISCOVERY,
+    MUTATIONS,
+    BucketMap,
+    RateLimitFilter,
+)
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+TOKEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
+SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000bb")
+CONSOLE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000cc")
+
+
+def limiter(proxies: str = "") -> RateLimitFilter:
+    properties = Config(
+        {"baton": {"profile": "test", "public-url": "http://127.0.0.1:8080", "trusted-proxies": proxies}}
+    ).bind(BatonProperties)
+    return RateLimitFilter(properties)
+
+
+def request(
+    method: str, path: str, *, who: Principal | None = None, peer: str = "198.51.100.4", forwarded: str = ""
+) -> Request:
+    headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "headers": headers,
+        "query_string": b"",
+        "client": (peer, 50000),
+        "state": {"security_context": security_context_for(who)} if who is not None else {},
+    }
+    return Request(scope)
+
+
+def session_principal(**fields: object) -> Principal:
+    values: dict[str, object] = {
+        "org_id": ORG,
+        "kind": PrincipalKind.MEMBER,
+        "scopes": frozenset({Scope.CLAIMS}),
+        "trust": TrustLevel.DEVICE_HOOK,
+        "surface": Surface.LOCAL,
+        "member_id": uuid.uuid4(),
+        "token_id": TOKEN,
+        "session_id": SESSION,
+    }
+    values.update(fields)
+    return Principal(**values)  # type: ignore[arg-type]
+
+
+def test_a_claim_takes_the_session_bucket_and_the_principals_mutation_bucket() -> None:
+    keys = limiter().keys(request("POST", "/v1/claims", who=session_principal()))
+    assert keys == [(f"claims:{ORG}:{SESSION}", CLAIMS_AND_CHECKS), (f"mutations:{ORG}:{TOKEN}", MUTATIONS)]
+
+
+def test_a_read_takes_no_bucket_and_a_check_takes_the_session_and_mutation_buckets() -> None:
+    assert limiter().keys(request("GET", "/v1/claims", who=session_principal())) == []
+    assert limiter().keys(request("POST", "/v1/checks", who=session_principal())) == [
+        (f"claims:{ORG}:{SESSION}", CLAIMS_AND_CHECKS),
+        (f"mutations:{ORG}:{TOKEN}", MUTATIONS),
+    ]
+
+
+def test_code_entry_is_limited_per_console_session() -> None:
+    console = session_principal(token_id=None, session_id=None, console_session_id=CONSOLE)
+    keys = limiter().keys(request("POST", "/v1/auth/device/approve", who=console))
+    assert (f"code-entry:{ORG}:{CONSOLE}", CODE_ENTRY) in keys
+
+
+def test_unauthenticated_paths_are_limited_per_address_behind_a_trusted_proxy_only() -> None:
+    direct = limiter().keys(request("POST", "/v1/auth/device/code", forwarded="203.0.113.9"))
+    assert direct == [("device-code:198.51.100.4", DEVICE_CODES)]
+    proxied = limiter("198.51.100.4").keys(request("GET", "/v1/meta", forwarded="203.0.113.9"))
+    assert proxied == [("discovery:203.0.113.9", DISCOVERY)]
+
+
+async def test_a_bucket_refuses_past_its_tokens_and_names_the_wait() -> None:
+    buckets = BucketMap()
+    for _ in range(10):
+        assert await buckets.take("device-code:198.51.100.4", DEVICE_CODES) is None
+    wait = await buckets.take("device-code:198.51.100.4", DEVICE_CODES)
+    assert wait is not None
+    assert 55 <= wait <= 60
+    assert await buckets.take("device-code:198.51.100.5", DEVICE_CODES) is None
+
+
+async def test_the_bucket_map_forgets_the_least_recently_used_key_past_its_capacity() -> None:
+    buckets = BucketMap(capacity=2)
+    for _ in range(10):
+        await buckets.take("a", DEVICE_CODES)
+    await buckets.take("b", DEVICE_CODES)
+    await buckets.take("c", DEVICE_CODES)
+    assert await buckets.take("a", DEVICE_CODES) is None

@@ -1,0 +1,12 @@
+# Test suites and the end-to-end harness: a loopback origin over plain HTTP, no request logging noise.
+pyfly:
+  web:
+    request-logging:
+      enabled: false
+  logging:
+    format: "console"
+    level:
+      root: "WARNING"
+baton:
+  profile: "test"
+  public-url: "${PYFLY_BATON_PUBLIC_URL:http://127.0.0.1:8080}"

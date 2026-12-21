@@ -12,8 +12,12 @@ from __future__ import annotations
 import datetime as dt
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
+from typing import Any
+
+from pyfly.container import service
+from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.ports import (
@@ -32,10 +36,18 @@ from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized
-from baton_server.shared.kernel.events import ChainRef, DomainEvent
-from baton_server.shared.kernel.facts import FactBus
-from baton_server.shared.kernel.principal import CONSOLE_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
-from baton_server.shared.kernel.transactions import TransactionSettings, UnitOfWork
+from baton_server.shared.kernel.events import ChainRef, EntryDraft
+from baton_server.shared.kernel.facts import FactPublisher
+from baton_server.shared.kernel.principal import (
+    CONSOLE_SCOPES,
+    CallerAuthenticator,
+    OrgRole,
+    Principal,
+    PrincipalKind,
+    Scope,
+    Surface,
+)
+from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 
 CACHE_SECONDS = 2.0
 USE_RECORD_INTERVAL = dt.timedelta(minutes=1)
@@ -118,10 +130,22 @@ class PrincipalCache:
             self._drop(token_hash)
 
 
-class Authenticator:
+async def _in_unit[T](
+    settings: TransactionSettings, work: Callable[[], Coroutine[Any, Any, T]], *, read_only: bool = False
+) -> T:
+    """One pyfly unit for ``settings``: a resolver unit (no organization yet) or the caller's organization."""
+    with bind_transaction_settings(settings):
+        return await TransactionTemplate(isolation=Isolation.READ_COMMITTED, read_only=read_only).execute(work)
+
+
+@service
+class Authenticator(CallerAuthenticator):
+    """Resolves a baton token or a console cookie into the caller (C-BE-01): format and check digits first, then
+    ``baton_resolve_token`` in a resolver unit, then the token, member, device and organization in the caller's
+    organization; the result is cached for two seconds and evicted by ``NOTIFY baton_token_revoked``."""
+
     def __init__(
         self,
-        uow: UnitOfWork,
         tokens: TokenStore,
         members: MemberRepository,
         organizations: OrganizationRepository,
@@ -130,11 +154,10 @@ class Authenticator:
         console_sessions: ConsoleSessionStore,
         notifier: TokenRevocationNotifier,
         journal: Journal,
-        facts: FactBus,
+        facts: FactPublisher,
         clock: DatabaseClock,
         cache: PrincipalCache | None = None,
     ) -> None:
-        self._uow = uow
         self._tokens = tokens
         self._members = members
         self._organizations = organizations
@@ -156,7 +179,7 @@ class Authenticator:
         cached = self.cache.get(token_hash)
         if cached is not None:
             return cached
-        resolved = await self._uow.run(
+        resolved = await _in_unit(
             TransactionSettings.resolver(request_id), lambda: self._tokens.resolve(token_hash), read_only=True
         )
         if resolved is None or resolved.kind is not kind:
@@ -181,7 +204,7 @@ class Authenticator:
             self.cache.put(token_hash, token, principal, now)
             return principal
 
-        principal = await self._uow.run(settings, finish)
+        principal = await _in_unit(settings, finish)
         if reused:
             raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
         return principal
@@ -242,7 +265,7 @@ class Authenticator:
         if not cookie.isascii() or not 20 <= len(cookie) <= 200:
             raise Unauthorized("No console session.")
         cookie_hash = secret_hash(cookie)
-        resolved = await self._uow.run(
+        resolved = await _in_unit(
             TransactionSettings.resolver(request_id),
             lambda: self._console_sessions.resolve(cookie_hash),
             read_only=True,
@@ -265,7 +288,13 @@ class Authenticator:
             await self._console_sessions.save(session)
             return console_principal(session, member.org_role), session
 
-        return await self._uow.run(TransactionSettings(org_id, None, request_id), finish)
+        return await _in_unit(TransactionSettings(org_id, None, request_id), finish)
+
+    async def authenticate_console_cookie(
+        self, cookie: str, *, csrf: str | None, mutating: bool, request_id: str
+    ) -> Principal:
+        principal, _ = await self.authenticate_console(cookie, csrf=csrf, mutating=mutating, request_id=request_id)
+        return principal
 
     def evict_tokens(self, token_ids: Sequence[uuid.UUID]) -> None:
         """Called by the live listener for each ``baton_token_revoked`` notice."""
@@ -308,7 +337,7 @@ async def revoke_family(
     tokens: TokenStore,
     notifier: TokenRevocationNotifier,
     journal: Journal,
-    facts: FactBus,
+    facts: FactPublisher,
 ) -> int:
     """Revoke every live token of the family as compromised, journal each, end the device's sessions."""
     revoked = await tokens.revoke_family(token.org_id, token.family, now, RevocationReason.COMPROMISED)
@@ -318,7 +347,7 @@ async def revoke_family(
         attribution = Attribution(
             org_id=token.org_id, trust=TrustLevel.SYSTEM, member_id=token.subject_member_id, device_id=token.device_id
         )
-        events = [DomainEvent("token.revoked", "token", token_id, {"reason": "compromised"}) for token_id in ids]
+        events = [EntryDraft("token.revoked", "token", token_id, {"reason": "compromised"}) for token_id in ids]
         await journal.record(token.org_id, ChainRef.organization(token.org_id), events, attribution)
     if token.device_id is not None:
         await facts.publish(DeviceCompromised(token.org_id, token.device_id, token.subject_member_id))

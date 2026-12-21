@@ -1,193 +1,269 @@
-"""Authentication at the edge, response headers, rate limits and log redaction (C-BE-01, C-BE-20, C-BE-22, C-BE-23).
+"""baton's filters on pyfly's filter chain (ADR 0028; C-BE-01, C-BE-20, C-BE-23).
 
-Baton tokens are accepted only in ``Authorization: Bearer``; the console cookie session needs ``X-Baton-CSRF`` on
-every mutating call. Public routes (the contract's ``roles: public``) pass without a principal; every other route
-needs one, and the operation's scopes are checked by the router before the controller runs.
+pyfly's own filters come first in the chain (request context, correlation, tracing, transaction id, request
+logging, security headers, metrics). Then, at fixed orders:
+
+1. ``ResponsePolicyFilter`` sets ``Referrer-Policy: no-referrer`` on every answer and ``Cache-Control: no-store``
+   on authenticated ones; pyfly's security headers filter adds HSTS and ``nosniff`` and never overwrites these.
+2. ``ConsoleCsrfFilter`` refuses a mutating call with the console cookie unless ``X-Baton-CSRF`` echoes the CSRF
+   cookie (double submit; the authenticator also checks it against the session).
+3. ``BatonAuthenticationFilter`` publishes the checked request id, resolves ``Authorization: Bearer btn_…`` or the
+   console cookie into the caller and runs the rest of the chain inside its security context. Only the contract's
+   public operations pass without credentials; ``/mcp`` has its own OAuth filter and ``/actuator`` its own port.
+4. ``RateLimitFilter`` applies the per-replica token buckets of C-BE-20 with pyfly's ``RateLimiter``.
+
+Every refusal is the contract's problem, rendered by the same function as the problem advice.
 """
 
 from __future__ import annotations
 
-import logging
+import hmac
+import ipaddress
+import math
 import re
-import time
-from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass, field
+import secrets
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import cast
 
+from pyfly.container import component
+from pyfly.container.ordering import HIGHEST_PRECEDENCE, order
+from pyfly.context.request_context import RequestContext
+from pyfly.kernel import RateLimitException
+from pyfly.resilience import RateLimiter
+from pyfly.security import SecurityContextHolder
+from pyfly.web import OncePerRequestFilter
+from pyfly.web.ports.filter import CallNext
 from starlette.requests import Request
 from starlette.responses import Response
-from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from baton_server.shared.kernel.errors import DomainError, RateLimited, Unauthorized
-from baton_server.shared.kernel.principal import Principal
-from baton_server.shared.web.context import request_id
-from baton_server.shared.web.problems import problem_response
+from baton_server.configuration import BatonProperties
+from baton_server.shared.kernel.errors import Forbidden, RateLimited, Unauthorized
+from baton_server.shared.kernel.principal import CallerAuthenticator, Principal
+from baton_server.shared.web.principal import BatonSecurityContext, security_context_for
+from baton_server.shared.web.problems import REQUEST_ID_ATTRIBUTE, problem_response
+
+RESPONSE_POLICY_ORDER = HIGHEST_PRECEDENCE + 400
+CSRF_ORDER = HIGHEST_PRECEDENCE + 450
+AUTHENTICATION_ORDER = HIGHEST_PRECEDENCE + 500
+RATE_LIMIT_ORDER = HIGHEST_PRECEDENCE + 550
 
 MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-SECURITY_HEADERS = {
-    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-}
 
-type BearerAuthenticator = Callable[[str, str], Awaitable[Principal]]
-type CookieAuthenticator = Callable[[str, str | None, bool, str], Awaitable[Principal]]
+# The contract's operations with roles "public" (security: []); the contract test keeps this list equal to them.
+PUBLIC_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/v1/meta"),
+        ("GET", "/auth/login"),
+        ("GET", "/auth/callback"),
+        ("POST", "/v1/auth/device/code"),
+        ("POST", "/v1/auth/device/token"),
+        ("POST", "/v1/auth/token"),
+    }
+)
+# Served by other filters and ports: the MCP endpoint (its OAuth resource server) and the actuator.
+OWN_AUTHENTICATION_PREFIXES = ("/mcp", "/actuator")
+
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
-@dataclass(frozen=True, slots=True)
-class AuthenticationSettings:
-    cookie_name: str = "__Host-baton_session"
-    public_paths: Collection[str] = ()
-    public_prefixes: Collection[str] = ("/auth/", "/.well-known/", "/device")
+def checked_request_id(request: Request) -> str:
+    """The caller's ``X-Request-Id`` when it is 1 to 64 safe characters, else a new one; kept on the request."""
+    context = RequestContext.current()
+    known = context.get(REQUEST_ID_ATTRIBUTE) if context is not None else None
+    if isinstance(known, str):
+        return known
+    given = request.headers.get("x-request-id", "")
+    value = given if _REQUEST_ID.match(given) else f"req-{secrets.token_hex(8)}"
+    if context is not None:
+        context.set(REQUEST_ID_ATTRIBUTE, value)
+    return value
 
 
-class AuthenticationMiddleware:
-    """Resolves the caller into ``request.state.principal`` before any route runs."""
-
-    def __init__(
-        self,
-        app: ASGIApp,
-        *,
-        bearer: BearerAuthenticator,
-        cookie: CookieAuthenticator,
-        settings: AuthenticationSettings,
-    ) -> None:
-        self._app = app
-        self._bearer = bearer
-        self._cookie = cookie
-        self._settings = settings
-
-    def _public(self, path: str) -> bool:
-        return path in self._settings.public_paths or path.startswith(tuple(self._settings.public_prefixes))
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self._app(scope, receive, send)
-            return
-        request = Request(scope, receive)
-        rid = request_id(request)
+def client_address(request: Request, trusted_proxies: frozenset[str] = frozenset()) -> str | None:
+    """The caller's address; ``X-Forwarded-For`` counts only when the direct peer is a trusted proxy."""
+    peer = request.client.host if request.client else None
+    if peer is not None and peer in trusted_proxies:
+        forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
         try:
-            principal = await self._authenticate(request, rid)
-        except DomainError as error:
-            response = problem_response(error, request)
-            if isinstance(error, Unauthorized):
-                response.headers["WWW-Authenticate"] = "Bearer"
-            await response(scope, receive, send)
-            return
-        if principal is not None:
-            scope.setdefault("state", {})["principal"] = principal
-        await self._app(scope, receive, send)
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            return peer
+    return peer
 
-    async def _authenticate(self, request: Request, rid: str) -> Principal | None:
+
+def network_of(address: str | None) -> str | None:
+    """The /24 of an IPv4 address or the /48 of an IPv6 address (C-BE-06)."""
+    if address is None:
+        return None
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    prefix = 24 if ip.version == 4 else 48
+    return str(ipaddress.ip_network(f"{ip}/{prefix}", strict=False))
+
+
+def _principal_of(request: Request) -> Principal | None:
+    context = getattr(request.state, "security_context", None)
+    return context.principal if isinstance(context, BatonSecurityContext) else None
+
+
+@component
+@order(RESPONSE_POLICY_ORDER)
+class ResponsePolicyFilter(OncePerRequestFilter):
+    async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        response = cast("Response", await call_next(request))
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if _principal_of(request) is not None and "cache-control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+@component
+@order(CSRF_ORDER)
+class ConsoleCsrfFilter(OncePerRequestFilter):
+    """The console's double submit: the contract names ``X-Baton-CSRF`` and the ``__Host-baton_csrf`` cookie, which
+    pyfly's ``CsrfFilter`` cannot (its names are fixed). A bearer token is not a cookie session: no check."""
+
+    def __init__(self, properties: BatonProperties) -> None:
+        self._session_cookie = properties.cookie_name
+        self._csrf_cookie = properties.csrf_cookie_name
+
+    async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        if (
+            request.method in MUTATING
+            and "authorization" not in request.headers
+            and self._session_cookie in request.cookies
+        ):
+            header = request.headers.get("x-baton-csrf", "")
+            cookie = request.cookies.get(self._csrf_cookie, "")
+            if not header or not cookie or not hmac.compare_digest(header.encode(), cookie.encode()):
+                checked_request_id(request)
+                return problem_response(Forbidden("The X-Baton-CSRF header is missing or wrong."))
+        return cast("Response", await call_next(request))
+
+
+@component
+@order(AUTHENTICATION_ORDER)
+class BatonAuthenticationFilter(OncePerRequestFilter):
+    """Resolves the caller before any controller runs and sets pyfly's security context for the rest of the chain."""
+
+    def __init__(self, authenticator: CallerAuthenticator, properties: BatonProperties) -> None:
+        self._authenticator = authenticator
+        self._cookie = properties.cookie_name
+
+    async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        request_id = checked_request_id(request)
+        if request.url.path.startswith(OWN_AUTHENTICATION_PREFIXES):
+            return cast("Response", await call_next(request))
+        try:
+            principal = await self._authenticate(request, request_id)
+        except (Unauthorized, Forbidden) as refused:
+            return problem_response(refused)
+        context = security_context_for(principal) if principal is not None else BatonSecurityContext()
+        request.state.security_context = context
+        request_context = RequestContext.current()
+        if request_context is not None:
+            request_context.security_context = context
+        with SecurityContextHolder.using(context):
+            return cast("Response", await call_next(request))
+
+    async def _authenticate(self, request: Request, request_id: str) -> Principal | None:
         authorization = request.headers.get("authorization")
         if authorization is not None:
             scheme, _, value = authorization.partition(" ")
             if scheme.lower() != "bearer" or not value.strip():
                 raise Unauthorized("Send the token as Authorization: Bearer btn_….")
-            return await self._bearer(value.strip(), rid)
-        cookie = request.cookies.get(self._settings.cookie_name)
+            return await self._authenticator.authenticate_bearer(value.strip(), request_id)
+        cookie = request.cookies.get(self._cookie)
         if cookie is not None:
-            return await self._cookie(cookie, request.headers.get("x-baton-csrf"), request.method in MUTATING, rid)
-        if self._public(request.url.path):
+            return await self._authenticator.authenticate_console_cookie(
+                cookie,
+                csrf=request.headers.get("x-baton-csrf"),
+                mutating=request.method in MUTATING,
+                request_id=request_id,
+            )
+        if (request.method, request.url.path) in PUBLIC_OPERATIONS:
             return None
         raise Unauthorized
 
 
-class SecurityHeadersMiddleware:
-    """HSTS, nosniff, no referrer on every answer; ``Cache-Control: no-store`` on authenticated ones (C-BE-23)."""
+@dataclass(frozen=True, slots=True)
+class Limit:
+    """``tokens`` requests per ``seconds``, per key."""
 
-    def __init__(self, app: ASGIApp) -> None:
-        self._app = app
+    tokens: int
+    seconds: float
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self._app(scope, receive, send)
-            return
-        authenticated = "principal" in scope.get("state", {})
-
-        async def send_with_headers(message: Message) -> None:
-            if message["type"] == "http.response.start":
-                headers = list(message.get("headers", []))
-                present = {name.lower() for name, _ in headers}
-                for name, value in SECURITY_HEADERS.items():
-                    if name.lower().encode() not in present:
-                        headers.append((name.lower().encode(), value.encode()))
-                if authenticated and b"cache-control" not in present:
-                    headers.append((b"cache-control", b"no-store"))
-                message["headers"] = headers
-            await send(message)
-
-        await self._app(scope, receive, send_with_headers)
+    @property
+    def rate(self) -> float:
+        return self.tokens / self.seconds
 
 
-@dataclass(slots=True)
-class _Bucket:
-    tokens: float
-    updated: float
+MUTATIONS = Limit(50, 1)
+CLAIMS_AND_CHECKS = Limit(20, 1)
+DEVICE_CODES = Limit(10, 600)
+CODE_ENTRY = Limit(5, 600)
+DISCOVERY = Limit(60, 60)
 
 
-@dataclass(slots=True)
-class TokenBucketLimiter:
-    """Per-replica token buckets (C-BE-20); keys start with what they limit (an address, a principal, a session)."""
+class BucketMap:
+    """One pyfly ``RateLimiter`` per key, at most ``capacity`` keys (the least recently used go first)."""
 
-    monotonic: Callable[[], float] = time.monotonic
-    _buckets: dict[str, _Bucket] = field(default_factory=dict[str, _Bucket])
+    def __init__(self, capacity: int = 50_000) -> None:
+        self._capacity = capacity
+        self._buckets: OrderedDict[str, RateLimiter] = OrderedDict()
 
-    async def allow(self, key: str, *, limit: int, per: object) -> int | None:
-        import datetime as dt
-
-        window = per.total_seconds() if isinstance(per, dt.timedelta) else float(str(per))
-        rate = limit / window
-        now = self.monotonic()
+    async def take(self, key: str, limit: Limit) -> int | None:
+        """Take one token; ``None`` when allowed, else the seconds until one is available."""
         bucket = self._buckets.get(key)
         if bucket is None:
-            bucket = _Bucket(float(limit), now)
+            bucket = RateLimiter(max_tokens=limit.tokens, refill_rate=limit.rate)
             self._buckets[key] = bucket
-        bucket.tokens = min(float(limit), bucket.tokens + (now - bucket.updated) * rate)
-        bucket.updated = now
-        if bucket.tokens >= 1:
-            bucket.tokens -= 1
-            return None
-        return max(1, int((1 - bucket.tokens) / rate))
-
-    async def require(self, key: str, *, limit: int, per: object) -> None:
-        retry = await self.allow(key, limit=limit, per=per)
-        if retry is not None:
-            raise RateLimited(retry)
+            if len(self._buckets) > self._capacity:
+                self._buckets.popitem(last=False)
+        else:
+            self._buckets.move_to_end(key)
+        try:
+            await bucket.acquire()
+        except RateLimitException:
+            return max(1, math.ceil((1.0 - bucket.available_tokens) / limit.rate))
+        return None
 
 
-_REDACTIONS = (
-    (re.compile(r"btn_[a-z]{3}_[0-9A-Za-z]{43}_[0-9A-Za-z]{6}"), "btn_[redacted]"),
-    (re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]+"), "[jwt redacted]"),
-    (re.compile(r"(?i)(authorization|cookie)(\"?\s*[:=]\s*\"?)[^\s\"]+(\s+[^\s\"]+)?"), r"\1\2[redacted]"),
-    (re.compile(r"(?i)\b(code|state|device_code|access_token|refresh_token|id_token)=([^&\s\"]+)"), r"\1=[redacted]"),
-)
+@component
+@order(RATE_LIMIT_ORDER)
+class RateLimitFilter(OncePerRequestFilter):
+    def __init__(self, properties: BatonProperties) -> None:
+        self.exclude_patterns = ["/actuator/*"]
+        self._trusted = properties.trusted_proxy_addresses
+        self._buckets = BucketMap()
 
+    def keys(self, request: Request) -> list[tuple[str, Limit]]:
+        method, path = request.method, request.url.path
+        principal = _principal_of(request)
+        address = client_address(request, self._trusted) or "unknown"
+        keys: list[tuple[str, Limit]] = []
+        if method == "GET" and (path == "/v1/meta" or path.startswith("/.well-known/")):
+            keys.append((f"discovery:{address}", DISCOVERY))
+        if method == "POST" and path == "/v1/auth/device/code":
+            keys.append((f"device-code:{address}", DEVICE_CODES))
+        if principal is None:
+            return keys
+        actor = principal.token_id or principal.console_session_id or principal.member_id or principal.org_id
+        if method == "POST" and path == "/v1/auth/device/approve" and principal.console_session_id is not None:
+            keys.append((f"code-entry:{principal.org_id}:{principal.console_session_id}", CODE_ENTRY))
+        if method == "POST" and path in ("/v1/claims", "/v1/checks"):
+            session = principal.session_id or actor
+            keys.append((f"claims:{principal.org_id}:{session}", CLAIMS_AND_CHECKS))
+        if method in MUTATING:
+            keys.append((f"mutations:{principal.org_id}:{actor}", MUTATIONS))
+        return keys
 
-def redact(text: str) -> str:
-    for pattern, replacement in _REDACTIONS:
-        text = pattern.sub(replacement, text)
-    return text
-
-
-class RedactingFilter(logging.Filter):
-    """On every logger: tokens, JWTs, Authorization and Cookie values and OAuth parameters never reach a log line."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = redact(str(record.msg))
-        if record.args:
-            record.args = (
-                tuple(redact(str(arg)) for arg in record.args) if isinstance(record.args, tuple) else record.args
-            )
-        return True
-
-
-def install_redaction() -> None:
-    redacting = RedactingFilter()
-    root = logging.getLogger()
-    root.addFilter(redacting)
-    for handler in root.handlers:
-        handler.addFilter(redacting)
-
-
-async def unauthorized(request: Request) -> Response:
-    return problem_response(Unauthorized(), request)
+    async def do_filter(self, request: Request, call_next: CallNext) -> Response:
+        for key, limit in self.keys(request):
+            wait = await self._buckets.take(key, limit)
+            if wait is not None:
+                return problem_response(RateLimited(wait))
+        return cast("Response", await call_next(request))

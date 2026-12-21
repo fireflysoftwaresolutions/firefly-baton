@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Collection
 
 from baton_server.identity.application.authentication import Authenticator, PrincipalCache, require_step_up
+from baton_server.identity.application.commands import BootstrapOrganization, OrganizationBootstrapped
 from baton_server.identity.application.organization import MemberSummary, OrganizationService, handle_of
 from baton_server.identity.application.ports import DeviceRepository, OrganizationRepository
 from baton_server.identity.application.tokens import TokenSecret, TokenService
@@ -17,12 +18,14 @@ from baton_server.shared.kernel.principal import Principal, Surface
 
 __all__ = [
     "Agent",
+    "BootstrapOrganization",
     "Device",
     "DeviceKind",
     "IdentityApi",
     "MemberStatus",
     "MemberSummary",
     "Organization",
+    "OrganizationBootstrapped",
     "PrincipalCache",
     "TeamRole",
     "TokenSecret",

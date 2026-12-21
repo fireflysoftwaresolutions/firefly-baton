@@ -1,0 +1,9 @@
+# Local development: a loopback origin over plain HTTP, readable logs.
+pyfly:
+  logging:
+    format: "console"
+    level:
+      root: "INFO"
+baton:
+  profile: "dev"
+  public-url: "${PYFLY_BATON_PUBLIC_URL:http://127.0.0.1:8080}"

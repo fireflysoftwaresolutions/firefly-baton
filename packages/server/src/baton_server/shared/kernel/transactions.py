@@ -8,9 +8,11 @@ unit, so ports take no session argument.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -43,6 +45,26 @@ class TransactionSettings:
     @classmethod
     def resolver(cls, request_id: str) -> TransactionSettings:
         return cls(None, None, request_id)
+
+
+_bound: ContextVar[TransactionSettings | None] = ContextVar("baton_transaction_settings", default=None)
+
+
+@contextlib.contextmanager
+def bind_transaction_settings(settings: TransactionSettings) -> Iterator[None]:
+    """Bind ``settings`` to the calling task (and the tasks it starts) for the block: every unit pyfly opens inside
+    sets them after ``BEGIN``. For work with no authenticated request (jobs, the sweeper, the resolver calls that
+    authenticate a caller); an authenticated request's units take the caller from its security context."""
+    token = _bound.set(settings)
+    try:
+        yield
+    finally:
+        _bound.reset(token)
+
+
+def current_transaction_settings() -> TransactionSettings | None:
+    """The settings bound to the calling task, or None."""
+    return _bound.get()
 
 
 class UnitOfWork(Protocol):

@@ -10,6 +10,8 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from pyfly.container import service
+
 from baton_server.identity.application.authentication import require_step_up
 from baton_server.identity.application.outbound import WorkloadTokenVerifier
 from baton_server.identity.application.ports import (
@@ -66,6 +68,7 @@ class MemberSummary:
         return self.status in (MemberStatus.DEACTIVATED, MemberStatus.ERASED)
 
 
+@service
 class OrganizationService:
     def __init__(
         self,
@@ -133,14 +136,24 @@ class OrganizationService:
         return organization
 
     async def bootstrap(
-        self, *, slug: str, name: str, admin_issuer: str, admin_subject: str, allow_additional: bool = False
+        self,
+        *,
+        org_id: uuid.UUID,
+        slug: str,
+        name: str,
+        admin_issuer: str,
+        admin_subject: str,
+        allow_additional: bool = False,
     ) -> tuple[Organization, Invitation]:
-        """``baton-server bootstrap``: the organization, its default team and a single-use admin binding."""
+        """``baton-server bootstrap``: the organization ``org_id``, its default team and a single-use admin binding.
+
+        The caller binds ``org_id`` as the transaction's organization before the unit begins, so the inserts pass
+        row-level security."""
         require_bootstrap_allowed(await self._organizations.count(), allow_additional=allow_additional)
         if not admin_issuer.startswith(("https://", "http://127.0.0.1", "http://localhost")) or not admin_subject:
             raise ValidationFailed("The admin needs an issuer URL and a subject.", errors=[("/admin", "missing")])
         now = await self._clock.now()
-        org_id, team_id = uuid7(), uuid7()
+        team_id = uuid7()
         organization, events = Organization.found(org_id=org_id, slug=slug, name=name, default_team_id=team_id, now=now)
         await self._organizations.add(organization)
         await self._teams.add(Team(org_id, team_id, "Everyone", now))
