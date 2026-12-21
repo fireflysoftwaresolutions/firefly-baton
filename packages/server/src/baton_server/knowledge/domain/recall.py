@@ -13,6 +13,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from pyfly.domain import ValueObject
+
 from baton_protocol.paths import InvalidPathError, parse_pattern, path_key, validate_wire_path
 from baton_server.knowledge.domain.lessons import Lesson, Severity
 
@@ -22,7 +24,7 @@ _SEVERITY_RANK: Final = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM
 
 
 @dataclass(frozen=True, slots=True)
-class RecallQuery:
+class RecallQuery(ValueObject):
     paths: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()

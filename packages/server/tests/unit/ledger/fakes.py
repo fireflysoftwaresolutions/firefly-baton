@@ -1,0 +1,304 @@
+"""In-memory ledger ports with the database's rules: version checks, one live result per natural key, the walk's
+order by (depth, created_at, id), intervals that never overlap within a session."""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+
+from baton_server.ledger.application.ports import (
+    IntervalQuery,
+    NodeFacts,
+    Planned,
+    ProducingSession,
+    ResultQuery,
+    TraceEdge,
+    WalkQuery,
+    WalkStep,
+    WorkSite,
+)
+from baton_server.ledger.domain.accounting import ActiveInterval
+from baton_server.ledger.domain.approvals import Approval, TargetKind
+from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.refs import Direction, NodeRef
+from baton_server.ledger.domain.results import Result, ResultKind, ResultState
+from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from baton_server.shared.kernel.principal import Principal
+
+
+def _after[T](rows: list[T], page: PageRequest, key: str = "id") -> list[T]:
+    if page.after is None:
+        return rows
+    ids = [getattr(row, key) for row in rows]
+    return rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+
+
+class MemoryResults:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Result] = {}
+
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Result | None:
+        row = self.rows.get(result_id)
+        return copy.deepcopy(row) if row is not None and row.org_id == org_id else None
+
+    async def get_live(self, org_id: uuid.UUID, natural_key: str) -> Result | None:
+        return next(
+            (
+                copy.deepcopy(r)
+                for r in self.rows.values()
+                if r.org_id == org_id and r.natural_key == natural_key and r.state is not ResultState.SUPERSEDED
+            ),
+            None,
+        )
+
+    async def add_unless_live(self, result: Result) -> bool:
+        if await self.get_live(result.org_id, result.natural_key) is not None:
+            return False
+        self.rows[result.id] = copy.deepcopy(result)
+        return True
+
+    async def save(self, result: Result, *, based_on: int) -> None:
+        stored = self.rows[result.id]
+        if stored.version != based_on:
+            raise StaleVersion(stored.version)
+        self.rows[result.id] = copy.deepcopy(result)
+
+    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Result]:
+        return {i: copy.deepcopy(self.rows[i]) for i in result_ids if i in self.rows}
+
+    async def list(self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest) -> Page[Result]:
+        def keep(r: Result) -> bool:
+            visible = r.project_id in query.visible_projects if r.project_id is not None else query.projectless
+            return (
+                r.org_id == org_id
+                and visible
+                and (query.project_id is None or r.project_id == query.project_id)
+                and (query.item_id is None or r.item_id == query.item_id)
+                and (query.activity_id is None or r.activity_id == query.activity_id)
+                and (query.kind is None or r.kind is query.kind)
+                and (query.state is None or r.state is query.state)
+                and (query.unattributed is None or r.unattributed == query.unattributed)
+                and (query.sha is None or r.details.sha == query.sha)
+                and (query.member_id is None or r.member_id == query.member_id)
+                and (query.since is None or r.recorded_at >= query.since)
+            )
+
+        rows = sorted((r for r in self.rows.values() if keep(r)), key=lambda r: (r.recorded_at, r.id), reverse=True)
+        rows = _after(rows, page)
+        return page_of(rows[: page.limit + 1], page, lambda r: Cursor(r.recorded_at.isoformat(), r.id))
+
+    async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
+        live = [r for r in self.rows.values() if r.org_id == org_id and r.state is not ResultState.SUPERSEDED]
+        return {r.node: copy.deepcopy(r) for r in sorted(live, key=lambda r: r.recorded_at) if r.node in refs}
+
+    async def by_commit(self, org_id: uuid.UUID, sha_prefix: str, limit: int) -> Sequence[Result]:
+        found = [
+            r
+            for r in self.rows.values()
+            if r.org_id == org_id and r.kind is ResultKind.COMMIT and (r.details.sha or "").startswith(sha_prefix)
+        ]
+        return sorted(found, key=lambda r: r.recorded_at, reverse=True)[:limit]
+
+    async def by_file(
+        self, org_id: uuid.UUID, *, path: str | None, content_hash: str | None, limit: int
+    ) -> Sequence[Result]:
+        found = [
+            r
+            for r in self.rows.values()
+            if r.org_id == org_id
+            and r.kind is ResultKind.FILE
+            and (path is None or r.details.path == path)
+            and (content_hash is None or r.details.content_hash == content_hash)
+        ]
+        return sorted(found, key=lambda r: r.recorded_at, reverse=True)[:limit]
+
+
+class MemoryChecks:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Check] = {}
+
+    async def add(self, check: Check) -> None:
+        self.rows[check.id] = copy.deepcopy(check)
+
+    async def for_results(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, list[Check]]:
+        out: dict[uuid.UUID, list[Check]] = {}
+        for check in sorted(self.rows.values(), key=lambda c: (c.ran_at, c.id), reverse=True):
+            if check.result_id in result_ids:
+                out.setdefault(check.result_id, []).append(copy.deepcopy(check))
+        return out
+
+    async def many(self, org_id: uuid.UUID, check_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Check]:
+        return {i: copy.deepcopy(self.rows[i]) for i in check_ids if i in self.rows}
+
+
+class MemoryApprovals:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Approval] = {}
+
+    async def add(self, approval: Approval) -> None:
+        self.rows[approval.id] = copy.deepcopy(approval)
+
+    async def for_targets(
+        self, org_id: uuid.UUID, target_kind: TargetKind, target_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, list[Approval]]:
+        out: dict[uuid.UUID, list[Approval]] = {}
+        for approval in sorted(self.rows.values(), key=lambda a: (a.created_at, a.id), reverse=True):
+            if approval.target_kind is target_kind and approval.target_id in target_ids:
+                out.setdefault(approval.target_id, []).append(copy.deepcopy(approval))
+        return out
+
+    async def many(self, org_id: uuid.UUID, approval_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Approval]:
+        return {i: copy.deepcopy(self.rows[i]) for i in approval_ids if i in self.rows}
+
+
+class MemoryGraph:
+    def __init__(self) -> None:
+        self.edges: list[TraceEdge] = []
+
+    async def add(self, edges: Sequence[TraceEdge]) -> None:
+        for edge in edges:
+            key = (edge.from_ref, edge.relation, edge.to_ref)
+            if all((e.from_ref, e.relation, e.to_ref) != key for e in self.edges):
+                self.edges.append(edge)
+
+    async def walk(self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest) -> Page[WalkStep]:
+        seen_edges: set[uuid.UUID] = set()
+        frontier = set(query.start)
+        reached = set(query.start)
+        steps: list[WalkStep] = []
+        for depth in range(1, query.hops + 1):
+            found: list[tuple[TraceEdge, NodeRef]] = []
+            for edge in self.edges:
+                if edge.id in seen_edges or (query.relations and edge.relation not in query.relations):
+                    continue
+                if edge.project_id is not None and edge.project_id not in query.visible_projects:
+                    continue
+                if query.direction in (Direction.UP, Direction.BOTH) and edge.from_ref in frontier:
+                    found.append((edge, edge.to_ref))
+                elif query.direction in (Direction.DOWN, Direction.BOTH) and edge.to_ref in frontier:
+                    found.append((edge, edge.from_ref))
+            frontier = set()
+            for edge, other in sorted(found, key=lambda f: (f[0].created_at, f[0].id)):
+                seen_edges.add(edge.id)
+                steps.append(WalkStep(edge, depth))
+                if other not in reached:
+                    reached.add(other)
+                    frontier.add(other)
+        rows = list(steps)
+        if page.after is not None:
+            ids = [s.edge.id for s in rows]
+            rows = rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
+        return page_of(rows[: page.limit + 1], page, lambda s: Cursor(s.depth, s.edge.id))
+
+
+class MemoryIntervals:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, ActiveInterval] = {}
+
+    async def around(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, at: dt.datetime
+    ) -> tuple[ActiveInterval | None, ActiveInterval | None]:
+        own = sorted((i for i in self.rows.values() if i.session_id == session_id), key=lambda i: i.start)
+        before = [i for i in own if i.start <= at]
+        after = [i for i in own if i.start > at]
+        return (copy.deepcopy(before[-1]) if before else None, copy.deepcopy(after[0]) if after else None)
+
+    async def add(self, interval: ActiveInterval) -> None:
+        self._no_overlap(interval)
+        self.rows[interval.id] = copy.deepcopy(interval)
+
+    async def save(self, interval: ActiveInterval) -> None:
+        self._no_overlap(interval)
+        self.rows[interval.id] = copy.deepcopy(interval)
+
+    def _no_overlap(self, interval: ActiveInterval) -> None:
+        for other in self.rows.values():
+            same_session = other.id != interval.id and other.session_id == interval.session_id
+            if same_session and other.start < interval.end and interval.start < other.end:
+                raise RuntimeError("23P01: active_intervals_no_overlap")
+
+    async def overlapping(
+        self, org_id: uuid.UUID, query: IntervalQuery, start: dt.datetime, end: dt.datetime
+    ) -> Sequence[ActiveInterval]:
+        def keep(i: ActiveInterval) -> bool:
+            c = i.context
+            return (
+                i.start < end
+                and i.end > start
+                and (query.session_id is None or i.session_id == query.session_id)
+                and (query.activity_id is None or c.activity_id == query.activity_id)
+                and (query.step_ids is None or c.step_id in query.step_ids)
+                and (query.item_ids is None or c.item_id in query.item_ids)
+                and (query.member_ids is None or i.member_id in query.member_ids)
+                and (query.agent_id is None or i.agent_id == query.agent_id)
+                and (query.project_ids is None or c.project_id in query.project_ids)
+            )
+
+        return [copy.deepcopy(i) for i in self.rows.values() if keep(i)]
+
+
+@dataclasses.dataclass
+class FakeExecution:
+    sessions: dict[uuid.UUID, ProducingSession] = dataclasses.field(default_factory=dict[uuid.UUID, ProducingSession])
+    sites: dict[uuid.UUID, WorkSite] = dataclasses.field(default_factory=dict[uuid.UUID, WorkSite])
+    runs: dict[uuid.UUID, frozenset[uuid.UUID]] = dataclasses.field(
+        default_factory=dict[uuid.UUID, frozenset[uuid.UUID]]
+    )
+    kinds: dict[uuid.UUID, str] = dataclasses.field(default_factory=dict[uuid.UUID, str])
+    plans: list[Planned] = dataclasses.field(default_factory=list[Planned])
+
+    async def session(self, principal: Principal, session_id: uuid.UUID) -> ProducingSession | None:
+        found = self.sessions.get(session_id)
+        return found if found is not None and found.member_id == principal.member_id else None
+
+    async def site(
+        self, principal: Principal, *, activity_id: uuid.UUID | None, step_id: uuid.UUID | None
+    ) -> WorkSite | None:
+        return self.sites.get(step_id or activity_id or uuid.UUID(int=0))
+
+    async def run_steps(self, org_id: uuid.UUID, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return self.runs.get(run_id, frozenset())
+
+    async def kinds_of_work(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {s: self.kinds[s] for s in step_ids if s in self.kinds}
+
+    async def planned(
+        self,
+        principal: Principal,
+        *,
+        project_ids: Collection[uuid.UUID],
+        run_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        start: dt.datetime,
+        end: dt.datetime,
+    ) -> Sequence[Planned]:
+        return [p for p in self.plans if kind_of_work is None or p.kind_of_work == kind_of_work]
+
+
+@dataclasses.dataclass
+class FakeLedgerDirectory:
+    members: int = 3
+    teams: dict[uuid.UUID, list[uuid.UUID]] = dataclasses.field(default_factory=dict[uuid.UUID, list[uuid.UUID]])
+
+    async def active_members(self, org_id: uuid.UUID) -> int:
+        return self.members
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return self.teams.get(team_id, [])
+
+    async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None:
+        return None
+
+
+@dataclasses.dataclass
+class FakeExecutionNodes:
+    facts: dict[NodeRef, NodeFacts] = dataclasses.field(default_factory=dict[NodeRef, NodeFacts])
+
+    async def describe(self, principal: Principal, refs: Collection[NodeRef]) -> Mapping[NodeRef, NodeFacts]:
+        return {ref: self.facts[ref] for ref in refs if ref in self.facts}

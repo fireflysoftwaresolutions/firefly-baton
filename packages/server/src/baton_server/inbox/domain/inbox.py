@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
+from pyfly.domain import AggregateRoot
+
 from baton_server.shared.kernel.errors import TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
 
@@ -43,9 +45,9 @@ _ACTIONS: Final[dict[InboxKind, list[str]]] = {
 }
 
 
-@dataclass(slots=True)
-class InboxItem:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class InboxItem(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     member_id: uuid.UUID
     kind: InboxKind

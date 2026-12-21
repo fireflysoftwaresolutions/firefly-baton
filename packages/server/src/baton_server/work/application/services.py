@@ -14,6 +14,8 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 
+from pyfly.container import component, service
+
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockExpired
@@ -82,6 +84,7 @@ REASON_LIMIT = 2_000
 SEARCH_WINDOW = 100
 
 
+@component
 @dataclass(slots=True)
 class WorkDeps:
     items: WorkItemRepository
@@ -180,6 +183,7 @@ def _norm_title(title: str) -> str:
     return " ".join(title.casefold().split())
 
 
+@service
 class WorkService:
     def __init__(self, deps: WorkDeps) -> None:
         self._d = deps
@@ -417,7 +421,7 @@ class WorkService:
         children = await self._d.items.child_counts(org_id, ids)
         blockers = await self._d.graph.open_blockers(org_id, ids)
         watching = await self._d.watches.watching(org_id, principal.member_id, ids) if principal.member_id else set()
-        spent = await self._d.spent.spent_minutes(org_id, ids) if self._d.spent else {}
+        spent = await self._d.spent.spent_minutes(principal, ids) if self._d.spent else {}
         projects = await self._d.portfolio.projects(org_id, {i.project_id for i in items if i.project_id})
         slugs = await self._d.portfolio.initiative_slugs(org_id, {i.initiative_id for i in items if i.initiative_id})
         parents = await self._d.items.many(org_id, {i.parent_id for i in items if i.parent_id})

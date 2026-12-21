@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
 
+from pyfly.domain import AggregateRoot, ValueObject
+
 from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_server.knowledge.domain.values import UNSET, Unset, bounded_text, parse_enum, require_reason
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -54,7 +56,7 @@ class ScopeKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class LessonAnchors:
+class LessonAnchors(ValueObject):
     """What recalls a lesson: file patterns (the claim language), command words, error texts, kinds of work, stack."""
 
     files: tuple[str, ...] = ()
@@ -125,9 +127,9 @@ class LessonChanges:
 _TEXTS: Final = ("happened", "cause", "fix", "prevention", "detection")
 
 
-@dataclass(slots=True)
-class Lesson:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Lesson(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     human_id: str
     scope_kind: ScopeKind
@@ -243,14 +245,15 @@ class Lesson:
         """Whether recall may show this lesson to a session of ``member_id`` (D47)."""
         return self.shared or (member_id is not None and member_id == self.recorded_by_member_id)
 
-    def confirm(self, member_id: uuid.UUID, now: dt.datetime) -> list[DomainEvent]:
-        """A person confirms an agent-written lesson; confirming a shared one changes nothing."""
+    def confirm(self, member_id: uuid.UUID, now: dt.datetime, *, via: str = "console") -> list[DomainEvent]:
+        """A person confirms an agent-written lesson, in the console or by importing their own (D67); confirming a
+        shared one changes nothing."""
         if self.shared:
             return []
         self.confirmed_by_member_id = member_id
         self.confirmed_at = now
         self.version += 1
-        return [DomainEvent("lesson.confirmed", "lesson", self.id)]
+        return [DomainEvent("lesson.confirmed", "lesson", self.id, {"via": via})]
 
     def _require_active(self, event: str) -> None:
         if not self.active:

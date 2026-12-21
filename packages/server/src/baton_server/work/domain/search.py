@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
+from pyfly.domain import ValueObject
+
 from baton_server.work.domain.comments import Comment
 from baton_server.work.domain.items import WorkItem
 from baton_server.work.domain.plans import Plan
@@ -28,7 +30,7 @@ class DocumentKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class SearchDocument:
+class SearchDocument(ValueObject):
     kind: DocumentKind
     record_id: uuid.UUID
     title: str

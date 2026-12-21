@@ -43,6 +43,10 @@ class MemoryItems:
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> WorkItem | None:
         return next((copy.deepcopy(i) for i in self.rows.values() if i.human_id == human_id), None)
 
+    async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, WorkItem]:
+        wanted = set(human_ids)
+        return {i.human_id: copy.deepcopy(i) for i in self.rows.values() if i.org_id == org_id and i.human_id in wanted}
+
     async def many(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, WorkItem]:
         return {i: copy.deepcopy(self.rows[i]) for i in item_ids if i in self.rows}
 
@@ -426,6 +430,10 @@ class MemoryPlans:
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
         return next((copy.deepcopy(p) for p in self.rows.values() if p.human_id == human_id), None)
 
+    async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
+        wanted = set(human_ids)
+        return {p.human_id: copy.deepcopy(p) for p in self.rows.values() if p.org_id == org_id and p.human_id in wanted}
+
     async def add(self, plan: Plan, revision: Revision) -> None:
         self.rows[plan.id] = copy.deepcopy(plan)
         self.revision_rows[(plan.id, revision.version)] = revision
@@ -463,3 +471,30 @@ class FakeSessions:
 
     async def session_branch(self, principal: Principal, session_id: uuid.UUID) -> str | None:
         return self.branches.get(session_id)
+
+
+class RecordingPlanApprovals:
+    """The ledger's plan approvals: records each call and answers a fixed approval id."""
+
+    APPROVAL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a99a0a000001")
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[uuid.UUID, str, int, uuid.UUID | None]] = []
+
+    async def record_plan_approval(
+        self, principal: Principal, *, plan_id: uuid.UUID, human_id: str, version: int, project_id: uuid.UUID | None
+    ) -> uuid.UUID:
+        self.calls.append((plan_id, human_id, version, project_id))
+        return self.APPROVAL
+
+
+class ReaderSpentTime:
+    """The ledger's spent time: minutes per item and reader; None where the reader sees "fewer than 3 people"."""
+
+    def __init__(self, minutes: dict[tuple[uuid.UUID, uuid.UUID | None], int | None]) -> None:
+        self.minutes = minutes
+
+    async def spent_minutes(
+        self, principal: Principal, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, int | None]:
+        return {i: self.minutes[(i, principal.member_id)] for i in item_ids if (i, principal.member_id) in self.minutes}

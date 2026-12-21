@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
 
+from pyfly.domain import AggregateRoot, ValueObject
+
 from baton_protocol.canonical import format_time
 from baton_server.inbox.domain.values import require_reason
 from baton_server.shared.kernel.errors import Forbidden, TransitionNotAllowed, ValidationFailed
@@ -38,7 +40,7 @@ class RequestState(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Addressee:
+class Addressee(ValueObject):
     """Exactly one of a member, a team or an agent."""
 
     member_id: uuid.UUID | None = None
@@ -63,9 +65,9 @@ class Addressee:
         return target
 
 
-@dataclass(slots=True)
-class Request:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Request(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     kind: RequestKind
     project_id: uuid.UUID | None

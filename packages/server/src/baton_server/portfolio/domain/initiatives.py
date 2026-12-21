@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
 
+from pyfly.domain import AggregateRoot
+
 from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, parse_enum, require_reason
 from baton_server.shared.kernel.errors import TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
@@ -84,9 +86,9 @@ def _same_text(a: TextField | None, b: TextField | None) -> bool:
     return (a.text if a else None) == (b.text if b else None)
 
 
-@dataclass(slots=True)
-class Initiative:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Initiative(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     slug: str
     name: str
@@ -244,11 +246,11 @@ class Workstream:
         return [DomainEvent("initiative.workstream_changed", "initiative", self.initiative_id, payload, texts)]
 
 
-@dataclass(slots=True)
-class InitiativeContract:
+@dataclass(slots=True, eq=False)
+class InitiativeContract(AggregateRoot[uuid.UUID]):
     """An API, event or version contract every member project respects (R22.1)."""
 
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     initiative_id: uuid.UUID
     kind: ContractKind
@@ -317,9 +319,9 @@ class InitiativeContract:
         return DomainEvent("initiative.contract_changed", "contract", self.id, payload, texts)
 
 
-@dataclass(slots=True)
-class Risk:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Risk(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     initiative_id: uuid.UUID
     title: str

@@ -1,0 +1,152 @@
+"""Approvals (R33.6, R33.8, D10): a verdict on a result, a step, a plan or an item, against named evidence.
+
+The approver is never the member on whose behalf the work was done, nor the session that produced it. In an
+organization with exactly one member, that member's approval from another session is allowed when policy keeps
+the default, and every view labels it "self-approved (one-member organization)". An agent approves only kinds of
+work the policy lists (OQ-11).
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Final
+
+from pyfly.domain import AggregateRoot, ValueObject
+
+from baton_protocol.problems import ProblemType
+from baton_server.ledger.domain.values import REASON_LIMIT, require_reason
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.errors import Forbidden, ValidationFailed
+from baton_server.shared.kernel.events import EntryDraft, TextField
+
+EVIDENCE_LIMIT: Final = 50
+
+
+class TargetKind(StrEnum):
+    RESULT = "result"
+    STEP = "step"
+    PLAN = "plan"
+    ITEM = "item"
+
+
+class Verdict(StrEnum):
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+@dataclass(frozen=True, slots=True)
+class Producer(ValueObject):
+    """Who made what is being approved: the member it was done for and the session that did it."""
+
+    member_id: uuid.UUID | None
+    session_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalRules(ValueObject):
+    """The policy's approvals section and the organization's size, as the approval needs them."""
+
+    single_member_organization: bool
+    single_member_self_approval: bool = True
+    agent_approvals_for: frozenset[str] = frozenset()
+    kind_of_work: str | None = None
+
+    @property
+    def agents_may_approve(self) -> bool:
+        return self.kind_of_work is not None and self.kind_of_work in self.agent_approvals_for
+
+
+def self_approved(approver: Attribution, producer: Producer, rules: ApprovalRules) -> bool:
+    """Whether a result's approval is the one-member organization's self-approval; 403 when it may not be made.
+
+    Plans and steps are checked by the contexts that own them (who may approve a plan is the plan's rule); they
+    record their approval with the flag this function, or their own rule, gave.
+    """
+    if approver.member_id is None:
+        raise Forbidden("Approvals are made by a member or that member's agent.")
+    if approver.session_id is not None and approver.session_id == producer.session_id:
+        raise Forbidden("The session that produced the work cannot approve it.", slug=ProblemType.SELF_APPROVAL)
+    own = producer.member_id is not None and approver.member_id == producer.member_id
+    single = rules.single_member_organization and rules.single_member_self_approval
+    if own and not single:
+        raise Forbidden(
+            "The member the work was done for cannot approve it; ask another member.", slug=ProblemType.SELF_APPROVAL
+        )
+    if approver.agent_id is not None and not (own and single) and not rules.agents_may_approve:
+        raise Forbidden("The policy does not let agents approve this kind of work; a person approves it.")
+    return own and single
+
+
+@dataclass(slots=True, eq=False)
+class Approval(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
+    org_id: uuid.UUID
+    target_kind: TargetKind
+    target_id: uuid.UUID
+    verdict: Verdict
+    approver_member_id: uuid.UUID
+    created_at: dt.datetime
+    covers_version: int | None = None
+    evidence_check_ids: tuple[uuid.UUID, ...] = field(default_factory=tuple[uuid.UUID, ...])
+    reason: TextField | None = None
+    approver_agent_id: uuid.UUID | None = None
+    approver_session_id: uuid.UUID | None = None
+    self_approved_single_member: bool = False
+
+    @classmethod
+    def record(
+        cls,
+        *,
+        id: uuid.UUID,
+        org_id: uuid.UUID,
+        target_kind: TargetKind,
+        target_id: uuid.UUID,
+        verdict: Verdict,
+        approver: Attribution,
+        now: dt.datetime,
+        self_approved_single_member: bool = False,
+        covers_version: int | None = None,
+        evidence: Sequence[uuid.UUID] = (),
+        reason: TextField | None = None,
+    ) -> tuple[Approval, list[EntryDraft]]:
+        if len(evidence) > EVIDENCE_LIMIT:
+            raise ValidationFailed("An approval names at most 50 checks.", errors=[("/evidence", "too many")])
+        if len(set(evidence)) != len(evidence):
+            raise ValidationFailed("The evidence names a check twice.", errors=[("/evidence", "duplicates")])
+        if reason is not None and len(reason.text) > REASON_LIMIT:
+            raise ValidationFailed("A reason is at most 2,000 characters.", errors=[("/reason", "too long")])
+        if verdict is Verdict.REJECTED:
+            reason = require_reason(reason)
+        flagged = self_approved_single_member
+        member_id = approver.member_id
+        if member_id is None:
+            raise Forbidden("Approvals are made by a member or that member's agent.")
+        approval = cls(
+            id=id,
+            org_id=org_id,
+            target_kind=target_kind,
+            target_id=target_id,
+            verdict=verdict,
+            approver_member_id=member_id,
+            created_at=now,
+            covers_version=covers_version,
+            evidence_check_ids=tuple(evidence),
+            reason=reason if reason is not None and reason.text else None,
+            approver_agent_id=approver.agent_id,
+            approver_session_id=approver.session_id,
+            self_approved_single_member=flagged,
+        )
+        payload = {
+            "target_kind": target_kind.value,
+            "target": str(target_id),
+            "verdict": verdict.value,
+            "covers_version": covers_version,
+            "evidence": [str(check) for check in evidence],
+            "self_approved_single_member": flagged,
+        }
+        texts = (approval.reason,) if approval.reason is not None else ()
+        return approval, [EntryDraft("approval.recorded", "approval", id, payload, texts)]

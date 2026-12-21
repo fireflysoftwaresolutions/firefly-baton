@@ -34,16 +34,39 @@ class MemoryLessons:
             raise StaleVersion(self.rows[lesson.id].version)
         self.rows[lesson.id] = copy.deepcopy(lesson)
 
-    async def list(self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest) -> Page[Lesson]:
-        rows = [
-            copy.deepcopy(x)
-            for x in self.rows.values()
-            if (x.project_id is None and x.initiative_id is None)
-            or x.project_id in query.visible_projects
-            or x.initiative_id in query.visible_initiatives
-        ]
+    def _matches(self, org_id: uuid.UUID, query: LessonQuery) -> list[Lesson]:
+        def keep(x: Lesson) -> bool:
+            visible = (
+                (x.project_id is None and x.initiative_id is None)
+                or x.project_id in query.visible_projects
+                or x.initiative_id in query.visible_initiatives
+            )
+            text = query.text.casefold() if query.text else None
+            return (
+                x.org_id == org_id
+                and visible
+                and (query.project_id is None or x.project_id == query.project_id)
+                and (query.status is None or x.status is query.status)
+                and (query.scope is None or x.scope_kind is query.scope)
+                and (text is None or text in x.title.casefold() or text in x.human_id.casefold())
+                and (query.shared is None or x.shared is query.shared)
+                and (query.recorded_by_member_id is None or x.recorded_by_member_id == query.recorded_by_member_id)
+                and (query.recorded_trust is None or x.recorded_trust is query.recorded_trust)
+            )
+
+        rows = [copy.deepcopy(x) for x in self.rows.values() if keep(x)]
         rows.sort(key=lambda x: (x.last_seen, x.id), reverse=True)
+        return rows
+
+    async def list(self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest) -> Page[Lesson]:
+        rows = self._matches(org_id, query)
+        if page.after is not None:
+            ids = [x.id for x in rows]
+            rows = rows[ids.index(page.after.id) + 1 :] if page.after.id in ids else rows
         return page_of(rows[: page.limit + 1], page, lambda x: Cursor(None, x.id))
+
+    async def count(self, org_id: uuid.UUID, query: LessonQuery) -> int:
+        return len(self._matches(org_id, query))
 
     async def active(
         self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], initiative_ids: Collection[uuid.UUID]

@@ -1,0 +1,266 @@
+"""Ports of the ledger context (layout.md, "Ports per aggregate").
+
+The Database engineer implements the repositories, the trace graph and the interval store in
+``ledger/adapters/persistence`` as pyfly ``@repository`` beans; the gateways at the end are answered by the
+execution, identity and coordination contexts. Conventions of the other contexts' ports hold: every call runs in
+the handler's ``@transactional`` unit, the organization is passed explicitly, ``save(record, based_on=n)`` raises
+``StaleVersion`` with the stored version, and pages are ``Page`` results of a ``PageRequest``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from baton_server.ledger.domain.accounting import ActiveInterval
+from baton_server.ledger.domain.approvals import Approval, TargetKind
+from baton_server.ledger.domain.checks import Check
+from baton_server.ledger.domain.refs import Direction, NodeRef, Relation
+from baton_server.ledger.domain.results import Result, ResultKind, ResultState
+from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal
+
+
+@dataclass(frozen=True, slots=True)
+class ResultQuery:
+    """Filters of ``listResults``; rows of invisible projects never return, and results without a project only
+    when ``projectless`` says the reader may see them. Newest first: ``(recorded_at, id)`` descending."""
+
+    visible_projects: frozenset[uuid.UUID]
+    projectless: bool = True
+    project_id: uuid.UUID | None = None
+    item_id: uuid.UUID | None = None
+    activity_id: uuid.UUID | None = None
+    kind: ResultKind | None = None
+    state: ResultState | None = None
+    unattributed: bool | None = None
+    sha: str | None = None
+    member_id: uuid.UUID | None = None
+    since: dt.datetime | None = None
+
+
+class ResultRepository(Protocol):
+    async def get(self, org_id: uuid.UUID, result_id: uuid.UUID) -> Result | None: ...
+    async def get_live(self, org_id: uuid.UUID, natural_key: str) -> Result | None:
+        """The result of this natural key that is not superseded (``results_natural_uq``)."""
+        ...
+
+    async def add_unless_live(self, result: Result) -> bool:
+        """Insert the result unless a live one has its natural key (``ON CONFLICT DO NOTHING``); True if added."""
+        ...
+
+    async def save(self, result: Result, *, based_on: int) -> None: ...
+    async def many(self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Result]: ...
+    async def list(self, org_id: uuid.UUID, query: ResultQuery, page: PageRequest) -> Page[Result]: ...
+    async def by_nodes(self, org_id: uuid.UUID, refs: Collection[NodeRef]) -> Mapping[NodeRef, Result]:
+        """The live result each node names: ``commit:<sha>`` and ``file:<blob hash>`` by their details (the newest
+        when several repositories hold one), the others by id."""
+        ...
+
+    async def by_commit(self, org_id: uuid.UUID, sha_prefix: str, limit: int) -> Sequence[Result]:
+        """Commit results whose SHA starts with the prefix, newest first."""
+        ...
+
+    async def by_file(
+        self, org_id: uuid.UUID, *, path: str | None, content_hash: str | None, limit: int
+    ) -> Sequence[Result]:
+        """File results of a repository-relative path or a blob hash, newest first."""
+        ...
+
+
+class CheckRepository(Protocol):
+    async def add(self, check: Check) -> None: ...
+    async def for_results(
+        self, org_id: uuid.UUID, result_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, list[Check]]:
+        """Each result's checks, newest first (``checks_result_ix``)."""
+        ...
+
+    async def many(self, org_id: uuid.UUID, check_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Check]: ...
+
+
+class ApprovalRepository(Protocol):
+    async def add(self, approval: Approval) -> None: ...
+    async def for_targets(
+        self, org_id: uuid.UUID, target_kind: TargetKind, target_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, list[Approval]]:
+        """Each target's approvals, newest first (``approvals_target_ix``)."""
+        ...
+
+    async def many(self, org_id: uuid.UUID, approval_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Approval]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TraceEdge:
+    id: uuid.UUID
+    org_id: uuid.UUID
+    from_ref: NodeRef
+    relation: Relation
+    to_ref: NodeRef
+    entry_id: uuid.UUID
+    created_at: dt.datetime
+    project_id: uuid.UUID | None = None
+    plan_ref: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WalkStep:
+    edge: TraceEdge
+    depth: int
+
+
+@dataclass(frozen=True, slots=True)
+class WalkQuery:
+    start: tuple[NodeRef, ...]
+    direction: Direction
+    hops: int
+    relations: frozenset[Relation] = frozenset()
+    """Empty: every relation."""
+    visible_projects: frozenset[uuid.UUID] = frozenset()
+    """Edges of other projects are not followed; edges without a project are."""
+
+
+class TraceGraph(Protocol):
+    async def add(self, edges: Sequence[TraceEdge]) -> None:
+        """Insert the edges; one already there (``trace_edges_uq``) is kept as it is."""
+        ...
+
+    async def walk(self, org_id: uuid.UUID, query: WalkQuery, page: PageRequest) -> Page[WalkStep]:
+        """ADR 0012's recursive walk: up follows edges from a node, down edges to it, both either way; at most
+        ``hops`` deep; each edge once, at its smallest depth; paged by ``(depth, created_at, id)``; an edge that a
+        ``baton:retracts`` edge names is not followed."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class IntervalQuery:
+    """Which intervals a figure covers; every filter given must hold (``member_ids`` and ``step_ids`` any of)."""
+
+    session_id: uuid.UUID | None = None
+    activity_id: uuid.UUID | None = None
+    step_ids: frozenset[uuid.UUID] | None = None
+    item_ids: frozenset[uuid.UUID] | None = None
+    member_ids: frozenset[uuid.UUID] | None = None
+    agent_id: uuid.UUID | None = None
+    project_ids: frozenset[uuid.UUID] | None = None
+
+
+class IntervalStore(Protocol):
+    async def around(
+        self, org_id: uuid.UUID, session_id: uuid.UUID, at: dt.datetime
+    ) -> tuple[ActiveInterval | None, ActiveInterval | None]:
+        """The session's interval starting at or before ``at`` and the next one after it, both locked."""
+        ...
+
+    async def add(self, interval: ActiveInterval) -> None: ...
+    async def save(self, interval: ActiveInterval) -> None: ...
+    async def overlapping(
+        self, org_id: uuid.UUID, query: IntervalQuery, start: dt.datetime, end: dt.datetime
+    ) -> Sequence[ActiveInterval]:
+        """Intervals that overlap ``[start, end)`` and match the query."""
+        ...
+
+
+# -- gateways to other contexts ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class NodeFacts:
+    """What another context tells about one of its nodes, for the walk's nodes and the link check."""
+
+    label: str
+    state: str | None = None
+    record_id: uuid.UUID | None = None
+    """The record's UUID, the subject of an explicit link's journal entry."""
+    project_id: uuid.UUID | None = None
+    attribution: Attribution | None = None
+    at: dt.datetime | None = None
+    member_id: uuid.UUID | None = None
+    """For a session: the member it worked for, so the walk applies D51."""
+    ended_at: dt.datetime | None = None
+    """For a session: when it ended, or None while it is live."""
+    unattributed: bool = False
+    """For a result: no producing session (R34.5)."""
+
+
+class ExecutionNodes(Protocol):
+    """The execution, identity, coordination and handoffs contexts' nodes: sessions, activities, steps, runs, agents,
+    devices, members, service accounts, decisions, handoffs and claims. Unknown or invisible nodes are absent."""
+
+    async def describe(self, principal: Principal, refs: Collection[NodeRef]) -> Mapping[NodeRef, NodeFacts]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ProducingSession:
+    """A session as a result or a check names it: whose it is and what it was doing."""
+
+    session_id: uuid.UUID
+    member_id: uuid.UUID | None
+    agent_id: uuid.UUID | None
+    device_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkSite:
+    """Where an activity or a step belongs: its project and item, and the kind of work of its step."""
+
+    project_id: uuid.UUID | None
+    item_id: uuid.UUID | None
+    kind_of_work: str | None = None
+    activity_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Planned:
+    """An estimate to compare with actual time (R36.3): a step, a run or an item, and what its time is made of."""
+
+    ref: NodeRef
+    estimate_minutes: int | None
+    kind_of_work: str | None = None
+    step_ids: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
+    item_id: uuid.UUID | None = None
+
+
+class Execution(Protocol):
+    """The execution context: sessions, activities, steps and runs as the ledger needs them."""
+
+    async def session(self, principal: Principal, session_id: uuid.UUID) -> ProducingSession | None:
+        """The caller's own session (its member's, for a delegated token); None for any other (a 404)."""
+        ...
+
+    async def site(
+        self, principal: Principal, *, activity_id: uuid.UUID | None, step_id: uuid.UUID | None
+    ) -> WorkSite | None:
+        """Where a visible activity or step belongs; None when it is unknown or invisible."""
+        ...
+
+    async def run_steps(self, org_id: uuid.UUID, run_id: uuid.UUID) -> frozenset[uuid.UUID]: ...
+    async def kinds_of_work(self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """The kind of work of each step that has one."""
+        ...
+
+    async def planned(
+        self,
+        principal: Principal,
+        *,
+        project_ids: Collection[uuid.UUID],
+        run_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        start: dt.datetime,
+        end: dt.datetime,
+    ) -> Sequence[Planned]:
+        """Steps and runs finished in ``[start, end)`` with their estimates, oldest first."""
+        ...
+
+
+class Directory(Protocol):
+    """The identity context: members, teams and the organization's size."""
+
+    async def active_members(self, org_id: uuid.UUID) -> int: ...
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None: ...

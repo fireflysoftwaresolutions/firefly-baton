@@ -15,6 +15,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from pyfly.container import component, service
+
 from baton_server.journal.application.api import ClientInfo, Journal
 from baton_server.portfolio.application.access import ProjectAccess, require_scope
 from baton_server.portfolio.application.ports import (
@@ -66,7 +68,7 @@ from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, par
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
-from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.facts import FactBus, FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
@@ -149,6 +151,7 @@ class InitiativeAccessRow:
     project_ids: frozenset[uuid.UUID]
 
 
+@component
 @dataclass(slots=True)
 class PortfolioDeps:
     projects: ProjectRepository
@@ -165,7 +168,7 @@ class PortfolioDeps:
     note_facts: NoteFactsSource
     progress: InitiativeProgressSource | None = None
     mentions: Mentions | None = None
-    bus: FactBus = field(default_factory=FactBus)
+    bus: FactPublisher = field(default_factory=FactBus)
 
 
 def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list[DomainEvent]:
@@ -173,6 +176,7 @@ def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list
     return [dataclasses.replace(event, texts=event.texts + extra) for event in events]
 
 
+@service
 class PortfolioService:
     def __init__(self, deps: PortfolioDeps) -> None:
         self._d = deps
@@ -339,6 +343,11 @@ class PortfolioService:
     async def bindings(self, principal: Principal, project_id: uuid.UUID) -> Sequence[BoundSource]:
         await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
         return await self._d.bindings.live_for_project(principal.org_id, project_id)
+
+    async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """The project's git repositories, in the order they were bound (the first is where its merges land)."""
+        bound = await self._d.bindings.live_for_project(org_id, project_id)
+        return [b.source.id for b in bound if b.source.kind is SourceKind.GIT]
 
     async def bind_source(
         self, principal: Principal, project_id: uuid.UUID, *, url: str, kind: str, path_prefix: str = ""

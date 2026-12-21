@@ -8,6 +8,8 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from pyfly.container import service
+
 from baton_server.portfolio.application.access import require_scope
 from baton_server.portfolio.application.ports import NoteFacts
 from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
@@ -74,6 +76,7 @@ class ProjectInfo:
         return self.status is ProjectStatus.ARCHIVED
 
 
+@service
 class PortfolioApi:
     def __init__(self, service: PortfolioService) -> None:
         self._service = service
@@ -104,6 +107,10 @@ class PortfolioApi:
         """Projects by id with no role (for rendering references the caller was already allowed to read)."""
         found = await self._service.projects_by_id(org_id, project_ids)
         return {project.id: ProjectInfo.of(project, None) for project in found.values()}
+
+    async def git_sources(self, org_id: uuid.UUID, project_id: uuid.UUID) -> list[uuid.UUID]:
+        """The project's git repositories in binding order, for records that need one (a reported merge)."""
+        return await self._service.git_sources(org_id, project_id)
 
     async def note_section(self, principal: Principal, project_id: uuid.UUID, section: str) -> NoteSection | None:
         """One section of a project's note the caller may read (the briefing's current-state digest)."""

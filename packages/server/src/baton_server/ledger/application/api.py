@@ -1,0 +1,201 @@
+"""The ledger's published interface (layout.md rule 3), in the caller's unit of work.
+
+Work records a reported merge's results, reads the time spent on items and records plan approvals through it; the
+knowledge context reads results for the team views; the execution context records step approvals and the trace
+edges of its facts; the hook endpoints record commits seen by the git hooks and every session event's interval.
+The types callers need come with it, so no context imports the ledger's domain.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Collection, Mapping, Sequence
+
+from pyfly.container import service
+
+from baton_server.ledger.application.accounting import AccountingService
+from baton_server.ledger.application.commands import RecordResult
+from baton_server.ledger.application.ports import IntervalQuery, IntervalStore, TraceEdge, TraceGraph
+from baton_server.ledger.application.results import ResultService
+from baton_server.ledger.application.views import Contribution, ResultView
+from baton_server.ledger.domain.accounting import WorkContext, clip, figure
+from baton_server.ledger.domain.approvals import ApprovalRules, Producer, TargetKind, Verdict, self_approved
+from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, check_edge
+from baton_server.ledger.domain.results import HeldClaim, ResultDetails
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.principal import Principal
+
+EARLIEST = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
+
+__all__ = [
+    "ApprovalRules",
+    "Contribution",
+    "HeldClaim",
+    "LedgerApi",
+    "NodeRef",
+    "NodeType",
+    "Producer",
+    "Relation",
+    "ResultDetails",
+    "ResultView",
+    "TargetKind",
+    "Verdict",
+    "WorkContext",
+]
+
+
+@service
+class LedgerApi:
+    def __init__(
+        self,
+        results: ResultService,
+        accounting: AccountingService,
+        intervals: IntervalStore,
+        graph: TraceGraph,
+        clock: DatabaseClock,
+    ) -> None:
+        self._results = results
+        self._accounting = accounting
+        self._intervals = intervals
+        self._graph = graph
+        self._clock = clock
+
+    # -- results -------------------------------------------------------------------------------------------------
+
+    async def record_result(self, command: RecordResult) -> ResultView:
+        """A result the hook endpoints observed (a commit from the git hooks), as ``recordResult`` records it."""
+        return await self._results.record_result(command)
+
+    async def record_merge(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str,
+        merge_commit: str,
+        pull_request: str | None,
+        item_ids: Sequence[uuid.UUID],
+    ) -> list[uuid.UUID]:
+        """Work's ``MergeEvidence``: the results of a reported merge, part of every item it closes (R24.7)."""
+        return await self._results.record_merge(
+            principal,
+            project_id=project_id,
+            branch=branch,
+            merge_commit=merge_commit,
+            pull_request=pull_request,
+            item_ids=item_ids,
+        )
+
+    async def results_since(
+        self, principal: Principal, since: dt.datetime, project_ids: Collection[uuid.UUID], member_id: uuid.UUID | None
+    ) -> list[Contribution]:
+        return await self._results.results_since(principal, since, project_ids, member_id)
+
+    async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> list[str]:
+        return await self._results.latest_commits(org_id, project_id, limit)
+
+    # -- approvals -----------------------------------------------------------------------------------------------
+
+    def check_approver(self, principal: Principal, producer: Producer, rules: ApprovalRules) -> bool:
+        """R33.6 and R33.8 for a step's approval: 403 when the caller may not approve; True for the one-member
+        organization's labeled self-approval."""
+        return self_approved(principal.attribution(), producer, rules)
+
+    async def record_plan_approval(
+        self, principal: Principal, *, plan_id: uuid.UUID, human_id: str, version: int, project_id: uuid.UUID | None
+    ) -> uuid.UUID:
+        """Work's ``PlanApprovals``: the approval ``plan.approved`` names (the plan decided who may approve it)."""
+        approval = await self._results.record_approval(
+            principal,
+            target_kind=TargetKind.PLAN,
+            target_id=plan_id,
+            target_ref=NodeRef.plan(human_id),
+            project_id=project_id,
+            covers_version=version,
+        )
+        return approval.id
+
+    async def record_approval(
+        self,
+        principal: Principal,
+        *,
+        target_kind: TargetKind,
+        target_id: uuid.UUID,
+        target_ref: NodeRef,
+        project_id: uuid.UUID | None,
+        verdict: Verdict = Verdict.APPROVED,
+        covers_version: int | None = None,
+        reason: TextField | None = None,
+        self_approved_single_member: bool = False,
+    ) -> uuid.UUID:
+        """A step's approval or rejection after ``check_approver`` (execution's ``approveStep``)."""
+        approval = await self._results.record_approval(
+            principal,
+            target_kind=target_kind,
+            target_id=target_id,
+            target_ref=target_ref,
+            project_id=project_id,
+            verdict=verdict,
+            covers_version=covers_version,
+            reason=reason,
+            self_approved_single_member=self_approved_single_member,
+        )
+        return approval.id
+
+    # -- trace ---------------------------------------------------------------------------------------------------
+
+    async def link(
+        self,
+        org_id: uuid.UUID,
+        *,
+        entry_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        edges: Sequence[tuple[NodeRef, Relation, NodeRef]],
+        plan_ref: str | None = None,
+    ) -> None:
+        """The trace edges of another context's fact, on that fact's journal entry (ADR 0012)."""
+        now = await self._clock.now()
+        rows: list[TraceEdge] = []
+        for from_ref, relation, to_ref in edges:
+            check_edge(from_ref, relation, to_ref)
+            rows.append(TraceEdge(uuid7(), org_id, from_ref, relation, to_ref, entry_id, now, project_id, plan_ref))
+        if rows:
+            await self._graph.add(rows)
+
+    # -- accounting ----------------------------------------------------------------------------------------------
+
+    async def record_activity(
+        self,
+        org_id: uuid.UUID,
+        *,
+        session_id: uuid.UUID,
+        agent_id: uuid.UUID,
+        member_id: uuid.UUID | None,
+        context: WorkContext,
+        at: dt.datetime,
+    ) -> None:
+        """Every session event of the hook endpoints: extend the session's interval or start the next (R36.1)."""
+        await self._accounting.record_activity(
+            org_id, session_id=session_id, agent_id=agent_id, member_id=member_id, context=context, at=at
+        )
+
+    async def spent_minutes(
+        self, principal: Principal, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, int | None]:
+        """Work's ``SpentTime``: each item's active minutes as the reader may see them; None for "fewer than 3
+        people" (EC-42). Items nobody worked on are absent."""
+        if not item_ids:
+            return {}
+        now = await self._clock.now()
+        query = IntervalQuery(item_ids=frozenset(item_ids))
+        spans = clip(await self._intervals.overlapping(principal.org_id, query, EARLIEST, now), EARLIEST, now, now)
+        spent: dict[uuid.UUID, int | None] = {}
+        for item_id in item_ids:
+            own = [span for span in spans if span.item_id == item_id]
+            if own:
+                shown = figure(own, principal.member_id)
+                spent[item_id] = round(shown.wall_minutes) if shown.wall_minutes is not None else None
+        return spent

@@ -12,6 +12,10 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from pyfly.container import component, service
+from pyfly.data import Isolation
+from pyfly.data.transaction import Propagation, TransactionTemplate
+
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Journal
@@ -29,15 +33,17 @@ from baton_server.knowledge.domain.values import UNSET, Unset, parse_enum
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.shared.kernel.versions import require_version
 from baton_server.work.application.api import DocumentKind, SearchDocument, WorkApi, new_human_id
 
 REASON_LIMIT = 2_000
+CONFIRM_BATCH = 500
+MAX_CONFIRM = 10_000
 MAX_RECALL = 10
 
 
@@ -62,12 +68,20 @@ class LessonText:
 
 
 @dataclass(frozen=True, slots=True)
+class LessonPage:
+    items: list[Lesson]
+    next_cursor: str | None
+    total: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Recalled:
     lesson: Lesson
     anchor_kind: str
     anchor: str
 
 
+@component
 @dataclass(slots=True)
 class LessonDeps:
     lessons: LessonRepository
@@ -80,6 +94,7 @@ class LessonDeps:
     sessions: Sessions | None = None
 
 
+@service
 class LessonService:
     def __init__(self, deps: LessonDeps) -> None:
         self._d = deps
@@ -173,6 +188,7 @@ class LessonService:
         anchors: LessonAnchors,
         imported: bool = False,
         author_label: str | None = None,
+        recorded_by: uuid.UUID | Unset | None = UNSET,
     ) -> Lesson:
         require_scope(principal, Scope.WORK)
         scope = await self._scope(principal, scope_kind, project_id, initiative_id)
@@ -199,7 +215,7 @@ class LessonService:
             fix=await optional("fix", texts.fix),
             detection=await optional("detection", texts.detection),
             anchors=anchors,
-            recorded_by=principal.member_id,
+            recorded_by=principal.member_id if isinstance(recorded_by, Unset) else recorded_by,
             trust=principal.trust,
             now=now,
             imported=imported,
@@ -224,7 +240,12 @@ class LessonService:
         status: str | None = None,
         scope: str | None = None,
         text: str | None = None,
-    ) -> Page[Lesson]:
+        shared: bool | None = None,
+        recorded_by: uuid.UUID | None = None,
+        recorded_trust: str | None = None,
+    ) -> LessonPage:
+        """``listLessons``; ``total`` counts every match across pages when the filter asks for unshared lessons, the
+        count a bulk confirmation states (D62)."""
         require_scope(principal, Scope.READ)
         query = LessonQuery(
             visible_projects=await self._d.portfolio.visible_projects(principal),
@@ -233,8 +254,13 @@ class LessonService:
             status=parse_enum(LessonStatus, status, "/status") if status else None,
             scope=parse_enum(ScopeKind, scope, "/scope") if scope else None,
             text=text,
+            shared=shared,
+            recorded_by_member_id=recorded_by,
+            recorded_trust=parse_enum(TrustLevel, recorded_trust, "/recorded_trust") if recorded_trust else None,
         )
-        return await self._d.lessons.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        page = await self._d.lessons.list(principal.org_id, query, PageRequest.of(limit, cursor))
+        total = await self._d.lessons.count(principal.org_id, query) if shared is False else None
+        return LessonPage(list(page.items), page.next_cursor, total)
 
     async def update_lesson(
         self,
@@ -357,6 +383,103 @@ class LessonService:
             await self._d.lessons.save(lesson, based_on=stored)
             await self._record(principal, lesson, events)
             await self._d.cache.evict(lesson.org_id)
+        return lesson
+
+    async def confirm_lessons(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        expected_count: int,
+        lessons: Sequence[str] | None = None,
+        recorded_by: uuid.UUID | None = None,
+        recorded_trust: str | None = None,
+    ) -> int:
+        """``confirmLessons`` (D47, D62): the project's unshared lessons matching the filters, confirmed together when
+        their number is the one the console stated (else 409 ``selection-changed`` with ``current_count``), in
+        transactions of 500 with one ``lesson.confirmed`` entry each. A repeat selects only what is still unshared."""
+        require_scope(principal, Scope.WORK)
+        member_id = principal.member_id
+        if principal.trust is not TrustLevel.CONSOLE or member_id is None or principal.agent_id is not None:
+            raise Forbidden("A person confirms lessons in the console.")
+        await self._d.portfolio.require_project(principal, project_id, ProjectRole.CONTRIBUTOR, writable=True)
+        query = LessonQuery(
+            visible_projects=frozenset({project_id}),
+            project_id=project_id,
+            shared=False,
+            recorded_by_member_id=recorded_by,
+            recorded_trust=parse_enum(TrustLevel, recorded_trust, "/recorded_trust") if recorded_trust else None,
+        )
+        wanted = set(lessons) if lessons else None
+        selected: list[Lesson] = []
+        cursor: str | None = None
+        while True:
+            page = await self._d.lessons.list(principal.org_id, query, PageRequest.of(CONFIRM_BATCH, cursor))
+            selected.extend(lesson for lesson in page.items if wanted is None or lesson.human_id in wanted)
+            if page.next_cursor is None or len(selected) > MAX_CONFIRM:
+                break
+            cursor = page.next_cursor
+        if len(selected) != expected_count:
+            raise Conflict(
+                ProblemType.SELECTION_CHANGED,
+                f"The selection now holds {len(selected)} lessons, not {expected_count}; review it again.",
+                extensions={"current_count": len(selected)},
+            )
+        for start in range(0, len(selected), CONFIRM_BATCH):
+            batch = selected[start : start + CONFIRM_BATCH]
+            await TransactionTemplate(propagation=Propagation.REQUIRES_NEW, isolation=Isolation.READ_COMMITTED).execute(
+                self._confirm_batch, principal, member_id, batch
+            )
+        return len(selected)
+
+    async def _confirm_batch(self, principal: Principal, member_id: uuid.UUID, batch: Sequence[Lesson]) -> None:
+        now = await self._d.clock.now()
+        for lesson in batch:
+            stored = lesson.version
+            events = lesson.confirm(member_id, now)
+            if events:
+                await self._d.lessons.save(lesson, based_on=stored)
+                await self._record(principal, lesson, events)
+        await self._d.cache.evict(principal.org_id)
+
+    async def import_lesson(
+        self,
+        principal: Principal,
+        *,
+        author_member_id: uuid.UUID | None,
+        scope_kind: str,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        title: str,
+        kind: str,
+        severity: str,
+        texts: LessonText,
+        anchors: LessonAnchors,
+        author_label: str | None = None,
+    ) -> Lesson:
+        """A lesson from a devkit handoff repository (D67): recorded by the member the identity map gives for its
+        author, with trust ``imported``; the importing member's own lessons arrive confirmed by that member
+        (``lesson.confirmed`` via ``import``), the others wait for a person to confirm them."""
+        lesson = await self.create_lesson(
+            dataclasses.replace(principal, trust=TrustLevel.IMPORTED),
+            scope_kind=scope_kind,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            title=title,
+            kind=kind,
+            severity=severity,
+            texts=texts,
+            anchors=anchors,
+            imported=True,
+            author_label=author_label,
+            recorded_by=author_member_id,
+        )
+        if principal.member_id is not None and author_member_id == principal.member_id:
+            stored = lesson.version
+            events = lesson.confirm(principal.member_id, await self._d.clock.now(), via="import")
+            await self._d.lessons.save(lesson, based_on=stored)
+            await self._record(dataclasses.replace(principal, trust=TrustLevel.IMPORTED), lesson, events)
+            await self._changed(lesson)
         return lesson
 
     # -- recall --------------------------------------------------------------------------------------------------

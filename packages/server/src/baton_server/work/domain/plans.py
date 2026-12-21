@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
 
+from pyfly.domain import AggregateRoot, ValueObject
+
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
@@ -83,7 +85,7 @@ class Anchor:
 
 
 @dataclass(frozen=True, slots=True)
-class Revision:
+class Revision(ValueObject):
     plan_id: uuid.UUID
     version: int
     body: TextField
@@ -96,9 +98,9 @@ class Revision:
     attribution: Attribution | None = None
 
 
-@dataclass(slots=True)
-class Plan:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Plan(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     human_id: str
     kind: PlanKind

@@ -8,6 +8,7 @@ import pytest
 
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
+from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import (
     PortfolioDeps,
     PortfolioService,
@@ -219,6 +220,20 @@ async def test_an_overlapping_prefix_of_the_same_source_is_refused(harness: Harn
     await harness.service.bind_source(principal(ANA), payments, url=remote, kind="git", path_prefix="services")
     with pytest.raises(BindingOverlap):
         await harness.service.bind_source(principal(CARL), web, url=remote, kind="git", path_prefix="services/web")
+
+
+async def test_a_projects_git_repositories_are_its_git_bindings_in_the_order_they_were_bound(
+    harness: Harness,
+) -> None:
+    payments = await harness.register("acme/payments")
+    await harness.service.bind_source(principal(ANA), payments, url="https://github.com/acme/api", kind="git")
+    await harness.service.bind_source(
+        principal(ANA), payments, url="https://docs.example.com/payments", kind="documents"
+    )
+    await harness.service.bind_source(principal(ANA), payments, url="https://github.com/acme/sdk", kind="git")
+    bound = await harness.service.bindings(principal(ANA), payments)
+    git = [b.source.id for b in bound if b.source.normalized_url.endswith(("acme/api", "acme/sdk"))]
+    assert await PortfolioApi(harness.service).git_sources(ORG, payments) == git
 
 
 async def test_an_unbound_repository_is_not_coordinated(harness: Harness) -> None:

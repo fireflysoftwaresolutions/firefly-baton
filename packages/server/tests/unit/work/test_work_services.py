@@ -15,6 +15,7 @@ from baton_server.portfolio.application.services import PortfolioDeps, Portfolio
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.services import (
     ItemFilters,
     ItemUpdate,
@@ -45,8 +46,10 @@ from packages.server.tests.unit.work.fakes import (
     MemoryGraph,
     MemoryItems,
     MemoryLabels,
+    MemoryPlans,
     MemorySearch,
     MemoryWatches,
+    ReaderSpentTime,
     RecordingInbox,
 )
 
@@ -104,6 +107,7 @@ class Harness:
         self.locks = FakeCoordination()
         self.inbox = RecordingInbox({"ben": BEN})
         self.merges = FakeMerges()
+        self.spent = ReaderSpentTime({})
         self.search = MemorySearch()
         self.labels = MemoryLabels()
         self.service = WorkService(
@@ -121,6 +125,7 @@ class Harness:
                 clock=self.clock,
                 inbox=self.inbox,
                 merges=self.merges,
+                spent=self.spent,
                 sessions=FakeSessions({SESSION: "feat/export"}),
             )
         )
@@ -452,3 +457,24 @@ async def test_taking_a_team_assignment_assigns_the_item_to_the_taker(harness: H
     assert (item.assignee_member_id, item.assignee_team_id) == (BEN, None)
     assigned = harness.entries("item.assigned")[-1]
     assert (assigned.attribution.member_id, assigned.payload["to_member"]) == (BEN, str(BEN))
+
+
+async def test_other_contexts_find_items_by_their_human_ids(harness: Harness) -> None:
+    first = await harness.new("Export invoices")
+    second = await harness.new("Refund API")
+    directory = ItemDirectory(harness.items, MemoryPlans())
+    found = await directory.items_by_human_id(ORG, [first, second, "T-zzzzzzzzzzzz"])
+    assert {human_id: summary.title for human_id, summary in found.items()} == {
+        first: "Export invoices",
+        second: "Refund API",
+    }
+    assert found[first].project_id == harness.project
+
+
+async def test_an_items_spent_time_is_what_the_ledger_lets_the_reader_see(harness: Harness) -> None:
+    human_id = await harness.new()
+    item = (await harness.service.item(principal(BEN), human_id)).item
+    minutes: dict[tuple[uuid.UUID, uuid.UUID | None], int | None] = {(item.id, BEN): 40, (item.id, ANA): None}
+    harness.spent.minutes = minutes
+    assert (await harness.service.item(principal(BEN), human_id)).spent_minutes == 40
+    assert (await harness.service.item(principal(ANA), human_id)).spent_minutes is None

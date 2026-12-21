@@ -14,6 +14,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
+from pyfly.container import service
+
 from baton_protocol.ids import decode, is_typeid
 from baton_server.journal.application.api import EntryQuery, Journal
 from baton_server.knowledge.application.lessons import require_scope
@@ -110,6 +112,7 @@ def health_of(*, overdue: int, blocked: int, in_progress: int, done: int, open_r
     return "on_track", f"{done} done in the period, {in_progress} in progress, nothing blocked."
 
 
+@service
 class ReportService:
     def __init__(
         self,

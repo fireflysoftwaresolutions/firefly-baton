@@ -11,6 +11,7 @@ from baton_server.portfolio.application.services import PortfolioDeps, Portfolio
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, NotFound, StaleVersion
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
+from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.domain.plans import PlanState, body_sha256
 from packages.server.tests.unit.portfolio.fakes import (
@@ -26,7 +27,13 @@ from packages.server.tests.unit.portfolio.fakes import (
     MemorySources,
     journal,
 )
-from packages.server.tests.unit.work.fakes import MemoryPlans, MemorySearch, RecordingInbox
+from packages.server.tests.unit.work.fakes import (
+    MemoryItems,
+    MemoryPlans,
+    MemorySearch,
+    RecordingInbox,
+    RecordingPlanApprovals,
+)
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
 TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
@@ -79,15 +86,18 @@ class Harness:
         )
         self.search = MemorySearch()
         self.inbox = RecordingInbox({"ben": BEN})
+        self.plans = MemoryPlans()
+        self.approvals = RecordingPlanApprovals()
         self.service = PlanService(
             PlanDeps(
-                plans=MemoryPlans(),
+                plans=self.plans,
                 search=self.search,
                 portfolio=PortfolioApi(self.portfolio),
                 directory=directory,
                 journal=self.journal,
                 clock=self.clock,
                 inbox=self.inbox,
+                approvals=self.approvals,
             )
         )
         self.project = uuid.UUID(int=0)
@@ -218,3 +228,18 @@ async def test_revisions_list_newest_first_with_their_reasons(harness: Harness) 
         (2, "second"),
         (1, "first draft"),
     ]
+
+
+async def test_other_contexts_find_plans_by_their_human_ids(harness: Harness) -> None:
+    human_id = await harness.spec()
+    found = await ItemDirectory(MemoryItems(), harness.plans).plans_by_human_id(ORG, [human_id, "P-zzzzzzzzzzzz"])
+    assert list(found) == [human_id]
+    assert (found[human_id].title, found[human_id].kind) == ("Invoice export", "spec")
+
+
+async def test_an_approval_is_recorded_in_the_ledger_and_named_by_plan_approved(harness: Harness) -> None:
+    human_id = await harness.spec()
+    view = await harness.service.approve_plan(principal(ANA), human_id, version=1, reason=None)
+    assert harness.approvals.calls == [(view.plan.id, human_id, 1, harness.project)]
+    (entry,) = harness.entries("plan.approved")
+    assert entry.payload["approval"] == str(RecordingPlanApprovals.APPROVAL)

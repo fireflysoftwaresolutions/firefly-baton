@@ -1,0 +1,478 @@
+"""The ledger's domain: results and their verification, checks, approvals, trace references and active time."""
+
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_server.ledger.domain.accounting import (
+    ActiveInterval,
+    GroupBy,
+    Placement,
+    Span,
+    WorkContext,
+    against_estimate,
+    calendar_windows,
+    calibration,
+    figure,
+    period,
+    place_event,
+    zone,
+)
+from baton_server.ledger.domain.approvals import (
+    Approval,
+    ApprovalRules,
+    Producer,
+    TargetKind,
+    Verdict,
+    self_approved,
+)
+from baton_server.ledger.domain.checks import safe_command
+from baton_server.ledger.domain.events import ResultRejected
+from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation, WalkStart, check_edge
+from baton_server.ledger.domain.results import (
+    CheckOutcome,
+    Result,
+    ResultDetails,
+    ResultKind,
+    ResultLinks,
+    ResultSource,
+    ResultState,
+    SupersedeReason,
+)
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.errors import Forbidden, StaleVersion, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.events import TextField
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+REPO = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000e0e0")
+ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
+BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
+CARA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
+LEA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d0d0")
+ANAS_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
+OTHER_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000002")
+AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
+SHA = "3cff637466e3a1b2c3d4e5f60718293a4b5c6d7e"
+NOW = dt.datetime(2026, 12, 21, 10, 0, tzinfo=dt.UTC)
+
+
+def producer(trust: TrustLevel = TrustLevel.DEVICE_HOOK, *, session: uuid.UUID | None = ANAS_SESSION) -> Attribution:
+    return Attribution(org_id=ORG, trust=trust, member_id=ANA, agent_id=AGENT, session_id=session)
+
+
+def commit(trust: TrustLevel = TrustLevel.GIT_HOOK, *, session: uuid.UUID | None = ANAS_SESSION) -> Result:
+    result, _ = Result.record(
+        id=uuid.UUID(int=7),
+        org_id=ORG,
+        kind="commit",
+        details=ResultDetails(repository=REPO, sha=SHA, branch="feat/refunds"),
+        producer=producer(trust, session=session),
+        links=ResultLinks(),
+        now=NOW,
+    )
+    return result
+
+
+# -- results ---------------------------------------------------------------------------------------------------
+
+
+def test_a_commit_seen_by_a_git_hook_is_observed_and_keyed_by_repository_and_sha() -> None:
+    result, events = Result.record(
+        id=uuid.UUID(int=7),
+        org_id=ORG,
+        kind="commit",
+        details=ResultDetails(repository=REPO, sha=SHA),
+        producer=producer(TrustLevel.GIT_HOOK),
+        links=ResultLinks(item_id=uuid.UUID(int=9)),
+        now=NOW,
+    )
+    assert (result.source, result.natural_key, result.state) == (
+        ResultSource.OBSERVED,
+        f"commit:{REPO}:{SHA}",
+        ResultState.RECORDED,
+    )
+    assert events[0].type == "result.recorded"
+    assert events[0].payload["details"] == {"repository": str(REPO), "sha": SHA}
+    assert events[0].payload["item"] == str(uuid.UUID(int=9))
+
+
+def test_a_result_an_agent_reports_through_a_connector_is_reported() -> None:
+    assert commit(TrustLevel.MCP_CONNECTOR).source is ResultSource.REPORTED
+
+
+def test_details_of_another_kind_are_refused() -> None:
+    with pytest.raises(ValidationFailed) as refused:
+        Result.record(
+            id=uuid.UUID(int=7),
+            org_id=ORG,
+            kind="commit",
+            details=ResultDetails(repository=REPO, sha=SHA, url="https://ci.example/1"),
+            producer=producer(),
+            links=ResultLinks(),
+            now=NOW,
+        )
+    assert refused.value.extensions["errors"][0]["pointer"] == "/details/url"
+
+
+def test_a_result_kind_without_its_identifying_fields_is_refused() -> None:
+    with pytest.raises(ValidationFailed) as refused:
+        Result.record(
+            id=uuid.UUID(int=7),
+            org_id=ORG,
+            kind="ci_run",
+            details=ResultDetails(system="github"),
+            producer=producer(),
+            links=ResultLinks(),
+            now=NOW,
+        )
+    assert refused.value.extensions["errors"][0]["pointer"] == "/details/run_id"
+
+
+def test_a_newer_check_replaces_the_state_and_journals_the_change() -> None:
+    result = commit()
+    result.apply_check(uuid.UUID(int=1), CheckOutcome.FAILED)
+    events = result.apply_check(uuid.UUID(int=2), CheckOutcome.PASSED)
+    assert result.state is ResultState.PASSED
+    assert result.version == 3
+    assert events[0].type == "result.verification_changed"
+    assert events[0].payload == {"from": "failed", "to": "passed", "check": str(uuid.UUID(int=2))}
+
+
+def test_a_check_with_the_same_outcome_changes_nothing() -> None:
+    result = commit()
+    result.apply_check(uuid.UUID(int=1), CheckOutcome.PASSED)
+    assert result.apply_check(uuid.UUID(int=2), CheckOutcome.PASSED) == []
+    assert result.version == 2
+
+
+def test_only_a_passed_result_is_approved_and_the_refusal_lists_what_is_allowed() -> None:
+    result = commit()
+    result.apply_check(uuid.UUID(int=1), CheckOutcome.FAILED)
+    with pytest.raises(TransitionNotAllowed) as refused:
+        result.approve(
+            evidence=[uuid.UUID(int=1)], checks=frozenset({uuid.UUID(int=1)}), self_approved_single_member=False
+        )
+    assert refused.value.allowed == ("check", "reject", "supersede")
+
+
+def test_an_approval_names_checks_of_this_result() -> None:
+    result = commit()
+    result.apply_check(uuid.UUID(int=1), CheckOutcome.PASSED)
+    with pytest.raises(ValidationFailed) as refused:
+        result.approve(
+            evidence=[uuid.UUID(int=99)], checks=frozenset({uuid.UUID(int=1)}), self_approved_single_member=False
+        )
+    assert refused.value.extensions["errors"][0]["pointer"] == "/evidence/0"
+    result.approve(evidence=[uuid.UUID(int=1)], checks=frozenset({uuid.UUID(int=1)}), self_approved_single_member=True)
+    assert (result.state, result.self_approved_single_member) == (ResultState.APPROVED, True)
+
+
+def test_an_approval_of_another_version_is_stale() -> None:
+    result = commit()
+    with pytest.raises(StaleVersion):
+        result.require_version(2)
+
+
+def test_a_rejection_tells_the_producer_and_ends_the_result() -> None:
+    result = commit()
+    result.apply_check(uuid.UUID(int=1), CheckOutcome.PARTIAL)
+    result.reject(approval_id=uuid.UUID(int=5), by_member_id=BEN)
+    [fact] = result.pending_events()
+    assert isinstance(fact, ResultRejected)
+    assert (fact.producer_member_id, fact.rejected_by_member_id, fact.approval_id) == (ANA, BEN, uuid.UUID(int=5))
+    with pytest.raises(TransitionNotAllowed):
+        result.apply_check(uuid.UUID(int=2), CheckOutcome.PASSED)
+
+
+def test_only_the_producing_session_or_a_git_hook_supersedes_a_result() -> None:
+    result = commit()
+    stranger = Attribution(org_id=ORG, trust=TrustLevel.DEVICE_HOOK, member_id=BEN, session_id=OTHER_SESSION)
+    with pytest.raises(Forbidden):
+        result.supersede(uuid.UUID(int=8), SupersedeReason.NEWER, actor=stranger)
+    hook = Attribution(org_id=ORG, trust=TrustLevel.GIT_HOOK, member_id=ANA)
+    events = result.supersede(uuid.UUID(int=8), SupersedeReason.REWRITTEN, actor=hook)
+    assert (result.state, result.superseded_by_result_id) == (ResultState.SUPERSEDED, uuid.UUID(int=8))
+    assert events[0].payload == {"by": str(uuid.UUID(int=8)), "reason": "rewritten"}
+
+
+def test_a_commit_is_its_sha_in_the_trace_graph_and_a_test_report_its_result_id() -> None:
+    assert str(commit().node) == f"commit:{SHA}"
+    report, _ = Result.record(
+        id=uuid.UUID(int=7),
+        org_id=ORG,
+        kind=ResultKind.TEST_REPORT,
+        details=ResultDetails(digest="a" * 64, passed=10, failed=0),
+        producer=producer(),
+        links=ResultLinks(),
+        now=NOW,
+    )
+    assert str(report.node) == f"result:{encode('res', uuid.UUID(int=7))}"
+
+
+def test_a_commit_made_outside_any_session_is_unattributed() -> None:
+    assert commit(session=None).unattributed
+    assert not commit().unattributed
+
+
+def test_details_survive_their_stored_form() -> None:
+    details = ResultDetails(
+        environment="prod", deploy_version="26.12.0", deployed_at=dt.datetime(2026, 12, 21, 9, 30, tzinfo=dt.UTC)
+    )
+    assert ResultDetails.from_json(details.to_json()) == details
+    assert details.natural_key(ResultKind.DEPLOYMENT) == "deploy:prod:26.12.0:2026-12-21T09:30:00.000000Z"
+
+
+# -- checks ------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "kept"),
+    [
+        ("uv run pytest tests/unit -q", "uv run pytest <10> <2>"),
+        ('git commit -m "fix the parser"', "git commit <2> <14>"),
+        ("/usr/local/bin/npm run test", "npm run test"),
+        ("make deploy staging token=abc", "make deploy staging <9>"),
+        ("$(curl evil) run", "<6> <5> <3>"),
+    ],
+)
+def test_a_check_keeps_the_program_and_subcommands_and_the_length_of_every_other_word(command: str, kept: str) -> None:
+    assert safe_command(command) == kept
+
+
+# -- approvals ---------------------------------------------------------------------------------------------------
+
+RULES = ApprovalRules(single_member_organization=False)
+
+
+def approve(
+    approver: Attribution,
+    rules: ApprovalRules = RULES,
+    *,
+    reason: str | None = None,
+    verdict: Verdict = Verdict.APPROVED,
+) -> Approval:
+    flagged = self_approved(approver, Producer(ANA, ANAS_SESSION), rules)
+    approval, _ = Approval.record(
+        id=uuid.UUID(int=5),
+        org_id=ORG,
+        target_kind=TargetKind.RESULT,
+        target_id=uuid.UUID(int=7),
+        verdict=verdict,
+        approver=approver,
+        now=NOW,
+        self_approved_single_member=flagged,
+        evidence=[uuid.UUID(int=1)],
+        reason=TextField("reason", reason) if reason is not None else None,
+    )
+    return approval
+
+
+def test_the_member_the_work_was_done_for_cannot_approve_it() -> None:
+    with pytest.raises(Forbidden) as refused:
+        approve(Attribution(org_id=ORG, trust=TrustLevel.CONSOLE, member_id=ANA))
+    assert refused.value.slug == "self-approval"
+
+
+def test_the_producing_session_cannot_approve_its_work() -> None:
+    with pytest.raises(Forbidden) as refused:
+        approve(Attribution(org_id=ORG, trust=TrustLevel.DEVICE_HOOK, member_id=BEN, session_id=ANAS_SESSION))
+    assert refused.value.slug == "self-approval"
+
+
+def test_a_one_member_organization_approves_its_agents_work_from_another_session_labeled() -> None:
+    own_agent = Attribution(
+        org_id=ORG, trust=TrustLevel.DEVICE_HOOK, member_id=ANA, agent_id=AGENT, session_id=OTHER_SESSION
+    )
+    approval = approve(own_agent, ApprovalRules(single_member_organization=True))
+    assert approval.self_approved_single_member
+    with pytest.raises(Forbidden):
+        approve(own_agent, ApprovalRules(single_member_organization=True, single_member_self_approval=False))
+
+
+def test_an_agent_approves_only_the_kinds_of_work_policy_lists() -> None:
+    bens_agent = Attribution(
+        org_id=ORG, trust=TrustLevel.DEVICE_HOOK, member_id=BEN, agent_id=AGENT, session_id=OTHER_SESSION
+    )
+    with pytest.raises(Forbidden):
+        approve(bens_agent, ApprovalRules(False, agent_approvals_for=frozenset({"review"}), kind_of_work="backend"))
+    approval = approve(
+        bens_agent, ApprovalRules(False, agent_approvals_for=frozenset({"review"}), kind_of_work="review")
+    )
+    assert (approval.approver_member_id, approval.approver_agent_id) == (BEN, AGENT)
+
+
+def test_a_rejection_needs_a_reason() -> None:
+    ben = Attribution(org_id=ORG, trust=TrustLevel.CONSOLE, member_id=BEN)
+    with pytest.raises(ValidationFailed) as refused:
+        approve(ben, verdict=Verdict.REJECTED, reason=" ")
+    assert refused.value.slug == "reason-required"
+    assert approve(ben, verdict=Verdict.REJECTED, reason="the tests skip the refund path").reason is not None
+
+
+# -- trace references --------------------------------------------------------------------------------------------
+
+
+def test_node_references_name_their_record_in_the_form_the_api_shows() -> None:
+    session = encode("ses", ANAS_SESSION)
+    assert NodeRef.parse(f"session:{session}") == NodeRef.of(NodeType.SESSION, ANAS_SESSION)
+    assert NodeRef.parse("requirement:P-ii8hy6i0cnzb#R4.3").type is NodeType.REQUIREMENT
+    for wrong in (f"item:{session}", "commit:xyz", "planet:P-ii8hy6i0cnzb", "requirement:P-ii8hy6i0cnzb#Z1"):
+        with pytest.raises(ValidationFailed):
+            NodeRef.parse(wrong)
+
+
+def test_an_edge_must_connect_the_node_types_adr_0012_names() -> None:
+    activity = NodeRef.of(NodeType.ACTIVITY, uuid.UUID(int=3))
+    item = NodeRef.item("T-ihu5cyodam75")
+    check_edge(activity, Relation.PART_OF, item)
+    with pytest.raises(ValidationFailed):
+        check_edge(item, Relation.WAS_GENERATED_BY, activity)
+
+
+def test_a_walk_starts_from_a_sha_prefix_a_path_or_a_node() -> None:
+    assert WalkStart.parse("commit:3cff637").commit_prefix == "3cff637"
+    assert WalkStart.parse("path:src/api/users.py").path == "src/api/users.py"
+    assert WalkStart.parse(f"commit:{SHA}").node == NodeRef(NodeType.COMMIT, SHA)
+    with pytest.raises(ValidationFailed):
+        WalkStart.parse("path:/etc/passwd")
+
+
+# -- active time -------------------------------------------------------------------------------------------------
+
+CONTEXT = WorkContext(item_id=uuid.UUID(int=9))
+
+
+def interval(
+    start: dt.datetime,
+    end: dt.datetime,
+    *,
+    last: dt.datetime | None = None,
+    context: WorkContext = CONTEXT,
+    session: uuid.UUID = ANAS_SESSION,
+) -> ActiveInterval:
+    return ActiveInterval(
+        uuid.UUID(int=start.minute + 1),
+        ORG,
+        session,
+        AGENT,
+        ANA,
+        context,
+        start,
+        end,
+        last or end - dt.timedelta(minutes=5),
+    )
+
+
+def builder(context: WorkContext = CONTEXT):
+    return lambda start, end: interval(start, end, last=start, context=context)
+
+
+def at(minute: int) -> dt.datetime:
+    return NOW + dt.timedelta(minutes=minute)
+
+
+def test_an_event_before_the_tail_extends_the_interval() -> None:
+    placed = place_event(
+        at=at(3), context=CONTEXT, current=interval(at(0), at(5)), following=None, new_interval=builder()
+    )
+    assert placed.insert is None
+    assert placed.update is not None
+    assert (placed.update.end, placed.update.last_event_at) == (at(8), at(3))
+
+
+def test_an_event_after_the_tail_opens_the_next_interval() -> None:
+    placed = place_event(
+        at=at(9), context=CONTEXT, current=interval(at(0), at(5)), following=None, new_interval=builder()
+    )
+    assert placed.update is None
+    assert placed.insert is not None
+    assert (placed.insert.start, placed.insert.end) == (at(9), at(14))
+
+
+def test_a_new_step_closes_the_interval_at_the_event_and_opens_the_next() -> None:
+    other = WorkContext(item_id=uuid.UUID(int=9), step_id=uuid.UUID(int=4))
+    placed = place_event(
+        at=at(3), context=other, current=interval(at(0), at(5), last=at(0)), following=None, new_interval=builder(other)
+    )
+    assert placed.update is not None
+    assert placed.insert is not None
+    assert placed.update.end == at(3)
+    assert (placed.insert.start, placed.insert.end, placed.insert.context) == (at(3), at(8), other)
+
+
+def test_a_replayed_event_inside_a_counted_stretch_changes_nothing_and_never_overlaps_the_next() -> None:
+    current = interval(at(0), at(10), last=at(5))
+    assert place_event(at=at(2), context=CONTEXT, current=current, following=None, new_interval=builder()) == (
+        Placement()
+    )
+    following = interval(at(20), at(25))
+    placed = place_event(
+        at=at(12), context=WorkContext(), current=current, following=following, new_interval=builder(WorkContext())
+    )
+    assert placed.insert is not None
+    assert placed.insert.end == at(17)
+    merged = place_event(at=at(17), context=CONTEXT, current=current, following=following, new_interval=builder())
+    assert merged.update is not None
+    assert merged.update.start == at(17)
+    assert merged.insert is None
+
+
+def span(member: uuid.UUID, session: uuid.UUID, start: int, end: int) -> Span:
+    return Span(session, member, at(start), at(end))
+
+
+def test_parallel_sessions_count_once_in_wall_time_and_each_in_agent_time() -> None:
+    sessions = [uuid.UUID(int=n) for n in (1, 2, 3)]
+    shown = figure([span(ANA, session, 0, 60) for session in sessions], ANA)
+    assert (shown.wall_minutes, shown.agent_minutes, shown.contributors) == (60.0, 180.0, 1)
+
+
+def test_a_figure_over_fewer_than_three_people_shows_others_no_number_and_each_person_their_share() -> None:
+    spans = [span(ANA, uuid.UUID(int=1), 0, 30), span(BEN, uuid.UUID(int=2), 10, 50)]
+    lead = figure(spans, LEA)
+    assert (lead.wall_minutes, lead.agent_minutes, lead.suppressed) == (None, None, "fewer than 3 people")
+    own = figure(spans, ANA)
+    assert (own.wall_minutes, own.contributors, own.suppressed) == (30.0, 1, None)
+
+
+def test_a_figure_over_three_people_is_shown_to_anyone() -> None:
+    spans = [
+        span(ANA, uuid.UUID(int=1), 0, 30),
+        span(BEN, uuid.UUID(int=2), 10, 50),
+        span(CARA, uuid.UUID(int=3), 40, 70),
+    ]
+    shown = figure(spans, LEA)
+    assert (shown.wall_minutes, shown.agent_minutes, shown.contributors) == (70.0, 100.0, 3)
+
+
+def test_a_day_with_the_daylight_saving_change_is_23_hours_in_the_readers_zone() -> None:
+    start = dt.datetime(2026, 3, 28, 23, 0, tzinfo=dt.UTC)  # 2026-03-29 00:00 in Madrid
+    windows = calendar_windows(start, start + dt.timedelta(days=2), zone("Europe/Madrid"), GroupBy.DAY)
+    assert [(key, upper - lower) for key, lower, upper in windows][:1] == [("2026-03-29", dt.timedelta(hours=23))]
+    weeks = calendar_windows(start, start + dt.timedelta(days=2), zone("Europe/Madrid"), GroupBy.WEEK)
+    assert [key for key, _, _ in weeks] == ["2026-W13", "2026-W14"]
+
+
+def test_a_period_defaults_to_the_last_seven_days_and_refuses_an_unknown_zone() -> None:
+    assert period(None, None, NOW) == (NOW - dt.timedelta(days=7), NOW)
+    with pytest.raises(ValidationFailed):
+        zone("Mars/Olympus")
+    with pytest.raises(ValidationFailed):
+        period(NOW, NOW - dt.timedelta(hours=1), NOW)
+
+
+def test_an_estimate_shows_no_ratio_against_a_share_of_the_time() -> None:
+    spans = [span(ANA, uuid.UUID(int=1), 0, 30), span(BEN, uuid.UUID(int=2), 0, 30)]
+    shown, ratio = against_estimate(spans, 20, ANA)
+    assert (shown.wall_minutes, ratio) == (30.0, None)
+    alone, own_ratio = against_estimate(spans[:1], 20, ANA)
+    assert (alone.wall_minutes, own_ratio) == (30.0, 1.5)
+
+
+def test_calibration_over_fewer_than_three_people_shows_no_ratio() -> None:
+    two = [([span(ANA, uuid.UUID(int=1), 0, 30)], 20), ([span(BEN, uuid.UUID(int=2), 0, 60)], 30)]
+    assert calibration(two, ANA)[1] is None
+    three = [*two, ([span(CARA, uuid.UUID(int=3), 0, 40)], 40)]
+    assert calibration(three, LEA)[1] == 1.5

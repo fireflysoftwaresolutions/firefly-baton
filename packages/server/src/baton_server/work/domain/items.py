@@ -17,6 +17,8 @@ from enum import StrEnum
 from typing import Any, Final
 from urllib.parse import urlsplit
 
+from pyfly.domain import AggregateRoot, ValueObject
+
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
@@ -132,7 +134,7 @@ _NEEDS_REASON: Final = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
-class Actor:
+class Actor(ValueObject):
     """Who triggers a change: a member with a project role, or baton itself (lock expiry, merges)."""
 
     member_id: uuid.UUID | None
@@ -156,13 +158,13 @@ class Actor:
 
 
 @dataclass(frozen=True, slots=True)
-class Criterion:
+class Criterion(ValueObject):
     text: TextField
     checked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class ItemLink:
+class ItemLink(ValueObject):
     kind: LinkKind
     ref: str
 
@@ -284,9 +286,9 @@ def _check_depth(item_id: uuid.UUID, parent_id: uuid.UUID | None, depth: int) ->
 _PAYLOAD_VALUES: Final = ("priority", "bucket", "due_date", "estimate_minutes", "external_refs", "links", "labels")
 
 
-@dataclass(slots=True)
-class WorkItem:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class WorkItem(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     human_id: str
     type: ItemType

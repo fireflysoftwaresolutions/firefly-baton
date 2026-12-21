@@ -10,18 +10,40 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection, Sequence
 
+from pyfly.container import service
+from pyfly.context.events import app_event_listener
+
+from baton_protocol.ids import encode
 from baton_server.inbox.application.ports import MentionTarget
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
+from baton_server.ledger.domain.events import ResultRejected
 from baton_server.shared.kernel.principal import Principal
 
 __all__ = ["InboxApi", "InboxKind", "MentionTarget", "TeamAssignmentTaken"]
 
 
+@service
 class InboxApi:
     def __init__(self, service: InboxService) -> None:
         self.service = service
+
+    @app_event_listener
+    async def on_result_rejected(self, fact: ResultRejected) -> None:
+        """The verification table's "Producer notified": the rejected result in its producer's inbox."""
+        if fact.producer_member_id is None:
+            return
+        await self.service.notify(
+            fact.org_id,
+            member_ids=[fact.producer_member_id],
+            kind=InboxKind.NOTICE.value,
+            ref_type="result",
+            ref_id=encode("res", fact.result_id),
+            summary=f"A {fact.kind} result was rejected; the reason is on the result.",
+            project_id=fact.project_id,
+            exclude=fact.rejected_by_member_id,
+        )
 
     async def mention(
         self,

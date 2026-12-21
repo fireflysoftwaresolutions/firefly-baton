@@ -5,11 +5,14 @@ import uuid
 
 import pytest
 
+from baton_protocol.ids import encode
+from baton_server.inbox.application.api import InboxApi
 from baton_server.inbox.application.services import InboxDeps, InboxService
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import RequestState
 from baton_server.journal.application.api import Entry
+from baton_server.ledger.domain.events import ResultRejected
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -296,3 +299,26 @@ async def test_the_author_is_not_notified_of_their_own_mention(harness: Harness)
         ref="item:T-i1jk00abcdef",
     )
     assert harness.inbox.of(BEN) == []
+
+
+async def test_a_rejected_result_lands_in_its_producers_inbox(harness: Harness) -> None:
+    result_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-7e5017000001")
+    await InboxApi(harness.service).on_result_rejected(
+        ResultRejected(
+            org_id=ORG,
+            result_id=result_id,
+            approval_id=uuid.UUID(int=5),
+            producer_member_id=ANA,
+            rejected_by_member_id=BEN,
+            project_id=None,
+            kind="commit",
+        )
+    )
+    page = await harness.service.list_inbox(principal(ANA), limit=None, cursor=None)
+    [item] = page.items
+    assert (item.item.kind, item.item.ref_type, item.item.ref_id) == (
+        InboxKind.NOTICE,
+        "result",
+        encode("res", result_id),
+    )
+    assert (await harness.service.list_inbox(principal(BEN), limit=None, cursor=None)).items == []

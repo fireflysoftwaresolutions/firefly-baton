@@ -11,13 +11,23 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from pyfly.container import service
+from pyfly.context.events import app_event_listener
+
 from baton_server.coordination.domain.events import ItemLockExpired
 from baton_server.inbox.domain.events import TeamAssignmentTaken
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from baton_server.work.application.plans import PlanService
-from baton_server.work.application.ports import ItemCounts, ItemLocks, ItemQuery, SearchIndex, WorkItemRepository
+from baton_server.work.application.ports import (
+    ItemCounts,
+    ItemLocks,
+    ItemQuery,
+    PlanRepository,
+    SearchIndex,
+    WorkItemRepository,
+)
 from baton_server.work.application.services import WorkService
 from baton_server.work.application.views import ItemView
 from baton_server.work.domain.ids import new_human_id
@@ -30,9 +40,11 @@ __all__ = [
     "DocumentKind",
     "InitiativeProgress",
     "ItemCounts",
+    "ItemDirectory",
     "ItemList",
     "ItemSummary",
     "ItemView",
+    "PlanSummary",
     "SearchDocument",
     "WorkApi",
     "new_human_id",
@@ -56,6 +68,60 @@ class ItemSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class PlanSummary:
+    id: uuid.UUID
+    human_id: str
+    title: str
+    kind: str
+    state: str | None
+    project_id: uuid.UUID | None
+    initiative_id: uuid.UUID | None
+    version: int
+
+
+@service
+class ItemDirectory:
+    """Items and plans by their human ids, for contexts that name them the way the API does (the ledger's results
+    and trace nodes). It reads the repositories only, so the contexts work itself depends on can depend on it."""
+
+    def __init__(self, items: WorkItemRepository, plans: PlanRepository) -> None:
+        self._items = items
+        self._plans = plans
+
+    async def items_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, ItemSummary]:
+        found = await self._items.many_by_human_id(org_id, human_ids)
+        return {
+            human_id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
+            for human_id, item in found.items()
+        }
+
+    async def item_summaries(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, ItemSummary]:
+        found = await self._items.many(org_id, item_ids)
+        return {
+            item.id: ItemSummary(item.id, item.human_id, item.title, item.state, item.project_id, item.initiative_id)
+            for item in found.values()
+        }
+
+    async def plans_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, PlanSummary]:
+        found = await self._plans.many_by_human_id(org_id, human_ids)
+        return {
+            human_id: PlanSummary(
+                plan.id,
+                plan.human_id,
+                plan.title,
+                plan.kind.value,
+                plan.state.value if plan.state is not None else None,
+                plan.project_id,
+                plan.initiative_id,
+                plan.version,
+            )
+            for human_id, plan in found.items()
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ItemList:
     """Up to ``limit`` items and how many there are in all (the briefing shows 5 and counts the rest)."""
 
@@ -63,6 +129,7 @@ class ItemList:
     total: int
 
 
+@service
 class WorkApi:
     def __init__(
         self,
@@ -80,9 +147,11 @@ class WorkApi:
         self._locks = locks
         self._portfolio = portfolio
 
+    @app_event_listener
     async def on_item_lock_expired(self, fact: ItemLockExpired) -> None:
         await self.service.on_item_lock_expired(fact)
 
+    @app_event_listener
     async def on_team_assignment_taken(self, fact: TeamAssignmentTaken) -> None:
         await self.service.on_team_assignment_taken(fact)
 

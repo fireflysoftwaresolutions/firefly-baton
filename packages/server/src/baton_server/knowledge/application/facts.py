@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import uuid
 
+from pyfly.container import service
+
 from baton_server.knowledge.application.ports import TeamViewSources
 from baton_server.portfolio.application.api import NoteFacts
 from baton_server.work.application.api import WorkApi
@@ -12,6 +14,7 @@ LATEST_COMMITS = 5
 BRANCHES = 20
 
 
+@service
 class ProjectNoteFacts:
     """Satisfies the portfolio's ``NoteFactsSource``: item counts and branches from work, live sessions, claims and
     commits from execution and coordination."""

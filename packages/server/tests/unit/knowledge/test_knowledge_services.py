@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Entry
 from baton_server.knowledge.application.briefing import BriefingService
 from baton_server.knowledge.application.cache import ReplicaLessonCache
@@ -14,13 +15,13 @@ from baton_server.knowledge.application.lessons import LessonDeps, LessonService
 from baton_server.knowledge.application.ports import Contribution, SessionFacts
 from baton_server.knowledge.application.reports import ReportService
 from baton_server.knowledge.domain.briefing import BRIEFING_LIMIT
-from baton_server.knowledge.domain.lessons import LessonAnchors, LessonStatus
+from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors, LessonStatus
 from baton_server.knowledge.domain.recall import RecallQuery
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.portfolio.domain.notes import SectionName
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from baton_server.work.application.api import WorkApi
 from baton_server.work.application.plans import PlanDeps, PlanService
@@ -45,6 +46,7 @@ from packages.server.tests.unit.portfolio.fakes import (
     MemorySources,
     journal,
 )
+from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.unit.work.fakes import (
     FakeCoordination,
     MemoryComments,
@@ -219,6 +221,21 @@ class Harness:
             surface="hook",
         )
         return [r.lesson.human_id for r in found]
+
+    async def import_lesson(self, importer: Principal, *, author: uuid.UUID | None) -> Lesson:
+        return await self.lessons.import_lesson(
+            importer,
+            author_member_id=author,
+            scope_kind="project",
+            project_id=self.project,
+            initiative_id=None,
+            title="Pin the migration order",
+            kind="mistake",
+            severity="medium",
+            texts=LessonText(prevention="Number migrations by date."),
+            anchors=LessonAnchors.of(files=["migrations/**"]),
+            author_label="ana@laptop",
+        )
 
     def entries(self, entry_type: str) -> list[Entry]:
         return [e for entries in self.memory.entries_by_chain.values() for e in entries if e.type == entry_type]
@@ -452,3 +469,62 @@ async def test_the_note_facts_combine_items_sessions_claims_and_commits(harness:
 async def test_a_report_window_is_one_to_ninety_days(harness: Harness) -> None:
     with pytest.raises(ValidationFailed):
         await harness.reports.project_report(principal(BEN), project_id=harness.project, initiative_id=None, days=91)
+
+
+async def test_lessons_filter_by_sharing_author_and_trust_and_count_every_unshared_match(harness: Harness) -> None:
+    ana_hook = await harness.lesson(trust=TrustLevel.DEVICE_HOOK)
+    ben_hook = await harness.lesson(by=BEN, trust=TrustLevel.DEVICE_HOOK)
+    await harness.lesson(trust=TrustLevel.DEVICE_CLI)
+    first = await harness.lessons.list_lessons(principal(ANA), limit=1, cursor=None, shared=False)
+    assert (len(first.items), first.total) == (1, 2)
+    rest = await harness.lessons.list_lessons(principal(ANA), limit=1, cursor=first.next_cursor, shared=False)
+    assert {first.items[0].human_id, rest.items[0].human_id} == {ana_hook, ben_hook}
+    mine = await harness.lessons.list_lessons(
+        principal(ANA), limit=10, cursor=None, recorded_by=ANA, recorded_trust="device_hook"
+    )
+    assert ([lesson.human_id for lesson in mine.items], mine.total) == ([ana_hook], None)
+
+
+async def test_a_counted_set_of_lessons_is_confirmed_at_once_in_the_console(harness: Harness) -> None:
+    hooks = [await harness.lesson(trust=TrustLevel.DEVICE_HOOK) for _ in range(3)]
+    await harness.lesson(trust=TrustLevel.DEVICE_CLI)
+    console = principal(BEN, TrustLevel.CONSOLE)
+    with pytest.raises(Conflict) as changed:
+        await harness.lessons.confirm_lessons(console, project_id=harness.project, expected_count=2)
+    assert (changed.value.slug, changed.value.extensions["current_count"]) == (ProblemType.SELECTION_CHANGED, 3)
+    assert harness.entries("lesson.confirmed") == []
+    with pytest.raises(Forbidden):
+        await harness.lessons.confirm_lessons(principal(BEN), project_id=harness.project, expected_count=3)
+    with pytest.raises(Forbidden):
+        await harness.lessons.confirm_lessons(
+            principal(CARL, TrustLevel.CONSOLE), project_id=harness.project, expected_count=3
+        )
+    with memory_transactions() as memory:
+        confirmed = await harness.lessons.confirm_lessons(console, project_id=harness.project, expected_count=3)
+    assert confirmed == 3
+    assert memory.outcomes() == ["commit"]
+    confirmed_ids = {lesson.human_id for lesson in harness.lessons_repo.rows.values() if lesson.confirmed_by_member_id}
+    assert (confirmed_ids, len(harness.entries("lesson.confirmed"))) == (set(hooks), 3)
+    with pytest.raises(Conflict) as repeat:
+        await harness.lessons.confirm_lessons(console, project_id=harness.project, expected_count=3)
+    assert repeat.value.extensions["current_count"] == 0
+
+
+async def test_more_than_500_lessons_are_confirmed_in_transactions_of_500(harness: Harness) -> None:
+    for _ in range(501):
+        await harness.lesson(trust=TrustLevel.DEVICE_HOOK)
+    with memory_transactions() as memory:
+        confirmed = await harness.lessons.confirm_lessons(
+            principal(BEN, TrustLevel.CONSOLE), project_id=harness.project, expected_count=501
+        )
+    assert (confirmed, memory.outcomes()) == (501, ["commit", "commit"])
+
+
+async def test_an_imported_lesson_of_the_importing_member_arrives_confirmed_and_others_wait(harness: Harness) -> None:
+    importer = principal(ANA, TrustLevel.IMPORTED)
+    own = await harness.import_lesson(importer, author=ANA)
+    other = await harness.import_lesson(importer, author=BEN)
+    assert (own.recorded_by_member_id, own.shared, own.confirmed_by_member_id) == (ANA, True, ANA)
+    assert (other.recorded_by_member_id, other.shared) == (BEN, False)
+    (entry,) = harness.entries("lesson.confirmed")
+    assert (entry.subject_id, entry.payload["via"]) == (str(own.id), "import")

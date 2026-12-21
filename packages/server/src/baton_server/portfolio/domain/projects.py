@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
 
+from pyfly.domain import AggregateRoot
+
 from baton_protocol.problems import ProblemType
 from baton_server.portfolio.domain.values import UNSET, Unset, bounded_text, bounded_words, parse_enum
 from baton_server.shared.kernel.errors import Conflict, TransitionNotAllowed, ValidationFailed
@@ -103,9 +105,9 @@ def _payload_value(value: Any) -> Any:
     return value
 
 
-@dataclass(slots=True)
-class Project:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Project(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     key: str
     name: str

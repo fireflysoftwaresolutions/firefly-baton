@@ -12,6 +12,8 @@ import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 
+from pyfly.container import component, service
+
 from baton_protocol.problems import ProblemType
 from baton_server.inbox.application.ports import (
     Direction,
@@ -34,7 +36,7 @@ from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound
 from baton_server.shared.kernel.events import ChainRef, DomainEvent
-from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.facts import FactBus, FactPublisher
 from baton_server.shared.kernel.ids import encode, uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, PrincipalKind, ProjectRole, Scope, Surface
@@ -49,6 +51,7 @@ _INBOX_KIND = {
 }
 
 
+@component
 @dataclass(slots=True)
 class InboxDeps:
     requests: RequestRepository
@@ -58,7 +61,7 @@ class InboxDeps:
     portfolio: PortfolioApi
     journal: Journal
     clock: DatabaseClock
-    bus: FactBus = field(default_factory=FactBus)
+    bus: FactPublisher = field(default_factory=FactBus)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +98,7 @@ def _request_ref(request_id: uuid.UUID) -> str:
     return encode("req", request_id)
 
 
+@service
 class InboxService:
     def __init__(self, deps: InboxDeps) -> None:
         self._d = deps

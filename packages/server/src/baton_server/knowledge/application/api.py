@@ -10,16 +10,20 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
+from pyfly.container import service
+
 from baton_server.knowledge.application.briefing import Briefing, BriefingService
 from baton_server.knowledge.application.facts import ProjectNoteFacts
-from baton_server.knowledge.application.lessons import LessonService, Recalled
+from baton_server.knowledge.application.lessons import LessonService, LessonText, Recalled
 from baton_server.knowledge.application.ports import LessonCache
+from baton_server.knowledge.domain.lessons import Lesson, LessonAnchors
 from baton_server.knowledge.domain.recall import PER_ANSWER, RecallQuery
 from baton_server.shared.kernel.principal import Principal
 
-__all__ = ["Briefing", "KnowledgeApi", "RecallQuery", "Recalled"]
+__all__ = ["Briefing", "KnowledgeApi", "Lesson", "LessonAnchors", "LessonText", "RecallQuery", "Recalled"]
 
 
+@service
 class KnowledgeApi:
     def __init__(
         self, lessons: LessonService, briefing: BriefingService, note_facts: ProjectNoteFacts, cache: LessonCache
@@ -48,6 +52,36 @@ class KnowledgeApi:
 
     async def compose_briefing(self, principal: Principal, session_id: uuid.UUID) -> Briefing:
         return await self.briefing.compose(principal, session_id)
+
+    async def import_lesson(
+        self,
+        principal: Principal,
+        *,
+        author_member_id: uuid.UUID | None,
+        scope_kind: str,
+        project_id: uuid.UUID | None,
+        initiative_id: uuid.UUID | None,
+        title: str,
+        kind: str,
+        severity: str,
+        texts: LessonText,
+        anchors: LessonAnchors,
+        author_label: str | None = None,
+    ) -> Lesson:
+        """The devkit importer's lessons (D67): ``author_member_id`` is what the identity map gives for the author."""
+        return await self.lessons.import_lesson(
+            principal,
+            author_member_id=author_member_id,
+            scope_kind=scope_kind,
+            project_id=project_id,
+            initiative_id=initiative_id,
+            title=title,
+            kind=kind,
+            severity=severity,
+            texts=texts,
+            anchors=anchors,
+            author_label=author_label,
+        )
 
     async def lessons_changed(self, org_id: uuid.UUID) -> None:
         await self._cache.evict(org_id)

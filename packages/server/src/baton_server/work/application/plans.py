@@ -13,6 +13,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from pyfly.container import component, service
+
 from baton_protocol.ids import InvalidTypeIdError, decode, is_human_id, is_typeid
 from baton_server.journal.application.api import Journal
 from baton_server.portfolio.application.api import PortfolioApi
@@ -37,7 +39,7 @@ class PlanApprovals(Protocol):
     """The ledger's approval records (``approval.recorded``, R33): ``plan.approved`` names the approval it made."""
 
     async def record_plan_approval(
-        self, principal: Principal, *, plan_id: uuid.UUID, version: int, project_id: uuid.UUID | None
+        self, principal: Principal, *, plan_id: uuid.UUID, human_id: str, version: int, project_id: uuid.UUID | None
     ) -> uuid.UUID: ...
 
 
@@ -48,6 +50,7 @@ class BodyCheck:
     version: int
 
 
+@component
 @dataclass(slots=True)
 class PlanDeps:
     plans: PlanRepository
@@ -60,6 +63,7 @@ class PlanDeps:
     approvals: PlanApprovals | None = None
 
 
+@service
 class PlanService:
     def __init__(self, deps: PlanDeps) -> None:
         self._d = deps
@@ -327,7 +331,7 @@ class PlanService:
         approval_id: uuid.UUID | None = None
         if self._d.approvals is not None:
             approval_id = await self._d.approvals.record_plan_approval(
-                principal, plan_id=plan.id, version=version, project_id=plan.project_id
+                principal, plan_id=plan.id, human_id=plan.human_id, version=version, project_id=plan.project_id
             )
         stored = plan.version
         revision, events = plan.approve(

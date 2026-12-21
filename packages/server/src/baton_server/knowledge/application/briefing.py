@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, cast
 
+from pyfly.container import service
+
 from baton_server.knowledge.application.lessons import LessonService, Recalled
 from baton_server.knowledge.application.ports import BriefingSources, Directory, Listing, Sessions
 from baton_server.knowledge.domain.briefing import BriefingSection, Entry, compose_text
@@ -75,6 +77,7 @@ def _str(value: Any, default: str = "") -> str:
     return value if isinstance(value, str) else default
 
 
+@service
 class BriefingService:
     def __init__(
         self,

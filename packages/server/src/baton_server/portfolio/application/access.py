@@ -9,6 +9,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 
+from pyfly.container import service
+
 from baton_protocol.problems import ProblemType
 from baton_server.portfolio.application.ports import Directory, GrantRepository, ProjectAccessRow, ProjectRepository
 from baton_server.portfolio.domain.access import TeamRole, project_role
@@ -30,6 +32,7 @@ def at_least(role: ProjectRole | None, needed: ProjectRole) -> bool:
     return role is not None and role.at_least(needed)
 
 
+@service
 class ProjectAccess:
     def __init__(self, projects: ProjectRepository, grants: GrantRepository, directory: Directory) -> None:
         self._projects = projects

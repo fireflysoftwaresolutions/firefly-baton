@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from pyfly.domain import AggregateRoot
+
 from baton_server.shared.kernel.errors import Forbidden, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.versions import require_version
@@ -23,9 +25,9 @@ def _check_length(text: TextField) -> None:
         raise ValidationFailed("A comment is 1 to 10,000 characters.", errors=[("/text", "length")])
 
 
-@dataclass(slots=True)
-class Comment:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Comment(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     item_id: uuid.UUID
     author_member_id: uuid.UUID

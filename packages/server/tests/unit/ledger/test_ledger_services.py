@@ -1,0 +1,534 @@
+"""Ledger use cases on in-memory ports: results and checks, approvals, merges, the trace walk and links, accounting."""
+
+import datetime as dt
+import uuid
+
+import pytest
+
+from baton_protocol.ids import encode
+from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import Entry
+from baton_server.ledger.application.access import LedgerAccess
+from baton_server.ledger.application.accounting import AccountingService
+from baton_server.ledger.application.api import LedgerApi
+from baton_server.ledger.application.commands import (
+    AccountingEstimates,
+    AccountingTime,
+    ApproveResult,
+    CreateTraceLink,
+    GetResult,
+    ListResults,
+    RecordCheck,
+    RecordResult,
+    RejectResult,
+    WalkTrace,
+)
+from baton_server.ledger.application.handlers import GetResultHandler, RecordResultHandler
+from baton_server.ledger.application.ports import NodeFacts, Planned, ProducingSession, WorkSite
+from baton_server.ledger.application.results import ResultService
+from baton_server.ledger.application.trace import RESTRICTED_LABEL, TraceService
+from baton_server.ledger.domain.accounting import ActiveInterval, WorkContext
+from baton_server.ledger.domain.events import ResultRejected
+from baton_server.ledger.domain.refs import NodeRef, NodeType, Relation
+from baton_server.ledger.domain.results import ResultDetails, ResultState
+from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
+from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, ProjectRole, Surface
+from baton_server.work.application.api import ItemDirectory
+from baton_server.work.domain.items import Actor, WorkItem
+from packages.server.tests.unit.ledger.fakes import (
+    FakeExecution,
+    FakeExecutionNodes,
+    FakeLedgerDirectory,
+    MemoryApprovals,
+    MemoryChecks,
+    MemoryGraph,
+    MemoryIntervals,
+    MemoryResults,
+)
+from packages.server.tests.unit.portfolio.fakes import (
+    FakeDirectory,
+    FixedNoteFacts,
+    MemoryBindings,
+    MemoryDeliveryPolicies,
+    MemoryGrants,
+    MemoryInitiatives,
+    MemoryNotes,
+    MemoryPolicies,
+    MemoryProjects,
+    MemorySources,
+    journal,
+)
+from packages.server.tests.unit.shared.transactions import memory_transactions
+from packages.server.tests.unit.work.fakes import MemoryItems, MemoryPlans
+
+ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000aa")
+OTHER_TEAM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000000bb")
+ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
+BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")
+CARA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
+LEA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d0d0")
+OUTSIDER = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000e0e0")
+ANAS_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
+BENS_SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000002")
+AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
+STEP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000001")
+ACTIVITY = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-ac7100000001")
+ITEM_ID = uuid.UUID(int=99)
+SHA = "3cff637466e3a1b2c3d4e5f60718293a4b5c6d7e"
+OTHER_SHA = "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b"
+
+
+def principal(
+    member: uuid.UUID,
+    *,
+    session: uuid.UUID | None = None,
+    agent: uuid.UUID | None = None,
+    trust: TrustLevel = TrustLevel.DEVICE_CLI,
+) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=ALL_SCOPES,
+        trust=trust,
+        surface=Surface.LOCAL,
+        member_id=member,
+        org_role=OrgRole.MEMBER,
+        session_id=session,
+        agent_id=agent,
+    )
+
+
+class Harness:
+    def __init__(self) -> None:
+        self.journal, self.memory, self.clock = journal()
+        people = FakeDirectory()
+        for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARA, "Cara"), (LEA, "Lea"), (OUTSIDER, "Olga")):
+            people.person(member, name)
+        for member, role in ((ANA, "lead"), (BEN, "member"), (CARA, "member"), (LEA, "member")):
+            people.join(member, TEAM, role)
+        people.join(OUTSIDER, OTHER_TEAM, "lead")
+        people.teams = {TEAM: "Payments", OTHER_TEAM: "Web"}
+        sources = MemorySources()
+        self.portfolio = PortfolioService(
+            PortfolioDeps(
+                projects=MemoryProjects(),
+                sources=sources,
+                bindings=MemoryBindings(sources),
+                grants=MemoryGrants(),
+                notes=MemoryNotes(),
+                initiatives=MemoryInitiatives(),
+                policies=MemoryPolicies(),
+                delivery=MemoryDeliveryPolicies(),
+                directory=people,
+                journal=self.journal,
+                clock=self.clock,
+                note_facts=FixedNoteFacts(),
+            )
+        )
+        api = PortfolioApi(self.portfolio)
+        self.items = MemoryItems()
+        directory = ItemDirectory(self.items, MemoryPlans())
+        self.results, self.checks, self.approvals = MemoryResults(), MemoryChecks(), MemoryApprovals()
+        self.graph, self.intervals = MemoryGraph(), MemoryIntervals()
+        self.execution = FakeExecution(
+            sessions={
+                ANAS_SESSION: ProducingSession(ANAS_SESSION, ANA, AGENT, None, None),
+                BENS_SESSION: ProducingSession(BENS_SESSION, BEN, AGENT, None, None),
+            }
+        )
+        self.members = FakeLedgerDirectory()
+        self.nodes = FakeExecutionNodes()
+        access = LedgerAccess(api)
+        self.service = ResultService(
+            self.results,
+            self.checks,
+            self.approvals,
+            self.graph,
+            access,
+            self.journal,
+            self.clock,
+            api,
+            directory,
+            self.execution,
+            self.members,
+        )
+        self.trace = TraceService(
+            self.graph,
+            self.results,
+            self.checks,
+            self.approvals,
+            access,
+            self.journal,
+            self.clock,
+            directory,
+            api,
+            self.nodes,
+        )
+        self.accounting = AccountingService(
+            self.intervals, access, self.clock, directory, api, self.execution, self.members
+        )
+        self.api = LedgerApi(self.service, self.accounting, self.intervals, self.graph, self.clock)
+        self.project = uuid.UUID(int=0)
+        self.repository = uuid.UUID(int=0)
+        self.item = "T-ihu5cyodam75"
+
+    async def setup(self) -> None:
+        view = await self.portfolio.register_project(
+            principal(ANA), ProjectRegistration(key="acme/payments", name="Payments", team_id=TEAM, visibility="team")
+        )
+        self.project = view.project.id
+        bound = await self.portfolio.bind_source(
+            principal(ANA), self.project, url="https://github.com/acme/api", kind="git"
+        )
+        self.repository = bound.source.id
+        item, _ = WorkItem.create(
+            id=uuid.UUID(int=99),
+            org_id=ORG,
+            human_id=self.item,
+            type="task",
+            project_id=self.project,
+            initiative_id=None,
+            title="Refunds API",
+            actor=Actor(ANA, ProjectRole.MAINTAINER),
+            now=self.clock.current,
+        )
+        self.items.rows[item.id] = item
+        self.execution.sites[STEP] = WorkSite(self.project, item.id, "backend", ACTIVITY)
+
+    async def commit(self, sha: str = SHA, *, by: Principal | None = None, item: str | None = None) -> uuid.UUID:
+        view = await self.service.record_result(
+            RecordResult(
+                by or principal(ANA, session=ANAS_SESSION, trust=TrustLevel.GIT_HOOK),
+                "commit",
+                ResultDetails(repository=self.repository, sha=sha),
+                project_id=self.project,
+                item=item,
+            )
+        )
+        return view.result.id
+
+    def entries(self, entry_type: str) -> list[Entry]:
+        return [e for entries in self.memory.entries_by_chain.values() for e in entries if e.type == entry_type]
+
+    def edges(self) -> set[tuple[str, str, str]]:
+        return {(str(e.from_ref), e.relation.value, str(e.to_ref)) for e in self.graph.edges}
+
+
+@pytest.fixture
+async def harness() -> Harness:
+    built = Harness()
+    await built.setup()
+    return built
+
+
+# -- results -----------------------------------------------------------------------------------------------------
+
+
+async def test_a_commit_is_recorded_once_on_the_projects_chain_with_its_trace_edges(harness: Harness) -> None:
+    result_id = await harness.commit(item=harness.item)
+    stored = harness.results.rows[result_id]
+    assert (stored.source.value, stored.session_id, stored.item_id) == ("observed", ANAS_SESSION, uuid.UUID(int=99))
+    (entry,) = harness.entries("result.recorded")
+    assert entry.payload["natural_key"] == f"commit:{harness.repository}:{SHA}"
+    assert harness.edges() == {
+        (f"commit:{SHA}", "wasGeneratedBy", f"session:{encode('ses', ANAS_SESSION)}"),
+        (f"commit:{SHA}", "wasAttributedTo", f"member:{encode('mbr', ANA)}"),
+        (f"commit:{SHA}", "baton:partOf", f"item:{harness.item}"),
+    }
+    assert {e.entry_id for e in harness.graph.edges} == {entry.id}
+
+
+async def test_recording_the_same_commit_again_answers_the_first_and_journals_nothing(harness: Harness) -> None:
+    first = await harness.commit()
+    again = await harness.commit(by=principal(ANA, trust=TrustLevel.MCP_CONNECTOR))
+    assert again == first
+    assert len(harness.entries("result.recorded")) == 1
+
+
+async def test_a_result_naming_someone_elses_session_is_not_found(harness: Harness) -> None:
+    with pytest.raises(NotFound):
+        await harness.service.record_result(
+            RecordResult(
+                principal(ANA),
+                "commit",
+                ResultDetails(repository=harness.repository, sha=SHA),
+                project_id=harness.project,
+                session_id=BENS_SESSION,
+            )
+        )
+    assert harness.results.rows == {}
+
+
+async def test_only_contributors_of_the_project_record_results(harness: Harness) -> None:
+    with pytest.raises(NotFound):
+        await harness.commit(by=principal(OUTSIDER))
+
+
+async def test_a_newer_check_moves_the_result_and_both_checks_are_kept(harness: Harness) -> None:
+    result_id = await harness.commit()
+    for outcome in ("failed", "passed"):
+        await harness.service.record_check(
+            RecordCheck(principal(BEN, session=BENS_SESSION), result_id, "uv run pytest -q", outcome, "a" * 64)
+        )
+    view = await harness.service.get(GetResult(principal(LEA), result_id))
+    assert view.result.state is ResultState.PASSED
+    assert [c.outcome.value for c in view.checks] == ["passed", "failed"]
+    assert [c.command for c in view.checks] == ["uv run pytest <2>", "uv run pytest <2>"]
+    assert [e.payload["to"] for e in harness.entries("result.verification_changed")] == ["failed", "passed"]
+    assert sum(1 for e in harness.graph.edges if e.relation is Relation.CHECKS) == 2
+
+
+async def test_another_member_approves_a_passed_result_against_its_checks(harness: Harness) -> None:
+    result_id = await harness.commit()
+    check = await harness.service.record_check(RecordCheck(principal(BEN), result_id, "pytest", "passed"))
+    approval = await harness.service.decide(
+        ApproveResult(principal(LEA), result_id, evidence=(check.check.id,), covers_version=2)
+    )
+    assert harness.results.rows[result_id].state is ResultState.APPROVED
+    (entry,) = harness.entries("approval.recorded")
+    assert entry.payload["evidence"] == [str(check.check.id)]
+    assert approval.target_ref == encode("res", result_id)
+    view = await harness.service.get(GetResult(principal(LEA), result_id))
+    assert [a.approval.verdict.value for a in view.approvals] == ["approved"]
+
+
+async def test_the_producer_cannot_approve_their_own_result(harness: Harness) -> None:
+    result_id = await harness.commit()
+    check = await harness.service.record_check(RecordCheck(principal(BEN), result_id, "pytest", "passed"))
+    with pytest.raises(Forbidden) as refused:
+        await harness.service.decide(ApproveResult(principal(ANA), result_id, evidence=(check.check.id,)))
+    assert refused.value.slug is ProblemType.SELF_APPROVAL
+    assert harness.approvals.rows == {}
+
+
+async def test_a_one_member_organization_labels_its_own_approval(harness: Harness) -> None:
+    harness.members.members = 1
+    result_id = await harness.commit()
+    check = await harness.service.record_check(RecordCheck(principal(ANA), result_id, "pytest", "passed"))
+    approval = await harness.service.decide(
+        ApproveResult(principal(ANA, agent=AGENT), result_id, evidence=(check.check.id,))
+    )
+    assert approval.approval.self_approved_single_member
+    assert harness.results.rows[result_id].self_approved_single_member
+
+
+async def test_a_rejection_needs_a_reason_and_tells_the_producer(harness: Harness) -> None:
+    result_id = await harness.commit()
+    await harness.service.record_check(RecordCheck(principal(BEN), result_id, "pytest", "failed"))
+    with pytest.raises(ValidationFailed):
+        await harness.service.decide(RejectResult(principal(LEA), result_id))
+    await harness.service.decide(RejectResult(principal(LEA), result_id, reason="the refund path is untested"))
+    stored = harness.results.rows[result_id]
+    assert stored.state is ResultState.REJECTED
+    (fact,) = stored.pending_events()
+    assert isinstance(fact, ResultRejected)
+    assert (fact.producer_member_id, fact.rejected_by_member_id) == (ANA, LEA)
+
+
+async def test_the_list_holds_only_results_the_reader_may_see_and_filters_by_item(harness: Harness) -> None:
+    await harness.commit(item=harness.item)
+    await harness.commit(OTHER_SHA)
+    page = await harness.service.list_results(ListResults(principal(LEA), PageRequest.of(10, None), item=harness.item))
+    assert [v.result.details.sha for v in page.items] == [SHA]
+    assert page.items[0].item_human_id == harness.item
+    outsider = await harness.service.list_results(ListResults(principal(OUTSIDER), PageRequest.of(10, None)))
+    assert outsider.items == []
+
+
+async def test_a_merge_records_its_commit_and_pull_request_as_part_of_every_item(harness: Harness) -> None:
+    ids = await harness.api.record_merge(
+        principal(ANA),
+        project_id=harness.project,
+        branch="feat/refunds",
+        merge_commit=SHA,
+        pull_request="https://github.com/acme/api/pull/7",
+        item_ids=[uuid.UUID(int=99)],
+    )
+    kinds = [harness.results.rows[i].kind.value for i in ids]
+    assert kinds == ["commit", "pull_request"]
+    assert harness.results.rows[ids[0]].natural_key == f"commit:{harness.repository}:{SHA}"
+    part_of = {(str(e.from_ref), str(e.to_ref)) for e in harness.graph.edges if e.relation is Relation.PART_OF}
+    assert part_of == {
+        (f"commit:{SHA}", f"item:{harness.item}"),
+        (f"result:{encode('res', ids[1])}", f"item:{harness.item}"),
+    }
+
+
+# -- trace -------------------------------------------------------------------------------------------------------
+
+
+async def test_a_walk_up_from_a_sha_prefix_reaches_the_session_and_the_item(harness: Harness) -> None:
+    await harness.commit(item=harness.item)
+    session = NodeRef.of(NodeType.SESSION, ANAS_SESSION)
+    harness.nodes.facts[session] = NodeFacts(
+        "Claude Code on ana-mbp", "active", ANAS_SESSION, harness.project, member_id=ANA
+    )
+    view = await harness.trace.walk(
+        WalkTrace(principal(LEA), "commit:3cff637", PageRequest.of(50, None), direction="up")
+    )
+    assert str(view.start.ref) == f"commit:{SHA}"
+    labels = {str(n.ref): n.label for n in view.nodes}
+    assert (labels[str(session)], labels[f"item:{harness.item}"]) == ("Claude Code on ana-mbp", "Refunds API")
+    assert {e.depth for e in view.edges} == {1}
+
+
+async def test_another_members_session_older_than_a_day_is_restricted(harness: Harness) -> None:
+    await harness.commit()
+    session = NodeRef.of(NodeType.SESSION, ANAS_SESSION)
+    ended = harness.clock.current - dt.timedelta(hours=25)
+    harness.nodes.facts[session] = NodeFacts(
+        "Claude Code on ana-mbp", "ended", ANAS_SESSION, harness.project, member_id=ANA, ended_at=ended
+    )
+    lea = await harness.trace.walk(WalkTrace(principal(LEA), f"commit:{SHA}", PageRequest.of(50, None)))
+    ana = await harness.trace.walk(WalkTrace(principal(ANA), f"commit:{SHA}", PageRequest.of(50, None)))
+    leas = next(n for n in lea.nodes if n.ref == session)
+    anas = next(n for n in ana.nodes if n.ref == session)
+    assert (leas.restricted, leas.label, leas.state) == (True, RESTRICTED_LABEL, None)
+    assert (anas.restricted, anas.label) == (False, "Claude Code on ana-mbp")
+
+
+async def test_a_walk_from_a_node_the_reader_cannot_see_is_not_found(harness: Harness) -> None:
+    await harness.commit()
+    with pytest.raises(NotFound):
+        await harness.trace.walk(WalkTrace(principal(OUTSIDER), f"commit:{SHA}", PageRequest.of(50, None)))
+    with pytest.raises(ValidationFailed):
+        await harness.trace.walk(WalkTrace(principal(LEA), f"commit:{SHA}", PageRequest.of(50, None), hops=6))
+
+
+async def test_a_contributor_links_an_item_to_a_result_it_used_and_the_link_is_journaled(harness: Harness) -> None:
+    result_id = await harness.commit()
+    activity = NodeRef.of(NodeType.ACTIVITY, ACTIVITY)
+    harness.nodes.facts[activity] = NodeFacts("Split the handler", "running", ACTIVITY, harness.project)
+    edge = await harness.trace.link(
+        CreateTraceLink(principal(BEN), str(activity), "used", f"commit:{SHA}", reason="the fix builds on it")
+    )
+    assert (str(edge.edge.from_ref), edge.edge.relation, edge.edge.project_id) == (
+        str(activity),
+        Relation.USED,
+        harness.project,
+    )
+    (entry,) = harness.entries("trace.linked")
+    assert (entry.subject_id, entry.payload["to_id"]) == (str(ACTIVITY), SHA)
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.trace.link(CreateTraceLink(principal(BEN), f"commit:{SHA}", "wasGeneratedBy", str(activity)))
+    assert refused.value.extensions["errors"][0]["message"] == "not a link a person adds"
+    assert result_id in harness.results.rows
+
+
+# -- accounting --------------------------------------------------------------------------------------------------
+
+
+def interval(
+    member: uuid.UUID,
+    session: uuid.UUID,
+    start: int,
+    end: int,
+    *,
+    item: uuid.UUID | None = ITEM_ID,
+    step: uuid.UUID | None = None,
+    project: uuid.UUID | None = None,
+) -> ActiveInterval:
+    base = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+    return ActiveInterval(
+        uuid.uuid4(),
+        ORG,
+        session,
+        AGENT,
+        member,
+        WorkContext(project, item, None, step),
+        base + dt.timedelta(minutes=start),
+        base + dt.timedelta(minutes=end),
+        base + dt.timedelta(minutes=end - 5),
+    )
+
+
+async def test_parallel_sessions_are_one_hour_of_wall_time_and_three_of_agent_time_to_their_member(
+    harness: Harness,
+) -> None:
+    for n in range(3):
+        await harness.intervals.add(interval(ANA, uuid.UUID(int=n + 1), 0, 60, project=harness.project))
+    view = await harness.accounting.time(AccountingTime(principal(ANA), "member", "me"))
+    assert (view.total.wall_minutes, view.total.agent_minutes) == (60.0, 180.0)
+    await harness.intervals.add(interval(LEA, uuid.UUID(int=8), 0, 20, project=harness.project))
+    lea = await harness.accounting.time(AccountingTime(principal(LEA), "member", encode("mbr", ANA)))
+    assert (lea.total.wall_minutes, lea.total.suppressed) == (None, "fewer than 3 people")
+
+
+async def test_an_items_time_over_two_people_shows_a_lead_no_figure_and_each_their_own(harness: Harness) -> None:
+    await harness.intervals.add(interval(ANA, uuid.UUID(int=1), 0, 30, project=harness.project))
+    await harness.intervals.add(interval(BEN, uuid.UUID(int=2), 10, 50, project=harness.project))
+    day = dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
+    lea = await harness.accounting.time(
+        AccountingTime(principal(LEA), "item", harness.item, group_by="day", start=day, end=day + dt.timedelta(days=1))
+    )
+    assert (lea.total.wall_minutes, lea.total.suppressed) == (None, "fewer than 3 people")
+    assert [(g.key, g.figure.suppressed) for g in lea.groups] == [("2026-12-21", "fewer than 3 people")]
+    ana = await harness.accounting.time(AccountingTime(principal(ANA), "item", harness.item))
+    assert (ana.total.wall_minutes, ana.total.contributors) == (30.0, 1)
+    spent = await harness.api.spent_minutes(principal(LEA), [uuid.UUID(int=99)])
+    assert spent == {uuid.UUID(int=99): None}
+
+
+async def test_estimates_show_a_ratio_over_three_people_and_none_over_fewer(harness: Harness) -> None:
+    shared, solo = uuid.UUID(int=41), uuid.UUID(int=42)
+    for n, member in enumerate((ANA, BEN, CARA)):
+        await harness.intervals.add(interval(member, uuid.UUID(int=n + 1), 0, 30, step=shared, project=harness.project))
+    await harness.intervals.add(interval(BEN, uuid.UUID(int=9), 0, 60, step=solo, project=harness.project))
+    harness.execution.plans = [
+        Planned(NodeRef.of(NodeType.STEP, shared), 20, "backend", frozenset({shared})),
+        Planned(NodeRef.of(NodeType.STEP, solo), 30, "backend", frozenset({solo})),
+    ]
+    view = await harness.accounting.estimates(AccountingEstimates(principal(LEA), project_id=harness.project))
+    rows = {row.ref: row for row in view.rows}
+    assert (rows[f"step:{encode('stp', shared)}"].actual_minutes, rows[f"step:{encode('stp', shared)}"].ratio) == (
+        30.0,
+        1.5,
+    )
+    assert (rows[f"step:{encode('stp', solo)}"].ratio, rows[f"step:{encode('stp', solo)}"].suppressed) == (
+        None,
+        "fewer than 3 people",
+    )
+    assert rows["kind_of_work:backend"].ratio == 1.75
+
+
+async def test_each_session_event_extends_its_interval_or_starts_the_next(harness: Harness) -> None:
+    start = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+    context = WorkContext(harness.project, uuid.UUID(int=99))
+    for minute in (0, 3, 20):
+        await harness.api.record_activity(
+            ORG,
+            session_id=ANAS_SESSION,
+            agent_id=AGENT,
+            member_id=ANA,
+            context=context,
+            at=start + dt.timedelta(minutes=minute),
+        )
+    spans = sorted((i.start, i.end) for i in harness.intervals.rows.values())
+    assert spans == [
+        (start, start + dt.timedelta(minutes=8)),
+        (start + dt.timedelta(minutes=20), start + dt.timedelta(minutes=25)),
+    ]
+
+
+# -- handlers ----------------------------------------------------------------------------------------------------
+
+
+async def test_a_command_handler_runs_its_service_in_one_unit_that_a_refusal_rolls_back(harness: Harness) -> None:
+    record = RecordResultHandler(harness.service)
+    command = RecordResult(
+        principal(ANA, session=ANAS_SESSION, trust=TrustLevel.GIT_HOOK),
+        "commit",
+        ResultDetails(repository=harness.repository, sha=SHA),
+        project_id=harness.project,
+    )
+    with memory_transactions() as memory:
+        view = await record.handle(command)
+        with pytest.raises(NotFound):
+            await GetResultHandler(harness.service).handle(GetResult(principal(OUTSIDER), view.result.id))
+    assert view.result.id in harness.results.rows
+    assert memory.outcomes() == ["commit", "rollback"]

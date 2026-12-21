@@ -84,6 +84,10 @@ class WorkItemRepository(Protocol):
     async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> WorkItem | None: ...
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> WorkItem | None: ...
     async def many(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, WorkItem]: ...
+    async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, WorkItem]:
+        """The items of these human ids that exist, in one query (``work_items`` unique on ``human_id``)."""
+        ...
+
     async def add(self, item: WorkItem) -> None:
         """Insert the item with its labels (``work_item_labels``)."""
         ...
@@ -198,6 +202,10 @@ class PlanRepository(Protocol):
         ...
 
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None: ...
+    async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
+        """The plans of these human ids that exist, with their current body, in one query."""
+        ...
+
     async def add(self, plan: Plan, revision: Revision) -> None: ...
     async def save(self, plan: Plan, *, based_on: int, revision: Revision | None) -> None:
         """Update the plan and its anchors ``WHERE current_version = based_on``; insert ``revision`` when given."""
@@ -389,9 +397,12 @@ class MergeEvidence(Protocol):
 
 
 class SpentTime(Protocol):
-    """The ledger's accounting: active minutes spent on items, from activities (R25.3, R36)."""
+    """The ledger's accounting: active minutes spent on items (R25.3, R36), as the reader may see them; None where
+    the time covers fewer than 3 people and none of it is the reader's (D21, EC-42)."""
 
-    async def spent_minutes(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]: ...
+    async def spent_minutes(
+        self, principal: Principal, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, int | None]: ...
 
 
 class Sessions(Protocol):

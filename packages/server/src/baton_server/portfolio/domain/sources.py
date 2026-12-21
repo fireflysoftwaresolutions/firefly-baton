@@ -13,6 +13,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from pyfly.domain import AggregateRoot
+
 from baton_protocol.paths import (
     InvalidPathError,
     InvalidResourceError,
@@ -94,9 +96,9 @@ class Source:
     created_at: dt.datetime
 
 
-@dataclass(slots=True)
-class Binding:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Binding(AggregateRoot[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     org_id: uuid.UUID
     project_id: uuid.UUID
     source_id: uuid.UUID

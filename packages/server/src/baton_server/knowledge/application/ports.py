@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from baton_server.knowledge.domain.lessons import Lesson, LessonStatus, ScopeKind
+from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
 
@@ -32,6 +33,10 @@ class LessonQuery:
     scope: ScopeKind | None = None
     text: str | None = None
     """Case-insensitive match on title or human id."""
+    shared: bool | None = None
+    """True: recorded by a person or confirmed by one (D47); False: neither yet."""
+    recorded_by_member_id: uuid.UUID | None = None
+    recorded_trust: TrustLevel | None = None
 
 
 class LessonRepository(Protocol):
@@ -41,6 +46,10 @@ class LessonRepository(Protocol):
     async def save(self, lesson: Lesson, *, based_on: int) -> None: ...
     async def list(self, org_id: uuid.UUID, query: LessonQuery, page: PageRequest) -> Page[Lesson]:
         """Newest ``last_seen`` first, then id."""
+        ...
+
+    async def count(self, org_id: uuid.UUID, query: LessonQuery) -> int:
+        """Every lesson ``list`` would return across its pages."""
         ...
 
     async def active(
