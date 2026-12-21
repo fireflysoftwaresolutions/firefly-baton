@@ -59,10 +59,13 @@ PUBLIC_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/auth/device/code"),
         ("POST", "/v1/auth/device/token"),
         ("POST", "/v1/auth/token"),
+        ("GET", "/.well-known/oauth-protected-resource"),
+        ("GET", "/.well-known/oauth-protected-resource/mcp"),
     }
 )
-# Served by other filters and ports: the MCP endpoint (its OAuth resource server) and the actuator.
-OWN_AUTHENTICATION_PREFIXES = ("/mcp", "/actuator")
+# Authenticated elsewhere: the actuator on its own port, and /mcp by its OAuth resource server filter
+# (integration/mcp/oauth), which runs before this one and accepts Keycloak access tokens and baton tokens.
+OWN_AUTHENTICATION_PREFIXES = ("/actuator", "/mcp")
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -233,12 +236,20 @@ class BucketMap:
 
 
 @component
+class RateLimitBuckets(BucketMap):
+    """The replica's buckets as a bean, shared by the REST filter and the MCP tools (one budget per caller)."""
+
+
+@component
 @order(RATE_LIMIT_ORDER)
 class RateLimitFilter(OncePerRequestFilter):
-    def __init__(self, properties: BatonProperties) -> None:
-        self.exclude_patterns = ["/actuator/*"]
+    """The REST limits; ``/mcp`` takes its tokens per tool call in the MCP dispatcher, from the same buckets (every
+    MCP message is a POST, and only a tool call knows whether it reads, writes or claims)."""
+
+    def __init__(self, properties: BatonProperties, buckets: RateLimitBuckets | None = None) -> None:
+        self.exclude_patterns = ["/actuator/*", "/mcp"]
         self._trusted = properties.trusted_proxy_addresses
-        self._buckets = BucketMap()
+        self._buckets = buckets if buckets is not None else RateLimitBuckets()
 
     def keys(self, request: Request) -> list[tuple[str, Limit]]:
         method, path = request.method, request.url.path

@@ -10,6 +10,7 @@ identity provider. A value the server cannot run with stops it at startup, namin
 from __future__ import annotations
 
 import ipaddress
+from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
@@ -18,6 +19,11 @@ from pyfly.container import component
 from pyfly.core import config_properties
 
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+# The repository's contracts/ folder, for development and tests (packages/server/src/baton_server/configuration.py).
+REPOSITORY_CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
+# The documents the server reads at run time: files, then folders.
+CONTRACT_FILES = ("openapi.yaml", "mcp-tools.json")
+CONTRACT_FOLDERS = ("schemas", "playbooks")
 
 
 class OidcProperties(BaseModel):
@@ -74,6 +80,38 @@ class GeoProperties(BaseModel):
         return None if isinstance(value, str) and not value.strip() else value
 
 
+class ContractsProperties(BaseModel):
+    """``baton.contracts.*``: the folder of the contract documents the server reads (the MCP catalog, the registry's
+    built-in documents). An image copies them read-only to ``/app/contracts`` and sets ``BATON_CONTRACTS_DIR``;
+    unset, the repository's ``contracts/`` folder is used (D108)."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    dir: str | None = None
+
+    @field_validator("dir", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @model_validator(mode="after")
+    def _every_document_is_there(self) -> Self:
+        folder = self.folder
+        if not folder.is_dir():
+            raise ValueError(f"baton.contracts.dir {folder} is not a folder")
+        for name in CONTRACT_FILES:
+            if not (folder / name).is_file():
+                raise ValueError(f"baton.contracts.dir {folder} has no {name}")
+        for name in CONTRACT_FOLDERS:
+            if not (folder / name).is_dir():
+                raise ValueError(f"baton.contracts.dir {folder} has no {name} folder")
+        return self
+
+    @property
+    def folder(self) -> Path:
+        return Path(self.dir.strip()) if self.dir is not None else REPOSITORY_CONTRACTS
+
+
 @component
 @config_properties("baton")
 class BatonProperties(BaseModel):
@@ -85,6 +123,7 @@ class BatonProperties(BaseModel):
     trusted_proxies: str = ""
     checkpoint_sink: CheckpointSinkProperties = Field(default_factory=CheckpointSinkProperties)
     geo: GeoProperties = Field(default_factory=GeoProperties)
+    contracts: ContractsProperties = Field(default_factory=ContractsProperties)
 
     @field_validator("public_url", mode="after")
     @classmethod
@@ -127,6 +166,11 @@ class BatonProperties(BaseModel):
     @property
     def csrf_cookie_name(self) -> str:
         return "__Host-baton_csrf" if self.secure_origin else "baton_csrf"
+
+    @property
+    def contracts_dir(self) -> Path:
+        """The folder of the contract documents (``mcp-tools.json``, ``openapi.yaml``, ``schemas/``, ``playbooks/``)."""
+        return self.contracts.folder
 
     @property
     def mcp_resource(self) -> str:

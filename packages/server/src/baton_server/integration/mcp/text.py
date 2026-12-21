@@ -1,0 +1,130 @@
+"""The text part of every MCP answer, built from fixed templates (contracts/mcp.md "Answers", ADR 0026).
+
+A model reads the text part; a host shows the structured content. The text is baton's own sentences with values in
+fixed slots: every name, title, label, branch, path, key or option label through ``sanitize_inline()``, every free
+text a person or agent wrote through ``frame()`` (or the ``framed`` form an ``AuthoredText`` already carries, which
+``frame()`` made), never concatenated as it was written (C-AI-03). Baton's own lines that may carry a value baton
+did not write (a problem's detail) lose the code points ``frame()`` removes and every newline.
+
+``Lines`` keeps a tool's budget (``x-baton.budget.text_chars``, ADR 0038): lines are added in order of importance,
+and the first one that does not fit ends the text with a count of what was left out.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Iterable, Mapping
+from typing import Any, cast
+
+from baton_server.shared.kernel.text import ELLIPSIS, frame, is_removed, sanitize_inline
+
+ANSWER_LIMIT = 6000
+"""The longest text part of any tool (contracts/mcp.md): about 1,500 tokens."""
+CONFLICT_LIMIT = 600
+"""The conflict part of an answer (R6.2)."""
+BRIEFING_LIMIT = 2000
+"""The briefing (R29.4)."""
+QUOTE_LIMIT = 300
+RESERVE = 40
+"""Room kept at the end of a text part for the count of the lines left out."""
+"""A quoted text inside a list line, such as a reason or a status block."""
+
+
+def name(value: object, limit: int = 80) -> str:
+    """A short value for one slot: a name, title, label, branch, path, key or option label."""
+    return sanitize_inline(str(value), limit) if value is not None else "-"
+
+
+def baton_line(text: str, limit: int = ANSWER_LIMIT) -> str:
+    """One of baton's own lines that may hold a value baton did not write: removed code points and newlines go."""
+    kept = "".join(" " if character == "\n" else character for character in text if not is_removed(character))
+    kept = unicodedata.normalize("NFC", kept)
+    return kept if len(kept) <= limit else kept[: limit - 1] + ELLIPSIS
+
+
+def author_name(author: object) -> str:
+    if isinstance(author, Mapping):
+        display = cast("Mapping[str, Any]", author).get("display_name")
+        if isinstance(display, str) and display.strip():
+            return display
+    return "unknown"
+
+
+def quoted(text: object, limit: int = QUOTE_LIMIT, *, author: object = None) -> str:
+    """A free text a person or agent wrote, framed with its author.
+
+    ``text`` is an ``AuthoredText`` (``text``, ``author``, ``framed``) or a plain string with its author given apart.
+    An ``AuthoredText`` is framed again from its ``text`` at ``limit``: its ``framed`` form may be longer than the
+    slot it goes into, and ``frame()`` is the only function that writes the frame.
+    """
+    if isinstance(text, Mapping):
+        authored = cast("Mapping[str, Any]", text)
+        return frame(str(authored.get("text") or ""), author_name(authored.get("author")), None, limit)
+    return frame(str(text or ""), author_name(author), None, limit)
+
+
+class Lines:
+    """The lines of one text part, within its budget."""
+
+    def __init__(self, budget: int = ANSWER_LIMIT) -> None:
+        self._budget = min(budget, ANSWER_LIMIT)
+        self._lines: list[str] = []
+        self._used = 0
+        self._left_out = 0
+
+    @property
+    def full(self) -> bool:
+        return self._left_out > 0
+
+    def room(self) -> int:
+        """The characters the next line may still take."""
+        if self._left_out:
+            return 0
+        return max(0, self._budget - RESERVE - self._used - (1 if self._lines else 0))
+
+    def add(self, line: str) -> Lines:
+        """Add one line; once one does not fit, every later line counts as left out."""
+        cost = len(line) + (1 if self._lines else 0)
+        if self._left_out or self._used + cost > self._budget - RESERVE:
+            self._left_out += 1
+            return self
+        self._lines.append(line)
+        self._used += cost
+        return self
+
+    def extend(self, lines: Iterable[str]) -> Lines:
+        for line in lines:
+            self.add(line)
+        return self
+
+    def text(self) -> str:
+        lines = list(self._lines)
+        if self._left_out:
+            lines.append(f"({self._left_out} more lines in the structured answer)")
+        return "\n".join(lines)
+
+
+def member_name(member: object) -> str:
+    if isinstance(member, Mapping):
+        return name(cast("Mapping[str, Any]", member).get("display_name") or "someone")
+    return "someone"
+
+
+def holder_name(holder: object) -> str:
+    """Who holds a claim, as the ``HolderSummary`` names them."""
+    if not isinstance(holder, Mapping):
+        return "someone"
+    summary = cast("Mapping[str, Any]", holder)
+    if summary.get("your_other_session"):
+        return "your other session"
+    return member_name(summary.get("member"))
+
+
+def until(seconds: object) -> str:
+    """A ``Seconds`` value as "until 14:05:00Z (in 8 min)"."""
+    if not isinstance(seconds, Mapping):
+        return "with no lease end"
+    value = cast("Mapping[str, Any]", seconds)
+    remaining = int(value.get("seconds_remaining") or 0)
+    minutes = max(1, round(remaining / 60)) if remaining else 0
+    return f"until {name(value.get('at'), 40)} (in {minutes} min)"

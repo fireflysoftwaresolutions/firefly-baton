@@ -1,0 +1,192 @@
+"""From ``tools/call`` to the tool's command or query and back (contracts/mcp.md "Answers", mcp-auth.md "Scopes").
+
+For every call, in this order:
+
+1. The caller is the principal the authentication filter set; an admin token is refused (ADR 0024): no token an
+   agent holds may act as an administrator at ``/mcp``.
+2. The tool's scopes (``x-baton.scopes``) are checked by the same ``BatonPermissionEvaluator`` that answers the REST
+   operations' ``@pre_authorize``; a missing one answers ``insufficient-scope``.
+3. The call takes its tokens from the REST rate limits (C-BE-20): a claim or a check from its session's claims
+   and checks bucket, a write from the caller's mutations bucket; reads take none. A refusal answers 429
+   ``rate-limited`` with ``retry_after``.
+4. The arguments are checked against the tool's input schema; a violation answers 422 ``validation`` with the
+   argument's pointer.
+5. The tool function sends its command or query on pyfly's buses (the REST controllers' handlers) and builds the
+   answer.
+6. The structured content is checked against the tool's output schema before it leaves: an answer that breaks the
+   contract is never sent (500 with the request id; the details go to the log).
+
+Every refusal is a tool result with ``isError: true`` and the REST problem.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
+
+from jsonschema import Draft202012Validator, FormatChecker
+from mcp import types
+from pyfly.logging import get_logger
+from pyfly.security import SecurityContextHolder
+
+from baton_server.integration.mcp.answers import ToolAnswer, problem_of, refusal
+from baton_server.integration.mcp.calls import ToolCall
+from baton_server.integration.mcp.catalog import Catalog, ToolSpec
+from baton_server.integration.mcp.text import ANSWER_LIMIT, baton_line
+from baton_server.shared.kernel.errors import Forbidden, NotFound, RateLimited, Unauthorized, ValidationFailed
+from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.text import ELLIPSIS
+from baton_server.shared.web.principal import SCOPE_PERMISSION, BatonPermissionEvaluator, optional_principal
+from baton_server.shared.web.security import CLAIMS_AND_CHECKS, MUTATIONS, BucketMap, Limit
+
+log = get_logger(__name__)
+
+type ToolFunction = Callable[[ToolCall], Awaitable[ToolAnswer]]
+
+ADMIN_KIND = "admin"
+
+
+class ToolSet(ABC):
+    """The MCP tools of one part of baton; every ``@component`` that extends it is served."""
+
+    @abstractmethod
+    def tools(self) -> Mapping[str, ToolFunction]:
+        """The tool functions by tool name."""
+
+
+def validator_of(schema: Mapping[str, Any]) -> Draft202012Validator:
+    return Draft202012Validator(dict(schema), format_checker=FormatChecker())
+
+
+def violations(validator: Draft202012Validator, value: Any) -> list[tuple[str, str]]:
+    """Every violation of the validator's schema by ``value`` as (JSON pointer, message), in pointer order."""
+    errors = sorted(validator.iter_errors(value), key=lambda error: [str(p) for p in error.absolute_path])
+    return [("/" + "/".join(str(part) for part in error.absolute_path), error.message) for error in errors]
+
+
+def _client(context: Any) -> str | None:
+    """``clientInfo.name`` of the calling client, from either protocol version's connection."""
+    request_context = getattr(context, "request_context", None) if context is not None else None
+    connection = getattr(request_context, "connection", None)
+    params = getattr(connection, "client_params", None)
+    info = getattr(params, "client_info", None)
+    value = getattr(info, "name", None)
+    return value if isinstance(value, str) and value else None
+
+
+def _derived_key(context: Any) -> str | None:
+    """A retry of a 2025-11-25 call repeats its request id within its protocol session: key the two together."""
+    request_context = getattr(context, "request_context", None) if context is not None else None
+    request = getattr(request_context, "request", None)
+    headers = getattr(request, "headers", None)
+    session = headers.get("mcp-session-id") if headers is not None else None
+    request_id = getattr(request_context, "request_id", None)
+    if not session or request_id is None:
+        return None
+    return "mcp-" + hashlib.sha256(f"{session}\n{request_id}".encode()).hexdigest()[:48]
+
+
+CLAIM_TOOLS = frozenset({"baton_claim", "baton_check"})
+
+
+def rate_keys(spec: ToolSpec, principal: Principal) -> list[tuple[str, Limit]]:
+    """The REST limits a call counts against (C-BE-20), by what the tool does: a claim or a check takes the claims
+    and checks bucket of its session, a write the caller's mutations bucket; a read takes none."""
+    actor = principal.token_id or principal.console_session_id or principal.member_id or principal.org_id
+    keys: list[tuple[str, Limit]] = []
+    if spec.name in CLAIM_TOOLS:
+        keys.append((f"claims:{principal.org_id}:{principal.session_id or actor}", CLAIMS_AND_CHECKS))
+    if not spec.read_only:
+        keys.append((f"mutations:{principal.org_id}:{actor}", MUTATIONS))
+    return keys
+
+
+class ToolDispatcher:
+    """Runs the served tools; built by the MCP configuration from the catalog and every ``ToolSet`` bean."""
+
+    def __init__(
+        self,
+        catalog: Catalog,
+        toolsets: list[ToolSet],
+        permissions: BatonPermissionEvaluator,
+        buckets: BucketMap | None = None,
+    ) -> None:
+        self._catalog = catalog
+        self._permissions = permissions
+        self._buckets = buckets if buckets is not None else BucketMap()
+        functions: dict[str, ToolFunction] = {}
+        for toolset in toolsets:
+            for tool, function in toolset.tools().items():
+                if catalog.tool(tool) is None:
+                    raise ValueError(f"{type(toolset).__name__} serves {tool}, which contracts/mcp-tools.json lacks")
+                if tool in functions:
+                    raise ValueError(f"{tool} is served twice")
+                functions[tool] = function
+        self._functions = functions
+        self._inputs = {tool: validator_of(spec.input_schema) for tool, spec in self._specs()}
+        self._outputs = {tool: validator_of(spec.output_schema) for tool, spec in self._specs()}
+
+    def _specs(self) -> list[tuple[str, ToolSpec]]:
+        return [(tool.name, tool) for tool in self.served()]
+
+    def served(self) -> list[ToolSpec]:
+        """The tools this server runs, in the contract's order."""
+        return [tool for tool in self._catalog.tools if tool.name in self._functions]
+
+    async def call(self, name: str, arguments: Mapping[str, Any], context: Any = None) -> types.CallToolResult:
+        try:
+            spec = self._catalog.tool(name)
+            function = self._functions.get(name)
+            if spec is None or function is None:
+                raise NotFound("tool")
+            call = ToolCall(spec, self._authorized(spec), dict(arguments), _derived_key(context), _client(context))
+            await self._take_tokens(spec, call.principal)
+            self._check_arguments(spec, self._inputs[name], call.arguments)
+            answer = await function(call)
+        except Exception as error:  # every refusal and failure is the REST problem, as a tool error
+            return refusal(problem_of(error))
+        return self._checked(spec, answer)
+
+    def _authorized(self, spec: ToolSpec) -> Any:
+        principal = optional_principal()
+        if principal is None:
+            raise Unauthorized
+        if principal.token_kind == ADMIN_KIND:
+            raise Forbidden("Admin tokens are not accepted at /mcp.")
+        context = SecurityContextHolder.get_context()
+        for scope in spec.scopes:
+            self._permissions.has_permission(context, None, SCOPE_PERMISSION + scope.value)
+        return principal
+
+    async def _take_tokens(self, spec: ToolSpec, principal: Principal) -> None:
+        for key, limit in rate_keys(spec, principal):
+            wait = await self._buckets.take(key, limit)
+            if wait is not None:
+                raise RateLimited(wait)
+
+    @staticmethod
+    def _check_arguments(spec: ToolSpec, validator: Draft202012Validator, arguments: Mapping[str, Any]) -> None:
+        found = violations(validator, dict(arguments))
+        if found:
+            pointer, message = found[0]
+            raise ValidationFailed(
+                f"The arguments do not match {spec.name}'s input schema at {pointer}: {baton_line(message, 200)}",
+                errors=[(pointer, baton_line(message, 200)) for pointer, message in found[:20]],
+            )
+
+    def _checked(self, spec: ToolSpec, answer: ToolAnswer) -> types.CallToolResult:
+        found = violations(self._outputs[spec.name], dict(answer.body))
+        if found:
+            log.error("mcp_answer_breaks_contract", tool=spec.name, pointers=[pointer for pointer, _ in found[:10]])
+            return refusal(problem_of(ContractBreachError(spec.name)))
+        budget = min(spec.text_budget, ANSWER_LIMIT)
+        if len(answer.text) > budget:
+            log.error("mcp_text_over_budget", tool=spec.name, length=len(answer.text), budget=budget)
+            return ToolAnswer(answer.body, answer.text[: budget - 1] + ELLIPSIS, answer.meta).result()
+        return answer.result()
+
+
+class ContractBreachError(RuntimeError):
+    """A tool built an answer its output schema refuses: the server's bug, answered 500 with the request id."""

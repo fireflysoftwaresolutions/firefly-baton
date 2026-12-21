@@ -19,6 +19,9 @@ from fastapi import FastAPI
 from pyfly.container import bean, configuration
 from pyfly.context import ApplicationContext, ApplicationEventPublisher
 from pyfly.core import PyFlyApplication, pyfly_application
+from pyfly.cqrs import CommandBus, QueryBus
+from pyfly.cqrs.command.bus import DefaultCommandBus
+from pyfly.cqrs.query.bus import DefaultQueryBus
 from pyfly.kernel import MethodNotAllowedException
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -55,6 +58,21 @@ class CompositionRoot:
         return events
 
 
+@configuration
+class CqrsPorts:
+    """pyfly's CQRS auto-configuration registers its buses by their classes only; controllers, MCP tools and the
+    hook endpoints take the ports. A configuration of its own, so a slice without the buses can use the
+    composition root."""
+
+    @bean
+    def command_bus_port(self, bus: DefaultCommandBus) -> CommandBus:
+        return bus
+
+    @bean
+    def query_bus_port(self, bus: DefaultQueryBus) -> QueryBus:
+        return bus
+
+
 def configuration_path() -> Path:
     """``pyfly.yaml`` packaged with the server; its profiles sit next to it."""
     return Path(str(resources.files("baton_server.resources").joinpath("pyfly.yaml")))
@@ -69,8 +87,17 @@ async def _unmatched(request: Request, error: Exception) -> Response:
 
 
 def web_application(context: ApplicationContext, lifespan: Lifespan) -> FastAPI:
-    """pyfly's FastAPI app on ``context``, with baton's problems for whatever no controller answered."""
-    app = create_web_app(context, lifespan)
+    """pyfly's FastAPI app on ``context``, with baton's problems for whatever no controller answered. Once the
+    context runs, ``/mcp`` is mounted and its transport runs with the application (pyfly mounts no MCP route
+    itself)."""
+    from baton_server.integration.mcp.server import serve_mcp
+
+    @asynccontextmanager
+    async def with_mcp(served: FastAPI) -> AsyncIterator[None]:
+        async with lifespan(served), serve_mcp(served, context):
+            yield
+
+    app = create_web_app(context, with_mcp)
     app.add_exception_handler(HTTPException, _unmatched)
     app.add_exception_handler(Exception, _unmatched)
     return app

@@ -67,6 +67,12 @@ pyfly:
       auto-create-tables: false
   scheduling:
     enabled: true
+  # MCP protocol sessions of 2025-11-25 clients live in the shared SQL store (pyfly_mcp_sessions, migration 0001),
+  # so every replica serves every session; the table belongs to the migrations, never to pyfly's DDL.
+  mcp:
+    sessions:
+      enabled: true
+      store: "sql"
   security:
     enabled: true
     # baton's ConsoleCsrfFilter checks the contract's X-Baton-CSRF header and baton_csrf cookie instead.
@@ -110,3 +116,26 @@ baton:
     directory: ""
   geo:
     country-header: ""
+  # The contract documents the server reads (mcp-tools.json, openapi.yaml, schemas/, playbooks/); unset, the
+  # repository's contracts/ folder. The image sets BATON_CONTRACTS_DIR=/app/contracts.
+  contracts:
+    dir: "${BATON_CONTRACTS_DIR:}"
+  surfaces:
+    # Serves /mcp; false leaves the route and its lifespan out.
+    mcp: true
+  # OAuth 2.1 at /mcp (contracts/mcp-auth.md): the Keycloak realm whose access tokens /mcp accepts. Disabled, /mcp
+  # accepts baton tokens only. Enabled, the server refuses to start without an issuer (this one or baton.oidc's)
+  # and the baton.keycloak client below; the JWKS URI comes from the issuer's discovery document unless it is set.
+  mcp:
+    oauth:
+      enabled: false
+      issuer: ""
+      jwks-uri: ""
+      documentation-url: ""
+  # baton's own admin client of the realm (baton-resource, view-clients only): the vendor of a dynamically
+  # registered connector client. The secret comes from the environment (PYFLY_BATON_KEYCLOAK_CLIENT_SECRET) only.
+  keycloak:
+    base-url: ""
+    realm: ""
+    client-id: ""
+    client-secret: ""
