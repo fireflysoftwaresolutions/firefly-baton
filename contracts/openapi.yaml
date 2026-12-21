@@ -6666,8 +6666,13 @@ paths:
       operationId: getHandoff
       tags: [handoffs]
       summary: Read a handoff
+      description: 'The sender, the receiver and whoever decides on it read it. Another member reads it only as a
+        console admin or auditor with the X-Baton-Access-Reason header (422 reason-required without it), journaled as
+        access.member_history_read with operation getHandoff (D135, D51); a token an agent holds reads only its own
+        member''s handoffs.'
       parameters:
       - {$ref: '#/components/parameters/P_handoffId'}
+      - {$ref: '#/components/parameters/AccessReason'}
       - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
@@ -6686,9 +6691,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-problems: [reason-required]
       x-baton-authorization:
         scopes: [read]
-        roles: any member who may see the resource
+        roles: the sender, the receiver and the decider; an admin or auditor in the console with a reason (D135)
   /v1/handoffs/{handoffId}:acknowledge:
     post:
       operationId: acknowledgeHandoff
