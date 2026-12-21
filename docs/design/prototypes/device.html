@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in a device · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+<style>
+.gate{min-height:100vh;display:grid;place-items:center;padding:var(--space-6) var(--space-4)}
+.gate-card{width:100%;max-width:480px;display:grid;gap:var(--space-5)}
+.gate-card h1{font:var(--type-title-lg)}
+.code{font:500 32px/40px var(--font-mono);letter-spacing:0.12em;padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);text-align:center}
+.done-mark{display:flex;gap:var(--space-3);align-items:center}
+.done-mark .i{width:28px;height:28px}
+</style>
+</head>
+<body>
+<script src="icons.js"></script>
+<main class="gate" id="main">
+  <div class="gate-card">
+    <div class="stack" data-state="ask reuse" data-label="Approve a device">
+      <h1>Sign in a device?</h1>
+      <p>Approve only if you just ran <code>baton login</code> and your terminal shows this code:</p>
+      <p class="code" aria-label="Code W D J B, M J H T">WDJB-MJHT</p>
+      <form class="panel" onsubmit="return false">
+        <div class="panel-body stack">
+          <label class="field" for="dname">Device name <span class="hint">You can change it. Others see it next to your sessions.</span><input id="dname" type="text" value="ana-mbp" maxlength="80"></label>
+          <dl class="facts"><dt>Platform</dt><dd>macOS 15 on arm64</dd><dt>Requested</dt><dd>10:41 from Spain</dd><dt>Expires</dt><dd>10:51 (in 9 min)</dd><dt>Account</dt><dd>Ana Ruiz · Acme</dd></dl>
+          <p class="sub" data-state="reuse" data-label="Same device as before">You signed in ana-mbp before (Nov 2). Approving gives it a new token, and the old one stops working.</p>
+          <div class="actions"><a class="btn" href="?state=denied">Deny</a><a class="btn primary" href="?state=approved">Approve ana-mbp</a></div>
+        </div>
+      </form>
+    </div>
+    <div class="stack" data-state="enter" data-label="No code in the link">
+      <h1>Sign in a device</h1>
+      <label class="field" for="code">Enter the code your terminal shows <span class="hint">8 letters. The hyphen and letter case do not matter.</span><input id="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" style="font:var(--type-code);font-size:18px;letter-spacing:.1em"></label>
+      <div class="actions"><a class="btn primary" href="?state=ask">Continue</a></div>
+    </div>
+    <div class="stack" data-state="wrong" data-label="Wrong code">
+      <h1>Sign in a device</h1>
+      <label class="field" for="code2">Enter the code your terminal shows<input id="code2" type="text" value="WDJB-MJHX" aria-invalid="true" aria-describedby="code2-err" style="font:var(--type-code);font-size:18px;letter-spacing:.1em"></label>
+      <p class="banner danger" id="code2-err" role="alert" style="margin:0"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><span>No sign-in waits for WDJB-MJHX. Check the code in your terminal.</span></p>
+      <div class="actions"><a class="btn primary" href="?state=ask">Continue</a></div>
+    </div>
+    <div class="stack" data-state="approved" data-label="Approved"><p class="done-mark" style="color:var(--success-ink)"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span style="font:var(--type-title-lg)">ana-mbp is signed in</span></p><p>Go back to your terminal; you can close this tab.</p></div>
+    <div class="stack" data-state="denied" data-label="Denied"><h1>Sign-in denied</h1><p>Nothing was signed in. If you did not run <code>baton login</code>, tell your admin.</p></div>
+    <div class="stack" data-state="expired" data-label="Expired"><h1>This code expired</h1><p>It expired at 10:51. Run <code>baton login</code> again for a new one.</p></div>
+    <div class="stack" data-state="locked" data-label="Locked after 5 tries"><h1>This code is locked</h1><p>It was tried 5 times without a match. Run <code>baton login</code> again for a new one.</p></div>
+    <div class="stack" data-state="used" data-label="Already used"><h1>This code was already used</h1><p>It signed in a device at 10:43. If that was not you, revoke the device now.</p><a class="btn" href="devices.html">Open devices</a></div>
+  </div>
+</main>
+<script src="proto.js"></script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work items · Payments · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="items">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Work items</h1>
+    <p class="answer" data-state="full" data-label="Now">5 items in Now. 1 is blocked; 1 waits for review.</p>
+    <p class="answer" data-state="empty" data-label="Empty bucket">Nothing in Now.</p>
+    <p class="answer" data-state="none" data-label="No items at all">No work items in Payments yet.</p>
+    <p class="answer" data-state="loading" data-label="Loading">Loading work items…</p>
+  </div>
+  <p class="sub" style="align-self:end">To change an item, run <code>baton task edit</code> or ask your agent.</p></div>
+
+  <nav class="tabs" aria-label="Buckets">
+    <a href="#" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Now <span class="muted">5</span></a>
+    <a href="#"><svg class="i" aria-hidden="true"><use href="#i-arrow-right"/></svg>Next <span class="muted">12</span></a>
+    <a href="#"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Later <span class="muted">31</span></a>
+    <a href="#"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</a>
+  </nav>
+  <div class="filters" data-state="full empty">
+    <button class="filter" type="button">Type</button><button class="filter" type="button">State</button><button class="filter" type="button">Label</button><button class="filter" type="button">Assignee</button>
+    <label class="check" style="align-items:center"><input type="checkbox"> Has a blocker</label>
+  </div>
+
+  <label class="sortbar" data-state="full">Sort by <select style="width:auto"><option>Due date</option><option>Title</option><option>State</option></select></label>
+  <section class="panel" data-state="full">
+    <table class="table responsive">
+      <caption class="vh">Work items in Now, Payments</caption>
+      <thead><tr><th scope="col">Item</th><th scope="col"><button class="th-btn" type="button" aria-label="Title, sort">Title</button></th><th scope="col">State</th><th scope="col">Assignee</th><th scope="col">Lock</th><th scope="col" aria-sort="ascending"><button class="th-btn" type="button">Due <svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button></th></tr></thead>
+      <tbody>
+        <tr><td class="id" data-label="Item"><a href="item.html">T-ihu5cyodam75</a></td><td data-wide><a href="item.html">Refunds API</a> <span class="tag">refunds</span> <span class="tag">api</span></td><td data-label="State"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></td><td data-label="Assignee">Ana Ruiz</td><td data-label="Lock"><span class="row" style="gap:4px"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/refunds</code></span></td><td data-label="Due"><time datetime="2026-12-23">Dec 23</time></td></tr>
+        <tr class="child"><td class="id" data-label="Item"><a href="item.html">T-ihu5d0k2m9qa</a></td><td data-wide><a class="row" style="gap:6px" href="item.html"><svg class="i" aria-hidden="true"><use href="#i-corner-down-right"/></svg>Refund webhook retries</a><div class="under">Blocked: waits for the bank’s refund sandbox (Ben Okafor, Dec 20)</div></td><td data-label="State"><span class="chip t-blocked"><svg class="i" aria-hidden="true"><use href="#i-octagon-alert"/></svg>Blocked</span></td><td data-label="Assignee">Ben Okafor</td><td class="muted" data-label="Lock">no lock</td><td data-label="Due">no due date</td></tr>
+        <tr><td class="id" data-label="Item"><a href="item.html">B-ihu5c9r1x7te</a></td><td data-wide><a href="item.html">Fee rounding for JPY</a> <span class="tag">fees</span></td><td data-label="State"><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg>In review</span></td><td data-label="Assignee">Ben Okafor</td><td data-label="Lock"><span class="row" style="gap:4px"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>fix/jpy</code></span></td><td data-label="Due"><time datetime="2026-12-22">Dec 22</time></td></tr>
+        <tr><td class="id" data-label="Item"><a href="item.html">F-ihu5bb20xqpm</a></td><td data-wide><a href="item.html">Partial refunds</a><div class="under">in Refunds API</div></td><td data-label="State"><span class="chip t-ready"><svg class="i" aria-hidden="true"><use href="#i-circle"/></svg>Ready</span></td><td class="muted" data-label="Assignee">Payments team</td><td class="muted" data-label="Lock">no lock</td><td data-label="Due"><time datetime="2026-01-09">Jan 9</time></td></tr>
+        <tr><td class="id" data-label="Item"><a href="item.html">T-ihu5a7n4cz1d</a></td><td data-wide><a href="item.html">Ledger export paging</a></td><td data-label="State"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></td><td data-label="Assignee">Lea Park</td><td data-label="Lock"><span class="row" style="gap:4px"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/export-paging</code></span></td><td data-label="Due">no due date</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section class="panel" data-state="empty"><div class="empty"><h2>How items get here</h2><p>Items move here when someone starts them.</p><div class="cmd"><code>baton task start T-…</code><button class="btn quiet" type="button" data-copy="baton task start"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></section>
+  <section class="panel" data-state="none"><div class="empty"><h2>Add or import items</h2><p>Add one from your terminal, or import your devkit handoff repository with every item and its history.</p><div class="cmd"><code>baton task add "Refunds API"</code><button class="btn quiet" type="button" data-copy='baton task add "Refunds API"'><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><div class="cmd"><code>baton import devkit ~/Development/.handoff</code><button class="btn quiet" type="button" data-copy="baton import devkit ~/Development/.handoff"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></section>
+  <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading work items"><div class="skel-row"><span class="skel w80"></span></div><div class="skel-row"><span class="skel w60"></span></div><div class="skel-row"><span class="skel w80"></span></div></section>
+</main>
+</div>
+<script src="proto.js"></script>
+</body>
+</html>

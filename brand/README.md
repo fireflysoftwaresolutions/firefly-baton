@@ -25,6 +25,7 @@ console.
 | The product name alone, after the parent is already shown | `logos/baton-wordmark-<colorway>.svg` |
 | Browser tab, home screen, PWA | `favicon/` (below) |
 | Console styles | `tokens.css`, generated from `tokens.json` |
+| Console icons | `icons/<name>.svg`, or `icons/sprite.svg` with `<use href="#i-<name>">` |
 
 Colorways: `color` (charcoal on paper or white), `reversed` (paper on charcoal), `mono-black` and `mono-white` (one
 color, for one-color print, amber grounds and photos).
@@ -106,26 +107,26 @@ the system setting, and `data-theme="light|dark"` on `<html>` wins over both. Co
 | Action | accent (amber), accentHover, accentPress, accentEdge, focus |
 | Lines | line (decorative), border (cards), fieldBorder (inputs, 3:1) |
 | Status | success, info, warning, and danger, each with ink and bg |
-| States | claims, sessions, handoffs, results, sources, items, buckets, requests, and trust, each with ink, bg, and edge (following) |
+| States | claims, sessions, handoffs, results, sources, items, buckets, requests, trust, plans, projects, and data requests, each with ink, bg, and edge (following) |
 | Type | Manrope 400 to 700: caption 12, small 13, body 14, reading 16, titles 16, 20, 24, display 32; monospace 12 for paths only |
 | Space, radius, elevation, motion | a 4 px scale; radius 4 to 16 and pill; three shadow levels per theme; 120, 200, and 320 ms |
 
 ### Claim and session states
 
-Color never carries a state alone. Each state has its label, a border style or shape, and an icon from the Firefly
-icon set.
+Color never carries a state alone. Each state has its label, a border style or shape, and a Lucide icon (see
+[Icons](#icons)).
 
 | State | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Exclusive | One holder; others get a conflict | Solid border, amber | `security` |
-| Shared | Many holders; blocks an exclusive claim | Double border, slate | `team` |
-| Intent | Someone plans to work here; never blocks | Dashed border (3 2.5), no fill | `edit` |
-| Conflict | Two claims overlap; wait, ask for a handoff, or pick other work | Solid border, red | `warning` |
-| Waiting | In the queue; granted when the holder releases | Solid border, violet | `pending` |
-| Expired | The lease ran out; kept in the journal, holds nothing | Dotted border, struck-through label | `time` |
-| Active session | Heartbeats arrive; claims renew | Filled dot, green | `success` |
-| Idle session | Connected, no recent activity | Hollow ring | `time` |
-| Stale session | Heartbeats stopped; claims expire with the lease | Dashed ring, ochre | `timer` |
+| Exclusive | One holder; others get a conflict | Solid border, amber | `lock` |
+| Shared | Many holders; blocks an exclusive claim | Double border, slate | `users` |
+| Intent | Someone plans to work here; never blocks | Dashed border (3 2.5), no fill | `pencil-line` |
+| Conflict | Two claims overlap; wait, ask for a handoff, or pick other work | Solid border, red | `triangle-alert` |
+| Waiting | In the queue; granted when the holder releases | Solid border, violet | `hourglass` |
+| Expired | The lease ran out; kept in the journal, holds nothing | Dotted border, struck-through label | `timer-off` |
+| Active session | Heartbeats arrive; claims renew | Filled dot, green | `activity` |
+| Idle session | Connected, no recent activity | Hollow ring | `moon` |
+| Stale session | Heartbeats stopped; claims expire with the lease | Dashed ring, ochre | `unplug` |
 
 Each state has `ink` (text and icons, 4.5:1 on its `bg` and on every surface), `bg` (chips), `edge` (chip borders,
 3:1), and, for states drawn as bars or dots, `solid` (3:1 on surface and canvas) and `onSolid` (text on it).
@@ -149,58 +150,81 @@ for double), and its icon in `ink` before the label.
 | Handoffs | Means | Cue | Icon |
 | --- | --- | --- | --- |
 | Proposed | Sent. The receiver has not opened it yet | Dashed border, violet | `send` |
-| Seen | The receiver opened it and has not answered yet | Solid border, violet | `monitoring` |
-| Accepted | The receiver took it. Its claims moved with new tokens | Solid border, green | `success` |
-| Declined | The receiver said no, with a reason. The claims went back to the sender | Solid border, gray | `close` |
-| Expired | Nobody accepted in time. The claims went back to the sender or were released | Dotted border, muted gray | `time` |
-| Withdrawn | The sender took it back before an answer | Dotted border, muted gray | `arrow-left` |
+| Seen | The receiver opened it and has not answered yet | Solid border, violet | `eye` |
+| Accepted | The receiver took it. Its claims moved with new tokens | Solid border, green | `handshake` |
+| Declined | The receiver said no, with a reason. The claims went back to the sender | Solid border, gray | `x` |
+| Expired | Nobody accepted in time. The claims went back to the sender or were released | Dotted border, muted gray | `timer-off` |
+| Withdrawn | The sender took it back before an answer | Dotted border, muted gray | `undo-2` |
 
 | Result verification | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Recorded | Saved, with no check attached yet | Dashed border, gray | `document` |
+| Recorded | Saved, with no check attached yet | Dashed border, gray | `file-text` |
 | Passed | Every attached check passed. It can be approved | Solid border, green | `check` |
-| Partial | Some checks passed and some did not | Solid border, ochre | `warning` |
-| Failed | A check failed. Fix it and record a new result | Solid border, red | `error` |
-| Approved | A person signed it off against the named checks | Double border, green | `approval` |
-| Rejected | A person turned it down, with a reason | Double border, red | `close` |
-| Superseded | A newer result replaced it. Follow the link to the new one | Dotted border, muted gray | `link` |
+| Partial | Some checks passed and some did not | Solid border, ochre | `circle-alert` |
+| Failed | A check failed. Fix it and record a new result | Solid border, red | `circle-x` |
+| Approved | A person signed it off against the named checks | Double border, green | `badge-check` |
+| Rejected | A person turned it down, with a reason | Double border, red | `ban` |
+| Superseded | A newer result replaced it. Follow the link to the new one | Dotted border, muted gray | `replace` |
 
 | Result source | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Observed | baton saw it happen: a git hook or a CI webhook | Solid border, slate | `monitoring` |
-| Reported | An agent said so. baton did not see it | Dashed border, gray | `message` |
-| Unattributed | No session made it, such as a commit made outside baton. It counts against journal coverage | Solid border, ochre | `help` |
+| Observed | baton saw it happen: a git hook or a CI webhook | Solid border, slate | `eye` |
+| Reported | An agent said so. baton did not see it | Dashed border, gray | `message-square` |
+| Unattributed | No session made it, such as a commit made outside baton. It counts against journal coverage | Solid border, ochre | `circle-question-mark` |
 
 | Work items | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Backlog | Not refined yet. Not ready to start | Dashed border, gray | `backlog` |
-| Ready | Refined, with done-when criteria. Anyone may start it | Dashed border, slate | `milestone` |
-| In progress | Someone holds its lock and works on it | Solid border, slate | `pending` |
-| Blocked | Waiting on something outside the team, with a reason | Solid border, ochre | `warning` |
-| In review | Submitted. Waiting for a reviewer | Solid border, violet | `search` |
-| Done | Finished, with its evidence linked | Solid border, green | `success` |
-| Canceled | Stopped, with a reason. It can be reopened | Dotted border, muted gray | `close` |
+| Backlog | Not refined yet. Not ready to start | Dashed border, gray | `circle-dashed` |
+| Ready | Refined, with done-when criteria. Anyone may start it | Dashed border, slate | `circle` |
+| In progress | Someone holds its lock and works on it | Solid border, slate | `circle-play` |
+| Blocked | Waiting on something outside the team, with a reason | Solid border, ochre | `octagon-alert` |
+| In review | Submitted. Waiting for a reviewer | Solid border, violet | `scan-eye` |
+| Done | Finished, with its evidence linked | Solid border, green | `circle-check` |
+| Canceled | Stopped, with a reason. It can be reopened | Dotted border, muted gray | `circle-slash` |
 
 | Buckets | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Now | Worked on in this cycle | Solid border, slate | `objective` |
-| Next | Starts when the current work is done | Solid border, gray | `chevron-right` |
-| Later | Kept, not planned yet | Dashed border, gray | `roadmap` |
+| Now | Worked on in this cycle | Solid border, slate | `target` |
+| Next | Starts when the current work is done | Solid border, gray | `arrow-right` |
+| Later | Kept, not planned yet | Dashed border, gray | `archive` |
 
 | Requests | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Open | Waiting for an answer until its due time | Dashed border, violet | `notification` |
+| Open | Waiting for an answer until its due time | Dashed border, violet | `bell` |
 | Answered | The person answered. The answer is recorded | Solid border, green | `check` |
-| Declined | The person said no, with a reason | Solid border, gray | `close` |
-| Expired | The due time passed with no answer. The asker was told | Dotted border, muted gray | `time` |
-| Withdrawn | The asker took it back | Dotted border, muted gray | `arrow-left` |
+| Declined | The person said no, with a reason | Solid border, gray | `x` |
+| Expired | The due time passed with no answer. The asker was told | Dotted border, muted gray | `timer-off` |
+| Withdrawn | The asker took it back | Dotted border, muted gray | `undo-2` |
 
 | Journal entry trust | Means | Cue | Icon |
 | --- | --- | --- | --- |
-| Verified hook | A trusted hook on a registered device saw it happen | Solid border, green | `controls` |
+| Verified hook | A trusted hook on a registered device saw it happen | Solid border, green | `shield-check` |
 | Cloud runner | A hosted agent did it. The runner’s token names it; there is no device | Solid border, slate | `cloud` |
-| Self-reported | The agent reported it through MCP. Nothing on the machine checked it | Dashed border, gray | `message` |
-| Replayed | Recorded on the device during an outage and sent later. Its time is the device’s | Dashed border, ochre | `sync` |
+| Self-reported | The agent reported it through MCP. Nothing on the machine checked it | Dashed border, gray | `message-square` |
+| Replayed | Recorded on the device during an outage and sent later. Its time is the device’s | Dashed border, ochre | `history` |
+
+| Plans | Means | Cue | Icon |
+| --- | --- | --- | --- |
+| Draft | Written or revised, not approved yet. A revision of an approved body comes back here | Dashed border, gray | `file-pen-line` |
+| Approved | A person approved this version. A later change to the body returns it to draft | Double border, green | `badge-check` |
+| Superseded | Another plan replaced it. Follow the link to the new one | Dotted border, muted gray | `replace` |
+| Doc | A versioned document with no approval | Solid border, gray | `file-text` |
+
+| Project status | Means | Cue | Icon |
+| --- | --- | --- | --- |
+| Active | Work happens here now | Solid border, slate | `circle-play` |
+| Paused | Kept, with no work planned for now | Dashed border, gray | `circle-pause` |
+| Blocked | Waiting on something outside the team | Solid border, ochre | `octagon-alert` |
+| Done | Finished. It still takes claims and records | Solid border, green | `circle-check` |
+| Archived | Read-only: no new claims, its journal kept | Dotted border, muted gray | `archive` |
+
+| Data requests | Means | Cue | Icon |
+| --- | --- | --- | --- |
+| Requested | Waiting for an admin, or for the export to start | Dashed border, violet | `inbox` |
+| Approved | An admin approved the erasure; it runs after the retention it needs | Double border, slate | `badge-check` |
+| Running | baton is preparing the export or erasing the data | Solid border, slate | `refresh-cw` |
+| Completed | Done. An export can be downloaded once, within 24 hours | Solid border, green | `circle-check` |
+| Refused | An admin refused it, with a reason | Solid border, gray | `x` |
 
 State names follow the requirements' state machines. The console labels a handoff in `acknowledged` as Seen, the
 word its sender sees.
@@ -214,9 +238,22 @@ Rules that keep the states readable:
 - Use the monospace face only for paths, globs, branches, fencing tokens, and hashes.
 - Tap targets are 44 px on phones and coarse pointers (`--layout-target-touch`), at least 24 px elsewhere.
 
+### Icons
+
+The console uses Lucide 1.52.0 (ISC license), from `lucide-static` 1.52.0, pinned in `tools/package.json` as a
+build-only dependency (D35). The build checks that every icon named in `tokens.json` exists in that version, then
+writes `icons/<name>.svg` (one file each) and `icons/sprite.svg` (one `<symbol id="i-<name>">` each), and stops if
+one is missing. `tokens.icons.ui` names the interface icons by role, for example `board` is `radio` and `trace` is
+`waypoints`; the specimen shows them all.
+
+- Outline on a 24 by 24 grid, a 2 px stroke in `currentColor`: an icon takes the color of its label.
+- 16 px in chips, rows and buttons; 20 px in the navigation.
+- Always next to a text label, with `aria-hidden="true"`. An icon alone is never a state or a control; a button
+  that shows only an icon (close, copy) has an accessible name.
+
 ### Contrast
 
-The build checks 672 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
+The build checks 840 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
 if one fails. It also stops when a state has no label, no border or shape, or an icon another state of its group
 uses. `contrast.json` lists every pair. The lowest is the light theme's subtle text on sunken surfaces,
 4.67:1.

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Policy · Payments · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="policy">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Policy</h1>
+    <p class="answer">Payments warns on conflicts (advise). Claims last 10 minutes after the last heartbeat and are taken automatically on edit.</p>
+    <p class="sub">Version 6 · <b>Lea Park</b>, Dec 18 · “Shorter wait for the release week” · <a href="#">All versions</a></p>
+  </div></div>
+  <span data-state="edit" data-label="Maintainer editing"></span><span data-state="readonly" data-label="Read-only (contributor)"></span><span data-state="stale" data-label="Changed by someone else"></span>
+
+  <div class="banner warning" role="status" data-state="edit"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>1 unsaved change</b><span>Enforcement: advise to enforce. Nothing changes for Payments until you save it with a reason.</span></div><button class="btn primary" type="button" data-open="dlg-review">Review 1 change</button></div>
+  <div class="banner info" data-state="readonly"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Only maintainers of Payments and organization admins can change its policy.</b><span>Ask Lea Park, its lead, for a change.</span></div></div>
+  <div class="banner warning" role="alert" data-state="stale"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Ben Okafor saved version 7 while you were editing.</b><span>He changed the wait in queue from 30 to 20 minutes. Review his change, then apply yours again.</span></div><button class="btn" type="button">Load version 7 and keep my edits</button></div>
+
+  <form class="panel" onsubmit="return false" style="max-width:960px" data-readonly-in="readonly">
+    <fieldset class="fieldset"><legend>Enforcement</legend>
+      <label class="opt"><input type="radio" name="enf"><span><b>Advise</b><span class="explain" style="display:block">A conflict warns the agent and the edit goes ahead. The agent gets an intent claim instead.</span></span><span class="origin">Organization default</span></label>
+      <label class="opt"><input type="radio" name="enf" checked><span><b>Enforce</b><span class="explain" style="display:block">A conflict stops the edit or the commit, with the holder’s name and how to resolve it.</span></span><span class="unsaved" data-state="edit stale"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Unsaved: was Advise</span></label>
+    </fieldset>
+    <fieldset class="fieldset"><legend>What needs a claim</legend>
+      <div class="row"><label class="check"><input type="checkbox" checked> Paths</label><label class="check"><input type="checkbox" checked> Work items</label><label class="check"><input type="checkbox" checked> Named resources</label><label class="check"><input type="checkbox"> Documents</label><label class="check"><input type="checkbox"> Activities</label></div>
+      <div class="row"><label class="check"><input type="checkbox" checked> Claim automatically when an agent edits</label><label class="row" style="gap:8px">Mode for automatic claims <select style="width:auto"><option>Exclusive</option><option>Shared</option><option>Intent</option></select></label></div>
+    </fieldset>
+    <fieldset class="fieldset"><legend>Times</legend>
+      <div class="num"><label for="lease">Lease time</label><span class="row" style="gap:6px"><input id="lease" type="number" min="2" max="60" value="10"> min</span><span class="explain sub">2 to 60. A claim lapses this long after the session’s last heartbeat.</span><span class="origin">Default</span></div>
+      <div class="num"><label for="hold">Maximum hold</label><span class="row" style="gap:6px"><input id="hold" type="number" min="15" max="4320" value="480"> min</span><span class="explain sub">15 to 4,320. After this, waiters go first.</span><span class="origin">Default</span></div>
+      <div class="num"><label for="wait">Wait in queue</label><span class="row" style="gap:6px"><input id="wait" type="number" min="1" max="480" value="30"> min</span><span class="explain sub">1 to 480. A waiting request ends after this.</span><span class="origin">Default</span></div>
+      <div class="num"><label for="lock">Work item lock</label><span class="row" style="gap:6px"><input id="lock" type="number" min="1" max="72" value="8"> h</span><span class="explain sub">1 to 72. A lock lapses when no session works on its branch this long.</span><span class="origin">Default</span></div>
+      <div class="num"><label for="win">Handoff window</label><span class="row" style="gap:6px"><input id="win" type="number" min="1" max="168" value="16"> h</span><span class="explain sub">1 to 168. An unanswered handoff expires after this.</span><span class="origin">Default</span></div>
+    </fieldset>
+    <fieldset class="fieldset"><legend>Paths</legend>
+      <div class="stack-sm"><span class="strong">Never claimed automatically (exempt)</span><span class="sub">Lockfiles and generated files. A broader claim never covers them; an exact claim still can.</span>
+        <div class="patterns"><code>uv.lock</code><code>package-lock.json</code><code>**/dist/**</code><code>**/node_modules/**</code><span class="muted">and 13 more</span><button class="btn quiet" type="button">+ Add a pattern</button></div></div>
+      <div class="stack-sm"><span class="strong">Shared by default</span><span class="sub">Files everyone touches get a shared claim instead of an exclusive one.</span>
+        <div class="patterns"><code>CHANGELOG.md</code><code>src/api/routes.py</code><button class="btn quiet" type="button">+ Add a pattern</button></div></div>
+    </fieldset>
+    <fieldset class="fieldset"><legend>When baton is unreachable</legend>
+      <label class="opt"><input type="radio" name="fail" checked><span><b>Keep working and warn (fail open)</b><span class="explain" style="display:block">Hooks let edits through, warn once, and replay what happened when baton is back.</span></span><span class="origin">Default</span></label>
+      <label class="opt"><input type="radio" name="fail"><span><b>Pause edits that need a claim (fail closed)</b><span class="explain" style="display:block">Hooks refuse those edits until baton answers; reads and exempt paths still work.</span></span><span></span></label>
+    </fieldset>
+    <div class="panel-body actions" data-state="edit stale" style="border-top:1px solid var(--line)"><span class="note"><b>1 unsaved change:</b> enforcement, advise to enforce</span><button class="btn" type="button">Discard changes</button><button class="btn" type="button" data-open="dlg-review">Review 1 change</button></div>
+  </form>
+</main>
+</div>
+
+<dialog id="dlg-review" aria-labelledby="rv-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rv-title">Save the policy of Payments?</h1>
+    <ul class="consequences">
+      <li><b>Enforcement: advise → enforce.</b> Agents in Payments will be stopped, not warned, when they edit a path someone else holds. Commits that touch such paths stop at pre-commit.</li>
+      <li>It applies to new claims at once and to existing claims at their next renewal. Nothing is cut short.</li>
+      <li>Cloud sessions without a runner identity still only warn.</li>
+    </ul>
+    <label class="field" for="rv-reason">Reason (kept with version 7)
+      <textarea id="rv-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rv-count"></textarea>
+    </label>
+    <span class="counter" id="rv-count" data-counter-for="rv-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep editing</button><button class="btn primary" type="button" data-requires="rv-reason" data-toast="Policy saved as version 7.">Save policy</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

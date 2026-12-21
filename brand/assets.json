@@ -1,12 +1,12 @@
 {
   "name": "firefly baton",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "copyright": "Copyright 2026 Firefly Software Foundation",
   "assets": [
     {
       "path": "NOTICE.md",
-      "sha256": "b8af17159b81ffdcd3b10a9062e7049ce97c774a3190c72381ba732e358e054c",
-      "bytes": 2707
+      "sha256": "8e8983d4a125f717661425b9b798dd6a5f5eae76a4a96aa668193b8e675dfe78",
+      "bytes": 2882
     },
     {
       "path": "OFL.txt",
@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "59f080ae41915dc2266e94764c2b8985d7f00ee562c4279de6f872078976f985",
-      "bytes": 14345
+      "sha256": "4983257c925100b49221040e297383e68d1fb34060df56af6d2de5213d195a7b",
+      "bytes": 16996
     },
     {
       "path": "contrast.json",
-      "sha256": "5351a5e4b21f25d05aed48d8a85818eacc0ebc57630a2752682b9079378b5ce9",
-      "bytes": 112911
+      "sha256": "1a06416b69a9815ceb934c98746fde284c622558806004cc82f3d9a6a5bc4982",
+      "bytes": 141293
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -279,9 +279,434 @@
       "bytes": 24836
     },
     {
+      "path": "icons/LICENSE",
+      "sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+      "bytes": 3208
+    },
+    {
+      "path": "icons/activity.svg",
+      "sha256": "ee1a7b80c7bdba758ffc9b3cb83d5ff938a48abd8a0d3bd8ce76342cb54da715",
+      "bytes": 442
+    },
+    {
+      "path": "icons/archive.svg",
+      "sha256": "92aeb3ab71708a86e846cf70ed202955128c7b60448e5179bdc6aafd171aaf1e",
+      "bytes": 430
+    },
+    {
+      "path": "icons/arrow-left.svg",
+      "sha256": "de103f1d4023ee6bedc1a42ada375a38266ec10354f49292531867dcfad484e6",
+      "bytes": 355
+    },
+    {
+      "path": "icons/arrow-right.svg",
+      "sha256": "c8f0f8992b8e95999fbecc07836f42324108b160efe5db0eb2ecab38d891a898",
+      "bytes": 354
+    },
+    {
+      "path": "icons/at-sign.svg",
+      "sha256": "43dbc64a9b691d6b1f26ebeb0a7a5dd566570eca18a9cd568a8f55d2b1d5ce1b",
+      "bytes": 392
+    },
+    {
+      "path": "icons/badge-check.svg",
+      "sha256": "3697e1dd20d3ebee54bb244a9dc1a3c7e70c6f7f938b165492308d231aa2e3fe",
+      "bytes": 510
+    },
+    {
+      "path": "icons/ban.svg",
+      "sha256": "b78c4e86c953c4e8c0d2737d5e11459a260dfe3ee1241746453db01e047efeff",
+      "bytes": 378
+    },
+    {
+      "path": "icons/bell.svg",
+      "sha256": "949540ea2cff29616596cb8980834c4e728b886fa4390d095cb9e094b9a10a65",
+      "bytes": 486
+    },
+    {
+      "path": "icons/bot.svg",
+      "sha256": "5cb024f708d68def5dff8ceb41938a9271413ecf013681f5a872d5ae7f4b8903",
+      "bytes": 461
+    },
+    {
+      "path": "icons/check.svg",
+      "sha256": "7e20c01dff556e3e86acebf1b564d80a9017334979c089a65c7bc207cc974279",
+      "bytes": 335
+    },
+    {
+      "path": "icons/chevron-down.svg",
+      "sha256": "179336d7ea87dc41aea62199586e9d8029791a92915ae8411c45fc2a666e066d",
+      "bytes": 332
+    },
+    {
+      "path": "icons/chevron-right.svg",
+      "sha256": "278c0e35a597ed2be5ac024b01789efbaaba4265282c4250fee05a9f5776319e",
+      "bytes": 333
+    },
+    {
+      "path": "icons/circle-alert.svg",
+      "sha256": "8abb825df104842be73c342a7bdc6dc30e36ae7920c3206ea500937b8515a50f",
+      "bytes": 422
+    },
+    {
+      "path": "icons/circle-check.svg",
+      "sha256": "153bba97b074ba82dc080b39a8725f341fa0217f6821663d39b5eab43b75cf91",
+      "bytes": 371
+    },
+    {
+      "path": "icons/circle-dashed.svg",
+      "sha256": "d75b4c57ce82498a87f97d605c6d58f5340c72c7186de6048b1e2041d31cfa9a",
+      "bytes": 665
+    },
+    {
+      "path": "icons/circle-pause.svg",
+      "sha256": "cf9c046f559f2ae158723919b2a97b44e6540a861785201bdeb7f226dc494820",
+      "bytes": 418
+    },
+    {
+      "path": "icons/circle-play.svg",
+      "sha256": "8e249db8014506aac83c0e9aefb7d3f2d4b4c044c78d8be488c059585bd7a64b",
+      "bytes": 445
+    },
+    {
+      "path": "icons/circle-question-mark.svg",
+      "sha256": "4b98468b635478d9465e3742960ad7cb8eb2a7b77f591caed446d4b312e1cc83",
+      "bytes": 412
+    },
+    {
+      "path": "icons/circle-slash.svg",
+      "sha256": "81d0f2297c3c4380a559a998ed7c7230a992d1b5ba125b97a6cbc10c6e8d7e12",
+      "bytes": 378
+    },
+    {
+      "path": "icons/circle-x.svg",
+      "sha256": "536220c2f4a3dc9a467d04b2f56897d95cb079a0e5a02e35b1dd58bb9a826996",
+      "bytes": 383
+    },
+    {
+      "path": "icons/circle.svg",
+      "sha256": "06b8461297fc4ac30500c76d03de5265edb0021182c9bb33b445c4377a1f3c75",
+      "bytes": 340
+    },
+    {
+      "path": "icons/cloud.svg",
+      "sha256": "8433e417ae21022bbbee0a2fc1c2191920331795855385293b47a27969f5e0d8",
+      "bytes": 371
+    },
+    {
+      "path": "icons/copy.svg",
+      "sha256": "191c3e38d29ab3eb3ad5050dadafab42e5434ce6d5699742b20478bd02ef7e9c",
+      "bytes": 432
+    },
+    {
+      "path": "icons/corner-down-right.svg",
+      "sha256": "4be35e7125c13ce1373fc33b7c6d39d0b8eb3ca6fb6cbae553abcd52499e9955",
+      "bytes": 370
+    },
+    {
+      "path": "icons/download.svg",
+      "sha256": "96d29e8f216302b51ab303e2199ac66676aa1b98f00d60a348162329c10a2c82",
+      "bytes": 408
+    },
+    {
+      "path": "icons/external-link.svg",
+      "sha256": "2d3c8f59b261ad4e29c7c8cdeac26034fa481b6b6de6a225f8217d5b621245ed",
+      "bytes": 422
+    },
+    {
+      "path": "icons/eye-off.svg",
+      "sha256": "7ce7db95314fb51deaf46ea9e06d6868bd0f201ec3c8109edc9aa5447b8559cc",
+      "bytes": 591
+    },
+    {
+      "path": "icons/eye.svg",
+      "sha256": "29f9fa199570b41902a2381abf87af9bbc940b273c1da376ca6f16b8e758a7c2",
+      "bytes": 453
+    },
+    {
+      "path": "icons/file-check.svg",
+      "sha256": "ed93dacdb48b8ec0f707bfb583a3ceba47617303965db896e23a4a60e536cd14",
+      "bytes": 492
+    },
+    {
+      "path": "icons/file-lock.svg",
+      "sha256": "3550878393bb68daea48238699e72887eb1d277f536172ce1054105fd5f5197c",
+      "bytes": 541
+    },
+    {
+      "path": "icons/file-pen-line.svg",
+      "sha256": "8a11c56ded3e2abb69d667c998d6ca83abd1225215f4175936884de92bcce3bf",
+      "bytes": 620
+    },
+    {
+      "path": "icons/file-text.svg",
+      "sha256": "d79ef2f91c2b6893eff67073d431dea0a0da8e4c227784af9bc752e36e3aeb59",
+      "bytes": 528
+    },
+    {
+      "path": "icons/folder-kanban.svg",
+      "sha256": "ff417755135dfd6d3639430f4644c1c0e285870abb1e3a5906055b207484e1c5",
+      "bytes": 504
+    },
+    {
+      "path": "icons/folder-tree.svg",
+      "sha256": "95065bd286aca9f0095d714ad8602285b1708a53b76de27eff1189c507d8a03b",
+      "bytes": 636
+    },
+    {
+      "path": "icons/git-branch.svg",
+      "sha256": "4558e2d8515900a1ba34a421144478fe9fb687f13695f31820d72ec5a82dae9e",
+      "bytes": 403
+    },
+    {
+      "path": "icons/git-commit-horizontal.svg",
+      "sha256": "ce230544ec39d20c8189602c9408861c465adfd73b870d957de78cc7e50b3a6f",
+      "bytes": 417
+    },
+    {
+      "path": "icons/git-pull-request.svg",
+      "sha256": "661182462475c05d0bcfe1d4146429d1ff8fec9111fd80dd8068268f9db75560",
+      "bytes": 442
+    },
+    {
+      "path": "icons/handshake.svg",
+      "sha256": "01e7719a0e84b25e6c7b0bfbcf00e942cc0b679cc3fcec0c3a8b26da470c1ca5",
+      "bytes": 589
+    },
+    {
+      "path": "icons/history.svg",
+      "sha256": "a9fa7577d254a07ffad250d131a9589a02b5550af2cb770cda2115130b37a357",
+      "bytes": 414
+    },
+    {
+      "path": "icons/hourglass.svg",
+      "sha256": "8ea3dddb61f2d5dace382649250cfc5b572ea4c29acbeaebd03b6e89170861ba",
+      "bytes": 519
+    },
+    {
+      "path": "icons/house.svg",
+      "sha256": "28d12e4051c439f39653f644b2ed4a874da9a8361671d83ac61b086389be48aa",
+      "bytes": 476
+    },
+    {
+      "path": "icons/inbox.svg",
+      "sha256": "878629c917cae3c814444575b036eb038f4f247dc03dce4c86b21476716f06b1",
+      "bytes": 481
+    },
+    {
+      "path": "icons/info.svg",
+      "sha256": "5218e26507b1342e5f0e0d25f80b6cc7fdf24f10d21502d73a11f0069ef43cf4",
+      "bytes": 384
+    },
+    {
+      "path": "icons/key-round.svg",
+      "sha256": "78098508695e78ed122733df931716d29edf8dfb3182b53c0f42dfab44476273",
+      "bytes": 546
+    },
+    {
+      "path": "icons/laptop.svg",
+      "sha256": "a6f3bb53c91e4b6ff35d483399ef8a5c03a198d65ef91cd996ea2840e438bc5f",
+      "bytes": 498
+    },
+    {
+      "path": "icons/link.svg",
+      "sha256": "d7a3208b198ab86bc3f24b3f66fe062cc51d14bf09586f9fddc68456d00c977a",
+      "bytes": 452
+    },
+    {
+      "path": "icons/list-checks.svg",
+      "sha256": "852fa76636525c45ab310e2b6504588063bf977b6321d6ed07891f4e389a01f9",
+      "bytes": 420
+    },
+    {
+      "path": "icons/list-filter.svg",
+      "sha256": "2c3a79339a95cdff7fc586dff1622e822965cc6ffadfec1380e3cb9ce666a9bc",
+      "bytes": 368
+    },
+    {
+      "path": "icons/lock.svg",
+      "sha256": "3954c972cc8c78840767e14a0f0e77248df37d5ef10937fe6232d4c40cfd834c",
+      "bytes": 402
+    },
+    {
+      "path": "icons/log-in.svg",
+      "sha256": "4b412a732435598817c61feb9812bbd2d34af67176d6f4be2980573c2067ab6a",
+      "bytes": 409
+    },
+    {
+      "path": "icons/log-out.svg",
+      "sha256": "794745f6343b18fe8c3504ef4ff35dd61f0705dd7fb02c3e15cf9d8707fe6f32",
+      "bytes": 407
+    },
+    {
+      "path": "icons/menu.svg",
+      "sha256": "3dcb64c46a8355367a4cf2305b1bf1ad47440902f695f7e747e8ba6737dc6daf",
+      "bytes": 369
+    },
+    {
+      "path": "icons/message-square-text.svg",
+      "sha256": "a71c36c332986c50f61a95b54264de37dfb317181c150f55919fc100311a1a1c",
+      "bytes": 495
+    },
+    {
+      "path": "icons/message-square.svg",
+      "sha256": "b69b60e841fb999e4e5780b2a879251a9c1fc75f96463f676e80dda1aa1f5892",
+      "bytes": 435
+    },
+    {
+      "path": "icons/moon.svg",
+      "sha256": "4ec5fe05a2e91298918d7e7fae333078f374d0ec8e650cf8491829d8ab3b0b50",
+      "bytes": 430
+    },
+    {
+      "path": "icons/octagon-alert.svg",
+      "sha256": "fde48a21fd0ad5ebada1a1f0b0d58c25c880e943833d29734bcbd3fd0556470a",
+      "bytes": 600
+    },
+    {
+      "path": "icons/panel-right-open.svg",
+      "sha256": "200beeccb14bbb3942f401fddb2664b3898b78439be80d690a63d4477f418b1d",
+      "bytes": 405
+    },
+    {
+      "path": "icons/pause.svg",
+      "sha256": "6203ef90abd4a338a2a922b4ac081846e9afdb36265393a4132215ec1ab311b3",
+      "bytes": 406
+    },
+    {
+      "path": "icons/pencil-line.svg",
+      "sha256": "452179ab045dd50c944aa8851c11df9a5b4daf0b9351418f21fed6e0f3832db5",
+      "bytes": 491
+    },
+    {
+      "path": "icons/plug.svg",
+      "sha256": "7ee4d7cdc380e8b0132508090a6dacd19329ad36a9757953c4d24407bca063b6",
+      "bytes": 450
+    },
+    {
+      "path": "icons/radio.svg",
+      "sha256": "da036a09c2d0aa6ad9a0fceb839a1b3b64c94fc86c74bb48e14d9ebeeb6c51a0",
+      "bytes": 521
+    },
+    {
+      "path": "icons/refresh-cw.svg",
+      "sha256": "4c74cded8f486b2d3063a5296f5ccea3b1feb2ae6c76978221c7965cfdfef6d5",
+      "bytes": 479
+    },
+    {
+      "path": "icons/replace.svg",
+      "sha256": "c256d10a9b06038bcbb2e49bed5661aa8a9e521d50de4fc169ab50e570461093",
+      "bytes": 546
+    },
+    {
+      "path": "icons/rocket.svg",
+      "sha256": "4baff3329c8c7345e7682eb64638da53902cfeaee2754478a9fa0c5ebe4f711b",
+      "bytes": 616
+    },
+    {
+      "path": "icons/scan-eye.svg",
+      "sha256": "823d2234d4ed6773922d0b06147b2fa5fc15080b33b0539d03b3e804e01a8bd2",
+      "bytes": 589
+    },
+    {
+      "path": "icons/search.svg",
+      "sha256": "359eca0aaac75ca63edca88cf99102bd9546078db607115d2e377959a0087b9c",
+      "bytes": 368
+    },
+    {
+      "path": "icons/send.svg",
+      "sha256": "c7ef9551e449715d965544ce4188ee43459b4dd15baffe7f730215fd2ab21aa3",
+      "bytes": 486
+    },
+    {
+      "path": "icons/shield-check.svg",
+      "sha256": "e1114f3519cf81d5f4e8a7149e2b23ae2b0a36b9b657c7313217b09da1d31dbe",
+      "bytes": 508
+    },
+    {
+      "path": "icons/sliders-horizontal.svg",
+      "sha256": "00998e5892ced61b98d6edbbdf2434f152f02af94f06af748e6688d09a8eff83",
+      "bytes": 494
+    },
+    {
+      "path": "icons/sprite.svg",
+      "sha256": "60bda0f16d88956b37da193f37c824aedbdfbb66aacfc2c98fc4ea778a41f3f9",
+      "bytes": 25247
+    },
+    {
+      "path": "icons/square-terminal.svg",
+      "sha256": "b799f4396e223d16129e97ace51c099c3d835f93355ecd39910ee49c232b01d4",
+      "bytes": 411
+    },
+    {
+      "path": "icons/sun-moon.svg",
+      "sha256": "2328cb4ef754ea7959583c2c2407f39227f39239dfed5b9908b59bea0d795b08",
+      "bytes": 536
+    },
+    {
+      "path": "icons/tag.svg",
+      "sha256": "0e75f6e3fbf7069af573826175069b1e3b6ba69c374384cb3b277de9337971d6",
+      "bytes": 523
+    },
+    {
+      "path": "icons/target.svg",
+      "sha256": "5175c06549995a3691d2ef27f9ea72667e87a9ab14866642629e390391d5c039",
+      "bytes": 404
+    },
+    {
+      "path": "icons/timer-off.svg",
+      "sha256": "e6f5d54e0be2dcf7aa80f1c0c845d7b2b3e519affc9b89e2f259c21b91aecdd2",
+      "bytes": 484
+    },
+    {
+      "path": "icons/triangle-alert.svg",
+      "sha256": "0ffa501b725d124ea48f7b399afd601b711dbde54d41bded81ff37fb5b6c7192",
+      "bytes": 435
+    },
+    {
+      "path": "icons/undo-2.svg",
+      "sha256": "27e44f7166dd7fb5ac7374a040692ecf12da381169e481e0bd48fc190b4d117d",
+      "bytes": 402
+    },
+    {
+      "path": "icons/unplug.svg",
+      "sha256": "c9c69de85217c4dc7e8dba9ecd149e2e167f8e34e18fe8e3c434df4b469557a5",
+      "bytes": 570
+    },
+    {
+      "path": "icons/user-x.svg",
+      "sha256": "6ba8f728607bb569f8e5d12d206de276284224497c617840caad73de3b5efed1",
+      "bytes": 469
+    },
+    {
+      "path": "icons/user.svg",
+      "sha256": "8820931c18fc9c85211aaa9b429c3a5eb779250b3efe430aa13e7e7f9fbaeef4",
+      "bytes": 392
+    },
+    {
+      "path": "icons/users.svg",
+      "sha256": "a1b4a29762a196aaad87ee7b531c48bab18d43bd9d827c8bb7efc632a7f831b8",
+      "bytes": 470
+    },
+    {
+      "path": "icons/waypoints.svg",
+      "sha256": "4bb4c3363deaced28d26d51d768cd94d71ca09220791effc78382000c89950fe",
+      "bytes": 531
+    },
+    {
+      "path": "icons/wifi-off.svg",
+      "sha256": "3e6418d2db9e9e1e63e2f48b66fedcd9720fd1f2abeea7db1d33dadb6b251f56",
+      "bytes": 572
+    },
+    {
+      "path": "icons/x.svg",
+      "sha256": "65c1576fd4dabcfba3911c6b19a393707ce84c6f9535adea7525add7c367ca18",
+      "bytes": 353
+    },
+    {
       "path": "index.html",
-      "sha256": "d371eed5d5bef473cf493aed0c55e66e4c88ecae5dcb2faf60e7ede4b32f2d8b",
-      "bytes": 55068
+      "sha256": "39e30782f11e380ec7835cea9e1609bf5fd0eaa0f52072b70562c626207013be",
+      "bytes": 125896
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -400,13 +825,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "c69836b0ebdac2dc5cbe3e64883600b4846897f0519c2f1c6b976177d849aef2",
-      "bytes": 19425
+      "sha256": "ec9e296ad729402ba7f57e227b71eedf67eb6cc1473c2983b1fbc9ab823e3760",
+      "bytes": 23817
     },
     {
       "path": "tokens.json",
-      "sha256": "13f738a35e42bf4d1395d691545fd1a10336431de1a8d386efa0baeb1ddc9f3d",
-      "bytes": 23744
+      "sha256": "4b010a73a8b2457902c5127e7f5b640b197373c9706ef7f2efc3a69e72e31816",
+      "bytes": 31657
     },
     {
       "path": "tools/.gitignore",
@@ -415,18 +840,18 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "77e61e85a4ec7dc948c58e535e3afc1db1c7e08eeab7c29a2df02fab2e8d6415",
-      "bytes": 36044
+      "sha256": "d59193d710ef9d33ab521991447e818971e49380b7d21b84ea2ac76b9c7d598e",
+      "bytes": 39605
     },
     {
       "path": "tools/package-lock.json",
-      "sha256": "4953d2e99e572272e89d7b43f36118f8e80c5f9fd56be177f64e62ce5ba30c3c",
-      "bytes": 12296
+      "sha256": "f161dd4ed3a85d6da8a056708f827c75b890d3c9e67d762d3ea3394de3182f31",
+      "bytes": 12631
     },
     {
       "path": "tools/package.json",
-      "sha256": "024b686340a207e87b2c8adbf7180fc6d3547b6f46e7dbfa5b7ffe8ce3dc391d",
-      "bytes": 197
+      "sha256": "fe869c0ec3ff4d258abb7808502a7ec455112aef3be23487943e4856366b1faf",
+      "bytes": 221
     }
   ]
 }

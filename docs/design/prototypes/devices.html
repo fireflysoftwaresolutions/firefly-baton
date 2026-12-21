@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Devices and connectors · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="devices">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Devices and connectors</h1>
+    <p class="answer" data-state="full" data-label="Devices and a connector">You have 2 devices and 1 connector. lea-mbp is active now.</p>
+    <p class="answer" data-state="connect" data-label="Connector not added yet">You have 2 devices and no connector yet.</p>
+    <p class="answer" data-state="off" data-label="Claude connectors off">You have 2 devices. Claude connectors are off for Acme.</p>
+    <p class="answer" data-state="none" data-label="No devices yet">No devices yet.</p>
+  </div>
+  <nav class="seg" aria-label="Whose devices" style="align-self:end"><a href="#" aria-current="page">Yours</a><a href="#">Everyone’s</a></nav></div>
+
+  <section class="panel" data-state="connect" aria-labelledby="cc-title" style="margin-bottom:24px">
+    <div class="panel-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 id="cc-title">Connect Claude</h2></div>
+    <div class="panel-body stack">
+      <p>See the board and claim work from your Claude chats, on the web, the desktop app and your phone.</p>
+      <ol class="stack-sm" style="list-style:decimal;padding-left:20px">
+        <li>In Claude, open <b>Settings</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li>
+        <li>Name it <b>baton</b> and paste this URL:
+          <div class="cmd" style="margin-top:6px;max-width:460px"><code>https://baton.acme.example/mcp</code><button class="btn quiet" type="button" data-copy="https://baton.acme.example/mcp" aria-label="Copy the connector URL"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></li>
+        <li>Select <b>Connect</b> and sign in with your Acme account.</li>
+      </ol>
+      <p class="sub">Works on every Claude plan. The Free plan allows one custom connector. ChatGPT works where your account allows custom MCP servers.</p>
+    </div>
+  </section>
+
+  <div class="banner info" data-state="off"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Claude connectors are off for Acme.</b><span>Ask an Acme admin to turn them on. Your devices keep working.</span></div></div>
+
+  <section class="panel" data-state="full connect off" aria-label="Your devices">
+    <ul>
+      <li class="person"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-laptop"/></svg><h2 class="device-name">lea-mbp</h2><span class="team">MacBook · macOS 15</span><span class="tally">1 live session · signed in Nov 2</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
+      <li class="person"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-laptop"/></svg><h2 class="device-name">lea-studio</h2><span class="team">Mac Studio · macOS 15</span><span class="tally">no live session · last session Dec 18</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
+      <li class="person" data-state="full"><div class="person-head"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><h2 class="device-name">Claude (connector)</h2><span class="team">claude.ai and Claude Desktop</span><span class="tally">1 live session · signed in Dec 20</span><button class="btn" type="button" data-open="sheet-dev">Manage</button></div></li>
+    </ul>
+  </section>
+
+  <section class="panel" data-state="none"><div class="empty"><h2>Sign in a machine</h2><p>Sign in this machine from a terminal. Your agents on it then claim and record work for you.</p><div class="cmd"><code>baton login</code><button class="btn quiet" type="button" data-copy="baton login"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div><p>Or connect Claude to use baton from your chats.</p><a class="btn" href="?state=connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect Claude</a></div></section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-dev" aria-labelledby="sd-title">
+  <div class="sheet-head"><h2 id="sd-title">lea-studio</h2><button class="iconbtn" type="button" aria-label="Close" data-close><svg class="i i-20" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <dl class="facts"><dt>Kind</dt><dd>Registered machine</dd><dt>Platform</dt><dd>macOS 15 on arm64</dd><dt>Signed in</dt><dd>Oct 4</dd><dt>Live sessions</dt><dd>none</dd></dl>
+    <section><h3>Tokens (2)</h3>
+      <table class="table"><caption class="vh">Tokens of lea-studio</caption><thead><tr><th scope="col">Kind</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
+        <tbody><tr><td>Device</td><td>Mar 18</td><td>Dec 18</td><td><button class="btn quiet" type="button" data-open="dlg-token">Revoke…</button></td></tr><tr><td>Session</td><td>Dec 19 (ended)</td><td>Dec 18</td><td></td></tr></tbody></table>
+    </section>
+    <div class="actions"><button class="btn quiet" type="button">Rename</button><button class="btn" type="button" data-open="dlg-revoke">Revoke this device…</button></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-revoke" aria-labelledby="rd-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rd-title">Revoke lea-studio?</h1>
+    <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="vh">Why</legend>
+      <label class="check"><input type="radio" name="why" checked> <span><b>I lost it, or it was stolen.</b> Its replays are refused, and the journal marks it lost.</span></label>
+      <label class="check"><input type="radio" name="why"> <span><b>I no longer use it.</b></span></label>
+    </fieldset>
+    <ul class="consequences">
+      <li>Every token of lea-studio stops working within 5 seconds.</li>
+      <li>Its live sessions end and their claims are released.</li>
+      <li>To use it again, sign in again with <code>baton login</code>.</li>
+    </ul>
+    <label class="field" for="rd-reason">Reason
+      <textarea id="rd-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rd-count"></textarea>
+    </label>
+    <span class="counter" id="rd-count" data-counter-for="rd-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep device</button><button class="btn danger" type="button" data-requires="rd-reason" data-toast="lea-studio revoked. Its tokens stop working within 5 seconds.">Revoke lea-studio</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-token" aria-labelledby="rt-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rt-title">Revoke the device token of lea-studio?</h1>
+    <p class="lead">It stops working within 5 seconds. The device must sign in again.</p>
+    <label class="check"><input type="checkbox" id="rt-comp"> <span>It may have been copied (compromised). The journal marks the entries made with it in the period below.</span></label>
+    <label class="field" for="rt-from">Usable since <input id="rt-from" type="datetime-local" value="2026-12-18T09:00"></label>
+    <label class="field" for="rt-reason">Reason
+      <textarea id="rt-reason" data-min="10" data-max="2000" maxlength="2000" required aria-describedby="rt-count"></textarea>
+    </label>
+    <span class="counter" id="rt-count" data-counter-for="rt-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep token</button><button class="btn danger" type="button" data-requires="rt-reason" data-toast="Token revoked. It stops working within 5 seconds.">Revoke token</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

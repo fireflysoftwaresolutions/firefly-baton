@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data requests · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="data">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Data requests</h1>
+    <p class="answer" data-state="full" data-label="With requests">Your export is ready to download once, until Dec 21, 10:42. 1 erasure request waits for an admin.</p>
+    <p class="answer" data-state="none" data-label="No requests">You have not asked for your data yet.</p>
+    <p class="answer" data-state="hold" data-label="Legal hold">Acme is under a legal hold, so erasures wait. Exports still work.</p>
+  </div></div>
+
+  <section class="panel" aria-labelledby="yd-title" style="margin-bottom:24px">
+    <div class="panel-head"><h2 id="yd-title">Your data in Acme</h2></div>
+    <div class="panel-body stack">
+      <p>Your profile, your devices, the text you wrote, and the records of your work. baton never holds file contents or what you type.</p>
+      <div class="row"><button class="btn" type="button" data-toast="Preparing your copy. It is ready within 1 hour; you get an inbox notice."><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download a copy of my data</button><span class="sub">Ready within 1 hour, as JSON.</span></div>
+      <div class="row"><button class="btn" type="button" data-open="dlg-erase">Ask to erase my personal data…</button><span class="sub">An admin approves it; done within 30 days.</span></div>
+    </div>
+  </section>
+
+  <div class="banner warning" data-state="hold"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Acme is under a legal hold.</b><span>Erasure waits until an admin lifts it. Exports still work.</span></div></div>
+
+  <section class="panel" data-state="full hold" aria-labelledby="yr-title" style="margin-bottom:24px">
+    <div class="panel-head"><h2 id="yr-title">Your requests</h2></div>
+    <table class="table responsive"><caption class="vh">Your data requests</caption>
+      <thead><tr><th scope="col">Kind</th><th scope="col">State</th><th scope="col">Requested</th><th scope="col">Due or done</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
+      <tbody>
+        <tr><td data-label="Kind">Export</td><td data-label="State"><span class="chip d-completed"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Completed</span></td><td data-label="Requested">Dec 20, 10:02</td><td data-label="Done">ready Dec 20, 10:42</td><td data-wide><button class="btn" type="button" data-toast="Downloaded. baton deleted its copy; ask for a new one any time."><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download once</button> <span class="sub">until Dec 21, 10:42 (in 23 h). Downloading deletes the copy from baton.</span></td></tr>
+        <tr><td data-label="Kind">Erasure</td><td data-label="State"><span class="chip d-requested"><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg>Requested</span></td><td data-label="Requested">Dec 21, 09:15</td><td data-label="Due">due Jan 20</td><td data-wide></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel" data-state="full hold" aria-labelledby="ar-title">
+    <div class="panel-head"><h2 id="ar-title">Requests to approve (1)</h2><span class="aside">You see these as an admin</span></div>
+    <table class="table responsive"><caption class="vh">Erasure requests waiting for an admin</caption>
+      <thead><tr><th scope="col">Member</th><th scope="col">Kind</th><th scope="col">Requested</th><th scope="col">Due</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
+      <tbody><tr><td data-label="Member"><b>Cara Lind</b></td><td data-label="Kind">Erasure</td><td data-label="Requested">Dec 19</td><td data-label="Due">Jan 18</td><td data-wide><button class="btn" type="button" data-open="dlg-approve">Approve…</button> <button class="btn quiet" type="button">Refuse…</button></td></tr></tbody>
+    </table>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg-erase" aria-labelledby="er-title">
+  <form class="dlg" method="dialog">
+    <h1 id="er-title">Ask to erase your personal data?</h1>
+    <ul class="consequences">
+      <li>Your name, email, sign-in identity and device names are replaced by a pseudonym such as Former member 7.</li>
+      <li>The text you wrote (reasons, notes, comments, handoff context) is deleted.</li>
+      <li>The journal keeps its records and still verifies. This cannot be undone.</li>
+      <li>Your membership of Acme ends when it runs. An admin approves it first; it is done within 30 days.</li>
+    </ul>
+    <label class="field" for="er-reason">Anything the admin should know (optional)
+      <textarea id="er-reason" maxlength="2000"></textarea>
+    </label>
+    <div class="actions"><button class="btn" type="button" data-close autofocus>Cancel</button><button class="btn danger" type="button" data-toast="Erasure requested. An admin answers within 30 days.">Ask to erase my data</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-approve" aria-labelledby="ae-title">
+  <form class="dlg" method="dialog">
+    <h1 id="ae-title">Approve the erasure of Cara Lind’s data?</h1>
+    <ul class="consequences">
+      <li>It runs after the retention the security purpose needs (13 months for Acme’s journal), or now when nothing older is held.</li>
+      <li>Her name becomes Former member 8 everywhere, and her text is deleted. The journal still verifies.</li>
+      <li>Cara is told when it is done.</li>
+    </ul>
+    <div class="actions"><button class="btn" type="button" data-close autofocus>Cancel</button><button class="btn danger" type="button" data-toast="Erasure approved for Cara Lind.">Approve erasure</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

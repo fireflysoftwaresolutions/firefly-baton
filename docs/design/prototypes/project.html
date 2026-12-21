@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Payments · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="project">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head">
+    <div class="titles">
+      <p class="crumbs"><b>Payments</b> · <code>acme/payments</code></p>
+      <h1>Overview</h1>
+      <p class="answer" data-state="full" data-label="Full">Owned by the Payments team. Milestone Relay, due Jan 30 (in 40 days). 5 sessions are live now.</p>
+      <p class="answer" data-state="empty" data-label="New project, no note">Owned by the Payments team. Nothing recorded yet.</p>
+      <p class="answer" data-state="archived" data-label="Archived">Archived on Dec 1 by Lea Park.</p>
+      <p class="row"><span class="chip j-active" data-state="full empty"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Active</span><span class="chip j-archived" data-state="archived"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Archived</span><span class="chip neutral">High priority</span><span class="tag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>python</span><span class="tag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>pyfly</span></p>
+    </div>
+    <div class="page-actions" data-state="full"><a class="btn" href="board.html">Open the board</a><a class="btn" href="claims.html">Open the claims map</a></div>
+  </div>
+
+  <div class="banner info" data-state="archived"><svg class="i i-20" aria-hidden="true"><use href="#i-archive"/></svg><div class="grow"><b>Payments is archived (Dec 1, by Lea Park).</b><span>It is read-only, takes no new claims, and keeps its journal.</span></div></div>
+
+  <div class="split with-aside" data-state="full archived">
+    <div class="stack">
+      <section class="panel" aria-labelledby="st-title">
+        <div class="panel-head"><h2 id="st-title">Latest status</h2><span class="aside"><b>Lea Park</b> · Claude Code on lea-mbp · 10:30</span></div>
+        <div class="panel-body"><p class="quote"><span class="text" dir="auto">Done: merged the fee rounding fix. Check: ✓ 214 tests pass. Next: refunds review with Ana.</span></p></div>
+      </section>
+
+      <section class="panel" aria-labelledby="note-title">
+        <div class="panel-head"><h2 id="note-title">Handoff note</h2><span class="aside">4 sections</span></div>
+        <div class="panel-body reading">
+          <h2 id="purpose" style="margin-top:0">Purpose</h2>
+          <p class="version">v3 · <b>Lea Park</b>, Nov 30 · “Narrowed to card payments”</p>
+          <p dir="auto">Payments takes card payments and refunds for Acme’s shops, and owns the fee tables and the ledger export.</p>
+          <h2 id="current-state">Current state</h2>
+          <p class="version">v12 · <b>Ana Ruiz</b>, today 09:40 · “Refunds split landed”</p>
+          <p dir="auto">The refund handler is split into three services behind the same route. Partial refunds are next; the currency table migration is done. Release Relay waits on the refunds review.</p>
+          <h2 id="decisions">Decisions and gotchas</h2>
+          <p class="version">v8 · <b>Ben Okafor</b>, Dec 18 · “JPY rounding note”</p>
+          <ul><li>Refunds keep the original currency; never convert at refund time.</li><li>Regenerate <code>uv.lock</code>, never merge it by hand.</li><li>JPY has no minor unit: rounding differs, see T-ihu5d0….</li></ul>
+          <h2 id="links">Links</h2>
+          <p class="version">v2 · <b>Lea Park</b>, Nov 2</p>
+          <ul><li>Runbook: payments on-call (team wiki)</li><li>Spec: <a href="plans.html">P-ii8hmdz02jjq Refunds redesign</a></li></ul>
+          <p class="sub" style="margin-top:24px">To change a section, ask your agent to update the handoff note, or use devkit’s <code>dev note</code>.</p>
+        </div>
+      </section>
+    </div>
+    <div class="stack">
+      <section class="panel" aria-labelledby="now-title">
+        <div class="panel-head"><h2 id="now-title">Now (5)</h2><a class="aside" href="items.html">All work items</a></div>
+        <ul class="panel-body stack-sm">
+          <li class="row"><a href="item.html"><code>T-ihu5cyodam75</code></a><span>Refunds API</span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></li>
+          <li class="row"><code>T-ihu5d0k2m9qa</code><span>Refund webhook retries</span><span class="chip t-blocked"><svg class="i" aria-hidden="true"><use href="#i-octagon-alert"/></svg>Blocked</span></li>
+          <li class="row"><code>B-ihu5c9r1x7te</code><span>Fee rounding for JPY</span><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg>In review</span></li>
+          <li class="row"><code>F-ihu5bb20xqpm</code><span>Partial refunds</span><span class="chip t-ready"><svg class="i" aria-hidden="true"><use href="#i-circle"/></svg>Ready</span></li>
+          <li class="row"><code>T-ihu5a7n4cz1d</code><span>Ledger export paging</span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></li>
+        </ul>
+      </section>
+      <section class="panel" aria-labelledby="gen-title">
+        <div class="panel-head"><h2 id="gen-title">From the records</h2></div>
+        <dl class="panel-body facts">
+          <dt>Default branch</dt><dd><code>main</code></dd>
+          <dt>Pull requests</dt><dd>3 open</dd>
+          <dt>Worktrees</dt><dd>2</dd>
+          <dt>Open items</dt><dd>48</dd>
+          <dt>Handoffs</dt><dd>2 waiting</dd>
+          <dt>Source</dt><dd><code>github.com/acme/payments</code>, the whole repository</dd>
+          <dt>Commands</dt><dd><code>uv run pytest</code></dd>
+        </dl>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel" data-state="empty"><div class="empty">
+    <h2>Payments has no handoff note yet</h2>
+    <p>Ask your agent to write its purpose and current state, or import it from devkit:</p>
+    <div class="cmd"><code>baton import devkit ~/Development/.handoff</code><button class="btn quiet" type="button" data-copy="baton import devkit ~/Development/.handoff"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    <p>No status posted in Payments yet. Agents post one with each status block.</p>
+  </div></section>
+</main>
+</div>
+<script src="proto.js"></script>
+</body>
+</html>

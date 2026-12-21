@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trace · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="trace">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Trace</h1>
+    <p class="answer" data-state="full" data-label="Commit traced back">Commit <code>c3d4e5f</code> on <code>feat/refunds</code> came from item “Refunds API”, made by Ana Ruiz with Claude Code on ana-mbp, and was approved by Lea Park.</p>
+    <p class="answer" data-state="start" data-label="Start">Trace a change to the work and the people behind it.</p>
+    <p class="answer" data-state="loading" data-label="Loading">Tracing <code>c3d4e5f</code>…</p>
+    <p class="answer" data-state="notfound" data-label="Not found">No record matches <code>c3d4e5x</code>.</p>
+    <p class="answer" data-state="error">The trace could not load.</p>
+    <p class="answer" data-state="unattributed" data-label="Unattributed commit">Commit <code>9b1e07a</code> on <code>main</code> has no session behind it: it was made outside baton.</p>
+  </div></div>
+
+  <form class="filters" role="search" aria-label="Trace" onsubmit="return false">
+    <label class="search" style="margin:0;max-width:440px;flex:1"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg><span class="vh">Start from</span><input type="search" value="c3d4e5f" placeholder="A commit, a path, an item, a requirement, a session"></label>
+    <fieldset class="seg" style="border:1px solid var(--field-border);padding:0;margin:0"><legend class="vh">Direction</legend>
+      <label class="check" style="padding:0 12px;min-height:32px;align-items:center"><input type="radio" name="dir" checked> Back to the cause</label>
+      <label class="check" style="padding:0 12px;min-height:32px;align-items:center;border-left:1px solid var(--line)"><input type="radio" name="dir"> Forward to results</label>
+      <label class="check" style="padding:0 12px;min-height:32px;align-items:center;border-left:1px solid var(--line)"><input type="radio" name="dir"> Both</label>
+    </fieldset>
+    <label class="row" style="gap:8px">Hops <select style="width:auto"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+    <button class="btn primary" type="submit">Trace</button>
+  </form>
+
+  <section class="panel" data-state="full" aria-label="Trace of commit c3d4e5f">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="grow"><code>c3d4e5f</code> on <code>feat/refunds</code></span><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span><button class="btn" type="button" data-open="sheet-entry">Details</button><a class="btn quiet" href="#">Trace from here</a></div>
+      <ul>
+        <li><div class="tnode"><span class="rel">produced by</span><span class="type">Activity</span><span class="grow">Split the refund handler</span><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Succeeded</span><a class="btn quiet" href="#">Trace from here</a></div>
+          <ul>
+            <li><div class="tnode"><span class="rel">part of</span><span class="type">Work item</span><span class="grow"><a href="item.html"><code>T-ihu5cyodam75</code> Refunds API</a></span><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg>In review</span><a class="btn quiet" href="#">Trace from here</a></div>
+              <ul><li><div class="tnode"><span class="rel">implements</span><span class="type">Requirement</span><span class="grow"><a href="plans.html"><code>P-ii8hmdz02jjq#R4.3</code></a> Refunds keep the original currency</span><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><a class="btn quiet" href="#">Trace from here</a></div></li></ul>
+            </li>
+          </ul>
+        </li>
+        <li><div class="tnode"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Claude Code on ana-mbp, Dec 21, 09:58</span><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span><a class="btn quiet" href="#">Trace from here</a></div>
+          <ul><li><div class="tnode"><span class="rel">on behalf of</span><span class="type">Member</span><span class="grow"><b>Ana Ruiz</b></span><a class="btn quiet" href="#">Trace from here</a></div></li></ul>
+        </li>
+        <li><div class="tnode"><span class="rel">checked by</span><span class="type">Check</span><span class="grow"><code>pytest packages/server</code> · output digest <code>9f2c…e1a0</code></span><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+        <li><div class="tnode"><span class="rel">approved by</span><span class="type">Approval</span><span class="grow"><b>Lea Park</b>, 11:20, against 2 checks</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+        <li><div class="tnode"><span class="rel">linked</span><span class="grow muted">1 linked record in a project you cannot see</span></div></li>
+      </ul>
+      <p class="sub" style="margin-top:16px">3 more links beyond 3 hops. <button class="btn quiet" type="button">Show 2 more hops</button></p>
+    </div>
+  </section>
+
+  <section class="panel" data-state="unattributed">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="grow"><code>9b1e07a</code> on <code>main</code></span><span class="chip o-unattributed"><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg>Unattributed</span><button class="btn" type="button">Details</button></div>
+      <p class="sub" style="margin-top:12px">No session made this commit, so baton cannot say which agent or device did. It counts against journal coverage. The git hook saw it on Ben Okafor’s clone at 08:14, outside a session.</p>
+    </div>
+  </section>
+
+  <section class="panel" data-state="start"><div class="empty">
+    <h2>Start from anything that changed</h2>
+    <p>A commit, a path, an item, a requirement, a session or a release tag. baton walks the links to the work, the decision, the people, agents and devices behind it.</p>
+    <ul class="row"><li><a href="?state=full"><code>c3d4e5f</code></a></li><li><a href="?state=full"><code>src/api/users.py</code></a></li><li><a href="?state=full"><code>T-ihu5cyodam75</code></a></li><li><a href="?state=full"><code>P-ii8hmdz02jjq#R4.3</code></a></li></ul>
+  </div></section>
+  <section class="panel" data-state="loading" aria-busy="true" aria-label="Tracing"><div class="skel-row"><span class="skel w40"></span></div><div class="skel-row"><span class="skel w60"></span></div><div class="skel-row"><span class="skel w60"></span></div></section>
+  <div class="banner danger" role="alert" data-state="error" data-label="Error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not walk this trace.</b><span>The journal is safe; only this view failed.</span></div><button class="btn" type="button">Try again</button></div>
+  <section class="panel" data-state="notfound"><div class="empty"><h2>What baton knows</h2><p>baton knows commits its git hooks saw. Check the SHA, or start from the work item.</p></div></section>
+</main>
+</div>
+
+<dialog class="sheet" id="sheet-entry" aria-labelledby="se-title">
+  <div class="sheet-head"><h2 id="se-title">Journal entry: commit recorded</h2><button class="iconbtn" type="button" aria-label="Close" data-close><svg class="i i-20" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="sheet-body">
+    <dl class="facts">
+      <dt>Type</dt><dd><code>result.recorded</code></dd>
+      <dt>When</dt><dd><time datetime="2026-12-21T10:31:12+01:00">Dec 21, 10:31:12 CET</time></dd>
+      <dt>By</dt><dd><b>Ana Ruiz</b> · Claude Code on ana-mbp</dd>
+      <dt>Trust</dt><dd><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span></dd>
+      <dt>Chain</dt><dd>acme/payments, entry 1,042</dd>
+      <dt>Hash</dt><dd><code>3f9a…c21d</code></dd>
+      <dt>Previous</dt><dd><code>b07e…41aa</code></dd>
+    </dl>
+    <div class="actions"><button class="btn" type="button" data-copy="3f9a07b1c21d"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button><a class="btn" href="#">Trace from here</a></div>
+  </div>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

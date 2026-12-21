@@ -40,6 +40,8 @@ embedding transfers no trademark rights to the Firefly marks.
 
 ## Icons
 
-The console states name icons from the Firefly icon set in `brand-kit/icons` (`security`, `team`, `edit`,
-`warning`, `pending`, `time`, `success`, `timer`). They are Lucide icons redrawn with the Firefly stroke, under the
-ISC license that ships with that set. No icon files are distributed here.
+`icons/` holds the console icons: Lucide 1.52.0 from `lucide-static` 1.52.0, a pinned build-only dependency of
+`brand/tools` (decision D35). Lucide is copyright Lucide Icons and Contributors and distributed under the ISC
+license; parts derive from Feather (MIT). Keep `icons/LICENSE` with every copy of the icon files, the sprite, and
+any build that inlines them. The build copies each icon's paths unchanged and adds only the shared stroke
+attributes and `aria-hidden`.

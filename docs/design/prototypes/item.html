@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>T-ihu5cyodam75 Refunds API · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="items">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head">
+    <div class="titles">
+      <p class="crumbs"><a href="items.html">Work items</a> <svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg> <span>Refunds v2 (initiative)</span></p>
+      <p class="row"><code>T-ihu5cyodam75</code><span class="muted">Task</span><span class="chip t-in-progress" data-state="full comments-none comment-failed"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><span class="chip t-done" data-state="closed"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="chip b-now" data-state="full comments-none comment-failed"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Now</span><span class="chip neutral">High priority</span></p>
+      <h1>Refunds API</h1>
+      <p class="answer" data-state="full comments-none comment-failed" data-label="Full">Locked by Ana Ruiz on <code>feat/refunds</code>. It renews while she works there and lapses at 18:02 if no session of hers does.</p>
+      <p class="answer" data-state="closed" data-label="Closed">Done on Dec 20 by Lea Park: “Merged in #151, both criteria checked.”</p>
+    </div>
+    <div class="page-actions"><button class="btn" type="button" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Watch</button></div>
+  </div>
+
+  <div class="split with-aside">
+    <div class="stack">
+      <section class="panel" aria-labelledby="desc-title"><div class="panel-head"><h2 id="desc-title">Description</h2><span class="aside">v14 · Ana Ruiz, Dec 19</span></div>
+        <div class="panel-body reading">
+          <h3 style="margin-top:0">Context</h3>
+          <p dir="auto">Refunds are one 900-line handler that converts currencies at refund time. Split it into validation, ledger posting and the bank call, and keep the original currency end to end.</p>
+          <h3>Done when</h3>
+          <ul class="criteria stack-sm" style="list-style:none;padding:0">
+            <li><span class="met"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg></span><span><span class="vh">Done: </span>Refund amounts keep the original currency <a class="anchor" href="plans.html">P-ii8hmdz02jjq#R4.3</a></span></li>
+            <li><span class="open"><svg class="i" aria-hidden="true"><use href="#i-circle"/></svg></span><span><span class="vh">Not done: </span>Webhook retries are idempotent</span></li>
+          </ul>
+          <p class="sub">1 of 2 done.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="work-title"><div class="panel-head"><h2 id="work-title">Work and results</h2></div>
+        <div class="panel-body stack">
+          <div class="stack-sm">
+            <p class="row"><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Succeeded</span><b>Split the refund handler</b></p>
+            <p class="sub"><b>Ana Ruiz</b> · Claude Code on ana-mbp · 09:58 to 10:31</p>
+            <p class="row" style="padding-left:16px"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg>Commit <code>c3d4e5f</code><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span><span class="sub">2 checks passed · approved by Lea Park</span><a href="trace.html">Trace</a></p>
+          </div>
+          <div class="stack-sm">
+            <p class="row"><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Running</span><b>Tests for partial refunds</b></p>
+            <p class="sub"><b>Ana Ruiz</b> · Claude Code on ana-mbp · since 10:33</p>
+            <p class="row" style="padding-left:16px"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg>Test report<span class="chip r-partial"><svg class="i" aria-hidden="true"><use href="#i-circle-alert"/></svg>Partial</span><span class="chip o-reported"><svg class="i" aria-hidden="true"><use href="#i-message-square"/></svg>Reported</span><span class="sub">46 passed, 2 failed</span></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="com-title">
+        <div class="panel-head" style="padding-bottom:0;border-bottom:0"><nav class="tabs" aria-label="Item history" style="margin:0;border:0"><a href="#" aria-current="page" id="com-title">Comments (2)</a><a href="#">Changelog (14)</a></nav></div>
+        <div class="panel-body stack">
+          <div class="stack" data-state="full comment-failed closed">
+            <article class="quote"><span class="by"><b>Ben Okafor</b> wrote yesterday at 16:40</span><p class="text" dir="auto">Rounding differs for JPY. <span class="anchor"><svg class="i" aria-hidden="true"><use href="#i-at-sign"/></svg>Ana Ruiz</span> can you check before the split lands?</p></article>
+            <article class="quote"><span class="by"><b>Ana Ruiz</b> wrote today at 09:41</span><p class="text" dir="auto">Checked: the split keeps minor units per currency, JPY included. Test added.</p></article>
+          </div>
+          <p class="muted" data-state="comments-none" data-label="No comments">No comments yet. Mention someone with @ to bring them in.</p>
+          <div class="banner danger" role="alert" data-state="comment-failed" data-label="Comment failed"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>Your comment was not posted: baton did not answer.</b><span>Your text is kept below. Try again in a moment.</span></div></div>
+          <form class="stack-sm" data-validate onsubmit="return false">
+            <label class="field" for="comment">Comment <span class="hint">Use @ to mention a person or a team. They get it in their inbox.</span>
+              <textarea id="comment" data-min="1" data-max="10000" maxlength="10000"></textarea>
+            </label>
+            <div class="actions"><button class="btn primary" type="button" data-requires="comment" data-toast="Comment posted.">Comment</button></div>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <aside class="stack" aria-label="Item details">
+      <section class="panel"><dl class="panel-body facts">
+        <dt>Assignee</dt><dd>Ana Ruiz</dd>
+        <dt>Lock</dt><dd>Ana Ruiz on <code>feat/refunds</code></dd>
+        <dt>Due</dt><dd><time datetime="2026-12-23">Dec 23</time> (in 2 days)</dd>
+        <dt>Estimate</dt><dd>6 h</dd>
+        <dt>Spent</dt><dd>Fewer than 3 people worked on it, so no total is shown. Your time: none.</dd>
+        <dt>Labels</dt><dd class="row"><span class="tag">refunds</span><span class="tag">api</span></dd>
+        <dt>External</dt><dd><a href="#">acme/payments#142</a></dd>
+      </dl></section>
+      <section class="panel"><div class="panel-head"><h2>Blocked by</h2></div><ul class="panel-body stack-sm"><li class="row"><code>T-ihu5c2w8b0zs</code> Currency table migration <span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span></li></ul></section>
+      <section class="panel"><div class="panel-head"><h2>Children (2)</h2></div><ul class="panel-body stack-sm">
+        <li class="row"><svg class="i" aria-hidden="true"><use href="#i-corner-down-right"/></svg><code>T-ihu5d0k2m9qa</code> Refund webhook retries <span class="chip t-blocked"><svg class="i" aria-hidden="true"><use href="#i-octagon-alert"/></svg>Blocked</span></li>
+        <li class="row"><svg class="i" aria-hidden="true"><use href="#i-corner-down-right"/></svg><code>F-ihu5bb20xqpm</code> Partial refunds <span class="chip t-ready"><svg class="i" aria-hidden="true"><use href="#i-circle"/></svg>Ready</span></li>
+      </ul></section>
+      <p class="sub">To change this item, run <code>baton task edit T-ihu5cyodam75</code> or ask your agent.</p>
+    </aside>
+  </div>
+</main>
+</div>
+<script src="proto.js"></script>
+</body>
+</html>

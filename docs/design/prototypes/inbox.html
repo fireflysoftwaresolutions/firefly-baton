@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inbox · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="inbox">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Inbox</h1>
+    <p class="answer" data-state="handoff decision approval" data-label="Handoff open">3 things wait for you. The handoff from Ana Ruiz expires first, at 02:00.</p>
+    <p class="answer" data-state="empty" data-label="Nothing waiting">Nothing waits for you.</p>
+    <p class="answer" data-state="loading" data-label="Loading">Loading your inbox…</p>
+    <p class="answer" data-state="error" data-label="Error">Your inbox could not load.</p>
+  </div></div>
+  <span data-state-label="decision|Decision open"></span><span data-state-label="approval|Approval open"></span>
+
+  <nav class="tabs" aria-label="Inbox views"><a href="#" aria-current="page">To you <span class="muted">3</span></a><a href="#">Sent by you <span class="muted">2</span></a><a href="#">Done</a></nav>
+
+  <div class="split list-first" data-state="handoff decision approval">
+    <section class="panel" aria-label="Inbox items">
+      <div class="ilist">
+        <h2>Waiting for you</h2>
+        <ul>
+          <li><a href="?state=handoff" data-current-in="handoff"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span class="kind">Handoff from Ana Ruiz</span><span class="due">expires 02:00</span><span class="sum">Refunds API, 2 claims, 1 run</span></a></li>
+          <li><a href="?state=decision" data-current-in="decision"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span class="kind">Decision for you · Ben Okafor</span><span class="due">due 17:00</span><span class="sum">Round JPY refunds up or down?</span></a></li>
+          <li><a href="?state=approval" data-current-in="approval"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span class="kind">Approval · Ana Ruiz</span><span class="due">due tomorrow</span><span class="sum">Commit c3d4e5f, 2 checks passed</span></a></li>
+        </ul>
+        <h2>For your information</h2>
+        <ul>
+          <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-at-sign"/></svg><span class="kind">Ben Okafor mentioned you</span><span class="due">yesterday</span><span class="sum">in T-ihu5cyodam75: “@Lea Park can you review the split?”</span></a></li>
+          <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span class="kind">Omar Haddad broke your claim</span><span class="due">Dec 20</span><span class="sum">src/b.py: “You were away and Cara needed it for the hotfix.”</span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="panel" data-state="handoff" aria-labelledby="hd-title">
+      <div class="panel-head"><h2 id="hd-title">Handoff from Ana Ruiz</h2><span class="chip h-acknowledged"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Seen</span></div>
+      <div class="panel-body stack">
+        <p class="sub">To you · sent yesterday 18:12 from Claude Code on ana-mbp · expires at <time datetime="2026-12-22T02:00:00+01:00">02:00</time> (in 15 h). Ana sees that you opened it.</p>
+        <section><h3 class="sub strong" style="margin-bottom:8px">It carries</h3>
+          <ul class="stack-sm">
+            <li class="row"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><code>T-ihu5cyodam75</code> Refunds API</li>
+            <li class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/api/**</span></span><span class="meta">Exclusive · 1 waiting</span></span><span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>docs/refunds.md</span></span><span class="meta">Intent</span></span></li>
+            <li class="row"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Run “Refunds split”, 3 of 5 steps</li>
+          </ul>
+        </section>
+        <div class="quote reading"><span class="by">Current state · <b>Ana Ruiz</b> wrote at 18:10</span><p class="text" dir="auto">The handler is split into three services; tests for partial refunds are half written (2 fail on purpose until the ledger posts negative amounts).</p></div>
+        <div class="quote reading"><span class="by">Next steps</span><p class="text" dir="auto">Finish the partial refund tests, then ask Ben for the review. Do not touch the bank client: Cara changes it today.</p></div>
+        <details><summary><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg>Show decisions, open questions and gotchas (1)</summary><div class="stack-sm" style="margin-top:8px"><div class="quote"><span class="by">Gotchas</span><p class="text" dir="auto">uv.lock changed on main; regenerate it, do not merge it.</p></div></div></details>
+        <p class="row sub"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg>Evidence: commit <code>c3d4e5f</code> <span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span></p>
+        <p class="sub">When you accept, you hold the 2 claims with new tokens, become the assignee of Refunds API, and own its run.</p>
+        <div class="actions"><button class="btn" type="button" data-open="dlg-decline">Decline…</button><button class="btn primary" type="button" data-toast="Accepted. You hold src/api/** and docs/refunds.md now.">Accept handoff</button></div>
+      </div>
+    </section>
+
+    <section class="panel" data-state="decision" aria-labelledby="dc-title">
+      <div class="panel-head"><h2 id="dc-title">Decision for you</h2><span class="chip q-open"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Open</span></div>
+      <form class="panel-body stack" onsubmit="return false">
+        <p class="sub">Asked by <b>Ben Okafor</b> · Codex on ben-xps · due 17:00 · his run “Fee rounding” waits on it</p>
+        <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="strong" style="margin-bottom:8px">Round JPY refunds up or down?</legend>
+          <label class="check"><input type="radio" name="opt" checked> <span><b>A.</b> Round half to even, as the bank does <span class="chip neutral">Recommended</span></span></label>
+          <label class="check"><input type="radio" name="opt"> <span><b>B.</b> Always round down: the customer gets the smaller amount</span></label>
+          <label class="check"><input type="radio" name="opt"> <span><b>C.</b> Always round up</span></label>
+        </fieldset>
+        <div class="actions"><button class="btn primary" type="button" data-toast="Decided: A. Ben Okafor’s run continues.">Decide</button></div>
+      </form>
+    </section>
+
+    <section class="panel" data-state="approval" aria-labelledby="ap-title">
+      <div class="panel-head"><h2 id="ap-title">Approve commit c3d4e5f?</h2><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span></div>
+      <form class="panel-body stack" onsubmit="return false" data-validate>
+        <p class="sub">Produced by <b>Ana Ruiz</b> · Claude Code on ana-mbp · activity “Split the refund handler” in T-ihu5cyodam75</p>
+        <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="strong" style="margin-bottom:8px">Approve against these checks</legend>
+          <label class="check"><input type="checkbox" id="ev1" checked> <span><code>pytest packages/server</code> passed · digest <code>9f2c…e1a0</code> · 10:30</span></label>
+          <label class="check"><input type="checkbox" id="ev2" checked> <span><code>ruff check</code> passed · digest <code>41b8…0c3e</code> · 10:30</span></label>
+        </fieldset>
+        <div class="actions"><button class="btn" type="button">Reject…</button><button class="btn primary" type="button" data-requires="ev1" data-toast="Approved commit c3d4e5f against 2 checks.">Approve</button></div>
+      </form>
+    </section>
+  </div>
+
+  <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading your inbox"><div class="skel-row"><span class="skel w40"></span><span class="skel w60"></span></div><div class="skel-row"><span class="skel w40"></span><span class="skel w80"></span></div></section>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load your inbox.</b><span>Handoffs and requests wait for you; nothing expires because of this. The inbox retries in 10 seconds.</span></div><button class="btn" type="button">Retry now</button></div>
+  <section class="panel" data-state="empty"><div class="empty"><h2>What arrives here</h2><p>Handoffs, questions, decisions and approvals addressed to you appear here, from every project.</p></div></section>
+</main>
+</div>
+
+<dialog id="dlg-decline" aria-labelledby="dl-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="dl-title">Decline Ana Ruiz’s handoff?</h1>
+    <p class="lead">The claims go back to Ana’s session if it is live; otherwise they are released and Ben Okafor gets <code>src/api/**</code>.</p>
+    <label class="field" for="dl-reason">Why are you declining? Ana sees this.
+      <textarea id="dl-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="dl-count"></textarea>
+    </label>
+    <span class="counter" id="dl-count" data-counter-for="dl-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep it</button><button class="btn danger" type="button" data-requires="dl-reason" data-toast="Declined. The claims went back to Ana Ruiz.">Decline handoff</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

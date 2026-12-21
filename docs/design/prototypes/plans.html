@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plans · Payments · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="plans">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Plans</h1>
+    <p class="answer" data-state="full" data-label="A plan open">4 plans in Payments. Refunds redesign changed after its approval and is a draft again.</p>
+    <p class="answer" data-state="none" data-label="No plans">No plans in Payments yet.</p>
+  </div></div>
+
+  <div class="split list-first" data-state="full">
+    <section class="panel" aria-labelledby="pl-title">
+      <div class="panel-head"><h2 id="pl-title">All plans</h2></div>
+      <ul class="ilist" data-picks="plan">
+        <li><a href="#" aria-current="true"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Refunds redesign</span><span class="chip p-draft" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><span class="sum">Spec · version 5 · Ana Ruiz, today</span></a></li>
+        <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Fee rounding for JPY</span><span class="chip p-approved" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="sum">Bug fix · version 3 · approved by Lea Park</span></a></li>
+        <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Payments migration notes</span><span class="chip p-doc" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg>Doc</span><span class="sum">Doc · version 7 · no approval</span></a></li>
+        <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Webhooks v1</span><span class="chip p-superseded" style="justify-self:end"><svg class="i" aria-hidden="true"><use href="#i-replace"/></svg>Superseded</span><span class="sum">Plan · replaced by Refunds redesign</span></a></li>
+      </ul>
+    </section>
+
+    <article class="panel" aria-labelledby="plan-title">
+      <div class="panel-body stack">
+        <p class="row"><code>P-ii8hmdz02jjq</code><span class="muted">Spec</span><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><span class="sub">version 5 · sha <code>9a7def9e</code></span></p>
+        <h2 id="plan-title" style="font:var(--type-title-lg)">Refunds redesign</h2>
+        <div class="banner info"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Approved at version 4 by Lea Park on Dec 19.</b><span>Version 5 changed the body, so it is a draft again and needs a new approval.</span></div></div>
+        <div class="reading">
+          <h2 style="margin-top:0">Summary</h2>
+          <p dir="auto">Split the refund handler into validation, ledger posting and the bank call, and keep the original currency end to end, so refunds in JPY and other zero-decimal currencies stop rounding wrong.</p>
+          <h2 id="r4">R4 Refund amounts</h2>
+          <p dir="auto"><span class="anchor" id="r4-3">R4.3</span> A refund keeps the currency of the original payment; it is never converted at refund time. <a href="trace.html">Trace R4.3</a></p>
+          <p dir="auto"><span class="anchor">R4.4</span> A partial refund never exceeds the amount not yet refunded. <a href="trace.html">Trace R4.4</a></p>
+          <h2>Acceptance criteria</h2>
+          <p dir="auto"><span class="anchor">AC-12</span> Given a JPY payment of 1,000, when 333 is refunded twice, then the third refund of 334 is accepted and a fourth is refused. <a href="trace.html">Trace AC-12</a></p>
+        </div>
+        <section><h3 class="sub strong" style="margin-bottom:8px">Revisions (5)</h3>
+          <ol class="queue">
+            <li><span class="pos">v5</span><span><b>Ana Ruiz</b>, today 09:12 · “Add partial refunds (R4.4, AC-12)” · <code>9a7def9e</code></span></li>
+            <li><span class="pos">v4</span><span><b>Lea Park</b>, Dec 19 · approved · <code>51c0ab37</code> <a href="#">Show version 4</a></span></li>
+            <li><span class="pos">v3</span><span><b>Ben Okafor</b>, Dec 18 · “JPY rounding note”</span></li>
+          </ol>
+        </section>
+      </div>
+    </article>
+  </div>
+  <section class="panel" data-state="none"><div class="empty"><h2>Write the first plan</h2><p>Write one from your terminal or with devkit. Plans keep every version with its reason, and approvals name the version they cover.</p><div class="cmd"><code>baton plan</code><button class="btn quiet" type="button" data-copy="baton plan"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></div></section>
+</main>
+</div>
+<script src="proto.js"></script>
+</body>
+</html>

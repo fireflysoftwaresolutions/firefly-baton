@@ -44,7 +44,7 @@ function ratio(a, b) {
 // Every state group in tokens.states, and the CSS prefix of its tokens. A
 // state never relies on color alone: it needs a label, a border or a shape,
 // and an icon no other state of its group uses.
-const PREFIX = {claims: 'claim', sessions: 'session', handoffs: 'handoff', results: 'result', sources: 'source', items: 'item', buckets: 'bucket', requests: 'request', trust: 'trust'};
+const PREFIX = {claims: 'claim', sessions: 'session', handoffs: 'handoff', results: 'result', sources: 'source', items: 'item', buckets: 'bucket', requests: 'request', trust: 'trust', plans: 'plan', projects: 'project', dataRequests: 'data-request'};
 const BORDERS = ['solid', 'dashed', 'dotted', 'double'];
 const stateGroups = Object.entries(tokens.states).filter(([, v]) => v && typeof v === 'object' && Object.values(v).every(d => d && typeof d === 'object' && d.light && d.dark));
 const cueErrors = [];
@@ -63,6 +63,44 @@ if (cueErrors.length) {
   for (const e of cueErrors) console.error(`state cue ${e}`);
   process.exit(1);
 }
+
+// ---------------------------------------------------------------- icons
+// The console icon set is Lucide (lucide-static, pinned in package.json, D35).
+// Every state icon and every interface icon in tokens.icons.ui must exist in
+// the pinned package; the build copies each one into icons/ and a sprite.
+const lucide = resolve(here, 'node_modules/lucide-static');
+const lucideVersion = JSON.parse(readFileSync(resolve(lucide, 'package.json'), 'utf8')).version;
+const iconNames = [...new Set([
+  ...stateGroups.flatMap(([, states]) => Object.values(states).map(d => d.icon)),
+  ...Object.values(tokens.icons.ui),
+])].sort();
+const iconBody = {};
+const missing = [];
+for (const name of iconNames) {
+  let svg;
+  try { svg = readFileSync(resolve(lucide, 'icons', `${name}.svg`), 'utf8'); } catch { missing.push(name); continue; }
+  const inner = svg.replace(/<!--[\s\S]*?-->/g, '').replace(/^[\s\S]*?<svg[^>]*>/, '').replace(/<\/svg>[\s\S]*$/, '');
+  iconBody[name] = inner.split('\n').map(l => l.trim()).filter(Boolean).join('');
+}
+if (missing.length) {
+  for (const n of missing) console.error(`icon ${n}: not in lucide-static ${lucideVersion}`);
+  process.exit(1);
+}
+const ICON_ATTRS = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const iconNotice = `<!-- Lucide ${lucideVersion}, ISC License, Copyright (c) Lucide Icons and Contributors: see icons/LICENSE -->\n`;
+function saveRaw(path, body) {
+  const file = resolve(brand, path);
+  mkdirSync(dirname(file), {recursive: true});
+  writeFileSync(file, body);
+  written.push(path);
+}
+for (const name of iconNames) {
+  saveRaw(`icons/${name}.svg`, `${iconNotice}<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" ${ICON_ATTRS} aria-hidden="true">${iconBody[name]}</svg>\n`);
+}
+saveRaw('icons/sprite.svg', `${iconNotice}<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true">\n${iconNames.map(n => `<symbol id="i-${n}" viewBox="0 0 24 24" ${ICON_ATTRS}>${iconBody[n]}</symbol>`).join('\n')}\n</svg>\n`);
+saveRaw('icons/LICENSE', readFileSync(resolve(lucide, 'LICENSE'), 'utf8'));
+// An inline icon for the specimen: decorative, next to its text label.
+const icon = (name, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" ${ICON_ATTRS} aria-hidden="true" focusable="false">${iconBody[name]}</svg>`;
 
 const pairs = [];
 const need =(theme, what, fg, bg, min) => pairs.push({theme, what, fg, bg, ratio: Math.round(ratio(fg, bg) * 100) / 100, min});
@@ -360,9 +398,9 @@ const sessionRows = [
   ['stale', 'Lin Park', 'Gemini CLI on lin-desktop', 'Heartbeats stopped 6 min ago; 2 claims expire at 14:31'],
 ];
 const statePanel = name => `<section class="theme theme-${name}" aria-labelledby="t-${name}"><h3 id="t-${name}">${name === 'light' ? 'Light theme' : 'Dark theme'}</h3>
-<h4>Claims</h4><ul class="rows">${claimRows.map(([s, path, who, when]) => `<li><span class="chip claim-${s}">${tokens.states.claims[s].label}</span><code>${esc(path)}</code><span class="who">${esc(who)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
+<h4>Claims</h4><ul class="rows">${claimRows.map(([s, path, who, when]) => `<li><span class="chip claim-${s}">${icon(tokens.states.claims[s].icon)}${tokens.states.claims[s].label}</span><code>${esc(path)}</code><span class="who">${esc(who)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
 <h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent has a dashed outline, expired a dotted outline">${Object.keys(tokens.states.claims).map((s, i) => `<span class="bar bar-${s}" style="--at:${[4, 22, 40, 10, 56, 30][i]}%;--len:${[44, 30, 24, 36, 28, 22][i]}%"></span>`).join('')}</div>
-<h4>Sessions</h4><ul class="rows">${sessionRows.map(([s, who, where, when]) => `<li><span class="session session-${s}"><span class="dot" aria-hidden="true"></span>${tokens.states.sessions[s].label}</span><span class="who strong">${esc(who)}</span><span class="who">${esc(where)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
+<h4>Sessions</h4><ul class="rows">${sessionRows.map(([s, who, where, when]) => `<li><span class="session session-${s}"><span class="dot" aria-hidden="true"></span>${icon(tokens.states.sessions[s].icon)}${tokens.states.sessions[s].label}</span><span class="who strong">${esc(who)}</span><span class="who">${esc(where)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
 <div class="actions"><button type="button" class="primary">Claim src/api/**</button><button type="button" class="secondary">Ask for a handoff</button><a href="#t-${name}">View journal</a></div></section>`;
 const claimCss = Object.entries(tokens.states.claims).map(([s, d]) => `.chip.claim-${s}{color:var(--claim-${s}-ink);background:var(--claim-${s}-bg);border:${d.border === 'double' ? '3px double' : `1px ${d.border}`} var(--claim-${s}-edge)}` +
   (tokens.states.claims[s].light.solid ? `.bar-${s}{background:var(--claim-${s}-solid);border:1px solid var(--claim-${s}-edge)}` : `.bar-${s}{background:transparent;border:2px ${d.border} var(--claim-${s}-edge)}`)).join('\n');
@@ -377,10 +415,13 @@ const LEDGER = [
   ['buckets', 'Buckets'],
   ['requests', 'Requests'],
   ['trust', 'Journal entry trust'],
+  ['plans', 'Plans'],
+  ['projects', 'Project status'],
+  ['dataRequests', 'Data requests'],
 ];
 const chipBorder = (d, edge) => `${d.border === 'double' ? '3px double' : `1px ${d.border}`} ${edge}`;
 const ledgerPanel = name => `<section class="theme theme-${name}" aria-labelledby="l-${name}"><h3 id="l-${name}">${name === 'light' ? 'Light theme' : 'Dark theme'}</h3>
-${LEDGER.map(([group, title]) => `<h4>${title}</h4><ul class="rows legend">${Object.entries(tokens.states[group]).map(([s, d]) => `<li><span class="chip ${PREFIX[group]}-${kebab(s)}">${esc(d.label)}</span><span class="meaning">${esc(d.meaning)}</span><span class="cue"><code class="token">--${PREFIX[group]}-${kebab(s)}-*</code><code class="icon">icon ${esc(d.icon)}</code></span></li>`).join('')}</ul>`).join('\n')}</section>`;
+${LEDGER.map(([group, title]) => `<h4>${title}</h4><ul class="rows legend">${Object.entries(tokens.states[group]).map(([s, d]) => `<li><span class="chip ${PREFIX[group]}-${kebab(s)}">${icon(d.icon)}${esc(d.label)}</span><span class="meaning">${esc(d.meaning)}</span><span class="cue"><code class="token">--${PREFIX[group]}-${kebab(s)}-*</code><code class="icon">${esc(d.icon)}</code></span></li>`).join('')}</ul>`).join('\n')}</section>`;
 const ledgerCss = LEDGER.flatMap(([group]) => Object.entries(tokens.states[group]).map(([s, d]) => {
   const v = `${PREFIX[group]}-${kebab(s)}`;
   return `.chip.${v}{color:var(--${v}-ink);background:var(--${v}-bg);border:${chipBorder(d, `var(--${v}-edge)`)}}`;
@@ -433,7 +474,12 @@ ul{list-style:none;margin:0;padding:0}
 .rows .when{grid-column:2 / -1;color:var(--muted);font:var(--type-small)}
 .rows code{font:var(--type-code);color:var(--text);overflow-wrap:anywhere}
 .who{color:var(--text);overflow-wrap:anywhere}.strong{font-weight:600}
-.chip{display:inline-flex;justify-self:start;align-items:center;font:var(--type-caption);padding:2px 8px;border-radius:var(--radius-xs)}
+.chip{display:inline-flex;justify-self:start;align-items:center;gap:4px;font:var(--type-caption);padding:2px 8px 2px 6px;border-radius:var(--radius-xs)}
+.i{width:16px;height:16px;flex:none}
+.icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:8px 16px;margin:0 0 16px}
+.icons li{display:flex;align-items:center;gap:12px;font-size:14px;padding:6px 0;border-top:1px solid ${P.line}}
+.icons .i{width:20px;height:20px}
+.icons code{color:${P.muted};font-size:12px;margin-left:auto}
 ${claimCss}
 .chip.claim-expired{text-decoration:line-through}
 ${ledgerCss}
@@ -490,13 +536,17 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid ${P.line};font-size
 <div class="grid">${lockupRows}</div>
 
 <h2>Console states</h2>
-<p>A claim or a session state never relies on color alone: each has its label, a border style or shape, and a Firefly icon in the console. Every pair below passes WCAG 2.2 AA; <a href="contrast.json">contrast.json</a> lists all ${pairs.length}.</p>
+<p>A claim or a session state never relies on color alone: each has its label, a border style or shape, and an icon. Every pair below passes WCAG 2.2 AA; <a href="contrast.json">contrast.json</a> lists all ${pairs.length}.</p>
 <div class="grid">${statePanel('light')}${statePanel('dark')}</div>
 
 <h2>Ledger states</h2>
 <p>Handoffs, results, work items, requests and journal entries share two cues, so a reader learns them once. The label and the icon name the state.</p>
 <ul class="rules"><li><strong>Hue, the kind of outcome.</strong> Violet waits on a person, slate is in motion, green went well, ochre needs attention, red failed or was turned down, gray has no outcome yet or has ended. Amber stays with the holder.</li><li><strong>Border, the point in its life.</strong> Dashed has not been acted on, solid is live or settled, double is a person’s verdict, dotted closed without an outcome.</li></ul>
 <div class="grid">${ledgerPanel('light')}${ledgerPanel('dark')}</div>
+
+<h2>Icons</h2>
+<p>The console uses Lucide ${lucideVersion} (ISC license), outline icons on a 24 by 24 grid with a 2 px stroke in the text color. They sit at 16 px in chips and rows and 20 px in navigation, always next to a text label. Each state above has its own; these are the interface icons. Files: <code>icons/&lt;name&gt;.svg</code> and <code>icons/sprite.svg</code>.</p>
+<ul class="icons">${Object.entries(tokens.icons.ui).map(([role, n]) => `<li>${icon(n)}<span>${esc(role.replace(/([A-Z])/g, ' $1').toLowerCase())}</span><code>${esc(n)}</code></li>`).join('')}</ul>
 
 <h2>Color</h2>
 <p>Charcoal and paper carry the brand. Amber is the baton: the current holder, the primary action and focus on dark. Gold carries amber-family text on light, where amber cannot.</p>
@@ -507,7 +557,7 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid ${P.line};font-size
 <ul class="type">${typeRows}</ul>
 
 <h2>Files</h2>
-<p>SVG lettering is outlined Manrope 500, so no font is needed to show the logos. Rebuild everything from <a href="tokens.json">tokens.json</a> with <code>npm ci --prefix brand/tools</code>, then <code>npm run build --prefix brand/tools</code>. See the <a href="README.md">usage guide</a>, the <a href="NOTICE.md">brand notice</a> and the <a href="OFL.txt">font license</a>.</p>
+<p>SVG lettering is outlined Manrope 500, so no font is needed to show the logos. Rebuild everything from <a href="tokens.json">tokens.json</a> with <code>npm ci --prefix brand/tools</code>, then <code>npm run build --prefix brand/tools</code>. See the <a href="README.md">usage guide</a>, the <a href="NOTICE.md">brand notice</a>, the <a href="OFL.txt">font license</a> and the <a href="icons/LICENSE">icon license</a>.</p>
 <footer><span>&copy; 2026 Firefly Software Foundation</span><span>Apache-2.0; trademarks reserved</span></footer>
 </main>
 </html>

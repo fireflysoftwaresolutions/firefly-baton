@@ -1,7 +1,7 @@
 {
   "standard": "WCAG 2.2 AA",
-  "tokensVersion": "0.2.0",
-  "checked": 672,
+  "tokensVersion": "0.3.0",
+  "checked": 840,
   "lowest": [
     {
       "theme": "light",
@@ -2718,6 +2718,678 @@
       "min": 3
     },
     {
+      "theme": "light",
+      "what": "plans.draft ink on its bg",
+      "fg": "#575950",
+      "bg": "#efede7",
+      "ratio": 6.08,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.draft ink on canvas",
+      "fg": "#575950",
+      "bg": "#f3f1eb",
+      "ratio": 6.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.draft ink on surface",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.draft ink on raised",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.draft edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.draft edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.approved ink on its bg",
+      "fg": "#3b6a32",
+      "bg": "#e5f0e1",
+      "ratio": 5.43,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.approved ink on canvas",
+      "fg": "#3b6a32",
+      "bg": "#f3f1eb",
+      "ratio": 5.65,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.approved ink on surface",
+      "fg": "#3b6a32",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.approved ink on raised",
+      "fg": "#3b6a32",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.approved edge on canvas",
+      "fg": "#447a3a",
+      "bg": "#f3f1eb",
+      "ratio": 4.55,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.approved edge on surface",
+      "fg": "#447a3a",
+      "bg": "#ffffff",
+      "ratio": 5.13,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.superseded ink on its bg",
+      "fg": "#62645b",
+      "bg": "#efede7",
+      "ratio": 5.13,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.superseded ink on canvas",
+      "fg": "#62645b",
+      "bg": "#f3f1eb",
+      "ratio": 5.32,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.superseded ink on surface",
+      "fg": "#62645b",
+      "bg": "#ffffff",
+      "ratio": 6.01,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.superseded ink on raised",
+      "fg": "#62645b",
+      "bg": "#ffffff",
+      "ratio": 6.01,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.superseded edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.superseded edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.doc ink on its bg",
+      "fg": "#575950",
+      "bg": "#efede7",
+      "ratio": 6.08,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.doc ink on canvas",
+      "fg": "#575950",
+      "bg": "#f3f1eb",
+      "ratio": 6.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.doc ink on surface",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.doc ink on raised",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "plans.doc edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "plans.doc edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.active ink on its bg",
+      "fg": "#3d5867",
+      "bg": "#e4ebef",
+      "ratio": 6.25,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.active ink on canvas",
+      "fg": "#3d5867",
+      "bg": "#f3f1eb",
+      "ratio": 6.66,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.active ink on surface",
+      "fg": "#3d5867",
+      "bg": "#ffffff",
+      "ratio": 7.53,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.active ink on raised",
+      "fg": "#3d5867",
+      "bg": "#ffffff",
+      "ratio": 7.53,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.active edge on canvas",
+      "fg": "#557587",
+      "bg": "#f3f1eb",
+      "ratio": 4.34,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.active edge on surface",
+      "fg": "#557587",
+      "bg": "#ffffff",
+      "ratio": 4.91,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.paused ink on its bg",
+      "fg": "#575950",
+      "bg": "#efede7",
+      "ratio": 6.08,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.paused ink on canvas",
+      "fg": "#575950",
+      "bg": "#f3f1eb",
+      "ratio": 6.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.paused ink on surface",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.paused ink on raised",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.paused edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.paused edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.blocked ink on its bg",
+      "fg": "#7a5a00",
+      "bg": "#f7efd2",
+      "ratio": 5.54,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.blocked ink on canvas",
+      "fg": "#7a5a00",
+      "bg": "#f3f1eb",
+      "ratio": 5.65,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.blocked ink on surface",
+      "fg": "#7a5a00",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.blocked ink on raised",
+      "fg": "#7a5a00",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.blocked edge on canvas",
+      "fg": "#a77b00",
+      "bg": "#f3f1eb",
+      "ratio": 3.4,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.blocked edge on surface",
+      "fg": "#a77b00",
+      "bg": "#ffffff",
+      "ratio": 3.83,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.done ink on its bg",
+      "fg": "#3b6a32",
+      "bg": "#e5f0e1",
+      "ratio": 5.43,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.done ink on canvas",
+      "fg": "#3b6a32",
+      "bg": "#f3f1eb",
+      "ratio": 5.65,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.done ink on surface",
+      "fg": "#3b6a32",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.done ink on raised",
+      "fg": "#3b6a32",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.done edge on canvas",
+      "fg": "#447a3a",
+      "bg": "#f3f1eb",
+      "ratio": 4.55,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.done edge on surface",
+      "fg": "#447a3a",
+      "bg": "#ffffff",
+      "ratio": 5.13,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.archived ink on its bg",
+      "fg": "#62645b",
+      "bg": "#efede7",
+      "ratio": 5.13,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.archived ink on canvas",
+      "fg": "#62645b",
+      "bg": "#f3f1eb",
+      "ratio": 5.32,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.archived ink on surface",
+      "fg": "#62645b",
+      "bg": "#ffffff",
+      "ratio": 6.01,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.archived ink on raised",
+      "fg": "#62645b",
+      "bg": "#ffffff",
+      "ratio": 6.01,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "projects.archived edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "projects.archived edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.requested ink on its bg",
+      "fg": "#664a84",
+      "bg": "#eee7f4",
+      "ratio": 6.04,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.requested ink on canvas",
+      "fg": "#664a84",
+      "bg": "#f3f1eb",
+      "ratio": 6.46,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.requested ink on surface",
+      "fg": "#664a84",
+      "bg": "#ffffff",
+      "ratio": 7.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.requested ink on raised",
+      "fg": "#664a84",
+      "bg": "#ffffff",
+      "ratio": 7.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.requested edge on canvas",
+      "fg": "#7d61a0",
+      "bg": "#f3f1eb",
+      "ratio": 4.55,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.requested edge on surface",
+      "fg": "#7d61a0",
+      "bg": "#ffffff",
+      "ratio": 5.14,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.approved ink on its bg",
+      "fg": "#3d5867",
+      "bg": "#e4ebef",
+      "ratio": 6.25,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.approved ink on canvas",
+      "fg": "#3d5867",
+      "bg": "#f3f1eb",
+      "ratio": 6.66,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.approved ink on surface",
+      "fg": "#3d5867",
+      "bg": "#ffffff",
+      "ratio": 7.53,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.approved ink on raised",
+      "fg": "#3d5867",
+      "bg": "#ffffff",
+      "ratio": 7.53,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.approved edge on canvas",
+      "fg": "#557587",
+      "bg": "#f3f1eb",
+      "ratio": 4.34,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.approved edge on surface",
+      "fg": "#557587",
+      "bg": "#ffffff",
+      "ratio": 4.91,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.running ink on its bg",
+      "fg": "#3d5867",
+      "bg": "#e4ebef",
+      "ratio": 6.25,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.running ink on canvas",
+      "fg": "#3d5867",
+      "bg": "#f3f1eb",
+      "ratio": 6.66,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.running ink on surface",
+      "fg": "#3d5867",
+      "bg": "#ffffff",
+      "ratio": 7.53,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.running ink on raised",
+      "fg": "#3d5867",
+      "bg": "#ffffff",
+      "ratio": 7.53,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.running edge on canvas",
+      "fg": "#557587",
+      "bg": "#f3f1eb",
+      "ratio": 4.34,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.running edge on surface",
+      "fg": "#557587",
+      "bg": "#ffffff",
+      "ratio": 4.91,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.completed ink on its bg",
+      "fg": "#3b6a32",
+      "bg": "#e5f0e1",
+      "ratio": 5.43,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.completed ink on canvas",
+      "fg": "#3b6a32",
+      "bg": "#f3f1eb",
+      "ratio": 5.65,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.completed ink on surface",
+      "fg": "#3b6a32",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.completed ink on raised",
+      "fg": "#3b6a32",
+      "bg": "#ffffff",
+      "ratio": 6.38,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.completed edge on canvas",
+      "fg": "#447a3a",
+      "bg": "#f3f1eb",
+      "ratio": 4.55,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.completed edge on surface",
+      "fg": "#447a3a",
+      "bg": "#ffffff",
+      "ratio": 5.13,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.refused ink on its bg",
+      "fg": "#575950",
+      "bg": "#efede7",
+      "ratio": 6.08,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.refused ink on canvas",
+      "fg": "#575950",
+      "bg": "#f3f1eb",
+      "ratio": 6.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.refused ink on surface",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.refused ink on raised",
+      "fg": "#575950",
+      "bg": "#ffffff",
+      "ratio": 7.12,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.refused edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "dataRequests.refused edge on surface",
+      "fg": "#858580",
+      "bg": "#ffffff",
+      "ratio": 3.71,
+      "min": 3
+    },
+    {
       "theme": "dark",
       "what": "text on canvas",
       "fg": "#f3f1eb",
@@ -5379,6 +6051,678 @@
       "fg": "#e8c85f",
       "bg": "#1a1b17",
       "ratio": 10.6,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.draft ink on its bg",
+      "fg": "#bfb8ab",
+      "bg": "#272725",
+      "ratio": 7.6,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.draft ink on canvas",
+      "fg": "#bfb8ab",
+      "bg": "#10110f",
+      "ratio": 9.61,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.draft ink on surface",
+      "fg": "#bfb8ab",
+      "bg": "#1a1b17",
+      "ratio": 8.79,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.draft ink on raised",
+      "fg": "#bfb8ab",
+      "bg": "#1f201c",
+      "ratio": 8.32,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.draft edge on canvas",
+      "fg": "#8d8d86",
+      "bg": "#10110f",
+      "ratio": 5.67,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.draft edge on surface",
+      "fg": "#8d8d86",
+      "bg": "#1a1b17",
+      "ratio": 5.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.approved ink on its bg",
+      "fg": "#97c08c",
+      "bg": "#262c23",
+      "ratio": 6.98,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.approved ink on canvas",
+      "fg": "#97c08c",
+      "bg": "#10110f",
+      "ratio": 9.23,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.approved ink on surface",
+      "fg": "#97c08c",
+      "bg": "#1a1b17",
+      "ratio": 8.44,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.approved ink on raised",
+      "fg": "#97c08c",
+      "bg": "#1f201c",
+      "ratio": 7.99,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.approved edge on canvas",
+      "fg": "#97c08c",
+      "bg": "#10110f",
+      "ratio": 9.23,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.approved edge on surface",
+      "fg": "#97c08c",
+      "bg": "#1a1b17",
+      "ratio": 8.44,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.superseded ink on its bg",
+      "fg": "#9d9c97",
+      "bg": "#272725",
+      "ratio": 5.44,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.superseded ink on canvas",
+      "fg": "#9d9c97",
+      "bg": "#10110f",
+      "ratio": 6.88,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.superseded ink on surface",
+      "fg": "#9d9c97",
+      "bg": "#1a1b17",
+      "ratio": 6.29,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.superseded ink on raised",
+      "fg": "#9d9c97",
+      "bg": "#1f201c",
+      "ratio": 5.96,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.superseded edge on canvas",
+      "fg": "#767672",
+      "bg": "#10110f",
+      "ratio": 4.15,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.superseded edge on surface",
+      "fg": "#767672",
+      "bg": "#1a1b17",
+      "ratio": 3.8,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.doc ink on its bg",
+      "fg": "#bfb8ab",
+      "bg": "#272725",
+      "ratio": 7.6,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.doc ink on canvas",
+      "fg": "#bfb8ab",
+      "bg": "#10110f",
+      "ratio": 9.61,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.doc ink on surface",
+      "fg": "#bfb8ab",
+      "bg": "#1a1b17",
+      "ratio": 8.79,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.doc ink on raised",
+      "fg": "#bfb8ab",
+      "bg": "#1f201c",
+      "ratio": 8.32,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "plans.doc edge on canvas",
+      "fg": "#8d8d86",
+      "bg": "#10110f",
+      "ratio": 5.67,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "plans.doc edge on surface",
+      "fg": "#8d8d86",
+      "bg": "#1a1b17",
+      "ratio": 5.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.active ink on its bg",
+      "fg": "#9db7c6",
+      "bg": "#222a2e",
+      "ratio": 6.97,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.active ink on canvas",
+      "fg": "#9db7c6",
+      "bg": "#10110f",
+      "ratio": 9.04,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.active ink on surface",
+      "fg": "#9db7c6",
+      "bg": "#1a1b17",
+      "ratio": 8.26,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.active ink on raised",
+      "fg": "#9db7c6",
+      "bg": "#1f201c",
+      "ratio": 7.82,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.active edge on canvas",
+      "fg": "#7f9fb1",
+      "bg": "#10110f",
+      "ratio": 6.76,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.active edge on surface",
+      "fg": "#7f9fb1",
+      "bg": "#1a1b17",
+      "ratio": 6.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.paused ink on its bg",
+      "fg": "#bfb8ab",
+      "bg": "#272725",
+      "ratio": 7.6,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.paused ink on canvas",
+      "fg": "#bfb8ab",
+      "bg": "#10110f",
+      "ratio": 9.61,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.paused ink on surface",
+      "fg": "#bfb8ab",
+      "bg": "#1a1b17",
+      "ratio": 8.79,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.paused ink on raised",
+      "fg": "#bfb8ab",
+      "bg": "#1f201c",
+      "ratio": 8.32,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.paused edge on canvas",
+      "fg": "#8d8d86",
+      "bg": "#10110f",
+      "ratio": 5.67,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.paused edge on surface",
+      "fg": "#8d8d86",
+      "bg": "#1a1b17",
+      "ratio": 5.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.blocked ink on its bg",
+      "fg": "#e8c85f",
+      "bg": "#2f2c1e",
+      "ratio": 8.57,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.blocked ink on canvas",
+      "fg": "#e8c85f",
+      "bg": "#10110f",
+      "ratio": 11.59,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.blocked ink on surface",
+      "fg": "#e8c85f",
+      "bg": "#1a1b17",
+      "ratio": 10.6,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.blocked ink on raised",
+      "fg": "#e8c85f",
+      "bg": "#1f201c",
+      "ratio": 10.03,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.blocked edge on canvas",
+      "fg": "#e8c85f",
+      "bg": "#10110f",
+      "ratio": 11.59,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.blocked edge on surface",
+      "fg": "#e8c85f",
+      "bg": "#1a1b17",
+      "ratio": 10.6,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.done ink on its bg",
+      "fg": "#97c08c",
+      "bg": "#262c23",
+      "ratio": 6.98,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.done ink on canvas",
+      "fg": "#97c08c",
+      "bg": "#10110f",
+      "ratio": 9.23,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.done ink on surface",
+      "fg": "#97c08c",
+      "bg": "#1a1b17",
+      "ratio": 8.44,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.done ink on raised",
+      "fg": "#97c08c",
+      "bg": "#1f201c",
+      "ratio": 7.99,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.done edge on canvas",
+      "fg": "#97c08c",
+      "bg": "#10110f",
+      "ratio": 9.23,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.done edge on surface",
+      "fg": "#97c08c",
+      "bg": "#1a1b17",
+      "ratio": 8.44,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.archived ink on its bg",
+      "fg": "#9d9c97",
+      "bg": "#272725",
+      "ratio": 5.44,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.archived ink on canvas",
+      "fg": "#9d9c97",
+      "bg": "#10110f",
+      "ratio": 6.88,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.archived ink on surface",
+      "fg": "#9d9c97",
+      "bg": "#1a1b17",
+      "ratio": 6.29,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.archived ink on raised",
+      "fg": "#9d9c97",
+      "bg": "#1f201c",
+      "ratio": 5.96,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "projects.archived edge on canvas",
+      "fg": "#767672",
+      "bg": "#10110f",
+      "ratio": 4.15,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "projects.archived edge on surface",
+      "fg": "#767672",
+      "bg": "#1a1b17",
+      "ratio": 3.8,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.requested ink on its bg",
+      "fg": "#c4b0dc",
+      "bg": "#2b2632",
+      "ratio": 7.43,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.requested ink on canvas",
+      "fg": "#c4b0dc",
+      "bg": "#10110f",
+      "ratio": 9.55,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.requested ink on surface",
+      "fg": "#c4b0dc",
+      "bg": "#1a1b17",
+      "ratio": 8.73,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.requested ink on raised",
+      "fg": "#c4b0dc",
+      "bg": "#1f201c",
+      "ratio": 8.26,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.requested edge on canvas",
+      "fg": "#a991c6",
+      "bg": "#10110f",
+      "ratio": 6.81,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.requested edge on surface",
+      "fg": "#a991c6",
+      "bg": "#1a1b17",
+      "ratio": 6.23,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.approved ink on its bg",
+      "fg": "#9db7c6",
+      "bg": "#222a2e",
+      "ratio": 6.97,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.approved ink on canvas",
+      "fg": "#9db7c6",
+      "bg": "#10110f",
+      "ratio": 9.04,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.approved ink on surface",
+      "fg": "#9db7c6",
+      "bg": "#1a1b17",
+      "ratio": 8.26,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.approved ink on raised",
+      "fg": "#9db7c6",
+      "bg": "#1f201c",
+      "ratio": 7.82,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.approved edge on canvas",
+      "fg": "#7f9fb1",
+      "bg": "#10110f",
+      "ratio": 6.76,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.approved edge on surface",
+      "fg": "#7f9fb1",
+      "bg": "#1a1b17",
+      "ratio": 6.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.running ink on its bg",
+      "fg": "#9db7c6",
+      "bg": "#222a2e",
+      "ratio": 6.97,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.running ink on canvas",
+      "fg": "#9db7c6",
+      "bg": "#10110f",
+      "ratio": 9.04,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.running ink on surface",
+      "fg": "#9db7c6",
+      "bg": "#1a1b17",
+      "ratio": 8.26,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.running ink on raised",
+      "fg": "#9db7c6",
+      "bg": "#1f201c",
+      "ratio": 7.82,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.running edge on canvas",
+      "fg": "#7f9fb1",
+      "bg": "#10110f",
+      "ratio": 6.76,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.running edge on surface",
+      "fg": "#7f9fb1",
+      "bg": "#1a1b17",
+      "ratio": 6.18,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.completed ink on its bg",
+      "fg": "#97c08c",
+      "bg": "#262c23",
+      "ratio": 6.98,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.completed ink on canvas",
+      "fg": "#97c08c",
+      "bg": "#10110f",
+      "ratio": 9.23,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.completed ink on surface",
+      "fg": "#97c08c",
+      "bg": "#1a1b17",
+      "ratio": 8.44,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.completed ink on raised",
+      "fg": "#97c08c",
+      "bg": "#1f201c",
+      "ratio": 7.99,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.completed edge on canvas",
+      "fg": "#97c08c",
+      "bg": "#10110f",
+      "ratio": 9.23,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.completed edge on surface",
+      "fg": "#97c08c",
+      "bg": "#1a1b17",
+      "ratio": 8.44,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.refused ink on its bg",
+      "fg": "#bfb8ab",
+      "bg": "#272725",
+      "ratio": 7.6,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.refused ink on canvas",
+      "fg": "#bfb8ab",
+      "bg": "#10110f",
+      "ratio": 9.61,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.refused ink on surface",
+      "fg": "#bfb8ab",
+      "bg": "#1a1b17",
+      "ratio": 8.79,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.refused ink on raised",
+      "fg": "#bfb8ab",
+      "bg": "#1f201c",
+      "ratio": 8.32,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.refused edge on canvas",
+      "fg": "#8d8d86",
+      "bg": "#10110f",
+      "ratio": 5.67,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "dataRequests.refused edge on surface",
+      "fg": "#8d8d86",
+      "bg": "#1a1b17",
+      "ratio": 5.18,
       "min": 3
     },
     {

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Members · Acme · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="members">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Members</h1>
+    <p class="answer" data-state="admin" data-label="Admin">Acme has 6 members in 2 teams. 1 placeholder from the devkit import waits to be merged.</p>
+    <p class="answer" data-state="member" data-label="Not an admin">The Payments team has 4 members.</p>
+  </div>
+  <p class="sub" style="align-self:end">Invitations and teams are managed with the CLI and the API in v1.</p></div>
+
+  <section class="panel">
+    <table class="table responsive">
+      <caption class="vh">Members of Acme</caption>
+      <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Teams</th><th scope="col">Devices</th><th scope="col">Live sessions</th><th scope="col">State</th><th scope="col"><span class="vh">Actions</span></th></tr></thead>
+      <tbody>
+        <tr><td data-wide><b>Ana Ruiz</b><div class="under">ana@acme.example</div></td><td data-label="Role">Member</td><td data-label="Teams">Payments</td><td data-label="Devices">3 devices</td><td data-label="Live sessions">2 live</td><td data-label="State">Active</td><td data-state="admin" data-wide><button class="btn" type="button" data-open="dlg-remove">Remove from Acme…</button></td></tr>
+        <tr><td data-wide><b>Ben Okafor</b><div class="under">ben@acme.example</div></td><td data-label="Role">Member</td><td data-label="Teams">Payments</td><td data-label="Devices">1 device</td><td data-label="Live sessions">1 live</td><td data-label="State">Active</td><td data-state="admin" data-wide><button class="btn quiet" type="button" aria-label="More actions for Ben Okafor">More</button></td></tr>
+        <tr><td data-wide><b>Lea Park</b> (you)<div class="under">lea@acme.example</div></td><td data-label="Role">Admin</td><td data-label="Teams">Payments, lead</td><td data-label="Devices">2 devices</td><td data-label="Live sessions">1 live</td><td data-label="State">Active</td><td data-state="admin" class="sub" data-wide>Another admin removes you</td></tr>
+        <tr><td data-wide><b>Cara Lind</b><div class="under">cara@acme.example</div></td><td data-label="Role">Member</td><td data-label="Teams">Ledger</td><td data-label="Devices">1 device</td><td data-label="Live sessions">1 live</td><td data-label="State">Active</td><td data-state="admin" data-wide><button class="btn quiet" type="button" aria-label="More actions for Cara Lind">More</button></td></tr>
+        <tr data-state="admin"><td data-wide><b>Ida Novak</b><div class="under">ida@acme.example</div></td><td data-label="Role">Auditor</td><td data-label="Teams">no team</td><td data-label="Devices">no devices</td><td data-label="Live sessions">none</td><td data-label="State">Active</td><td data-wide><button class="btn quiet" type="button" aria-label="More actions for Ida Novak">More</button></td></tr>
+        <tr data-state="admin"><td data-wide><b>ancongui@mac</b><div class="under">from the devkit import</div></td><td data-label="Role">none yet</td><td data-label="Teams">no team</td><td data-label="Devices">no devices</td><td data-label="Live sessions">none</td><td data-label="State"><span class="chip neutral">Placeholder</span></td><td data-wide><button class="btn" type="button">Merge into a member…</button></td></tr>
+        <tr data-state="admin"><td data-wide><b>Former member 7</b><div class="under">erased Nov 14</div></td><td data-label="Role">none</td><td data-label="Teams">no team</td><td data-label="Devices">no devices</td><td data-label="Live sessions">none</td><td data-label="State"><span class="chip c-expired">Erased</span></td><td data-wide></td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg-remove" aria-labelledby="rm-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rm-title">Remove Ana Ruiz from Acme?</h1>
+    <p class="lead">Her open work goes to the person you choose, as one handoff that is accepted at once.</p>
+    <label class="field" for="rm-succ">Successor
+      <select id="rm-succ"><option>Lea Park (lead of Payments)</option><option>Ben Okafor</option></select>
+    </label>
+    <ul class="consequences">
+      <li>Her 2 live sessions end now, and her 3 devices and 6 tokens stop working within 5 seconds.</li>
+      <li>Her 4 claims and 2 work item locks move to Lea Park with new tokens.</li>
+      <li>The 5 open items assigned to Ana are assigned to Lea Park.</li>
+      <li>Her waiting requests and team assignments are removed.</li>
+      <li>Her records stay, under her name. Erasing her personal data is a separate data request.</li>
+    </ul>
+    <label class="field" for="rm-reason">Reason (kept in the organization journal)
+      <textarea id="rm-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rm-count"></textarea>
+    </label>
+    <span class="counter" id="rm-count" data-counter-for="rm-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep Ana Ruiz</button><button class="btn danger" type="button" data-requires="rm-reason" data-toast="Ana Ruiz removed. Lea Park holds her 4 claims and 2 locks.">Remove Ana Ruiz</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>
