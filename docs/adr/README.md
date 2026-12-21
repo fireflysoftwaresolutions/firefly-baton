@@ -16,7 +16,7 @@ its options and mark the old one superseded.
 | [0008](0008-integration-surfaces-and-fail-open.md) | Hooks as guardrails behind one canonical event; enforcement at git and the server; fail open; trust levels | Accepted |
 | [0009](0009-identity-tokens-and-authentication.md) | OIDC through a BFF for people, baton-hosted device login, baton-issued tokens, runner and delegated tokens | Accepted |
 | [0010](0010-mcp-server-sessions-and-mcp-app.md) | MCP server on both protocol versions, session handles as arguments, briefing tool and resource, MCP App board | Accepted |
-| [0011](0011-multi-tenancy-and-row-level-security.md) | One organization per deployment on a multi-tenant schema with row-level security; project roles | Accepted |
+| [0011](0011-multi-tenancy-and-row-level-security.md) | One organization per deployment on a multi-tenant schema with row-level security; project roles | Accepted, amended by 0048 |
 | [0012](0012-traceability-in-prov-terms.md) | The trace graph as typed edges in W3C PROV terms; requirement anchors in plans | Accepted, amended by 0032 and 0047 |
 | [0013](0013-cloudevents-envelope.md) | CloudEvents 1.0 as the envelope of live events and, later, webhooks | Accepted |
 | [0014](0014-api-versioning-concurrency-idempotency.md) | Path versioning, ETag and If-Match, persisted idempotency keys, cursor pages, problem details | Accepted |
@@ -49,7 +49,8 @@ its options and mark the old one superseded.
 | [0041](0041-runner-identity-leaves-v1.md) | The cloud runner identity leaves v1 | Accepted |
 | [0042](0042-role-scoped-writes-self-service-and-version-usage.md) | Writes non-admin roles may make, self-service profiles, reads by definition version, step approvals in the inbox | Accepted, amended by 0043 |
 | [0043](0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md) | Step approvals from a chat through a confirmed tool, maintainer writes in the console, view marks, the build's schema | Accepted, amended by 0047 |
-| [0044](0044-plans-decide-who-does-what.md) | Plans hold their work; one assignment rule with RACI roles; previewed distribution; take requests; agents and `person-required`; a session's place | Accepted, amended by 0047 |
-| [0045](0045-work-board-projects-and-teams.md) | The work board as one read and one move; WIP limits that warn; milestones, a project's time zone and archiving; teams with leads, capacity and availability | Accepted, amended by 0047 |
+| [0044](0044-plans-decide-who-does-what.md) | Plans hold their work; one assignment rule with RACI roles; previewed distribution; take requests; agents and `person-required`; a session's place | Accepted, amended by 0047 and 0048 |
+| [0045](0045-work-board-projects-and-teams.md) | The work board as one read and one move; WIP limits that warn; milestones, a project's time zone and archiving; teams with leads, capacity and availability | Accepted, amended by 0047 and 0048 |
 | [0046](0046-fields-the-console-reads-and-connector-cleanup.md) | Fields the console reads, parking any claim on accept, the connector cleanup's roles, choosing an organization at sign-in | Accepted |
 | [0047](0047-places-person-confirmations-and-chain-breaks.md) | A session's place in every contract, the importer's chain breaks, person confirmations for the device CLI, Claude Desktop as a chat host | Accepted |
+| [0048](0048-viewers-and-revoking-a-grant.md) | Viewers who read and never write, stated on every operation; a grant's reason; revoking a grant hands its work over; typed changelog changes and step numbers | Accepted |

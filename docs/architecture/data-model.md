@@ -314,7 +314,7 @@ CREATE TABLE team_members (
   org_id    uuid NOT NULL,
   team_id   uuid NOT NULL,
   member_id uuid NOT NULL,
-  role      text NOT NULL CHECK (role IN ('lead', 'member')),
+  role      text NOT NULL CHECK (role IN ('lead', 'member', 'viewer')),   -- viewer reads the team's projects (D200)
   added_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id, team_id, member_id),
   FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id) ON DELETE CASCADE,
@@ -696,13 +696,15 @@ CREATE TABLE project_grants (
   org_id     uuid NOT NULL,
   project_id uuid NOT NULL,
   member_id  uuid NOT NULL,
-  role       text NOT NULL CHECK (role IN ('contributor', 'maintainer')),
+  role       text NOT NULL CHECK (role IN ('viewer', 'contributor', 'maintainer')),   -- a grant never lowers a role (D200)
   granted_by uuid NOT NULL,
   granted_at timestamptz NOT NULL DEFAULT now(),
+  reason_text_id uuid,                                  -- the latest putProjectGrant's reason; null before it was kept
   PRIMARY KEY (org_id, project_id, member_id),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
-  FOREIGN KEY (org_id, granted_by) REFERENCES members (org_id, id)
+  FOREIGN KEY (org_id, granted_by) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, reason_text_id) REFERENCES texts (org_id, id)
 );
 CREATE INDEX project_grants_member_ix ON project_grants (org_id, member_id);
 
@@ -1343,7 +1345,8 @@ CREATE TABLE claims (
   source_id          uuid,                                -- kind 'path'
   branch_scope       text NOT NULL DEFAULT '**',          -- kind 'path'
   branch_key         text NOT NULL DEFAULT '**',
-  doc_uri            text,                                -- kind 'doc' and 'doc_part': normalized URI or provider id key
+  doc_uri            text,                                -- kind 'doc' and 'doc_part': normalized URI or provider id key;
+                                                          -- kind 'path' in a folder that syncs a library: the library's document key (D75)
   part_scheme        text CHECK (part_scheme IN ('heading', 'content_control', 'bookmark', 'sheet', 'range', 'named_range',
                        'slide', 'page', 'block', 'text_quote')),                    -- kind 'doc_part' (claims.md)
   part_value         text CHECK (char_length(part_value) BETWEEN 1 AND 600),         -- canonical part value
@@ -2996,6 +2999,17 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-22: viewers, a grant's reason, synced folders' library keys
+
+From [ADR 0048](../adr/0048-viewers-and-revoking-a-grant.md); needs a new revision:
+
+- **Changed:** `project_grants.role` and `team_members.role` allow `viewer` (D200); the checks are replaced with
+  `NOT VALID` ones validated after the commit, as D176 requires for tables that hold rows.
+- **Added:** `project_grants.reason_text_id`, the reason of the latest grant change in `texts`, erased with its
+  author's data; null for grants set before it.
+- **Changed:** a path claim inside a folder that syncs a library keeps the library's document key in `doc_uri`
+  (D75), so it compares with document and part claims without a migration.
 
 ### 2026-12-21: person confirmations and the trace's citation relations
 

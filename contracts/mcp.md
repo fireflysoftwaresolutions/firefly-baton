@@ -194,6 +194,15 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 
 ## Changelog
 
+### 2026-12-22: board fields, step numbers, viewers
+
+- **Fixed:** the `$defs` `Board`, `BoardColumn` and `BoardCard` lacked `limits_version`, `lane_limit` and `source`,
+  which the REST answers carry, so `baton_work_board` and `baton_board_move` could not send them; added as
+  openapi.yaml defines them. `WorkUnit` gains `number` (a step's number in its run).
+- **Changed:** a viewer's tools read only: every write tool answers `forbidden` for a member who views the project,
+  as its REST operation's `x-baton-authorization.viewer` says
+  ([ADR 0048](../docs/adr/0048-viewers-and-revoking-a-grant.md)).
+
 ### 2026-12-21: places, person confirmations
 
 - **Added:** `baton_session.place`, a source and a part of it, for every session; `repo` is for coding sessions

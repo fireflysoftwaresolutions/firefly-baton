@@ -410,7 +410,7 @@ export interface paths {
         get?: never;
         /**
          * Add a member to a team or change their team role
-         * @description An admin needs the admin scope: a console sign-in within the last 15 minutes or an admin token (403 recent-sign-in-required otherwise, ADR 0024). A lead of the team may add, promote or demote members of that team from the console session only, never with a token an agent holds (ADR 0042). The member must be an active person and the team not archived (409 transition-not-allowed). Journaled team.member_added or team.role_changed with the actor.
+         * @description An admin needs the admin scope: a console sign-in within the last 15 minutes or an admin token (403 recent-sign-in-required otherwise, ADR 0024). A lead of the team may add, promote or demote members of that team from the console session only, never with a token an agent holds (ADR 0042). The member must be an active person and the team not archived (409 transition-not-allowed). A change to viewer that leaves the member no right to work in some of the team's projects needs a reason and moves their open work there to work_to as one handoff, as removeTeamMember does (previewTeamMemberRemoval lists it; D200); demoting the last lead answers 409 last-lead. Journaled team.member_added or team.role_changed with the actor and, when work moved, the handoff.
          */
         put: operations["addTeamMember"];
         post?: never;
@@ -431,7 +431,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A member's open work that moves if they leave a team (R59.4) */
+        /** A member's open work that moves if they leave a team or become one of its viewers (R59.4, D200) */
         get: operations["previewTeamMemberRemoval"];
         put?: never;
         post?: never;
@@ -1180,11 +1180,57 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Grant contributor or maintainer rights to a member outside the team (OQ-18) */
+        /**
+         * Grant viewer, contributor or maintainer rights to a member outside the team (OQ-18, D200)
+         * @description The reason is kept with the grant (ProjectGrant.reason). A grant never lowers the role the member holds through the owning team. A change to viewer that leaves the member no right to work in the project moves their open work as one handoff to work_to, as revokeProjectGrant does (previewProjectGrantRevoke lists it; D201); a change that moves work is never made through a token an agent holds (403 person-required). Journaled project.grant_set with the role and, when work moved, the handoff.
+         */
         put: operations["putProjectGrant"];
         post?: never;
-        /** Remove a project grant */
+        /**
+         * Remove a project grant that leaves no open work behind
+         * @description Kept for grants whose removal moves no work (D201): when the member would keep open work in the project without the right to work in it (items they are responsible for, item locks, claims, runs they own, steps they hold in other people's runs), it answers 409 work-in-flight with that work in blocking and changes nothing; revokeProjectGrant takes a reason and work_to and hands the work over. Journaled project.grant_removed.
+         */
         delete: operations["deleteProjectGrant"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/grants/{memberId}:revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a project grant and hand over the member's open work (D201)
+         * @description A reason of 10 to 500 characters (422 reason-required). When the member keeps no right to work in the project (no role through the owning team), their open work there moves as one handoff to work_to, as a removal from a team does (R59.4, D146): items they are responsible for with their locks, claims and parked claims, and the runs they own; the steps they hold in other people's runs are reassigned to work_to and their open take requests there are withdrawn (D190). previewProjectGrantRevoke lists that work. work_to is an active person who may work in the project and not the member (422 validation otherwise); it defaults to the caller. keep_viewer leaves the member a viewer grant, so they still see the project. A maintainer or an admin, from the console or the CLI outside an agent session; never through a token an agent holds (403 person-required). Journaled project.grant_removed (or project.grant_set with role viewer) with the handoff; the reason in texts.
+         */
+        post: operations["revokeProjectGrant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/grants/{memberId}:revoke-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A member's open work that moves if their project grant is revoked or lowered to viewer (D201)
+         * @description Changes nothing. people is empty when the member keeps a right to work in the project through the owning team, or has no open work there.
+         */
+        get: operations["previewProjectGrantRevoke"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2162,7 +2208,7 @@ export interface paths {
         put?: never;
         /**
          * Start or resume a session; returns the session token once and the briefing (UC-2)
-         * @description A device token (or runner or delegated token) authenticates the start. A known live (device, host kind, host session id) resumes the same session (200).
+         * @description A device token (or runner or delegated token) authenticates the start. A known live (device, host kind, host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in it.").
          */
         post: operations["startSession"];
         delete?: never;
@@ -4865,7 +4911,7 @@ export interface components {
             at: string;
             attribution: components["schemas"]["Attribution"];
             type: string;
-            change: Record<string, never>;
+            change: components["schemas"]["ChangelogChange"];
             reason?: components["schemas"]["AuthoredText"] | null;
             /** Format: date-time */
             original_time?: string | null;
@@ -4873,6 +4919,38 @@ export interface components {
             original_actor?: string | null;
             /** @example jre_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             entry: string;
+        };
+        /** @description The journal entry's payload as contracts/events.md lists it for the entry's type, with these fields typed and, for an assignment, the responsible before and after resolved (assignee_from, assignee_to); the payload's other fields follow events.md and are ignorable */
+        ChangelogChange: {
+            /** @description The item's version after the change */
+            version?: number | null;
+            /** @description item.transitioned: the state machine event, or the system's (lock_expired, merged, reconcile, delegate) */
+            event?: string;
+            /** @description item.transitioned: the state before */
+            from?: string;
+            /** @description item.transitioned: the state after */
+            to?: string;
+            /** @description item.changed: the names of the fields that changed */
+            changed?: string[];
+            /**
+             * @description item.assigned, item.delegated: the path of the change (null reads as update); item.transitioned: board for a card move
+             * @enum {string|null}
+             */
+            via?: "assign" | "update" | "delegate" | "take" | "team_take" | "board" | "distribution" | "hand_back" | "handoff" | null;
+            /** @description item.assigned, item.delegated: the responsible before, resolved at read time as the reader may see them, the person first (R46.5); null when nobody was */
+            assignee_from?: components["schemas"]["AssigneeRef"] | null;
+            /** @description item.assigned, item.delegated: the responsible after, resolved the same way; null when the work went back to nobody */
+            assignee_to?: components["schemas"]["AssigneeRef"] | null;
+            /** @description item.assigned: the new responsible was at or over capacity (R54.5) */
+            over_capacity?: {
+                open: number;
+                capacity: number;
+            };
+            /** @description item.transitioned: the move went over the column's WIP limit (D140) */
+            wip?: {
+                limit: number;
+                count: number;
+            };
         };
         ChangelogEntryPage: {
             items: components["schemas"]["ChangelogEntry"][];
@@ -6164,7 +6242,7 @@ export interface components {
             /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             team?: string | null;
             /** @enum {string|null} */
-            team_role?: "lead" | "member" | null;
+            team_role?: "lead" | "member" | "viewer" | null;
             /** Format: date-time */
             expires_at: string;
             /** Format: date-time */
@@ -6178,7 +6256,7 @@ export interface components {
             /** @example team_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             team?: string;
             /** @enum {string} */
-            team_role?: "lead" | "member";
+            team_role?: "lead" | "member" | "viewer";
         };
         InvitationPage: {
             items: components["schemas"]["Invitation"][];
@@ -6717,7 +6795,7 @@ export interface components {
         MemberTeam: {
             team: components["schemas"]["TeamRef"];
             /** @enum {string} */
-            role: "lead" | "member";
+            role: "lead" | "member" | "viewer";
             /** Format: date-time */
             added_at?: string;
         };
@@ -7410,12 +7488,16 @@ export interface components {
             };
             /** @description work-in-progress: the live session that runs the step (R54.7) */
             session?: components["schemas"]["SessionRef"] | null;
-            /** @description work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1) */
+            /** @description work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1), or a grant from being deleted without handing its work over (D201) */
             blocking?: {
                 claims?: string[];
                 locks?: string[];
                 runs?: string[];
                 projects?: string[];
+                /** @description Open items the member is responsible for (deleteProjectGrant) */
+                items?: string[];
+                /** @description Steps the member holds in other people's runs (deleteProjectGrant) */
+                steps?: string[];
             };
             /** @description stale-version of applyDistribution: the fresh preview (R55.4) */
             preview?: components["schemas"]["DistributionPreview"];
@@ -7567,17 +7649,40 @@ export interface components {
         };
         ProjectGrant: {
             member: components["schemas"]["MemberRef"];
-            /** @enum {string} */
-            role: "contributor" | "maintainer";
+            /**
+             * @description viewer sees the project and never claims, writes or comments in it (D200)
+             * @enum {string}
+             */
+            role: "viewer" | "contributor" | "maintainer";
             granted_by?: components["schemas"]["MemberRef"];
             /** Format: date-time */
             granted_at?: string;
+            /** @description The reason given with the latest putProjectGrant (ProjectGrantPut.reason), as the reader may see it; null for a grant set before reasons were kept */
+            reason?: components["schemas"]["AuthoredText"] | null;
         };
         ProjectGrantPut: {
             /** @enum {string} */
-            role: "contributor" | "maintainer";
+            role: "viewer" | "contributor" | "maintainer";
             /** @description Required reason for a change of scope (at least 10 characters) */
             reason: string;
+            /**
+             * @description Who takes the member's open work as one handoff when a change to viewer leaves them no right to work in the project (D201); defaults to the caller; ignored otherwise
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            work_to?: string;
+        };
+        ProjectGrantRevoke: {
+            reason: string;
+            /**
+             * @description Who takes the member's open work in the project as one handoff (D201): an active person who may work in the project; defaults to the caller
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            work_to?: string;
+            /**
+             * @description True leaves the member a viewer grant, so they still see the project
+             * @default false
+             */
+            keep_viewer: boolean;
         };
         /** @description The overview a lead reads (R31.7, R58.9); counts cover what the reader may see */
         ProjectOverview: {
@@ -8909,14 +9014,24 @@ export interface components {
         };
         TeamMember: {
             member: components["schemas"]["MemberRef"];
-            /** @enum {string} */
-            role: "lead" | "member";
+            /**
+             * @description viewer sees the team's projects and never claims, writes or comments in them, takes team work or receives the team's handoffs (D200)
+             * @enum {string}
+             */
+            role: "lead" | "member" | "viewer";
             /** Format: date-time */
             added_at?: string;
         };
         TeamMemberPut: {
             /** @enum {string} */
-            role: "lead" | "member";
+            role: "lead" | "member" | "viewer";
+            /** @description Required (422 reason-required) when a change to viewer moves open work (D200) */
+            reason?: string;
+            /**
+             * @description Who takes the member's open work as one handoff when a change to viewer leaves them no right to work in some of the team's projects, as removeTeamMember does (D146, D200); defaults to the caller; ignored otherwise
+             * @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4
+             */
+            work_to?: string;
         };
         TeamMemberRemove: {
             reason: string;
@@ -8946,8 +9061,11 @@ export interface components {
             /** @description In name order, never by load (R31.6, R36.2); no measured time */
             rows: {
                 member: components["schemas"]["MemberRef"];
-                /** @enum {string} */
-                role: "lead" | "member";
+                /**
+                 * @description A viewer has no work, so their load is 0 and they are never a candidate (D200)
+                 * @enum {string}
+                 */
+                role: "lead" | "member" | "viewer";
                 capabilities: string[];
                 agents: {
                     agent: components["schemas"]["Agent"];
@@ -9451,6 +9569,8 @@ export interface components {
             kind: "item" | "step";
             /** @description The item's id or the step's stp_ id */
             id: string;
+            /** @description A step's number in its run (Step.number); null for an item */
+            number?: number | null;
             /** @description The item's title, or the step's name */
             title: string;
             /** @example run_01jfb0q4z6x8n2m4k6h8g0f2d4 */
@@ -9522,7 +9642,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Authenticated but not allowed: role, project role, scope or surface (forbidden, surface-disabled, root-claim-needs-maintainer, self-approval: the approver is the member the work was done for, or its producing session (R33.6), insufficient-scope, recent-sign-in-required: an admin operation from a console session signed in more than 15 minutes ago; sign in again with consoleLogin step_up=true and repeat the call, ADR 0024) */
+        /** @description Authenticated but not allowed: role, project role (a viewer's write, D200), scope or surface (forbidden, surface-disabled, root-claim-needs-maintainer, self-approval: the approver is the member the work was done for, or its producing session (R33.6), insufficient-scope, recent-sign-in-required: an admin operation from a console session signed in more than 15 minutes ago; sign in again with consoleLogin step_up=true and repeat the call, ADR 0024) */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -9716,6 +9836,7 @@ export type SchemaChain = components['schemas']['Chain'];
 export type SchemaChainPage = components['schemas']['ChainPage'];
 export type SchemaChangeWarning = components['schemas']['ChangeWarning'];
 export type SchemaChangelogEntry = components['schemas']['ChangelogEntry'];
+export type SchemaChangelogChange = components['schemas']['ChangelogChange'];
 export type SchemaChangelogEntryPage = components['schemas']['ChangelogEntryPage'];
 export type SchemaCheckCreate = components['schemas']['CheckCreate'];
 export type SchemaCheckRequest = components['schemas']['CheckRequest'];
@@ -9912,6 +10033,7 @@ export type SchemaProject = components['schemas']['Project'];
 export type SchemaProjectCreate = components['schemas']['ProjectCreate'];
 export type SchemaProjectGrant = components['schemas']['ProjectGrant'];
 export type SchemaProjectGrantPut = components['schemas']['ProjectGrantPut'];
+export type SchemaProjectGrantRevoke = components['schemas']['ProjectGrantRevoke'];
 export type SchemaProjectOverview = components['schemas']['ProjectOverview'];
 export type SchemaProjectPage = components['schemas']['ProjectPage'];
 export type SchemaProjectReport = components['schemas']['ProjectReport'];
@@ -12973,6 +13095,79 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    revokeProjectGrant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                projectId: components["parameters"]["P_projectId"];
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectGrantRevoke"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            204: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    previewProjectGrantRevoke: {
+        parameters: {
+            query?: {
+                /** @description Read the state as of a past moment (R51, ADR 0036): a journal position, or an RFC 3339 time that resolves to the greatest position committed at or before it. The answer carries Baton-Journal-Position and Baton-As-Of. A future time or a position past the head answers 422 as-of-in-future; a moment older than retention 422 as-of-before-retention with oldest_as_of; a record that did not exist then 404 with did_not_exist_as_of. Today's permissions decide what the past shows; others' sessions ended over 24 hours before need an admin or auditor and X-Baton-Access-Reason (D51, D81). Volatile fields that history does not keep (heartbeat times, a session's lease end) are null in an as_of answer. */
+                as_of?: components["parameters"]["AsOf"];
+            };
+            header?: {
+                /** @description Read your own write (ADR 0038). The journal position of an answer the client already received; the server answers from state at or after it, bypassing any cache entry read before it. */
+                "Baton-Min-Position"?: components["parameters"]["MinPosition"];
+            };
+            path: {
+                projectId: components["parameters"]["P_projectId"];
+                memberId: components["parameters"]["P_memberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "Baton-Journal-Position": components["headers"]["JournalPosition"];
+                    "Baton-As-Of": components["headers"]["AsOfResolved"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkToHandOver"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];

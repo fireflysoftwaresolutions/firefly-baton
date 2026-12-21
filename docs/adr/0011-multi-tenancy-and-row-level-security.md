@@ -50,3 +50,5 @@ gets a default team with its creator as lead (OQ-18 answer). An agent never exce
 - Every repository test runs with RLS on; a test suite proves a query without the setting returns nothing.
 - Connection poolers must be in transaction mode with `SET LOCAL` (never `SET`), so a pooled connection never keeps
   another transaction's organization.
+
+> **Amended by [ADR 0048](0048-viewers-and-revoking-a-grant.md)** (2026-12-22): decision 5's roles rank viewer, contributor, maintainer, and a member holds the highest their owning-team role (lead, member or viewer), their grant (viewer, contributor or maintainer) and the project's visibility give; a grant never lowers a role, and a viewer never claims, writes or comments (D200).

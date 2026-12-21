@@ -18,6 +18,11 @@ _Avoid_: bot, robot user
 members from the console; never through a token an **Agent** holds.
 _Avoid_: team admin, owner (the project's owning team is a different relation)
 
+**Viewer**: A **Member** who sees a project and never claims, writes or comments in it: through a project grant, a
+team's viewer role, or a project the whole organization may see. A **Member**'s **Agent** is a viewer wherever the
+member is.
+_Avoid_: guest, read-only user, observer
+
 **Agent**: An AI identity acting for one **Member**: the member plus a host kind and a label.
 _Avoid_: bot, assistant, model
 
@@ -327,6 +332,10 @@ _Avoid_: snapshot, history view
 so the state can be checked against it.
 
 ## Changelog
+
+### 2026-12-22: viewers
+
+- **Added:** **Viewer** (D200, [ADR 0048](../adr/0048-viewers-and-revoking-a-grant.md)).
 
 ### 2026-12-21: person confirmations
 

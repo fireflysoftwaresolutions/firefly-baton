@@ -189,3 +189,5 @@ engineer had no live lane; the security review step re-reads this record before 
 | UX designer (Sati) | Board, team view and project overview screens; the words for WIP warnings, away and load | ADR 0045 |
 
 > **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): decision 8's `setMemberWork` requires the member's version (428 without it) and, from the device CLI, a person confirmation (D169), as do decision 9's away period writes; `listAwayPeriods` gives admins the dates without the note.
+>
+> **Amended by [ADR 0048](0048-viewers-and-revoking-a-grant.md)** (2026-12-22): decision 1's `read_only_reason` `viewer` now also covers explicit viewers (a viewer grant, a team viewer); decision 7's teams gain the viewer role, which never takes team work, receives the team's handoffs or counts as a distribution candidate, and a change to viewer moves open work as a removal does (D200); a project grant's revoke hands its work over the same way (D201).

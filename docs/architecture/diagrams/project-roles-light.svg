@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="552" viewBox="0 0 1560 552" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Projects · where a member's role comes from, and what a revoke moves</title>
+<desc id="dk-desc">A member's role in a project is the highest that the owning team, their project grant and the project's visibility give; a viewer only reads. Revoking a grant, or lowering it to viewer, leaves a member who can no longer work in the project, so their open work moves as one handoff to the person named in work_to.</desc>
+<rect width="1560" height="552" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">PROJECTS · WHERE A MEMBER'S ROLE COMES FROM, AND WHAT A REVOKE MOVES</text>
+<g transform="translate(64.0,104.0)">
+<path d="M224.0,40.0 L300.0,40.0 Q312.0,40.0 312.0,52.0 L312.0,161.3 Q312.0,173.3 324.0,173.3 L392.5,173.3" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="400.0,173.3 392.0,177.3 392.0,169.3" fill="#62645B"/>
+<rect x="251.6" y="94.7" width="120.8" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="312.0" y="110.7" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">lead = maintainer</text>
+<path d="M224.0,192.0 L392.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="400.0,192.0 392.0,196.0 392.0,188.0" fill="#62645B"/>
+<rect x="265.5" y="180.0" width="93.1" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="312.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">never lowers</text>
+<path d="M224.0,344.0 L300.0,344.0 Q312.0,344.0 312.0,332.0 L312.0,222.7 Q312.0,210.7 324.0,210.7 L392.5,210.7" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="400.0,210.7 392.0,214.7 392.0,206.7" fill="#62645B"/>
+<rect x="240.4" y="332.0" width="55.3" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="268.0" y="348.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">viewer</text>
+<path d="M592.0,180.0 L644.0,180.0 Q656.0,180.0 656.0,168.0 L656.0,52.0 Q656.0,40.0 668.0,40.0 L716.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="724.0,40.0 716.0,44.0 716.0,36.0" fill="#62645B"/>
+<rect x="619.0" y="98.0" width="74.1" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="656.0" y="114.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">may work</text>
+<path d="M592.0,204.0 L644.0,204.0 Q656.0,204.0 656.0,216.0 L656.0,332.0 Q656.0,344.0 668.0,344.0 L716.5,344.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="724.0,344.0 716.0,348.0 716.0,340.0" fill="#62645B"/>
+<rect x="616.6" y="262.0" width="78.7" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="656.0" y="278.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">reads only</text>
+<path d="M972.0,344.0 L1186.5,344.0" fill="none" stroke="#9D671F" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1196.0,344.0 1186.0,349.0 1186.0,339.0" fill="#9D671F"/>
+<rect x="1000.5" y="332.0" width="167.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1084.0" y="348.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">revoke moves open work</text>
+<rect x="0.0" y="0.0" width="224.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="112.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Owning team role</text>
+<text x="112.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">lead, member, viewer</text>
+<rect x="0.0" y="152.0" width="224.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="112.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Project grant</text>
+<text x="112.0" y="208.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">maintainer, contributor, viewer</text>
+<rect x="0.0" y="304.0" width="224.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="112.0" y="338.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Organization visibility</text>
+<text x="112.0" y="360.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">everyone else views</text>
+<rect x="400.0" y="152.0" width="192.0" height="80.0" rx="6.0" fill="#FFF0D8" stroke="#F0A33C" stroke-width="1.5"/>
+<text x="496.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Role in the project</text>
+<text x="496.0" y="208.0" font-size="13" font-weight="400" fill="#855414" text-anchor="middle">the highest one wins</text>
+<rect x="724.0" y="0.0" width="248.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="848.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Contributor or maintainer</text>
+<text x="848.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">claims, writes, comments</text>
+<rect x="724.0" y="304.0" width="248.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="848.0" y="338.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Viewer</text>
+<text x="848.0" y="360.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">reads; writes answer 403</text>
+<rect x="1196.0" y="304.0" width="232.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="1312.0" y="338.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">One handoff to work_to</text>
+<text x="1312.0" y="360.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">items, locks, claims, runs</text>
+</g>
+</g>
+</svg>

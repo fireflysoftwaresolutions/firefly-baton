@@ -18,7 +18,12 @@ info:
       call. Tokens are bound to one organization, so paths carry no organization. Another organization's resource
       answers 404 (R1.5).
     - **Authorization.** Organization role ∩ project role ∩ token scopes, per operation (`x-baton-authorization`);
-      an agent never exceeds its member (R17.5). The `admin` scope exists only on a console session signed in within
+      an agent never exceeds its member (R17.5). Project roles rank viewer, contributor, maintainer; a member holds
+      the highest that their owning-team role, their grants and the project's visibility give, and a grant never
+      lowers one. A viewer sees the project and never claims, writes or comments in it (D200, ADR 0048): every
+      `x-baton-authorization` says where a viewer stands in `viewer`, `reads` (a viewer of the project gets the
+      answer, filtered to what they may see), `refused` (403 `forbidden` for a member whose role in the project is
+      viewer, and for their agents) or `unaffected` (the right does not come from a project role). The `admin` scope exists only on a console session signed in within
       the last 15 minutes and on admin tokens (`baton login --admin`, one hour); device, session, connector, runner,
       delegated and service tokens never carry it (ADR 0024). A console admin whose sign-in is older gets 403
       `recent-sign-in-required`; `GET /auth/login?step_up=true` signs in again, and `Me.principal.admin_until` says when
@@ -117,6 +122,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /.well-known/oauth-protected-resource:
     get:
       operationId: getProtectedResourceMetadata
@@ -138,6 +144,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /.well-known/oauth-protected-resource/mcp:
     get:
       operationId: getMcpProtectedResourceMetadata
@@ -159,6 +166,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /auth/login:
     get:
       operationId: consoleLogin
@@ -198,6 +206,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /auth/callback:
     get:
       operationId: consoleCallback
@@ -233,6 +242,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /auth/organizations:
     get:
       operationId: listSignInOrganizations
@@ -259,6 +269,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: public
+        viewer: unaffected
   /auth/organizations/{slug}:choose:
     post:
       operationId: chooseSignInOrganization
@@ -292,6 +303,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: public
+        viewer: unaffected
   /auth/logout:
     post:
       operationId: consoleLogout
@@ -312,6 +324,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/auth/device/code:
     post:
       operationId: requestDeviceCode
@@ -338,6 +351,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /v1/auth/device/token:
     post:
       operationId: pollDeviceToken
@@ -369,6 +383,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /v1/auth/device/requests/{userCode}:
     get:
       operationId: getDeviceApproval
@@ -393,6 +408,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/auth/device/approve:
     post:
       operationId: approveDevice
@@ -427,6 +443,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/auth/confirmations/{confirmationId}:
     get:
       operationId: getPersonConfirmation
@@ -451,6 +468,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the confirmation's member, from the console or the device token that asked
+        viewer: unaffected
   /v1/auth/confirmations/{confirmationId}:approve:
     post:
       operationId: approvePersonConfirmation
@@ -483,6 +501,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: the confirmation's member, console session only
+        viewer: unaffected
   /v1/auth/confirmations/{confirmationId}:decline:
     post:
       operationId: declinePersonConfirmation
@@ -515,6 +534,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the confirmation's member, from the console or the device token that asked
+        viewer: unaffected
   /v1/auth/token:
     post:
       operationId: exchangeToken
@@ -543,6 +563,7 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+        viewer: unaffected
   /v1/me:
     get:
       operationId: getMe
@@ -563,6 +584,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     patch:
       operationId: updateMe
       tags: [members]
@@ -603,6 +625,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the member for themself, in the console
+        viewer: unaffected
   /v1/organization:
     get:
       operationId: getOrganization
@@ -630,6 +653,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     patch:
       operationId: updateOrganization
       tags: [organization]
@@ -667,6 +691,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/teams:
     get:
       operationId: listTeams
@@ -698,6 +723,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     post:
       operationId: createTeam
       tags: [teams]
@@ -733,6 +759,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/teams/{teamId}:
     get:
       operationId: getTeam
@@ -761,6 +788,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     patch:
       operationId: updateTeam
       tags: [teams]
@@ -804,6 +832,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope renames or archives; a lead of the team renames from the console session (R59.1)
+        viewer: unaffected
   /v1/teams/{teamId}/members/{memberId}:
     put:
       operationId: addTeamMember
@@ -812,8 +841,10 @@ paths:
       description: 'An admin needs the admin scope: a console sign-in within the last 15 minutes or an admin token (403
         recent-sign-in-required otherwise, ADR 0024). A lead of the team may add, promote or demote members of that team
         from the console session only, never with a token an agent holds (ADR 0042). The member must be an active person
-        and the team not archived (409 transition-not-allowed). Journaled team.member_added or team.role_changed
-        with the actor.'
+        and the team not archived (409 transition-not-allowed). A change to viewer that leaves the member no right to
+        work in some of the team''s projects needs a reason and moves their open work there to work_to as one handoff,
+        as removeTeamMember does (previewTeamMemberRemoval lists it; D200); demoting the last lead answers 409
+        last-lead. Journaled team.member_added or team.role_changed with the actor and, when work moved, the handoff.'
       parameters:
       - {$ref: '#/components/parameters/P_teamId'}
       - {$ref: '#/components/parameters/P_memberId'}
@@ -844,9 +875,11 @@ paths:
         consoleCsrf: []
       x-baton-problems:
       - last-lead
+      - reason-required
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope; or, in the console, a lead of the team
+        viewer: unaffected
     delete:
       operationId: removeTeamMember
       tags: [teams]
@@ -888,11 +921,12 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope; or, in the console, a lead of the team
+        viewer: unaffected
   /v1/teams/{teamId}/members/{memberId}:removal-preview:
     get:
       operationId: previewTeamMemberRemoval
       tags: [teams]
-      summary: 'A member''s open work that moves if they leave a team (R59.4)'
+      summary: 'A member''s open work that moves if they leave a team or become one of its viewers (R59.4, D200)'
       parameters:
       - {$ref: '#/components/parameters/P_teamId'}
       - {$ref: '#/components/parameters/P_memberId'}
@@ -916,6 +950,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: 'an admin, or a lead of the team'
+        viewer: unaffected
   /v1/members:
     get:
       operationId: listMembers
@@ -965,6 +1000,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/members/{memberId}:
     get:
       operationId: getMember
@@ -993,6 +1029,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     patch:
       operationId: updateMember
       tags: [members]
@@ -1031,6 +1068,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/members/{memberId}/work-profile:
     put:
       operationId: setMemberWork
@@ -1080,6 +1118,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the person; for capacity also a lead of a team they belong to; never through a token an agent holds (403 person-required)
+        viewer: unaffected
   /v1/members/{memberId}/away-periods:
     get:
       operationId: listAwayPeriods
@@ -1122,6 +1161,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     post:
       operationId: addAwayPeriod
       tags: [members]
@@ -1162,6 +1202,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the person or an admin; never through a token an agent holds (403 person-required)
+        viewer: unaffected
   /v1/members/{memberId}/away-periods/{awayPeriodId}:
     delete:
       operationId: removeAwayPeriod
@@ -1194,6 +1235,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the person or an admin; never through a token an agent holds (403 person-required)
+        viewer: unaffected
   /v1/members/{memberId}:deactivate:
     post:
       operationId: deactivateMember
@@ -1229,6 +1271,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/members/{memberId}:reactivate:
     post:
       operationId: reactivateMember
@@ -1259,6 +1302,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/members/{memberId}:merge-preview:
     get:
       operationId: previewMemberMerge
@@ -1291,6 +1335,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: admin
+        viewer: unaffected
   /v1/members/{memberId}:merge:
     post:
       operationId: mergeMember
@@ -1329,6 +1374,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/invitations:
     get:
       operationId: listInvitations
@@ -1360,6 +1406,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
     post:
       operationId: createInvitation
       tags: [members]
@@ -1393,6 +1440,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/invitations/{invitationId}:
     delete:
       operationId: deleteInvitation
@@ -1420,6 +1468,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/service-accounts:
     get:
       operationId: listServiceAccounts
@@ -1451,6 +1500,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
     post:
       operationId: createServiceAccount
       tags: [service-accounts]
@@ -1484,6 +1534,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/service-accounts/{serviceAccountId}:
     patch:
       operationId: updateServiceAccount
@@ -1523,6 +1574,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/service-accounts/{serviceAccountId}/tokens:
     post:
       operationId: createServiceAccountToken
@@ -1558,6 +1610,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin; needs the api_tokens surface
+        viewer: unaffected
   /v1/delegations:
     get:
       operationId: listDelegations
@@ -1589,6 +1642,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     post:
       operationId: createDelegation
       tags: [service-accounts]
@@ -1622,6 +1676,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the delegating member; needs the api_tokens surface
+        viewer: unaffected
   /v1/delegations/{delegationId}:revoke:
     post:
       operationId: revokeDelegation
@@ -1652,6 +1707,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the delegating member or an admin
+        viewer: unaffected
   /v1/delegations/{delegationId}/tokens:
     post:
       operationId: createDelegatedToken
@@ -1682,6 +1738,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the delegation's service account
+        viewer: unaffected
   /v1/agents:
     get:
       operationId: listAgents
@@ -1720,6 +1777,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/agents/{agentId}:
     patch:
       operationId: updateAgent
@@ -1766,6 +1824,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the agent's member; through a session or connector token, only its own calling agent
+        viewer: unaffected
   /v1/devices:
     get:
       operationId: listDevices
@@ -1810,6 +1869,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/devices/{deviceId}:
     get:
       operationId: getDevice
@@ -1838,6 +1898,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     patch:
       operationId: updateDevice
       tags: [devices]
@@ -1876,6 +1937,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the device's member
+        viewer: unaffected
   /v1/devices/{deviceId}:revoke:
     post:
       operationId: revokeDevice
@@ -1911,6 +1973,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the device's member or an admin
+        viewer: unaffected
   /v1/tokens:
     get:
       operationId: listTokens
@@ -1955,6 +2018,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/tokens/{tokenId}:revoke:
     post:
       operationId: revokeToken
@@ -1990,6 +2054,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the token's member or an admin
+        viewer: unaffected
   /v1/tokens/current:rotate:
     post:
       operationId: rotateToken
@@ -2023,6 +2088,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/connector-tokens:
     post:
       operationId: createConnectorToken
@@ -2060,6 +2126,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the member for themself; needs the claude_connectors surface
+        viewer: unaffected
       x-baton-problems: [surface-disabled]
   /v1/runner-environments:
     get:
@@ -2093,6 +2160,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
     post:
       operationId: createRunnerEnvironment
       tags: [devices]
@@ -2127,6 +2195,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/runner-environments/{environmentId}:
     patch:
       operationId: updateRunnerEnvironment
@@ -2167,6 +2236,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/projects:
     get:
       operationId: listProjects
@@ -2219,6 +2289,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createProject
       tags: [projects]
@@ -2254,6 +2325,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'an admin, or a lead of the owning team (R58.1); never through a token an agent holds (403 person-required)'
+        viewer: unaffected
   /v1/projects:resolve:
     get:
       operationId: resolveProject
@@ -2298,6 +2370,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/projects/{projectId}:
     get:
       operationId: getProject
@@ -2326,6 +2399,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     patch:
       operationId: updateProject
       tags: [projects]
@@ -2373,6 +2447,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'maintainer or admin; a change of team needs an admin, or a lead of both teams, with a reason and work_to (R58.3); never through a token an agent holds (403 person-required)'
+        viewer: refused
   /v1/projects/{projectId}:archive:
     post:
       operationId: archiveProject
@@ -2418,6 +2493,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
   /v1/projects/{projectId}:unarchive:
     post:
       operationId: unarchiveProject
@@ -2460,6 +2536,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
   /v1/projects/{projectId}:move-preview:
     get:
       operationId: previewProjectMove
@@ -2493,6 +2570,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: 'an admin, or a lead of both teams'
+        viewer: unaffected
   /v1/projects/{projectId}/milestones:
     get:
       operationId: listMilestones
@@ -2532,6 +2610,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createMilestone
       tags: [projects]
@@ -2572,6 +2651,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer or admin; never through a token an agent holds (403 person-required)
+        viewer: refused
   /v1/milestones/{milestoneId}:
     get:
       operationId: getMilestone
@@ -2599,6 +2679,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     patch:
       operationId: updateMilestone
       tags: [projects]
@@ -2640,6 +2721,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer or admin; never through a token an agent holds (403 person-required)
+        viewer: refused
   /v1/milestones/{milestoneId}/transitions:
     post:
       operationId: transitionMilestone
@@ -2685,6 +2767,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer or admin; never through a token an agent holds (403 person-required)
+        viewer: refused
   /v1/projects/{projectId}/sources:
     get:
       operationId: listBindings
@@ -2717,6 +2800,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: bindSource
       tags: [projects]
@@ -2751,6 +2835,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
       x-baton-problems: [binding-overlap]
   /v1/projects/{projectId}/sources/{bindingId}:
     delete:
@@ -2780,6 +2865,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
   /v1/projects/{projectId}/grants:
     get:
       operationId: listProjectGrants
@@ -2812,11 +2898,17 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/projects/{projectId}/grants/{memberId}:
     put:
       operationId: putProjectGrant
       tags: [projects]
-      summary: Grant contributor or maintainer rights to a member outside the team (OQ-18)
+      summary: Grant viewer, contributor or maintainer rights to a member outside the team (OQ-18, D200)
+      description: 'The reason is kept with the grant (ProjectGrant.reason). A grant never lowers the role the member
+        holds through the owning team. A change to viewer that leaves the member no right to work in the project moves
+        their open work as one handoff to work_to, as revokeProjectGrant does (previewProjectGrantRevoke lists it; D201);
+        a change that moves work is never made through a token an agent holds (403 person-required). Journaled
+        project.grant_set with the role and, when work moved, the handoff.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/P_memberId'}
@@ -2845,13 +2937,21 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - person-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
     delete:
       operationId: deleteProjectGrant
       tags: [projects]
-      summary: Remove a project grant
+      summary: Remove a project grant that leaves no open work behind
+      description: 'Kept for grants whose removal moves no work (D201): when the member would keep open work in the
+        project without the right to work in it (items they are responsible for, item locks, claims, runs they own,
+        steps they hold in other people''s runs), it answers 409 work-in-flight with that work in blocking and changes
+        nothing; revokeProjectGrant takes a reason and work_to and hands the work over. Journaled
+        project.grant_removed.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/P_memberId'}
@@ -2872,9 +2972,90 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - work-in-flight
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
+  /v1/projects/{projectId}/grants/{memberId}:revoke:
+    post:
+      operationId: revokeProjectGrant
+      tags: [projects]
+      summary: Revoke a project grant and hand over the member's open work (D201)
+      description: 'A reason of 10 to 500 characters (422 reason-required). When the member keeps no right to work in
+        the project (no role through the owning team), their open work there moves as one handoff to work_to, as a
+        removal from a team does (R59.4, D146): items they are responsible for with their locks, claims and parked
+        claims, and the runs they own; the steps they hold in other people''s runs are reassigned to work_to and their
+        open take requests there are withdrawn (D190). previewProjectGrantRevoke lists that work. work_to is an active
+        person who may work in the project and not the member (422 validation otherwise); it defaults to the caller.
+        keep_viewer leaves the member a viewer grant, so they still see the project. A maintainer or an admin, from
+        the console or the CLI outside an agent session; never through a token an agent holds (403 person-required).
+        Journaled project.grant_removed (or project.grant_set with role viewer) with the handoff; the reason in
+        texts.'
+      parameters:
+      - {$ref: '#/components/parameters/P_projectId'}
+      - {$ref: '#/components/parameters/P_memberId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectGrantRevoke'}
+      responses:
+        '204':
+          description: Success
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - reason-required
+      - person-required
+      x-baton-authorization:
+        scopes: [work]
+        roles: maintainer or admin; never through a token an agent holds (403 person-required)
+        viewer: refused
+  /v1/projects/{projectId}/grants/{memberId}:revoke-preview:
+    get:
+      operationId: previewProjectGrantRevoke
+      tags: [projects]
+      summary: 'A member''s open work that moves if their project grant is revoked or lowered to viewer (D201)'
+      description: 'Changes nothing. people is empty when the member keeps a right to work in the project through the
+        owning team, or has no open work there.'
+      parameters:
+      - {$ref: '#/components/parameters/P_projectId'}
+      - {$ref: '#/components/parameters/P_memberId'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkToHandOver'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: maintainer or admin
+        viewer: refused
   /v1/projects/{projectId}/note:
     get:
       operationId: getNote
@@ -2911,6 +3092,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/projects/{projectId}/note/sections/{section}:
     put:
       operationId: updateNoteSection
@@ -2951,6 +3133,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/projects/{projectId}/policy:
     get:
       operationId: getProjectPolicy
@@ -2981,6 +3164,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     put:
       operationId: putProjectPolicy
       tags: [projects]
@@ -3025,6 +3209,7 @@ paths:
         scopes: [read]
         roles: an admin with the admin scope; or, in the console with a sign-in under 15 minutes, a maintainer of the
           project
+        viewer: refused
   /v1/projects/{projectId}/policy/versions:
     get:
       operationId: listPolicyVersions
@@ -3057,6 +3242,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/policy-defaults:
     get:
       operationId: getPolicyDefaults
@@ -3086,6 +3272,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     put:
       operationId: putPolicyDefaults
       tags: [projects]
@@ -3124,6 +3311,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/projects/{projectId}/delivery-policy:
     get:
       operationId: getDeliveryPolicy
@@ -3153,6 +3341,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     put:
       operationId: putDeliveryPolicy
       tags: [projects]
@@ -3193,6 +3382,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+        viewer: refused
   /v1/projects/{projectId}/claims-map:
     get:
       operationId: getClaimsMap
@@ -3241,6 +3431,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/projects/{projectId}/reconcile:
     get:
       operationId: getReconcileReport
@@ -3263,6 +3454,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: applyReconcile
       tags: [projects]
@@ -3297,6 +3489,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/merges:
     post:
       operationId: reportMerge
@@ -3331,6 +3524,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor or a service with scope
+        viewer: refused
   /v1/operations:
     post:
       operationId: reportOperation
@@ -3362,6 +3556,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/initiatives:
     get:
       operationId: listInitiatives
@@ -3399,6 +3594,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createInitiative
       tags: [initiatives]
@@ -3432,6 +3628,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of every listed project
+        viewer: refused
   /v1/initiatives/{initiativeId}:
     get:
       operationId: getInitiative
@@ -3460,6 +3657,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     patch:
       operationId: updateInitiative
       tags: [initiatives]
@@ -3498,6 +3696,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/projects:
     post:
       operationId: joinInitiative
@@ -3533,6 +3732,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project and of the joining project
+        viewer: refused
   /v1/initiatives/{initiativeId}/projects/{projectId}:
     delete:
       operationId: leaveInitiative
@@ -3561,6 +3761,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: maintainer of that project
+        viewer: refused
   /v1/initiatives/{initiativeId}/workstreams/{projectId}:
     put:
       operationId: putWorkstream
@@ -3601,6 +3802,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/sections/{section}:
     put:
       operationId: updateInitiativeSection
@@ -3643,6 +3845,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/contracts:
     post:
       operationId: createInitiativeContract
@@ -3678,6 +3881,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/contracts/{contractId}:
     put:
       operationId: updateInitiativeContract
@@ -3718,6 +3922,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/risks:
     post:
       operationId: createRisk
@@ -3753,6 +3958,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/risks/{riskId}:
     put:
       operationId: updateRisk
@@ -3793,6 +3999,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/initiatives/{initiativeId}/delivery-policy:
     get:
       operationId: getInitiativeDeliveryPolicy
@@ -3822,6 +4029,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     put:
       operationId: putInitiativeDeliveryPolicy
       tags: [initiatives]
@@ -3861,6 +4069,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor of a member project
+        viewer: refused
   /v1/items:
     get:
       operationId: listItems
@@ -4027,6 +4236,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createItem
       tags: [items]
@@ -4060,6 +4270,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/items/{itemId}:
     get:
       operationId: getItem
@@ -4088,6 +4299,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     patch:
       operationId: updateItem
       tags: [items]
@@ -4127,6 +4339,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor; refused while another member holds the lock except labels and links (R24.4)
+        viewer: refused
       x-baton-problems: [reason-required, item-locked, person-confirmation-required]
   /v1/items/{itemId}/transitions:
     post:
@@ -4163,6 +4376,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: as the work item state machine says
+        viewer: refused
       x-baton-problems: [transition-not-allowed, criteria-unchecked, children-open, item-locked, reason-required]
   /v1/items/{itemId}:delegate:
     post:
@@ -4204,6 +4418,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'the lock holder, the responsible, the plan''s owner, the accountable, a maintainer or an admin (R54.4, R54.8); an agent as ADR 0044 decision 7 says'
+        viewer: refused
   /v1/items/{itemId}:assign:
     post:
       operationId: assignItem
@@ -4257,6 +4472,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: as R54.4 says; an agent as ADR 0044 decision 7 says
+        viewer: refused
   /v1/items/{itemId}:take:
     post:
       operationId: takeItem
@@ -4306,6 +4522,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: a member who may work in the project; an agent for itself or its person
+        viewer: refused
   /v1/items/{itemId}:move:
     post:
       operationId: moveItem
@@ -4358,6 +4575,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'as the item''s transitions and R54.4 allow; an agent as ADR 0044 decision 7 says'
+        viewer: refused
   /v1/items/{itemId}/lock:renew:
     post:
       operationId: renewItemLock
@@ -4393,6 +4611,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'the lock holder, or their agent'
+        viewer: refused
   /v1/items/{itemId}/changelog:
     get:
       operationId: listItemChangelog
@@ -4425,6 +4644,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/items/{itemId}/dependencies:
     get:
       operationId: listDependencies
@@ -4462,6 +4682,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: addDependency
       tags: [items]
@@ -4496,6 +4717,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
       x-baton-problems: [dependency-cycle]
   /v1/items/{itemId}/dependencies/{blockerId}:
     delete:
@@ -4525,6 +4747,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/items/{itemId}/children:
     get:
       operationId: listChildren
@@ -4557,6 +4780,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/items/{itemId}/comments:
     get:
       operationId: listComments
@@ -4589,6 +4813,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createComment
       tags: [items]
@@ -4623,6 +4848,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/comments/{commentId}:
     patch:
       operationId: updateComment
@@ -4662,6 +4888,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the author
+        viewer: refused
     delete:
       operationId: deleteComment
       tags: [items]
@@ -4688,6 +4915,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the author or a maintainer
+        viewer: refused
   /v1/items/{itemId}/watchers/me:
     put:
       operationId: watchItem
@@ -4717,6 +4945,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: reads
     delete:
       operationId: unwatchItem
       tags: [items]
@@ -4743,6 +4972,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: reads
   /v1/labels:
     get:
       operationId: listLabels
@@ -4774,6 +5004,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createLabel
       tags: [items]
@@ -4807,6 +5038,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/board:
     get:
       operationId: getBoard
@@ -4991,6 +5223,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/board/cards:
     get:
       operationId: listBoardCards
@@ -5150,6 +5383,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/board/limits:
     put:
       operationId: putBoardLimits
@@ -5211,6 +5445,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'project maintainers, the plan''s owner or the team''s leads; never through a token an agent holds (403 person-required)'
+        viewer: refused
   /v1/plans:
     get:
       operationId: listPlans
@@ -5273,6 +5508,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createPlan
       tags: [plans]
@@ -5309,6 +5545,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: contributor
+        viewer: refused
   /v1/plans/{planId}:
     get:
       operationId: getPlan
@@ -5342,6 +5579,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/plans/{planId}/revisions:
     post:
       operationId: revisePlan
@@ -5381,6 +5619,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: contributor
+        viewer: refused
     get:
       operationId: listPlanRevisions
       tags: [plans]
@@ -5411,6 +5650,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/plans/{planId}/work:
     get:
       operationId: getPlanWork
@@ -5452,6 +5692,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: addPlanWork
       tags: [plans]
@@ -5494,6 +5735,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: 'the plan''s owner, a maintainer or an admin; never through a token an agent holds (403 person-required)'
+        viewer: refused
   /v1/plans/{planId}/work:remove:
     post:
       operationId: removePlanWork
@@ -5534,6 +5776,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: 'the plan''s owner, a maintainer or an admin; never through a token an agent holds (403 person-required)'
+        viewer: refused
   /v1/plans/{planId}/settings:
     patch:
       operationId: updatePlanSettings
@@ -5581,6 +5824,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: 'the plan''s owner, a maintainer or an admin; an owner change never through a token an agent holds'
+        viewer: refused
   /v1/plans/{planId}/distribution:
     get:
       operationId: previewDistribution
@@ -5628,6 +5872,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: applyDistribution
       tags: [plans]
@@ -5678,6 +5923,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'the plan''s owner, a maintainer or an admin; an agent as ADR 0044 decision 7 says'
+        viewer: refused
   /v1/plans/{planId}:approve:
     post:
       operationId: approvePlan
@@ -5713,6 +5959,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: per policy; not the last reviser's member
+        viewer: refused
       x-baton-problems: [self-approval]
   /v1/plans/{planId}:supersede:
     post:
@@ -5751,6 +5998,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: maintainer
+        viewer: refused
   /v1/plans/{planId}/anchors:
     get:
       operationId: listPlanAnchors
@@ -5782,6 +6030,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/plans/{planId}:verify-body:
     post:
       operationId: verifyPlanBody
@@ -5817,6 +6066,7 @@ paths:
       x-baton-authorization:
         scopes: [plans]
         roles: any member who may see the resource
+        viewer: reads
   /v1/sessions:
     get:
       operationId: listSessions
@@ -5884,13 +6134,17 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource; admin or auditor with a reason to filter by another member (D51)
+        viewer: reads
       x-baton-problems: [reason-required]
     post:
       operationId: startSession
       tags: [sessions]
       summary: Start or resume a session; returns the session token once and the briefing (UC-2)
       description: A device token (or runner or delegated token) authenticates the start. A known live (device, host kind,
-        host session id) resumes the same session (200).
+        host session id) resumes the same session (200). A viewer's session reads only (D200, ADR 0048); it holds no
+        claims and starts no runs or lanes; an edit intent from it claims nothing and answers as a refused claim does
+        (deny where the policy enforces, warn where it advises, with "You view this project, so you cannot claim in
+        it.").
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -5928,6 +6182,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: any member who may see the resource
+        viewer: reads
   /v1/sessions/{sessionId}:
     get:
       operationId: getSession
@@ -5960,6 +6215,7 @@ paths:
         scopes: [read]
         roles: any member who may see the resource; admin or auditor with a reason for another member's session ended more
           than 24 hours ago (D51)
+        viewer: reads
       x-baton-problems: [reason-required]
   /v1/sessions/{sessionId}/events:
     post:
@@ -5996,6 +6252,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the session
+        viewer: reads
   /v1/sessions/{sessionId}/heartbeat:
     post:
       operationId: heartbeatSession
@@ -6028,6 +6285,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the session
+        viewer: reads
   /v1/sessions/{sessionId}:end:
     post:
       operationId: endSession
@@ -6060,6 +6318,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the session, its member, or an admin with a reason
+        viewer: reads
   /v1/sessions/{sessionId}/briefing:
     get:
       operationId: getBriefing
@@ -6087,6 +6346,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the session or its member
+        viewer: reads
   /v1/sessions/{sessionId}/lanes:
     post:
       operationId: startLane
@@ -6122,6 +6382,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the session
+        viewer: refused
   /v1/sessions/{sessionId}/lanes/{laneId}:end:
     post:
       operationId: endLane
@@ -6158,6 +6419,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the session
+        viewer: refused
   /v1/sessions/{sessionId}/status:
     post:
       operationId: postStatusBlock
@@ -6193,6 +6455,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the session
+        viewer: refused
   /v1/session-log:
     get:
       operationId: listSessionLog
@@ -6249,6 +6512,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: writeSessionLogLine
       tags: [sessions]
@@ -6282,6 +6546,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/presence:
     get:
       operationId: getPresence
@@ -6323,6 +6588,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/replay:
     post:
       operationId: replaySession
@@ -6353,6 +6619,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the device
+        viewer: reads
   /v1/git-events:
     post:
       operationId: postGitEvent
@@ -6387,6 +6654,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: any member who may see the resource
+        viewer: refused
   /v1/activities:
     get:
       operationId: listActivities
@@ -6438,6 +6706,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: startActivity
       tags: [activities]
@@ -6471,6 +6740,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: contributor's session
+        viewer: refused
   /v1/activities/{activityId}:
     get:
       operationId: getActivity
@@ -6498,6 +6768,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/activities/{activityId}/transitions:
     post:
       operationId: transitionActivity
@@ -6533,6 +6804,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: the session; an admin to abandon
+        viewer: refused
       x-baton-problems: [transition-not-allowed]
   /v1/runs:
     get:
@@ -6609,6 +6881,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: startRun
       tags: [runs]
@@ -6642,6 +6915,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the session
+        viewer: refused
   /v1/runs/{runId}:
     get:
       operationId: getRun
@@ -6670,6 +6944,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/runs/{runId}:end:
     post:
       operationId: endRun
@@ -6705,6 +6980,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the run's owner
+        viewer: refused
       x-baton-problems: [transition-not-allowed, reason-required]
   /v1/runs/{runId}:carry:
     post:
@@ -6744,6 +7020,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the run's member
+        viewer: refused
   /v1/runs/{runId}/notes:
     post:
       operationId: postRunNote
@@ -6776,6 +7053,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the run's session or lanes
+        viewer: refused
   /v1/runs/{runId}/steps:
     post:
       operationId: addSteps
@@ -6815,6 +7093,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the run's owner
+        viewer: refused
   /v1/runs/{runId}/steps/{stepId}:
     patch:
       operationId: updateStep
@@ -6861,6 +7140,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'as R54.4 says for the assignee fields (the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin); the run''s owner for the rest; an agent as ADR 0044 decision 7 says'
+        viewer: refused
   /v1/runs/{runId}/steps/{stepId}/transitions:
     post:
       operationId: transitionStep
@@ -6897,6 +7177,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'assignee or run owner; review_pass: the approver of the kind of work'
+        viewer: refused
       x-baton-problems: [transition-not-allowed, reason-required]
   /v1/runs/{runId}/steps/{stepId}:approve:
     post:
@@ -6948,6 +7229,7 @@ paths:
         scopes: [ledger]
         roles: a member the step's approvals name (their project role on the run's project, or the run's starter for
           requester), never a producer of what it approves
+        viewer: refused
       x-baton-problems: [self-approval, transition-not-allowed]
   /v1/runs/{runId}/steps/{stepId}:assign:
     post:
@@ -7001,6 +7283,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: as R54.4 says; an agent as ADR 0044 decision 7 says
+        viewer: refused
   /v1/runs/{runId}/steps/{stepId}:take:
     post:
       operationId: takeStep
@@ -7046,6 +7329,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: 'a member who may work in the run''s project; an agent for itself or its person'
+        viewer: refused
   /v1/runs/{runId}/messages:
     get:
       operationId: listRunMessages
@@ -7089,6 +7373,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: sendRunMessage
       tags: [runs]
@@ -7123,6 +7408,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/messages/{messageId}:ack:
     post:
       operationId: ackRunMessage
@@ -7153,6 +7439,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the receiver
+        viewer: refused
   /v1/calibration:
     get:
       operationId: getCalibration
@@ -7187,6 +7474,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/decisions:
     get:
       operationId: listDecisions
@@ -7243,6 +7531,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createDecision
       tags: [runs]
@@ -7276,6 +7565,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/decisions/{decisionId}:
     get:
       operationId: getDecision
@@ -7304,6 +7594,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/decisions/{decisionId}:decide:
     post:
       operationId: decide
@@ -7343,6 +7634,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: 'the addressee; auto decisions: their asker''s member'
+        viewer: refused
   /v1/decisions/{decisionId}:withdraw:
     post:
       operationId: withdrawDecision
@@ -7378,6 +7670,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the asker or the run owner
+        viewer: refused
   /v1/claims:
     get:
       operationId: listClaims
@@ -7459,6 +7752,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createClaim
       tags: [claims]
@@ -7494,6 +7788,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: contributor's session; root patterns need a maintainer in enforce projects (R8.9)
+        viewer: refused
       x-baton-problems: [claim-conflict, queue-full, invalid-pattern, too-many-patterns, root-claim-needs-maintainer, archived-project]
   /v1/claims/{claimId}:
     get:
@@ -7523,6 +7818,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/claims/{claimId}/queue:
     get:
       operationId: getClaimQueue
@@ -7558,6 +7854,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/claims/{claimId}:renew:
     post:
       operationId: renewClaim
@@ -7593,6 +7890,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the holder
+        viewer: refused
       x-baton-problems: [claim-no-longer-held]
   /v1/claims/{claimId}:release:
     post:
@@ -7629,6 +7927,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the holder or its member
+        viewer: unaffected
       x-baton-problems: [claim-no-longer-held]
   /v1/claims/{claimId}:withdraw:
     post:
@@ -7665,6 +7964,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the waiting session or its member
+        viewer: unaffected
   /v1/claims/{claimId}:break:
     post:
       operationId: breakClaim
@@ -7700,6 +8000,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: maintainer of the claim's project or admin
+        viewer: refused
       x-baton-problems: [confirmation-required]
   /v1/checks:
     post:
@@ -7734,6 +8035,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource; claims as well when auto_claim is set
+        viewer: reads
       x-baton-problems: [too-many-paths, invalid-path]
   /v1/results:
     get:
@@ -7809,6 +8111,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: recordResult
       tags: [results]
@@ -7842,6 +8145,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: the producing session, a git hook, or a service with scope
+        viewer: refused
   /v1/results/{resultId}:
     get:
       operationId: getResult
@@ -7870,6 +8174,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/results/{resultId}/checks:
     post:
       operationId: recordCheck
@@ -7905,6 +8210,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: any member who may see the resource
+        viewer: refused
   /v1/results/{resultId}:approve:
     post:
       operationId: approveResult
@@ -7943,6 +8249,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: approver per policy, never the producing member or session
+        viewer: refused
       x-baton-problems: [self-approval, transition-not-allowed, stale-version]
   /v1/results/{resultId}:reject:
     post:
@@ -7981,6 +8288,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: approver per policy
+        viewer: refused
       x-baton-problems: [self-approval, reason-required]
   /v1/trace:
     get:
@@ -8046,6 +8354,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/trace/links:
     post:
       operationId: createTraceLink
@@ -8080,6 +8389,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: contributor
+        viewer: refused
   /v1/accounting/time:
     get:
       operationId: accountingTime
@@ -8136,6 +8446,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/accounting/estimates:
     get:
       operationId: accountingEstimates
@@ -8187,6 +8498,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/accounting/export:
     get:
       operationId: accountingExport
@@ -8238,6 +8550,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/handoffs:
     get:
       operationId: listHandoffs
@@ -8293,6 +8606,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createHandoff
       tags: [handoffs]
@@ -8326,6 +8640,7 @@ paths:
       x-baton-authorization:
         scopes: [handoffs]
         roles: the sender (own claims and work; a lead for a team)
+        viewer: refused
       x-baton-problems: [carried-elsewhere, claim-no-longer-held]
   /v1/handoffs/{handoffId}:
     get:
@@ -8361,6 +8676,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the sender, the receiver and the decider; an admin or auditor in the console with a reason (D135)
+        viewer: unaffected
   /v1/handoffs/{handoffId}:acknowledge:
     post:
       operationId: acknowledgeHandoff
@@ -8391,6 +8707,7 @@ paths:
       x-baton-authorization:
         scopes: [handoffs]
         roles: the receiver
+        viewer: refused
   /v1/handoffs/{handoffId}:accept:
     post:
       operationId: acceptHandoff
@@ -8425,7 +8742,8 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [handoffs]
-        roles: the receiver (any member of a receiving team)
+        roles: the receiver (any member or lead of a receiving team; never a viewer of the project, D200)
+        viewer: refused
       x-baton-problems: [already-accepted, transition-not-allowed, session-not-eligible]
   /v1/handoffs/{handoffId}:decline:
     post:
@@ -8462,6 +8780,7 @@ paths:
       x-baton-authorization:
         scopes: [handoffs]
         roles: the receiver
+        viewer: unaffected
   /v1/handoffs/{handoffId}:withdraw:
     post:
       operationId: withdrawHandoff
@@ -8497,6 +8816,7 @@ paths:
       x-baton-authorization:
         scopes: [handoffs]
         roles: the sender or an admin
+        viewer: unaffected
   /v1/handoffs/{handoffId}:dismiss:
     post:
       operationId: dismissHandoff
@@ -8527,6 +8847,7 @@ paths:
       x-baton-authorization:
         scopes: [handoffs]
         roles: the receiver
+        viewer: unaffected
   /v1/requests:
     get:
       operationId: listRequests
@@ -8578,6 +8899,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createRequest
       tags: [requests]
@@ -8611,6 +8933,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: any member who may see the resource
+        viewer: refused
   /v1/requests/{requestId}:
     get:
       operationId: getRequest
@@ -8639,6 +8962,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/requests/{requestId}:answer:
     post:
       operationId: answerRequest
@@ -8686,6 +9010,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
+        viewer: refused
       x-baton-problems: [transition-not-allowed, self-approval, session-not-eligible, reason-required, person-required, work-in-progress, person-confirmation-required]
   /v1/requests/{requestId}:decline:
     post:
@@ -8724,6 +9049,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
+        viewer: unaffected
   /v1/requests/{requestId}:withdraw:
     post:
       operationId: withdrawRequest
@@ -8759,6 +9085,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: the sender
+        viewer: unaffected
   /v1/inbox:
     get:
       operationId: listInbox
@@ -8806,6 +9133,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/inbox/{inboxItemId}:done:
     post:
       operationId: markInboxDone
@@ -8833,6 +9161,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: its member
+        viewer: unaffected
   /v1/inbox/{inboxItemId}:take:
     post:
       operationId: takeInboxItem
@@ -8869,7 +9198,9 @@ paths:
       x-baton-problems: [person-confirmation-required]
       x-baton-authorization:
         scopes: [inbox]
-        roles: 'a member of the team, or an agent of one for itself or its person (R37.1, D151)'
+        roles: 'a member or lead of the team, never a team viewer, or an agent of one for itself or its person (R37.1,
+          D151, D200)'
+        viewer: refused
   /v1/assignments:
     get:
       operationId: listAssignments
@@ -8937,6 +9268,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/lessons:
     get:
       operationId: listLessons
@@ -9035,6 +9367,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: createLesson
       tags: [lessons]
@@ -9068,6 +9401,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/lessons/{lessonId}:
     get:
       operationId: getLesson
@@ -9096,6 +9430,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     patch:
       operationId: updateLesson
       tags: [lessons]
@@ -9134,6 +9469,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/lessons/{lessonId}:recur:
     post:
       operationId: recurLesson
@@ -9169,6 +9505,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/lessons/{lessonId}:supersede:
     post:
       operationId: supersedeLesson
@@ -9204,6 +9541,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/lessons/{lessonId}:retire:
     post:
       operationId: retireLesson
@@ -9239,6 +9577,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/lessons/{lessonId}:confirm:
     post:
       operationId: confirmLesson
@@ -9282,6 +9621,7 @@ paths:
         scopes: [work]
         roles: contributor or maintainer of the lesson's project, its author included, in the console (R29.10; not viewers,
           auditors or agents)
+        viewer: refused
   /v1/lessons:confirm:
     post:
       operationId: confirmLessons
@@ -9320,6 +9660,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor or maintainer of the project, in the console (R29.10; not viewers, auditors or agents)
+        viewer: refused
       x-baton-problems: [selection-changed]
   /v1/lessons:merge:
     post:
@@ -9355,6 +9696,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+        viewer: refused
   /v1/lessons:recall:
     post:
       operationId: recallLessons
@@ -9385,6 +9727,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/journal/entries:
     get:
       operationId: listJournalEntries
@@ -9514,6 +9857,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:read']
         roles: any member who may see the resource; admin or auditor with a reason to filter by another member (D51)
+        viewer: reads
       x-baton-problems: [reason-required]
   /v1/journal/entries/{entryId}:
     get:
@@ -9542,6 +9886,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:read']
         roles: any member who may see the resource
+        viewer: reads
   /v1/journal/chains:
     get:
       operationId: listChains
@@ -9574,6 +9919,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:read']
         roles: any member who may see the resource
+        viewer: reads
   /v1/journal/chains/{chainId}/checkpoints:
     get:
       operationId: listCheckpoints
@@ -9606,6 +9952,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:read']
         roles: any member who may see the resource
+        viewer: reads
   /v1/journal/verifications:
     post:
       operationId: verifyJournal
@@ -9636,6 +9983,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:read']
         roles: any member who may see the resource
+        viewer: reads
   /v1/journal/export:
     get:
       operationId: exportJournal
@@ -9683,6 +10031,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:export']
         roles: any member who may see the resource
+        viewer: reads
   /v1/stream:
     get:
       operationId: streamEvents
@@ -9734,6 +10083,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/search:
     get:
       operationId: search
@@ -9779,6 +10129,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/reports/who:
     get:
       operationId: reportWho
@@ -9830,6 +10181,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/reports/team:
     get:
       operationId: reportTeam
@@ -9873,6 +10225,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/reports/project-overview:
     get:
       operationId: reportProjectOverview
@@ -9914,6 +10267,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/reports/standup:
     get:
       operationId: reportStandup
@@ -9975,6 +10329,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/reports/project:
     get:
       operationId: reportProject
@@ -10029,6 +10384,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/reports/overview:
     get:
       operationId: reportOverview
@@ -10064,6 +10420,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/imports:
     get:
       operationId: listImports
@@ -10095,6 +10452,7 @@ paths:
       x-baton-authorization:
         scopes: [import]
         roles: any member who may see the resource
+        viewer: unaffected
     post:
       operationId: createImport
       tags: [imports]
@@ -10128,6 +10486,7 @@ paths:
       x-baton-authorization:
         scopes: [import]
         roles: admin, or a member importing their own data
+        viewer: unaffected
   /v1/imports/{importId}:
     get:
       operationId: getImport
@@ -10155,6 +10514,7 @@ paths:
       x-baton-authorization:
         scopes: [import]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/imports/{importId}/batches:
     post:
       operationId: importBatch
@@ -10190,6 +10550,7 @@ paths:
       x-baton-authorization:
         scopes: [import]
         roles: any member who may see the resource
+        viewer: refused
       x-baton-problems: [import-chain-broken]
   /v1/imports/{importId}:complete:
     post:
@@ -10221,6 +10582,7 @@ paths:
       x-baton-authorization:
         scopes: [import]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/data-requests:
     get:
       operationId: listDataRequests
@@ -10252,6 +10614,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     post:
       operationId: createDataRequest
       tags: [data-requests]
@@ -10285,6 +10648,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the member for their own data; admins for anyone
+        viewer: unaffected
   /v1/data-requests/{dataRequestId}:
     get:
       operationId: getDataRequest
@@ -10312,6 +10676,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
   /v1/data-requests/{dataRequestId}:approve:
     post:
       operationId: approveDataRequest
@@ -10353,6 +10718,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
       x-baton-problems: [legal-hold]
   /v1/data-requests/{dataRequestId}:link:
     post:
@@ -10387,6 +10753,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the member whose data it is (admins included only for their own)
+        viewer: unaffected
   /v1/data-requests/{dataRequestId}/artifact:
     get:
       operationId: downloadDataRequestArtifact
@@ -10418,6 +10785,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: the member whose data it is
+        viewer: unaffected
   /v1/schemas:
     get:
       operationId: listSchemas
@@ -10481,6 +10849,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any authenticated client; project documents to members who may see the project
+        viewer: reads
   /v1/schemas/{kind}/{name}/versions:
     post:
       operationId: publishSchemaVersion
@@ -10526,6 +10895,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope; for a project playbook, a maintainer of the project in the console
+        viewer: refused
     get:
       operationId: listSchemaVersions
       tags: [schemas]
@@ -10564,6 +10934,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any authenticated client; project documents to members who may see the project
+        viewer: reads
   /v1/schemas/{kind}/{name}/versions/{version}:
     get:
       operationId: getSchemaVersion
@@ -10603,6 +10974,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any authenticated client; project documents to members who may see the project
+        viewer: reads
   /v1/schemas/{kind}/{name}/versions/{version}:withdraw:
     post:
       operationId: withdrawSchemaVersion
@@ -10647,6 +11019,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope; for a project playbook, a maintainer of the project in the console
+        viewer: refused
   /v1/schemas:validate:
     post:
       operationId: validateAgainstSchema
@@ -10678,6 +11051,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any authenticated client
+        viewer: unaffected
   /v1/item-types:
     get:
       operationId: listItemTypes
@@ -10713,6 +11087,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     post:
       operationId: createItemType
       tags: [item-types]
@@ -10749,6 +11124,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/item-types/{typeKey}:
     get:
       operationId: getItemType
@@ -10777,6 +11153,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: unaffected
     patch:
       operationId: updateItemType
       tags: [item-types]
@@ -10818,6 +11195,7 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+        viewer: unaffected
   /v1/items/{itemId}:move-template:
     post:
       operationId: moveItemTemplate
@@ -10859,6 +11237,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/playbooks:
     get:
       operationId: listPlaybooks
@@ -10902,6 +11281,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/playbooks/{namespace}/{name}:
     get:
       operationId: getPlaybook
@@ -10934,6 +11314,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/playbooks/{namespace}/{name}:start:
     post:
       operationId: startPlaybookRun
@@ -10978,6 +11359,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/runs/{runId}/steps/{stepId}/checkpoints:
     post:
       operationId: postCheckpoint
@@ -11016,6 +11398,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: the step's assignee or the run's owner
+        viewer: refused
     get:
       operationId: listStepCheckpoints
       tags: [runs]
@@ -11048,6 +11431,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/runs/{runId}/steps/{stepId}:resume:
     post:
       operationId: resumeStep
@@ -11084,6 +11468,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: a live session of the step's assignee in the run's project
+        viewer: refused
   /v1/runs/{runId}/steps/{stepId}:reassign:
     post:
       operationId: reassignStep
@@ -11125,6 +11510,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: 'the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin (R54.4, R52.8); an agent as ADR 0044 decision 7 says'
+        viewer: refused
   /v1/activities/{activityId}/checkpoints:
     post:
       operationId: postActivityCheckpoint
@@ -11160,6 +11546,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: the session
+        viewer: refused
   /v1/findings:
     get:
       operationId: listFindings
@@ -11228,6 +11615,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: recordFinding
       tags: [findings]
@@ -11267,6 +11655,7 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: contributor
+        viewer: refused
   /v1/findings/{resultId}:
     get:
       operationId: getFinding
@@ -11295,6 +11684,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
   /v1/sources/{sourceId}/corpus-entries:
     get:
       operationId: listCorpusEntries
@@ -11331,6 +11721,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: addCorpusEntry
       tags: [projects]
@@ -11366,6 +11757,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/sources/{sourceId}/corpus-entries/{corpusEntryId}:
     delete:
       operationId: removeCorpusEntry
@@ -11390,6 +11782,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/sources/{sourceId}/document-aliases:
     get:
       operationId: listDocumentAliases
@@ -11422,6 +11815,7 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+        viewer: reads
     post:
       operationId: reportDocumentAlias
       tags: [projects]
@@ -11459,6 +11853,7 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+        viewer: refused
   /v1/watch/events:
     post:
       operationId: postWatchEvents
@@ -11492,6 +11887,7 @@ paths:
       x-baton-authorization:
         scopes: [claims]
         roles: the device's member, on folder sources of projects they contribute to
+        viewer: refused
   /v1/journal/state-verifications:
     post:
       operationId: verifyState
@@ -11531,6 +11927,7 @@ paths:
       x-baton-authorization:
         scopes: ['journal:read']
         roles: admin or auditor
+        viewer: unaffected
 components:
   securitySchemes:
     batonToken: {type: http, scheme: bearer, bearerFormat: btn_<dev|ses|run|del|svc|con|adm>_<43 base62>_<6 check>, description: 'baton-issued
@@ -12013,7 +12410,7 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
     Forbidden:
-      description: 'Authenticated but not allowed: role, project role, scope or surface (forbidden, surface-disabled, root-claim-needs-maintainer,
+      description: 'Authenticated but not allowed: role, project role (a viewer''s write, D200), scope or surface (forbidden, surface-disabled, root-claim-needs-maintainer,
         self-approval: the approver is the member the work was done for, or its producing session (R33.6), insufficient-scope,
         recent-sign-in-required: an admin operation from a console session signed in more than 15 minutes ago; sign in
         again with consoleLogin step_up=true and repeat the call, ADR 0024)'
@@ -13022,9 +13419,7 @@ components:
         at: {type: string, format: date-time}
         attribution: {$ref: '#/components/schemas/Attribution'}
         type: {type: string}
-        change:
-          type: object
-          properties: {}
+        change: {$ref: '#/components/schemas/ChangelogChange'}
         reason:
           anyOf:
           - {$ref: '#/components/schemas/AuthoredText'}
@@ -13043,6 +13438,62 @@ components:
           examples: [jre_01jfb0q4z6x8n2m4k6h8g0f2d4]
       required: [at, attribution, type, change, entry]
       additionalProperties: false
+    ChangelogChange:
+      type: object
+      properties:
+        version:
+          type: [integer, 'null']
+          description: The item's version after the change
+        event:
+          type: string
+          description: 'item.transitioned: the state machine event, or the system''s (lock_expired, merged, reconcile,
+            delegate)'
+        from:
+          type: string
+          description: 'item.transitioned: the state before'
+        to:
+          type: string
+          description: 'item.transitioned: the state after'
+        changed:
+          type: array
+          items: {type: string}
+          description: 'item.changed: the names of the fields that changed'
+        via:
+          type: [string, 'null']
+          enum: [assign, update, delegate, take, team_take, board, distribution, hand_back, handoff, null]
+          description: 'item.assigned, item.delegated: the path of the change (null reads as update); item.transitioned:
+            board for a card move'
+        assignee_from:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+          description: 'item.assigned, item.delegated: the responsible before, resolved at read time as the reader may
+            see them, the person first (R46.5); null when nobody was'
+        assignee_to:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+          description: 'item.assigned, item.delegated: the responsible after, resolved the same way; null when the work
+            went back to nobody'
+        over_capacity:
+          type: object
+          properties:
+            open: {type: integer, minimum: 0}
+            capacity: {type: integer, minimum: 1}
+          required: [open, capacity]
+          additionalProperties: false
+          description: 'item.assigned: the new responsible was at or over capacity (R54.5)'
+        wip:
+          type: object
+          properties:
+            limit: {type: integer, minimum: 1}
+            count: {type: integer, minimum: 0}
+          required: [limit, count]
+          additionalProperties: false
+          description: 'item.transitioned: the move went over the column''s WIP limit (D140)'
+      description: 'The journal entry''s payload as contracts/events.md lists it for the entry''s type, with these
+        fields typed and, for an assignment, the responsible before and after resolved (assignee_from, assignee_to);
+        the payload''s other fields follow events.md and are ignorable'
     ChangelogEntryPage:
       type: object
       properties:
@@ -15346,7 +15797,7 @@ components:
           examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
         team_role:
           type: [string, 'null']
-          enum: [lead, member, null]
+          enum: [lead, member, viewer, null]
         expires_at: {type: string, format: date-time}
         accepted_at:
           type: [string, 'null']
@@ -15366,7 +15817,7 @@ components:
           examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
         team_role:
           type: string
-          enum: [lead, member]
+          enum: [lead, member, viewer]
       required: [email]
       additionalProperties: false
     InvitationPage:
@@ -16298,7 +16749,7 @@ components:
         team: {$ref: '#/components/schemas/TeamRef'}
         role:
           type: string
-          enum: [lead, member]
+          enum: [lead, member, viewer]
         added_at: {type: string, format: date-time}
       required: [team, role]
       additionalProperties: false
@@ -17470,8 +17921,17 @@ components:
             projects:
               type: array
               items: {type: string, pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'}
+            items:
+              type: array
+              items: {type: string, pattern: '^[A-Z]{1,3}-[0-9a-z]{11,13}$'}
+              description: Open items the member is responsible for (deleteProjectGrant)
+            steps:
+              type: array
+              items: {type: string, pattern: '^stp_[0-9a-hjkmnp-tv-z]{26}$'}
+              description: Steps the member holds in other people's runs (deleteProjectGrant)
           additionalProperties: false
-          description: 'work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1)'
+          description: 'work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1), or a grant
+            from being deleted without handing its work over (D201)'
         preview:
           $ref: '#/components/schemas/DistributionPreview'
           description: 'stale-version of applyDistribution: the fresh preview (R55.4)'
@@ -17698,9 +18158,16 @@ components:
         member: {$ref: '#/components/schemas/MemberRef'}
         role:
           type: string
-          enum: [contributor, maintainer]
+          enum: [viewer, contributor, maintainer]
+          description: 'viewer sees the project and never claims, writes or comments in it (D200)'
         granted_by: {$ref: '#/components/schemas/MemberRef'}
         granted_at: {type: string, format: date-time}
+        reason:
+          anyOf:
+          - {$ref: '#/components/schemas/AuthoredText'}
+          - {type: 'null'}
+          description: 'The reason given with the latest putProjectGrant (ProjectGrantPut.reason), as the reader may see
+            it; null for a grant set before reasons were kept'
       required: [member, role]
       additionalProperties: false
     ProjectGrantPut:
@@ -17708,10 +18175,32 @@ components:
       properties:
         role:
           type: string
-          enum: [contributor, maintainer]
+          enum: [viewer, contributor, maintainer]
         reason: {type: string, minLength: 10, maxLength: 2000, description: Required reason for a change of scope (at least
             10 characters)}
+        work_to:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'Who takes the member''s open work as one handoff when a change to viewer leaves them no right to
+            work in the project (D201); defaults to the caller; ignored otherwise'
       required: [role, reason]
+      additionalProperties: false
+    ProjectGrantRevoke:
+      type: object
+      properties:
+        reason: {type: string, minLength: 10, maxLength: 500}
+        work_to:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'Who takes the member''s open work in the project as one handoff (D201): an active person who may
+            work in the project; defaults to the caller'
+        keep_viewer:
+          type: boolean
+          default: false
+          description: True leaves the member a viewer grant, so they still see the project
+      required: [reason]
       additionalProperties: false
     ProjectOverview:
       type: object
@@ -20030,7 +20519,9 @@ components:
         member: {$ref: '#/components/schemas/MemberRef'}
         role:
           type: string
-          enum: [lead, member]
+          enum: [lead, member, viewer]
+          description: 'viewer sees the team''s projects and never claims, writes or comments in them, takes team work
+            or receives the team''s handoffs (D200)'
         added_at: {type: string, format: date-time}
       required: [member, role]
       additionalProperties: false
@@ -20039,7 +20530,19 @@ components:
       properties:
         role:
           type: string
-          enum: [lead, member]
+          enum: [lead, member, viewer]
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: 'Required (422 reason-required) when a change to viewer moves open work (D200)'
+        work_to:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'Who takes the member''s open work as one handoff when a change to viewer leaves them no right to
+            work in some of the team''s projects, as removeTeamMember does (D146, D200); defaults to the caller; ignored
+            otherwise'
       required: [role]
       additionalProperties: false
     TeamMemberRemove:
@@ -20094,7 +20597,8 @@ components:
               member: {$ref: '#/components/schemas/MemberRef'}
               role:
                 type: string
-                enum: [lead, member]
+                enum: [lead, member, viewer]
+                description: 'A viewer has no work, so their load is 0 and they are never a candidate (D200)'
               capabilities:
                 type: array
                 items: {type: string}
@@ -20954,6 +21458,10 @@ components:
           type: string
           enum: [item, step]
         id: {type: string, description: The item's id or the step's stp_ id}
+        number:
+          type: [integer, 'null']
+          minimum: 1
+          description: 'A step''s number in its run (Step.number); null for an item'
         title: {type: string, description: 'The item''s title, or the step''s name'}
         run:
           type: [string, 'null']

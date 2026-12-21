@@ -213,7 +213,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `retention.state_removed` | org | `table: str`, `rows: int`, `cutoff: time` | `system` (state cleanups that history must see, ADR 0036) |
 | `org.legal_hold_set`, `org.legal_hold_released` | org | — (reason in `texts`) | `updateOrganization` |
 | `team.created`, `team.renamed`, `team.archived` | team | `name?: str`, `leads?: [uuid]` (on `team.created`) | `createTeam`, `updateTeam` |
-| `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member`, `handoff?: uuid` (the handoff that moved the removed member's open work, D146; the reason in `texts`) | `addTeamMember`, `removeTeamMember` |
+| `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member\|viewer`, `handoff?: uuid` (the handoff that moved the removed member's open work, D146, or a new viewer's, D200; the reason in `texts`) | `addTeamMember`, `removeTeamMember` |
 | `member.invited` | invitation | `org_role: str`, `team?: uuid` (no email) | `createInvitation` |
 | `member.joined` | member | `via: invitation\|group\|bootstrap\|import` (`import`: a placeholder member for an imported identity, trust `imported`; the `user@machine` string never in a payload, G-2) | `/auth/callback`, the devkit importer |
 | `member.role_changed` | member | `org_role: admin\|auditor\|member` | `updateMember` |
@@ -261,7 +261,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `milestone.created`, `milestone.changed` | milestone | `name: str`, `due_date?: date`, `changed?: [str]` (the description in `texts`) | `createMilestone`, `updateMilestone`, `updateProject` (a deprecated `milestone` name), the devkit importer |
 | `milestone.transitioned` | milestone | `event: close\|cancel\|reopen`, `from: str`, `to: str`, `open_items: int` (the reason in `texts`) | `transitionMilestone` |
 | `board.limits_changed` | project, plan or team | `scope_kind: project\|plan\|team`, `scope: uuid`, `limits: [{state: str, limit: int, lane_limit?: int}]` (a team's board goes to the organization chain) | `putBoardLimits` |
-| `project.grant_set`, `project.grant_removed` | project | `member: uuid`, `role?: contributor\|maintainer` | `putProjectGrant`, `deleteProjectGrant` |
+| `project.grant_set`, `project.grant_removed` | project | `member: uuid`, `role?: viewer\|contributor\|maintainer`, `previous_role?: viewer\|contributor\|maintainer`, `handoff?: uuid` (the handoff that moved the member's open work, D201; the reason in `texts`) | `putProjectGrant`, `deleteProjectGrant`, `revokeProjectGrant` (`grant_set` with role `viewer` when it keeps the member a viewer) |
 | `source.bound`, `source.unbound` | binding | `source: uuid`, `normalized_url: str`, `path_prefix: str` | `bindSource`, `unbindSource` |
 | `note.section_changed` | note | `section: str` (one of the four kinds or `other-<slug>`), `version: int`, `title?: str` (a section of kind other, on its first write and on a rename) | `updateNoteSection` |
 | `policy.changed` | project | `policy_version: int`, `changed: [str]` | `putProjectPolicy` |
@@ -290,7 +290,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `item.created` | item | `human_id: str`, `type: str`, `state: str`, `bucket: str`, `priority: str`, `parent?: uuid`, `version: 1`, `original_time?: time`, `original_member?: uuid` (import: the mapped member or placeholder, G-2) | `createItem` |
 | `item.changed` | item | `version: int`, `changed: [str]`, plus new values of non-text fields (`priority`, `bucket`, `due_date`, `estimate_minutes`, `external_refs`, `links`, `labels`, `milestone`, `capability`) | `updateItem` |
 | `item.transitioned` | item | `version: int`, `event: str` (a state machine event, or one of the system's: `lock_expired` (R24.3), `merged` (R24.7), `reconcile` (R24.6, lock missing), `delegate` (R24.5, the release returned it to ready)), `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]`, `lock_holder?: uuid` (the member whose lock expired; set with `lock_expired`), `via?: board` (a card move, R57.7), `wip?: {limit: int, count: int}` (the move went over the column's WIP limit, D140) | `transitionItem`, `delegateItem`, `applyReconcile`, `reportMerge`, `system` (lock expiry) |
-| `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` (an agent's person in `to_member`), `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `via?: assign\|update\|delegate\|take\|team_take\|board\|distribution\|hand_back` (`null` reads as update), `distribution?: uuid`, `request?: uuid` (the accepted take request), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`, R54.5) | `assignItem`, `updateItem`, `delegateItem`, `takeItem`, `takeInboxItem`, `moveItem`, `applyDistribution`, `answerRequest` |
+| `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` (an agent's person in `to_member`), `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `via?: assign\|update\|delegate\|take\|team_take\|board\|distribution\|hand_back\|handoff` (`null` reads as update; `handoff`: an accepted handoff made the receiver responsible, ADR 0048), `distribution?: uuid`, `request?: uuid` (the accepted take request), `handoff?: uuid` (with `via: handoff`), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`, R54.5) | `assignItem`, `updateItem`, `delegateItem`, `takeItem`, `takeInboxItem`, `moveItem`, `applyDistribution`, `answerRequest`, `acceptHandoff` and the handovers of `removeTeamMember`, `deactivateMember`, `updateProject`, `revokeProjectGrant` |
 | `item.roles_changed` | item | `version: int`, `accountable?: {from?: uuid, to?: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` (the reason in `texts` when an accountable is replaced) | `assignItem`, `applyDistribution` |
 | `item.reranked` | item | `after?: uuid`, `before?: uuid` (no version change and no reason, D150) | `moveItem` |
 | `item.dependency_added`, `item.dependency_removed` | item | `blocker: uuid`, `blocked: uuid` | `addDependency`, `removeDependency` |
@@ -340,7 +340,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
 | `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
-| `step.assigned` | step | `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid`, `to_lane?: uuid`, `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `from_lane?: uuid`, `via: assign\|update\|take\|team_take\|distribution\|hand_back\|crew`, `distribution?: uuid`, `request?: uuid`, `over_capacity?: {open: int, capacity: int}` (the reason in `texts`) | `assignStep`, `updateStep`, `takeStep`, `takeInboxItem`, `applyDistribution`, `answerRequest` |
+| `step.assigned` | step | `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid`, `to_lane?: uuid`, `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `from_lane?: uuid`, `via: assign\|update\|take\|team_take\|distribution\|hand_back\|crew\|handoff` (`handoff`: an accepted handoff, or a handover's reassignment of a step held in another person's run, D190), `distribution?: uuid`, `request?: uuid`, `handoff?: uuid` (with `via: handoff`), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`) | `assignStep`, `updateStep`, `takeStep`, `takeInboxItem`, `applyDistribution`, `answerRequest`, `acceptHandoff` and the handovers of `removeTeamMember`, `deactivateMember`, `updateProject`, `revokeProjectGrant` |
 | `step.roles_changed` | step | `accountable?: {from?: uuid, to: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` | `assignStep`, `applyDistribution` |
 | `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `outcome?: str`, `transition_to?: str` (the step key it led to, or `end`), `results: [uuid]`, `flagged_for_recheck: [uuid]`, `after` | `transitionStep`, `system` |
 | `step.checkpointed` | step or activity | `cause: note\|result\|claim\|resume_note\|session_ended`, `results: [uuid]`, `claims: [uuid]` (the note in `texts`) | `postCheckpoint`, `postActivityCheckpoint`, `system` |
@@ -491,6 +491,15 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-22: contract gaps, sixth pass
+
+From [ADR 0048](../docs/adr/0048-viewers-and-revoking-a-grant.md), before any entry exists:
+
+- **Added:** `item.assigned.via` and `step.assigned.via` value `handoff`, with `handoff`, from `acceptHandoff` and
+  the handovers (the Backend engineer's `Via.HANDOFF`).
+- **Added:** `project.grant_set` and `project.grant_removed` role `viewer`, `previous_role` and `handoff`, from
+  `revokeProjectGrant` (D201); `team.*` role `viewer` and `team.role_changed.handoff` (D200).
 
 ### 2026-12-21: contract gaps, fifth pass
 

@@ -118,3 +118,5 @@ Reviewed with the threat model's method (STRIDE plus abuse cases); pending the S
   `doc_part` and `dataset` kinds; `document_aliases` and the new source columns land in data-model.md.
 - Provider adapters after v1 plug in behind the same claim without a contract change: a claim gains an optional
   `provider_lock` state.
+
+> **Note** (2026-12-22, [ADR 0048](0048-viewers-and-revoking-a-grant.md)'s contract pass): decision 5's library key of a path claim inside a folder that syncs a library is stored in `claims.doc_uri` of that path claim, so the comparison with document and part claims reads one column and needs no migration (D75).

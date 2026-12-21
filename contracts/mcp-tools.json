@@ -11884,6 +11884,14 @@
      "type": "boolean",
      "description": "True when cards move between lanes (by person, agent or team); lanes by plan, milestone or priority only group in v1 (H5)"
     },
+    "limits_version": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "description": "The version of the board's WIP limits (BoardLimits.version), sent as putBoardLimits' base_version by a client that changes some of them and keeps the rest; null when the board has no limits or its scope takes none (initiative, mine)"
+    },
     "generated_at": {
      "type": "string",
      "format": "date-time"
@@ -12235,6 +12243,15 @@
      "minimum": 1,
      "maximum": 999
     },
+    "lane_limit": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "maximum": 999,
+     "description": "The column's limit per lane (BoardLimits.columns[].lane_limit), whatever lanes the board shows; each cell's lane_limit and over_limit apply it. Null when the column has none"
+    },
     "over_limit": {
      "type": "boolean",
      "description": "Shown as \"4 of 3\" with a warning in text and an icon (R57.6)"
@@ -12264,6 +12281,41 @@
     },
     "type": {
      "type": "string"
+    },
+    "source": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "description": "The item's main source, shown on the card's meta line with its kind (DESIGN.md, Work cards); null when the item names none",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "git",
+        "documents",
+        "folder",
+        "dataset",
+        "corpus",
+        "uri"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "kind",
+      "name"
+     ]
     },
     "state": {
      "type": "string",
@@ -12538,6 +12590,14 @@
     "id": {
      "type": "string",
      "description": "The item's id or the step's stp_ id"
+    },
+    "number": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "description": "A step's number in its run (Step.number); null for an item"
     },
     "title": {
      "type": "string",

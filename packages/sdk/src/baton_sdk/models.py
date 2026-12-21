@@ -588,12 +588,45 @@ class ChangeWarning(TypedDict):
     text: str
 
 
+class ChangelogChangeOverCapacity(TypedDict):
+    """item.assigned: the new responsible was at or over capacity (R54.5)"""
+
+    open: int
+    capacity: int
+
+
+class ChangelogChangeWip(TypedDict):
+    """item.transitioned: the move went over the column's WIP limit (D140)"""
+
+    limit: int
+    count: int
+
+
+ChangelogChange = TypedDict(
+    "ChangelogChange",
+    {
+        "version": NotRequired["int | None"],
+        "event": NotRequired["str"],
+        "from": NotRequired["str"],
+        "to": NotRequired["str"],
+        "changed": NotRequired["list[str]"],
+        "via": NotRequired[
+            "Literal['assign', 'update', 'delegate', 'take', 'team_take', 'board', 'distribution', 'hand_back', 'handoff'] | None"
+        ],
+        "assignee_from": NotRequired["AssigneeRef | None"],
+        "assignee_to": NotRequired["AssigneeRef | None"],
+        "over_capacity": NotRequired["ChangelogChangeOverCapacity"],
+        "wip": NotRequired["ChangelogChangeWip"],
+    },
+)
+
+
 class ChangelogEntry(TypedDict):
     version: NotRequired[int | None]
     at: str
     attribution: Attribution
     type: str
-    change: dict[str, object]
+    change: ChangelogChange
     reason: NotRequired[AuthoredText | None]
     original_time: NotRequired[str | None]
     original_actor: NotRequired[str | None]
@@ -1752,7 +1785,7 @@ class Invitation(TypedDict):
     email: str
     org_role: Literal["admin", "auditor", "member"]
     team: NotRequired[str | None]
-    team_role: NotRequired[Literal["lead", "member"] | None]
+    team_role: NotRequired[Literal["lead", "member", "viewer"] | None]
     expires_at: str
     accepted_at: NotRequired[str | None]
 
@@ -1761,7 +1794,7 @@ class InvitationCreate(TypedDict):
     email: str
     org_role: NotRequired[Literal["admin", "auditor", "member"]]
     team: NotRequired[str]
-    team_role: NotRequired[Literal["lead", "member"]]
+    team_role: NotRequired[Literal["lead", "member", "viewer"]]
 
 
 class InvitationPage(TypedDict):
@@ -2301,7 +2334,7 @@ class MemberTeam(TypedDict):
     """One team of a member (Member.teams); Team.members lists the other direction with TeamMember"""
 
     team: TeamRef
-    role: Literal["lead", "member"]
+    role: Literal["lead", "member", "viewer"]
     added_at: NotRequired[str]
 
 
@@ -2948,12 +2981,14 @@ class ProblemConfirmation(TypedDict):
 
 
 class ProblemBlocking(TypedDict):
-    """work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1)"""
+    """work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1), or a grant from being dele..."""
 
     claims: NotRequired[list[str]]
     locks: NotRequired[list[str]]
     runs: NotRequired[list[str]]
     projects: NotRequired[list[str]]
+    items: NotRequired[list[str]]
+    steps: NotRequired[list[str]]
 
 
 class ProblemErrorsItem(TypedDict):
@@ -3060,14 +3095,22 @@ class ProjectCreate(TypedDict):
 
 class ProjectGrant(TypedDict):
     member: MemberRef
-    role: Literal["contributor", "maintainer"]
+    role: Literal["viewer", "contributor", "maintainer"]
     granted_by: NotRequired[MemberRef]
     granted_at: NotRequired[str]
+    reason: NotRequired[AuthoredText | None]
 
 
 class ProjectGrantPut(TypedDict):
-    role: Literal["contributor", "maintainer"]
+    role: Literal["viewer", "contributor", "maintainer"]
     reason: str
+    work_to: NotRequired[str]
+
+
+class ProjectGrantRevoke(TypedDict):
+    reason: str
+    work_to: NotRequired[str]
+    keep_viewer: NotRequired[bool]
 
 
 class ProjectOverviewProject(TypedDict):
@@ -4244,12 +4287,14 @@ class TeamCreate(TypedDict):
 
 class TeamMember(TypedDict):
     member: MemberRef
-    role: Literal["lead", "member"]
+    role: Literal["lead", "member", "viewer"]
     added_at: NotRequired[str]
 
 
 class TeamMemberPut(TypedDict):
-    role: Literal["lead", "member"]
+    role: Literal["lead", "member", "viewer"]
+    reason: NotRequired[str]
+    work_to: NotRequired[str]
 
 
 class TeamMemberRemove(TypedDict):
@@ -4286,7 +4331,7 @@ class TeamViewRowsItemNow(TypedDict):
 
 class TeamViewRowsItem(TypedDict):
     member: MemberRef
-    role: Literal["lead", "member"]
+    role: Literal["lead", "member", "viewer"]
     capabilities: list[str]
     agents: list[TeamViewRowsItemAgentsItem]
     availability: Availability | None
@@ -4756,6 +4801,7 @@ class WorkUnit(TypedDict):
     unit: str
     kind: Literal["item", "step"]
     id: str
+    number: NotRequired[int | None]
     title: str
     run: NotRequired[str | None]
     project: NotRequired[str | None]

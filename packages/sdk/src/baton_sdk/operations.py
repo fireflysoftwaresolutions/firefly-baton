@@ -190,6 +190,7 @@ from baton_sdk.models import (
     ProjectCreate,
     ProjectGrant,
     ProjectGrantPut,
+    ProjectGrantRevoke,
     ProjectOverview,
     ProjectPage,
     ProjectReport,
@@ -501,7 +502,7 @@ class Operations(Transport):
     def preview_team_member_removal(
         self, team_id: str, member_id: str, *, as_of: str | None = None, min_position: int | str | None = None
     ) -> WorkToHandOver:
-        """A member's open work that moves if they leave a team (R59.4) (``GET /v1/teams/{teamId}/members/{memberId}:removal-preview``)."""
+        """A member's open work that moves if they leave a team or become one of its viewers (R59.4, D200) (``GET /v1/teams/{teamId}/members/{memberId}:removal-preview``)."""
         return self.request(
             "GET",
             f"/v1/teams/{segment(team_id)}/members/{segment(member_id)}:removal-preview",
@@ -1147,7 +1148,7 @@ class Operations(Transport):
     def put_project_grant(
         self, project_id: str, member_id: str, body: ProjectGrantPut, *, idempotency_key: str | None = None
     ) -> ProjectGrant:
-        """Grant contributor or maintainer rights to a member outside the team (OQ-18) (``PUT /v1/projects/{projectId}/grants/{memberId}``)."""
+        """Grant viewer, contributor or maintainer rights to a member outside the team (OQ-18, D200) (``PUT /v1/projects/{projectId}/grants/{memberId}``)."""
         return self.request(
             "PUT",
             f"/v1/projects/{segment(project_id)}/grants/{segment(member_id)}",
@@ -1156,13 +1157,36 @@ class Operations(Transport):
         ).json()
 
     def delete_project_grant(self, project_id: str, member_id: str, *, idempotency_key: str | None = None) -> None:
-        """Remove a project grant (``DELETE /v1/projects/{projectId}/grants/{memberId}``)."""
+        """Remove a project grant that leaves no open work behind (``DELETE /v1/projects/{projectId}/grants/{memberId}``)."""
         self.request(
             "DELETE",
             f"/v1/projects/{segment(project_id)}/grants/{segment(member_id)}",
             idempotency_key=idempotency_key,
         )
         return None
+
+    def revoke_project_grant(
+        self, project_id: str, member_id: str, body: ProjectGrantRevoke, *, idempotency_key: str | None = None
+    ) -> None:
+        """Revoke a project grant and hand over the member's open work (D201) (``POST /v1/projects/{projectId}/grants/{memberId}:revoke``)."""
+        self.request(
+            "POST",
+            f"/v1/projects/{segment(project_id)}/grants/{segment(member_id)}:revoke",
+            json=body,
+            idempotency_key=idempotency_key,
+        )
+        return None
+
+    def preview_project_grant_revoke(
+        self, project_id: str, member_id: str, *, as_of: str | None = None, min_position: int | str | None = None
+    ) -> WorkToHandOver:
+        """A member's open work that moves if their project grant is revoked or lowered to viewer (D201) (``GET /v1/projects/{projectId}/grants/{memberId}:revoke-preview``)."""
+        return self.request(
+            "GET",
+            f"/v1/projects/{segment(project_id)}/grants/{segment(member_id)}:revoke-preview",
+            params={"as_of": as_of},
+            headers={"Baton-Min-Position": text(min_position)},
+        ).json()
 
     def get_note(self, project_id: str, *, as_of: str | None = None, min_position: int | str | None = None) -> Note:
         """Read the handoff note: sections with versions, and the generated part (``GET /v1/projects/{projectId}/note``)."""
