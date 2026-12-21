@@ -1,0 +1,47 @@
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[project]
+name = "firefly-baton-cli"
+version = "26.12.0.dev0"
+description = "The baton command: sign-in, commands, host hook adapters, git hooks, the background heartbeat and the outage buffer."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [{ name = "Firefly Software Foundation" }]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = [
+    "firefly-baton-sdk",
+    "firefly-baton-protocol",
+    # The floor ADR 0022 sets for the OS credential stores (macOS Keychain, Windows Credential Manager, Secret Service).
+    "keyring>=25.7.0",
+    "platformdirs>=4.16.0",
+]
+
+[project.scripts]
+baton = "baton_cli.main:main"
+
+[project.urls]
+Repository = "https://github.com/fireflysoftwaresolutions/firefly-baton"
+Issues = "https://github.com/fireflysoftwaresolutions/firefly-baton/issues"
+
+[tool.uv.sources]
+firefly-baton-sdk = { workspace = true }
+firefly-baton-protocol = { workspace = true }
+
+[tool.uv.build-backend]
+module-name = "baton_cli"

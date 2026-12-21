@@ -1,0 +1,224 @@
+# The firefly baton uv workspace. This root is virtual: it is never built or published. It holds the development
+# tools and their configuration; each distribution lives under packages/ with its own pyproject.toml, and uv.lock
+# locks them all together (ADR 0002, docs/architecture/layout.md).
+
+[tool.uv]
+required-version = ">=0.13.7"
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[dependency-groups]
+# What the test suites run with. tools/client_floor.py installs this group, at its locked versions, next to the
+# client packages on their Python floor.
+test = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "hypothesis>=6.177.1",
+]
+dev = [
+    # Every workspace package, so that `uv sync` installs the whole workspace into one environment.
+    "firefly-baton-protocol",
+    "firefly-baton-server",
+    "firefly-baton-sdk",
+    "firefly-baton-cli",
+    "firefly-baton-devkit-import",
+    { include-group = "test" },
+    "ruff>=0.17.8",
+    "pyright[nodejs]>=1.1.414",
+    "import-linter>=2.18",
+    { include-group = "contracts" },
+]
+# Validates the MCP tool schemas of contracts/mcp-tools.json (tools/check_mcp_tools.py); CI's contract job
+# installs only this group.
+contracts = [
+    "jsonschema>=4.26.0",
+]
+
+[tool.uv.sources]
+firefly-baton-protocol = { workspace = true }
+firefly-baton-server = { workspace = true }
+firefly-baton-sdk = { workspace = true }
+firefly-baton-cli = { workspace = true }
+firefly-baton-devkit-import = { workspace = true }
+
+# ---------------------------------------------------------------------------------------------------------------
+# ruff: lint and format
+# ---------------------------------------------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 120
+# The client packages run on Python 3.11; only the server is 3.13.
+target-version = "py311"
+per-file-target-version = { "packages/server/**/*.py" = "py313" }
+extend-exclude = ["console", "brand/tools", "**/node_modules"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # import order
+    "B",        # bugbear
+    "UP",       # pyupgrade, to the target version
+    "SIM",      # simplify
+    "C4",       # comprehensions
+    "RUF",      # ruff's own rules
+    "N",        # naming
+    "S",        # bandit security checks
+    "DTZ",      # timezone-aware datetimes only
+    "ASYNC",    # async pitfalls
+    "PT",       # pytest style
+    "TID",      # tidy imports
+    "T20",      # no print() left behind
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["baton_protocol", "baton_server", "baton_sdk", "baton_cli", "baton_import", "tools"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S603", "S607"]
+"e2e/**" = ["S101", "S603", "S607"]
+# Command-line tools report on standard output and run fixed commands (uv, pytest) without a shell.
+"tools/*.py" = ["T20", "S603", "S607"]
+
+# ---------------------------------------------------------------------------------------------------------------
+# pyright: strict for the protocol, the SDK, the CLI and every domain package
+# ---------------------------------------------------------------------------------------------------------------
+
+[tool.pyright]
+include = ["packages", "tools", "e2e"]
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "packages/server/migrations"]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+strict = [
+    "packages/protocol/src",
+    "packages/sdk/src",
+    "packages/cli/src",
+    "packages/server/src/baton_server/*/domain",
+    "tools",
+]
+reportUnnecessaryTypeIgnoreComment = "error"
+# Each client package is checked against its own Python floor.
+executionEnvironments = [
+    { root = "packages/protocol", pythonVersion = "3.11" },
+    { root = "packages/sdk", pythonVersion = "3.11" },
+    { root = "packages/cli", pythonVersion = "3.11" },
+    { root = "packages/devkit-import", pythonVersion = "3.11" },
+    { root = "packages/server", pythonVersion = "3.13" },
+    { root = "." },
+]
+
+# ---------------------------------------------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+minversion = "9.0"
+addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
+# The repository root, so that tests can import the tools package.
+pythonpath = ["."]
+python_files = ["test_*.py"]
+xfail_strict = true
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+# ---------------------------------------------------------------------------------------------------------------
+# import-linter: the dependency rules of docs/architecture/layout.md, in its order
+# ---------------------------------------------------------------------------------------------------------------
+
+[tool.importlinter]
+root_packages = ["baton_protocol", "baton_server", "baton_sdk", "baton_cli", "baton_import"]
+include_external_packages = true
+contract_types = [
+    "allowed_imports: tools.import_contracts.AllowedImportsContract",
+    "published_interface: tools.import_contracts.PublishedInterfaceContract",
+    "restricted_imports: tools.import_contracts.RestrictedImportsContract",
+]
+
+[[tool.importlinter.contracts]]
+id = "context-layers"
+name = "1. Layers inside each context: adapters, then application, then domain"
+type = "layers"
+containers = ["baton_server.*"]
+layers = ["(adapters)", "(application)", "(domain)"]
+
+[[tool.importlinter.contracts]]
+id = "domain-imports"
+name = "2. The domain imports no framework: only the standard library, the shared kernel and baton_protocol"
+type = "allowed_imports"
+source_modules = ["baton_server.*.domain"]
+allowed_modules = ["baton_server.shared.kernel", "baton_protocol"]
+broken_contract_guidance = "Keep the domain plain Python: move framework, persistence and transport code to adapters/ behind a port in application/."
+
+[[tool.importlinter.contracts]]
+id = "context-independence"
+name = "3. Contexts import each other only through application.api and domain.events"
+type = "published_interface"
+containers = [
+    "baton_server.identity",
+    "baton_server.portfolio",
+    "baton_server.work",
+    "baton_server.execution",
+    "baton_server.coordination",
+    "baton_server.ledger",
+    "baton_server.handoffs",
+    "baton_server.inbox",
+    "baton_server.knowledge",
+    "baton_server.journal",
+]
+published_modules = ["application.api", "domain.events"]
+broken_contract_guidance = "Call the other context through its application/api.py, or react to its domain events."
+
+[[tool.importlinter.contracts]]
+id = "kernel-imports"
+name = "4. The shared kernel imports only the standard library and baton_protocol"
+type = "allowed_imports"
+source_modules = ["baton_server.shared.kernel"]
+allowed_modules = ["baton_protocol"]
+
+[[tool.importlinter.contracts]]
+id = "protocol-imports"
+name = "5. baton_protocol imports only the standard library"
+type = "allowed_imports"
+source_modules = ["baton_protocol"]
+broken_contract_guidance = "Every client and the server import baton_protocol on Python 3.11 or later: keep it to the standard library."
+
+[[tool.importlinter.contracts]]
+id = "hook-start-path"
+name = "6. The hook start path loads only the standard library, baton_protocol and baton_cli.hook"
+type = "allowed_imports"
+source_modules = ["baton_cli.hook"]
+allowed_modules = ["baton_protocol"]
+module_level_only = true
+broken_contract_guidance = "Import anything else inside the function that needs it, so that a hook starts in under 100 ms."
+
+[[tool.importlinter.contracts]]
+id = "sdk-imports"
+name = "7. The SDK loads only httpx, the standard library and baton_protocol; host SDKs are imported lazily"
+type = "allowed_imports"
+source_modules = ["baton_sdk"]
+allowed_modules = ["httpx", "baton_protocol"]
+module_level_only = true
+broken_contract_guidance = "Import a host SDK (claude_agent_sdk, agents) inside the helper function that uses it."
+
+[[tool.importlinter.contracts]]
+id = "server-portability"
+name = "8. The server code stays portable: no uvloop and no POSIX-only standard library modules"
+type = "forbidden"
+source_modules = ["baton_server"]
+forbidden_modules = ["uvloop", "fcntl", "grp", "pwd", "pty", "posix", "resource", "syslog", "termios", "tty"]
+allow_indirect_imports = true
+broken_contract_guidance = "The server's unit suite runs on macOS and Windows CI runners too (ADR 0022); keep these behind the runtime instead."
+
+[[tool.importlinter.contracts]]
+id = "persistence-in-adapters"
+name = "9. Database libraries only in adapters/persistence and shared/persistence"
+type = "restricted_imports"
+restricted_modules = ["sqlalchemy", "asyncpg", "alembic", "psycopg", "psycopg2"]
+allowed_importers = ["baton_server.*.adapters.persistence", "baton_server.shared.persistence"]
+broken_contract_guidance = "SQL lives in adapters/persistence/, shared/persistence/ and migrations/: call a port from the application layer instead."

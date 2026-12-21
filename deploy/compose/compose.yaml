@@ -1,0 +1,57 @@
+# Local development stack: PostgreSQL 17 for the server and Keycloak 26.8 for sign-in.
+#
+# Generate the secrets once (they go to .runtime/, which git ignores), then start the stack:
+#   uv run python tools/compose_secrets.py
+#   docker compose -f deploy/compose/compose.yaml up --detach --wait
+# Both services listen on 127.0.0.1 only. Images are pinned by digest; Dependabot proposes updates.
+
+name: firefly-baton
+
+services:
+  postgres:
+    image: postgres:17.12-trixie@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    env_file: .runtime/postgres.env
+    environment:
+      POSTGRES_DB: baton
+      POSTGRES_USER: baton
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+    ports:
+      - "127.0.0.1:${BATON_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=baton", "--dbname=baton", "--host=127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:787cf57bff6f1b363a17e15bb87e08b9807159c67c22dc643cf794b740157504
+    # Development mode keeps its own database in the keycloak-data volume; deploy/keycloak/ adds the baton realm.
+    command: ["start-dev"]
+    env_file: .runtime/keycloak.env
+    environment:
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${BATON_KEYCLOAK_PORT:-8080}:8080"
+    volumes:
+      - keycloak-data:/opt/keycloak/data
+    healthcheck:
+      # The image has no curl or wget: ask the management port's readiness endpoint over bash's /dev/tcp.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+
+volumes:
+  postgres-data:
+  keycloak-data:

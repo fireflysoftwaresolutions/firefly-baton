@@ -1,0 +1,202 @@
+# CI for pull requests and main: lint, types, the dependency rules, the contract lint, the security scans and
+# the unit suites.
+# Run the same commands locally first (`dev ci --run`), then push once.
+# Draft pull requests run nothing: mark the pull request ready when the local run is green.
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint, types and dependency rules
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: pyfly comes from its git tag, never from PyPI
+        run: uv run --frozen python tools/check_pyfly_source.py --installed
+      - name: ruff check
+        run: uv run --frozen ruff check --output-format=github .
+      - name: ruff format
+        run: uv run --frozen ruff format --check .
+      - name: pyright
+        run: uv run --frozen pyright
+      - name: import-linter
+        run: uv run --frozen lint-imports
+      - name: Tests of the repository tools and the dependency rules
+        run: uv run --frozen pytest tools --junitxml=reports/junit-tools.xml
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-tools
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  contracts:
+    name: contract lint
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: OpenAPI (Redocly 2.97.0)
+        working-directory: contracts
+        run: npx --yes @redocly/cli@2.97.0 lint openapi.yaml
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: MCP tool schemas (JSON Schema 2020-12)
+        run: uv run --frozen --only-group contracts python tools/check_mcp_tools.py
+
+  security:
+    name: secrets, dependencies, configuration and static analysis
+    if: github.event.pull_request.draft == false # drafts wait for ready_for_review; on push, null == false holds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Secrets in the committed tree (gitleaks)
+        run: >-
+          docker run --rm --volume "${PWD}:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact --no-banner /repo
+      - name: Vulnerable dependencies and Dockerfile configuration (trivy)
+        run: >-
+          docker run --rm --volume "${PWD}:/repo:ro"
+          ghcr.io/aquasecurity/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+          fs --quiet --scanners vuln,misconfig,secret --severity HIGH,CRITICAL --exit-code 1
+          --skip-dirs /repo/.venv,/repo/.venv-floor,/repo/brand/tools/node_modules /repo
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - name: Python static analysis (semgrep)
+        run: uvx --from semgrep==1.183.0 semgrep scan --config p/python --metrics off --error --disable-version-check
+      - name: Workflow security (zizmor)
+        run: uvx zizmor==1.32.0 --offline .github
+
+  unit:
+    name: unit suites (${{ matrix.os }})
+    needs: lint
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Install the workspace from uv.lock
+        run: uv sync --locked
+      - name: Client suites (protocol, SDK, CLI, devkit importer)
+        run: >-
+          uv run --frozen python tools/pytest_suites.py packages/protocol packages/sdk packages/cli packages/devkit-import
+          -- --junitxml=reports/junit-clients.xml
+      - name: Server unit and property suites
+        run: >-
+          uv run --frozen python tools/pytest_suites.py packages/server/tests/unit packages/server/tests/property
+          -- --junitxml=reports/junit-server.xml
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-unit-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  floor:
+    name: client suites (Python 3.11)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.7"
+          enable-cache: true
+          cache-python: true
+      - name: Client suites on Python 3.11 with the locked versions
+        run: >-
+          uv run --no-project python tools/client_floor.py --python 3.11
+          packages/protocol packages/sdk packages/cli packages/devkit-import
+          -- --junitxml=reports/junit-clients-3.11.xml
+      - name: Upload the test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-clients-3.11
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ci-passed:
+    name: ci passed
+    # The one check to require on main: it fails when any job above failed, was cancelled or was skipped.
+    # A job added to `needs` goes into RESULTS too.
+    if: always() && github.event.pull_request.draft == false
+    needs: [lint, contracts, security, unit, floor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ needs.lint.result }} ${{ needs.contracts.result }} ${{ needs.security.result }} ${{ needs.unit.result }} ${{ needs.floor.result }}
+        run: |
+          echo "job results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [ "${result}" != "success" ]; then exit 1; fi
+          done

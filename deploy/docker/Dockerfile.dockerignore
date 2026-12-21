@@ -1,0 +1,19 @@
+# The build context is the repository root; the image needs only the Python workspace files it copies.
+*
+!pyproject.toml
+!uv.lock
+!packages/*/pyproject.toml
+!packages/protocol/
+!packages/server/
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+packages/server/tests
+# Never secrets or repository data, even inside the folders allowed above.
+**/.env
+**/.env.*
+**/.runtime
+**/*.pem
+**/*.key
+**/.git

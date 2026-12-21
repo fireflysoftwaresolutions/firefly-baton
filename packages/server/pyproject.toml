@@ -1,0 +1,44 @@
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[project]
+name = "firefly-baton-server"
+version = "26.12.0.dev0"
+description = "The firefly baton server: one pyfly application of bounded contexts on PostgreSQL 17, serving REST, MCP and the live stream."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.13"
+authors = [{ name = "Firefly Software Foundation" }]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: System Administrators",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+dependencies = [
+    "firefly-baton-protocol",
+    # pyfly comes from its git tag (see [tool.uv.sources]); PyPI's "pyfly" is an unrelated project. The exact
+    # version makes an install that ignores the source fail instead of picking up that project.
+    "pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache]==26.11.8",
+    "asyncpg>=0.32.0",
+    "alembic>=1.20.1",
+]
+
+[project.scripts]
+baton-server = "baton_server.main:main"
+
+[project.urls]
+Repository = "https://github.com/fireflysoftwaresolutions/firefly-baton"
+Issues = "https://github.com/fireflysoftwaresolutions/firefly-baton/issues"
+
+[tool.uv.sources]
+firefly-baton-protocol = { workspace = true }
+pyfly = { git = "https://github.com/fireflyframework/fireflyframework-pyfly.git", tag = "v26.11.08" }
+
+[tool.uv.build-backend]
+module-name = "baton_server"

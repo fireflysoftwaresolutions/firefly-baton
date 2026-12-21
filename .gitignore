@@ -1,0 +1,41 @@
+# Secrets and local configuration: never committed.
+.runtime/
+.env
+.env.*
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-*/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.import_linter_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+junit*.xml
+/reports/
+
+# Node and the Angular console
+node_modules/
+.angular/
+console/dist/
+
+# Documentation site build
+site/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
