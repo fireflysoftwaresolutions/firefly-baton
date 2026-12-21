@@ -29,3 +29,7 @@ its options and mark the old one superseded.
 | [0021](0021-search-on-postgresql.md) | Search on PostgreSQL full-text and trigram indexes | Accepted |
 | [0022](0022-client-platforms.md) | Client platforms macOS, Windows and Linux | Accepted |
 | [0023](0023-individual-plans-only.md) | v1 runs on individual Claude and ChatGPT plans only | Accepted |
+| [0024](0024-agent-held-tokens-and-step-up.md) | Tokens agents hold never carry admin; connector header tokens; rotation reuse; replay re-issues | Accepted |
+| [0025](0025-others-history-and-personal-data-in-shared-records.md) | Others' activity history, personal data out of hashed records, the member's export | Accepted |
+| [0026](0026-text-that-reaches-agents-and-vendors.md) | One frame and one inline sanitizer for agent text; lesson provenance; what vendors receive | Accepted |
+| [0027](0027-pull-request-check.md) | A pull request check outside the member's machine | Accepted |

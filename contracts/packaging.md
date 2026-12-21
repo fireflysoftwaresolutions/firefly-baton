@@ -16,13 +16,17 @@ Implementer: DevEx engineer (Kid), the `packaging` step; files under `integratio
 | Codex cloud setup | `integrations/codex-cloud/setup.sh` | Installs the CLI and the git hooks in the environment |
 | Portable skill | `integrations/skill/baton/SKILL.md` (+ `references/`) | The one source of the skill; copied into both plugins at build time |
 | ChatGPT app definition | `integrations/chatgpt-app/` | App metadata (name, description, icons from `brand/`), the MCP URL, auth notes, tool list check |
-| Claude connector guide | `integrations/claude-connector/README.md` | How an organization owner adds the connector with `baton-claude` and uploads the skill |
+| Claude connector guide | `integrations/claude-connector/README.md` | How a member adds the connector to their own Claude account (R40): OAuth with dynamic registration by default, `baton-claude` as the public fallback client (D48), or a connector token from the console sent as a fixed bearer header (D45); and how they upload the skill |
 | Python SDK helpers | `packages/sdk/src/baton_sdk/integrations/claude_agent_sdk.py`, `openai_agents.py` | In-process hook callbacks and a tool guardrail calling the same endpoints as the CLI hooks |
-| Git hooks | installed by `baton hooks install --git` | Config-defined hooks (git 2.54+) or LF `sh` shims |
+| Git hooks | installed by `baton hooks install --git` | Config-defined hooks (git 2.54+) or LF `sh` shims, with the absolute launcher path |
+| Pull request check (D46) | `integrations/github-action/action.yml` | A composite action that runs `baton ci check-pr` with a read-only service token ([ADR 0027](../docs/adr/0027-pull-request-check.md)) |
 
 ## Claude Code `hooks/hooks.json`
 
-Exec form, no shell, explicit `onFailure` (Windows research):
+Exec form, no shell, explicit `onFailure` (Windows research). The plugin's file is static, so its `command` is the
+bare `baton`; `baton hooks install` writes the same entries into the member's settings with the absolute path of the
+installed launcher instead (C-DX-01, [hooks.md](hooks.md#hook-commands-and-the-launcher-path)), which `baton doctor`
+recommends on Windows until the Windows spike settles whether the bare command can be shadowed by a repository file:
 
 ```json
 {
@@ -39,14 +43,21 @@ Exec form, no shell, explicit `onFailure` (Windows research):
 }
 ```
 
-`.mcp.json`: `{"mcpServers": {"baton": {"type": "http", "url": "${BATON_URL}/mcp", "headersHelper": "baton mcp-headers"}}}`;
-`baton mcp-headers` prints `{"Authorization": "Bearer <session or device token>"}` from the credential store.
+`.mcp.json`: `{"mcpServers": {"baton": {"type": "http", "url": "${BATON_URL}/mcp", "headersHelper": "baton mcp-headers"}}}`.
+
+`baton mcp-headers` (C-DX-04) prints `{"Authorization": "Bearer <session token>"}`: the token of the live baton
+session of this host session, or a new session started for it; never the device token. When the host passes the
+server URL in the helper's environment, the helper refuses (prints `{}` and a warning on stderr) unless the URL is the
+login origin's `/mcp`; it never prints a token for an origin the member did not log in to (C-DX-03).
 
 ## Codex `hooks.json`
 
 `command` and `commandWindows` are the same shell-neutral string, `baton hook codex <event>`, with no quotes, `$`,
-`%`, paths or plugin root variables; the matcher for PreToolUse and PostToolUse is `^apply_patch$`. `mcp.json`
-points at `${BATON_URL}/mcp` with `http_headers_helper = "baton mcp-headers"`.
+`%`, paths or plugin root variables; the matcher for PreToolUse and PostToolUse is `^apply_patch$`. The plugin keeps
+the bare `baton`, because the command text must never change across versions (Codex re-trust); `baton hooks install`
+writes the absolute launcher path instead, and the Windows spike decides whether the plugin's entry changes (C-DX-01).
+`mcp.json` points at `${BATON_URL}/mcp` with `http_headers_helper = "baton mcp-headers"`, under the same rules as
+Claude Code's helper.
 
 ## The skill
 
@@ -61,3 +72,31 @@ start, when a conflict answer arrives, at the end of a day). Body: call `baton_s
 Plugin, marketplace and skill versions follow the CLI's version (CalVer `YY.MM.PATCH`); the hook command text never
 changes across versions (Codex re-trust, ADR 0008). `baton doctor` checks the installed plugins, trust state, the
 heartbeat process and the git hooks.
+
+## Pull request check (D46)
+
+`integrations/github-action/action.yml`, a composite action pinned by commit SHA in the workflows that use it:
+
+```yaml
+- uses: fireflysoftwaresolutions/firefly-baton/integrations/github-action@<commit sha>
+  with:
+    baton-url: https://baton.example.org
+    token: ${{ secrets.BATON_CHECK_TOKEN }}   # a service token with the read scope only
+```
+
+It installs the pinned CLI and runs `baton ci check-pr --base <base sha> --head <head sha> --base-branch <base>
+--head-branch <head>`, which lists the changed paths (`git diff --name-status -M <base>...<head>`, both sides of
+renames), calls `checkPaths` with `branch` set to the base branch and `own_branch` to the head branch, and exits 1 when the answer is `deny` (paths under another
+holder's exclusive claim in an enforce project), 0 otherwise, writing the answer's text to the job summary. Without
+`pull-requests: write` or any other permission beyond `contents: read`. [ADR 0027](../docs/adr/0027-pull-request-check.md)
+has the rules.
+
+## Changelog
+
+### 2026-12-21: threat model and implementer review
+
+- **Added:** the launcher path rule (C-DX-01): plugins keep the bare `baton`, `baton hooks install` writes absolute
+  paths.
+- **Changed:** `baton mcp-headers` prints a session token only and refuses any server but the login origin (C-DX-04,
+  C-DX-03).
+- **Added:** the pull request check action (D46).

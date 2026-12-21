@@ -57,6 +57,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/SessionOpened"
    },
    "x-baton": {
@@ -94,6 +95,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Briefing"
    },
    "x-baton": {
@@ -133,6 +135,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/StatusResult"
    },
    "_meta": {
@@ -185,6 +188,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/BoardSnapshot"
    },
    "_meta": {
@@ -261,6 +265,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/CheckResult"
    },
    "x-baton": {
@@ -329,6 +334,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/ClaimOutcome"
    },
    "x-baton": {
@@ -383,6 +389,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Claim"
    },
    "x-baton": {
@@ -404,7 +411,7 @@
    "annotations": {
     "title": "Release a claim",
     "readOnlyHint": false,
-    "destructiveHint": false,
+    "destructiveHint": true,
     "idempotentHint": true,
     "openWorldHint": false
    },
@@ -436,6 +443,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Claim"
    },
    "x-baton": {
@@ -483,6 +491,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/WhoResult"
    },
    "x-baton": {
@@ -506,7 +515,7 @@
    "annotations": {
     "title": "Hand off work",
     "readOnlyHint": false,
-    "destructiveHint": false,
+    "destructiveHint": true,
     "idempotentHint": true,
     "openWorldHint": false
    },
@@ -585,6 +594,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Handoff"
    },
    "x-baton": {
@@ -607,7 +617,7 @@
    "annotations": {
     "title": "Answer a handoff",
     "readOnlyHint": false,
-    "destructiveHint": false,
+    "destructiveHint": true,
     "idempotentHint": true,
     "openWorldHint": false
    },
@@ -646,6 +656,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Handoff"
    },
    "x-baton": {
@@ -704,6 +715,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Request"
    },
    "x-baton": {
@@ -779,6 +791,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/ItemList"
    },
    "x-baton": {
@@ -946,6 +959,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/WorkItem"
    },
    "x-baton": {
@@ -1001,6 +1015,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/WorkItem"
    },
    "x-baton": {
@@ -1085,6 +1100,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/WorkItem"
    },
    "x-baton": {
@@ -1145,6 +1161,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Activity"
    },
    "x-baton": {
@@ -1212,6 +1229,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Result"
    },
    "x-baton": {
@@ -1268,6 +1286,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Activity"
    },
    "x-baton": {
@@ -1347,6 +1366,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Result"
    },
    "x-baton": {
@@ -1412,6 +1432,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/ResultCheck"
    },
    "x-baton": {
@@ -1469,6 +1490,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/TracePage"
    },
    "x-baton": {
@@ -1589,6 +1611,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "anyOf": [
      {
       "$ref": "#/$defs/Request"
@@ -1667,6 +1690,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "anyOf": [
      {
       "$ref": "#/$defs/Request"
@@ -1719,6 +1743,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/InboxList"
    },
    "x-baton": {
@@ -1774,6 +1799,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/PlanList"
    },
    "x-baton": {
@@ -1820,6 +1846,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Plan"
    },
    "x-baton": {
@@ -1888,6 +1915,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/RecallResult"
    },
    "x-baton": {
@@ -1941,6 +1969,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/Lesson"
    },
    "x-baton": {
@@ -1986,6 +2015,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/StatusBlock"
    },
    "x-baton": {
@@ -2073,6 +2103,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/DeliveryPolicy"
    },
    "x-baton": {
@@ -2122,6 +2153,7 @@
     "additionalProperties": false
    },
    "outputSchema": {
+    "type": "object",
     "$ref": "#/$defs/SearchList"
    },
    "x-baton": {
@@ -4303,6 +4335,56 @@
     "imported": {
      "type": "boolean"
     },
+    "recorded_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The member who recorded the lesson, in person or through an agent; null for imported lessons"
+    },
+    "recorded_trust": {
+     "type": "string",
+     "enum": [
+      "system",
+      "device_hook",
+      "git_hook",
+      "device_cli",
+      "console",
+      "mcp_device",
+      "mcp_connector",
+      "cloud_runner",
+      "cloud_reported",
+      "service",
+      "replayed",
+      "imported"
+     ],
+     "description": "How the lesson reached baton (the trust of its lesson.recorded entry)"
+    },
+    "confirmed_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "confirmed_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "shared": {
+     "type": "boolean",
+     "description": "True when the lesson may reach other members' sessions: recorded with trust console or device_cli, or confirmed by a person (confirmLesson). Recall serves an unshared lesson only to its author's sessions (D47)"
+    },
     "version": {
      "type": "integer",
      "minimum": 1
@@ -4494,6 +4576,35 @@
     },
     "anchor": {
      "type": "string"
+    },
+    "recorded_trust": {
+     "type": "string",
+     "enum": [
+      "system",
+      "device_hook",
+      "git_hook",
+      "device_cli",
+      "console",
+      "mcp_device",
+      "mcp_connector",
+      "cloud_runner",
+      "cloud_reported",
+      "service",
+      "replayed",
+      "imported"
+     ],
+     "description": "How the lesson reached baton; shown with the author in the text form (C-SN-02)"
+    },
+    "confirmed_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The person who confirmed an agent-written lesson (D47); null when it needed no confirmation"
     }
    },
    "required": [
@@ -5313,6 +5424,17 @@
     "paths_changed": {
      "type": "integer"
     },
+    "author": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "Commit only: the member whose verified email is the commit's author email, or null; no email and no hash of one is kept (G-3)"
+    },
     "url": {
      "type": "string",
      "format": "uri"
@@ -5400,7 +5522,7 @@
     }
    },
    "additionalProperties": false,
-   "description": "Fields by kind (R33.1): commit repository, sha, branch, parents; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest. No contents."
+   "description": "Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest. No contents."
   },
   "SearchHit": {
    "type": "object",

@@ -13,12 +13,12 @@ Python 3.13. PyPI's `pyfly` is an unrelated load-testing package.
 
 ## Decision
 
-- **Framework:** pyfly 26.11.8, depended on from git at tag `v26.11.08` (commit
-  `3cff637466e3595d2c836d1c372ad17e46009c69`): `pyfly = { git = "https://github.com/fireflyframework/fireflyframework-pyfly.git", tag = "v26.11.08" }`
+- **Framework:** pyfly 26.11.8, depended on from git at tag `v26.11.08` (an annotated tag; it points to commit
+  `24b1cfe82a534c49ee03bd3a03396c5557f0d5eb`, the commit `uv.lock` pins): `pyfly = { git = "https://github.com/fireflyframework/fireflyframework-pyfly.git", tag = "v26.11.08" }`
   with the extras `fastapi, security, data-relational, postgresql, observability, client, mcp, cache` and, for tests,
   `testing, testcontainers`. Never `pyfly` from PyPI.
 - **Database:** PostgreSQL 17 through SQLAlchemy async with asyncpg (`postgresql+asyncpg://`); Alembic migrations
-  through pyfly's migration integration; Testcontainers (`postgres:17`) in every integration and end-to-end test.
+  with pyfly's migration `env.py`, run with `uv run alembic upgrade head` from `packages/server` (D57); Testcontainers (`postgres:17`) in every integration and end-to-end test.
   No SQLite or in-memory database stands in for PostgreSQL in tests of persistence.
 - **Repository:** a uv workspace monorepo with one lockfile (`uv.lock`) and these distributions:
   `firefly-baton-server`, `firefly-baton-protocol`, `firefly-baton-sdk`, `firefly-baton-cli`,
@@ -42,3 +42,9 @@ Python 3.13. PyPI's `pyfly` is an unrelated load-testing package.
   CI with a 3.11 job.
 - pyfly upgrades are a deliberate change of the tag in one place; CI fails if `pyfly` resolves from PyPI.
 - import-linter and Hypothesis are new development dependencies of this repository, recorded here.
+
+## Changelog
+
+- **2026-12-21:** the commit named for `v26.11.08` was the annotated tag object (`3cff637`); the tag points to commit
+  `24b1cfe82a534c49ee03bd3a03396c5557f0d5eb`, which `uv.lock` pins (Release engineer). Migrations run with
+  `uv run alembic upgrade head`; the server takes no `cli` extra of pyfly, so there is no `pyfly db` command (D57).

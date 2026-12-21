@@ -54,10 +54,15 @@ Each server context (`identity`, `portfolio`, `work`, `execution`, `coordination
 - **Claims change only inside an open claim scope** (`ScopeLocks.lock`), which takes the advisory lock first.
 - **Database time only** for leases and expiry (`now()`); never the client's clock, never `datetime.now()` for a
   lease decision.
-- **Free text reaches agents framed** (`shared.kernel.text.frame`), cut to its limit, control characters removed.
+- **Text reaches agents only through `shared.kernel.text`**: free text through `frame()`, names, titles, labels,
+  branches and paths through `sanitize_inline()`, into fixed template slots
+  ([overview](docs/architecture/overview.md#text-that-reaches-agents)).
 - **No contents in the journal**: paths, hashes, ids, tool names, outcomes; never file contents, diffs, prompts,
   transcripts or command lines.
-- **Personal data stays out of hashed content**: ids in entries, text through `TextStore` commitments.
+- **Personal data stays out of hashed content**: ids in entries, text through `TextStore` commitments; no email,
+  hash of an email or `user@machine` string in any payload.
+- **No token an agent holds carries `admin`**: privileged operations need the console's fresh sign-in or an admin
+  token ([ADR 0024](docs/adr/0024-agent-held-tokens-and-step-up.md)).
 - **Every mutating endpoint is idempotent by key; every versioned write checks its version.**
 - **The hook start path stays light**: `baton_cli.hook` imports only the standard library and `baton_protocol` at
   module level; a test measures start time.
@@ -76,6 +81,7 @@ uv run pytest packages/server/tests/unit packages/server/tests/property
 dev docker up && uv run pytest packages/server/tests/integration packages/server/tests/mcp   # Testcontainers PostgreSQL 17
 uv run pytest e2e
 (cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
+uv run python tools/check_mcp_tools.py
 cd console && npm ci && npx ng test && npx ng build
 ```
 

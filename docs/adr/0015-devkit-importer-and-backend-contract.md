@@ -31,7 +31,8 @@ them on its first run (PO-2).
    later run applies only new versions (R32.5).
 4. **History becomes journal entries** of their native types (`item.created`, `item.transitioned`, `plan.revised`,
    `lesson.recorded`, …) with trust `imported`, the original time in `payload.original_time`, the original actor
-   string in `payload.original_actor`, and the import time as the entry time. Retention counts from the entry time,
+   as the id of its mapped member or placeholder in `payload.original_member` (never the `user@machine` string,
+   [ADR 0025](0025-others-history-and-personal-data-in-shared-records.md)), and the import time as the entry time. Retention counts from the entry time,
    so imported history is never removed on the first retention run (PO-2); the report counts entries whose original
    time is older than the organization's retention.
 5. **devkit audit trail.** The importer verifies each `audit/<user>@<machine>/YYYY-MM.jsonl` chain (`prev`, `hash`)
@@ -96,3 +97,7 @@ them on its first run (PO-2).
 - The import API is a privileged surface (scope `import`, admin or the member importing their own data).
 - The importer must reproduce devkit's audit hash exactly; the Migration engineer pins it to devkit's code with
   recorded fixtures.
+
+> **Amended by [ADR 0025](0025-others-history-and-personal-data-in-shared-records.md)** (2026-12-21): imported
+> entries carry the mapped member or placeholder id (`original_member`), never the `user@machine` string, which
+> stays in the identity map that erasure scrubs (G-2).

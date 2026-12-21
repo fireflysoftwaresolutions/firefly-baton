@@ -13,16 +13,23 @@ info:
       enum values as "other". A breaking change ships as `/v2`, and `/v1` stays at least 6 months with `Deprecation`
       and `Sunset` headers.
     - **Authentication.** Opaque baton tokens (`Authorization: Bearer btn_<kind>_…`) for devices, sessions, cloud
-      runners, delegations and service accounts; the console's cookie session through the backend for frontend, with
-      the `X-Baton-CSRF` header on every mutating call. Tokens are bound to one organization, so paths carry no
-      organization. Another organization's resource answers 404 (R1.5).
+      runners, delegations, service accounts, Claude connectors (header tokens) and one-hour admin step-up; the
+      console's cookie session through the backend for frontend, with the `X-Baton-CSRF` header on every mutating
+      call. Tokens are bound to one organization, so paths carry no organization. Another organization's resource
+      answers 404 (R1.5).
     - **Authorization.** Organization role ∩ project role ∩ token scopes, per operation (`x-baton-authorization`);
-      an agent never exceeds its member (R17.5).
+      an agent never exceeds its member (R17.5). The `admin` scope exists only on a console session signed in within
+      the last 15 minutes and on admin tokens (`baton login --admin`, one hour); device, session, connector, runner,
+      delegated and service tokens never carry it (ADR 0024).
     - **Errors.** RFC 9457 problem details (`application/problem+json`) with `type`
       `https://baton.firefly.dev/problems/<slug>` (see `ProblemType`) and extension members such as `conflicts`.
     - **Pages.** `limit` (default 50, at most 500) and an opaque `cursor`; responses `{items, next_cursor}`.
     - **Idempotency.** Every mutating operation accepts `Idempotency-Key`; a replay within 24 hours returns the first
       answer with `Idempotency-Replayed: true`; the same key with another body answers 422 `idempotency-key-reuse`.
+      The store never keeps a token secret: a replay of a token-issuing operation (`startSession`,
+      `createServiceAccountToken`, `createDelegatedToken`, `createConnectorToken`, `rotateToken`) revokes the token
+      issued under the key, issues a new one in the same answer shape, and journals `token.rotated` with reason
+      `idempotent_replay` (ADR 0024).
     - **Optimistic concurrency.** Versioned records return `ETag: "<version>"`; their writes need `If-Match` (428
       without it) or `base_version`; a stale version answers 412 `stale-version` with `current`.
     - **Time.** Server time only; lease ends come with `seconds_remaining` (R4.1).
@@ -1301,7 +1308,7 @@ paths:
         required: false
         schema:
           type: string
-          enum: [device, session, runner, delegated, service]
+          enum: [device, session, runner, delegated, service, connector, admin]
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       responses:
@@ -1359,6 +1366,10 @@ paths:
       operationId: rotateToken
       tags: [devices]
       summary: Rotate the caller's device token (old one valid for 10 more minutes)
+      description: 'Each token records its family. Reuse detection (C-BE-11): a rotated token presented after its 10-minute
+        grace, or a second rotation of the same parent under another Idempotency-Key, revokes the whole family with reason
+        compromised and ends the device''s sessions. A replay with the same key while the parent is in its grace revokes the
+        successor issued under the key and returns a new one (token.rotated, reason idempotent_replay).'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       responses:
@@ -1383,6 +1394,44 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+  /v1/connector-tokens:
+    post:
+      operationId: createConnectorToken
+      tags: [devices]
+      summary: Issue a Claude connector header token for the caller (shown once; D45)
+      description: 'Console only. Creates a connector device for the caller (kind connector, connector_host claude-ai) and a
+        token of kind connector bound to it: 30 days, no rotation, the scopes chosen here, never admin, import or journal:export.
+        The member pastes it into their own custom connector as a fixed bearer header. Accepted only while the Claude connectors
+        surface is on (403 surface-disabled otherwise, at issue and at every use). Journaled device.registered and token.issued.
+        A replay of the same key revokes the token issued under it and returns a new one (ADR 0024).'
+      parameters:
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConnectorTokenCreate'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TokenSecret'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [read]
+        roles: the member for themself; needs the claude_connectors surface
+      x-baton-problems: [surface-disabled]
   /v1/runner-environments:
     get:
       operationId: listRunnerEnvironments
@@ -3704,6 +3753,11 @@ paths:
       operationId: listSessions
       tags: [sessions]
       summary: List sessions
+      description: 'Others'' sessions appear only while live and for 24 hours after they end (for handoffs); the caller''s
+        own sessions without that limit (D51, ADR 0025). A member or device filter that names another member or another
+        member''s device needs the admin or auditor role (403 forbidden otherwise) and the X-Baton-Access-Reason header (422
+        reason-required otherwise); with both, that member''s whole session history is listed, and one
+        access.member_history_read entry is appended in its own transaction before the answer.'
       parameters:
       - name: project
         in: query
@@ -3735,6 +3789,7 @@ paths:
         schema:
           type: string
           enum: [active, idle, stale, ended]
+      - {$ref: '#/components/parameters/AccessReason'}
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       responses:
@@ -3751,7 +3806,8 @@ paths:
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-authorization:
         scopes: [read]
-        roles: any member who may see the resource
+        roles: any member who may see the resource; admin or auditor with a reason to filter by another member (D51)
+      x-baton-problems: [reason-required]
     post:
       operationId: startSession
       tags: [sessions]
@@ -5308,7 +5364,9 @@ paths:
       operationId: checkPaths
       tags: [claims]
       summary: Check paths or resources against live claims without claiming, or with auto_claim (P2, baton who)
-      description: Read-only unless auto_claim is set, then mutating and idempotent by key.
+      description: 'Read-only unless auto_claim is set, then mutating and idempotent by key. A read-only check needs the read
+        scope, so the pull request check (D46, ADR 0027) runs with a read-only service token under the api_tokens surface;
+        auto_claim also needs claims and a session.'
       requestBody:
         required: true
         content:
@@ -5327,8 +5385,8 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-authorization:
-        scopes: [claims]
-        roles: any member who may see the resource
+        scopes: [read]
+        roles: any member who may see the resource; claims as well when auto_claim is set
       x-baton-problems: [too-many-paths, invalid-path]
   /v1/results:
     get:
@@ -6605,6 +6663,48 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: any member who may see the resource
+  /v1/lessons/{lessonId}:confirm:
+    post:
+      operationId: confirmLesson
+      tags: [lessons]
+      summary: Confirm an agent-written lesson so it reaches other members' sessions (D47)
+      description: 'A person in the console only (trust console): a lesson recorded with any trust other than console or
+        device_cli reaches only its author''s sessions until a member who may see it confirms it here. Confirming an already
+        confirmed lesson answers it unchanged. Journaled lesson.confirmed.'
+      parameters:
+      - {$ref: '#/components/parameters/P_lessonId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                base_version: {type: integer, minimum: 1}
+              required: [base_version]
+              additionalProperties: false
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Lesson'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [work]
+        roles: any member who may see the lesson, in the console
   /v1/lessons:merge:
     post:
       operationId: mergeLessons
@@ -6669,6 +6769,11 @@ paths:
       operationId: listJournalEntries
       tags: [journal]
       summary: Query entries, newest first, by any combination (R9.6)
+      description: 'A member, agent, device or session filter that names another member, or that member''s agent, device or
+        session, needs the admin or auditor role (403 forbidden otherwise) and the X-Baton-Access-Reason header (422
+        reason-required otherwise), except a session filter on another member''s session the caller may list (live, or ended
+        in the last 24 hours). Each such call appends one access.member_history_read entry in its own transaction before the
+        answer (D51, ADR 0025). Unfiltered queries by project, item, path or type stay open to readers of the project.'
       parameters:
       - name: project
         in: query
@@ -6761,6 +6866,7 @@ paths:
         required: false
         schema: {type: string, format: date-time}
         description: End of the period (exclusive)
+      - {$ref: '#/components/parameters/AccessReason'}
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       responses:
@@ -6777,7 +6883,8 @@ paths:
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-authorization:
         scopes: ['journal:read']
-        roles: any member who may see the resource
+        roles: any member who may see the resource; admin or auditor with a reason to filter by another member (D51)
+      x-baton-problems: [reason-required]
   /v1/journal/entries/{entryId}:
     get:
       operationId: getJournalEntry
@@ -7445,15 +7552,88 @@ paths:
         scopes: [admin]
         roles: admin
       x-baton-problems: [legal-hold]
+  /v1/data-requests/{dataRequestId}:link:
+    post:
+      operationId: createDataRequestLink
+      tags: [data-requests]
+      summary: Get a one-time download link for a completed export (D55)
+      description: 'The member themself only. Issues a 256-bit random download reference, stores only its SHA-256
+        (data_requests.artifact_ref_hash, replacing any earlier reference) and returns the link once. The link works once,
+        with the member''s own authentication, until download_until (24 hours after the export completed). A replay of the
+        same key replaces the reference and returns a new link. 404 for an erasure, an export not completed, one already
+        downloaded or past download_until.'
+      parameters:
+      - {$ref: '#/components/parameters/P_dataRequestId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataRequestLink'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [read]
+        roles: the member whose data it is (admins included only for their own)
+  /v1/data-requests/{dataRequestId}/artifact:
+    get:
+      operationId: downloadDataRequestArtifact
+      tags: [data-requests]
+      summary: Download a completed export once (article 15 and 20; D55)
+      description: 'Streams the member''s export as one JSON document (MemberDataExport). Needs the member''s own
+        authentication and the reference of createDataRequestLink. The first complete answer clears the reference and
+        deletes the artifact, journaled data_request.downloaded; any later call, a wrong reference, another caller or a
+        call after download_until answers 404. Responses carry Cache-Control: no-store; the ref query parameter is removed
+        from access logs.'
+      parameters:
+      - {$ref: '#/components/parameters/P_dataRequestId'}
+      - name: ref
+        in: query
+        required: true
+        schema: {type: string, pattern: '^[0-9A-Za-z_-]{43}$'}
+        description: The one-time reference (base64url of 32 random bytes)
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemberDataExport'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: the member whose data it is
 components:
   securitySchemes:
-    batonToken: {type: http, scheme: bearer, bearerFormat: btn_<dev|ses|run|del|svc>_<43 base62>_<6 check>, description: 'baton-issued
-        opaque token: device, session (12 h), runner, delegated or service account; only its SHA-256 is stored'}
+    batonToken: {type: http, scheme: bearer, bearerFormat: btn_<dev|ses|run|del|svc|con|adm>_<43 base62>_<6 check>, description: 'baton-issued
+        opaque token: device (90 days, sliding), session (12 h), runner (12 h), delegated (30 days), service account
+        (365 days), connector (30 days, D45) or admin (1 h); only its SHA-256 is stored; admin is a scope of admin tokens
+        only'}
     consoleSession: {type: apiKey, in: cookie, name: __Host-baton_session, description: Console session set by /auth/callback
         (backend for frontend)}
     consoleCsrf: {type: apiKey, in: header, name: X-Baton-CSRF, description: Echo of the __Host-baton_csrf cookie; required
         with the console session on every mutating call}
   parameters:
+    AccessReason:
+      name: X-Baton-Access-Reason
+      in: header
+      required: false
+      schema: {type: string, minLength: 10, maxLength: 500}
+      description: 'Why an admin or auditor reads another member''s history (D51): required with a filter that names another
+        member; stored as a text of the access.member_history_read entry; removed from logs. Percent-encode non-ASCII text
+        (RFC 3986)'
     Cursor:
       name: cursor
       in: query
@@ -7470,7 +7650,8 @@ components:
       in: header
       required: false
       schema: {type: string, minLength: 1, maxLength: 200, pattern: '^[\x21-\x7e]+$'}
-      description: Retry key; same key and body within 24 hours replays the first answer (R15.4)
+      description: Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations
+        store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024).
     IfMatch:
       name: If-Match
       in: header
@@ -8245,6 +8426,9 @@ components:
           format: date-time
         original_actor:
           type: [string, 'null']
+          description: 'Imported entries: the original devkit identity as the reader may see it, resolved at read time from
+            the original member (a member or an import placeholder) and the import''s identity map; never part of the hashed
+            entry (G-2); after erasure, the pseudonym'
         entry:
           type: string
           pattern: ^jre_[0-9a-hjkmnp-tv-z]{26}$
@@ -8311,6 +8495,9 @@ components:
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
           examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
         auto_claim: {type: boolean}
+        own_branch: {type: string, minLength: 1, maxLength: 255, description: 'Pull request check (D46): claims held by a
+            session whose branch in this source is this branch, or by the member of such a session for a lock, count as the
+            change''s own and are answered as held, not conflict. Only without session and auto_claim'}
       additionalProperties: false
       description: Paths (with source or project and branch) or other resources
     CheckResult:
@@ -8647,7 +8834,10 @@ components:
         base_version: {type: integer, minimum: 1}
       required: [text]
       additionalProperties: false
-      description: Mentions are written @member-handle or @team-name and resolved at write time
+      description: 'Mentions are written @member-handle or @team-name and resolved at write time to ids (the mentions
+        list). A member handle is derived, not stored: the display name in NFC, case-folded, with each run of characters
+        other than letters and digits replaced by one hyphen. It resolves only when exactly one active member of the
+        organization has it; an ambiguous or unknown handle stays plain text'
     Conflict:
       type: object
       properties:
@@ -8672,6 +8862,30 @@ components:
       required: [claim, holder, mode, patterns, granted_at, lease_end, queue_length]
       additionalProperties: false
       description: One conflicting or listed claim (R6.1)
+    ConnectorTokenCreate:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 80, description: 'The connector device''s name, such as "claude.ai
+            personal"'}
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read']
+          minItems: 1
+          uniqueItems: true
+          description: Never admin, import or journal:export (D45)
+        project_ids:
+          type: array
+          items:
+            type: string
+            pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
+            examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          maxItems: 100
+          description: Empty or absent means every project the member may see
+      required: [name, scopes]
+      additionalProperties: false
+      description: A Claude connector header token (kind connector, 30 days, no rotation, one connector device)
     Criterion:
       type: object
       properties:
@@ -8704,11 +8918,25 @@ components:
         completed_at:
           type: [string, 'null']
           format: date-time
-        download:
+        download_until:
           type: [string, 'null']
-          format: uri
+          format: date-time
+          description: 'Export only: the end of the download window, 24 hours after completion; null before completion
+            and after the download. Get the link with createDataRequestLink (D55).'
+        downloaded_at:
+          type: [string, 'null']
+          format: date-time
+          description: 'Export only: when the one download happened'
         created_at: {type: string, format: date-time}
       required: [id, kind, member, state, due_at, created_at]
+      additionalProperties: false
+    DataRequestLink:
+      type: object
+      properties:
+        url: {type: string, format: uri-reference, description: '/v1/data-requests/{id}/artifact?ref=…; works once, with
+            the member''s own authentication; shown once'}
+        expires_at: {type: string, format: date-time}
+      required: [url, expires_at]
       additionalProperties: false
     DataRequestCreate:
       type: object
@@ -8877,7 +9105,7 @@ components:
           type: array
           items:
             type: string
-            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read', 'journal:export', import, admin]
+            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read', 'journal:export', import]
           uniqueItems: true
         projects:
           type: array
@@ -8902,7 +9130,7 @@ components:
           type: array
           items:
             type: string
-            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read', 'journal:export', import, admin]
+            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read', 'journal:export', import]
           uniqueItems: true
         projects:
           type: array
@@ -9045,6 +9273,12 @@ components:
           anyOf:
           - {$ref: '#/components/schemas/Device'}
           - {type: 'null'}
+        purpose:
+          type: string
+          enum: [device, admin]
+          default: device
+          description: admin asks for a one-hour admin token; only an admin can approve it, and only after signing in again
+            within the last 15 minutes (ADR 0024)
       required: [user_code, device_name, platform, created_at, expires_at]
       additionalProperties: false
     DeviceCodeRequest:
@@ -9058,6 +9292,13 @@ components:
         os_version: {type: string, minLength: 1, maxLength: 60}
         install_id_hash: {type: string, pattern: '^[0-9a-f]{64}$'}
         organization: {type: string, minLength: 2, maxLength: 63}
+        purpose:
+          type: string
+          enum: [device, admin]
+          default: device
+          description: '`baton login --admin` sends admin: the approval issues an admin token (kind admin, scopes admin and
+            read, one hour, no rotation, bound to the already registered device of this installation) instead of a device
+            token'
       required: [client_id, device_name, platform, install_id_hash]
       additionalProperties: false
       description: RFC 8628 device authorization request (form-encoded)
@@ -9120,6 +9361,10 @@ components:
         access_token: {type: string}
         token_type: {type: string, const: Bearer}
         expires_in: {type: integer}
+        token_kind:
+          type: string
+          enum: [device, admin]
+          default: device
         device: {$ref: '#/components/schemas/Device'}
         organization:
           type: object
@@ -9215,7 +9460,10 @@ components:
             parents:
               type: array
               items: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or SHA-256)}
-            author_email_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+            author_email_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: 'SHA-256, lowercase hex, of the
+                commit''s author email trimmed and lowercased. Input only (G-3, TM-20): the server matches it against the
+                verified emails of the organization''s members, records the commit''s author as that member''s id or as
+                null, and then discards it. It is never stored, logged, journaled or returned'}
           required: [sha, parents]
           additionalProperties: false
         push:
@@ -9627,6 +9875,12 @@ components:
             additionalProperties: false
           maxItems: 10000
         outside_count: {type: integer, minimum: 0}
+        unknown_keys:
+          type: array
+          items: {type: string, minLength: 1, maxLength: 100}
+          maxItems: 200
+          description: 'Only with host.kind unknown: the top-level key names of the payload the CLI could not map, never
+            their values (R12.6); omitted otherwise. The server journals them as hook.unknown_payload'
         held_tokens:
           type: array
           items: {$ref: '#/components/schemas/HeldToken'}
@@ -10337,6 +10591,27 @@ components:
         author_label:
           type: [string, 'null']
         imported: {type: boolean}
+        recorded_by:
+          type: [string, 'null']
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The member who recorded the lesson, in person or through an agent; null for imported lessons
+        recorded_trust:
+          type: string
+          enum: [system, device_hook, git_hook, device_cli, console, mcp_device, mcp_connector, cloud_runner, cloud_reported,
+            service, replayed, imported]
+          description: How the lesson reached baton (the trust of its lesson.recorded entry)
+        confirmed_by:
+          type: [string, 'null']
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        confirmed_at:
+          type: [string, 'null']
+          format: date-time
+        shared:
+          type: boolean
+          description: 'True when the lesson may reach other members'' sessions: recorded with trust console or device_cli,
+            or confirmed by a person (confirmLesson). Recall serves an unshared lesson only to its author''s sessions (D47)'
         version: {type: integer, minimum: 1}
       required: [id, scope, title, kind, severity, status, occurrences, anchors, first_seen, last_seen, version]
       additionalProperties: false
@@ -10441,6 +10716,16 @@ components:
           type: string
           enum: [file, command, error, activity, stack]
         anchor: {type: string}
+        recorded_trust:
+          type: string
+          enum: [system, device_hook, git_hook, device_cli, console, mcp_device, mcp_connector, cloud_runner, cloud_reported,
+            service, replayed, imported]
+          description: How the lesson reached baton; shown with the author in the text form (C-SN-02)
+        confirmed_by:
+          type: [string, 'null']
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The person who confirmed an agent-written lesson (D47); null when it needed no confirmation
       required: [lesson, title, prevention, anchor_kind, anchor]
       additionalProperties: false
     LessonRecur:
@@ -10520,7 +10805,7 @@ components:
           properties:
             kind:
               type: string
-              enum: [console, device, session, runner, delegated, service]
+              enum: [console, device, session, runner, delegated, service, connector, admin]
             token:
               type: [string, 'null']
               pattern: ^tok_[0-9a-hjkmnp-tv-z]{26}$
@@ -10580,6 +10865,71 @@ components:
         version: {type: integer, minimum: 1}
       required: [id, kind, status, org_role, display_name, version]
       additionalProperties: false
+    MemberDataExport:
+      type: object
+      properties:
+        format: {type: string, const: baton-member-export}
+        v: {type: integer, const: 1}
+        generated_at: {type: string, format: date-time}
+        member: {$ref: '#/components/schemas/Member'}
+        processing:
+          type: object
+          properties:
+            notice:
+              anyOf:
+              - {$ref: '#/components/schemas/PrivacyNotice'}
+              - {type: 'null'}
+            purposes:
+              type: array
+              items:
+                type: object
+                properties:
+                  purpose: {type: string}
+                  legal_basis: {type: string}
+                required: [purpose, legal_basis]
+                additionalProperties: false
+            categories:
+              type: array
+              items:
+                type: object
+                properties:
+                  category: {type: string}
+                  source: {type: string}
+                  retention: {type: string, description: 'The period in force for this organization, such as "13 months"'}
+                required: [category, source, retention]
+                additionalProperties: false
+            recipients:
+              type: array
+              items:
+                type: object
+                properties:
+                  recipient: {type: string}
+                  data: {type: string}
+                  why: {type: string}
+                required: [recipient, data, why]
+                additionalProperties: false
+              description: Includes each vendor cloud reached through a surface the member used, with the surface names
+            rights: {type: array, items: {type: string}, description: 'Access, rectification, erasure, restriction,
+                objection, portability, complaint to a supervisory authority; restriction and objection by request to
+                the privacy contact in v1'}
+            automated_decisions: {type: string, description: 'Fixed text: baton makes no decision with legal or similarly
+                significant effect about people'}
+          required: [notice, purposes, categories, recipients, rights, automated_decisions]
+          additionalProperties: false
+          description: The information of GDPR article 15(1) and (2), built from the organization's privacy_notice and
+            settings in force at generation time (G-6)
+        data:
+          type: object
+          properties: {}
+          additionalProperties:
+            type: array
+            items: {type: object}
+          description: 'One key per category of the processing notice''s inventory (identity, devices, device_requests,
+            agents, tokens, sessions, coordination, accounting, texts, inbox, imported), each a list of
+            records about this member only; tokens and cookies as metadata without hashes; texts with their bodies'
+      required: [format, v, generated_at, member, processing, data]
+      additionalProperties: false
+      description: The member's export artifact (article 15 and 20), downloaded once (downloadDataRequestArtifact)
     MemberDeactivate:
       type: object
       properties:
@@ -10809,6 +11159,10 @@ components:
         surfaces: {$ref: '#/components/schemas/SurfaceSwitches'}
         member_auto_join_group:
           type: [string, 'null']
+        privacy_notice:
+          anyOf:
+          - {$ref: '#/components/schemas/PrivacyNotice'}
+          - {type: 'null'}
         version: {type: integer, minimum: 1}
         created_at: {type: string, format: date-time}
       required: [id, slug, name, default_team, retention_months, legal_hold, stale_end_minutes, surfaces, version]
@@ -10827,6 +11181,7 @@ components:
           type: [string, 'null']
           minLength: 1
           maxLength: 200
+        privacy_notice: {$ref: '#/components/schemas/PrivacyNotice'}
         reason: {type: string, minLength: 10, maxLength: 2000, description: Required reason for a change of scope (at least
             10 characters)}
       required: [reason]
@@ -11181,6 +11536,21 @@ components:
       required: [devices]
       additionalProperties: false
       description: 'Live presence per device (R27.2): only what sessions report (R27.4)'
+    PrivacyNotice:
+      type: object
+      properties:
+        controller: {type: string, minLength: 1, maxLength: 300, description: Legal name and address of the controller}
+        contact: {type: string, minLength: 1, maxLength: 300, description: 'Privacy contact, and the data protection officer
+            if one is appointed'}
+        notice_url: {type: string, format: uri}
+        notice_version: {type: string, minLength: 1, maxLength: 40}
+        hosting: {type: string, minLength: 1, maxLength: 300, description: 'Where baton, its database and its backups run
+            (provider, country)'}
+        identity_provider: {type: string, minLength: 1, maxLength: 300}
+      required: [controller, contact, notice_url, notice_version]
+      additionalProperties: false
+      description: The fields of the published processing notice (docs/compliance/processing-notice.md) that the member
+        export repeats in its processing section (G-6). Organization data, not a member's
     Problem:
       type: object
       properties:
@@ -11596,6 +11966,8 @@ components:
           additionalProperties: false
       required: [install_id_hash, sessions]
       additionalProperties: false
+      description: 'Outage replay (contracts/hooks.md): at most 500 events per call across its sessions (422 validation
+        otherwise) and 10,000 per device per day (429); install_id_hash must be the device token''s device (C-BE-14)'
     ReplayResult:
       type: object
       properties:
@@ -11930,6 +12302,12 @@ components:
           type: array
           items: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or SHA-256)}
         paths_changed: {type: integer}
+        author:
+          type: [string, 'null']
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'Commit only: the member whose verified email is the commit''s author email, or null; no email and no
+            hash of one is kept (G-3)'
         url: {type: string, format: uri}
         number: {type: integer}
         pr_state:
@@ -11958,7 +12336,7 @@ components:
         skipped: {type: integer}
         digest: {type: string, pattern: '^[0-9a-f]{64}$'}
       additionalProperties: false
-      description: 'Fields by kind (R33.1): commit repository, sha, branch, parents; pull_request url, number, pr_state;
+      description: 'Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state;
         ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version,
         deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob
         hash); test_report format, passed, failed, skipped, digest. No contents.'
@@ -12343,7 +12721,7 @@ components:
           type: array
           items:
             type: string
-            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read', 'journal:export', import, admin]
+            enum: [read, claims, work, plans, ledger, handoffs, inbox, 'journal:read', 'journal:export', import]
           uniqueItems: true
         project_ids:
           type: array
@@ -12743,7 +13121,7 @@ components:
           properties:
             glyph:
               type: string
-              enum: [✓, ⚠, ✗]
+              enum: ['✓', '⚠', '✗']
             text: {$ref: '#/components/schemas/AuthoredText'}
             results:
               type: array
@@ -12791,7 +13169,7 @@ components:
           enum: [start, block, unblock, close, unverify, review_pass, skip, reopen]
         glyph:
           type: string
-          enum: [✓, ⚠, ✗]
+          enum: ['✓', '⚠', '✗']
         text: {type: string, minLength: 0, maxLength: 2000}
         results:
           type: array
@@ -12914,7 +13292,7 @@ components:
           examples: [tok_01jfb0q4z6x8n2m4k6h8g0f2d4]
         kind:
           type: string
-          enum: [device, session, runner, delegated, service]
+          enum: [device, session, runner, delegated, service, connector, admin]
         scopes:
           type: array
           items:
@@ -12986,7 +13364,7 @@ components:
     TokenSecret:
       type: object
       properties:
-        token: {type: string, pattern: '^btn_(dev|ses|run|del|svc)_[0-9A-Za-z]{43}_[0-9A-Za-z]{6}$', description: Shown
+        token: {type: string, pattern: '^btn_(dev|ses|run|del|svc|con|adm)_[0-9A-Za-z]{43}_[0-9A-Za-z]{6}$', description: Shown
             once; baton stores only its SHA-256}
         token_info: {$ref: '#/components/schemas/Token'}
       required: [token, token_info]
@@ -13090,11 +13468,23 @@ components:
           type: [string, 'null']
           pattern: ^ckp_[0-9a-hjkmnp-tv-z]{26}$
           examples: [ckp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The newest external checkpoint the chain matched
+        checkpoints_checked:
+          type: integer
+          minimum: 0
+          description: 'Every external checkpoint read from the sink since the last retention checkpoint; each must match
+            (C-BE-26, contracts/events.md#verification)'
         failure:
           type: [string, 'null']
-          enum: [altered, missing, reordered, head_mismatch, checkpoint_mismatch, null]
+          enum: [altered, missing, reordered, head_mismatch, checkpoint_mismatch, checkpoint_chain_broken, sink_unreadable,
+            null]
         at_seq:
           type: [integer, 'null']
+        at_checkpoint:
+          type: [string, 'null']
+          pattern: ^ckp_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [ckp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The checkpoint of a checkpoint_mismatch or checkpoint_chain_broken failure
         verified_at: {type: string, format: date-time}
       required: [chain, verified, entries, first_seq, last_seq, last_hash, verified_at]
       additionalProperties: false

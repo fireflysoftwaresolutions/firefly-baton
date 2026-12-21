@@ -61,3 +61,7 @@ D25 puts the MCP App live board (`io.modelcontextprotocol/ui`) in v1 for Claude 
   compares every tool's output schema with the REST schema it renders.
 - pyfly's 401 challenge is wrapped by a baton middleware until pyfly adds `resource_metadata` (issue
   B-ii8irwji134w in the product review).
+
+> **Amended by [ADR 0026](0026-text-that-reaches-agents-and-vendors.md)** (2026-12-21): `baton_release`,
+> `baton_handoff` and `baton_handoff_respond` are destructive; text parts follow `frame()` and `sanitize_inline()`;
+> session handles resolve only within the caller's principal.

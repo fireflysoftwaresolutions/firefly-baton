@@ -28,6 +28,8 @@ send headers.
    mutation**, for 24 hours. A replay returns the stored answer with `Idempotency-Replayed: true`; another body
    answers 422 `idempotency-key-reuse`; a concurrent duplicate waits on the key's row and then replays. pyfly's
    cache-based `IdempotencyWebFilter` is not used, because it caches after the commit and does not compare bodies.
+   The stored response never holds a token secret (C-DB-05): a replay of a token-issuing operation revokes the token
+   issued under the key and returns a new one in the same shape ([ADR 0024](0024-agent-held-tokens-and-step-up.md), D54).
 4. **Pages.** `?limit=` (default 50, at most 500) and `?cursor=` (opaque base64url of the last sort key and id);
    responses `{ "items": [...], "next_cursor": "…" | null }`; sorts are stable on `(sort key, id)`.
 5. **Problem details.** `application/problem+json` with `type` = `https://baton.firefly.dev/problems/<slug>`,
@@ -51,3 +53,6 @@ send headers.
 - The idempotency table is written on every mutation; expired keys are deleted in batches every 10 minutes
   ([data-model.md](../architecture/data-model.md#live-events-notices-idempotency-keys)).
 - SDK and CLI generate a key per logical operation (hook retries reuse it; the outage buffer stores it per event).
+
+> **Amended by [ADR 0024](0024-agent-held-tokens-and-step-up.md)** (2026-12-21): token-issuing operations store no
+> secret, and their replay re-issues the token (D54).

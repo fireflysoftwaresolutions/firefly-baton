@@ -87,3 +87,9 @@ attribution chain member → agent → device → session must live somewhere ev
   same OIDC checks, and for MCP connectors once it passes the checks of [mcp-auth.md](../../contracts/mcp-auth.md).
 
 > **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.
+>
+> **Amended by [ADR 0024](0024-agent-held-tokens-and-step-up.md)** (2026-12-21): `admin` is never a scope of device,
+> session, connector, runner, delegated or service tokens (console step-up or a one-hour admin token instead); new
+> kinds `connector` (D45) and `admin`; runner tokens last 12 hours, not 30 days; rotation reuse revokes the family;
+> claude.ai and Claude Desktop register per member, `baton-claude` is a public fallback client (D48); a revocation
+> watermark on `auth_time` holds connector revocations.

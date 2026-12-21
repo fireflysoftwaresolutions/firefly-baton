@@ -59,3 +59,7 @@ member's agent time are visible only to the member; totals shown to others need 
 
 - Search indexes hold text, so erasure also deletes the member's rows from `search_documents`.
 - An auditor can verify that a text existed and was not changed while it existed, not what it said after erasure.
+
+> **Amended by [ADR 0025](0025-others-history-and-personal-data-in-shared-records.md)** (2026-12-21): no email,
+> email hash or `user@machine` string in hashed content (G-2, G-3); the export is downloaded once within 24 hours
+> through a one-time link (D55) and carries the article 15(1) information (G-6).

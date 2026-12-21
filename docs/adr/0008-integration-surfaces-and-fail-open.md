@@ -75,3 +75,7 @@ NFR-4).
 - The CLI must start in under 100 ms before any network call: no heavy imports on the hook path.
 
 > **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.
+>
+> **Amended by [ADR 0026](0026-text-that-reaches-agents-and-vendors.md)** (2026-12-21): one `frame()` and one
+> `sanitize_inline()` for all text that reaches agents, and lesson provenance (D47); and by
+> [ADR 0027](0027-pull-request-check.md) (2026-12-21): a pull request check outside the member's machine (D46).

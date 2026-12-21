@@ -21,8 +21,10 @@ owner). pyfly's database event bus uses LISTEN/NOTIFY as a wake-up but its outbo
 2. **Commit order.** Before inserting, the transaction takes `pg_advisory_xact_lock(live_lock_key)` (one global key),
    so ids are allocated and committed in the same order and a reader that has seen id N will never later see a
    smaller id commit. The lock is held from the insert to the commit, under a millisecond. At v1 scale the global
-   lock is far from saturated; past it, logical decoding ordered by LSN replaces the lock without changing the
-   stream contract.
+   lock is far from saturated, and v1 keeps one global key. The next step, before logical decoding, is a key per
+   organization (`hashtextextended('baton:live:' || org_id, 0)`) with each replica's reader keeping one cursor per
+   organization, since order matters only within an organization's stream; past that, logical decoding ordered by
+   LSN replaces the lock. Neither step changes the stream contract.
 3. **Wake-up.** The same transaction runs `NOTIFY baton_live, '<org_id>:<last id>'` (about 60 bytes, far below the
    8,000-byte payload limit; the payload carries no data). Each replica holds one dedicated `LISTEN` connection; on
    a notification it reads `WHERE id > last_seen ORDER BY id LIMIT 500` and fans out to its connections. A 1-second
@@ -44,7 +46,8 @@ owner). pyfly's database event bus uses LISTEN/NOTIFY as a wake-up but its outbo
 | B. pyfly outbox relay as the SSE source | At-least-once, unordered | Sub-second | Existing | Rejected: R10.2 needs order and no duplicates |
 | C. NOTIFY carrying the event | No replay; 8,000-byte limit | Lowest | Least | Rejected |
 | D. Redis or NATS pub/sub | Replay needs streams | Low | A new stateful system | Rejected for v1 |
-| E. Logical decoding (pgoutput) | Commit order by LSN | Low | Replication slot management | Later, if the global lock saturates |
+| E. Logical decoding (pgoutput) | Commit order by LSN | Low | Replication slot management | Later, if the per-organization lock saturates |
+| G. One live lock per organization | Gap-free per organization; readers keep a cursor per organization | Sub-second | One key per organization | Next, at the hosted multi-organization target (data design review) |
 | F. WebSockets | Bidirectional | Low | Proxies, auth on upgrade | Rejected: the stream is one-way; SSE works with cookies and reconnects natively |
 
 ## Consequences
@@ -52,3 +55,8 @@ owner). pyfly's database event bus uses LISTEN/NOTIFY as a wake-up but its outbo
 - Writers pay one global lock at commit; the lock order puts it last ([overview](../architecture/overview.md#cross-cutting-rules)).
 - A replica keeps one extra database connection for LISTEN, outside the pool.
 - MCP clients learn of changes on their next call; the MCP App polls its board tool every 10 seconds while visible (D29).
+
+## Changelog
+
+- **2026-12-21:** v1 keeps the global live lock; the per-organization key is named as the step before logical
+  decoding (Database engineer's data design review).

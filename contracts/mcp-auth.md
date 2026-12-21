@@ -69,26 +69,55 @@ client creates the member's `connector` device for that client and the agent `mc
 comes from the client: `claude-ai` (also used by Claude Desktop), `chatgpt`, `claude-code`, `codex`, `vscode`,
 `other`.
 
-baton session, device, runner and delegated tokens (`btn_…`) are also accepted at `/mcp` (header helpers of the
-Claude Code and Codex plugins; operator tokens of the Claude API and the OpenAI Responses API).
+**Revocation watermark (C-SE-04, TM-13).** Revoking a connector in the console, or deactivating the member, sets a
+watermark per (member, client): a JWT whose `auth_time` is before it is refused with 401 even though Keycloak would
+still refresh it, and no connector device is re-created for it. baton also asks Keycloak to revoke the member's
+offline sessions for that client through an admin client allowed only that action. A new sign-in at the vendor
+(a new `auth_time`) is needed to connect again.
+
+baton session, device, runner, delegated and connector tokens (`btn_…`) are also accepted at `/mcp` (header helpers
+of the Claude Code and Codex plugins print session tokens; connector header tokens of claude.ai; operator tokens of
+the Claude API and the OpenAI Responses API). Admin tokens are not accepted at `/mcp`, and no token or JWT accepted
+here ever carries the `admin` scope ([ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)).
+
+## Connector header tokens (D45, TM-15)
+
+Under R40, a Claude member can add the connector with a fixed bearer header instead of OAuth. The token is made for
+that one use:
+
+| Property | Rule |
+| --- | --- |
+| Issue | The member in the console (`createConnectorToken`), for themself only; shown once |
+| Kind and form | `connector`, `btn_con_<43 base62>_<6 check>` |
+| Lifetime | 30 days, no sliding, no rotation; the console warns 7 days before the end and the member issues a new one |
+| Device | Bound to one `connector` device created with it (`connector_host` `claude-ai`), whose name the member chooses; revoking the device revokes the token |
+| Scopes | Chosen at issue from `read`, `claims`, `work`, `plans`, `ledger`, `handoffs`, `inbox`, `journal:read`; never `admin`, `import` or `journal:export` |
+| Surface | Accepted only while the organization's Claude connectors surface is on, at issue and at every call (403 `surface-disabled`) |
+| Attribution | Agent `mcp:claude-ai`, trust `mcp_connector`, source **reported**, as an OAuth connector |
+
+OAuth stays the documented default; the header token is the fallback for a member whose sign-in through the vendor
+fails.
 
 ## Client registration per host (OQ-30)
 
 | Host | Registration | Client id and type | Redirect URIs | Surface family |
 | --- | --- | --- | --- | --- |
-| claude.ai (web, mobile), Claude Desktop chat and Cowork | Pre-registered: each member enters the client id and secret in their own custom connector's advanced settings, or sends a baton connector token as a fixed bearer header ([ADR 0023](../docs/adr/0023-individual-plans-only.md)) | `baton-claude`, confidential, PKCE S256 required | `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` | `claude_connectors` |
+| claude.ai (web, mobile), Claude Desktop chat and Cowork | Keycloak dynamic client registration per member (RFC 7591, anonymous) restricted by the policies below (D48); fallback: the pre-registered `baton-claude`, entered by the member in their connector's advanced settings; or a connector header token ([Connector header tokens](#connector-header-tokens-d45-tm-15), [ADR 0023](../docs/adr/0023-individual-plans-only.md)) | assigned at registration, public, PKCE S256; `baton-claude` is a **public** client with PKCE S256 and exact redirect URIs: its secret, if the vendor's form asks for one, is published in the guide and never relied on | `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback` | `claude_connectors` |
 | ChatGPT app (best effort on Plus and Pro, [ADR 0023](../docs/adr/0023-individual-plans-only.md)) | Keycloak dynamic client registration (RFC 7591, anonymous) restricted by client registration policies | assigned at registration, public, PKCE S256 | `https://chatgpt.com/connector_platform_oauth_redirect` (and `https://chat.openai.com/…` while ChatGPT still uses it) | `chatgpt_app` |
 | Claude Code, when a person adds the server by hand | Pre-registered public client, `claude mcp add --transport http … --client-id baton-claude-code --callback-port 33418` | `baton-claude-code`, public | `http://localhost:33418/callback` | local |
 | Codex, when a person runs `codex mcp login` | Pre-registered public client, `--oauth-client-id baton-codex` | `baton-codex`, public | loopback `http://127.0.0.1/*` | local |
 | VS Code (Copilot agent mode) | Pre-registered public client in `.vscode/mcp.json` (`oauth.clientId`) | `baton-vscode`, public | `https://vscode.dev/redirect`, loopback | local |
-| Claude Code and Codex through the plugins | No OAuth: header helper prints a baton token | — | — | local |
+| Claude Code and Codex through the plugins | No OAuth: the header helper prints a baton session token for the login origin only (C-DX-04) | — | — | local |
 | Claude API MCP connector, OpenAI Responses API, Agents SDK | Operator-supplied baton service or delegated token | — | — | `api_tokens` |
 
 Dynamic registration policies (Keycloak "anonymous" client registration policies): Trusted Hosts (redirect URIs and
-client URIs only on `chatgpt.com` and `chat.openai.com`, host sending verification on), Allowed Client Scopes (the
-`baton.*` scopes and `offline_access` only), Full Scope Disabled, Consent Required, Max Clients 200, Allowed Protocol
-Mapper Types (the audience mapper only), and no client credentials grant. Registration of any other redirect host is
-refused.
+client URIs only on `chatgpt.com`, `chat.openai.com`, `claude.ai` and `claude.com`, host sending verification on;
+C-SE-01, D48), Allowed Client Scopes (the `baton.*` scopes and `offline_access` only), Full Scope Disabled, Consent
+Required, Max Clients sized at 5 per member (1,000 for 200 members) with an alert at 80 %, Allowed Protocol Mapper
+Types (the audience mapper only), and no client credentials grant. Registration of any other redirect host is
+refused. A job deletes dynamically registered clients with no successful sign-in within 24 hours (C-SE-06). The
+consent screen names the vendor and says "Continue only if you started this from your own account" (C-SE-05); the
+first call of a new connector sends the member a notice with a revoke link.
 
 Client ID Metadata Documents (MCP 2026-07-28's preferred registration) wait until Keycloak's support leaves
 experimental status; ChatGPT's documents are rejected by Keycloak today (hosts research). **Fallback if the
@@ -125,6 +154,17 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Unit: challenge headers for each 401 and 403 case; audience, issuer, expiry and `azp` checks; scope to tool
   mapping; surface family of each client.
 - Integration (Keycloak in Testcontainers): authorization code with PKCE for a pre-registered public client; dynamic
-  registration accepted for a `chatgpt.com` redirect and refused for any other; a token for another audience is
-  refused; member deactivation makes the next call answer 401 within 5 seconds.
+  registration accepted for `chatgpt.com` and `claude.ai` redirects and refused for any other; a token for another
+  audience is refused; member deactivation makes the next call answer 401 within 5 seconds; after a connector
+  revocation, a refreshed JWT with the old `auth_time` answers 401 (AB-23); a connector token answers 403
+  `surface-disabled` once the Claude connectors surface is off, and carries no scope beyond those chosen (AB-25).
 - Release check: the real-surface spike above.
+
+## Changelog
+
+### 2026-12-21: threat model review
+
+- **Changed:** Claude connectors register per member through dynamic registration with Trusted Hosts extended to
+  `claude.ai` and `claude.com`; `baton-claude` is a public fallback client (D48, C-SE-01).
+- **Added:** connector header tokens (D45), the revocation watermark (C-SE-04), registration cleanup and the consent
+  text (C-SE-05, C-SE-06); no token accepted at `/mcp` carries `admin` ([ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)).

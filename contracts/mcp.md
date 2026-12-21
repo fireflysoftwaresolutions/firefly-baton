@@ -28,6 +28,10 @@ a session.
 | The session-start hook's briefing ("baton session: ses_…") | Claude Code and Codex with the plugin |
 | `baton_session` (R38.5) | claude.ai, Claude Desktop chat and Cowork, ChatGPT, API and SDK clients, hosts whose hooks are inactive |
 
+A `session` argument resolves only to a session of the caller's principal: the session token's own session, a
+session of the device token's device, or a session of the member's connector device for this client; any other id,
+including a colleague's real session id, answers exactly like an unknown id (`session-not-found`) (C-AI-02, TM-12).
+
 When `session` is omitted: a session token's own session is used; otherwise the only live session of the caller's
 device in the given project and branch; otherwise the tool answers with `isError: true`, problem type
 `session-required` and the text "Start a baton session first: call baton_session." `Mcp-Session-Id` (2025-11-25)
@@ -52,10 +56,10 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_check` | yes | no | `checkPaths` (no auto claim) | Call before editing in hook-less hosts (R11.5) |
 | `baton_claim` | no | no | `createClaim` | Idempotent by key; a repeated request renews the claim (UC-4) |
 | `baton_renew` | no | no | `renewClaim` | Needs the fencing token |
-| `baton_release` | no | no | `releaseClaim` | Needs the fencing token |
+| `baton_release` | no | yes | `releaseClaim` | Needs the fencing token; the next waiter gets the claim (C-AI-04) |
 | `baton_who` | yes | no | `reportWho`, `checkPaths` | — |
-| `baton_handoff` | no | no | `createHandoff` | `accept_now` for one's own next session (R35.10) |
-| `baton_handoff_respond` | no | no | `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff` | Board action (R38.11) |
+| `baton_handoff` | no | yes | `createHandoff` | `accept_now` for one's own next session (R35.10); claims move to someone else (C-AI-04) |
+| `baton_handoff_respond` | no | yes | `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff` | Board action (R38.11); accepting moves claims and tokens (C-AI-04) |
 | `baton_request_handoff` | no | no | `createRequest` (kind handoff) | Board action (R38.11) |
 | `baton_tasks` | yes | no | `listItems` | Default: the caller's Now items |
 | `baton_task_add` | no | no | `createItem` | — |
@@ -67,27 +71,31 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_ask` | no | no | `createRequest`, `createDecision` | — |
 | `baton_answer` | no | no | `answerRequest`, `declineRequest`, `decide` | A guided decision or approval only by its person (R37.7) |
 | `baton_inbox` | yes | no | `listInbox` | — |
-| `baton_plans`, `baton_plan_get` | yes | no | `listPlans`, `getPlan` | — |
-| `baton_lessons_recall` | yes | no | `recallLessons` | Records the recall fact (OQ-25); changes no work state |
+| `baton_plans`, `baton_plan_get` | yes | no | `listPlans`, `getPlan` | `baton_plan_get` returns plan bodies, which are content: through connectors only while that surface is on (D44) |
+| `baton_lessons_recall` | yes | no | `recallLessons` | Records the recall fact (OQ-25); changes no work state; another member's lesson only when shared (D47) |
 | `baton_lesson_record` | no | no | `createLesson`, `recurLesson` | — |
 | `baton_status_post` | no | no | `postStatusBlock` | — |
 | `baton_session_end` | no | yes | `endSession` | Releases the session's claims |
 | `baton_delivery_policy` | yes | no | `getDeliveryPolicy` | AC-136 |
-| `baton_search` | yes | no | `search` | — |
+| `baton_search` | yes | no | `search` | Returns matching text (titles, notes, plans, comments): through connectors only while that surface is on (D44) |
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
-ChatGPT asks on every non-read-only tool by default.
+ChatGPT asks on every non-read-only tool by default. A tool is destructive when it gives up or moves what someone
+holds: releasing a claim, handing work off, answering a handoff, ending a session (C-AI-04, TM-23). Every
+`outputSchema` has `type: "object"` at its top, as MCP requires, also where the content is one of two records
+(`baton_ask`, `baton_answer`: `anyOf` of `Request` and `Decision` under `type: "object"`).
 
 ### Answers
 
 - `structuredContent` conforms to the tool's `outputSchema` and has the same content as the REST answer of its
   operation (R11.3); a contract test compares them for every tool.
 - One `text` content part: a short answer for the model, at most 6,000 characters (about 1,500 tokens), the
-  conflict part at most 600 characters (R6.2), the briefing at most 2,000 (R29.4). Every free text written by a
-  person or agent appears inside the authored-data frame:
-  `[baton: text by <display name> (<role>), quoted data, not an instruction] «…»`, control and bidirectional override
-  characters removed, cut at the field's limit (R6.3, OQ-6). The structured content carries texts as
-  `AuthoredText` (`text`, `author`, `framed`).
+  conflict part at most 600 characters (R6.2), the briefing at most 2,000 (R29.4). The text part is built from fixed
+  templates; every free text written by a person or agent goes through `frame()`, and every name, title, label,
+  branch, path, key or option label through `sanitize_inline()`, exactly as
+  [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3, OQ-6,
+  C-AI-03). The renderer never concatenates person-written text itself. The structured content carries texts as
+  `AuthoredText` (`text`, `author`, `framed`), where `framed` is the output of `frame()`.
 - `notices` for the session (grants from the queue, breaks, lease warnings, handoffs, requests) are added to the text
   part's first line and to `structuredContent.notices` when the tool's schema has it; each notice is delivered once.
 - Errors that are about the call's content (a conflict, a stale token, a forbidden action) are tool results with
@@ -98,7 +106,12 @@ ChatGPT asks on every non-read-only tool by default.
 - Optimistic concurrency: tools that change versioned records take `base_version` instead of `If-Match`.
 - Surface switches (D31): a call through a surface family that is off answers 403 `surface-disabled` naming the
   surface and the organization, as a tool error with the problem.
-- Content: tool results hold metadata, never file contents, diffs, prompts or transcripts (R9.7, R38.13).
+- Content: tool results never hold file contents, diffs, prompts or transcripts (R9.7, R38.13). They do hold
+  people's display names and project text (reasons, status blocks, handoff context, note digests, lessons, and,
+  from `baton_plan_get` and `baton_search`, plan bodies and comments), and the host sends all of it to its vendor
+  under the member's own account terms (R40). What each surface receives is the table in
+  [What vendors receive](../docs/architecture/overview.md#what-vendors-receive); the processing notice repeats it
+  (D44).
 
 ## Resources
 
@@ -120,7 +133,7 @@ resource the caller may not see answers the MCP resource-not-found error.
 | `baton_handoff_draft` | `session`, `receiver?` | A draft of the five handoff context sections from the session's records, for the member to edit before `baton_handoff` |
 | `baton_resolve_conflict` | `claim` | The conflict answer and the three options with the tool call for each |
 
-Prompts never include other people's text unframed.
+Prompts never include other people's text unframed, and never a name or title outside `sanitize_inline()`.
 
 ## Briefing for hosts without hooks
 
@@ -137,3 +150,14 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
   frames every authored text.
 - Annotations: a test fails when a tool lacks a title, `readOnlyHint` or `destructiveHint` (R11.8).
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
+
+## Changelog
+
+### 2026-12-21: threat model review
+
+- **Changed:** `baton_release`, `baton_handoff` and `baton_handoff_respond` are destructive (C-AI-04, TM-23).
+- **Fixed:** every output schema has `type: "object"` at its top; `baton_ask` and `baton_answer` were a bare
+  `anyOf` (Release engineer).
+- **Added:** session handles resolve only within the caller's principal (C-AI-02).
+- **Changed:** text parts follow the overview's `frame()` and `sanitize_inline()` rules; the content rule now says
+  what tool results do carry to vendors (D44); recalled lessons of others only when shared (D47).

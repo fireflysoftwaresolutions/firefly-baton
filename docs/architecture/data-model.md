@@ -54,8 +54,9 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
   composite, `(org_id, x_id) REFERENCES t (org_id, id)`, so a row can never point into another organization.
 - **References.** Every `uuid` column that names a row of another tenant table has a composite foreign key, text
   references (`*_text_id`) included, with four exceptions that stay plain columns: polymorphic references
-  (`approvals.target_id`, `mentions.source_id`, `handoff_items.ref_id`, `inbox_items.ref_id`); attribution columns of
-  the journal, `trace_edges`, `search_documents` and `import_records`; references to rows that retention deletes
+  (`approvals.target_id`, `mentions.source_id`, `handoff_items.ref_id`, `inbox_items.ref_id`,
+  `idempotency_keys.principal_id`, a token or console session id); attribution columns of the journal (`journal_paths.source_id`
+  included), `trace_edges`, `search_documents` and `import_records`; references to rows that retention deletes
   (claims, live events, session notices: `results.claim_id`, `claims.predecessor_claim_id`,
   `claims.successor_claim_id`); and references to rows written later in the same transaction where the order
   cannot be kept (then the foreign key is `DEFERRABLE INITIALLY DEFERRED`). The DDL below shows the main keys; the
@@ -232,6 +233,8 @@ CREATE TABLE organizations (
   surface_claude_connectors boolean NOT NULL DEFAULT false,      -- R38.13, D31: each surface family off by default
   surface_chatgpt_app    boolean NOT NULL DEFAULT false,
   surface_api_tokens     boolean NOT NULL DEFAULT false,         -- service accounts, delegated and operator tokens
+  privacy_notice         jsonb CHECK (privacy_notice IS NULL OR jsonb_typeof(privacy_notice) = 'object'),
+                                                                 -- openapi PrivacyNotice; repeated in member exports (G-6)
   pseudonym_counter      integer NOT NULL DEFAULT 0,
   created_at             timestamptz NOT NULL DEFAULT now(),
   version                integer NOT NULL DEFAULT 1 CHECK (version >= 1)
@@ -296,7 +299,9 @@ CREATE INDEX team_members_member_ix ON team_members (org_id, member_id);
 CREATE TABLE invitations (
   org_id      uuid NOT NULL REFERENCES organizations (id),
   id          uuid NOT NULL,
-  email       text NOT NULL CHECK (char_length(email) <= 320),
+  email       text CHECK (char_length(email) <= 320),
+  oidc_issuer  text CHECK (char_length(oidc_issuer) <= 300),       -- bootstrap admin binding: issuer and subject
+  oidc_subject text CHECK (char_length(oidc_subject) <= 255),      -- instead of an email
   org_role    text NOT NULL DEFAULT 'member' CHECK (org_role IN ('admin', 'auditor', 'member')),
   team_id     uuid,
   team_role   text CHECK (team_role IN ('lead', 'member')),
@@ -307,9 +312,11 @@ CREATE TABLE invitations (
   created_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
-  FOREIGN KEY (org_id, invited_by) REFERENCES members (org_id, id)
+  FOREIGN KEY (org_id, invited_by) REFERENCES members (org_id, id),
+  CHECK (email IS NOT NULL OR (oidc_issuer IS NOT NULL AND oidc_subject IS NOT NULL)),
+  CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL))
 );
-CREATE UNIQUE INDEX invitations_open_uq ON invitations (org_id, lower(email)) WHERE accepted_at IS NULL;
+CREATE UNIQUE INDEX invitations_open_uq ON invitations (org_id, lower(email)) WHERE accepted_at IS NULL AND email IS NOT NULL;
 
 CREATE TABLE service_accounts (
   org_id     uuid NOT NULL REFERENCES organizations (id),
@@ -359,6 +366,26 @@ CREATE TABLE runner_environments (          -- R38.8: cloud environments an admi
 );
 CREATE UNIQUE INDEX runner_environments_uq ON runner_environments (org_id, issuer, environment_claim, environment_value);
 
+CREATE TABLE runner_member_subjects (       -- member_claim = 'sub': an explicit subject per member (C-BE-10)
+  org_id         uuid NOT NULL REFERENCES organizations (id),
+  environment_id uuid NOT NULL,
+  subject        text NOT NULL CHECK (char_length(subject) BETWEEN 1 AND 255),
+  member_id      uuid NOT NULL,
+  PRIMARY KEY (org_id, environment_id, subject),
+  FOREIGN KEY (org_id, environment_id) REFERENCES runner_environments (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
+);
+
+CREATE TABLE runner_token_uses (            -- each exchanged workload token's jti once for its lifetime (C-BE-10)
+  org_id         uuid NOT NULL REFERENCES organizations (id),
+  environment_id uuid NOT NULL,
+  jti_hash       bytea NOT NULL CHECK (octet_length(jti_hash) = 32),
+  used_until     timestamptz NOT NULL,      -- the workload token's exp
+  PRIMARY KEY (org_id, environment_id, jti_hash),
+  FOREIGN KEY (org_id, environment_id) REFERENCES runner_environments (org_id, id)
+);
+CREATE INDEX runner_token_uses_age_ix ON runner_token_uses (used_until);
+
 CREATE TABLE devices (
   org_id             uuid NOT NULL REFERENCES organizations (id),
   id                 uuid NOT NULL,
@@ -369,7 +396,8 @@ CREATE TABLE devices (
   platform           text CHECK (platform IN ('macos', 'windows', 'linux', 'cloud', 'connector')),
   os_version         text CHECK (char_length(os_version) <= 60),
   install_id_hash    bytea CHECK (install_id_hash IS NULL OR octet_length(install_id_hash) = 32),  -- SHA-256 of the random installation id (ADR 0022)
-  mcp_client_id      text CHECK (char_length(mcp_client_id) <= 200),                        -- kind 'connector'
+  mcp_client_id      text CHECK (char_length(mcp_client_id) <= 200),                        -- kind 'connector', OAuth
+  connector_auth     text CHECK (connector_auth IN ('oauth', 'header_token')),              -- kind 'connector' (D45)
   connector_host     text CHECK (connector_host IN ('claude-ai', 'claude-desktop', 'chatgpt', 'claude-code', 'codex', 'vscode', 'other')),
   runner_platform    text CHECK (runner_platform IN ('claude-code-web', 'claude-code-self-hosted', 'codex-cloud', 'other')),  -- kind 'cloud'
   runner_environment_id uuid,                                                              -- kind 'cloud', mapped by an admin
@@ -386,12 +414,22 @@ CREATE TABLE devices (
   FOREIGN KEY (org_id, runner_environment_id) REFERENCES runner_environments (org_id, id),
   CHECK ((member_id IS NULL) <> (service_account_id IS NULL)),
   CHECK ((status = 'active') = (revoked_at IS NULL)),
-  CHECK (kind <> 'connector' OR mcp_client_id IS NOT NULL)
+  CHECK ((kind = 'connector') = (connector_auth IS NOT NULL)),
+  CHECK (kind <> 'connector' OR (connector_auth = 'oauth') = (mcp_client_id IS NOT NULL))
 );
-CREATE UNIQUE INDEX devices_install_uq ON devices (org_id, member_id, install_id_hash)
+CREATE UNIQUE INDEX devices_install_uq ON devices (org_id, coalesce(member_id, service_account_id), install_id_hash)
   WHERE install_id_hash IS NOT NULL AND status = 'active';
-CREATE UNIQUE INDEX devices_connector_uq ON devices (org_id, member_id, mcp_client_id)
+CREATE UNIQUE INDEX devices_connector_uq ON devices (org_id, coalesce(member_id, service_account_id), mcp_client_id)
   WHERE kind = 'connector' AND status = 'active';
+
+CREATE TABLE connector_revocations (        -- the revocation watermark per member and OAuth client (C-SE-04)
+  org_id        uuid NOT NULL REFERENCES organizations (id),
+  member_id     uuid NOT NULL,
+  mcp_client_id text NOT NULL CHECK (char_length(mcp_client_id) <= 200),
+  not_before    timestamptz NOT NULL,        -- a JWT whose auth_time is earlier is refused; no device is re-created
+  PRIMARY KEY (org_id, member_id, mcp_client_id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
+);
 CREATE UNIQUE INDEX devices_cloud_uq ON devices (org_id, member_id, runner_environment_id)
   WHERE kind = 'cloud' AND status = 'active';
 
@@ -410,13 +448,13 @@ CREATE TABLE delegations (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
   FOREIGN KEY (org_id, service_account_id) REFERENCES service_accounts (org_id, id),
-  CHECK (expires_at <= created_at + interval '30 days')
+  CHECK (expires_at <= created_at + interval '720 hours')
 );
 
 CREATE TABLE tokens (
   org_id                     uuid NOT NULL REFERENCES organizations (id),
   id                         uuid NOT NULL,
-  kind                       text NOT NULL CHECK (kind IN ('device', 'session', 'runner', 'delegated', 'service')),
+  kind                       text NOT NULL CHECK (kind IN ('device', 'session', 'runner', 'delegated', 'service', 'connector', 'admin')),
   token_hash                 bytea NOT NULL CHECK (octet_length(token_hash) = 32),
   subject_member_id          uuid,
   subject_service_account_id uuid,
@@ -433,9 +471,14 @@ CREATE TABLE tokens (
   sliding_days               integer CHECK (sliding_days IS NULL OR sliding_days BETWEEN 1 AND 90),
   last_used_at               timestamptz,
   rotated_from_token_id      uuid,
+  successor_token_id         uuid,                                 -- the token that replaced it: rotation or a reissue
+                                                                   -- on an idempotent replay (D54)
+  family_id                  uuid NOT NULL,                        -- the first token of a rotation chain (its own id
+                                                                   -- when not rotated); reuse revokes the family (C-BE-11)
   grace_until                timestamptz,                          -- old token accepted until then after rotation
   revoked_at                 timestamptz,
-  revoked_reason             text CHECK (revoked_reason IN ('logout', 'rotated', 'lost_device', 'compromised', 'member_removed', 'admin', 'session_ended', 'expired')),
+  revoked_reason             text CHECK (revoked_reason IN ('logout', 'rotated', 'reissued', 'lost_device', 'compromised', 'member_removed', 'admin', 'session_ended', 'expired', 'surface_disabled')),
+                                                                   -- reissued: a replay of its issuing call replaced it (D54)
   compromised_from           timestamptz,                          -- start of the usable period named in the annotation
   cnf_jkt                    text,                                 -- DPoP thumbprint, next release
   PRIMARY KEY (org_id, id),
@@ -444,17 +487,25 @@ CREATE TABLE tokens (
   FOREIGN KEY (org_id, actor_agent_id) REFERENCES agents (org_id, id),
   FOREIGN KEY (org_id, device_id) REFERENCES devices (org_id, id),
   FOREIGN KEY (org_id, delegation_id) REFERENCES delegations (org_id, id),
+  FOREIGN KEY (org_id, successor_token_id) REFERENCES tokens (org_id, id) DEFERRABLE INITIALLY DEFERRED,
   CHECK ((subject_member_id IS NULL) <> (subject_service_account_id IS NULL)),
   CHECK (kind <> 'session' OR (session_id IS NOT NULL AND device_id IS NOT NULL)),
   CHECK (kind <> 'delegated' OR (delegation_id IS NOT NULL AND subject_member_id IS NOT NULL AND actor_service_account_id IS NOT NULL)),
+  CHECK (kind NOT IN ('connector', 'admin') OR (device_id IS NOT NULL AND subject_member_id IS NOT NULL)),
+  CHECK (('admin' = ANY (scopes)) = (kind = 'admin')),            -- admin only on admin tokens (C-BE-08, ADR 0024)
+  CHECK (kind <> 'connector' OR NOT (scopes && ARRAY['import', 'journal:export']::text[])),
   CHECK (expires_at <= created_at + CASE kind WHEN 'session' THEN interval '12 hours'
-                                               WHEN 'runner' THEN interval '30 days'
-                                               WHEN 'delegated' THEN interval '30 days'
-                                               WHEN 'device' THEN interval '90 days'
-                                               ELSE interval '365 days' END)
+                                               WHEN 'runner' THEN interval '12 hours'
+                                               WHEN 'admin' THEN interval '1 hour'
+                                               WHEN 'delegated' THEN interval '720 hours'
+                                               WHEN 'connector' THEN interval '720 hours'
+                                               WHEN 'device' THEN interval '2160 hours'
+                                               ELSE interval '8760 hours' END)
+      -- hour intervals: day intervals on timestamptz depend on TimeZone across a daylight-saving change
 );
 CREATE UNIQUE INDEX tokens_hash_uq ON tokens (token_hash);           -- lookup before the organization is known
 CREATE INDEX tokens_device_ix ON tokens (org_id, device_id) WHERE revoked_at IS NULL;
+CREATE INDEX tokens_family_ix ON tokens (org_id, family_id) WHERE revoked_at IS NULL;
 CREATE INDEX tokens_session_ix ON tokens (org_id, session_id) WHERE revoked_at IS NULL;
 CREATE INDEX tokens_member_ix ON tokens (org_id, subject_member_id) WHERE revoked_at IS NULL;
 
@@ -467,7 +518,12 @@ CREATE TABLE device_authorizations (                                -- no RLS: p
   platform          text NOT NULL CHECK (platform IN ('macos', 'windows', 'linux')),
   os_version        text,
   install_id_hash   bytea CHECK (octet_length(install_id_hash) = 32),   -- SHA-256 of the client's random installation id
+  purpose           text NOT NULL DEFAULT 'device' CHECK (purpose IN ('device', 'admin')),  -- admin: `baton login --admin` (ADR 0024)
+  organization_slug text CHECK (char_length(organization_slug) <= 63),     -- DeviceCodeRequest.organization
   ip_country        text CHECK (char_length(ip_country) = 2),
+  ip_network        text CHECK (char_length(ip_network) <= 64),           -- the requester's /24 or /48, or ASN, shown
+                                                                         -- next to the approver's network (TM-04)
+  approved_name     text CHECK (char_length(approved_name) BETWEEN 1 AND 80),  -- the name the approver gave
   status            text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'consumed')),
   failed_approvals  smallint NOT NULL DEFAULT 0 CHECK (failed_approvals BETWEEN 0 AND 5),
   poll_interval_s   smallint NOT NULL DEFAULT 5,
@@ -481,6 +537,19 @@ CREATE TABLE device_authorizations (                                -- no RLS: p
 );
 CREATE UNIQUE INDEX device_authorizations_user_code_uq ON device_authorizations (user_code) WHERE status = 'pending';
 CREATE INDEX device_authorizations_expiry_ix ON device_authorizations (expires_at) WHERE status = 'pending';
+-- at most 1,000 pending rows, enforced in the insert; no list query; hourly cleanup (C-DB-12)
+
+CREATE TABLE console_login_attempts (                               -- no RLS: precedes the organization
+  state_hash      bytea PRIMARY KEY CHECK (octet_length(state_hash) = 32),   -- SHA-256 of the OIDC state
+  nonce           text NOT NULL CHECK (char_length(nonce) BETWEEN 22 AND 128),
+  code_verifier   text NOT NULL CHECK (char_length(code_verifier) BETWEEN 43 AND 128),   -- PKCE (RFC 7636)
+  return_to       text CHECK (char_length(return_to) <= 2000 AND return_to ~ '^/([^/\\]|$)'),  -- a console path only (C-BE-03)
+  max_age_seconds integer CHECK (max_age_seconds BETWEEN 0 AND 3600),   -- set for a step-up sign-in (C-BE-08)
+  created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX console_login_attempts_age_ix ON console_login_attempts (created_at);
+-- rows live 10 minutes; /auth/callback takes its row with DELETE … RETURNING (single use); at most 1,000 rows,
+-- enforced in the insert; hourly cleanup
 
 CREATE TABLE console_sessions (
   org_id           uuid NOT NULL REFERENCES organizations (id),
@@ -493,6 +562,8 @@ CREATE TABLE console_sessions (
   last_seen_at     timestamptz NOT NULL DEFAULT now(),
   expires_at       timestamptz NOT NULL,          -- 12 hours absolute
   idle_expires_at  timestamptz NOT NULL,          -- 8 hours idle
+  auth_time        timestamptz NOT NULL,          -- the ID token's auth_time; renewed by a fresh sign-in (step-up);
+                                                  -- privileged operations need it under 15 minutes old (C-BE-08)
   ended_at         timestamptz,
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
@@ -914,7 +985,7 @@ CREATE TABLE sessions (
   device_id           uuid,                    -- null = web console
   project_id          uuid,                    -- null = repository not coordinated
   source_id           uuid,
-  host_kind           text NOT NULL,
+  host_kind           text NOT NULL CHECK (host_kind ~ '^(claude-code|codex|claude-agent-sdk|openai-agents-sdk|direct|unknown|mcp:[A-Za-z0-9._:-]{1,120})$'),
   host_session_id     text CHECK (char_length(host_session_id) <= 200),
   host_detected       text NOT NULL DEFAULT 'declared' CHECK (host_detected IN ('payload', 'environment', 'declared', 'unknown')),
   host_version        text CHECK (char_length(host_version) <= 40),
@@ -924,7 +995,9 @@ CREATE TABLE sessions (
       -- calls: connectors and SDK clients; stale after the lease time without a call (R38.7, D28)
   enforcement_cap     text NOT NULL DEFAULT 'none' CHECK (enforcement_cap IN ('none', 'advise')),
       -- 'advise' for cloud sessions without a runner token: hooks never deny (R38.8, D30)
-  trust               text NOT NULL,           -- the trust level of its records (events.md)
+  trust               text NOT NULL CHECK (trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console', 'mcp_device',
+                        'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
+                                               -- the trust level of its records (events.md)
   branch              text CHECK (char_length(branch) <= 255),
   state               text NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'idle', 'stale', 'ended')),
   started_at          timestamptz NOT NULL DEFAULT now(),
@@ -1198,7 +1271,8 @@ CREATE TABLE claims (
   CHECK (kind <> 'doc' OR doc_uri IS NOT NULL),
   CHECK (kind <> 'named' OR named_key IS NOT NULL),
   CHECK (kind <> 'item' OR item_id IS NOT NULL),
-  CHECK (kind <> 'activity' OR activity_id IS NOT NULL)
+  CHECK (kind <> 'activity' OR activity_id IS NOT NULL),
+  CONSTRAINT claims_scope_key_ck CHECK (scope_key = hashtextextended('baton:claim-scope:' || org_id::text || ':' || scope, 0))
 );
 CREATE UNIQUE INDEX claims_fencing_uq ON claims (fencing_token) WHERE fencing_token IS NOT NULL;
 CREATE INDEX claims_scope_live_ix ON claims (org_id, scope_key, state, queued_at) WHERE state IN ('granted', 'waiting');
@@ -1480,12 +1554,21 @@ CREATE TABLE lessons (
   merged_into_lesson_id   uuid,
   author_label      text CHECK (char_length(author_label) <= 200),
   imported          boolean NOT NULL DEFAULT false,
+  recorded_by_member_id  uuid,                    -- null for imported lessons
+  recorded_trust    text NOT NULL CHECK (recorded_trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console',
+                      'mcp_device', 'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
+  confirmed_by_member_id uuid,                    -- a person in the console (D47)
+  confirmed_at      timestamptz,
+  shared            boolean GENERATED ALWAYS AS (recorded_trust IN ('console', 'device_cli') OR confirmed_at IS NOT NULL) STORED,
   created_at        timestamptz NOT NULL DEFAULT now(),
   version           integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
+  FOREIGN KEY (org_id, recorded_by_member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, confirmed_by_member_id) REFERENCES members (org_id, id),
   CHECK (scope_kind <> 'project' OR project_id IS NOT NULL),
-  CHECK (scope_kind <> 'initiative' OR initiative_id IS NOT NULL)
+  CHECK (scope_kind <> 'initiative' OR initiative_id IS NOT NULL),
+  CHECK ((confirmed_by_member_id IS NULL) = (confirmed_at IS NULL))
 );
 CREATE UNIQUE INDEX lessons_human_uq ON lessons (org_id, human_id);
 CREATE INDEX lessons_active_ix ON lessons (org_id, scope_kind, project_id) WHERE status IN ('open', 'dormant', 'prevented');
@@ -1811,8 +1894,10 @@ CREATE TABLE data_requests (
   due_at        timestamptz NOT NULL,
   completed_at  timestamptz,
   artifact_ref_hash bytea CHECK (artifact_ref_hash IS NULL OR octet_length(artifact_ref_hash) = 32),
-                                               -- export: SHA-256 of a 256-bit one-time download reference; single
-                                               -- use, expires in 24 hours, downloaded only by the member themselves
+                                               -- export: SHA-256 of a 256-bit one-time download reference from
+                                               -- createDataRequestLink; single use, cleared by the download
+  download_until timestamptz,                  -- export: completed_at + 24 hours; cleared by the download (D55)
+  downloaded_at  timestamptz,
   refusal_text_id uuid,
   created_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id, id),
@@ -1952,6 +2037,9 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). Ended sessions are not deleted in v1: results, runs, lanes and status blocks keep restricting foreign keys to them, and erasure pseudonymizes what names a person | — |
 | `active_intervals` | Same as the journal | Daily, through `active_intervals_age_ix` |
 | `device_authorizations` | 1 day after expiry | Hourly |
+| `console_login_attempts` | 10 minutes | Hourly, through `console_login_attempts_age_ix` |
+| `runner_token_uses` | Until `used_until` | Hourly, through `runner_token_uses_age_ix` |
+| `data_requests` export artifacts | Until downloaded, at most 24 hours after completion (D55) | The download deletes it; the sweeper deletes the rest and journals `data_request.expired` |
 | `texts` | With their record; erased bodies keep their commitment | Erasure |
 
 Erasure of a member (an approved data request), in one transaction per 1,000 texts:
@@ -1992,9 +2080,10 @@ ADR 0016.
 
 ## Migrations
 
-- Alembic under `packages/server/migrations/`, run by `baton_owner` through pyfly's migration integration
-  (`pyfly db upgrade`), never by the application role at startup (`ddl-auto: none`; startup validates the schema
-  version and refuses to serve if it is behind).
+- Alembic under `packages/server/migrations/` (pyfly's migration `env.py`), run by `baton_owner` with
+  `uv run alembic upgrade head` from `packages/server` (D57: the server does not take pyfly's `cli` extra, so there
+  is no `pyfly db` command), never by the application role at startup (`ddl-auto: none`; startup validates the
+  schema version and refuses to serve if it is behind).
 - **Expand, migrate, contract.** Every change that would break the running version ships in three releases at
   most: expand (add nullable columns, new tables, new check values, indexes `CREATE INDEX CONCURRENTLY` in an
   autocommit block), migrate (backfill in batches as a separate data migration revision), contract (drop the old
@@ -2036,6 +2125,29 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: threat model, compliance and implementers' review
+
+Changes from the threat model, the compliance review and the Database and Backend engineers' requests during the
+build ([ADR 0024](../adr/0024-agent-held-tokens-and-step-up.md), [ADR 0025](../adr/0025-others-history-and-personal-data-in-shared-records.md),
+[ADR 0026](../adr/0026-text-that-reaches-agents-and-vendors.md)).
+
+- **Added:** token kinds `connector` (D45) and `admin`, `tokens.family_id` for rotation reuse detection (C-BE-11),
+  `tokens.successor_token_id`, the reasons `reissued` (D54) and `surface_disabled`; the database refuses `admin` on
+  any kind but `admin` and `import` or `journal:export` on connector tokens; runner tokens last 12 hours.
+- **Added:** `console_sessions.auth_time` and `console_login_attempts` (step-up, C-BE-08, C-BE-03);
+  `device_authorizations.purpose`, `organization_slug`, `ip_network` and `approved_name`; `devices.connector_auth`
+  and `connector_revocations` (C-SE-04).
+- **Added:** `runner_member_subjects` and `runner_token_uses` (C-BE-10); invitations bound to an issuer and subject
+  instead of an email for the bootstrap admin.
+- **Added:** `organizations.privacy_notice` (G-6); `data_requests.download_until` and `downloaded_at`, and the
+  one-time reference rule (D55).
+- **Added:** lesson provenance: `recorded_by_member_id`, `recorded_trust`, `confirmed_by_member_id`, `confirmed_at`
+  and the generated `shared` (D47).
+- **Changed:** hour intervals instead of day intervals in expiry checks; checks on `sessions.trust` and
+  `sessions.host_kind`; device unique indexes cover service-account devices; `claims_scope_key_ck`; the references
+  rule lists `idempotency_keys.principal_id` and `journal_paths.source_id` as exceptions.
+- **Changed:** migrations run with `uv run alembic upgrade head` (D57).
 
 ### 2026-12-21: database review
 

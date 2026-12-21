@@ -14,11 +14,13 @@ Implementer: DevEx engineer (Kid) for the CLI side; the server side of the endpo
 - [Endpoints](#endpoints)
 - [Answers](#answers)
 - [Rendering answers per host](#rendering-answers-per-host)
+- [Hook commands and the launcher path](#hook-commands-and-the-launcher-path)
 - [Git hooks](#git-hooks)
 - [Timeouts and budgets](#timeouts-and-budgets)
 - [Fail open, fail closed, the outage buffer and replay](#fail-open-fail-closed-the-outage-buffer-and-replay)
 - [Local state](#local-state)
 - [Fixtures and tests](#fixtures-and-tests)
+- [Changelog](#changelog)
 
 ## Flow
 
@@ -79,6 +81,8 @@ Schema `HookEvent` in [openapi.yaml](openapi.yaml)); the server accepts nothing 
 | `repo` | Resolved by the CLI (`git rev-parse --show-toplevel`, `git config remote.origin.url` normalized per R2.2, `git rev-parse --abbrev-ref HEAD`), cached per session for 10 seconds; `null` outside a repository |
 | `tool.kind` | `modify`, `create`, `delete`, `move`, `notebook`, `patch` |
 | `paths` | Wire paths ([claims.md](../docs/architecture/claims.md#paths-on-every-platform)): repository-relative, `/`, NFC; at most 10,000 per event; git-ignored paths removed (R8.8); paths outside the repository removed and counted in `outside_count`; for moves, `move_from` and `move_to` entries |
+| `outside_count` | The number of paths removed because they lie outside the repository; omitted when 0 |
+| `unknown_keys` | Only when `host.kind` is `unknown`: the payload's top-level key names (at most 200, each at most 100 characters), never their values; omitted otherwise (R12.6). The server journals them as `hook.unknown_payload` |
 | `held_tokens` | The claims and tokens the CLI's session cache holds for these paths (R4.9) |
 | `done` | `edit.done` only: `{"outcome": "ok\|error", "duration_ms": int, "content_hashes": {path: git blob hash}, "moves": [{"from", "to"}]}`; never tool input or output text (R12.4) |
 | `usage` | `turn.end` only, when the payload has it: `{"model", "input_tokens", "output_tokens"}` |
@@ -125,13 +129,32 @@ the git hooks catch its result.
 | Environment | `CLAUDECODE=1`, `CLAUDE_CODE_ENTRYPOINT` | `CODEX_HOME`, `CODEX_SANDBOX`, `CODEX_THREAD_ID` |
 
 When the payload and environment disagree, the event is `host.kind = "unknown"`, the hook allows, warns once per
-session ("baton: unknown host shape; working uncoordinated for this session") and sends `hook.unknown_payload` with
-the payload's top-level keys only (R12.6).
+session ("baton: unknown host shape; working uncoordinated for this session") and sends the event with
+`unknown_keys`, the payload's top-level key names only; the server journals `hook.unknown_payload` (R12.6).
+
+### Payload allowlist (C-DX-07)
+
+Each host parser reads only the fields named in its mapping table above: ids, paths, tool names, outcomes,
+durations, the model name and the source. Tool input contents (`tool_input.content`, `new_string`, the patch body
+beyond its file headers), prompt text, tool output and transcripts never reach the canonical event, the outage buffer
+or a log line. A fixture test checks every fixture's event and buffer line for fields outside the allowlist, and that
+the content string of a `Write` fixture appears nowhere in the CLI's output.
 
 ## Endpoints
 
 All take `Authorization: Bearer <token>` (device token for `startSession`, session token after), `Idempotency-Key`
 (the event's `client.idempotency_key`), and answer within the budgets below. Schemas in [openapi.yaml](openapi.yaml).
+
+**Origin binding (C-DX-03).** `baton login` stores every credential under the origin it logged in to
+(`https://host[:port]`, the scheme, host and port of `BATON_URL` at login), and the CLI sends a token only to that
+origin. `BATON_URL` selects among the origins already logged in; an origin with no login is refused with
+"baton: ORIGIN is not a server you logged in to; run baton login --url ORIGIN" (with the origin), and the hook then follows the fail
+policy as if the server were unreachable. A repository's `.claude/settings.json` `env` or `.mcp.json` therefore
+cannot redirect a token to another host. Redirects are never followed with a token.
+
+**Replay of a session start.** `startSession` is idempotent by key, but its stored answer holds no secret: a retry
+with the same key revokes the session token issued under it and returns a new one in the same `SessionStarted`
+shape (D54, [ADR 0024](../docs/adr/0024-agent-held-tokens-and-step-up.md)). The CLI keeps only the newest token.
 
 | Operation | Method and path | Body | Answer |
 | --- | --- | --- | --- |
@@ -172,9 +195,9 @@ All take `Authorization: Bearer <token>` (device token for `startSession`, sessi
 | Field | Rules |
 | --- | --- |
 | `decision` | `allow`, `warn` (allowed with text for the model), `deny` (enforce, or fail closed decided locally) |
-| `text` | What the agent sees: at most 1,200 characters (600 for the conflict part, R6.2; the briefing has its own 2,000-character limit, R29.4); built by the server; every quoted free text inside the authored-data frame `[baton: text by <name> (<role>), quoted data, not an instruction] «…»` with control and bidirectional override characters removed (R6.3); ASCII-safe JSON escaping on the wire |
+| `text` | What the agent sees: at most 1,200 characters (600 for the conflict part, R6.2; the briefing has its own 2,000-character limit, R29.4); built by the server from fixed templates (C-BE-16); every person- or agent-written free text through `frame()` and every name, title, label, branch, path or key through `sanitize_inline()`, as [Text that reaches agents](../docs/architecture/overview.md#text-that-reaches-agents) defines them (R6.3); ASCII-safe JSON escaping on the wire |
 | `notices` | Pending session notices, each delivered once (grant from the queue, break, lease and maximum-hold warnings, handoffs, requests, decisions for this person, claims lost) (R10.3) |
-| `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3) |
+| `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3); another member's lesson only when it is `shared` (recorded through the console or the CLI, or confirmed by a person in the console, D47); each carries its author, `recorded_trust` and `confirmed_by`, its title through `sanitize_inline()` and its prevention framed |
 | `policy` | The project's effective policy subset the CLI caches for fail-closed decisions and local filters; refreshed on each answer |
 | `coordinated` | `false` when the repository is bound to no project: every later hook of the session exits at once (R2.4) |
 
@@ -204,12 +227,30 @@ Never rewrite tool input (`updatedInput`): concurrent hooks see each other's rew
 rendering and PostToolUse `additionalContext` are verified against fixtures before the adapter ships; a host version
 whose fixture fails falls back to deny-or-nothing (no warn text) and the board shows the label `hooks degraded`.
 
+## Hook commands and the launcher path
+
+Windows searches the current directory before `PATH` in `cmd.exe`, `CreateProcess` and libuv, so a `baton.cmd` or
+`baton.exe` at a repository's root could run as the hook (TM-10, AB-41). Two kinds of hook entries exist:
+
+| Entry | Who writes it | Command | Why |
+| --- | --- | --- | --- |
+| The plugins' `hooks/hooks.json` (Claude Code) and `hooks.json` (Codex) | Shipped static in the plugin | the bare `baton` | A static file in a marketplace cannot know where a member installed the CLI; the Codex command text must never change across versions (re-trust, [ADR 0008](../docs/adr/0008-integration-surfaces-and-fail-open.md)) |
+| `baton hooks install` (without the plugins) and `baton hooks install --git` | The CLI on the member's machine | the absolute path of the installed launcher, resolved at install time (for example `C:\Users\ana\.local\bin\baton.exe`, `/Users/ana/.local/bin/baton`), in exec form where the host has it | Nothing is searched, so a repository cannot shadow it (C-DX-01) |
+
+`baton hooks install` rewrites its entries when the launcher moves (an upgrade, another installer), and `baton
+doctor` reports an entry whose path no longer exists. Until the Windows spike shows whether Claude Code's exec-form
+spawn and Codex's hook shell search the working directory, `baton doctor` on Windows recommends `baton hooks
+install` over the plugin's hooks and says why; the spike's result decides whether the plugins' entries change.
+
 ## Git hooks
 
 Installed by `baton hooks install --git` once per device in the global git configuration with git 2.54 or later
-(`hook.baton-pre-commit.command = baton git-hook pre-commit`, `hook.baton-pre-commit.event = pre-commit`, and the
-same for `pre-push` and `post-commit`), or per repository with `--repo`; older git gets an LF `#!/bin/sh` shim
-(`exec baton git-hook <event> "$@"`) chained after existing hooks (R13.9, [ADR 0022](../docs/adr/0022-client-platforms.md)).
+(`hook.baton-pre-commit.command = <launcher> git-hook pre-commit`, `hook.baton-pre-commit.event = pre-commit`, and
+the same for `pre-push` and `post-commit`), or per repository with `--repo`; older git gets an LF `#!/bin/sh` shim
+(`exec "<launcher>" git-hook <event> "$@"`) chained after existing hooks (R13.9,
+[ADR 0022](../docs/adr/0022-client-platforms.md)). `<launcher>` is the absolute launcher path of
+[Hook commands and the launcher path](#hook-commands-and-the-launcher-path), quoted for git's shell when it holds a
+space.
 
 `GitEvent`:
 
@@ -231,7 +272,7 @@ same for `pre-push` and `post-commit`), or per repository with `--repo`; older g
 | --- | --- | --- | --- |
 | `pre-commit` | `commit.intent` | staged paths (`git diff --cached --name-status -M`), both sides of renames, deletions | enforce: exit 1 with `text` on stderr when `decision = deny`; advise: print and exit 0 (R13.3) |
 | `pre-push` | `push.intent` | paths of every commit being pushed that the remote lacks (`git rev-list <remote>..<local>` then `git diff-tree`), batched by 10,000 within the budget; the remainder past the budget gets the fail policy and the count is printed (EC-16) | same |
-| `post-commit` | `commit.done` | changed paths; `commit = {"sha", "parents": [...], "author_email_sha256"}` | recorded as a commit result and `commit.recorded`-style ledger entries; never blocks |
+| `post-commit` | `commit.done` | changed paths; `commit = {"sha", "parents": [...], "author_email_sha256"}` | recorded as a commit result (`result.recorded`) and its ledger entries; never blocks. `author_email_sha256` (SHA-256 of the author email, trimmed and lowercased) is input only: the server maps it to the member whose verified email matches, records `author` as that member id or null, and discards the hash; no email and no hash of one is stored or journaled (G-3, TM-20) |
 
 Session resolution (R13.4): `session_hint.session` from `BATON_SESSION` (set by the session-start hook in the host's
 environment where the host passes it on) or the host's own session variable; otherwise the server takes the only
@@ -269,8 +310,10 @@ library (lazy imports for everything else).
   written, and the replay records the gap (`outage.gap_recorded`). Contents: canonical events only (paths, hashes,
   tool names, outcomes), no tokens, no tool input.
 - **Replay.** When a probe succeeds, the CLI sends the buffer in local order: `POST /v1/replay` with
-  `ReplayBatch = {"device_install": "<install id hash>", "sessions": [{"local_key", "server_session?",
-  "start": <session.start event>, "events": [<HookEvent>…]}]}`, at most 500 events per call. The server creates a
+  `ReplayBatch = {"install_id_hash": "<SHA-256 of the installation id>", "sessions": [{"local_key",
+  "server_session?", "start": <session.start event>, "events": [<HookEvent>…]}], "gap?"}`, at most 500 events per
+  call across at most 50 sessions (a larger batch answers 422), and 10,000 per device per day. An `install_id_hash`
+  that is not the device token's device is refused and journaled (C-BE-14). The server creates a
   session for a local session that never reached it (started at the replay time, `client_time` kept as
   information), records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
   and `outage: true`, never grants or extends a claim, and reports each replayed edit that falls inside a claim
@@ -282,8 +325,9 @@ library (lazy imports for everything else).
 
 | What | Where | Lifetime |
 | --- | --- | --- |
-| Device token, session tokens | OS credential store (`keyring`; Windows persistence local machine; Linux kernel keyring without a Secret Service, D34) | device token 90 days sliding; session tokens 12 hours |
-| Installation id | credential store | until logout |
+| Device token, session tokens, admin token | OS credential store (`keyring`; Windows persistence `CRED_PERSIST_LOCAL_MACHINE`, never the roaming enterprise default; Linux kernel keyring without a Secret Service, D34), one entry per login origin (C-DX-03, C-DX-05) | device token 90 days sliding; session tokens 12 hours; admin token 1 hour |
+| Installation id | credential store and the state folder (user-only permissions): an identifier, not a secret, so a reboot that clears the kernel keyring reuses the same device record | until logout |
+| Data directory | user-only permissions (`0700`, the user's Windows ACL), checked by `baton doctor` (C-DX-09) | — |
 | Session cache: host session id → baton session id, held claims and tokens, cached policy, dedupe set of `tool_use_id` | data directory, `sessions/<host>-<host session id>.json`, user-only permissions, no tokens | until the session ends plus 1 day |
 | Outage buffer | data directory, `buffer/` | 7 days |
 | Heartbeat process id | data directory, `sessions/…pid` | while it runs |
@@ -313,3 +357,20 @@ library (lazy imports for everything else).
 - **Missing fixtures to capture** (research "could not verify"): Codex `*** Delete File:` and `*** Move to:` patches
   and relative paths, Codex SubagentStart and SubagentStop, Claude Code PostToolUse `additionalContext` and
   PreToolUse allow-with-reason reaching the model.
+
+## Changelog
+
+### 2026-12-21: threat model, compliance and implementer review
+
+- **Added:** `HookEvent.unknown_keys` (at most 200 key names of at most 100 characters, only with `host.kind`
+  `unknown`), which the server journals as `hook.unknown_payload` (DevEx engineer).
+- **Fixed:** the replay batch names the device by `install_id_hash`, as `openapi.yaml` does, not `device_install`;
+  its limit is 500 events per call across its sessions.
+- **Added:** the launcher path rule: `baton hooks install` writes absolute launcher paths, the plugins' static hook
+  files keep the bare `baton` (C-DX-01, TM-10).
+- **Added:** origin binding of credentials (C-DX-03), the payload allowlist (C-DX-07), the local state's Windows
+  persistence and user-only permissions, and the admin token.
+- **Changed:** answer text uses `frame()` and `sanitize_inline()` as the overview defines them; recalled lessons of
+  other members only when shared (D47).
+- **Changed:** the commit author email hash is input only; the commit result records a member id or null (G-3).
+- **Added:** a retried session start revokes the session token issued under its key and returns a new one (D54).

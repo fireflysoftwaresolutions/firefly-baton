@@ -17,6 +17,7 @@ behind it: [ADR 0004](../docs/adr/0004-state-tables-and-hash-chained-journal.md)
 - [Live stream](#live-stream)
 - [Webhooks (next release)](#webhooks-next-release)
 - [Versioning the catalog](#versioning-the-catalog)
+- [Changelog](#changelog)
 
 ## Journal entry
 
@@ -56,7 +57,12 @@ Rules for every value:
   durations, states. Never contents, diffs, prompts, transcripts or command lines; commands appear only as the safe
   words of R33.3 (program and subcommands, other words replaced by their length: `pytest <12>`).
 - Personal data never appears: people, agents and devices are ids; free text is a `texts` reference with its salted
-  commitment ([ADR 0016](../docs/adr/0016-personal-data-erasure-and-retention.md)).
+  commitment ([ADR 0016](../docs/adr/0016-personal-data-erasure-and-retention.md)). No email, no hash of an email or
+  of any other personal value, and no `user@machine` string: commit authors are member ids (G-3), imported actors
+  are member or placeholder ids (G-2), and the identity strings live only in the import's identity map, which erasure
+  scrubs ([ADR 0025](../docs/adr/0025-others-history-and-personal-data-in-shared-records.md)). A catalog lint fails
+  on a payload field named `*name*`, `*email*`, `*actor*` or `*_sha256` of a personal value unless it is listed as
+  safe (CO-02).
 - `device_label` is set when there is no device record: `web_console`, `connector`, `cloud`, `runner`.
 
 ## Trust levels
@@ -129,10 +135,20 @@ the body and digest do not change.
    recomputing the canonical content (with the entry's text commitments as stored) gives the stored `hash` (else
    **altered** at that sequence).
 3. Compare the walk's last hash with `head.hash` (else **head mismatch**).
-4. Compare with the latest checkpoint in the external sink for the chain: its `last_seq` must be ≤ the head and the
-   entry at its `last_seq` must carry its `last_hash` (else **rewritten or truncated after a checkpoint**).
-5. Answer `{"verified": true, "entries": N, "last_seq": …, "last_hash": …, "anchored_by": <checkpoint id or null>}`
-   or the first failure `{"verified": false, "failure": "altered|missing|reordered|head_mismatch|checkpoint_mismatch", "at_seq": …}`.
+4. Read **every** checkpoint of the chain from the external sink, not the database copy, from the last retention
+   checkpoint on (C-BE-26, TM-06). For each, in `last_seq` order: its `prev_checkpoint` must equal the digest of
+   the one before it (else **checkpoint chain broken**: a checkpoint was removed, replaced or forged); its
+   `last_seq` must be ≤ the head; and the entry at its `last_seq` must carry its `last_hash` (else **rewritten or
+   truncated after a checkpoint**). Comparing with the latest checkpoint alone misses a forger who rewrites the chain
+   and then writes a fresh latest checkpoint. A sink that cannot be read fails the verification (`sink_unreadable`);
+   it never falls back to the database copy.
+5. Answer `{"verified": true, "entries": N, "last_seq": …, "last_hash": …, "anchored_by": <newest matching
+   checkpoint id or null>, "checkpoints_checked": K}` or the first failure `{"verified": false, "failure":
+   "altered|missing|reordered|head_mismatch|checkpoint_mismatch|checkpoint_chain_broken|sink_unreadable", "at_seq": …,
+   "at_checkpoint": …}`.
+
+An auditor runs the same procedure independently: `baton journal verify --sink <url>` from their own machine, with
+read-only sink credentials and a `journal:export` export, so a compromised server cannot misreport the result.
 
 Erasure keeps verification green because only `texts.body` and `texts.salt` are deleted; the commitment inside the
 entry never changes (AC-45). Retention keeps it green because the verifier starts at `first_retained_seq` with the
@@ -171,23 +187,26 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `service_account.created`, `service_account.disabled` | service_account | — | `createServiceAccount`, `updateServiceAccount` |
 | `agent.registered` | agent | `host_kind: str`, `label: str` | `system` (first session, R1.3) |
 | `agent.relabeled` | agent | `label: str` | `updateAgent` |
-| `device.registered` | device | `kind: local\|cloud\|connector`, `platform?: str`, `reused: bool` | `pollDeviceToken`, connector first call, runner exchange |
+| `device.registered` | device | `kind: local\|cloud\|connector`, `platform?: str`, `reused: bool` | `pollDeviceToken`, connector first call, `createConnectorToken`, runner exchange |
 | `device.renamed` | device | — (name is personal data: not in the payload) | `updateDevice` |
 | `device.revoked` | device | `reason: lost\|revoked`, `tokens_revoked: int`, `sessions_ended: int` | `revokeDevice` |
-| `token.issued` | token | `kind: str`, `scopes: [str]`, `expires_at: time`, `device?: uuid`, `session?: uuid` | device flow, `startSession`, `createServiceAccountToken`, `exchangeToken` |
-| `token.rotated` | token | `successor: uuid` | `rotateToken` |
+| `token.issued` | token | `kind: device\|session\|runner\|delegated\|service\|connector\|admin`, `scopes: [str]`, `expires_at: time`, `device?: uuid`, `session?: uuid` | device flow (`kind` device or admin), `startSession`, `createServiceAccountToken`, `createDelegatedToken`, `createConnectorToken`, `exchangeToken` |
+| `token.rotated` | token | `successor: uuid`, `reason?: rotation\|idempotent_replay` (`null` reads as rotation) | `rotateToken`; a replay of a token-issuing call, which revokes the token issued under the key (D54) |
 | `token.revoked` | token | `reason: str` | `revokeToken` |
 | `token.compromise_reported` | token | `usable_from: time`, `usable_until: time`, `entries_marked: int` (the annotation of EC-13) | `revokeToken` with `compromised` |
 | `delegation.granted`, `delegation.revoked` | delegation | `service_account: uuid`, `scopes: [str]`, `projects: [uuid]`, `expires_at: time` | `createDelegation`, `revokeDelegation` |
 | `runner_environment.mapped`, `runner_environment.changed` | runner_environment | `platform: str`, `issuer: str`, `enabled: bool` | `createRunnerEnvironment`, `updateRunnerEnvironment` |
 | `policy.defaults_changed` | org | `policy_version: int`, `changed: [str]` | `putPolicyDefaults` |
 | `import.started`, `import.completed` | import | `source_system: devkit`, `dry_run: bool`, `counts?: {kind: int}` | `createImport`, `completeImport` |
-| `imported.audit_record` | import | `original_id: str`, `original_hash: str`, `original_prev: str`, `action: str`, `original_time: time`, `original_actor: str` | `importBatch` |
+| `imported.audit_record` | import | `original_id: str`, `original_hash: str`, `original_prev: str`, `action: str`, `original_time: time`, `original_member: uuid` (the mapped member or the import placeholder; never the `user@machine` string, G-2) | `importBatch` |
 | `operation.reported` | org | `kind: str` (worktree_removed, cleanup, adoption, import, settings_restored, …), `target?: str` | `reportOperation` |
 | `data_request.created`, `data_request.approved`, `data_request.completed`, `data_request.refused` | data_request | `kind: export\|erasure`, `member: uuid` | `createDataRequest`, `approveDataRequest`, `system` |
+| `data_request.downloaded` | data_request | `member: uuid` | `downloadDataRequestArtifact` (the one download, D55) |
+| `data_request.expired` | data_request | `member: uuid` | `system` (an export not downloaded within 24 hours; the artifact is deleted) |
 | `journal.retention_applied` | chain | `chain: uuid`, `through_seq: int`, `removed: int`, `checkpoint: uuid` | `system` |
 | `journal.checkpoint_written` | chain | `checkpoint: uuid`, `last_seq: int`, `reason: str` | `system` (only for the organization chain's own checkpoints; others are rows, not entries) |
 | `access.refused` | the target | `operation: str`, `reason: forbidden\|surface_disabled`, `target_type: str` | separate transaction after a refused break, replay or privileged call (UC-9 1x) |
+| `access.member_history_read` | the member read about | `operation: listSessions\|listJournalEntries`, `filters: [str]` (the filter names, such as `member`, `device`, `from`), `reader_role: admin\|auditor` (the reason in `texts`) | separate transaction before the answer of a history query that names another member (D51, [ADR 0025](../docs/adr/0025-others-history-and-personal-data-in-shared-records.md)) |
 
 ### Project chain: portfolio and policy
 
@@ -218,7 +237,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `item.created` | item | `human_id: str`, `type: str`, `state: str`, `bucket: str`, `priority: str`, `parent?: uuid`, `version: 1`, `original_time?: time`, `original_actor?: str` (import) | `createItem` |
+| `item.created` | item | `human_id: str`, `type: str`, `state: str`, `bucket: str`, `priority: str`, `parent?: uuid`, `version: 1`, `original_time?: time`, `original_member?: uuid` (import: the mapped member or placeholder, G-2) | `createItem` |
 | `item.changed` | item | `version: int`, `changed: [str]`, plus new values of non-text fields (`priority`, `bucket`, `due_date`, `estimate_minutes`, `external_refs`, `links`, `labels`) | `updateItem` |
 | `item.transitioned` | item | `version: int`, `event: str`, `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]` | `transitionItem`, `system` (lock expiry, merge) |
 | `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` | `updateItem`, `delegateItem` |
@@ -255,7 +274,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `edit.inside_foreign_claim` | session | `path: path`, `claims: [uuid]`, `level: advise\|enforce`, `decision: warned\|denied` | hook `edit.intent`, `checkPaths` |
 | `conflict.after_outage` | session | `path: path`, `claims: [uuid]`, `outage_from: time`, `outage_to: time` | `replaySession` |
 | `outage.gap_recorded` | session | `dropped_events: int`, `from_seq: int`, `to_seq: int` | `replaySession` |
-| `hook.unknown_payload` | session | `host_kind: str`, `event: str`, `keys: [str]` (field names only) | session events |
+| `hook.unknown_payload` | session | `host_kind: str`, `event: str`, `keys: [str]` (field names only, the event's `unknown_keys`: at most 200, each at most 100 characters) | session events with `host.kind` `unknown` |
 | `usage.reported` | session | `model?: str`, `input_tokens?: int`, `output_tokens?: int` (raw; reports next release) | hook `turn.end` |
 | `run.started` | run | `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int` | `startRun` |
 | `run.state_changed` | run | `from: str`, `to: str`, `reason?: str` | `system`, `endRun`, `carryRun` |
@@ -293,7 +312,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `result.recorded` | result | `kind: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents) | `recordResult`, hook `commit.done`, `push.intent` |
+| `result.recorded` | result | `kind: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents; a commit's `author` is a member id or `null`, never an email or its hash, G-3) | `recordResult`, hook `commit.done`, `push.intent` |
 | `result.superseded` | result | `by: uuid`, `reason: rewritten\|newer` | `recordResult` |
 | `check.recorded` | check | `result: uuid`, `command: str` (safe words), `outcome: passed\|partial\|failed`, `output_sha256?: str` | `recordCheck` |
 | `result.verification_changed` | result | `from: str`, `to: str`, `check?: uuid` | `recordCheck` |
@@ -316,7 +335,8 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `lesson.recorded` | lesson | `human_id: str`, `kind: str`, `severity: str`, `anchors: {files: [pattern], commands: [str], errors_count: int, activities: [str], stack: [str]}` | `createLesson` |
+| `lesson.recorded` | lesson | `human_id: str`, `kind: str`, `severity: str`, `anchors: {files: [pattern], commands: [str], errors_count: int, activities: [str], stack: [str]}`, `shared?: bool` (true when recorded with trust `console` or `device_cli`, D47) | `createLesson` |
+| `lesson.confirmed` | lesson | — (the confirming person is the attribution; trust `console`) | `confirmLesson` (D47) |
 | `lesson.changed` | lesson | `version: int`, `changed: [str]` | `updateLesson` |
 | `lesson.recurred` | lesson | `occurrences: int`, `session?: uuid` | `recurLesson` |
 | `lesson.status_changed` | lesson | `from: str`, `to: open\|dormant\|prevented\|retired` | `updateLesson`, `retireLesson` |
@@ -369,3 +389,16 @@ A type's payload may gain optional fields in place (`null` until set) without a 
 retyping a field, or changing its meaning, makes `type_version` 2 and a new `dataschema` URL, and both versions stay
 readable. Consumers ignore unknown fields and unknown types. Canonical content of version 1 entries never changes,
 so old hashes stay valid forever.
+
+## Changelog
+
+### 2026-12-21: threat model, compliance and data design review
+
+- **Changed:** verification checks every external checkpoint read from the sink, and their links; new failures
+  `checkpoint_chain_broken` and `sink_unreadable` (C-BE-26, TM-06).
+- **Changed:** imported entries carry `original_member` (a member or placeholder id) instead of the `user@machine`
+  string (G-2); commit results carry an `author` member id and no email hash (G-3, TM-20). Both are type changes
+  of version 1 payloads made before any entry exists.
+- **Added:** `access.member_history_read` (D51), `data_request.downloaded` and `data_request.expired` (D55),
+  `lesson.confirmed` and `lesson.recorded.shared` (D47), `token.rotated.reason` (D54), the connector and admin token
+  kinds (D45, ADR 0024), and `hook.unknown_payload` fed by `HookEvent.unknown_keys`.
