@@ -155,11 +155,11 @@ layers = ["(adapters)", "(application)", "(domain)"]
 
 [[tool.importlinter.contracts]]
 id = "domain-imports"
-name = "2. The domain imports no framework: only the standard library, the shared kernel and baton_protocol"
+name = "2. The domain imports only the standard library, the shared kernel, baton_protocol, pyfly.domain and pyfly.kernel"
 type = "allowed_imports"
 source_modules = ["baton_server.*.domain"]
-allowed_modules = ["baton_server.shared.kernel", "baton_protocol"]
-broken_contract_guidance = "Keep the domain plain Python: move framework, persistence and transport code to adapters/ behind a port in application/."
+allowed_modules = ["baton_server.shared.kernel", "baton_protocol", "pyfly.domain", "pyfly.kernel"]
+broken_contract_guidance = "Keep the domain free of web, persistence and transport code (ADR 0028): use pyfly.domain building blocks and pyfly.kernel exceptions, and move everything else to adapters/ behind a port in application/."
 
 [[tool.importlinter.contracts]]
 id = "context-independence"
