@@ -17,7 +17,15 @@ from typing import Protocol
 
 from pyfly.container import service
 
-from baton_server.journal.application.ports import ChainReader, EntryQuery, JournalPort, TextStore, TextView
+from baton_server.journal.application.ports import (
+    ChainReader,
+    EntryQuery,
+    JournalExtent,
+    JournalPort,
+    PositionPort,
+    TextStore,
+    TextView,
+)
 from baton_server.journal.domain.entries import ClientInfo, Entry, JournalPath, StoredText, seal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -25,7 +33,7 @@ from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 
-__all__ = ["ChainBatch", "ClientInfo", "Entry", "EntryObserver", "EntryQuery", "Journal", "TextView"]
+__all__ = ["ChainBatch", "ClientInfo", "Entry", "EntryObserver", "EntryQuery", "Journal", "JournalExtent", "TextView"]
 
 
 class EntryObserver(Protocol):
@@ -60,6 +68,7 @@ class Journal:
         texts: TextStore | None = None,
         text_writer: TextWriter | None = None,
         observers: list[EntryObserver] | None = None,
+        positions: PositionPort | None = None,
     ) -> None:
         self._port = port
         self._clock = clock
@@ -67,6 +76,7 @@ class Journal:
         self._texts = texts
         self._text_writer = text_writer
         self._observers = list(observers or ())
+        self._positions = positions
 
     async def store_text(
         self, org_id: uuid.UUID, field: str, text: str, *, author_member_id: uuid.UUID | None, limit: int
@@ -91,6 +101,13 @@ class Journal:
         if self._texts is None:
             raise RuntimeError("the journal was built without a text store")
         return await self._texts.bodies(org_id, text_ids)
+
+    async def extent(self, org_id: uuid.UUID) -> JournalExtent:
+        """The head and oldest kept positions of the organization, in the caller's unit (``getMeta``'s journal
+        block, with identity's retention and legal hold)."""
+        if self._positions is None:
+            raise RuntimeError("the journal was built without its positions")
+        return await self._positions.extent(org_id)
 
     def add_observer(self, observer: EntryObserver) -> None:
         self._observers.append(observer)

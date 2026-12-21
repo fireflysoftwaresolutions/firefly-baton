@@ -213,3 +213,17 @@ class PositionPort(Protocol):
     async def head(self, org_id: uuid.UUID) -> int:
         """The organization's head position: what a current read answers as its journal position."""
         ...
+
+    async def extent(self, org_id: uuid.UUID) -> JournalExtent:
+        """The organization's head and oldest kept positions, for ``getMeta``'s journal block (R51.5)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class JournalExtent:
+    """What ``as_of`` can read: the head position, the oldest kept one and its commit time (None before the first
+    position)."""
+
+    head: int
+    oldest: int
+    oldest_committed_at: dt.datetime | None

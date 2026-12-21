@@ -134,17 +134,24 @@ async def verify_chain(
     head: ChainHead,
     entries: AsyncIterable[StoredEntryForVerification],
     external_checkpoints: Sequence[Checkpoint],
+    *,
+    through_seq: int | None = None,
 ) -> VerificationResult:
     """Walk ``first_retained_seq … head.seq``; then check every external checkpoint since the last retention one.
 
     ``external_checkpoints`` are read from the sink, not from the database copy (C-BE-26), in any order.
+    ``through_seq`` below the head verifies the prefix up to it: the walk must reach that entry, and only the
+    checkpoints at or below it are checked (their links included); the head itself is not compared.
     """
+    end = head.seq if through_seq is None else min(through_seq, head.seq)
     first_seq = head.first_retained_seq
     expected_seq = first_seq
     prev = head.retained_prev_hash
     count = 0
     hashes_at: dict[int, str] = {}
-    checked = _since_last_retention(external_checkpoints)
+    since = _since_last_retention(external_checkpoints)
+    # A whole-chain walk checks every checkpoint, those past the head included (a cut tail); a prefix only its own.
+    checked = list(since) if end == head.seq else [checkpoint for checkpoint in since if checkpoint.last_seq <= end]
     wanted = {checkpoint.last_seq for checkpoint in checked}
     last_seq, last_hash = first_seq - 1, head.retained_prev_hash
 
@@ -162,6 +169,8 @@ async def verify_chain(
         )
 
     async for entry in entries:
+        if entry.seq > end:
+            break
         if entry.seq < expected_seq:
             return failed(Failure.REORDERED, entry.seq)
         if entry.seq > expected_seq:
@@ -176,7 +185,10 @@ async def verify_chain(
         last_seq, last_hash = entry.seq, entry.hash
         expected_seq += 1
         count += 1
-    if last_seq != head.seq or last_hash != head.hash:
+    if end < head.seq:
+        if last_seq != end:
+            return failed(Failure.MISSING, last_seq + 1)
+    elif last_seq != head.seq or last_hash != head.hash:
         return failed(Failure.HEAD_MISMATCH, last_seq + 1)
     anchored_by: uuid.UUID | None = None
     previous_digest: str | None = None

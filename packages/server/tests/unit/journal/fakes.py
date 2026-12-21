@@ -7,16 +7,19 @@ import datetime as dt
 import uuid
 from collections.abc import AsyncIterator, Sequence
 
+from baton_server.identity.domain.history import HistoryOperation, permit_history_read
 from baton_server.journal.application.ports import (
     ChainSummary,
     EntryQuery,
     RetentionResult,
+    SessionSubject,
     TextView,
 )
 from baton_server.journal.domain.entries import ChainHead, Entry, StoredText
 from baton_server.journal.domain.verification import Checkpoint, StoredEntryForVerification
 from baton_server.shared.kernel.events import ChainRef
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+from baton_server.shared.kernel.principal import Principal
 
 
 class MemoryJournal:
@@ -110,7 +113,9 @@ class MemoryJournal:
             for entry in entries
             if (query.subject_id is None or entry.subject_id == query.subject_id)
             and (query.chain_id is None or entry.chain_id == query.chain_id)
-        ]
+            and (query.member_id is None or entry.attribution.member_id == query.member_id)
+            and (query.session_id is None or entry.attribution.session_id == query.session_id)
+        ]  # readable_projects is left to the service's own check, as the database's filter is not written yet
         rows.sort(key=lambda entry: (entry.recorded_at, entry.id), reverse=True)
         return page_of(rows[: page.limit + 1], page, lambda row: Cursor(None, row.id))
 
@@ -212,3 +217,51 @@ class MemorySink:
 
     async def healthy(self) -> bool:
         return not self.fail
+
+
+class MemoryReaders:
+    """``Readers``: the projects each member may see, and work items by human id."""
+
+    def __init__(self) -> None:
+        self.projects: dict[uuid.UUID | None, frozenset[uuid.UUID]] = {}
+        self.items: dict[str, uuid.UUID] = {}
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return self.projects.get(principal.member_id, frozenset())
+
+    async def item_id(self, org_id: uuid.UUID, human_id: str) -> uuid.UUID | None:
+        return self.items.get(human_id)
+
+
+class MemorySubjects:
+    """``HistorySubjects`` with identity's D51 rule: another member's history needs the admin or auditor role and a
+    reason of 10 to 500 characters; each permitted read is recorded."""
+
+    def __init__(self) -> None:
+        self.agents: dict[uuid.UUID, uuid.UUID] = {}
+        self.devices: dict[uuid.UUID, uuid.UUID] = {}
+        self.sessions: dict[uuid.UUID, SessionSubject] = {}
+        self.permitted: list[tuple[uuid.UUID, uuid.UUID, tuple[str, ...], str]] = []
+
+    async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None:
+        return self.agents.get(agent_id)
+
+    async def device_member(self, org_id: uuid.UUID, device_id: uuid.UUID) -> uuid.UUID | None:
+        return self.devices.get(device_id)
+
+    async def session_subject(self, principal: Principal, session_id: uuid.UUID) -> SessionSubject | None:
+        return self.sessions.get(session_id)
+
+    async def permit_history_read(
+        self, principal: Principal, *, subject_member_id: uuid.UUID, filters: Sequence[str], reason_header: str | None
+    ) -> None:
+        read = permit_history_read(
+            reader_role=principal.org_role,
+            reader_member_id=principal.member_id,
+            subject_member_id=subject_member_id,
+            operation=HistoryOperation.LIST_JOURNAL_ENTRIES,
+            filters=filters,
+            reason_header=reason_header,
+        )
+        reader = principal.member_id or uuid.UUID(int=0)
+        self.permitted.append((reader, read.subject_member_id, read.filters, read.reason))

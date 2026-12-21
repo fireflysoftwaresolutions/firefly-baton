@@ -25,6 +25,7 @@ ENTRY_VERSION = 1
 SALT_BYTES = 16
 MAX_TEXT_LENGTH = 200_000
 MAX_PAYLOAD_BYTES = 32_768
+MAX_SUBJECT_ID = 600  # journal_entries.subject_id is text of at most 600 characters
 
 
 def canonical_value(value: Any) -> Any:
@@ -195,6 +196,9 @@ def seal(
 ) -> Entry:
     """Build the next entry of the chain whose head is locked, with its texts committed."""
     client_info = client or ClientInfo()
+    subject_id = str(event.subject_id)
+    if len(subject_id) > MAX_SUBJECT_ID:
+        raise ValueError(f"a journal subject id is at most {MAX_SUBJECT_ID} characters")
     ids = list(text_ids)
     if len(ids) != len(event.texts):
         raise ValueError("one text id per text of the event")
@@ -222,7 +226,7 @@ def seal(
         type_version=event.type_version,
         recorded_at=recorded_at,
         subject_type=event.subject_type,
-        subject_id=str(event.subject_id),
+        subject_id=subject_id,
         project_id=project_id,
         attribution=attribution,
         payload=payload,
@@ -239,7 +243,7 @@ def seal(
         type_version=event.type_version,
         recorded_at=recorded_at,
         subject_type=event.subject_type,
-        subject_id=str(event.subject_id),
+        subject_id=subject_id,
         project_id=project_id,
         attribution=attribution,
         payload=payload,

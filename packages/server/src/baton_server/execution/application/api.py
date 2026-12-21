@@ -39,18 +39,27 @@ from baton_server.execution.application.ports import (
     StatusRepository,
 )
 from baton_server.execution.application.runs import RunService
-from baton_server.execution.application.sessions import SessionService, SessionStartRequest, StartedSession, sees
+from baton_server.execution.application.sessions import (
+    VISIBLE_AFTER_END,
+    SessionService,
+    SessionStartRequest,
+    StartedSession,
+    sees,
+)
 from baton_server.execution.application.views import Representations, session_ref
 from baton_server.execution.domain.sessions import (
     EndReason,
     Lane,
     LaneOutcome,
     Liveness,
+    PartKind,
     Session,
     SessionEnded,
     SessionLogLine,
     SessionState,
     StatusBlock,
+    WorkPlace,
+    surface_of,
 )
 from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage, RunMode, Step
 from baton_server.identity.domain.events import (
@@ -62,7 +71,7 @@ from baton_server.identity.domain.events import (
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.pagination import PageRequest
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import OrgRole, Principal
 
 __all__ = [
     "Activity",
@@ -76,6 +85,7 @@ __all__ = [
     "Notice",
     "OwnSession",
     "OwnSessionFacts",
+    "PartKind",
     "PlannedWork",
     "ProgressRun",
     "ResolveSession",
@@ -84,6 +94,7 @@ __all__ = [
     "Session",
     "SessionEnded",
     "SessionFilter",
+    "SessionHistorySubject",
     "SessionProject",
     "SessionRefFacts",
     "SessionService",
@@ -95,6 +106,8 @@ __all__ = [
     "Step",
     "StepSite",
     "TouchSession",
+    "WorkPlace",
+    "surface_of",
 ]
 
 _NOTICE_TEXT = {
@@ -126,6 +139,15 @@ class OwnSession:
     agent_id: uuid.UUID
     device_id: uuid.UUID | None
     project_id: uuid.UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionHistorySubject:
+    """Whose history a session is, and whether the caller may list it without a history reason (D51): it is live or
+    ended within the last 24 hours, and the caller is an admin or auditor or may see its project."""
+
+    member_id: uuid.UUID | None
+    listable: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +285,24 @@ class ExecutionApi:
         if not mine:
             return None
         return OwnSession(session.id, session.member_id, session.agent_id, session.device_id, session.project_id)
+
+    async def session_history_subject(
+        self, principal: Principal, session_id: uuid.UUID
+    ) -> SessionHistorySubject | None:
+        """The journal's D51 check of a session filter; None for an unknown session. Reads only."""
+        session = await self._session_rows.get(principal.org_id, session_id)
+        if session is None:
+            return None
+        now = await self._clock.now()
+        recent = session.live or (session.ended_at is not None and now - session.ended_at <= VISIBLE_AFTER_END)
+        if not recent:
+            return SessionHistorySubject(session.member_id, False)
+        if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+            return SessionHistorySubject(session.member_id, True)
+        visible = session.project_id is not None and session.project_id in await self.sessions.visible_projects(
+            principal
+        )
+        return SessionHistorySubject(session.member_id, visible)
 
     async def site(
         self, principal: Principal, *, activity_id: uuid.UUID | None, step_id: uuid.UUID | None

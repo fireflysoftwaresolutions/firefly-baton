@@ -15,7 +15,13 @@ from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import Forbidden
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
-from packages.server.tests.unit.journal.fakes import CheckpointStoreView, MemoryJournal, MemorySink
+from packages.server.tests.unit.journal.fakes import (
+    CheckpointStoreView,
+    MemoryJournal,
+    MemoryReaders,
+    MemorySink,
+    MemorySubjects,
+)
 from packages.server.tests.unit.shared.clock import FixedClock
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
@@ -40,8 +46,19 @@ class Harness:
         self.checkpoints = CheckpointStoreView(self.memory)
         self.writer = CheckpointWriter(self.checkpoints, self.sink, self.clock)
         self.journal = Journal(self.memory, self.clock, reader=self.memory, texts=self.memory, text_writer=self.memory)
+        self.readers = MemoryReaders()
+        self.readers.projects[ANA] = frozenset({PROJECT})
+        self.subjects = MemorySubjects()
         self.service = JournalService(
-            self.memory, self.memory, self.checkpoints, self.sink, self.memory, self.writer, self.clock
+            self.memory,
+            self.memory,
+            self.checkpoints,
+            self.sink,
+            self.memory,
+            self.writer,
+            self.clock,
+            subjects=self.subjects,
+            readers=self.readers,
         )
 
     async def project_chain(self) -> uuid.UUID:
