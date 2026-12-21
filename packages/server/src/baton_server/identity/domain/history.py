@@ -31,6 +31,7 @@ class HistoryOperation(StrEnum):
     LIST_SESSIONS = "listSessions"
     LIST_JOURNAL_ENTRIES = "listJournalEntries"
     GET_SESSION = "getSession"
+    GET_HANDOFF = "getHandoff"
 
 
 READER_ROLES = frozenset({OrgRole.ADMIN, OrgRole.AUDITOR})

@@ -106,6 +106,11 @@ class IdentityApi:
             raise NotFound("organization")
         return organization
 
+    async def organization_ids(self) -> list[uuid.UUID]:
+        """Every organization of the deployment, oldest id first, in any unit (a resolver unit included): what the
+        signed-out pages need to name the deployment's organization (``getMeta``)."""
+        return list(await self._organization_repository.list_ids())
+
     async def require_surface(self, org_id: uuid.UUID, surface: Surface) -> None:
         (await self.organization(org_id)).require_surface(surface)
 

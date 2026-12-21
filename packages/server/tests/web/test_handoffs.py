@@ -24,7 +24,18 @@ from baton_server.handoffs.application.handlers import (
 from baton_server.handoffs.application.services import HandoffService
 from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.unit.coordination.builders import PROJECT
-from packages.server.tests.unit.handoffs.world import ANA, BEN, BEN_CONSOLE, CAI, DIA, TEAM, World, member, session
+from packages.server.tests.unit.handoffs.world import (
+    ADMIN,
+    ANA,
+    BEN,
+    BEN_CONSOLE,
+    CAI,
+    DIA,
+    TEAM,
+    World,
+    member,
+    session,
+)
 from packages.server.tests.web.support import answer, bearer, web_client
 
 BEANS = (
@@ -39,7 +50,7 @@ BEANS = (
     ListHandoffsHandler,
 )
 READER = replace(BEN_CONSOLE, scopes=frozenset({Scope.READ}))
-CALLERS = {"ana": ANA, "ben": BEN, "ben-console": BEN_CONSOLE, "cai": CAI, "dia": DIA, "reader": READER}
+CALLERS = {"ana": ANA, "ben": BEN, "ben-console": BEN_CONSOLE, "cai": CAI, "dia": DIA, "reader": READER, "admin": ADMIN}
 
 
 @dataclass
@@ -95,6 +106,16 @@ async def test_the_read_answers_the_handoffs_version_as_its_etag_and_hides_it_fr
     assert answer(web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("dia")), "getHandoff", 404)
     unknown = web.client.get(f"/v1/handoffs/{encode('hof', PROJECT)}", headers=bearer("ben"))
     assert answer(unknown, "getHandoff", 404)["slug"] == "not-found"
+
+
+async def test_a_console_admin_reads_another_members_handoff_with_the_access_reason_header(web: Web) -> None:
+    created = answer(web.client.post("/v1/handoffs", json=to_ben(), headers=bearer("ana")), "createHandoff", 201)
+    refused = web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("admin"))
+    assert answer(refused, "getHandoff", 422)["slug"] == "reason-required"
+    reason = "Reviewing%20the%20handover%20of%20the%20field%20study"
+    read = web.client.get(f"/v1/handoffs/{created['id']}", headers=bearer("admin", **{"X-Baton-Access-Reason": reason}))
+    assert answer(read, "getHandoff", 200)["id"] == created["id"]
+    assert [entry.reason for entry in web.world.people.history_reads] == ["Reviewing the handover of the field study"]
 
 
 async def test_accepting_moves_the_claims_to_the_callers_session_and_a_team_handoff_is_taken_once(web: Web) -> None:

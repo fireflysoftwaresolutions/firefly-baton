@@ -252,6 +252,26 @@ async def test_an_edit_inside_a_foreign_claim_warns_in_advise_and_denies_in_enfo
         assert ("edit.inside_foreign_claim" in world.types()) is (enforcement is Enforcement.ENFORCE)
 
 
+async def test_a_denied_edit_names_how_many_wait_already_and_where_the_caller_would_queue() -> None:
+    world = World(CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+    world.identity.names.update({member("cai"): "Cai", member("dia"): "Dia"})
+    ben = await world.session_of("ben")
+    await world.coordination.claims.request(
+        ben, ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("reports/**",), reason="quarterly figures")
+    )
+    for name in ("cai", "dia"):
+        waiter = await world.session_of(name)
+        spec = ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("reports/q3-summary.md",), wait=True)
+        assert (await world.coordination.claims.request(waiter, spec)).claim.state is ClaimState.WAITING
+    ana = await world.session_of("ana")
+    assert ana.session_id is not None
+    wire = (await world.hooks.handle(ana, ana.session_id, event("edit.intent", "reports/q3-summary.md"))).wire()
+    validate(wire, schema_named("HookAnswer"))
+    (conflict,) = wire["conflicts"]
+    assert conflict["queue_length"] == 2
+    assert "Options: wait (you would be 3rd)" in wire["text"]
+
+
 async def test_an_edit_record_holds_paths_and_hashes_and_a_move_extends_the_claim() -> None:
     world = World(CoordinationPolicy())
     ana = await world.session_of("ana")

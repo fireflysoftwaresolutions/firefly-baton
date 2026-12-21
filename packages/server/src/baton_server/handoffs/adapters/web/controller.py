@@ -13,7 +13,7 @@ from typing import Any
 from pyfly.container import rest_controller
 from pyfly.cqrs import QueryBus
 from pyfly.security import pre_authorize
-from pyfly.web import Body, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
+from pyfly.web import Body, Header, PathVar, QueryParam, Valid, get_mapping, post_mapping, request_mapping
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -124,9 +124,9 @@ class HandoffController:
 
     @get_mapping("/handoffs/{handoff_id}")
     @pre_authorize(READ)
-    async def get_handoff(self, handoff_id: PathVar[str]) -> Response:
+    async def get_handoff(self, handoff_id: PathVar[str], x_baton_access_reason: Header[str | None] = None) -> Response:
         found: dict[str, Any] = await self._queries.query(
-            GetHandoff(current_principal(), path_id(handoff_id, "hof", "handoff"))
+            GetHandoff(current_principal(), path_id(handoff_id, "hof", "handoff"), x_baton_access_reason)
         )
         return json_answer(found, version=int(found["version"]))
 

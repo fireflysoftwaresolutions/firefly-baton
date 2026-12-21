@@ -84,6 +84,10 @@ class ClaimReader(Protocol):
         """Waiting claims of the claim's scope, in queue order."""
         ...
 
+    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str]) -> list[Claim]:
+        """Waiting claims of every scope in ``scopes``, in queue order (``queued_at``, then id), in one read."""
+        ...
+
     async def due_scopes(self, org_id: uuid.UUID, limit: int) -> list[str]:
         """The sweeper's queries of P7 (``FOR UPDATE SKIP LOCKED``), grouped by scope."""
         ...

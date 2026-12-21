@@ -11,6 +11,7 @@ The device approval of ``baton login`` (RFC 8628, ADR 0009 decision 2) is a cons
 from __future__ import annotations
 
 import hashlib
+import itertools
 import secrets
 from dataclasses import dataclass, field
 from typing import Literal, Self
@@ -25,6 +26,16 @@ from e2e.harness.keycloak import Person, browser, follow_until, submit_login_for
 CSRF_COOKIES = ("baton_csrf", "__Host-baton_csrf")
 SESSION_COOKIES = ("baton_session", "__Host-baton_session")
 Platform = Literal["macos", "windows", "linux"]
+# Seats ask for their device codes from 127.0.0.2 to 127.0.0.254 in turn (X-Forwarded-For, which the server trusts
+# from loopback), as people on their own machines would: the limit of device codes per address (C-BE-20) holds for
+# each seat, and every address stays in the CLI's /24, so no first use from a new network is reported (C-BE-06).
+SEAT_ADDRESSES = 253
+_seats = itertools.count()
+
+
+def seat_address() -> str:
+    """The client address of the next seat that enrolls a device."""
+    return f"127.0.0.{2 + next(_seats) % SEAT_ADDRESSES}"
 
 
 @dataclass
@@ -83,9 +94,10 @@ class DeviceLogin:
 
 
 def device_login(console: Console, *, name: str, platform: Platform, install_id: str | None = None) -> DeviceLogin:
-    """What ``baton login`` does, over the API: request a code, approve it in the console, poll for the token."""
+    """What ``baton login`` does, over the API: request a code, approve it in the person's console, poll for the
+    token."""
     install = install_id or secrets.token_hex(16)
-    anonymous = Api(console.server_url)
+    anonymous = Api(console.server_url, forwarded_for=seat_address())
     code = (
         anonymous.call(
             "requestDeviceCode",
@@ -99,7 +111,13 @@ def device_login(console: Console, *, name: str, platform: Platform, install_id:
         .expect(200)
         .json()
     )
-    console.approve_device(code["user_code"], device_name=name)
+    # Each approval comes from a console sign-in of its own: the code entry limit (C-BE-20, 5 per console session in
+    # 10 minutes) holds for a person at one browser, and the suite's long-lived people enroll a device in every test.
+    approver = Console(console.server_url, console.person).sign_in()
+    try:
+        approver.approve_device(code["user_code"], device_name=name)
+    finally:
+        approver.client.close()
     issued = (
         anonymous.call(
             "pollDeviceToken",

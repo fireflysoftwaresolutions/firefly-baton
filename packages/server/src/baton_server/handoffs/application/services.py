@@ -46,6 +46,7 @@ from baton_server.handoffs.domain.handoffs import (
     validate_reason,
     window_of,
 )
+from baton_server.identity.application.api import HistoryOperation
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -54,7 +55,7 @@ from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import Principal, Scope
+from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
 from baton_server.shared.kernel.references import References
 
 HANDOFF = "handoff"
@@ -112,6 +113,11 @@ def _member(principal: Principal) -> uuid.UUID:
     return principal.member_id
 
 
+def _reads_others_history(principal: Principal) -> bool:
+    """Only the console reads another member's history (D135); agent-held tokens never do."""
+    return principal.surface is Surface.CONSOLE and principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR)
+
+
 def _ref(handoff_id: uuid.UUID) -> str:
     return encode("hof", handoff_id)
 
@@ -159,25 +165,56 @@ class HandoffService:
     async def _visible_project(self, principal: Principal, project_id: uuid.UUID) -> bool:
         return principal.can_see_project(project_id) and project_id in await self._projects.visible_projects(principal)
 
-    async def _readable(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
-        """Its sender, its receiver (a member of a receiving team), the member who decided it, and admins read a
-        handoff (ADR 0029, "Visibility"); anyone else, and any handoff of a project the caller may not see, is
-        unknown (404, R1.5)."""
+    async def _found(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
         handoff = await self._handoffs.get(principal.org_id, handoff_id)
         if handoff is None:
             raise NotFound("handoff")
         if handoff.project_id is not None and not await self._visible_project(principal, handoff.project_id):
             raise NotFound("handoff")
+        return handoff
+
+    async def _party(self, principal: Principal, handoff: Handoff) -> bool:
+        """Its sender, its receiver (a member of a receiving team) and the member who decided it."""
         member = principal.member_id
-        if principal.is_admin() or handoff.is_sender(member) or handoff.decided_by_member_id == member:
+        if member is None:
+            return False
+        if handoff.is_sender(member) or handoff.decided_by_member_id == member:
+            return True
+        return handoff.is_receiver(member, team_ids=await self._teams(principal))
+
+    async def _readable(
+        self, principal: Principal, handoff_id: uuid.UUID, *, reason_header: str | None = None
+    ) -> Handoff:
+        """The parties read a handoff (ADR 0029, "Visibility"). Another member's handoff is read only from the
+        console, by an admin or an auditor, with a reason that is journaled as a history read (D135, D51); a token
+        an agent holds reads only its own member's handoffs. Anyone else, and any handoff of a project the caller
+        may not see, finds it unknown (404, R1.5)."""
+        handoff = await self._found(principal, handoff_id)
+        if await self._party(principal, handoff):
             return handoff
-        if handoff.is_receiver(member, team_ids=await self._teams(principal)):
+        subject = handoff.sender.member_id
+        if subject is not None and _reads_others_history(principal):
+            await self._people.permit_history_read(
+                principal,
+                subject_member_id=subject,
+                operation=HistoryOperation.GET_HANDOFF,
+                filters=["handoff"],
+                reason_header=reason_header,
+            )
+            return handoff
+        raise NotFound("handoff")
+
+    async def _managed(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
+        """A handoff the caller acts on: a party's, or any for an admin in the console (the action itself is
+        journaled with the admin's attribution); a token an agent holds acts only on its own member's handoffs."""
+        handoff = await self._found(principal, handoff_id)
+        if await self._party(principal, handoff) or (principal.is_admin() and principal.surface is Surface.CONSOLE):
             return handoff
         raise NotFound("handoff")
 
     async def _receiving(self, principal: Principal, handoff_id: uuid.UUID, what: str) -> tuple[Handoff, uuid.UUID]:
         member = _member(principal)
-        handoff = await self._readable(principal, handoff_id)
+        handoff = await self._managed(principal, handoff_id)
         if not handoff.is_receiver(member, team_ids=await self._teams(principal)):
             raise Forbidden(f"Only the receiver {what} a handoff.")
         return handoff, member
@@ -552,7 +589,7 @@ class HandoffService:
     async def withdraw(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
         require_scope(principal, Scope.HANDOFFS)
         member = _member(principal)
-        handoff = await self._readable(principal, handoff_id)
+        handoff = await self._managed(principal, handoff_id)
         if not handoff.is_sender(member) and not principal.is_admin():
             raise Forbidden("Only the sender or an admin withdraws a handoff.")
         await self._require(handoff, "withdraw")
@@ -570,7 +607,7 @@ class HandoffService:
         """R35.8: the member who accepted it takes it out of their briefing."""
         require_scope(principal, Scope.HANDOFFS)
         member = _member(principal)
-        handoff = await self._readable(principal, handoff_id)
+        handoff = await self._managed(principal, handoff_id)
         if handoff.state is HandoffState.ACCEPTED and handoff.decided_by_member_id != member:
             raise Forbidden("Only the member who accepted a handoff dismisses it.")
         if handoff.state is not HandoffState.ACCEPTED and not handoff.is_receiver(
@@ -586,9 +623,10 @@ class HandoffService:
 
     # -- reads ---------------------------------------------------------------------------------------------------
 
-    async def get(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:
+    async def get(self, principal: Principal, handoff_id: uuid.UUID, *, reason_header: str | None = None) -> Handoff:
+        """``reason_header`` is ``X-Baton-Access-Reason``, needed for another member's handoff (D135)."""
         require_scope(principal, Scope.READ)
-        return await self._readable(principal, handoff_id)
+        return await self._readable(principal, handoff_id, reason_header=reason_header)
 
     async def list(self, principal: Principal, handoff_filter: HandoffFilter) -> Page[Handoff]:
         """The handoffs the caller sent or receives (its teams' included), in projects it may see."""
@@ -612,6 +650,29 @@ class HandoffService:
             visible_project_ids=visible,
         )
         return await self._handoffs.list(principal.org_id, query, handoff_filter.page)
+
+    async def since(
+        self,
+        principal: Principal,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None = None,
+    ) -> list[Handoff]:
+        """The standup's handoffs (R31.2): created or decided since ``since`` in the projects the caller may see. An
+        admin in the console gets every member's, or ``member_id``'s; anyone else only its own member's (ADR 0029,
+        "Visibility": a handoff is named to its sender, its receiver and admins; D135 for tokens agents hold)."""
+        require_scope(principal, Scope.READ)
+        own = principal.member_id
+        if not (principal.is_admin() and principal.surface is Surface.CONSOLE):
+            if own is None or member_id not in (None, own):
+                return []
+            member_id = own
+        visible = await self._projects.visible_projects(principal)
+        projects = [project for project in dict.fromkeys(project_ids) if project in visible]
+        projects = [project for project in projects if principal.can_see_project(project)]
+        if not projects:
+            return []
+        return await self._handoffs.since(principal.org_id, since, projects, member_id)
 
     async def pending_for(self, principal: Principal, project_id: uuid.UUID | None, limit: int) -> list[Handoff]:
         if principal.member_id is None:

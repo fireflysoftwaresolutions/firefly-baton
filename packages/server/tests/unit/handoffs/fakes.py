@@ -17,6 +17,8 @@ from baton_server.handoffs.application.ports import (
     SessionFacts,
 )
 from baton_server.handoffs.domain.handoffs import Handoff
+from baton_server.identity.application.api import HistoryOperation, HistoryRead
+from baton_server.identity.domain.history import permit_history_read
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal, ProjectRole
@@ -123,12 +125,64 @@ class MemoryHandoffs:
         ]
         return [copy.deepcopy(h) for h in sorted(found, key=lambda h: h.decided_at or since, reverse=True)][:limit]
 
+    async def since(
+        self,
+        org_id: uuid.UUID,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None = None,
+    ) -> list[Handoff]:
+        """As ``SqlHandoffs.since``: created or decided at or after ``since``, in ``project_ids``, the member's as its
+        sender, receiving member or decider, newest first by the later of the two times, then id (descending)."""
+
+        def moment(h: Handoff) -> dt.datetime:
+            return max(h.created_at, h.decided_at) if h.decided_at is not None else h.created_at
+
+        def members(h: Handoff) -> set[uuid.UUID | None]:
+            return {h.sender.member_id, h.receiver.member_id, h.decided_by_member_id}
+
+        found = [
+            h
+            for h in self.rows.values()
+            if h.org_id == org_id
+            and h.project_id in set(project_ids)
+            and moment(h) >= since
+            and (member_id is None or member_id in members(h))
+        ]
+        return [copy.deepcopy(h) for h in sorted(found, key=lambda h: (moment(h), h.id), reverse=True)]
+
 
 class MemoryPeople:
+    """Identity's reads, and its history-read rule (D51) on the identity domain's own function; each permitted read
+    is kept in ``history_reads``, as identity journals it."""
+
     def __init__(self) -> None:
         self.member_ids: set[uuid.UUID] = set()
         self.teams: dict[uuid.UUID, tuple[str, list[uuid.UUID]]] = {}
         self.agents: dict[uuid.UUID, uuid.UUID] = {}
+        self.history_reads: list[HistoryRead] = []
+
+    async def permit_history_read(
+        self,
+        principal: Principal,
+        *,
+        subject_member_id: uuid.UUID,
+        operation: HistoryOperation,
+        filters: Sequence[str],
+        reason_header: str | None,
+    ) -> HistoryRead | None:
+        if principal.member_id is not None and principal.member_id == subject_member_id:
+            return None
+        read = permit_history_read(
+            reader_role=principal.org_role,
+            reader_member_id=principal.member_id,
+            subject_member_id=subject_member_id,
+            operation=operation,
+            filters=filters,
+            reason_header=reason_header,
+        )
+        self.history_reads.append(read)
+        return read
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]:
         return {member: member for member in member_ids if member in self.member_ids}

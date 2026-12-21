@@ -49,7 +49,7 @@ class HandoffSessions(Sessions):
 
     async def own(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts | None:
         found = await self._execution.own_session(principal, session_id)
-        return SessionFacts(found.id, found.member_id, found.project_id) if found is not None else None
+        return SessionFacts(found.session_id, found.member_id, found.project_id) if found is not None else None
 
     async def visible(
         self, principal: Principal, session_ids: Collection[uuid.UUID]

@@ -13,7 +13,9 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from pyfly.container import service
+from pyfly.data.transaction import after_commit
 
+from baton_protocol.ids import encode
 from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.api import Adoption
@@ -224,6 +226,8 @@ class SessionService(ConsoleSessionStarter):
             await self._record(session, events, self.attribution_of(session))
 
         adoption = await self._written(session, write)
+        if adoption is not None and adoption.remaining:
+            await self._adopt_after_commit(session, tell=False)
         token = await self._issue(principal, session)
         return StartedSession(session, token, False, project, adoption)
 
@@ -253,7 +257,28 @@ class SessionService(ConsoleSessionStarter):
             await self._record(session, events, self.attribution_of(session))
 
         adoption = await self._written(session, write)
+        if adoption is not None and adoption.remaining:
+            await self._adopt_after_commit(session, tell=False)
         return StartedSession(session, await self._issue(principal, session), True, project, adoption)
+
+    async def _adopt_after_commit(self, session: Session, *, tell: bool) -> None:
+        """P16's later batches, once the calling unit commits (claims.md P16): the scopes a start left beyond its 50,
+        or every parked claim of a session back from stale, which ``tell`` announces with a session notice. A failure
+        there is logged by pyfly and never undoes the start or the beat."""
+        adoption = self._adoption
+        if adoption is None or session.member_id is None or session.project_id is None:
+            return
+        attribution = self.attribution_of(session)
+
+        async def told(batch: Adoption) -> None:
+            if batch.claims:
+                summary = f"baton: this session took over {len(batch.claims)} claims reserved for you after a handoff"
+                await self.add_notice(session.org_id, session.id, "handoff", summary, encode("clm", batch.claims[0].id))
+
+        async def adopt() -> None:
+            await adoption.adopt_rest(session, attribution, on_batch=told if tell else None)
+
+        await after_commit(adopt)
 
     async def _issue(self, principal: Principal, session: Session) -> TokenSecret | None:
         if principal.device_id is None:
@@ -406,6 +431,7 @@ class SessionService(ConsoleSessionStarter):
         session = await self.own(principal, session_id)
         if not session.live:
             raise NotFound("session")
+        was_stale = session.state is SessionState.STALE
         now = await self._clock.now()
         lease_time = await self._projects.lease_time(principal.org_id, session.project_id)
         events = session.heartbeat(now=now, activity=activity, lease_time=lease_time, turn_started_at=turn_started_at)
@@ -413,6 +439,8 @@ class SessionService(ConsoleSessionStarter):
             events.extend(session.change_branch(branch))
         await self._sessions.heartbeat(session)
         await self._record(session, events, self.attribution_of(session))
+        if was_stale and session.state is not SessionState.STALE:
+            await self._adopt_after_commit(session, tell=True)
         return session
 
     async def renew_locks(self, principal: Principal, session: Session) -> int:

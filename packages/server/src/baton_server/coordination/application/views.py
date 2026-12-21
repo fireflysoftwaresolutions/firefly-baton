@@ -122,6 +122,32 @@ def resource_label(claim: Claim) -> str:
     return sanitize_inline(claim.resource_key(), 80)
 
 
+_QUEUED = (ClaimState.GRANTED, ClaimState.WAITING)
+
+
+def _overlapping_waiters(claim: Claim, waiting: Sequence[Claim]) -> list[Claim]:
+    return [waiter for waiter in waiting if waiter.id != claim.id and waiter.overlaps(claim)]
+
+
+def queue_length(claim: Claim, waiting: Sequence[Claim]) -> int:
+    """How many claims wait for ``claim``'s resources: the waiting claims of its scope that overlap it, itself
+    counted when it waits; 0 for a claim that neither holds nor waits. ``waiting`` is its scope's waiting claims."""
+    if claim.state not in _QUEUED:
+        return 0
+    overlapping = len(_overlapping_waiters(claim, waiting))
+    return overlapping if claim.state is ClaimState.GRANTED else overlapping + 1
+
+
+async def waiting_by_scope(reader: ClaimReader, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[str, list[Claim]]:
+    """The waiting claims of the scopes of the held and waiting ``claims``, in queue order, in one read."""
+    scopes = sorted({claim.scope for claim in claims if claim.state in _QUEUED})
+    found: dict[str, list[Claim]] = {scope: [] for scope in scopes}
+    if scopes:
+        for waiter in await reader.waiting_in_scopes(org_id, scopes):
+            found.setdefault(waiter.scope, []).append(waiter)
+    return found
+
+
 @service
 class ClaimViews:
     def __init__(self, references: References, reader: ClaimReader, items: Items, clock: DatabaseClock) -> None:
@@ -160,11 +186,7 @@ class ClaimViews:
         )
 
     async def _queues(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[str, list[Claim]]:
-        found: dict[str, list[Claim]] = {}
-        for claim in claims:
-            if claim.scope not in found and claim.state in (ClaimState.GRANTED, ClaimState.WAITING):
-                found[claim.scope] = await self._reader.queue(org_id, claim)
-        return found
+        return await waiting_by_scope(self._reader, org_id, claims)
 
     def _view(
         self,
@@ -175,7 +197,7 @@ class ClaimViews:
         humans: Mapping[uuid.UUID, str],
         now: dt.datetime,
     ) -> ClaimView:
-        overlapping = [waiter for waiter in queue if waiter.id != claim.id and waiter.overlaps(claim)]
+        overlapping = _overlapping_waiters(claim, queue)
         position: int | None = None
         if claim.state is ClaimState.WAITING:
             ahead = [
@@ -185,14 +207,13 @@ class ClaimViews:
                 < (claim.queued_at or claim.requested_at, claim.id)
             ]
             position = len(ahead) + 1
-        length = len(overlapping) if claim.state is ClaimState.GRANTED else len(overlapping) + 1
         author = claim.reason.author_member_id if claim.reason is not None else None
         receiver = claim.lease_class is LeaseClass.PARKED and claim.holder.member_id == principal.member_id
         return ClaimView(
             claim=claim,
             holder=self._holder(principal, claim, book, now),
             reason_author=book.member(author),
-            queue_length=length if claim.state in (ClaimState.GRANTED, ClaimState.WAITING) else 0,
+            queue_length=queue_length(claim, queue),
             queue_position=position,
             item_human_id=humans.get(claim.item_id) if claim.item_id is not None else None,
             now=now,

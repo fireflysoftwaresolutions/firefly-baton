@@ -52,7 +52,7 @@ class SessionLogBody(Strict):
 
 
 class ActivityStartBody(Strict):
-    item: Annotated[str, Field(pattern=r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")]
+    item: Annotated[str, Field(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")]
     title: Annotated[str, Field(min_length=1, max_length=200)]
     step: str | None = None
     lane: str | None = None

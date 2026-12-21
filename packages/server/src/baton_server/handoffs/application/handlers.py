@@ -118,7 +118,7 @@ class GetHandoffHandler(QueryHandler[GetHandoff, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetHandoff) -> Body:
-        handoff = await self._handoffs.get(query.principal, query.handoff_id)
+        handoff = await self._handoffs.get(query.principal, query.handoff_id, reason_header=query.access_reason)
         return await self._bodies.handoff(query.principal, handoff)
 
 

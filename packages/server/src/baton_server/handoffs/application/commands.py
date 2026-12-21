@@ -64,6 +64,8 @@ class DismissHandoff(Command[None]):
 class GetHandoff(Query[Body]):
     principal: Principal
     handoff_id: uuid.UUID
+    access_reason: str | None = None
+    """``X-Baton-Access-Reason``: why a console admin or auditor reads another member's handoff (D135)."""
 
 
 @dataclass(frozen=True)

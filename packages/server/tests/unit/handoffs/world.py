@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, cast
+
+from pyfly.container import Provider
 
 from baton_server.coordination.application.api import CoordinationApi, HeldToken
 from baton_server.coordination.application.claims import ClaimSpec
@@ -85,7 +87,7 @@ class World:
             self.claims.service,
             self.claims.store,
             self.clock,
-            views=Views(claim_views),
+            views=cast("Provider[ClaimViews]", Views(claim_views)),
         )
         self.handoffs = MemoryHandoffs()
         self.people = MemoryPeople()

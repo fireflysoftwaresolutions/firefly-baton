@@ -4,6 +4,7 @@ contracts/openapi.yaml."""
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 import uuid
 from collections.abc import AsyncIterator, Collection
@@ -32,13 +33,16 @@ from baton_server.identity.application.handlers import (
 from baton_server.identity.application.ports import ConsoleSessionStore, OrganizationRepository
 from baton_server.identity.application.references import References
 from baton_server.identity.application.tokens import TokenService
+from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.teams import Invitation
 from baton_server.identity.domain.tokens import RevocationReason
 from baton_server.shared.kernel.idempotency import IdempotencyGate
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
+from baton_server.shared.persistence.synchronization import open_unit
 from packages.server.tests.unit.identity.fakes import ConsoleSessions, Organizations
 from packages.server.tests.unit.identity.test_console_login import World as SignInWorld
 from packages.server.tests.unit.identity.test_identity_services import World
+from packages.server.tests.unit.shared.clock import START, FixedClock
 from packages.server.tests.unit.shared.transactions import memory_transactions
 from packages.server.tests.web.support import MemoryIdempotency, answer, bearer, web_client
 
@@ -201,6 +205,27 @@ async def sign_in() -> AsyncIterator[SignIn]:
         yield SignIn(client, world)
 
 
+class UnitClock(FixedClock):
+    """The database clock's rule: it reads the time only inside an open unit of work."""
+
+    async def now(self) -> dt.datetime:
+        open_unit()
+        return await super().now()
+
+
+@pytest.fixture
+async def unit_bound_sign_in() -> AsyncIterator[SignIn]:
+    world = SignInWorld(UnitClock())
+    overrides = {
+        ConsoleLoginService: world.service,
+        OrganizationRepository: Organizations(world.state),
+        ConsoleSessionStore: ConsoleSessions(world.state),
+    }
+    beans = (AuthController, StartConsoleLoginHandler, CompleteConsoleLoginHandler)
+    async with web_client(*beans, callers={}, overrides=overrides) as client:
+        yield SignIn(client, world)
+
+
 def _start(sign_in: SignIn, query: str = "return_to=/board") -> str:
     response = sign_in.client.get(f"/auth/login?{query}", follow_redirects=False)
     assert response.status_code == 302
@@ -231,6 +256,61 @@ def test_a_sign_in_sets_http_only_cookies_and_returns_to_the_console_path(sign_i
     assert all("HttpOnly" in flags and "SameSite=lax" in flags and "Path=/" in flags for flags in cookies.values())
     assert sign_in.world.state.console
     assert next(iter(sign_in.world.state.console.values())).ended_at is None
+
+
+def test_the_callback_checks_the_id_token_against_the_database_clock_inside_a_unit(
+    unit_bound_sign_in: SignIn,
+) -> None:
+    sign_in = unit_bound_sign_in
+    state = _start(sign_in)
+    attempt = sign_in.world.attempts.rows[state]
+    sign_in.world.invitations.rows.clear()
+    invitation, _ = Invitation.invite(
+        org_id=sign_in.world.organization.id,
+        invitation_id=uuid.uuid4(),
+        email="ana@example.org",
+        org_role=OrgRole.MEMBER,
+        invited_by=uuid.uuid4(),
+        now=sign_in.world.clock.current,
+    )
+    sign_in.world.invitations.rows[invitation.id] = invitation
+    sign_in.world.provider.claims = sign_in.world.claims(attempt.nonce)
+    response = sign_in.client.get(f"/auth/callback?code=c1&state={state}", follow_redirects=False)
+    assert (response.status_code, response.headers["location"]) == (302, "/board")
+    assert "baton_session=" in response.headers["set-cookie"]
+
+
+def _second_organization(sign_in: SignIn) -> uuid.UUID:
+    """A deployment bootstrapped with ``--allow-additional``: Harbor Studio next to Acme."""
+    harbor, _ = Organization.found(
+        org_id=uuid.uuid4(), slug="harbor-studio", name="Harbor Studio", default_team_id=uuid.uuid4(), now=START
+    )
+    sign_in.world.state.organizations[harbor.id] = harbor
+    return harbor.id
+
+
+def _invite(sign_in: SignIn, org_id: uuid.UUID, email: str = "ana@example.org") -> None:
+    invitation, _ = Invitation.invite(
+        org_id=org_id,
+        invitation_id=uuid.uuid4(),
+        email=email,
+        org_role=OrgRole.MEMBER,
+        invited_by=uuid.uuid4(),
+        now=sign_in.world.clock.current,
+    )
+    sign_in.world.invitations.rows[invitation.id] = invitation
+
+
+def test_with_several_organizations_a_person_signs_in_to_the_one_that_admits_them(sign_in: SignIn) -> None:
+    harbor = _second_organization(sign_in)
+    sign_in.world.invitations.rows.clear()
+    _invite(sign_in, harbor)
+    state = _start(sign_in)
+    sign_in.world.provider.claims = sign_in.world.claims(sign_in.world.attempts.rows[state].nonce)
+    response = sign_in.client.get(f"/auth/callback?code=c1&state={state}", follow_redirects=False)
+    assert (response.status_code, response.headers["location"]) == (302, "/board")
+    (session,) = sign_in.world.state.console.values()
+    assert session.org_id == harbor
 
 
 def test_a_replayed_callback_sets_no_cookie_and_names_the_problem(sign_in: SignIn) -> None:

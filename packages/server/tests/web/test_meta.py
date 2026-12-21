@@ -1,0 +1,98 @@
+"""``GET /v1/meta`` over HTTP: public, the contract's ``Meta``, the deployment's organization read in a unit bound to
+it, and the limits the server enforces."""
+
+import uuid
+from collections.abc import AsyncIterator
+from importlib import metadata
+
+import pytest
+from pyfly.testing import PyFlyTestClient
+
+from baton_server.identity.application.api import IdentityApi, Organization
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.kernel.transactions import current_transaction_settings
+from baton_server.shared.web.meta import MetaController, ServiceInformation
+from packages.server.tests.unit.shared.clock import START, FixedClock
+from packages.server.tests.web.support import answer, web_client
+
+ORIGIN = "http://127.0.0.1:8080"
+CITY_LAB = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
+
+
+def city_lab() -> Organization:
+    organization, _ = Organization.found(
+        org_id=CITY_LAB, slug="city-lab", name="City Research Lab", default_team_id=uuid.uuid4(), now=START
+    )
+    return organization
+
+
+class Directory:
+    """The identity reads getMeta makes, with the organization each unit was bound to when it read."""
+
+    def __init__(self, *organizations: Organization) -> None:
+        self.organizations = {organization.id: organization for organization in organizations}
+        self.bound_to: list[uuid.UUID | None] = []
+
+    async def organization_ids(self) -> list[uuid.UUID]:
+        return sorted(self.organizations)
+
+    async def organization(self, org_id: uuid.UUID) -> Organization:
+        settings = current_transaction_settings()
+        bound = settings.org_id if settings is not None else None
+        self.bound_to.append(bound)
+        if bound != org_id or org_id not in self.organizations:
+            raise NotFound("organization")  # row-level security shows a row only to a unit bound to it
+        return self.organizations[org_id]
+
+
+@pytest.fixture
+def directory() -> Directory:
+    return Directory(city_lab())
+
+
+@pytest.fixture
+async def client(directory: Directory) -> AsyncIterator[PyFlyTestClient]:
+    overrides = {IdentityApi: directory, DatabaseClock: FixedClock()}
+    async with web_client(MetaController, ServiceInformation, callers={}, overrides=overrides) as client:
+        yield client
+
+
+def test_meta_answers_without_credentials_with_the_service_its_endpoints_and_limits(client: PyFlyTestClient) -> None:
+    body = answer(client.get("/v1/meta"), "getMeta", 200)
+    assert body == {
+        "service": "firefly-baton",
+        "version": metadata.version("firefly-baton-server"),
+        "api_versions": ["v1"],
+        "time": "2026-12-21T10:00:00.000000Z",
+        "organization": {"name": "City Research Lab", "slug": "city-lab"},
+        "auth": {
+            "device_authorization_endpoint": f"{ORIGIN}/v1/auth/device/code",
+            "console_login": f"{ORIGIN}/auth/login",
+            "identity_provider_name": None,
+            "mcp_resource": f"{ORIGIN}/mcp",
+            "protected_resource_metadata": f"{ORIGIN}/.well-known/oauth-protected-resource/mcp",
+        },
+        "limits": {"patterns_per_claim": 100, "paths_per_check": 10_000, "waiters_per_resource": 50, "page_max": 500},
+    }
+
+
+def test_the_organization_is_read_in_a_unit_bound_to_it(client: PyFlyTestClient, directory: Directory) -> None:
+    answer(client.get("/v1/meta"), "getMeta", 200)
+    assert directory.bound_to == [CITY_LAB]
+
+
+def test_before_the_bootstrap_the_organization_is_null(client: PyFlyTestClient, directory: Directory) -> None:
+    directory.organizations.clear()
+    assert answer(client.get("/v1/meta"), "getMeta", 200)["organization"] is None
+    assert directory.bound_to == []
+
+
+def test_a_deployment_of_several_organizations_names_none_of_them(
+    client: PyFlyTestClient, directory: Directory
+) -> None:
+    second, _ = Organization.found(
+        org_id=uuid.uuid4(), slug="harbor-studio", name="Harbor Studio", default_team_id=uuid.uuid4(), now=START
+    )
+    directory.organizations[second.id] = second
+    assert answer(client.get("/v1/meta"), "getMeta", 200)["organization"] is None

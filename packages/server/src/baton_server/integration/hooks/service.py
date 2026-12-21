@@ -404,8 +404,12 @@ class HookService:
         if not conflicts:
             return
         unique = _unique(conflicts)
-        holders = await self._holders.holders(principal, [claim for _, claim in unique])
-        views = [_conflict_view(path, claim, holders[claim.id], now) for path, claim in unique]
+        claims = [claim for _, claim in unique]
+        holders = await self._holders.holders(principal, claims)
+        lengths = await self._coordination.queue_lengths(principal.org_id, claims)
+        views = [
+            _conflict_view(path, claim, holders[claim.id], now, lengths.get(claim.id, 0)) for path, claim in unique
+        ]
         answer.conflicts = views
         answer.lines.insert(0, conflict_text(views))
         if not decide:
@@ -743,8 +747,9 @@ def _unique(conflicts: Sequence[tuple[str, Claim]]) -> list[tuple[str, Claim]]:
     return unique
 
 
-def _conflict_view(path: str, claim: Claim, holder: HolderInfo, now: dt.datetime) -> ConflictView:
-    """``now`` is the database time of the check: remaining lease time never comes from the process clock."""
+def _conflict_view(path: str, claim: Claim, holder: HolderInfo, now: dt.datetime, queue_length: int) -> ConflictView:
+    """``now`` is the database time of the check: remaining lease time never comes from the process clock.
+    ``queue_length`` claims wait for the claim already, so a caller who waits comes after them."""
     granted = claim.granted_at or now
     end = claim.effective_end() or granted
     reason = claim.reason.text if claim.reason is not None else None
@@ -758,9 +763,9 @@ def _conflict_view(path: str, claim: Claim, holder: HolderInfo, now: dt.datetime
         granted_at=granted,
         lease_end=end,
         seconds_remaining=max(0, int((end - now).total_seconds())),
-        queue_length=0,
+        queue_length=queue_length,
         reason=reason,
         reason_author_id=author,
         reason_author=holder.display_name if reason and author == holder.member_id else None,
-        position_if_waiting=1,
+        position_if_waiting=queue_length + 1,
     )

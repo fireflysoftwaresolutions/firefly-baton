@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from typing import cast
 
 import pytest
 
 from baton_server.configuration import BatonProperties
 from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn
+from baton_server.identity.application.ports import InvitationRepository, TeamRepository
 from baton_server.identity.domain.console import IdTokenClaims, LoginAttempt
 from baton_server.identity.domain.organization import Organization, TeamRole
 from baton_server.identity.domain.teams import Invitation, TeamMembership
@@ -63,7 +65,7 @@ class Invitations:
         self, org_id: uuid.UUID, *, email: str | None, issuer: str, subject: str
     ) -> Invitation | None:
         for invitation in self.rows.values():
-            if invitation.id in self.accepted:
+            if invitation.id in self.accepted or invitation.org_id != org_id:
                 continue
             if invitation.oidc_subject is not None and (invitation.oidc_issuer, invitation.oidc_subject) == (
                 issuer,
@@ -104,8 +106,8 @@ class ConsoleStarter:
 
 
 class World:
-    def __init__(self) -> None:
-        self.clock = FixedClock()
+    def __init__(self, clock: FixedClock | None = None) -> None:
+        self.clock = clock or FixedClock()
         self.state = MemoryIdentity()
         organization, _ = Organization.found(
             org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
@@ -125,8 +127,8 @@ class World:
             self.attempts,
             Organizations(self.state),
             Members(self.state),
-            self.invitations,
-            self.teams,
+            cast("InvitationRepository", self.invitations),  # the sign-in's reads and the acceptance only
+            cast("TeamRepository", self.teams),  # adding a member only
             ConsoleSessions(self.state),
             journal,
             self.clock,
@@ -155,7 +157,7 @@ class World:
         state = url.split("state=")[1].split("&")[0]
         attempt = await self.service.take_attempt(state)
         self.provider.claims = self.claims(attempt.nonce, **changes)
-        claims = await self.service.redeem(attempt, "code-1")
+        claims = await self.service.verify(attempt, await self.service.exchange(attempt, "code-1"))
         return await self.service.sign_in(ORG, attempt, claims)
 
 
@@ -183,7 +185,7 @@ async def test_a_wrong_nonce_is_refused() -> None:
     attempt = await world.service.take_attempt(url.split("state=")[1].split("&")[0])
     world.provider.claims = world.claims("another-nonce")
     with pytest.raises(ValidationFailed):
-        await world.service.redeem(attempt, "code-1")
+        await world.service.verify(attempt, await world.service.exchange(attempt, "code-1"))
 
 
 async def test_nobody_joins_without_an_invitation() -> None:

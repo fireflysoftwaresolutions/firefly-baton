@@ -4,6 +4,9 @@ session (P16), their lapse in the sweeper (P7, P8), and connector claims renewed
 import dataclasses
 import datetime as dt
 import uuid
+from typing import cast
+
+from pyfly.container import Provider
 
 from baton_server.coordination.application.claims import AdoptingSession, ClaimSpec
 from baton_server.coordination.domain.claims import ClaimState, Holder, LeaseClass, ResourceKind
@@ -250,7 +253,7 @@ async def test_the_api_renders_a_handoffs_claims_in_any_state_and_skips_unknown_
         def get(self) -> ClaimViews:
             return views
 
-    api = CoordinationApi(world.service, world.store, world.clock, views=Views())
+    api = CoordinationApi(world.service, world.store, world.clock, views=cast("Provider[ClaimViews]", Views()))
     handoff, (claim,) = await carried(world, path_spec("src/api/**"))
     await accept(world, handoff, [claim])
     bodies = await api.claim_bodies(BEN, [claim, uuid.uuid4()])

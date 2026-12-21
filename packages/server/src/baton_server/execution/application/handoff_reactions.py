@@ -82,3 +82,23 @@ class ParkedClaimAdoption:
             attribution=attribution,
             start=start,
         )
+
+    async def adopt_rest(
+        self,
+        session: Session,
+        attribution: Attribution,
+        on_batch: Callable[[Adoption], Awaitable[None]] | None = None,
+    ) -> Adoption | None:
+        """P16 outside the start's unit, called after it commits: the scopes a start left beyond its 50, or every
+        parked claim of a session back from stale, 50 scopes per unit of its own; ``on_batch`` runs in each batch's
+        unit. A session of no member or no project adopts nothing."""
+        if session.member_id is None or session.project_id is None:
+            return None
+        return await self._coordination.adopt_parked_in_batches(
+            session.org_id,
+            session.member_id,
+            session.project_id,
+            AdoptingSession(session.id, session.host_kind, session.source_id),
+            attribution=attribution,
+            on_batch=on_batch,
+        )

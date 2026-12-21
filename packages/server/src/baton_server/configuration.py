@@ -34,8 +34,10 @@ class OidcProperties(BaseModel):
     issuer: str | None = None
     client_id: str | None = None
     client_secret: SecretStr | None = None
+    provider_name: str | None = None
+    """What the console's sign-in button names (``Meta.auth.identity_provider_name``), such as "Acme sign-in"."""
 
-    @field_validator("issuer", "client_id", "client_secret", mode="before")
+    @field_validator("issuer", "client_id", "client_secret", "provider_name", mode="before")
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value

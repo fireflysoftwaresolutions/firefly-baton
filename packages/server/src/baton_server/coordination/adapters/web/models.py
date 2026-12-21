@@ -77,7 +77,7 @@ class ResourceRefBody(BaseModel):
     part: PartSelectorBody | None = None
     dataset: DatasetBody | None = None
     named: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{1,40}:.{1,159}$")] | None = None
-    item: Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")] | None = None
+    item: Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")] | None = None
     activity: ActivityId | None = None
 
 

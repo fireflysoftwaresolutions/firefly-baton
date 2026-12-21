@@ -1,16 +1,21 @@
 """The problem advice: every exception a controller raises becomes the contract's RFC 9457 problem."""
 
 import json
+import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
+import structlog
 from pydantic import BaseModel, ConfigDict, ValidationError
+from pyfly.container.exceptions import NoSuchBeanError
 from pyfly.context.request_context import RequestContext
 from pyfly.cqrs.exceptions import CommandProcessingException, QueryProcessingException
-from pyfly.kernel import ConflictException, InvalidRequestException, ValidationException
+from pyfly.kernel import ConflictException, InvalidRequestException, ServiceUnavailableException, ValidationException
 from starlette.responses import Response
 
 from baton_protocol.problems import ProblemType
+from baton_server.knowledge.application.ports import TeamViewSources
 from baton_server.shared.kernel.errors import (
     Conflict,
     PreconditionRequired,
@@ -18,7 +23,8 @@ from baton_server.shared.kernel.errors import (
     TransitionNotAllowed,
     Unavailable,
 )
-from baton_server.shared.web.problems import REQUEST_ID_ATTRIBUTE, ProblemAdvice, problem_response
+from baton_server.shared.web import problems
+from baton_server.shared.web.problems import REQUEST_ID_ATTRIBUTE, TRACE_LIMIT, ProblemAdvice, problem_response
 
 
 @pytest.fixture(autouse=True)
@@ -122,3 +128,95 @@ def test_an_unexpected_error_answers_500_without_its_message() -> None:
     assert body["slug"] == "unavailable"
     assert "hunter2" not in json.dumps(body)
     assert "db.internal" not in json.dumps(body)
+
+
+class RecordedLog:
+    """Stands for the module's structlog logger: what each call was given, however logging is configured."""
+
+    def __init__(self) -> None:
+        self.events: list[dict[str, Any]] = []
+
+    def _record(self, event: str, **fields: Any) -> None:
+        self.events.append({"event": event, **fields})
+
+    error = warning = _record
+
+    def one(self, event: str) -> dict[str, Any]:
+        (found,) = [entry for entry in self.events if entry["event"] == event]
+        return found
+
+
+@pytest.fixture
+def logged(monkeypatch: pytest.MonkeyPatch) -> RecordedLog:
+    recorded = RecordedLog()
+    monkeypatch.setattr(problems, "log", recorded)
+    return recorded
+
+
+def _nested_document(depth: int) -> dict[str, object]:
+    """A schema-like document: ten keys per level, each pointing at the level below (one object, shared)."""
+    node: dict[str, object] = {"type": "string"}
+    for _ in range(depth):
+        node = {f"property_{index}": node for index in range(10)}
+    return node
+
+
+def _fail_inside(document: dict[str, object], token: str) -> None:
+    raise RuntimeError(f"no handler for {len(document)} properties")
+
+
+def _unexpected(token: str = "btn_dev_" + "S" * 43 + "_SSSSSS") -> RuntimeError:
+    try:
+        _fail_inside(_nested_document(4), token)
+    except RuntimeError as error:
+        return error
+    raise AssertionError("the helper raises")
+
+
+def test_an_unexpected_error_is_logged_with_a_plain_trace_and_never_its_locals(logged: RecordedLog) -> None:
+    problem_response(_unexpected())
+    event = logged.one("unhandled_error")
+    assert "exc_info" not in event, "a renderer given exc_info may expand every local of every frame"
+    assert event["trace"].startswith("Traceback (most recent call last):")
+    assert "in _fail_inside" in event["trace"]
+    assert event["trace"].rstrip().endswith("RuntimeError: no handler for 10 properties")
+    assert "SSSSSS" not in event["trace"]
+
+
+def test_logging_an_unexpected_error_stays_fast_with_a_deep_document_in_a_frame(logged: RecordedLog) -> None:
+    problem_response(_unexpected())
+    event = logged.one("unhandled_error")
+    renderer = structlog.dev.ConsoleRenderer(colors=False)  # structlog's default, rich tracebacks with locals included
+    started = time.perf_counter()
+    rendered = renderer(None, "error", dict(event))
+    assert time.perf_counter() - started < 0.5
+    assert "_fail_inside" in rendered
+    assert "SSSSSS" not in rendered
+
+
+def test_an_infrastructure_error_is_logged_with_a_plain_trace_too(logged: RecordedLog) -> None:
+    with pytest.raises(ServiceUnavailableException) as raised:
+        raise ServiceUnavailableException("the database refused the connection")
+    assert problem_response(raised.value).status_code == 503
+    event = logged.one("infrastructure_error")
+    assert "exc_info" not in event
+    assert event["trace"].rstrip().endswith("the database refused the connection")
+
+
+def test_a_long_trace_keeps_its_end_where_the_error_was_raised(logged: RecordedLog) -> None:
+    rows = "".join(f"row {index} of the survey export; " for index in range(1_000))
+    with pytest.raises(RuntimeError) as raised:
+        raise RuntimeError(rows + "the last row has no answer")
+    problem_response(raised.value)
+    trace = logged.one("unhandled_error")["trace"]
+    assert len(trace) == TRACE_LIMIT
+    assert trace.startswith("…")
+    assert trace.rstrip().endswith("the last row has no answer")
+
+
+def test_a_server_fault_without_a_slug_answers_503_not_a_client_error(logged: RecordedLog) -> None:
+    response = problem_response(NoSuchBeanError(bean_type=TeamViewSources))
+    body = body_of(response)
+    assert (response.status_code, body["slug"]) == (503, "unavailable")
+    assert response.headers["retry-after"] == "1"
+    assert logged.one("infrastructure_error")["error_type"] == "NoSuchBeanError"

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import enum
+import traceback
 import uuid
 from collections.abc import Mapping, Sequence
 from http import HTTPStatus
@@ -28,6 +29,7 @@ from pyfly.kernel import (
     ConflictException,
     ForbiddenException,
     GatewayTimeoutException,
+    InfrastructureException,
     InvalidRequestException,
     MethodNotAllowedException,
     OperationTimeoutException,
@@ -52,6 +54,9 @@ from baton_server.shared.kernel.errors import DomainError
 
 PROBLEM_JSON = "application/problem+json"
 REQUEST_ID_ATTRIBUTE = "baton.request_id"
+# Characters of a logged trace; the end is kept, where the error was raised.
+TRACE_LIMIT = 8_000
+ELLIPSIS = "…"
 
 log = get_logger(__name__)
 
@@ -89,6 +94,8 @@ _BY_CLASS: Sequence[tuple[type[PyFlyException], int, ProblemType]] = (
     (OperationTimeoutException, 503, ProblemType.UNAVAILABLE),
     (BadGatewayException, 503, ProblemType.UNAVAILABLE),
     (GatewayTimeoutException, 503, ProblemType.UNAVAILABLE),
+    # Any other server-side fault (a bean the context lacks, an exhausted retry): never the caller's error.
+    (InfrastructureException, 503, ProblemType.UNAVAILABLE),
 )
 
 # pyfly's request binding errors (a missing or unconvertible header, query parameter or path variable).
@@ -102,6 +109,18 @@ def request_id() -> str:
         return "req-none"
     checked = context.get(REQUEST_ID_ATTRIBUTE)
     return checked if isinstance(checked, str) else context.request_id
+
+
+def trace_of(error: BaseException) -> str:
+    """The standard library's text of ``error`` and its chain, without locals, at most ``TRACE_LIMIT`` characters.
+
+    Logged as a field instead of ``exc_info``: a renderer given ``exc_info`` may format the traceback with every
+    local of every frame (structlog's default console renderer does, through rich, whenever pyfly has not configured
+    logging, as in test slices), which expands a nested document held by a frame exponentially and writes request
+    values to the log. As a field, the trace also passes through the log redaction like every other value.
+    """
+    text = "".join(traceback.format_exception(error))
+    return text if len(text) <= TRACE_LIMIT else ELLIPSIS + text[len(text) - TRACE_LIMIT + len(ELLIPSIS) :]
 
 
 def problem_body(
@@ -141,7 +160,7 @@ def unwrap(error: BaseException) -> BaseException:
 def problem_response(error: BaseException) -> JSONResponse:
     error = unwrap(error)
     if not isinstance(error, PyFlyException):
-        log.error("unhandled_error", request_id=request_id(), error_type=type(error).__name__, exc_info=error)
+        log.error("unhandled_error", request_id=request_id(), error_type=type(error).__name__, trace=trace_of(error))
         body = problem_body(
             ProblemType.UNAVAILABLE,
             "Internal error",
@@ -172,7 +191,9 @@ def _classify(error: PyFlyException) -> tuple[str, int, Mapping[str, Any]]:
         message = "required" if error.code == "MISSING_PARAMETER" else "has the wrong type"
         return ProblemType.VALIDATION.value, 422, {"errors": [{"pointer": f"/{location}/{name}", "message": message}]}
     if class_status >= 500:
-        log.error("infrastructure_error", request_id=request_id(), error_type=type(error).__name__, exc_info=error)
+        log.error(
+            "infrastructure_error", request_id=request_id(), error_type=type(error).__name__, trace=trace_of(error)
+        )
         return ProblemType.UNAVAILABLE.value, 503, {"retry_after": error.context.get("retry_after", 1)}
     log.warning("problem_without_slug", request_id=request_id(), error_type=type(error).__name__, code=error.code)
     return class_slug.value, class_status, {}

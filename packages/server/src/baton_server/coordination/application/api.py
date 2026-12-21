@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pyfly.container import Provider, service
+from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_server.coordination.application.bodies import claim_body, conflict_body
 from baton_server.coordination.application.claims import (
@@ -26,7 +27,7 @@ from baton_server.coordination.application.claims import (
     LostToken,
 )
 from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, SessionLeases
-from baton_server.coordination.application.views import ClaimViews, ConflictView
+from baton_server.coordination.application.views import ClaimViews, ConflictView, queue_length, waiting_by_scope
 from baton_server.coordination.domain.claims import (
     Claim,
     ClaimEnforcement,
@@ -36,7 +37,13 @@ from baton_server.coordination.domain.claims import (
     Mode,
     ResourceKind,
 )
-from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
+from baton_server.coordination.domain.policy import (
+    MAX_PATHS_PER_CHECK,
+    MAX_PATTERNS,
+    MAX_WAITERS,
+    CoordinationPolicy,
+    Enforcement,
+)
 from baton_server.coordination.domain.scope import Outcome, PathAnswer, PathCheck
 from baton_server.coordination.domain.targets import SessionTarget
 from baton_server.shared.kernel.attribution import Attribution
@@ -44,8 +51,12 @@ from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 
 __all__ = [
+    "MAX_PATHS_PER_CHECK",
+    "MAX_PATTERNS",
+    "MAX_WAITERS",
     "Acceptance",
     "AdoptingSession",
     "Adoption",
@@ -175,6 +186,12 @@ class CoordinationApi:
                 found.setdefault(view.claim.holder.session_id, []).append(claim_body(view))
         return found
 
+    async def queue_lengths(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> dict[uuid.UUID, int]:
+        """Each claim's ``queue_length`` (``views.queue_length``), from one read of the waiting claims of their
+        scopes: what the hook's conflict answers report for the claims in the way."""
+        waiting = await waiting_by_scope(self._reader, org_id, claims)
+        return {claim.id: queue_length(claim, waiting.get(claim.scope, [])) for claim in claims}
+
     async def active_claim_count(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
         """How many live claims the project holds (the note's generated part)."""
         return len(await self._live(org_id, ClaimFilter(project_id=project_id, states=(ClaimState.GRANTED,))))
@@ -225,6 +242,39 @@ class CoordinationApi:
         return await self.claims.adopt_parked(
             org_id, member_id, project_id, session, attribution=attribution, start=start
         )
+
+    async def adopt_parked_in_batches(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_id: uuid.UUID,
+        session: AdoptingSession,
+        *,
+        attribution: Attribution,
+        on_batch: Callable[[Adoption], Awaitable[None]] | None = None,
+    ) -> Adoption:
+        """P16 outside a session start: after a start that left scopes for later, or for a session back from stale.
+        Call it outside any unit: each batch of at most 50 scopes runs in a ``READ COMMITTED`` unit of its own, bound
+        to the organization and the member, until none is left or a batch finds nothing to move. ``on_batch`` runs
+        inside the unit of each batch that moved claims (a session notice). Returns what every batch adopted and
+        lapsed."""
+        adopted: list[Claim] = []
+        lapsed: list[Claim] = []
+        settings = TransactionSettings(org_id, member_id, f"adopt-{session.id.hex[:24]}")
+
+        async def batch() -> Adoption:
+            found = await self.claims.adopt_parked(org_id, member_id, project_id, session, attribution=attribution)
+            if on_batch is not None and (found.claims or found.lapsed):
+                await on_batch(found)
+            return found
+
+        while True:
+            with bind_transaction_settings(settings):
+                found = await TransactionTemplate(isolation=Isolation.READ_COMMITTED).execute(batch)
+            adopted.extend(found.claims)
+            lapsed.extend(found.lapsed)
+            if found.remaining == 0 or not (found.claims or found.lapsed):
+                return Adoption(tuple(adopted), tuple(lapsed), found.remaining)
 
     async def renew_connector_claims(
         self, org_id: uuid.UUID, session_id: uuid.UUID, attribution: Attribution | None = None

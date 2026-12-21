@@ -29,8 +29,8 @@ from baton_server.ledger.application.commands import GetResult
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.work.application.commands import GetItem, GetPlan, Search
 
-ITEM = re.compile(r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")
-PLAN = re.compile(r"^P-[0-9a-z]{12,13}$")
+ITEM = re.compile(r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")
+PLAN = re.compile(r"^P-[0-9a-z]{11,13}$")
 SEARCH_LIMIT = 20
 
 

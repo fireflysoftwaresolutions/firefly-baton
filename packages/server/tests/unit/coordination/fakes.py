@@ -150,6 +150,13 @@ class MemoryClaims:
             key=lambda c: (c.queued_at, c.id),
         )
 
+    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str]) -> list[Claim]:
+        wanted = set(scopes)
+        return sorted(
+            (self._hydrate(c) for c in self.rows.values() if c.scope in wanted and c.state is ClaimState.WAITING),
+            key=lambda c: (c.queued_at, c.id),
+        )
+
     async def due_scopes(self, org_id: uuid.UUID, limit: int) -> list[str]:
         now = self.clock.current
         return sorted({c.scope for c in self.rows.values() if self._hydrate(c).due_reason(now) is not None})[:limit]

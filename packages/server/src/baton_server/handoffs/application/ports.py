@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from baton_server.handoffs.domain.handoffs import Handoff, HandoffState
+from baton_server.identity.application.api import HistoryOperation, HistoryRead
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 
@@ -85,6 +86,18 @@ class HandoffRepository(Protocol):
         """Handoffs the member accepted in the project since ``since`` and has not dismissed, newest first."""
         ...
 
+    async def since(
+        self,
+        org_id: uuid.UUID,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None = None,
+    ) -> list[Handoff]:
+        """Handoffs created or decided at or after ``since`` in ``project_ids`` (none for an empty collection), the
+        member's as sender, receiving member or decider when ``member_id`` is given; newest first by the later of
+        the two times, then id."""
+        ...
+
 
 class People(Protocol):
     """Members, teams and agents (identity's ``IdentityApi`` answers it as it is)."""
@@ -96,6 +109,18 @@ class People(Protocol):
     async def agent_members(
         self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, uuid.UUID]: ...
+    async def permit_history_read(
+        self,
+        principal: Principal,
+        *,
+        subject_member_id: uuid.UUID,
+        operation: HistoryOperation,
+        filters: Sequence[str],
+        reason_header: str | None,
+    ) -> HistoryRead | None:
+        """D51: 403 for a reader who is neither admin nor auditor, 422 ``reason-required`` without a reason; else the
+        read, journaled in its own unit as ``access.member_history_read``."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)

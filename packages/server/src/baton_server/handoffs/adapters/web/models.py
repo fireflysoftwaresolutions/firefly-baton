@@ -14,7 +14,7 @@ TeamId = Annotated[str, StringConstraints(pattern=rf"^team_{ID}")]
 ProjectId = Annotated[str, StringConstraints(pattern=rf"^prj_{ID}")]
 ClaimId = Annotated[str, StringConstraints(pattern=rf"^clm_{ID}")]
 RunId = Annotated[str, StringConstraints(pattern=rf"^run_{ID}")]
-ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")]
+ItemHumanId = Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")]
 Section = Annotated[str, StringConstraints(max_length=20_000)]
 
 

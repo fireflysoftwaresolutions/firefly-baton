@@ -90,11 +90,13 @@ class ConsoleLoginService:
             raise Unauthorized("The sign-in expired or was used already; start again.")
         return attempt
 
-    async def redeem(self, attempt: LoginAttempt, code: str) -> IdTokenClaims:
-        """Outside any transaction: the code exchange is a network call."""
-        claims = await self._provider.exchange(
-            code, code_verifier=attempt.code_verifier, redirect_uri=self._redirect_uri
-        )
+    async def exchange(self, attempt: LoginAttempt, code: str) -> IdTokenClaims:
+        """Outside any transaction: the code exchange is a network call. The claims are not trusted until
+        ``verify`` accepts them."""
+        return await self._provider.exchange(code, code_verifier=attempt.code_verifier, redirect_uri=self._redirect_uri)
+
+    async def verify(self, attempt: LoginAttempt, claims: IdTokenClaims) -> IdTokenClaims:
+        """Inside a unit: the ID token's issuer, audience, nonce and times against the database clock."""
         check_id_token(
             claims,
             issuer=self._provider.issuer,
@@ -104,6 +106,19 @@ class ConsoleLoginService:
             max_age_seconds=attempt.max_age_seconds,
         )
         return claims
+
+    async def admits(self, org_id: uuid.UUID, claims: IdTokenClaims) -> bool:
+        """Read only, in a unit bound to ``org_id``: whether the person may sign in there (D160): an active member, an
+        open invitation or admin binding for them, or the organization's auto-join group."""
+        existing = await self._members.find_by_oidc(org_id, claims.issuer, claims.subject)
+        if existing is not None:
+            return existing.active
+        email = claims.email if claims.email_verified else None
+        if await self._invitations.find_open_for(org_id, email=email, issuer=claims.issuer, subject=claims.subject):
+            return True
+        organization = await self._organizations.get(org_id)
+        group = organization.member_auto_join_group if organization is not None else None
+        return group is not None and claims.email_verified and group in claims.groups
 
     async def sign_in(
         self,
