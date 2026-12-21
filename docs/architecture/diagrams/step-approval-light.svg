@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="816" height="616" viewBox="0 0 816 616" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Run step · approval from the inbox or a chat</title>
+<desc id="dk-desc">When a running step has everything it needs except its approvals, baton opens an approval request to each member who may approve it. The approver answers it in the console inbox or through baton_answer in a chat, against named checks; baton records the step's approval and withdraws the other open requests of the step.</desc>
+<rect width="816" height="616" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">RUN STEP · APPROVAL FROM THE INBOX OR A CHAT</text>
+<g transform="translate(152.0,104.0)">
+<line x1="0.0" y1="80.0" x2="0.0" y2="496.0" stroke="#D8D4CA" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="232.0" y1="80.0" x2="232.0" y2="496.0" stroke="#D8D4CA" stroke-width="1.5" stroke-dasharray="4 4"/>
+<line x1="528.0" y1="80.0" x2="528.0" y2="496.0" stroke="#D8D4CA" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M0.0,136.0 L224.5,136.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="232.0,136.0 224.0,140.0 224.0,132.0" fill="#62645B"/>
+<rect x="23.0" y="106.0" width="185.9" height="22.0" rx="9" fill="#F3F1EB"/>
+<text x="116.0" y="121.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">results and checks recorded</text>
+<path d="M232.0,192.0 L260.0,192.0 Q272.0,192.0 272.0,204.0 L272.0,208.0 Q272.0,220.0 260.0,220.0 L239.5,220.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="232.0,220.0 240.0,216.0 240.0,224.0" fill="#62645B"/>
+<rect x="280.0" y="195.0" width="153.5" height="22.0" rx="11" fill="#F3F1EB"/>
+<text x="288.0" y="210.5" font-size="13" font-weight="400" fill="#62645B" text-anchor="start">only approvals missing</text>
+<path d="M232.0,264.0 L520.5,264.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="528.0,264.0 520.0,268.0 520.0,260.0" fill="#62645B"/>
+<rect x="280.6" y="234.0" width="198.9" height="22.0" rx="9" fill="#F3F1EB"/>
+<text x="380.0" y="249.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">approval request (step:stp_…)</text>
+<path d="M528.0,320.0 L241.5,320.0" fill="none" stroke="#9D671F" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="232.0,320.0 242.0,315.0 242.0,325.0" fill="#9D671F"/>
+<rect x="267.8" y="290.0" width="224.5" height="22.0" rx="9" fill="#F3F1EB"/>
+<text x="380.0" y="305.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">answer: approve, evidence chk_…</text>
+<path d="M232.0,376.0 L260.0,376.0 Q272.0,376.0 272.0,388.0 L272.0,392.0 Q272.0,404.0 260.0,404.0 L239.5,404.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="232.0,404.0 240.0,400.0 240.0,408.0" fill="#62645B"/>
+<rect x="280.0" y="379.0" width="236.0" height="22.0" rx="11" fill="#F3F1EB"/>
+<text x="288.0" y="394.5" font-size="13" font-weight="400" fill="#62645B" text-anchor="start">approval recorded, others withdrawn</text>
+<path d="M232.0,448.0 L0.0,448.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polyline points="8.0,444.0 0.0,448.0 8.0,452.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="62.7" y="418.0" width="106.6" height="22.0" rx="9" fill="#F3F1EB"/>
+<text x="116.0" y="433.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">step may close</text>
+<rect x="-88.0" y="0.0" width="176.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="0.0" y="45.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Assignee's agent</text>
+<rect x="164.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#FFF0D8" stroke="#F0A33C" stroke-width="1.5"/>
+<text x="232.0" y="45.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">baton</text>
+<rect x="460.0" y="0.0" width="136.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="528.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Approver</text>
+<text x="528.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">inbox or chat</text>
+</g>
+</g>
+</svg>

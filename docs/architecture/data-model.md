@@ -886,6 +886,9 @@ CREATE INDEX work_items_branch_ix ON work_items (org_id, project_id, linked_bran
   WHERE linked_branch IS NOT NULL AND state NOT IN ('done', 'canceled');
 CREATE INDEX work_items_parent_ix ON work_items (org_id, parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX work_items_initiative_ix ON work_items (org_id, initiative_id) WHERE initiative_id IS NOT NULL;
+-- listItems?template= and ?type= with their total: the records written under a template version (ADR 0042)
+CREATE INDEX work_items_template_ix ON work_items (org_id, template_ref);
+CREATE INDEX work_items_type_ix ON work_items (org_id, type);
 -- titles for reconciling duplicates are matched in search_documents through baton_search_documents (see Search);
 -- a trigram index here would never be used under the tenant policy (LIKE is not leakproof)
 
@@ -1185,6 +1188,8 @@ CREATE TABLE progress_runs (
 );
 CREATE UNIQUE INDEX progress_runs_live_uq ON progress_runs (org_id, session_id) WHERE state IN ('running', 'blocked');
 CREATE INDEX progress_runs_calibration_ix ON progress_runs (org_id, project_id, kind_of_work, ended_at DESC) WHERE state = 'done';
+-- listRuns?playbook= with its total: the runs pinned to a playbook version (ADR 0042)
+CREATE INDEX progress_runs_playbook_ix ON progress_runs (org_id, playbook_ref, started_at DESC, id) WHERE playbook_ref IS NOT NULL;
 
 CREATE TABLE run_steps (
   org_id          uuid NOT NULL,
@@ -1364,7 +1369,7 @@ CREATE TABLE claims (
   CHECK ((part_scheme IS NULL) = (kind <> 'doc_part')),
   CHECK (kind <> 'dataset' OR (dataset_namespace IS NOT NULL AND dataset_name IS NOT NULL)),
   CHECK (lease_class <> 'connector' OR (holder_session_id IS NOT NULL AND lease_end IS NOT NULL AND hold_until IS NOT NULL
-         AND kind <> 'item' AND carried_by_handoff_id IS NULL)),
+         AND kind <> 'item')),      -- carried like any claim (claims.md P10); while carried, its session does not renew it
   CHECK (enforcement = 'advisory' OR kind NOT IN ('doc', 'doc_part', 'dataset')),
   CHECK (kind <> 'named' OR named_key IS NOT NULL),
   CHECK (kind <> 'item' OR item_id IS NOT NULL),
@@ -2650,6 +2655,14 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: reads by template and playbook version
+
+- **Fixed:** the `claims` check of lease class `connector` no longer refuses a carried claim, so a chat or Cowork
+  session hands off its non-file claims as claims.md P10 and ADR 0040 say.
+
+- **Added:** `work_items_template_ix`, `work_items_type_ix` and `progress_runs_playbook_ix` for the version filters
+  and totals of `listItems` and `listRuns` ([ADR 0042](../adr/0042-role-scoped-writes-self-service-and-version-usage.md)).
 
 ### 2026-12-21: multipurpose work, the registry, time travel, resilience
 

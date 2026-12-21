@@ -1806,6 +1806,7 @@ class MePrincipal(TypedDict):
     device: NotRequired[DeviceRef | None]
     session: NotRequired[SessionRef | None]
     agent: NotRequired[AgentRef | None]
+    service_account: NotRequired[ServiceAccountRef | None]
     signed_in_at: NotRequired[str | None]
     session_expires_at: NotRequired[str | None]
     session_idle_expires_at: NotRequired[str | None]
@@ -1813,10 +1814,17 @@ class MePrincipal(TypedDict):
 
 
 class Me(TypedDict):
-    member: Member
+    member: Member | None
     organization: Organization
     principal: MePrincipal
     csrf_token: NotRequired[str | None]
+
+
+class MeUpdate(TypedDict):
+    """The fields a member changes on their own record (updateMe); never the organization role"""
+
+    display_name: NotRequired[str]
+    time_zone: NotRequired[str]
 
 
 class Member(TypedDict):
@@ -1827,7 +1835,7 @@ class Member(TypedDict):
     display_name: str
     email: NotRequired[str | None]
     time_zone: NotRequired[str]
-    teams: NotRequired[list[TeamMember]]
+    teams: NotRequired[list[MemberTeam]]
     placeholder_identity: NotRequired[str | None]
     created_at: NotRequired[str]
     version: int
@@ -1910,6 +1918,14 @@ class MemberRef(TypedDict):
     id: str
     display_name: str
     former: NotRequired[bool]
+
+
+class MemberTeam(TypedDict):
+    """One team of a member (Member.teams); Team.members lists the other direction with TeamMember"""
+
+    team: TeamRef
+    role: Literal["lead", "member"]
+    added_at: NotRequired[str]
 
 
 class MemberUpdate(TypedDict):
@@ -2510,6 +2526,27 @@ class ProjectUpdate(TypedDict):
     reason: NotRequired[str]
 
 
+class ProtectedResourceMetadata(TypedDict):
+    """OAuth 2.0 protected resource metadata (RFC 9728) of baton's MCP endpoint (contracts/mcp-auth.md, Discovery)"""
+
+    resource: str
+    authorization_servers: list[str]
+    scopes_supported: list[
+        Literal[
+            "baton.read",
+            "baton.claims",
+            "baton.work",
+            "baton.ledger",
+            "baton.handoffs",
+            "baton.inbox",
+            "offline_access",
+        ]
+    ]
+    bearer_methods_supported: list[Literal["header"]]
+    resource_name: NotRequired[str]
+    resource_documentation: NotRequired[str]
+
+
 class RecallRequest(TypedDict):
     session: NotRequired[str]
     project: NotRequired[str]
@@ -2927,6 +2964,7 @@ class RunNote(TypedDict):
 class RunPage(TypedDict):
     items: list[Run]
     next_cursor: str | None
+    total: NotRequired[int]
 
 
 class RunStart(TypedDict):
@@ -3063,6 +3101,11 @@ class ServiceAccountCreate(TypedDict):
 class ServiceAccountPage(TypedDict):
     items: list[ServiceAccount]
     next_cursor: str | None
+
+
+class ServiceAccountRef(TypedDict):
+    id: str
+    name: str
 
 
 class ServiceAccountUpdate(TypedDict):
@@ -3476,6 +3519,12 @@ class TeamPage(TypedDict):
     next_cursor: str | None
 
 
+class TeamRef(TypedDict):
+    id: str
+    name: str
+    archived: NotRequired[bool]
+
+
 class TeamUpdate(TypedDict):
     name: NotRequired[str]
     archived: NotRequired[bool]
@@ -3826,6 +3875,7 @@ class WorkItemCreate(TypedDict):
 class WorkItemPage(TypedDict):
     items: list[WorkItem]
     next_cursor: str | None
+    total: NotRequired[int]
 
 
 class WorkItemUpdate(TypedDict):

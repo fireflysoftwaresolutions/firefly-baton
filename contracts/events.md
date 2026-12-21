@@ -217,6 +217,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `member.invited` | invitation | `org_role: str`, `team?: uuid` (no email) | `createInvitation` |
 | `member.joined` | member | `via: invitation\|group\|bootstrap` | `/auth/callback` |
 | `member.role_changed` | member | `org_role: admin\|auditor\|member` | `updateMember` |
+| `member.profile_changed` | member | `changed: [display_name\|time_zone]` (field names; the values are personal data and stay out) | `updateMember`, `updateMe` |
 | `member.deactivated` | member | `successor: uuid`, `handoff: uuid` | `deactivateMember` |
 | `member.reactivated` | member | — | `reactivateMember` |
 | `member.erased` | member | `pseudonym_no: int`, `texts_erased: int` | `system` (data request) |
@@ -446,6 +447,13 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: contract gaps from the builders
+
+- **Added:** `member.profile_changed` for a changed display name or time zone, from `updateMember` and the new
+  console-only `updateMe` ([ADR 0042](../docs/adr/0042-role-scoped-writes-self-service-and-version-usage.md)).
+- **Changed:** `team.member_added`, `team.member_removed` and `team.role_changed` also come from a team lead in the
+  console, not only from an admin; the entry's actor says which.
 
 ### 2026-12-21: positions, the verified state, multipurpose entries
 

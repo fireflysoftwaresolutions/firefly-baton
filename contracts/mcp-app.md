@@ -11,7 +11,7 @@ Implementers: Frontend engineer (Trinity) builds it (`mcp-app` step); AI enginee
 | URI | `ui://baton/board` |
 | MIME | `text/html;profile=mcp-app` (MCP Apps 2026-01-26) |
 | Linked from | `baton_status` (`_meta.ui.resourceUri`, and `openai/outputTemplate` for ChatGPT) |
-| Data tool | `baton_board` (app-only: `_meta.ui.visibility: ["app"]`) |
+| Data tools | `baton_board` (app-only: `_meta.ui.visibility: ["app"]`); `baton_inbox` (visible to the model and the app) for the reader's open step approvals |
 | Content security policy | `_meta.ui.csp`: no `connectDomains`, no `resourceDomains`: the file is self-contained and talks only through the host bridge |
 | Size | one HTML file with inlined JavaScript, CSS and fonts, at most 250 KB gzipped (CI check) |
 
@@ -23,7 +23,9 @@ Implementers: Frontend engineer (Trinity) builds it (`mcp-app` step); AI enginee
 2. The reader's own conflicts: each with the holder, reason (as plain text with its author), lease end, queue length
    and the options.
 3. Handoffs waiting for the reader, with their context sections.
-4. The time of the last update; "paused" while the host hides the frame (D29).
+4. Step approvals waiting for the reader (D115, D117): one line each in Needs you, linking to the console's inbox;
+   the board has no Approve button, and an agent approves with `baton_answer`.
+5. The time of the last update; "paused" while the host hides the frame (D29).
 
 ## Data flow
 
@@ -31,6 +33,7 @@ Implementers: Frontend engineer (Trinity) builds it (`mcp-app` step); AI enginee
 host renders ui://baton/board ──▶ app: ui/initialize (host context: theme, locale, display mode)
 app ──▶ host: tools/call baton_board {project, since: <cursor>}  every 10 s while visible, and after each action
 host ──▶ baton /mcp (the user's OAuth token) ──▶ BoardSnapshot {cursor, changed, sessions, claims, my_conflicts, my_pending_handoffs}
+app ──▶ host: tools/call baton_inbox {kind: approval, done: false}  on first load and every 60 s while visible
 app ──▶ host: tools/call baton_handoff_respond | baton_release | baton_request_handoff   (the host asks the user to confirm)
 ```
 
@@ -75,6 +78,12 @@ visibility changes); an axe scan of the rendered states; a size check; and the r
 and ChatGPT (R38.16).
 
 ## Changelog
+
+### 2026-12-21: step approvals on the board
+
+- **Added:** `baton_inbox` as the board's second read, every 60 seconds while visible, for the reader's open step
+  approvals in Needs you (D115, D117,
+  [ADR 0042](../docs/adr/0042-role-scoped-writes-self-service-and-version-usage.md)).
 
 ### 2026-12-21: where accepted claims go
 

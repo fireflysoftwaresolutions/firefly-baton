@@ -18,7 +18,9 @@ baton never issues OAuth tokens for MCP and never passes a token on to another s
 ## Discovery
 
 `GET /.well-known/oauth-protected-resource/mcp` (and the same document at `/.well-known/oauth-protected-resource`),
-RFC 9728, public, cacheable for an hour:
+RFC 9728, public, cacheable for an hour. Both are operations of [openapi.yaml](openapi.yaml)
+(`getMcpProtectedResourceMetadata`, `getProtectedResourceMetadata`, roles `public`), so the authentication filter's
+public list names exactly these two paths and no other `/.well-known/` path:
 
 ```json
 {
@@ -52,7 +54,7 @@ pyfly's transport emits a bare `Bearer` challenge; baton's middleware in front o
 | --- | --- | --- |
 | `baton.read` | `read` | every read-only tool |
 | `baton.claims` | `claims` | `baton_session`, `baton_claim`, `baton_renew`, `baton_release`, `baton_session_end` |
-| `baton.work` | `work`, `plans` | `baton_task_*`, `baton_status_post`, `baton_lesson_record`, `baton_playbook_start`, `baton_step` |
+| `baton.work` | `work`, `plans` | `baton_task_*`, `baton_status_post`, `baton_lesson_record`, `baton_playbook_start`, `baton_step`, `baton_corpus_add`, `baton_agent_set` |
 | `baton.ledger` | `ledger` | `baton_activity_*`, `baton_result_*`, `baton_finding_record`, `baton_citation_check` |
 | `baton.handoffs` | `handoffs` | `baton_handoff`, `baton_handoff_respond` |
 | `baton.inbox` | `inbox` | `baton_ask`, `baton_answer`, `baton_request_handoff` |
@@ -73,7 +75,9 @@ comes from the client: `claude-ai` (also used by Claude Desktop), `chatgpt`, `cl
 **Revocation watermark (C-SE-04, TM-13).** Revoking a connector in the console, or deactivating the member, sets a
 watermark per (member, client): a JWT whose `auth_time` is before it is refused with 401 even though Keycloak would
 still refresh it, and no connector device is re-created for it. baton also asks Keycloak to revoke the member's
-offline sessions for that client through an admin client allowed only that action. A new sign-in at the vendor
+offline sessions for that client through an admin client allowed only two actions: viewing clients and revoking
+offline sessions. Viewing clients is how baton learns the vendor of a dynamically registered client: its id says
+nothing, so baton reads the client's redirect URIs once at its first call to set the connector host and surface. A new sign-in at the vendor
 (a new `auth_time`) is needed to connect again.
 
 baton session, device, runner, delegated and connector tokens (`btn_…`) are also accepted at `/mcp` (header helpers
@@ -113,9 +117,16 @@ fails.
 
 Dynamic registration policies (Keycloak "anonymous" client registration policies): Trusted Hosts (redirect URIs and
 client URIs only on `chatgpt.com`, `chat.openai.com`, `claude.ai` and `claude.com`, host sending verification on;
-C-SE-01, D48), Allowed Client Scopes (the `baton.*` scopes and `offline_access` only), Full Scope Disabled, Consent
+C-SE-01, D48; the vendors register from egress addresses that may not resolve to those hosts, so the release spike
+checks it, and if it refuses their registrations, host sending verification goes off and the redirect host check
+with the 24-hour cleanup remain), Allowed Client Scopes (the `baton.*` scopes and `offline_access` only), Full Scope Disabled, Consent
 Required, Max Clients sized at 5 per member (1,000 for 200 members) with an alert at 80 %, Allowed Protocol Mapper
-Types (the audience mapper only), and no client credentials grant. Registration of any other redirect host is
+Types with an empty list (a registered client adds no protocol mapper of any type, not even an audience mapper: the
+`baton-mcp` scope already sets the audience, [ADR 0042](../docs/adr/0042-role-scoped-writes-self-service-and-version-usage.md)),
+and no client credentials grant. The same empty list applies to the authenticated subtype, so a client cannot add a
+mapper later with its registration access token, and the realm leaves the attribute
+`allowedProtocolMapperTypesForClientAdministrators` unset (Keycloak 26.8 allows only the types in both the policy
+and that attribute). Registration of any other redirect host is
 refused. A job deletes dynamically registered clients with no successful sign-in within 24 hours (C-SE-06). The
 consent screen names the vendor and says "Continue only if you started this from your own account" (C-SE-05); the
 first call of a new connector sends the member a notice with a revoke link.
@@ -135,6 +146,8 @@ records the result; it needs the developer's accounts (overview, Decisions neede
 - Client scope `baton-mcp` with an **audience mapper** that adds the canonical resource URI to `aud` (RFC 8707
   resource indicators are experimental in Keycloak, so the audience is set by the mapper, not by the `resource`
   parameter the clients send), and the `baton.*` optional scopes.
+  It is the only place an audience mapper exists: no client, registered or pre-registered, carries a mapper of its
+  own.
 - PKCE method S256 required on every client that uses the authorization code flow.
 - Access token lifespan 10 minutes; refresh tokens rotate; offline access allowed for connectors; SSO session idle
   8 hours.
@@ -155,13 +168,25 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Unit: challenge headers for each 401 and 403 case; audience, issuer, expiry and `azp` checks; scope to tool
   mapping; surface family of each client.
 - Integration (Keycloak in Testcontainers): authorization code with PKCE for a pre-registered public client; dynamic
-  registration accepted for `chatgpt.com` and `claude.ai` redirects and refused for any other; a token for another
+  registration accepted for `chatgpt.com` and `claude.ai` redirects and refused for any other; a registration or an
+  update through the registration access token that carries any protocol mapper (the audience mapper included) is
+  refused, and a client registered without one gets tokens whose `aud` holds the MCP resource URI and that carry
+  `sub`, `azp` and `auth_time`; a token for another
   audience is refused; member deactivation makes the next call answer 401 within 5 seconds; after a connector
   revocation, a refreshed JWT with the old `auth_time` answers 401 (AB-23); a connector token answers 403
   `surface-disabled` once the Claude connectors surface is off, and carries no scope beyond those chosen (AB-25).
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-21: contract gaps from the builders
+
+- **Changed:** registered clients may add no protocol mappers at all; the audience comes only from the `baton-mcp`
+  scope (ADR 0042).
+- **Added:** the two discovery documents are operations of openapi.yaml, so the public list matches them exactly.
+- **Changed:** the admin client also views clients, to learn a registered client's vendor from its redirect URIs;
+  host sending verification is checked by the release spike, with its fallback.
+- **Added:** `baton_corpus_add` and `baton_agent_set` under `baton.work`.
 
 ### 2026-12-21: console flows
 

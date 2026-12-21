@@ -117,6 +117,48 @@ paths:
       x-baton-authorization:
         scopes: []
         roles: public
+  /.well-known/oauth-protected-resource:
+    get:
+      operationId: getProtectedResourceMetadata
+      tags: [meta]
+      summary: OAuth protected resource metadata of the MCP server (RFC 9728), at the root well-known path
+      description: 'Public, cacheable for an hour (Cache-Control public, max-age=3600). The MCP server''s OAuth 2.0
+        protected resource metadata (RFC 9728): its canonical resource URI, the authorization server, the baton.*
+        scopes; contracts/mcp-auth.md is the normative description, ADR 0042 why it is listed here.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProtectedResourceMetadata'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security: []
+      x-baton-as-of: {supported: false, why: 'Discovery metadata, not a record'}
+      x-baton-authorization:
+        scopes: []
+        roles: public
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      operationId: getMcpProtectedResourceMetadata
+      tags: [meta]
+      summary: OAuth protected resource metadata of the MCP server (RFC 9728), at the path-suffixed well-known path
+      description: 'Public, cacheable for an hour (Cache-Control public, max-age=3600). The MCP server''s OAuth 2.0
+        protected resource metadata (RFC 9728): its canonical resource URI, the authorization server, the baton.*
+        scopes; contracts/mcp-auth.md is the normative description, ADR 0042 why it is listed here.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProtectedResourceMetadata'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security: []
+      x-baton-as-of: {supported: false, why: 'Discovery metadata, not a record'}
+      x-baton-authorization:
+        scopes: []
+        roles: public
   /auth/login:
     get:
       operationId: consoleLogin
@@ -362,6 +404,46 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+    patch:
+      operationId: updateMe
+      tags: [members]
+      summary: Change your own display name or time zone (console only)
+      description: 'Console only: an agent never renames its member (ADR 0042). The body names only display_name and
+        time_zone, so the organization role cannot change here; admins change roles with updateMember. If-Match carries
+        the member''s version (Me.member.version); 412 stale-version with current otherwise. A placeholder, a service
+        account or a deactivated member answers 409 transition-not-allowed. Journaled member.profile_changed with the
+        changed field names only.'
+      parameters:
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MeUpdate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Me'}
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [read]
+        roles: the member for themself, in the console
   /v1/organization:
     get:
       operationId: getOrganization
@@ -561,6 +643,11 @@ paths:
       operationId: addTeamMember
       tags: [teams]
       summary: Add a member to a team or change their team role
+      description: 'An admin needs the admin scope: a console sign-in within the last 15 minutes or an admin token (403
+        recent-sign-in-required otherwise, ADR 0024). A lead of the team may add, promote or demote members of that team
+        from the console session only, never with a token an agent holds (ADR 0042). The member must be an active person
+        and the team not archived (409 transition-not-allowed). Journaled team.member_added or team.role_changed
+        with the actor.'
       parameters:
       - {$ref: '#/components/parameters/P_teamId'}
       - {$ref: '#/components/parameters/P_memberId'}
@@ -590,12 +677,15 @@ paths:
       - consoleSession: []
         consoleCsrf: []
       x-baton-authorization:
-        scopes: [admin]
-        roles: admin or team lead
+        scopes: [read]
+        roles: an admin with the admin scope; or, in the console, a lead of the team
     delete:
       operationId: removeTeamMember
       tags: [teams]
       summary: Remove a member from a team
+      description: 'The rights of addTeamMember: an admin with the admin scope, or a lead of the team in the console (ADR
+        0042); a lead may remove themself. 409 transition-not-allowed on an archived team. Journaled team.member_removed
+        with the actor.'
       parameters:
       - {$ref: '#/components/parameters/P_teamId'}
       - {$ref: '#/components/parameters/P_memberId'}
@@ -617,8 +707,8 @@ paths:
       - consoleSession: []
         consoleCsrf: []
       x-baton-authorization:
-        scopes: [admin]
-        roles: admin or team lead
+        scopes: [read]
+        roles: an admin with the admin scope; or, in the console, a lead of the team
   /v1/members:
     get:
       operationId: listMembers
@@ -699,7 +789,7 @@ paths:
     patch:
       operationId: updateMember
       tags: [members]
-      summary: Change a member's role, name or time zone
+      summary: Change a member's role, name or time zone (admins; members change their own with updateMe)
       parameters:
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -733,7 +823,7 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [admin]
-        roles: admin; a member may change their own name and time zone
+        roles: admin
   /v1/members/{memberId}:deactivate:
     post:
       operationId: deactivateMember
@@ -3134,6 +3224,16 @@ paths:
           type: string
           pattern: ^[a-z][a-z0-9-]{0,39}$
           description: 'A work item type key (R41): built in task, feature, bug, spike, research, analysis, document, data, review, decision, deliverable, or one the organization created'
+      - name: template
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$
+          examples: ['baton:item-type/research@1', 'org:item-type/market-brief@2']
+        description: 'Only items that follow exactly this template version (R41.5, ADR 0042); the page then carries total.
+          The publish review and the withdraw dialog of the definitions screens count and name the records written under
+          a version with it'
       - name: blocked
         in: query
         required: false
@@ -4863,6 +4963,15 @@ paths:
         in: query
         required: false
         schema: {type: string, description: mbr_ id or 'me'}
+      - name: playbook
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^(baton|org):playbook/[a-z][a-z0-9_-]{0,62}@[1-9][0-9]{0,8}$
+          examples: ['baton:playbook/market-research@1', 'org:playbook/vendor-due-diligence@3']
+        description: 'Only runs pinned to exactly this playbook version (R49.2, ADR 0042); the page then carries total.
+          With state running and blocked, the runs that stay on the version when a newer one is published'
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -5171,6 +5280,12 @@ paths:
       operationId: approveStep
       tags: [runs]
       summary: Approve a step against named evidence
+      description: 'When every exit criterion of a running step is met except approvals_given, baton opens one approval
+        request (kind approval, subject step:<stp_ id>) to each member who may approve it (the role its approvals name,
+        on the run''s project; never the step''s assignee or the producing member), so the approval reaches the inbox
+        and a chat (D115, ADR 0042). Answering that request with answerRequest or baton_answer records the same approval
+        as this operation; either way, the step''s other open approval requests are withdrawn once it has the approvals
+        it needs.'
       parameters:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/P_stepId'}
@@ -6767,6 +6882,11 @@ paths:
       operationId: answerRequest
       tags: [requests]
       summary: 'Answer a request (an approval request only by its person: R37.7)'
+      description: 'An approval request of a run step (subject step:<stp_ id>, D115) is answered here or with
+        baton_answer: approve true records the step approval exactly as approveStep does, against the evidence named in
+        the answer, with text as its note; approve false records a rejected approval and needs text as the reason. The
+        approver may not be the step''s assignee or the producing member (R33.6, 409 self-approval). Once the step has
+        the approvals it needs, or leaves running, baton withdraws the other open approval requests of the step.'
       parameters:
       - {$ref: '#/components/parameters/P_requestId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -8432,8 +8552,8 @@ paths:
         consoleCsrf: []
       - batonToken: []
       x-baton-authorization:
-        scopes: [admin]
-        roles: admin; a maintainer of the project for a project playbook (scope work)
+        scopes: [read]
+        roles: an admin with the admin scope; a maintainer of the project, with the work scope, for a project playbook
     get:
       operationId: listSchemaVersions
       tags: [schemas]
@@ -8516,8 +8636,11 @@ paths:
       operationId: withdrawSchemaVersion
       tags: [schemas]
       summary: Withdraw a wrong version in favor of a fixed one (R48.4, D82)
-      description: New writes naming the withdrawn version answer 422 schema-withdrawn with fixed_by; records written
-        under it stay valid and readable under it. Nothing is deleted.
+      description: 'New writes naming the withdrawn version answer 422 schema-withdrawn with fixed_by; records written
+        under it stay valid and readable under it. Nothing is deleted. Runs pinned to a withdrawn playbook version keep
+        running on it, their steps start, close and are approved as pinned (D114); only new starts are refused. Items
+        on a withdrawn template version keep it until moveItemTemplate. listRuns?playbook= and listItems?template=
+        count what stays on the version (ADR 0042).'
       parameters:
       - {$ref: '#/components/parameters/P_schemaKind'}
       - {$ref: '#/components/parameters/P_schemaName'}
@@ -8548,8 +8671,8 @@ paths:
         consoleCsrf: []
       - batonToken: []
       x-baton-authorization:
-        scopes: [admin]
-        roles: admin; a maintainer of the project for a project playbook (scope work)
+        scopes: [read]
+        roles: an admin with the admin scope; a maintainer of the project, with the work scope, for a project playbook
   /v1/schemas:validate:
     post:
       operationId: validateAgainstSchema
@@ -8842,7 +8965,9 @@ paths:
         agent named in assignments, else to an agent of the starter''s with the step''s capability, else to any agent
         in the project with it (the member''s own first), else leaves it unassigned and lists it in unassigned_steps.
         An assignment of an agent without the capability answers 422 capability-missing (R46.2). The run follows this
-        version until it ends, whatever is published later.'
+        version until it ends, whatever is published or withdrawn later (D114): a run pinned to a version withdrawn
+        afterwards keeps running on it. Only a new start that names a withdrawn version answers 422 schema-withdrawn
+        with fixed_by; without a version, the start takes the latest version that is not withdrawn.'
       parameters:
       - {$ref: '#/components/parameters/P_namespace'}
       - {$ref: '#/components/parameters/P_schemaName'}
@@ -13108,7 +13233,12 @@ components:
     Me:
       type: object
       properties:
-        member: {$ref: '#/components/schemas/Member'}
+        member:
+          anyOf:
+          - {$ref: '#/components/schemas/Member'}
+          - {type: 'null'}
+          description: 'The member the caller acts as: the token''s member, or for a delegated token the delegating
+            member; null exactly when principal.kind is service (a service account acting for nobody, ADR 0042)'
         organization: {$ref: '#/components/schemas/Organization'}
         principal:
           type: object
@@ -13138,6 +13268,11 @@ components:
               anyOf:
               - {$ref: '#/components/schemas/AgentRef'}
               - {type: 'null'}
+            service_account:
+              anyOf:
+              - {$ref: '#/components/schemas/ServiceAccountRef'}
+              - {type: 'null'}
+              description: The service account of a service or delegated token; null for every other kind
             signed_in_at:
               type: [string, 'null']
               format: date-time
@@ -13163,6 +13298,14 @@ components:
           description: Console only
       required: [member, organization, principal]
       additionalProperties: false
+    MeUpdate:
+      type: object
+      properties:
+        display_name: {type: string, minLength: 1, maxLength: 120}
+        time_zone: {type: string, minLength: 1, maxLength: 60, description: An IANA time zone name (Europe/Madrid)}
+      minProperties: 1
+      additionalProperties: false
+      description: The fields a member changes on their own record (updateMe); never the organization role
     Member:
       type: object
       properties:
@@ -13186,7 +13329,8 @@ components:
         time_zone: {type: string}
         teams:
           type: array
-          items: {$ref: '#/components/schemas/TeamMember'}
+          items: {$ref: '#/components/schemas/MemberTeam'}
+          description: The member's teams with their role in each, by team name then id
         placeholder_identity:
           type: [string, 'null']
         created_at: {type: string, format: date-time}
@@ -13322,6 +13466,17 @@ components:
         former: {type: boolean}
       required: [id, display_name]
       additionalProperties: false
+    MemberTeam:
+      type: object
+      properties:
+        team: {$ref: '#/components/schemas/TeamRef'}
+        role:
+          type: string
+          enum: [lead, member]
+        added_at: {type: string, format: date-time}
+      required: [team, role]
+      additionalProperties: false
+      description: One team of a member (Member.teams); Team.members lists the other direction with TeamMember
     MemberUpdate:
       type: object
       properties:
@@ -14428,6 +14583,30 @@ components:
         base_version: {type: integer, minimum: 1}
         reason: {type: string, minLength: 1, maxLength: 2000}
       additionalProperties: false
+    ProtectedResourceMetadata:
+      type: object
+      description: OAuth 2.0 protected resource metadata (RFC 9728) of baton's MCP endpoint (contracts/mcp-auth.md, Discovery)
+      properties:
+        resource: {type: string, format: uri, examples: ['https://baton.example.org/mcp'], description: The canonical MCP resource URI}
+        authorization_servers:
+          type: array
+          items: {type: string, format: uri}
+          minItems: 1
+          examples: [['https://id.example.org/realms/firefly']]
+        scopes_supported:
+          type: array
+          items:
+            type: string
+            enum: [baton.read, baton.claims, baton.work, baton.ledger, baton.handoffs, baton.inbox, offline_access]
+        bearer_methods_supported:
+          type: array
+          items:
+            type: string
+            enum: [header]
+        resource_name: {type: string, examples: [firefly baton]}
+        resource_documentation: {type: string, format: uri}
+      required: [resource, authorization_servers, scopes_supported, bearer_methods_supported]
+      additionalProperties: true
     RecallRequest:
       type: object
       properties:
@@ -14605,6 +14784,7 @@ components:
           examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
         subject:
           type: [string, 'null']
+          description: 'What the request is about, <kind>:<id>; step:<stp_ id> for a run step''s approval request (D115)'
         from: {$ref: '#/components/schemas/Attribution'}
         to:
           type: object
@@ -14686,7 +14866,10 @@ components:
         subject:
           type: string
           maxLength: 300
-          examples: ['claim:clm_01jfb0q4z6x8n2m4k6h8g0f2d4', 'result:res_01jfb0q4z6x8n2m4k6h8g0f2d4']
+          examples: ['claim:clm_01jfb0q4z6x8n2m4k6h8g0f2d4', 'result:res_01jfb0q4z6x8n2m4k6h8g0f2d4',
+            'step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4']
+          description: 'What the request is about, <kind>:<id>; step:<stp_ id> for the approval requests baton opens for
+            a run step (D115)'
         text: {type: string, minLength: 1, maxLength: 10000}
         due_hours: {type: integer, minimum: 1, maximum: 720}
         session:
@@ -15231,6 +15414,11 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
+        total:
+          type: integer
+          minimum: 0
+          description: Every run that matches the filters across pages, among those the caller may see, at the same
+            journal position as the page; present only when the playbook filter is given (ADR 0042)
       required: [items, next_cursor]
       additionalProperties: false
     RunStart:
@@ -15499,6 +15687,16 @@ components:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
       required: [items, next_cursor]
+      additionalProperties: false
+    ServiceAccountRef:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^sva_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [sva_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        name: {type: string}
+      required: [id, name]
       additionalProperties: false
     ServiceAccountUpdate:
       type: object
@@ -16257,6 +16455,17 @@ components:
           description: Opaque cursor of the next page; null on the last page
       required: [items, next_cursor]
       additionalProperties: false
+    TeamRef:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        name: {type: string}
+        archived: {type: boolean}
+      required: [id, name]
+      additionalProperties: false
     TeamUpdate:
       type: object
       properties:
@@ -16808,6 +17017,11 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
+        total:
+          type: integer
+          minimum: 0
+          description: Every item that matches the filters across pages, among those the caller may see, at the same
+            journal position as the page; present only when the template or the type filter is given (ADR 0042)
       required: [items, next_cursor]
       additionalProperties: false
     WorkItemUpdate:

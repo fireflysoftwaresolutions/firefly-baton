@@ -1,5 +1,5 @@
 {
- "description": "MCP tools, resources and prompts of firefly baton v1 (contracts/mcp.md). Tool input and output schemas reference the shared $defs below; the server inlines the referenced definitions into each tool's schema when it registers the tool, so every schema it sends is self-contained. The $defs are the OpenAPI components of contracts/openapi.yaml. Every answer's _meta carries io.firefly.baton/journal_position (and io.firefly.baton/as_of when the call named one): the journal position the answer reflects (R51, ADR 0036).",
+ "description": "MCP tools, resources and prompts of firefly baton v1 (contracts/mcp.md). Tool input and output schemas reference the shared $defs below; the server inlines the referenced definitions into each tool's schema when it registers the tool, so every schema it sends is self-contained; in output schemas it leaves out the description and examples of the definitions it carries (hosts validate with them, models read the inputs), while input schemas keep them. The $defs are the OpenAPI components of contracts/openapi.yaml. Every answer's _meta carries io.firefly.baton/journal_position (and io.firefly.baton/as_of when the call named one): the journal position the answer reflects (R51, ADR 0036).",
  "version": "1.0.0",
  "protocol_versions": [
   "2025-11-25",
@@ -1402,7 +1402,7 @@
   {
    "name": "baton_result_record",
    "title": "Record a result",
-   "description": "Records a result for a work item or step: commit, pull request, CI run, release tag, deployment, document version, file, test report.",
+   "description": "Records a result for a work item or step, by kind: code (commit, pull request, CI run, release tag, deployment, test report), documents (document version, file, report, deck), data (dataset version, analysis), and decision; findings have their own tool. Never contents, only references and digests.",
    "annotations": {
     "title": "Record a result",
     "readOnlyHint": false,
@@ -1775,7 +1775,7 @@
   {
    "name": "baton_answer",
    "title": "Answer a request or decision",
-   "description": "Answers a request addressed to you or takes a decision; an approval or a guided decision addressed to a person can be answered only by that person (R37.7).",
+   "description": "Answers a request addressed to you or takes a decision; an approval or a guided decision addressed to a person can be answered only by that person (R37.7). For a run step's approval request (subject step:<stp_ id>), approve true approves the step against the checks named in evidence; approve false rejects it, with text as the reason (D115).",
    "annotations": {
     "title": "Answer a request or decision",
     "readOnlyHint": false,
@@ -1810,6 +1810,19 @@
      },
      "approve": {
       "type": "boolean"
+     },
+     "evidence": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+       "type": "string",
+       "pattern": "^chk_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "chk_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "description": "The checks the approval is given against (RequestAnswer.evidence)"
      },
      "chosen": {
       "type": "string",
@@ -1870,6 +1883,24 @@
     "properties": {
      "done": {
       "type": "boolean"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "request",
+       "decision",
+       "approval",
+       "mention",
+       "handoff",
+       "delegated_item",
+       "team_assignment",
+       "contention",
+       "break",
+       "session_ended",
+       "change_not_applied",
+       "notice"
+      ],
+      "description": "Only items of this kind (listInbox kind); approval lists open approval requests, step approvals included"
      },
      "cursor": {
       "type": "string"
@@ -2963,6 +2994,175 @@
    }
   },
   {
+   "name": "baton_corpus_add",
+   "title": "Add an entry to a research corpus",
+   "description": "Adds a source to a project's research corpus (a URI, or a document version you recorded as a result) with its title and the time you retrieved it; the corpus gets a new version and earlier versions keep their entries (R42.4). baton never fetches the source (D87).",
+   "annotations": {
+    "title": "Add an entry to a research corpus",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "source": {
+      "type": "string",
+      "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ],
+      "description": "The corpus source (kind corpus) of the project"
+     },
+     "uri": {
+      "type": "string",
+      "format": "uri",
+      "minLength": 3,
+      "maxLength": 2048
+     },
+     "result": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     },
+     "retrieved_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "source",
+     "title",
+     "retrieved_at"
+    ],
+    "oneOf": [
+     {
+      "required": [
+       "uri"
+      ]
+     },
+     {
+      "required": [
+       "result"
+      ]
+     }
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/CorpusEntry"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "addCorpusEntry"
+    ],
+    "requirements": [
+     "R42.4",
+     "R46.3"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 4000
+    }
+   }
+  },
+  {
+   "name": "baton_agent_set",
+   "title": "Set your own capabilities",
+   "description": "Sets the capabilities (research, writing, data, code, review, or the organization's own) and surfaces of the agent that calls it, which decide the playbook steps offered to it (R46.1). Each list replaces the agent's whole list. It never changes another agent.",
+   "annotations": {
+    "title": "Set your own capabilities",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "capabilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 20,
+      "items": {
+       "type": "string",
+       "pattern": "^[a-z][a-z0-9_]{0,39}$"
+      }
+     },
+     "surfaces": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 20,
+      "items": {
+       "type": "string",
+       "maxLength": 60
+      }
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The agent's version from an earlier answer; a stale one answers stale-version with current"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "minProperties": 1,
+    "anyOf": [
+     {
+      "required": [
+       "capabilities"
+      ]
+     },
+     {
+      "required": [
+       "surfaces"
+      ]
+     }
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Agent"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "updateAgent"
+    ],
+    "requirements": [
+     "R46.1",
+     "R46.3"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
+   }
+  },
+  {
    "name": "search",
    "title": "Search baton",
    "description": "Searches findings, decisions, deliverables, results, items and plans you may read; each hit has an id, a title and a URL to the record. The OpenAI search tool shape, for deep research.",
@@ -3122,21 +3322,21 @@
    "name": "briefing",
    "title": "Session briefing",
    "mimeType": "text/markdown",
-   "description": "The briefing of R29.4 as Markdown (at most 2,000 characters); the JSON form is baton_briefing. ttlMs 30000, cacheScope session."
+   "description": "The briefing of R29.4 as Markdown (at most 2,000 characters); the JSON form is baton_briefing. ttlMs 30000, cacheScope private."
   },
   {
    "uriTemplate": "baton://projects/{project}/note",
    "name": "project_note",
    "title": "Project handoff note",
    "mimeType": "text/markdown",
-   "description": "The project's handoff note: sections and the generated part. ttlMs 60000, cacheScope user."
+   "description": "The project's handoff note: sections and the generated part. ttlMs 60000, cacheScope private."
   },
   {
    "uriTemplate": "baton://projects/{project}/policy",
    "name": "project_policy",
    "title": "Project policy",
    "mimeType": "application/json",
-   "description": "The effective project policy (PolicyDocument). ttlMs 300000, cacheScope user."
+   "description": "The effective project policy (PolicyDocument). ttlMs 300000, cacheScope private."
   }
  ],
  "resources": [
@@ -9080,6 +9280,133 @@
     "hook-event"
    ],
    "description": "Definitions (item-type to capability) may be published by an organization; payload schemas (handoff-package to hook-event) and meta-schemas only by baton, built from the contracts at start (ADR 0033)"
+  },
+  "CorpusEntry": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^cpe_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "cpe_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "uri": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "result": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "retrieved_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "added_in_version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "removed_in_version": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 2
+    },
+    "added_by": {
+     "$ref": "#/$defs/Attribution"
+    },
+    "added_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "title",
+    "retrieved_at",
+    "added_in_version",
+    "added_by",
+    "added_at"
+   ],
+   "additionalProperties": false
+  },
+  "Agent": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "agt_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "service_account": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^sva_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "sva_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "host_kind": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "capabilities": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+     },
+     "description": "What it can do (R46.1): research, writing, data, code, review, or an organization capability; sorted"
+    },
+    "surfaces": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "maxLength": 60
+     },
+     "description": "The surfaces it runs on (R38 and R12.1 names); sorted"
+    }
+   },
+   "required": [
+    "id",
+    "host_kind",
+    "label",
+    "version"
+   ],
+   "additionalProperties": false
   }
  }
 }

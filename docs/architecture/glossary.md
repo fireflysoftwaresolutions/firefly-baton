@@ -14,6 +14,10 @@ _Avoid_: user, account, person (for the record)
 **Service account**: A non-human identity of an **Organization** used by an integrating system; never a **Member**.
 _Avoid_: bot, robot user
 
+**Team lead**: A **Member** with the role lead in one team, who may add, promote, demote and remove that team's
+members from the console; never through a token an **Agent** holds.
+_Avoid_: team admin, owner (the project's owning team is a different relation)
+
 **Agent**: An AI identity acting for one **Member**: the member plus a host kind and a label.
 _Avoid_: bot, assistant, model
 
@@ -121,6 +125,10 @@ _Avoid_: artifact, output
 _Avoid_: test (a check may be any command)
 
 **Approval**: A verdict by someone other than the producer, against named **Checks**.
+
+**Step approval request**: The approval **Request** baton opens to each member who may approve a run step once
+everything else the step needs is met; answering it gives the step's **Approval**.
+_Avoid_: approval task, review request (a review is another kind of request)
 
 **Trace edge**: A typed, immutable link between two nodes of the trace graph, named in W3C PROV terms where they fit.
 

@@ -1,0 +1,57 @@
+{
+ "kind": "sequence",
+ "name": "step-approval",
+ "title": "Run step · approval from the inbox or a chat",
+ "desc": "When a running step has everything it needs except its approvals, baton opens an approval request to each member who may approve it. The approver answers it in the console inbox or through baton_answer in a chat, against named checks; baton records the step's approval and withdraws the other open requests of the step.",
+ "participants": [
+  {
+   "id": "agent",
+   "label": "Assignee's agent"
+  },
+  {
+   "id": "baton",
+   "label": "baton",
+   "family": "firefly"
+  },
+  {
+   "id": "lead",
+   "label": "Approver",
+   "sub": "inbox or chat"
+  }
+ ],
+ "messages": [
+  {
+   "from": "agent",
+   "to": "baton",
+   "label": "results and checks recorded"
+  },
+  {
+   "from": "baton",
+   "to": "baton",
+   "label": "only approvals missing"
+  },
+  {
+   "from": "baton",
+   "to": "lead",
+   "label": "approval request (step:stp_…)",
+   "style": "dashed"
+  },
+  {
+   "from": "lead",
+   "to": "baton",
+   "label": "answer: approve, evidence chk_…",
+   "style": "primary"
+  },
+  {
+   "from": "baton",
+   "to": "baton",
+   "label": "approval recorded, others withdrawn"
+  },
+  {
+   "from": "baton",
+   "to": "agent",
+   "label": "step may close",
+   "style": "return"
+  }
+ ]
+}

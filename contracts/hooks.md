@@ -378,6 +378,11 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
 | `baton citation check <res_ id>` | fetches each cited source from this device with conditional GET, compares the quote, and records `recordCheck` kind `fact_check` (D87: the client fetches, never the server) |
 | `baton schema get <kind> <name> [--version <n>]`, `baton schema validate <ref> <file>` | `getSchemaVersion`, `validateAgainstSchema` |
 | `baton verify state [--project <key>] [--families claims,work_items,handoffs,runs]` | `verifyState`; exit 0 only on agreement |
+| `baton source bind <address> --kind git\|documents\|folder\|dataset\|corpus\|uri [--project <key>] [--prefix <path>] [--provider <p>] [--name "…"] [--base-uri <uri>]` | `bindSource` (maintainers; `<address>` is `SourceBind.url`; the project defaults to the one bound to the current directory, else `--project` is required) |
+| `baton source unbind <binding id> [--project <key>]`, `baton source ls [--project <key>]` | `unbindSource`, `listBindings` |
+| `baton corpus add <corpus name or src_ id> (<uri> \| --result <res_ id>) --title "…" [--retrieved <time>]` | `addCorpusEntry` (`retrieved_at` defaults to the time of the call; the CLI fetches nothing) |
+| `baton corpus remove <corpus name or src_ id> <cpe_ id>`, `baton corpus ls <corpus name or src_ id> [--version <n>]` | `removeCorpusEntry`, `listCorpusEntries` |
+| `baton agent set [--agent <agt_ id>] [--capabilities a,b] [--surfaces x,y] [--label "…"]` | `updateAgent` (the current session's agent; outside a session `--agent` is required; a list replaces the agent's whole list) |
 | `--as-of <position or time>` on every read command | `as_of` |
 
 ## Fixtures and tests
@@ -407,6 +412,12 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-21: sources, corpus entries and capabilities from the CLI
+
+- **Added:** `baton source`, `baton corpus` and `baton agent set` (D113,
+  [ADR 0042](../docs/adr/0042-role-scoped-writes-self-service-and-version-usage.md)), so a member without the console's
+  forms binds sources, adds corpus entries and sets an agent's capabilities.
 
 ### 2026-12-21: baton watch and the multipurpose commands
 

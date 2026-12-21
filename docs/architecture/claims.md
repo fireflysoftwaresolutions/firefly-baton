@@ -544,7 +544,9 @@ journaled in a separate transaction after the refusal (UC-9 1x). A parked claim 
 
 - **Carry (handoff proposed).** For each carried claim: lock its scope (sorted), require it is live, held by the
   sender, and not carried by another pending handoff (R35.11); set `carried_by = handoff_id` (its lease now follows
-  the handoff's expiry, R35.5). No new token. Journal handoff.proposed (one entry listing the claims).
+  the handoff's expiry, R35.5). No new token. Journal handoff.proposed (one entry listing the claims). A `connector`
+  claim is carried like any other: it keeps its lease class, and while it is carried the sending session's calls do
+  not renew it (ADR 0040).
 - **Accept (R35.6, D63, D65, D66).** Input: the handoff, the accepting member `m` (the receiver, or the first member
   of a receiving team to accept), the calling session `c` (none from the console), and the optional named session
   `s` (`HandoffAccept.session`). `p` is the handoff's project. A session is **eligible** when it is a session of `m`
@@ -592,8 +594,9 @@ journaled in a separate transaction after the refusal (UC-9 1x). A parked claim 
   committed first is found in step 3; an accept that committed first leaves claims the start adopts. It is taken
   before any scope lock (the lock order of the [overview](overview.md#cross-cutting-rules)).
 - **Return (decline, withdraw, expiry, R35.7).** For each carried claim: if the sender's session is live, end the
-  old claim `transferred` back to the sender and grant a new claim to that session with a new token; otherwise
-  `released` (decline, withdrawal) or `expired` (window end); P8.
+  old claim `transferred` back to the sender and grant a new claim to that session with a new token (a non-file
+  claim returning to a connector session gets lease class `connector` and `lease_end = t + connector_claim_lease`,
+  as on accept); otherwise `released` (decline, withdrawal) or `expired` (window end); P8.
 - **Same member, own sessions (R35.10).** Accept immediately in the same transaction when the member asks for it.
 
 ### P11 Path extension by move (EC-7)
@@ -792,6 +795,12 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 23. **Adoption keeps the hold (D68):** an adopted claim's `hold_until` equals the parked claim's `lease_end`.
 
 ## Changelog
+
+### 2026-12-21: connector claims in handoffs
+
+- **Fixed:** the `claims` table refused to carry a `connector` claim, while P10 and ADR 0040 carry every non-file
+  claim; the check no longer requires `carried_by_handoff_id IS NULL`, a carried connector claim is not renewed by
+  its session's calls, and a return to a connector session grants a `connector` claim.
 
 ### 2026-12-21: multipurpose resources, non-file claims in chat sessions
 

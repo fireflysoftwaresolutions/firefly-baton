@@ -15,7 +15,9 @@ annotation, is [mcp-tools.json](mcp-tools.json); this document gives the rules a
   metadata and `server/discover`. The same tools and answers on both; conformance tests for both in CI.
 - Explicit allowed hosts and origins from configuration; request bodies up to 64 KiB; the public origin of the
   deployment is the canonical resource URI (`https://<baton>/mcp`).
-- List results carry `ttlMs` (tools and prompts 3,600,000; resources 30,000) and `cacheScope` (`user`).
+- List results carry `ttlMs` (tools and prompts 3,600,000; resources 30,000) and `cacheScope` `private` (MCP
+  2026-07-28 defines `public` and `private`; every baton list depends on the member's scopes and surfaces, so no
+  shared cache may keep it).
 - Trace context in `_meta` (`traceparent`) is honored for the server's own spans.
 
 ## Sessions
@@ -30,7 +32,7 @@ a session.
 
 A `session` argument resolves only to a session of the caller's principal: the session token's own session, a
 session of the device token's device, or a session of the member's connector device for this client; any other id,
-including a colleague's real session id, answers exactly like an unknown id (`session-not-found`) (C-AI-02, TM-12).
+including a colleague's real session id, answers exactly like an unknown id (problem `not-found`, "No such session.") (C-AI-02, TM-12).
 
 When `session` is omitted: a session token's own session is used; otherwise the only live session of the caller's
 device in the given project and branch; otherwise the tool answers with `isError: true`, problem type
@@ -69,7 +71,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_result_record`, `baton_result_check` | no | no | `recordResult`, `recordCheck` | Never contents (R9.7) |
 | `baton_trace` | yes | no | `walkTrace` | — |
 | `baton_ask` | no | no | `createRequest`, `createDecision` | — |
-| `baton_answer` | no | no | `answerRequest`, `declineRequest`, `decide` | A guided decision or approval only by its person (R37.7) |
+| `baton_answer` | no | no | `answerRequest`, `declineRequest`, `decide` | A guided decision or approval only by its person (R37.7); a run step's approval request (`step:<stp_ id>`) approves or rejects the step against `evidence` (D115) |
 | `baton_inbox` | yes | no | `listInbox` | — |
 | `baton_plans`, `baton_plan_get` | yes | no | `listPlans`, `getPlan` | `baton_plan_get` returns plan bodies, which are content: through connectors only while that surface is on (D44) |
 | `baton_lessons_recall` | yes | no | `recallLessons` | Records the recall fact (OQ-25); changes no work state; another member's lesson only when shared (D47) |
@@ -85,6 +87,8 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_run` | yes | no | `getRun` | Steps with what each still needs, evidence, approvals and last checkpoint |
 | `baton_step` | no | no | `transitionStep`, `postCheckpoint`, `resumeStep` | Start (entry criteria), close with an outcome (exit criteria), checkpoint, resume (R49.3, R49.4, R52.7, R52.8) |
 | `baton_schema` | yes | no | `listSchemas`, `getSchemaVersion` | Templates, playbooks and kinds from the registry (R48.3) |
+| `baton_corpus_add` | no | no | `addCorpusEntry` | A URI or a recorded document version with its title and retrieval time; baton fetches nothing (R42.4, D113) |
+| `baton_agent_set` | no | no | `updateAgent` | The calling agent's own capabilities and surfaces only (R46.1, D113) |
 | `search` | yes | no | `search`, `listFindings` | OpenAI's search shape (exact name, `query` in, `results` of `id`, `title`, `url` out) for ChatGPT deep research and Claude Research; the records the caller may read, under the same surface switches |
 | `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
 
@@ -92,9 +96,11 @@ Every read-only tool takes `as_of` (a journal position or an RFC 3339 time, R51)
 `baton_lessons_recall`, `search` and `fetch`, which serve the work now and say so in `x-baton.as_of`. Every answer's
 `_meta` carries `io.firefly.baton/journal_position` (and `io.firefly.baton/as_of` when the call named one), so the
 structured content stays equal to the REST body (R11.3) while the position travels as the REST header does. Each
-tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). `ResourceRef` takes the kinds `doc_part` and
+tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inlines the `$defs` a schema reaches;
+in output schemas it leaves out their `description` and `examples` (about a third of `tools/list`), in input schemas
+it keeps them, since models read those. `ResourceRef` takes the kinds `doc_part` and
 `dataset`, so a chat agent claims a section, a slide, a sheet range or a dataset partition with `baton_claim`
-(R46.3); their answers say `enforcement: advisory`. 42 tools in all; the descriptions stay short so models pick well
+(R46.3); their answers say `enforcement: advisory`. 44 tools in all; the descriptions stay short so models pick well
 (research note, recommendation 8).
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
@@ -135,9 +141,9 @@ holds: releasing a claim, handing work off, answering a handoff, ending a sessio
 
 | URI | MIME | Content | Cache |
 | --- | --- | --- | --- |
-| `baton://sessions/{session}/briefing` | `text/markdown` | The briefing's text form (R11.2, R29.4) | `ttlMs: 30000`, `cacheScope: session` |
-| `baton://projects/{project}/note` | `text/markdown` | The handoff note (sections and generated part) | `ttlMs: 60000`, `cacheScope: user` |
-| `baton://projects/{project}/policy` | `application/json` | The effective `PolicyDocument` | `ttlMs: 300000`, `cacheScope: user` |
+| `baton://sessions/{session}/briefing` | `text/markdown` | The briefing's text form (R11.2, R29.4) | `ttlMs: 30000`, `cacheScope: private` |
+| `baton://projects/{project}/note` | `text/markdown` | The handoff note (sections and generated part) | `ttlMs: 60000`, `cacheScope: private` |
+| `baton://projects/{project}/policy` | `application/json` | The effective `PolicyDocument` | `ttlMs: 300000`, `cacheScope: private` |
 | `ui://baton/board` | `text/html;profile=mcp-app` | The MCP App ([mcp-app.md](mcp-app.md)) | `ttlMs: 3600000` |
 
 `{project}` accepts a `prj_` id or a project key (URL-encoded). Resources are filtered by the caller's rights; a
@@ -170,6 +176,15 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-21: contract gaps from the builders
+
+- **Added:** `baton_corpus_add` and `baton_agent_set` (D113); `evidence` on `baton_answer`, which approves a run step's
+  approval request (D115); [ADR 0042](../docs/adr/0042-role-scoped-writes-self-service-and-version-usage.md).
+- **Fixed:** `baton_result_record`'s description names every result kind its `kind` accepts, not only the code kinds.
+- **Changed:** `cacheScope` is `private` everywhere (MCP 2026-07-28 has `public` and `private` only, mcp 2.3.0); an
+  unknown or foreign session handle answers `not-found`; inlined output schemas leave out the `description` and
+  `examples` of the definitions they carry.
 
 ### 2026-12-21: multipurpose tools, past moments
 
