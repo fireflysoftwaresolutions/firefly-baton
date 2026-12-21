@@ -43,11 +43,16 @@ LABEL org.opencontainers.image.title="firefly-baton-server" \
       org.opencontainers.image.description="The firefly baton server" \
       org.opencontainers.image.source="https://github.com/fireflysoftwaresolutions/firefly-baton" \
       org.opencontainers.image.licenses="Apache-2.0"
-RUN groupadd --system --gid 10001 baton \
+# The server runs from its virtual environment and installs nothing at run time: the base image's pip, with the
+# packages it vendors, and ensurepip's bundled pip wheel leave the runtime stage, so they are not shipped or scanned.
+RUN python -m pip uninstall --yes --no-input --root-user-action=ignore pip \
+    && rm -rf /usr/local/lib/python3.13/ensurepip/_bundled \
+    && groupadd --system --gid 10001 baton \
     && useradd --system --uid 10001 --gid baton --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin baton
 COPY --from=build --chown=root:root /app/.venv /app/.venv
-# The contract documents the server reads at run time: MCP tool definitions, the OpenAPI contract, the built-in
-# registry schemas and playbooks. Owned by root, so the server can read them and never change them.
+# The contract documents the server reads at run time: MCP tool definitions, the OpenAPI contract, the catalog of
+# journal entry types (events.md), the built-in registry schemas and playbooks. Owned by root, so the server can read
+# them and never change them.
 COPY --chown=root:root contracts /app/contracts
 ENV PATH=/app/.venv/bin:$PATH \
     BATON_CONTRACTS_DIR=/app/contracts \
@@ -57,4 +62,8 @@ WORKDIR /app
 USER 10001:10001
 # pyfly's default server port (PYFLY_SERVER_PORT changes it).
 EXPOSE 8080
+# The actuator's health on the internal management port (PYFLY_MANAGEMENT_SERVER_PORT changes it): 200 while the
+# server and its database are up, 503 otherwise. The image has no curl, so the standard library asks.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PYFLY_MANAGEMENT_SERVER_PORT', '9090') + '/actuator/health', timeout=4)"]
 ENTRYPOINT ["baton-server"]

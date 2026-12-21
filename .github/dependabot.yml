@@ -34,6 +34,26 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
+  - package-ecosystem: npm
+    directories:
+      - /console
+      - /brand/tools
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 14
+    commit-message:
+      prefix: deps
+      prefix-development: deps-dev
+    groups:
+      angular:
+        patterns: ["@angular/*", "@angular-devkit/*", "ng-packagr", "angular-eslint"]
+        update-types: [minor, patch]
+      npm:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
   - package-ecosystem: docker
     directory: /deploy/docker
     schedule:
