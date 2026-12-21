@@ -12433,6 +12433,19 @@ components:
           examples: [DOC-ihu5cyodam75]
         title: {type: string}
         type: {type: string}
+        source:
+          type: [object, 'null']
+          description: The item's main source, shown on the card's meta line with its kind (DESIGN.md, Work cards); null when the item names none
+          properties:
+            id:
+              type: string
+              pattern: ^src_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [src_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            kind:
+              type: string
+              enum: [git, documents, folder, dataset, corpus, uri]
+            name: {type: string}
+          required: [id, kind, name]
         state:
           type: string
           enum: [backlog, ready, in_progress, blocked, in_review, done, canceled]

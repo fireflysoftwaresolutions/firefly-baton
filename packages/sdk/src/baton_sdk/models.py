@@ -375,6 +375,14 @@ class Board(TypedDict):
     generated_at: str
 
 
+class BoardCardSource(TypedDict):
+    """The item's main source, shown on the card's meta line with its kind (DESIGN.md, Work cards); null when the it..."""
+
+    id: str
+    kind: Literal["git", "documents", "folder", "dataset", "corpus", "uri"]
+    name: str
+
+
 class BoardCardPlan(TypedDict):
     id: str
     title: str
@@ -409,6 +417,7 @@ class BoardCard(TypedDict):
     id: str
     title: str
     type: str
+    source: NotRequired[BoardCardSource | None]
     state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
     responsible: AssigneeRef | None
     lock_holder: NotRequired[MemberRef | None]
