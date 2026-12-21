@@ -28,6 +28,12 @@ dev = [
     "pyright[nodejs]>=1.1.414",
     "import-linter>=2.18",
     { include-group = "contracts" },
+    { include-group = "e2e" },
+]
+# Real dependencies for the integration and end-to-end suites: PostgreSQL 17 and Keycloak run as Testcontainers on
+# Linux (the macOS and Windows runners start a native server instead, ADR 0022).
+e2e = [
+    "testcontainers>=4.15.0",
 ]
 # Validates the MCP tool schemas of contracts/mcp-tools.json (tools/check_mcp_tools.py); CI's contract job
 # installs only this group.
