@@ -1,0 +1,141 @@
+<div class="device">
+  @switch (stage().kind) {
+    @case ('entry') {
+      <h1>Sign in a device</h1>
+      @if (stageWrong(); as wrong) {
+        <bt-banner id="code-wrong" tone="danger" live="alert">No sign-in waits for {{ wrong }}. Check the code in your terminal.</bt-banner>
+      }
+      <form class="entry" (submit)="continue($event)">
+        <label class="field" for="code-entry">
+          Enter the code your terminal shows
+          <span class="hint">8 letters; the hyphen is optional and case does not matter.</span>
+          <input id="code-entry" type="text" class="code-input" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="12" [value]="entry()" [attr.aria-invalid]="!!entryError() || stillWrong()" [attr.aria-describedby]="entryError() ? 'code-error' : stillWrong() ? 'code-wrong' : null" (input)="entry.set($any($event.target).value)" />
+        </label>
+        @if (entryError(); as error) {
+          <p class="error" id="code-error"><bt-icon name="circle-x" /> {{ error }}</p>
+        }
+        <div class="actions"><button type="submit" class="btn primary">Continue</button></div>
+      </form>
+    }
+    @case ('loading') {
+      <h1>Sign in a device</h1>
+      <p class="muted" aria-busy="true">Reading the sign-in…</p>
+    }
+    @case ('ready') {
+      @if (view(); as view) {
+        <h1>{{ admin() ? 'Give this terminal admin rights?' : 'Sign in a device?' }}</h1>
+        @if (blocked() === 'not-admin') {
+          <bt-banner tone="warning" [heading]="'Only ' + organization() + ' admins can approve this.'">
+            This terminal asks for admin rights, and you sign in as {{ session.me()?.member?.display_name }}, who is not an {{ organization() }} admin. Nothing was approved. If you did not run baton login --admin, tell an {{ organization() }} admin.
+          </bt-banner>
+        } @else if (blocked() === 'no-device') {
+          <bt-banner tone="warning" heading="Sign this device in first.">
+            Admin rights go only to a device that is already signed in. Run baton login on it, approve it, then run baton login --admin.
+          </bt-banner>
+        } @else {
+          <p class="lead">
+            @if (admin()) {
+              This terminal asks for admin rights for one hour. Approve only if you just ran baton login --admin and your terminal shows this code:
+            } @else {
+              Approve only if you just ran baton login and your terminal shows this code:
+            }
+          </p>
+        }
+        <p class="code" aria-hidden="true">{{ view.user_code }}</p>
+        <span class="vh">Code {{ spoken() }}</span>
+        <dl class="facts">
+          @if (admin()) {
+            <dt>Device</dt>
+            <dd>{{ deviceSince(view) || view.device_name }}</dd>
+            <dt>Rights</dt>
+            <dd>Admin and read, until {{ rightsUntil() }} (one hour). Not accepted from chats or agents’ tokens.</dd>
+          } @else {
+            <dt><label for="device-name">Device name</label></dt>
+            <dd class="name-field">
+              <input id="device-name" type="text" maxlength="100" [value]="deviceName()" aria-describedby="device-name-hint" (input)="deviceName.set($any($event.target).value)" />
+              <span class="hint" id="device-name-hint">you can change it</span>
+            </dd>
+            <dt>Platform</dt>
+            <dd>{{ platform() }}</dd>
+          }
+          <dt>Requested</dt>
+          <dd>{{ requested() }}</dd>
+          <dt>Account</dt>
+          <dd><bdi>{{ account() }}</bdi></dd>
+        </dl>
+        @if (!admin() && view.reuses_device; as device) {
+          <bt-banner tone="info">
+            You signed in {{ device.name }} before{{ device.created_at ? ' (' + time(device.created_at) + ')' : '' }}. Approving gives it a new token and the old one stops working.
+          </bt-banner>
+        }
+        @if (notice(); as notice) {
+          <p class="notice" role="status"><bt-icon name="circle-check" /> {{ notice }}</p>
+        }
+        @if (actionError(); as error) {
+          <p class="error-line" role="alert">{{ error }}</p>
+        }
+        @if (stepUpShown()) {
+          <section class="step-up" aria-labelledby="device-step-up">
+            <h2 id="device-step-up"><bt-icon name="log-in" /> Sign in again to confirm it is you</h2>
+            <p>
+              baton asks for this before giving admin rights.
+              @if (lastSignIn(); as last) {
+                Your last sign-in was at {{ last }}; this needs one from the last 15 minutes.
+              } @else {
+                This needs a sign-in from the last 15 minutes.
+              }
+              You come back to this page with the same code.
+            </p>
+            <div class="actions">
+              <button type="button" class="btn" [disabled]="busy()" (click)="answer(false)">Deny</button>
+              <button type="button" class="btn primary" (click)="signInAgain()">{{ provider() ? 'Sign in with ' + provider() : 'Sign in again' }}</button>
+            </div>
+          </section>
+        } @else {
+          <div class="actions">
+            <button type="button" class="btn" [disabled]="busy()" (click)="answer(false)">Deny</button>
+            @if (!blocked()) {
+              <button type="button" class="btn primary" [disabled]="busy() || (!admin() && !deviceName().trim())" (click)="answer(true)">
+                {{ admin() ? 'Approve admin rights' : 'Approve ' + (deviceName().trim() || view.device_name) }}
+              </button>
+            }
+          </div>
+        }
+      }
+    }
+    @case ('approved') {
+      @if (approved(); as done) {
+        @if (done.until) {
+          <h1>{{ done.name }} has admin rights until {{ done.until }}.</h1>
+          <p>Go back to your terminal. The rights end after one hour; run <code>baton login --admin</code> again when you need them.</p>
+        } @else {
+          <h1>{{ done.name }} is signed in.</h1>
+          <p>Go back to your terminal; you can close this tab.</p>
+        }
+      }
+    }
+    @case ('denied') {
+      <h1>Sign-in denied.</h1>
+      <p>Nothing was signed in. If you did not run baton login, tell your admin.</p>
+    }
+    @case ('expired') {
+      <h1>This code expired</h1>
+      <bt-banner tone="warning">This code expired{{ expiredAt() ? ' at ' + expiredAt() : '' }}. Run baton login again for a new one.</bt-banner>
+      <bt-command command="baton login" />
+    }
+    @case ('locked') {
+      <h1>This code is locked</h1>
+      <bt-banner tone="danger">This code is locked after 5 tries. Run baton login again for a new one.</bt-banner>
+      <bt-command command="baton login" />
+    }
+    @case ('used') {
+      <h1>This code was already used</h1>
+      <bt-banner tone="warning">This code was already used. If that was not you, revoke the device in Devices.</bt-banner>
+      <a class="btn" routerLink="/devices">Open devices</a>
+    }
+    @case ('error') {
+      <h1>Sign in a device</h1>
+      <bt-banner tone="danger" live="alert">{{ errorText() }}</bt-banner>
+    }
+  }
+</div>

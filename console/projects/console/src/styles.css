@@ -1,0 +1,4 @@
+/* Console-wide styles. The tokens and base primitives come from baton-ui (tokens.css, base.css). */
+bt-root {
+  display: block;
+}

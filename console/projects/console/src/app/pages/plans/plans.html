@@ -1,0 +1,186 @@
+<bt-page-head heading="Plans" [answer]="answer()" [busy]="!list() && !listFailure()">
+  @if (key(); as key) {
+    <p crumbs class="crumbs"><b>{{ name() }}</b> · <code>{{ key }}</code></p>
+  }
+  <form class="filter-row" aria-label="Plan filters" (submit)="$event.preventDefault()">
+    <label class="field">Kind
+      <select [value]="kind() ?? ''" (change)="setParam('kind', $any($event.target).value)">
+        <option value="">Every kind</option>
+        @for (option of kinds; track option.value) {
+          <option [value]="option.value">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+    <label class="field">State
+      <select [value]="state() ?? ''" (change)="setParam('state', $any($event.target).value)">
+        <option value="">Every state</option>
+        @for (option of states; track option.value) {
+          <option [value]="option.value">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+  </form>
+</bt-page-head>
+
+@if (projects.loaded() && owner() && !project()) {
+  <section class="panel">
+    <bt-empty heading="This project is not one you can see">
+      <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
+    </bt-empty>
+  </section>
+} @else if (denied()) {
+  <section class="panel">
+    <bt-empty [heading]="name() + ' is visible to its team only'">
+      <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+    </bt-empty>
+  </section>
+} @else if (listFailure() && !list()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not load the plans.">
+    Your agents keep working; the list retries in 10 seconds.
+    <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+  </bt-banner>
+} @else if (list() && !list()!.length && !onPlanRoute()) {
+  <section class="panel">
+    @if (filtered()) {
+      <bt-empty heading="Try other filters">
+        <p>No plan of {{ name() }} matches them.</p>
+        <button type="button" class="btn" (click)="setParam('kind', null); setParam('state', null)">Clear filters</button>
+      </bt-empty>
+    } @else {
+      <bt-empty heading="How plans get here">
+        <p>No plans in {{ name() }} yet. Write one with your agent and baton, or with devkit:</p>
+        <bt-command command="baton plan" />
+        <bt-command command='dev plan new "…"' />
+      </bt-empty>
+    }
+  </section>
+} @else {
+  <div class="split" [class.on-plan]="onPlanRoute()">
+    <nav class="panel plan-list" [attr.aria-label]="'Plans in ' + name()">
+      @if (list(); as list) {
+        <ul>
+          @for (one of list; track one.id) {
+            <li>
+              <a [routerLink]="planLink(one)" [attr.aria-current]="one.id === selectedId() ? 'page' : null">
+                <span class="title" dir="auto">{{ one.title }}</span>
+                <span class="kind">{{ kindLabel(one) }}</span>
+                <bt-state-chip group="plans" [state]="chipState(one)" />
+              </a>
+            </li>
+          }
+        </ul>
+      } @else {
+        @for (row of [1, 2, 3]; track row) {
+          <div class="skel-row" aria-hidden="true"><span class="skel w60"></span><span class="skel w40"></span></div>
+        }
+      }
+    </nav>
+
+    <section class="panel detail" [attr.aria-labelledby]="plan() ? 'plan-title' : null" [attr.aria-label]="plan() ? null : 'Plan'">
+      @if (onPlanRoute()) {
+        <a class="back" [routerLink]="key() ? ['/p', ...key()!.split('/'), 'plans'] : ['/board']"><bt-icon name="arrow-left" /> All plans</a>
+      }
+      @if (notFound()) {
+        <bt-empty heading="This plan is not one you can see">
+          <p>No plan {{ id() }} in your projects. Check the id; ids never change once given.</p>
+        </bt-empty>
+      } @else if (detailFailure() && !detail()) {
+        <bt-banner tone="danger" live="alert" heading="baton could not load this plan.">
+          <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+        </bt-banner>
+      } @else if (detail(); as detail) {
+        <div class="plan-head">
+          <p class="meta">
+            <span>{{ kindLabel(detail.plan) }}</span>
+            <bt-state-chip group="plans" [state]="chipState(detail.current)" />
+            <span>version {{ detail.plan.version }}</span>
+            <span>sha <code [title]="detail.plan.sha256">{{ shortSha(detail.plan.sha256) }}</code></span>
+          </p>
+          <h2 id="plan-title" tabindex="-1" dir="auto">{{ detail.plan.title }}</h2>
+          <p class="approval">
+            {{ approval() }}
+            @if (detail.current.superseded_by; as next) {
+              <a [routerLink]="['/plans', next]">Read {{ next }}</a>
+            }
+          </p>
+          @if (detail.plan.path_hint; as hint) {
+            <p class="sub">In the repository at <code>{{ hint }}</code></p>
+          }
+        </div>
+        @if (detail.drift) {
+          <bt-banner tone="warning" icon="triangle-alert" heading="The body devkit sent does not match version {{ detail.current.version }}’s hash.">
+            It changed without a revision. Ask the author to record a revision, so the approved text and the file agree.
+          </bt-banner>
+        }
+        @if (isPast()) {
+          <bt-banner tone="info" icon="history" [heading]="'You are reading version ' + detail.plan.version + ', read only.'">
+            The current version is {{ detail.current.version }}.
+            <a actions class="btn" [routerLink]="[]" [queryParams]="{version: null}" queryParamsHandling="merge">Read version {{ detail.current.version }}</a>
+          </bt-banner>
+        }
+        <div class="reader">
+          @if (outline().length || anchorsShown().length) {
+            <nav class="outline" aria-label="Outline">
+              <details [open]="outlineOpen()">
+              <summary><h3>Outline<span class="sections">, {{ sections(outline().length) }}</span></h3></summary>
+              <ul>
+                @for (entry of outline(); track entry.id) {
+                  <li [class.deep]="entry.level > 2"><a [routerLink]="[]" [fragment]="entry.id" queryParamsHandling="preserve">{{ entry.text }}</a></li>
+                }
+              </ul>
+              @if (anchorsShown().length) {
+                <h3>Requirements</h3>
+                <ul>
+                  @for (anchor of anchorsShown(); track anchor.anchor) {
+                    <li><a [routerLink]="[]" [fragment]="anchor.anchor" queryParamsHandling="preserve"><code>{{ anchor.anchor }}</code></a></li>
+                  }
+                </ul>
+              }
+              </details>
+            </nav>
+          }
+          <div class="body" (click)="onBodyClick($event)" role="presentation">
+            @if (detail.plan.body; as body) {
+              <bt-markdown [source]="body.text" [topLevel]="3" [traceHref]="traceHref()" />
+            } @else {
+              <p class="muted">This version has no body.</p>
+            }
+          </div>
+        </div>
+        <section class="revisions" aria-labelledby="revisions-title">
+          <h3 id="revisions-title">Revisions ({{ detail.revisions.length }})</h3>
+          @if (detail.revisions.length) {
+            <ol>
+              @for (revision of detail.revisions; track revision.version) {
+                <li [attr.aria-current]="revision.version === detail.plan.version ? 'true' : null">
+                  <p class="line">
+                    <b>v{{ revision.version }}</b>
+                    · <bdi>{{ revisionAuthor(revision) }}</bdi>, <bt-time [at]="revision.created_at" />@if (revision.reason.text) {<span>: </span><span dir="auto">“{{ revision.reason.text }}”</span>}
+                  </p>
+                  <p class="sub">
+                    sha <code>{{ shortSha(revision.sha256) }}</code>
+                    @if (revision.approval_reset_from) {
+                      · the approval of version {{ revision.approval_reset_from }} no longer holds
+                    }
+                    @if (!revision.body_changed) {
+                      · same body
+                    }
+                  </p>
+                  @if (revision.version !== detail.plan.version) {
+                    <a class="btn quiet small" [routerLink]="[]" [queryParams]="{version: revision.version === detail.current.version ? null : revision.version}" queryParamsHandling="merge">Show version {{ revision.version }}</a>
+                  }
+                </li>
+              }
+            </ol>
+          } @else {
+            <p class="muted">No revisions recorded.</p>
+          }
+        </section>
+      } @else if (selectedId()) {
+        @for (row of [1, 2, 3, 4]; track row) {
+          <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w80"></span><span class="skel w80"></span></div>
+        }
+      }
+    </section>
+  </div>
+}

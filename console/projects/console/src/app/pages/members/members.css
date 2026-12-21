@@ -1,0 +1,19 @@
+.row-actions {
+  text-align: right;
+}
+/* The whole row is tinted, so on a phone the placeholder reads as one card, not as tinted cells with gaps. */
+tr.placeholder {
+  background: var(--canvas);
+}
+td.count {
+  white-space: nowrap;
+}
+bt-banner.spaced {
+  display: block;
+  margin-block-end: var(--space-3);
+}
+@media (max-width: 759.98px) {
+  .row-actions {
+    text-align: left;
+  }
+}

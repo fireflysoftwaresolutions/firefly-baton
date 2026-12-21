@@ -1,0 +1,120 @@
+<bt-sheet [open]="open()" [actionsOff]="actionsOff()" (closed)="closed.emit()" (backToNow)="time.backToNow()">
+  <span sheet-title>{{ title() }}</span>
+  @if (stateChip(); as chip) {
+    <span sheet-chips><bt-state-chip [group]="chip.group" [state]="chip.state" [label]="chip.label" /></span>
+  }
+
+  @if (failure()) {
+    <bt-banner tone="danger" live="alert">{{ failureText() }}</bt-banner>
+  } @else if (loaded(); as loaded) {
+    @if (alreadyEnded(); as text) {
+      <bt-banner tone="info">{{ text }}</bt-banner>
+    }
+    <p><bt-attribution [chain]="{member: loaded.session.member ?? null, agent: loaded.session.agent, device: loaded.session.device, session: {id: loaded.session.id, host_kind: loaded.session.host_kind, started_at: loaded.session.started_at}, trust: loaded.session.trust, at: loaded.session.started_at}" [showStart]="true" /></p>
+    <section aria-labelledby="now-title">
+      <h3 id="now-title">Now</h3>
+      <dl class="facts">
+        <dt>Project</dt>
+        <dd>
+          @if (loaded.session.project; as project) {
+            <code>{{ project.key }}</code>
+          } @else {
+            no project
+          }
+        </dd>
+        @if (loaded.session.branch; as branch) {
+          <dt>Branch</dt>
+          <dd><code>{{ branch }}</code></dd>
+        }
+        <dt>Activity</dt>
+        <dd>{{ loaded.session.current_activity?.title ?? 'none' }}</dd>
+        @if (loaded.session.run; as run) {
+          <dt>Run</dt>
+          <dd>{{ run.headline }}</dd>
+        }
+        @if (lanesText(loaded.session); as lanes) {
+          <dt>Lanes</dt>
+          <dd>{{ lanes }}</dd>
+        }
+      </dl>
+    </section>
+    <section aria-labelledby="status-title">
+      <h3 id="status-title">Latest status</h3>
+      @if (loaded.session.latest_status; as status) {
+        <bt-authored-text [text]="status.text" [at]="status.posted_at" />
+      } @else {
+        <p class="muted">No status posted in this session yet.</p>
+      }
+    </section>
+    <section aria-labelledby="claims-title">
+      <h3 id="claims-title">Claims ({{ loaded.claims.length }})</h3>
+      @if (loaded.claims.length) {
+        <ul class="claims">
+          @for (claim of loaded.claims; track claim.id) {
+            <li><bt-claim-bar [claim]="claim" [handoff]="handoffOf(claim)" (open)="openClaim.emit($event)" /></li>
+          }
+        </ul>
+      } @else {
+        <p class="muted">no claims</p>
+      }
+    </section>
+    <section aria-labelledby="times-title">
+      <h3 id="times-title">Times and trust</h3>
+      <dl class="facts">
+        <dt>Started</dt>
+        <dd><bt-time [at]="loaded.session.started_at" [relative]="true" /></dd>
+        <dt>Last seen</dt>
+        <dd>{{ lastSeen() }}</dd>
+        @if (loaded.session.state !== 'ended') {
+          <dt>Lease</dt>
+          <dd>
+            until <bt-time [at]="loaded.session.lease_end.at" />, renews with {{ loaded.session.liveness === 'calls' ? 'calls' : 'heartbeats' }}@if (handoffUntil(); as until) {; claims in a handoff follow the handoff instead, until <bt-time [at]="until" />}
+          </dd>
+        } @else if (loaded.session.ended_at; as endedAt) {
+          <dt>Ended</dt>
+          <dd><bt-time [at]="endedAt" [relative]="true" /></dd>
+        }
+        <dt>Trust</dt>
+        <dd>
+          @if (trust(); as trust) {
+            <bt-state-chip [group]="trust.group" [state]="trust.state" [label]="trust.label" />
+          } @else {
+            In the console
+          }
+        </dd>
+      </dl>
+    </section>
+  }
+
+  @if (loaded(); as loaded) {
+    <div sheet-actions class="actions">
+      <a class="btn quiet" routerLink="/trace" [queryParams]="{from: 'session:' + loaded.session.id}">Trace this session</a>
+      @if (canEnd()) {
+        <button type="button" class="btn" (click)="openEnd()">End session…</button>
+      }
+    </div>
+  }
+</bt-sheet>
+
+@if (loaded()) {
+  <bt-reason-dialog
+    #endDialog
+    [heading]="heading()"
+    [lead]="lead()"
+    [reasonLabel]="own() ? 'Note (optional)' : 'Reason (shown to ' + memberName() + ')'"
+    [reasonMin]="own() ? 0 : 10"
+    [shortMessage]="'Write at least 10 characters, so ' + memberName() + ' knows why.'"
+    safeLabel="Keep session"
+    actionLabel="End session"
+    busyLabel="Ending…"
+    [busy]="busy()"
+    [error]="endError()"
+    (confirmed)="confirmEnd($event)"
+  >
+    <ul class="consequences">
+      @for (line of consequences(); track $index) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}

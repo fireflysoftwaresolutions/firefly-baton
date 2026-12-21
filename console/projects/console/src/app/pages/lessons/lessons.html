@@ -1,0 +1,185 @@
+<bt-page-head heading="Lessons to confirm" [answer]="headAnswer()" [busy]="loading()">
+  @if (counts()?.total && !failure()) {
+    <p sub class="sub">Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.</p>
+  }
+</bt-page-head>
+
+@if (missing()) {
+  <section class="panel denied">
+    <p>No project you can see has the key <code>{{ key() }}</code>. It may be visible to its team only: ask its lead, or an admin, for access.</p>
+  </section>
+} @else if (failure()?.status === 403) {
+  <section class="panel denied"><p>{{ projectName() }} is visible to its team only. Ask its lead, or an admin, for access.</p></section>
+} @else if (failure() && !lessons()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not load the lessons.">
+    Nothing changed: waiting lessons still reach only their authors. The page retries in 10 seconds.
+    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+  </bt-banner>
+} @else {
+  @if (readOnlyRole(); as role) {
+    <bt-banner tone="info" [heading]="'Contributors and maintainers of ' + projectName() + ' confirm lessons.'">
+      As {{ role }} you can read what waits; confirming is not part of your role.
+    </bt-banner>
+  }
+
+  @if (counts(); as counts) {
+    @if (counts.total || filtered()) {
+      <div class="filters">
+        <div class="seg" role="group" aria-label="Written by">
+          <button type="button" [attr.aria-pressed]="current() === 'all'" (click)="setView('all')">All <span class="muted">{{ counts.total.toLocaleString('en-US') }}</span></button>
+          <button type="button" [attr.aria-pressed]="current() === 'agents'" (click)="setView('agents')">
+            Agents <span class="muted">{{ (counts.total - counts.imported).toLocaleString('en-US') }}</span>
+          </button>
+          <button type="button" [attr.aria-pressed]="current() === 'imported'" (click)="setView('imported')">
+            Imported <span class="muted">{{ counts.imported.toLocaleString('en-US') }}</span>
+          </button>
+        </div>
+        <label class="author-filter">
+          <span class="vh">Author</span>
+          <select class="filter" (change)="chooseAuthor($any($event.target).value)">
+            <option value="" [selected]="!author()">Every author</option>
+            @for (option of authorOptions(); track option.id) {
+              <option [value]="option.id" [selected]="option.id === author()">{{ option.name }}</option>
+            }
+          </select>
+        </label>
+        @if (filtered()) {
+          <button type="button" class="btn quiet small" (click)="clearFilters()">Clear filters</button>
+        }
+      </div>
+    }
+  }
+
+  @if (!lessons()) {
+    <section class="panel" aria-label="Loading lessons" aria-busy="true">
+      @for (row of [1, 2, 3]; track row) {
+        <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w80"></span><span class="skel w60"></span></div>
+      }
+    </section>
+  } @else if (!rows().length && !left()) {
+    @if (filtered()) {
+      <bt-empty heading="No lessons match these filters">
+        <p>Lessons that match wait here until someone in {{ projectName() }} confirms them.</p>
+        <button type="button" class="btn" (click)="clearFilters()">Show every waiting lesson</button>
+      </bt-empty>
+    } @else {
+      <bt-empty heading="When lessons wait here">
+        <p>
+          Lessons an agent writes, and lessons imported from someone other than the importer, wait here until a contributor or maintainer of
+          {{ projectName() }} confirms them. Until then they reach only their author’s agents.
+        </p>
+      </bt-empty>
+    }
+  } @else {
+    <section class="panel" [attr.aria-labelledby]="setLine() ? 'set-title' : null" [attr.aria-label]="setLine() ? null : 'Lessons waiting for confirmation'">
+      @if (setLine(); as line) {
+        <div class="setbar">
+          <p class="grow" id="set-title"><b>{{ line.count }}</b>{{ line.rest }}</p>
+          <button type="button" class="btn primary" (click)="openSet()">Confirm all {{ matching()!.toLocaleString('en-US') }}…</button>
+        </div>
+      }
+      <ul class="lessons" role="list">
+        @for (row of rows(); track row.lesson.id) {
+          <li>
+            <article [attr.aria-labelledby]="'by-' + row.lesson.id">
+              <div class="quote">
+                <span class="by" [id]="'by-' + row.lesson.id">{{ row.byLine }}</span>
+                <p class="text" dir="auto">{{ row.lesson.title }}</p>
+                @if (row.lesson.prevention?.text; as prevention) {
+                  <p class="text more" dir="auto">{{ prevention }}</p>
+                }
+              </div>
+              <p class="lmeta">
+                <span class="chip">
+                  <bt-icon [name]="row.lesson.recorded_trust === 'imported' || row.lesson.imported ? 'download' : 'bot'" [size]="14" />
+                  {{ row.lesson.recorded_trust === 'imported' || row.lesson.imported ? 'Imported' : 'Written by an agent' }}
+                </span>
+                <span>
+                  <!-- Each part is an element, so no space appears between a path and the punctuation after it. -->
+                  @for (part of row.anchors; track $index) {
+                    @if (part.code) {
+                      <code>{{ part.text }}</code>
+                    } @else {
+                      <span>{{ part.text }}</span>
+                    }
+                  }
+                </span>
+              </p>
+              <p class="reach" [id]="'reach-' + row.lesson.id">
+                <!-- Each part is an element, so no space appears between a path and the punctuation after it. -->
+                @for (part of row.reach; track $index) {
+                  @if (part.code) {
+                    <code>{{ part.text }}</code>
+                  } @else {
+                    <span>{{ part.text }}</span>
+                  }
+                }
+              </p>
+              @if (rowError()?.id === row.lesson.id) {
+                <p class="row-error" role="alert">{{ rowError()!.text }}</p>
+              }
+              @if (canConfirm() || row.importTotal) {
+                <div class="actions">
+                  @if (canConfirm()) {
+                    <button
+                      type="button"
+                      class="btn"
+                      [attr.aria-describedby]="'reach-' + row.lesson.id"
+                      [disabled]="busy() === row.lesson.id"
+                      (click)="confirmOne(row.lesson)"
+                    >
+                      {{ busy() === row.lesson.id ? 'Confirming…' : 'Confirm lesson' }}
+                    </button>
+                  }
+                  @if (row.importTotal && !(current() === 'imported' && author())) {
+                    <button type="button" class="btn quiet" (click)="seeImport(row.lesson)">See all {{ row.importTotal.toLocaleString('en-US') }} from this import</button>
+                  }
+                </div>
+              }
+            </article>
+          </li>
+        }
+        @if (left()) {
+          <li class="more">
+            <p class="sub">
+              and {{ left().toLocaleString('en-US') }} more.
+              <button type="button" class="btn quiet" [disabled]="busy() === 'more'" (click)="more()">
+                {{ busy() === 'more' ? 'Loading…' : 'Show ' + (left() < 50 ? left() : 50) + ' more' }}
+              </button>
+            </p>
+            @if (moreFailed()) {
+              <p class="row-error" role="alert">baton did not answer, so no more lessons loaded. Try again in a moment.</p>
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+}
+
+@if (canConfirm()) {
+  <bt-reason-dialog
+    #setDialog
+    [heading]="setHeading()"
+    [reasonMin]="0"
+    tone="primary"
+    safeLabel="Keep them waiting"
+    [actionLabel]="'Confirm ' + count(setCount(), 'lesson')"
+    busyLabel="Confirming…"
+    [busy]="busy() === 'set'"
+    [error]="setError()"
+    [notice]="setNotice()"
+    (confirmed)="confirmSet()"
+  >
+    <ul class="consequences">
+      <li>
+        The agents of everyone in {{ projectName() }}{{ teamSize() ? ' (' + count(teamSize()!, 'person', 'people') + ')' : '' }} get each lesson when their work matches
+        its anchors.
+      </li>
+      <li>Each keeps its author, and the journal records you as the one who confirmed it.</li>
+      @if (setPlaceholder(); as placeholder) {
+        <li>Merging {{ placeholder }} into a member later changes the author they show, not their confirmation.</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}

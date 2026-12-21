@@ -1,0 +1,14 @@
+h3 {
+  font: var(--type-label);
+  color: var(--muted);
+  margin-bottom: var(--space-2);
+}
+.claims {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.claims > li {
+  max-width: 100%;
+  min-width: 0;
+}

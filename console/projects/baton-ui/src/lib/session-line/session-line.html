@@ -1,0 +1,34 @@
+<button type="button" class="session" [attr.data-state]="state()" (click)="openSession.emit(session())">
+  <span class="state"><span class="dot" aria-hidden="true"></span><span>{{ stateLabel() }}<span class="vh">,</span></span></span>
+  <span class="agent"><bt-icon [name]="icon()" /><span class="clip">{{ where() }}<span class="vh">,</span></span></span>
+  @if (session().branch; as branch) {
+    <span class="branch"><bt-icon name="git-branch" /><span class="clip"><code>{{ branch }}</code><span class="vh">,</span></span></span>
+  } @else {
+    <!-- Work that is not code has no branch: the slot stays for alignment and says nothing (console.md, a project without a repository). -->
+    <span class="branch" aria-hidden="true"></span>
+  }
+  <span class="doing" [class.quiet]="doing().quiet">
+    {{ doing().text }}
+    @if (done(); as done) {
+      <span class="done"> · Done: {{ done }}</span>
+    }
+  </span>
+  @if (staleNote(); as note) {
+    <span class="note warn"><bt-icon name="triangle-alert" />{{ note }}</span>
+  }
+  @if (hooksOff()) {
+    <span class="note warn"><bt-icon name="triangle-alert" />hooks off: edits are not checked</span>
+  }
+  @if (adviseOnly()) {
+    <span class="note warn"><bt-icon name="triangle-alert" />warnings only (no runner identity)</span>
+  }
+</button>
+@if (claimsFailed()) {
+  <p class="claims-failed" role="status">Claims could not load. <button type="button" class="btn quiet small" (click)="retryClaims.emit()">Retry</button></p>
+} @else if (claims().length) {
+  <ul class="claims" aria-label="Claims of this session">
+    @for (claim of claims(); track claim.id) {
+      <li><bt-claim-bar [claim]="claim" [holders]="holdersOf()(claim)" [handoff]="handoffOf()(claim)" (open)="openClaim.emit($event)" /></li>
+    }
+  </ul>
+}

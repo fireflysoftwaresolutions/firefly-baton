@@ -1,0 +1,68 @@
+<div class="outline">
+  <ng-container *ngTemplateOutlet="nodeTemplate; context: {$implicit: root(), start: true}" />
+</div>
+
+<ng-template #nodeTemplate let-entry let-start="start">
+  <div class="tnode" [class.start]="start" [class.restricted]="entry.node.restricted" [attr.data-key]="entry.key" [id]="anchor(entry.node.ref)" tabindex="-1">
+    @if (entry.relation) {
+      <span class="rel">{{ entry.relation }}<span class="vh">,</span></span>
+    }
+    <span class="what">
+      <span class="type">{{ typeWord(entry.node.type) }}</span><span class="vh">,</span>
+      <span class="label" dir="auto">{{ entry.node.label }}</span>
+    </span>
+    <span class="vh">, </span>
+    <span class="chips">
+      @if (!entry.node.restricted) {
+        @if (chip(entry.node); as state) {
+          <bt-state-chip [group]="state.group" [state]="state.state" [label]="state.label" />
+        }
+        @if (entry.node.unattributed) {
+          <bt-state-chip group="sources" state="unattributed" />
+        } @else if (trust(entry.node); as trust) {
+          <bt-state-chip [group]="trust.group" [state]="trust.state" [label]="trust.label" />
+        }
+      }
+    </span>
+    <span class="node-actions">
+      @if (!start) {
+        <a class="btn quiet small" [href]="traceHref()(entry.node.ref)" (click)="onFollow($event, entry.node.ref)">Trace from here<span class="vh">: {{ entry.node.label }}</span></a>
+      }
+      @if (!entry.node.restricted) {
+        <button type="button" class="btn small" (click)="details.emit(entry.node)">Details<span class="vh">: {{ entry.node.label }}</span></button>
+      }
+    </span>
+  </div>
+  @if (entry.node.restricted && restrictedTemplate(); as restricted) {
+    <div class="restricted-body"><ng-container *ngTemplateOutlet="restricted; context: {$implicit: entry.node}" /></div>
+  }
+  @if (entry.node.unattributed && start) {
+    <p class="note">No session made this record (made outside baton). It counts against journal coverage.</p>
+  }
+  @if (entry.children.length) {
+    <ul>
+      @for (child of entry.children; track child.key) {
+        <li>
+          @switch (child.kind) {
+            @case ('node') {
+              <ng-container *ngTemplateOutlet="nodeTemplate; context: {$implicit: child, start: false}" />
+            }
+            @case ('repeat') {
+              <div class="tnode repeat">
+                <span class="rel">{{ child.relation }}<span class="vh">,</span></span>
+                <span class="what"><span class="type">{{ typeWord(child.node.type) }}</span><span class="vh">,</span> <span class="label" dir="auto">{{ child.node.label }}</span></span>
+                <a class="above" [href]="'#' + anchor(child.node.ref)" (click)="showFirst($event, child)">shown above</a>
+              </div>
+            }
+            @case ('hidden') {
+              <div class="tnode hidden-node">
+                <span class="rel">{{ child.relation }}<span class="vh">,</span></span>
+                <span class="muted">{{ hiddenText(child.count) }}</span>
+              </div>
+            }
+          }
+        </li>
+      }
+    </ul>
+  }
+</ng-template>

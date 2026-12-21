@@ -1,0 +1,117 @@
+.author-filter {
+  display: inline-flex;
+}
+.author-filter select {
+  max-width: 18rem;
+}
+.denied {
+  padding: var(--space-4);
+}
+bt-banner {
+  display: block;
+  margin-bottom: var(--space-4);
+}
+.setbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+}
+.setbar .grow {
+  flex: 1;
+  min-width: min(16rem, 100%);
+}
+.lessons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lessons > li {
+  padding: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+.lessons > li:first-child {
+  border-top: 0;
+}
+article {
+  display: grid;
+  gap: var(--space-2);
+}
+.quote {
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  display: grid;
+  gap: 4px;
+  max-width: var(--layout-reading-max);
+}
+.quote .by {
+  font: var(--type-small);
+  color: var(--muted);
+}
+.quote .text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--type-reading);
+}
+.quote .text.more {
+  font: var(--type-body);
+  color: var(--muted);
+}
+.lmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  font: var(--type-small);
+  color: var(--muted);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--type-caption);
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--radius-xs);
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--sunken);
+  border: 1px solid var(--border);
+}
+.reach {
+  font: var(--type-small);
+  color: var(--text);
+  max-width: 64ch;
+}
+code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+.row-error {
+  font: var(--type-small);
+  color: var(--danger-ink);
+}
+.lessons .actions {
+  justify-content: flex-start;
+}
+.more .sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+@media (max-width: 759.98px) {
+  .setbar .btn {
+    width: 100%;
+  }
+  .lessons .actions .btn {
+    flex: 1 1 auto;
+  }
+}

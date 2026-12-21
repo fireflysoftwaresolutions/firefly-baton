@@ -1,0 +1,64 @@
+import {Component, signal} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {ana, ben, expectNoAxeViolations, holder, lea, spokenText, visibleText} from '../../../testing';
+import type {Attribution as AttributionRecord, HolderSummary} from '../api';
+import {provideFixedClock} from '../time/clock';
+import {AttributionLine} from './attribution';
+
+@Component({imports: [AttributionLine], template: `<bt-attribution [chain]="chain()" [showStart]="start()" />`})
+class Host {
+  readonly chain = signal<AttributionRecord | HolderSummary>(holder(ana));
+  readonly start = signal(false);
+}
+
+async function line(chain: AttributionRecord | HolderSummary, start = false) {
+  const fixture = TestBed.createComponent(Host);
+  fixture.componentInstance.chain.set(chain);
+  fixture.componentInstance.start.set(start);
+  await fixture.whenStable();
+  return {fixture, text: visibleText(fixture.nativeElement)};
+}
+
+const base: AttributionRecord = {
+  member: ana,
+  agent: {id: 'agt_1', host_kind: 'claude_code'},
+  device: {id: 'dev_1', name: 'ana-mbp', kind: 'local'},
+  session: {id: 'ses_1', host_kind: 'claude_code', started_at: '2026-12-21T08:58:00Z'},
+  trust: 'device_hook',
+  at: '2026-12-21T09:02:00Z',
+};
+
+describe('Attribution', () => {
+  beforeEach(() => TestBed.configureTestingModule({providers: provideFixedClock(new Date('2026-12-21T10:42:00+01:00'))}));
+
+  it('names the person, the agent and the device, and the session start when asked', async () => {
+    expect((await line(base)).text).toBe('Ana Ruiz · Claude Code on ana-mbp');
+    expect((await line(base, true)).text).toBe('Ana Ruiz · Claude Code on ana-mbp · session started 09:58');
+  });
+
+  it('writes connectors, cloud sessions and the console in words', async () => {
+    expect((await line({...base, agent: {id: 'a', host_kind: 'claude'}, device: {name: 'Claude', kind: 'connector'}})).text).toBe('Ana Ruiz · Claude (connector)');
+    expect((await line({...base, member: ben, device: {name: 'web', kind: 'cloud'}})).text).toBe('Ben Okafor · Claude Code on the web (cloud)');
+    expect((await line({...base, member: lea, agent: null, device: {name: 'console', kind: 'web_console'}})).text).toBe('Lea Park · in the console');
+  });
+
+  it('names a service account and the member it acts for', async () => {
+    expect((await line({...base, service_account: {id: 'sa_1', name: 'forge'}, on_behalf_of: ana})).text).toBe('forge, for Ana Ruiz');
+  });
+
+  it('says it is the reader’s other session, with its start', async () => {
+    const other = holder(ana, {your_other_session: true, agent: {id: 'a', host_kind: 'codex'}});
+    expect((await line(other)).text).toBe('Your other session · Codex on ana-mbp, started 09:58');
+  });
+
+  it('shows an erased member by the pseudonym the server sends', async () => {
+    expect((await line({...base, member: {id: 'mem_x', display_name: 'Former member 7', former: true}})).text).toBe('Former member 7 · Claude Code on ana-mbp');
+  });
+
+  it('isolates the name for right-to-left text and reads with pauses, not dots', async () => {
+    const {fixture} = await line(base);
+    expect(fixture.nativeElement.querySelector('bdi').textContent).toBe('Ana Ruiz');
+    expect(spokenText(fixture.nativeElement)).toBe('Ana Ruiz, Claude Code on ana-mbp');
+    await expectNoAxeViolations(fixture.nativeElement);
+  });
+});

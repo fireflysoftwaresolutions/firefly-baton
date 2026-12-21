@@ -1,0 +1,148 @@
+import {Component, signal, viewChild} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {userEvent} from 'vitest/browser';
+import {expectNoAxeViolations, visibleText} from '../../../testing';
+import {ReasonDialog, ReasonDialogResult} from './reason-dialog';
+
+@Component({
+  imports: [ReasonDialog],
+  template: `
+    <button type="button" id="opener" (click)="dialog().open()">Break claim…</button>
+    <bt-reason-dialog
+      heading="Break Ana Ruiz’s claim on src/api/**?"
+      warning="Ana’s session is active now (last seen 20 s ago). She may be editing these files."
+      reasonLabel="Reason (shown to Ana and kept in the journal)"
+      shortMessage="Write at least 10 characters, so Ana knows why."
+      [confirmLabel]="confirmLabel()"
+      safeLabel="Keep claim"
+      actionLabel="Break claim"
+      [error]="error()"
+      [needsStepUp]="needsStepUp()"
+      lastSignIn="08:10"
+      provider="Acme ID"
+      [notice]="notice()"
+      (stepUp)="stepUps = stepUps + 1"
+      (confirmed)="results.push($event)"
+      (closed)="closes = closes + 1"
+    >
+      <ul class="consequences"><li>Ben Okafor, 1st waiting, gets <code>src/api/users.py</code>.</li></ul>
+    </bt-reason-dialog>
+  `,
+})
+class Host {
+  readonly dialog = viewChild.required(ReasonDialog);
+  readonly confirmLabel = signal<string | undefined>('Break it even though Ana’s session is active');
+  readonly error = signal<string | null>(null);
+  readonly needsStepUp = signal(false);
+  readonly notice = signal<string | null>(null);
+  readonly results: ReasonDialogResult[] = [];
+  closes = 0;
+  stepUps = 0;
+}
+
+async function openDialog() {
+  const fixture = TestBed.createComponent(Host);
+  await fixture.whenStable();
+  const opener: HTMLButtonElement = fixture.nativeElement.querySelector('#opener');
+  opener.focus();
+  opener.click();
+  await fixture.whenStable();
+  const dialog: HTMLDialogElement = fixture.nativeElement.querySelector('dialog');
+  const action = () => [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Break claim')!;
+  return {fixture, dialog, action, opener};
+}
+
+describe('ReasonDialog', () => {
+  it('opens as a modal titled by its question, focused on the reason field', async () => {
+    const {dialog} = await openDialog();
+    expect(dialog.open).toBe(true);
+    expect(dialog.matches(':modal')).toBe(true);
+    const title = dialog.querySelector('h1')!;
+    expect(dialog.getAttribute('aria-labelledby')).toBe(title.id);
+    expect(document.activeElement).toBe(dialog.querySelector('textarea'));
+    expect(visibleText(dialog.querySelector('.consequences'))).toBe('Ben Okafor, 1st waiting, gets src/api/users.py.');
+  });
+
+  it('enables the action only with a 10-character reason and the box checked, counting as you type', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    const counter = dialog.querySelector('.counter')!;
+    expect(counter.textContent).toBe('10 more characters');
+    expect(action().disabled).toBe(true);
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out');
+    await fixture.whenStable();
+    expect(counter.textContent).toBe('490 left');
+    expect(action().disabled).toBe(true);
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    expect(action().disabled).toBe(false);
+  });
+
+  it('says how to fix a short reason after the field is left', async () => {
+    const {fixture, dialog} = await openDialog();
+    const field = dialog.querySelector('textarea')!;
+    await userEvent.type(field, 'short');
+    field.blur();
+    await fixture.whenStable();
+    expect(visibleText(dialog.querySelector('.error'))).toBe('Write at least 10 characters, so Ana knows why.');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(field.getAttribute('aria-describedby')).toContain(dialog.querySelector('.error')!.id);
+  });
+
+  it('emits the trimmed reason and the confirmation', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    await userEvent.type(dialog.querySelector('textarea')!, '  Ana is out today and Ben needs it.  ');
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    action().click();
+    expect(fixture.componentInstance.results).toEqual([{reason: 'Ana is out today and Ben needs it.', confirmed: true}]);
+  });
+
+  it('shows a refusal in place, above the actions, as an alert', async () => {
+    const {fixture, dialog} = await openDialog();
+    fixture.componentInstance.error.set('Only maintainers of Payments and organization admins can break claims.');
+    await fixture.whenStable();
+    const alert = dialog.querySelector('[role=alert]')!;
+    expect(visibleText(alert)).toBe('Only maintainers of Payments and organization admins can break claims.');
+    expect(alert.nextElementSibling?.classList.contains('actions')).toBe(true);
+  });
+
+  it('closes with the safe button and gives focus back to the opener', async () => {
+    const {fixture, dialog, opener} = await openDialog();
+    [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Keep claim')!.click();
+    expect(dialog.open).toBe(false);
+    await vi.waitFor(() => expect(fixture.componentInstance.closes).toBe(1));
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('asks for a fresh sign-in when the action needs one, keeping what was typed', async () => {
+    const {fixture, dialog, action} = await openDialog();
+    fixture.componentInstance.needsStepUp.set(true);
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it.');
+    await userEvent.click(dialog.querySelector('input[type=checkbox]')!);
+    await fixture.whenStable();
+    action().click();
+    await fixture.whenStable();
+    const panel = dialog.querySelector('.step-up')!;
+    expect(visibleText(panel)).toBe(
+      'Sign in again to confirm it is you baton asks for this before actions that affect other people. Your last sign-in was at 08:10; this needs one from the last 15 minutes. Your reason is kept, and you come back here. Back Sign in with Acme ID',
+    );
+    expect(document.activeElement).toBe(panel.querySelector('h2'));
+    expect(fixture.componentInstance.results).toEqual([]);
+    (panel.querySelectorAll('button')[1] as HTMLButtonElement).click();
+    expect(fixture.componentInstance.stepUps).toBe(1);
+    fixture.componentInstance.needsStepUp.set(false);
+    fixture.componentInstance.notice.set('Signed in again at 10:44. Your reason is kept; check it and break when ready.');
+    fixture.componentInstance.dialog().hideStepUp();
+    await fixture.whenStable();
+    expect(dialog.querySelector('textarea')!.value).toBe('Ana is out today and Ben needs it.');
+    expect(visibleText(dialog.querySelector('.notice'))).toBe('Signed in again at 10:44. Your reason is kept; check it and break when ready.');
+    action().click();
+    expect(fixture.componentInstance.results).toEqual([{reason: 'Ana is out today and Ben needs it.', confirmed: true}]);
+    await expectNoAxeViolations(dialog);
+  });
+
+  it('passes the automated accessibility checks while open', async () => {
+    const {dialog} = await openDialog();
+    await expectNoAxeViolations(dialog);
+  });
+});

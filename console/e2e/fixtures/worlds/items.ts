@@ -1,0 +1,232 @@
+// Work items of Payments at the fixture moment (10:42:05), with their comments, changelog, activities, results and
+// time. Refunds API (T-ihu5cyodam75) is In progress, locked by Ana Ruiz on feat/refunds; Lea Park approved its
+// commit c3d4e5f at 10:38. Test data only.
+import type {
+  AccountingTime,
+  Activity,
+  ChangelogEntry,
+  Comment,
+  Dependency,
+  Label,
+  Result,
+  WorkItem,
+} from '../../../projects/baton-ui/src/lib/api/index.ts';
+import {at, members, ref, type Person} from '../world.ts';
+
+const payments = {id: 'prj_payments', key: 'acme/payments'};
+const author = (person: Person) => ref(person);
+const text = (person: Person, value: string) => ({text: value, author: author(person)});
+const attribution = (person: Person, minutes: number, device = `${person}-mbp`) => ({
+  member: ref(person),
+  agent: {id: `agt_claude_code_${person}`, host_kind: 'claude_code', label: 'Claude Code'},
+  device: {id: `dev_${person}_mbp`, name: device, kind: 'local' as const, platform: 'macOS 15'},
+  session: {id: `ses_${person}_cc`, host_kind: 'claude_code', started_at: at(-44)},
+  trust: 'device_hook' as const,
+  at: at(minutes),
+});
+const inConsole = (person: Person, minutes: number) => ({
+  member: ref(person),
+  agent: null,
+  device: {name: 'console', kind: 'web_console' as const},
+  session: null,
+  trust: 'console' as const,
+  at: at(minutes),
+});
+
+function item(id: string, title: string, extra: Partial<WorkItem>): WorkItem {
+  return {
+    id,
+    type: 'task',
+    project: payments,
+    title,
+    state: 'ready',
+    bucket: 'now',
+    priority: 'normal',
+    criteria: [],
+    allowed_transitions: [],
+    labels: [],
+    watching: false,
+    created_at: '2026-12-01T09:00:00Z',
+    updated_at: at(-60),
+    version: 3,
+    ...extra,
+  };
+}
+
+export const REFUNDS_ITEM = 'T-ihu5cyodam75';
+export const RETRIES = 'T-ihu5d0wbrt12';
+export const PARTIAL = 'T-ihu5d1prtl34';
+
+export interface ItemsWorld {
+  items: WorkItem[];
+  comments: Comment[];
+  changelog: Map<string, ChangelogEntry[]>;
+  dependencies: Dependency[];
+  activities: Activity[];
+  results: Result[];
+  labels: Label[];
+  /** Minutes each person worked on each item, for the time privacy rule. */
+  minutes: Map<string, Partial<Record<Person, number>>>;
+}
+
+export function buildItemsWorld(): ItemsWorld {
+  const items: WorkItem[] = [
+    item(REFUNDS_ITEM, 'Refunds API', {
+      type: 'feature',
+      state: 'in_progress',
+      priority: 'high',
+      assignee: {member: ref('ana')},
+      lock: {claim: 'clm_item_refunds', holder: ref('ana'), linked_branch: 'feat/refunds', lease_end: {at: '2026-12-21T17:02:00Z', seconds_remaining: 26_635}},
+      due_date: '2026-12-23',
+      description: {
+        context: text('ana', 'Refunds are a single 900-line handler that mixes currency rules, webhook delivery and retries.\nSplitting it lets each part be tested and changed alone.'),
+        scope: text('ana', 'The refund API and its handler. The webhook queue is a separate item.'),
+      },
+      criteria: [
+        {text: text('ana', 'Refund amounts keep the original currency (P-ii8hmdz02jjq#R4.3)'), checked: true},
+        {text: text('ana', 'Webhook retries are idempotent'), checked: false},
+      ],
+      estimate_minutes: 360,
+      children_open: 2,
+      blocked_by_open: [],
+      labels: ['refunds', 'api'],
+      initiative: {id: 'ini_refunds', slug: 'refunds-v2'},
+      external_refs: ['github.com/acme/payments/issues/142'],
+      links: [{kind: 'branch', ref: 'feat/refunds'}, {kind: 'plan', ref: 'P-ii8hmdz02jjq'}],
+      allowed_transitions: ['submit', 'block', 'release'],
+      version: 14,
+      updated_at: at(-4),
+    }),
+    item(RETRIES, 'Refund webhook retries', {state: 'blocked', parent: REFUNDS_ITEM, assignee: {member: ref('ben')}, blocked_by_open: ['T-ihu5e4queu11'], labels: ['refunds']}),
+    item(PARTIAL, 'Partial refunds', {state: 'ready', parent: REFUNDS_ITEM, labels: ['refunds']}),
+    item('T-ihu6a2jpyr56', 'Fee rounding for JPY', {type: 'bug', state: 'in_review', assignee: {member: ref('ben')}, due_date: '2026-12-22', labels: ['fees']}),
+    item('T-ihu6b3xpag78', 'Export paging', {
+      state: 'in_progress',
+      assignee: {member: ref('lea')},
+      lock: {claim: 'clm_item_export', holder: ref('lea'), linked_branch: 'feat/export-paging', lease_end: {at: '2026-12-21T17:30:00Z', seconds_remaining: 28_315}},
+      labels: ['api'],
+    }),
+    item('T-ihu5e4queu11', 'Webhook delivery queue', {bucket: 'next', state: 'ready', priority: 'high', assignee: {team: {id: 'team_payments', name: 'Payments'}}}),
+    item('T-ihu7a1stmt22', 'Monthly statement PDF', {bucket: 'next', state: 'backlog', type: 'feature'}),
+    item('T-ihu7b2kkrw33', 'Currency table for KRW', {bucket: 'next', state: 'ready', labels: ['currency']}),
+    item('T-ihu7c3audt44', 'Audit export for refunds', {bucket: 'next', state: 'backlog', type: 'spike'}),
+    item('T-ihu8a1chbk55', 'Chargeback disputes', {bucket: 'later', state: 'backlog', type: 'feature', priority: 'low'}),
+    item('T-ihu8b2ledg66', 'Ledger reconciliation report', {bucket: 'later', state: 'backlog'}),
+    item('T-ihu8c3mult77', 'Multi-currency payouts', {bucket: 'later', state: 'backlog', type: 'feature'}),
+    item('T-ihu5c2cmig90', 'Currency table migration', {bucket: 'now', state: 'done', closed_at: '2026-12-20T15:40:00Z', closed_by: ref('lea'), assignee: {member: ref('ana')}, labels: ['currency']}),
+    item('T-ihu4z9oldf88', 'Remove legacy refund flags', {bucket: 'later', state: 'canceled', closed_at: '2026-12-18T11:00:00Z', closed_by: ref('ana')}),
+  ];
+  const comments: Comment[] = [
+    {
+      id: 'cmt_jpy',
+      item: REFUNDS_ITEM,
+      text: text('ben', 'rounding differs for JPY, @ana-ruiz can you check?'),
+      attribution: inConsole('ben', -(17 * 60 + 2)),
+      mentions: [{member: ref('ana')}],
+      created_at: '2026-12-20T15:40:00Z',
+      deleted: false,
+      version: 1,
+    },
+    {
+      id: 'cmt_minor',
+      item: REFUNDS_ITEM,
+      text: text('ana', '@ben-okafor JPY has no minor unit. The split keeps the original currency, so the fix belongs in fee rounding.'),
+      attribution: inConsole('ana', -97),
+      mentions: [{member: ref('ben')}],
+      created_at: at(-97),
+      deleted: false,
+      version: 1,
+    },
+    {
+      id: 'cmt_approved',
+      item: REFUNDS_ITEM,
+      text: text('lea', 'Approved c3d4e5f against its 2 checks. @payments please read the partial refunds part of the plan.'),
+      attribution: inConsole('lea', -4),
+      mentions: [{team: 'Payments'}],
+      created_at: at(-4),
+      deleted: false,
+      version: 1,
+    },
+  ];
+  const entry = (version: number, minutes: number, person: Person, type: string, change: Record<string, unknown>, reason?: string): ChangelogEntry => ({
+    version,
+    at: at(minutes),
+    attribution: person === 'lea' ? inConsole('lea', minutes) : attribution(person, minutes),
+    type,
+    change: change as never,
+    reason: reason ? text(person, reason) : null,
+    entry: `jre_${REFUNDS_ITEM}_${version}`,
+  });
+  const changelog = new Map<string, ChangelogEntry[]>([
+    [
+      REFUNDS_ITEM,
+      [
+        entry(14, -4, 'lea', 'item.changed', {changed: ['labels']}),
+        entry(12, -44, 'ana', 'item.transitioned', {from: 'ready', to: 'in_progress'}, 'Starting the handler split'),
+        entry(9, -60 * 20, 'lea', 'item.assigned', {changed: ['assignee']}),
+        entry(1, -60 * 24 * 20, 'lea', 'item.created', {}),
+      ],
+    ],
+  ]);
+  const dependencies: Dependency[] = [
+    {blocker: 'T-ihu5c2cmig90', blocked: REFUNDS_ITEM, blocker_state: 'done', created_at: '2026-12-10T09:00:00Z'},
+    {blocker: 'T-ihu5e4queu11', blocked: RETRIES, blocker_state: 'ready', created_at: '2026-12-12T09:00:00Z'},
+  ];
+  const activities: Activity[] = [
+    {id: 'act_split', session: 'ses_ana_cc', item: REFUNDS_ITEM, title: 'Split the refund handler', state: 'succeeded', started_at: at(-44), ended_at: at(-11), active_minutes: 30, results: ['res_c3d4e5f']},
+    {id: 'act_ses_ana_cc', session: 'ses_ana_cc', item: REFUNDS_ITEM, title: 'Write tests', state: 'running', started_at: at(-11)},
+  ];
+  const results: Result[] = [
+    {
+      id: 'res_c3d4e5f',
+      kind: 'commit',
+      natural_key: 'c3d4e5f',
+      source: 'observed',
+      state: 'approved',
+      details: {repository: 'github.com/acme/payments', sha: 'c3d4e5f8a91b', branch: 'feat/refunds', paths_changed: 12},
+      project: 'prj_payments',
+      activity: 'act_split',
+      item: REFUNDS_ITEM,
+      attribution: attribution('ana', -12),
+      unattributed: false,
+      checks: [
+        {id: 'chk_pytest', result: 'res_c3d4e5f', kind: 'tests', command: 'pytest packages/server', outcome: 'passed', output_sha256: '9f2c1e0a', ran_by: attribution('ana', -12), ran_at: at(-12)},
+        {id: 'chk_ruff', result: 'res_c3d4e5f', kind: 'ci', command: 'ruff check .', outcome: 'passed', output_sha256: '1a2b3c4d', ran_by: attribution('ana', -12), ran_at: at(-12)},
+      ],
+      approvals: [
+        {
+          id: 'apr_c3d4e5f',
+          target_kind: 'result',
+          target: 'res_c3d4e5f',
+          verdict: 'approved',
+          evidence: ['chk_pytest', 'chk_ruff'],
+          approver: inConsole('lea', -4),
+          self_approved_single_member: false,
+          created_at: at(-4),
+        },
+      ],
+      recorded_at: at(-12),
+      version: 2,
+    },
+  ];
+  const labels: Label[] = ['api', 'currency', 'fees', 'refunds'].map((name) => ({id: `lbl_${name}`, name}));
+  const minutes = new Map<string, Partial<Record<Person, number>>>([[REFUNDS_ITEM, {ana: 80, ben: 25}]]);
+  return {items, comments, changelog, dependencies, activities, results, labels, minutes};
+}
+
+/** The item total under the privacy rule: totals only with 3 people or more (R36.2). */
+export function itemTime(world: ItemsWorld, item: string): AccountingTime {
+  const people = Object.values(world.minutes.get(item) ?? {});
+  const total = people.reduce((sum, value) => sum + (value ?? 0), 0);
+  const base = {scope: {kind: 'item' as const, id: item}, from: '2026-12-01T00:00:00Z', to: at(0), contributors: people.length};
+  return people.length >= 3 ? {...base, wall_minutes: total, agent_minutes: total} : {...base, suppressed: 'fewer than 3 people'};
+}
+
+/** The reader's own minutes, grouped by item. */
+export function readerTime(world: ItemsWorld, reader: Person): AccountingTime {
+  const groups = [...world.minutes.entries()].filter(([, people]) => people[reader]).map(([key, people]) => ({key, wall_minutes: people[reader] ?? 0, agent_minutes: people[reader] ?? 0}));
+  return {scope: {kind: 'member', id: members[reader].id}, from: '2026-12-01T00:00:00Z', to: at(0), groups};
+}
+
+/** The items of the running fixture server, shared by the route modules that read them. */
+export const itemsState: {world: ItemsWorld; watching: Set<string>} = {world: buildItemsWorld(), watching: new Set()};

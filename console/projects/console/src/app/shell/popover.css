@@ -1,0 +1,33 @@
+/* Panels that open from a header button: native popovers in the top layer, tethered with anchor positioning. */
+.panel-pop {
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-inline, flip-block;
+  inset: auto;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  width: min(360px, calc(100vw - 16px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .panel-pop {
+    opacity: 0;
+    translate: 0 -4px;
+    transition: opacity 0.15s, translate 0.15s, display 0.15s, overlay 0.15s;
+    transition-behavior: allow-discrete;
+  }
+  .panel-pop:popover-open {
+    opacity: 1;
+    translate: 0 0;
+    transition-duration: 0.1s;
+    @starting-style {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+}

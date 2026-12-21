@@ -1,0 +1,65 @@
+import type {Member, MemberMergePreview, Team} from 'baton-ui';
+import {ana, claim, lea, session} from 'baton-ui/testing';
+import {membersAnswer, mergeLines, mergeToast, removeLines, teamAnswer, teamsOf} from './members-model';
+
+const member = (id: string, name: string, extra: Partial<Member> = {}): Member => ({id, kind: 'person', status: 'active', org_role: 'member', display_name: name, version: 1, ...extra});
+const teams: Team[] = [
+  {id: 't1', name: 'Payments', archived: false, version: 1, members: [{member: lea, role: 'lead'}, {member: ana, role: 'member'}]},
+  {id: 't2', name: 'Ledger', archived: false, version: 1, members: [{member: ana, role: 'member'}]},
+];
+
+describe('members model', () => {
+  it('counts active people and teams, and the placeholders waiting to be merged', () => {
+    const all = [member('mem_ana', 'Ana Ruiz'), member('mem_lea', 'Lea Park'), member('p', 'ana@old-mac', {kind: 'placeholder'}), member('x', 'Former member 7', {status: 'erased'})];
+    expect(membersAnswer('Acme', all, teams)).toBe('Acme has 2 members in 2 teams. 1 placeholder from the devkit import waits to be merged.');
+    expect(teamAnswer(teams[0])).toBe('The Payments team has 2 members.');
+    expect(teamsOf(member('mem_ana', 'Ana Ruiz'), teams)).toBe('Payments, Ledger');
+    expect(teamsOf(member('mem_lea', 'Lea Park'), teams)).toBe('Payments (lead)');
+  });
+
+  it('gives git path claims to the successor’s latest coding session, never a chat (F5)', () => {
+    const sessions = [
+      session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'claude', label: 'Claude'}, host_kind: 'claude', device: {id: 'dev_c', name: 'claude.ai', kind: 'connector'}, state: 'active', started_at: '2026-12-21T09:30:00Z'}),
+      session({id: 'old', member: lea, state: 'idle', started_at: '2026-12-21T08:00:00Z'}),
+      session({id: 'new', member: lea, state: 'active', started_at: '2026-12-21T09:00:00Z', device: {id: 'dev_l', name: 'lea-mbp', kind: 'local'}}),
+    ];
+    const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 2, devices: 2, tokens: 3, claims: [claim({}), claim({id: 'b'})], openItems: 3, successorSessions: sessions, parkedUntil: '18:42', project: 'Payments'};
+    expect(removeLines(facts)).toEqual([
+      '2 live sessions end now, and Ana’s 2 devices and 3 tokens stop working within 5 seconds.',
+      'Ana’s 2 claims move to Lea Park’s Claude Code session on lea-mbp with new tokens.',
+      '3 open items assigned to Ana are assigned to Lea Park.',
+      'Ana’s waiting requests and team assignments are removed.',
+      'Ana’s records stay, under the same name. Erasing the personal data is a separate data request.',
+    ]);
+    expect(removeLines({...facts, successorSessions: [sessions[0]]})[1]).toBe('Ana’s 2 claims are parked for Lea Park’s next coding session in Payments, until 18:42.');
+    expect(removeLines({...facts, lockedItems: ['Refunds API'], handoffToSuccessor: true})[1]).toBe(
+      'Ana’s 2 claims move to Lea Park’s Claude Code session on lea-mbp with new tokens, and so does the lock on Refunds API. Ana’s pending handoff to Lea Park is accepted with them.',
+    );
+    expect(removeLines({...facts, claims: [], lockedItems: ['Refunds API']})[1]).toBe('The lock on Refunds API moves to Lea Park.');
+  });
+
+  it('sends claims that are not git paths to the successor’s chat when no coding session is live (D93)', () => {
+    const chat = session({id: 'chat', member: lea, agent: {id: 'agt_c', host_kind: 'claude', label: 'Claude'}, host_kind: 'claude', host_detected: 'claude.ai', device: {id: 'dev_c', name: 'Claude', kind: 'connector'}});
+    const section = claim({id: 'doc', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Plan'], label: 'Rollout/Plan'}, branches: '**'}});
+    const code = claim({id: 'code', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
+    const facts = {member: member('mem_ana', 'Ana Ruiz'), successor: member('mem_lea', 'Lea Park'), liveSessions: 1, devices: 1, tokens: 1, claims: [code, section], openItems: 0, successorSessions: [chat], parkedUntil: '18:42', project: 'Payments'};
+    expect(removeLines(facts).slice(1, 3)).toEqual([
+      'Ana’s claim on Rollout/Plan in rollout.docx moves to Lea Park’s claude.ai chat with a new token.',
+      'Ana’s claim on src/api/users.py is parked for Lea Park’s next coding session in Payments, until 18:42.',
+    ]);
+    expect(removeLines({...facts, successorSessions: []})[1]).toBe(
+      'src/api/users.py is parked for Lea Park’s next coding session in Payments, and Rollout/Plan in rollout.docx for the next session there, a chat or Cowork session included, until 18:42.',
+    );
+  });
+
+  it('counts what a merge attributes, from the preview', () => {
+    const preview: MemberMergePreview = {placeholder: {id: 'p', display_name: 'ana@old-mac'}, into: ana, counts: {imported_records: 1204, items: 312, plans: 0, lessons: 2400, comments: 0, session_lines: 9}};
+    expect(mergeLines(preview)).toEqual([
+      '1,204 imported records, 312 items and 2,400 lessons are attributed to Ana Ruiz from now on.',
+      'The 2,400 lessons keep waiting in Lessons to confirm; merging confirms none of them.',
+      'ana@old-mac leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.',
+      'This cannot be undone.',
+    ]);
+    expect(mergeToast(preview)).toBe('Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons.');
+  });
+});

@@ -1,0 +1,291 @@
+import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {Router, RouterLink} from '@angular/router';
+import {debounceTime, firstValueFrom} from 'rxjs';
+import {
+  Banner,
+  Clock,
+  Empty,
+  InboxItemRow,
+  READER_TIME_ZONE,
+  SHEET_BESIDE_QUERY,
+  Sheet,
+  Time,
+  chipFor,
+  inboxKind,
+  type Handoff,
+  type InboxItem,
+  type Request,
+} from 'baton-ui';
+import {ApiError, BatonApi, toApiError} from '../../core/api';
+import {InboxCount} from '../../core/inbox-count';
+import {LiveStream} from '../../core/live-stream';
+import {ConsoleSession} from '../../core/session';
+import {Shortcuts} from '../../shell/shortcuts';
+import {PageHead} from '../../ui/page-head';
+import {InboxDetail, type InboxSelection, planSubject} from './inbox-detail';
+import {type InboxRowView, type RowFacts, inboxAnswer, isWaiting, sortRows} from './inbox-model';
+
+const RETRY_MS = 10_000;
+const WIDE_QUERY = '(min-width: 1024px)';
+
+type Tab = 'to-you' | 'sent' | 'done';
+
+/** A record the reader sent that still waits on someone, for the Sent by you tab. */
+interface SentRow {
+  readonly id: string;
+  readonly kind: 'handoff' | 'request';
+  readonly label: string;
+  readonly to: string;
+  readonly summary: string;
+  readonly due: string;
+  readonly dueWord: 'due' | 'expires';
+  readonly state: string;
+}
+
+/**
+ * The inbox (console.md): what waits for the reader and whether they can answer it now. Tabs To you, Sent by you and
+ * Done; the list beside the detail on wide screens, the detail in a sheet on narrower ones; j and k move through it.
+ */
+@Component({
+  selector: 'bt-inbox-page',
+  imports: [Banner, Empty, InboxDetail, InboxItemRow, PageHead, RouterLink, Sheet, Time],
+  templateUrl: './inbox.html',
+  styleUrl: './inbox.css',
+  // The rows are plain links (keyboard and middle-click work as links); a plain click opens the item in place.
+  host: {'(click)': 'onListClick($event)'},
+})
+export class InboxPage {
+  /** Route parameter: the open item (inb_…), or a sent handoff (hof_…) or request (req_…). */
+  readonly id = input<string | undefined>(undefined);
+  /** Query parameter: sent or done. */
+  readonly tab = input<string | undefined>(undefined);
+
+  private readonly api = inject(BatonApi);
+  private readonly reader = inject(ConsoleSession);
+  private readonly clock = inject(Clock);
+  private readonly zone = inject(READER_TIME_ZONE);
+  private readonly router = inject(Router);
+  private readonly count = inject(InboxCount);
+  private readonly detail = viewChild(InboxDetail);
+
+  protected readonly items = signal<readonly InboxItem[] | null>(null);
+  protected readonly done = signal<readonly InboxItem[] | null>(null);
+  protected readonly facts = signal<ReadonlyMap<string, RowFacts>>(new Map());
+  protected readonly sent = signal<readonly SentRow[] | null>(null);
+  protected readonly failure = signal<ApiError | null>(null);
+  /** Every item seen on this page, so an item answered here stays open while it moves to Done. */
+  private readonly known = signal<ReadonlyMap<string, InboxItem>>(new Map());
+  protected readonly wide = signal(matchMedia(WIDE_QUERY).matches);
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  protected readonly current = computed<Tab>(() => (this.tab() === 'sent' ? 'sent' : this.tab() === 'done' ? 'done' : 'to-you'));
+  protected readonly rows = computed<InboxRowView[]>(() =>
+    (this.items() ?? []).map((item) => ({item, waiting: isWaiting(item), facts: this.facts().get(item.id) ?? fallbackFacts(item)})),
+  );
+  protected readonly sorted = computed(() => sortRows(this.rows()));
+  protected readonly answer = computed(() => {
+    if (this.failure() && !this.items()) return 'Your inbox could not load.';
+    if (!this.items()) return 'Loading your inbox…';
+    return inboxAnswer(this.sorted().waiting, this.clock.now(), this.zone);
+  });
+  protected readonly selection = computed<InboxSelection | null>(() => {
+    const id = this.id();
+    if (!id) return null;
+    if (id.startsWith('hof_')) return {kind: 'sent-handoff', id};
+    if (id.startsWith('req_')) return {kind: 'sent-request', id};
+    const item = this.known().get(id);
+    return item ? {kind: 'item', item} : null;
+  });
+  protected readonly missing = computed(() => !!this.id() && !!this.items() && !this.selection() && this.done() !== null);
+  /** The ids of the current tab's list, in order, for j and k. */
+  private readonly order = computed<string[]>(() => {
+    switch (this.current()) {
+      case 'sent':
+        return (this.sent() ?? []).map((row) => row.id);
+      case 'done':
+        return (this.done() ?? []).map((item) => item.id);
+      default:
+        return [...this.sorted().waiting, ...this.sorted().information].map((row) => row.item.id);
+    }
+  });
+  protected readonly chip = (kind: string, state: string) => chipFor(kind, state);
+
+  constructor() {
+    const destroy = inject(DestroyRef);
+    void this.load();
+    const live = inject(LiveStream)
+      .on('inbox.', 'handoff.', 'request.', 'decision.', 'result.', 'approval.')
+      .pipe(debounceTime(300))
+      .subscribe(() => void this.load());
+    const media = matchMedia(WIDE_QUERY);
+    const relayout = () => this.wide.set(media.matches);
+    media.addEventListener('change', relayout);
+    const removeKeys = inject(Shortcuts).usePageKeys({j: () => this.step(1), k: () => this.step(-1)});
+    effect(() => {
+      // A link to an item that is no longer open (done) looks in Done.
+      const id = this.id();
+      const loaded = this.items();
+      untracked(() => {
+        if (id?.startsWith('inb_') && loaded && !this.known().has(id) && !this.done()) void this.loadDone();
+      });
+    });
+    effect(() => {
+      // Sent and Done load when the reader opens them.
+      const tab = this.current();
+      untracked(() => {
+        if (tab === 'sent' && !this.sent()) void this.loadSent();
+        if (tab === 'done' && !this.done()) void this.loadDone();
+      });
+    });
+    destroy.onDestroy(() => {
+      live.unsubscribe();
+      media.removeEventListener('change', relayout);
+      removeKeys();
+      if (this.retryTimer) clearTimeout(this.retryTimer);
+    });
+  }
+
+  protected async load(): Promise<void> {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    try {
+      const page = await firstValueFrom(this.api.get('/v1/inbox', {query: {done: false, limit: 200}}));
+      // The rows show once with who and when, already in their order, so nothing moves after they appear.
+      await this.readFacts(page.items);
+      this.items.set(page.items);
+      this.remember(page.items);
+      this.failure.set(null);
+      void this.count.refresh();
+      if (this.sent()) void this.loadSent();
+      if (this.done()) void this.loadDone();
+    } catch (error) {
+      this.failure.set(toApiError(error));
+      this.retryTimer = setTimeout(() => void this.load(), RETRY_MS);
+    }
+  }
+
+  /** Who and when, from the record behind each item, for its row and the answer. */
+  private async readFacts(items: readonly InboxItem[]): Promise<void> {
+    const found = new Map(this.facts());
+    await Promise.all(
+      items.map(async (item) => {
+        try {
+          found.set(item.id, await this.factsOf(item));
+        } catch {
+          found.set(item.id, fallbackFacts(item));
+        }
+      }),
+    );
+    this.facts.set(found);
+  }
+
+  private async factsOf(item: InboxItem): Promise<RowFacts> {
+    switch (item.kind) {
+      case 'handoff': {
+        const handoff = await firstValueFrom(this.api.get('/v1/handoffs/{handoffId}', {path: {handoffId: item.ref}}));
+        return {who: handoff.sender.member?.display_name ?? null, due: handoff.expires_at.at, dueWord: 'expires', label: 'Handoff', noun: 'handoff'};
+      }
+      case 'request': {
+        const request = await firstValueFrom(this.api.get('/v1/requests/{requestId}', {path: {requestId: item.ref}}));
+        const noun = request.kind === 'handoff' ? 'request' : planSubject(request.subject) ? 'plan approval request' : request.kind === 'review' ? 'review request' : request.kind === 'approval' ? 'approval request' : 'question';
+        const label = request.kind === 'handoff' ? 'Handoff request' : planSubject(request.subject) ? 'Plan approval' : request.kind === 'review' ? 'Review request' : request.kind === 'approval' ? 'Approval request' : 'Question';
+        return {who: request.from.member?.display_name ?? null, due: request.due_at, dueWord: 'due', label, noun};
+      }
+      case 'decision': {
+        const decision = await firstValueFrom(this.api.get('/v1/decisions/{decisionId}', {path: {decisionId: item.ref}}));
+        return {who: decision.question.author?.display_name ?? null, due: null, dueWord: 'due', label: 'Decision', noun: 'decision'};
+      }
+      case 'approval': {
+        const result = await firstValueFrom(this.api.get('/v1/results/{resultId}', {path: {resultId: item.ref}}));
+        return {who: result.attribution?.member?.display_name ?? null, due: null, dueWord: 'due', label: 'Approval', noun: 'approval'};
+      }
+      default:
+        return fallbackFacts(item);
+    }
+  }
+
+  private async loadSent(): Promise<void> {
+    try {
+      const [handoffs, requests] = await Promise.all([
+        firstValueFrom(this.api.get('/v1/handoffs', {query: {direction: 'sent', pending: true, limit: 100}})).then((page) => page.items),
+        firstValueFrom(this.api.get('/v1/requests', {query: {direction: 'sent', state: 'open', limit: 100}})).then((page) => page.items),
+      ]);
+      const rows: SentRow[] = [...handoffs.map(sentHandoff), ...requests.map(sentRequest)].sort((a, b) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id));
+      this.sent.set(rows);
+    } catch {
+      this.sent.set([]);
+    }
+  }
+
+  private async loadDone(): Promise<void> {
+    try {
+      const page = await firstValueFrom(this.api.get('/v1/inbox', {query: {done: true, limit: 100}}));
+      // Done holds only what is marked done, whatever else the server's filter lets through.
+      this.remember(page.items);
+      this.done.set([...page.items.filter((item) => !!item.done_at)].sort((a, b) => (b.done_at ?? b.created_at).localeCompare(a.done_at ?? a.created_at)));
+    } catch {
+      this.done.set([]);
+    }
+  }
+
+  private remember(items: readonly InboxItem[]): void {
+    const next = new Map(this.known());
+    for (const item of items) next.set(item.id, item);
+    this.known.set(next);
+  }
+
+  protected href(id: string): string {
+    const tab = this.current();
+    return `/inbox/${encodeURIComponent(id)}${tab === 'to-you' ? '' : `?tab=${tab}`}`;
+  }
+
+  /** Opens list links in place; a modified click still opens a new tab. */
+  protected onListClick(event: MouseEvent): void {
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="/inbox/"]');
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void this.router.navigateByUrl(link.getAttribute('href')!).then(() => queueMicrotask(() => this.detail()?.focusHeading()));
+  }
+
+  protected close(): void {
+    const tab = this.current();
+    void this.router.navigate(['/inbox'], {queryParams: tab === 'to-you' ? {} : {tab}});
+  }
+
+  /** j and k: the next or previous item of the list. */
+  private step(by: 1 | -1): void {
+    const order = this.order();
+    if (!order.length) return;
+    const index = order.indexOf(this.id() ?? '');
+    const next = order[index < 0 ? (by > 0 ? 0 : order.length - 1) : Math.min(order.length - 1, Math.max(0, index + by))];
+    void this.router.navigateByUrl(this.href(next)).then(() => queueMicrotask(() => this.detail()?.focusHeading()));
+  }
+
+  protected onChanged(): void {
+    void this.load();
+  }
+
+  protected readonly sheetQuery = SHEET_BESIDE_QUERY;
+}
+
+function fallbackFacts(item: InboxItem): RowFacts {
+  return {who: null, due: null, dueWord: 'due', label: inboxKind(item.kind).label, noun: item.kind.replace(/_/g, ' ')};
+}
+
+function sentHandoff(handoff: Handoff): SentRow {
+  const to = handoff.receiver.member?.display_name ?? (handoff.receiver.team ? `the ${handoff.receiver.team.name} team` : 'someone');
+  return {
+    id: handoff.id,
+    kind: 'handoff',
+    label: `Handoff to ${to}`,
+    to,
+    summary: `${handoff.claims.length} ${handoff.claims.length === 1 ? 'claim' : 'claims'}${handoff.items.length ? `, ${handoff.items.join(', ')}` : ''}`,
+    due: handoff.expires_at.at,
+    dueWord: 'expires',
+    state: handoff.state,
+  };
+}
+
+function sentRequest(request: Request): SentRow {
+  const to = request.to.member?.display_name ?? request.to.team?.name ?? 'someone';
+  return {id: request.id, kind: 'request', label: `Request to ${to}`, to, summary: request.text.text, due: request.due_at, dueWord: 'due', state: request.state};
+}

@@ -1,0 +1,454 @@
+import {Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
+import {NgTemplateOutlet} from '@angular/common';
+import {firstValueFrom} from 'rxjs';
+import {
+  AuthoredTextBlock,
+  Banner,
+  Clock,
+  Icon,
+  READER_TIME_ZONE,
+  ReasonDialog,
+  type ReasonDialogResult,
+  Sheet,
+  Time,
+  Toasts,
+  absoluteTime,
+  count,
+  problemSentence,
+  problemSlug,
+  type Policy,
+  type PolicyDocument,
+  type Session,
+} from 'baton-ui';
+import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
+import {LiveStream} from '../../core/live-stream';
+import {Projects} from '../../core/projects';
+import {ConsoleSession} from '../../core/session';
+import {PageHead} from '../../ui/page-head';
+import {
+  FIELD_NAMES,
+  NUMBER_FIELDS,
+  POLICY_FIELDS,
+  type PolicyField,
+  changeLine,
+  changeMeaning,
+  changedFields,
+  overridesOf,
+  patternProblem,
+  policyAnswer,
+  reach,
+  unchangedSessions,
+  unsavedSummary,
+  valueWords,
+} from './policy-model';
+import {StepUp} from '../../core/step-up';
+
+type NumberField = keyof typeof NUMBER_FIELDS;
+type PatternField = 'exempt_paths' | 'shared_paths';
+
+const KINDS: {value: PolicyDocument['kinds_needing_claims'][number]; label: string}[] = [
+  {value: 'path', label: 'Paths'},
+  {value: 'item', label: 'Work items'},
+  {value: 'named', label: 'Named resources'},
+  {value: 'doc', label: 'Documents'},
+  {value: 'activity', label: 'Activities'},
+];
+
+/** A copy of a document that edits cannot reach back into. */
+const clone = (document: PolicyDocument): PolicyDocument => JSON.parse(JSON.stringify(document)) as PolicyDocument;
+
+/**
+ * Project policy (console.md): what rules the project follows and what happens if a maintainer changes one. Each
+ * field shows its range, its meaning and whether it is the organization default; changes are reviewed with their
+ * reach and saved with a reason against the version read (If-Match).
+ */
+@Component({
+  selector: 'bt-policy-page',
+  imports: [AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHead, ReasonDialog, Sheet, Time],
+  templateUrl: './policy.html',
+  styleUrl: './policy.css',
+})
+export class PolicyPage {
+  readonly owner = input.required<string>();
+  readonly repo = input.required<string>();
+
+  private readonly api = inject(BatonApi);
+  private readonly projects = inject(Projects);
+  private readonly session = inject(ConsoleSession);
+  private readonly clock = inject(Clock);
+  private readonly zone = inject(READER_TIME_ZONE);
+  private readonly toasts = inject(Toasts);
+  private readonly reviewDialog = viewChild.required<ReasonDialog>('reviewDialog');
+  private readonly leaveDialog = viewChild.required<ElementRef<HTMLDialogElement>>('leaveDialog');
+
+  protected readonly policy = signal<Policy | null>(null);
+  protected readonly defaults = signal<PolicyDocument | null>(null);
+  protected readonly sessions = signal<readonly Session[]>([]);
+  protected readonly memberCount = signal<number | null>(null);
+  protected readonly failure = signal<ApiError | null>(null);
+  protected readonly form = signal<PolicyDocument | null>(null);
+  protected readonly overridden = signal<ReadonlySet<PolicyField>>(new Set());
+  protected readonly touched = signal<ReadonlySet<string>>(new Set());
+  protected readonly patternDrafts = signal<Record<PatternField, string>>({exempt_paths: '', shared_paths: ''});
+  protected readonly patternErrors = signal<Partial<Record<PatternField, string>>>({});
+  protected readonly saving = signal(false);
+  protected readonly saveError = signal<string | null>(null);
+  protected readonly saveNotice = signal<string | null>(null);
+  private readonly stepUp = inject(StepUp);
+  /** A policy change needs a sign-in under 15 minutes old, for maintainers as for admins (ADR 0043). */
+  protected readonly needsFreshSignIn = computed(() => !this.session.freshSignIn());
+  protected readonly lastSignIn = computed(() => {
+    const at = this.session.signedInAt();
+    return at ? absoluteTime(at, this.clock.now(), this.zone) : null;
+  });
+  protected readonly provider = computed(() => this.session.meta()?.auth.identity_provider_name ?? null);
+  protected readonly conflict = signal<{policy: Policy; lines: string[]} | null>(null);
+  protected readonly historyOpen = signal(false);
+  protected readonly versions = signal<readonly Policy[] | null>(null);
+  protected readonly shownVersion = signal<Policy | null>(null);
+  private saveKey = newIdempotencyKey();
+  private leaveResolve: ((leave: boolean) => void) | null = null;
+
+  protected readonly project = computed(() => this.projects.byKey(`${this.owner()}/${this.repo()}`) ?? null);
+  protected readonly projectName = computed(() => this.project()?.name ?? 'this project');
+  protected readonly organization = computed(() => this.session.me()?.organization.name ?? 'your organization');
+  protected readonly canChange = computed(() => this.project()?.your_role === 'maintainer' || this.session.isAdmin());
+  protected readonly archived = computed(() => this.project()?.status === 'archived');
+  protected readonly editable = computed(() => this.canChange() && !this.archived());
+  protected readonly base = computed(() => this.policy()?.effective ?? null);
+  protected readonly changes = computed(() => {
+    const base = this.base();
+    const form = this.form();
+    return base && form ? changedFields(base, form) : [];
+  });
+  protected readonly invalid = computed(() => POLICY_FIELDS.some((field) => field in NUMBER_FIELDS && this.numberError(field as NumberField)));
+  protected readonly answer = computed(() => {
+    if (this.failure()?.status === 403) return `${this.projectName()} is visible to its team only.`;
+    if (this.failure() && !this.policy()) return 'baton could not load the policy.';
+    const policy = this.policy();
+    if (!policy) return 'Loading the policy…';
+    return policyAnswer(this.projectName(), policy.effective);
+  });
+  protected readonly versionLine = computed(() => {
+    const policy = this.policy();
+    if (!policy) return null;
+    const by = policy.created_by?.member?.display_name;
+    const at = absoluteTime(new Date(policy.created_at), this.clock.now(), this.zone);
+    return `version ${policy.version}${by ? ` · ${by}` : ''}, ${at}`;
+  });
+  protected readonly summary = computed(() => {
+    const base = this.base();
+    const form = this.form();
+    return base && form && this.changes().length ? unsavedSummary(this.changes(), base, form, this.projectName()) : null;
+  });
+  protected readonly reviewLabel = computed(() => `Review ${count(this.changes().length, 'change')}`);
+  protected readonly reachLine = computed(() => reach(this.sessions(), this.projectName()));
+  protected readonly reviewLines = computed(() => {
+    const base = this.base();
+    const form = this.form();
+    if (!base || !form) return [];
+    return this.changes().map((field) => ({change: changeLine(field, base, form), meaning: changeMeaning(field, form, this.projectName())}));
+  });
+  protected readonly notChanged = computed(() => unchangedSessions(this.sessions(), this.changes()));
+  protected readonly oneMember = computed(() => {
+    const members = this.memberCount();
+    if (members === null) return null;
+    return members === 1
+      ? `${this.organization()} has 1 member, so this applies.`
+      : `${this.organization()} has ${count(members, 'member')}, so this does not apply.`;
+  });
+
+  protected readonly kinds = KINDS;
+  protected readonly numberFields = Object.keys(NUMBER_FIELDS) as NumberField[];
+  protected readonly patternFields: readonly PatternField[] = ['exempt_paths', 'shared_paths'];
+  protected readonly ranges = NUMBER_FIELDS;
+  protected readonly names = FIELD_NAMES;
+  protected readonly fieldsOf = () => POLICY_FIELDS;
+  protected readonly nameOf = (field: PolicyField) => FIELD_NAMES[field];
+
+  constructor() {
+    effect(() => {
+      const project = this.project();
+      this.projects.follow(`${this.owner()}/${this.repo()}`);
+      if (project) untracked(() => void this.load());
+    });
+    const subscription = inject(LiveStream)
+      .on('policy.')
+      .subscribe(() => {
+        if (!this.changes().length) void this.load();
+      });
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (this.changes().length) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    inject(DestroyRef).onDestroy(() => {
+      subscription.unsubscribe();
+      window.removeEventListener('beforeunload', beforeUnload);
+    });
+  }
+
+  protected async load(): Promise<void> {
+    const project = this.project();
+    if (!project) return;
+    try {
+      const [policy, defaults] = await Promise.all([
+        firstValueFrom(this.api.get('/v1/projects/{projectId}/policy', {path: {projectId: project.id}})),
+        firstValueFrom(this.api.get('/v1/policy-defaults')).catch(() => null),
+      ]);
+      this.policy.set(policy);
+      this.defaults.set(defaults?.effective ?? null);
+      this.form.set(clone(policy.effective));
+      this.overridden.set(new Set(policy.overrides.filter((field): field is PolicyField => (POLICY_FIELDS as readonly string[]).includes(field))));
+      this.failure.set(null);
+      this.conflict.set(null);
+    } catch (error) {
+      this.failure.set(toApiError(error));
+    }
+    void firstValueFrom(this.api.get('/v1/sessions', {query: {project: project.id, live: true, limit: 500}}))
+      .then((page) => this.sessions.set(page.items))
+      .catch(() => this.sessions.set([]));
+    void firstValueFrom(this.api.get('/v1/members', {query: {limit: 500}}))
+      .then((page) => this.memberCount.set(page.items.filter((member) => member.status === 'active').length))
+      .catch(() => this.memberCount.set(null));
+  }
+
+  /** Whether a field is set for the project rather than taken from the organization default. */
+  protected isOverridden(field: PolicyField): boolean {
+    return this.overridden().has(field);
+  }
+
+  /** "Unsaved: was Advise", for a field the reader changed. */
+  protected unsaved(field: PolicyField): string | null {
+    const base = this.base();
+    const form = this.form();
+    if (!base || !form || !this.changes().includes(field)) return null;
+    const was = valueWords(field, base);
+    return `Unsaved: was ${was.charAt(0).toUpperCase()}${was.slice(1)}`;
+  }
+
+  protected set<K extends PolicyField>(field: K, value: PolicyDocument[K]): void {
+    const form = this.form();
+    if (!form) return;
+    this.form.set({...form, [field]: value});
+    this.overridden.update((set) => new Set([...set, field]));
+  }
+
+  protected setApprovers(value: 'maintainers' | 'contributors'): void {
+    const form = this.form();
+    if (form) this.set('approvals', {...form.approvals, plan_approvers: value});
+  }
+
+  protected setAgentApprovals(on: boolean): void {
+    const form = this.form();
+    if (form) this.set('approvals', {...form.approvals, agent_approvals_for: on ? ['*'] : []});
+  }
+
+  protected toggleKind(kind: PolicyDocument['kinds_needing_claims'][number], on: boolean): void {
+    const form = this.form();
+    if (!form) return;
+    const next = on ? [...new Set([...form.kinds_needing_claims, kind])] : form.kinds_needing_claims.filter((one) => one !== kind);
+    this.set('kinds_needing_claims', KINDS.map((one) => one.value).filter((value) => next.includes(value)));
+  }
+
+  protected setNumber(field: NumberField, raw: string): void {
+    const value = Number(raw);
+    this.set(field, (Number.isFinite(value) ? Math.round(value) : NaN) as PolicyDocument[NumberField]);
+  }
+
+  protected touch(name: string): void {
+    this.touched.update((set) => new Set([...set, name]));
+  }
+
+  /** "Lease time is 2 to 60 minutes." when a number is out of its range. */
+  protected numberError(field: NumberField): string | null {
+    const value = this.form()?.[field];
+    const range = NUMBER_FIELDS[field];
+    if (value === undefined) return null;
+    if (!Number.isInteger(value) || value < range.min || value > range.max) {
+      return `${FIELD_NAMES[field]} is ${range.min.toLocaleString('en-US')} to ${range.max.toLocaleString('en-US')} ${range.unit}.`;
+    }
+    return null;
+  }
+
+  protected resetField(field: PolicyField): void {
+    const defaults = this.defaults();
+    const form = this.form();
+    if (!defaults || !form) return;
+    this.form.set({...form, [field]: JSON.parse(JSON.stringify(defaults[field])) as PolicyDocument[PolicyField]});
+    this.overridden.update((set) => {
+      const next = new Set(set);
+      next.delete(field);
+      return next;
+    });
+  }
+
+  protected draft(field: PatternField, value: string): void {
+    this.patternDrafts.update((drafts) => ({...drafts, [field]: value}));
+    if (this.patternErrors()[field]) this.patternErrors.update((errors) => ({...errors, [field]: undefined}));
+  }
+
+  protected checkDraft(field: PatternField): void {
+    const value = this.patternDrafts()[field];
+    if (!value.trim()) return;
+    this.patternErrors.update((errors) => ({...errors, [field]: patternProblem(value) ?? undefined}));
+  }
+
+  protected addPattern(field: PatternField): void {
+    const form = this.form();
+    const value = this.patternDrafts()[field].trim();
+    if (!form) return;
+    const problem = patternProblem(value);
+    if (problem) {
+      this.patternErrors.update((errors) => ({...errors, [field]: problem}));
+      return;
+    }
+    if (!form[field].includes(value)) this.set(field, [...form[field], value]);
+    this.patternDrafts.update((drafts) => ({...drafts, [field]: ''}));
+  }
+
+  protected removePattern(field: PatternField, pattern: string): void {
+    const form = this.form();
+    if (form) this.set(field, form[field].filter((one) => one !== pattern));
+  }
+
+  protected discard(): void {
+    const policy = this.policy();
+    if (!policy) return;
+    this.form.set(clone(policy.effective));
+    this.overridden.set(new Set(policy.overrides.filter((field): field is PolicyField => (POLICY_FIELDS as readonly string[]).includes(field))));
+    this.patternErrors.set({});
+  }
+
+  protected openReview(): void {
+    if (this.invalid()) return;
+    this.saveError.set(null);
+    this.saveNotice.set(null);
+    this.saveKey = newIdempotencyKey();
+    this.reviewDialog().open();
+  }
+
+  protected async save(result: ReasonDialogResult): Promise<void> {
+    const project = this.project();
+    const policy = this.policy();
+    const form = this.form();
+    if (!project || !policy || !form) return;
+    this.saving.set(true);
+    this.saveError.set(null);
+    try {
+      const saved = await firstValueFrom(
+        this.api.put('/v1/projects/{projectId}/policy', {
+          path: {projectId: project.id},
+          body: {document: overridesOf(form, this.overridden()), base_version: policy.version, reason: result.reason},
+          ifMatch: policy.version,
+          idempotencyKey: this.saveKey,
+        }),
+      );
+      this.reviewDialog().close();
+      const version = (saved as Policy | undefined)?.version ?? policy.version + 1;
+      this.toasts.show(`Policy saved as version ${version}.`);
+      await this.load();
+    } catch (error) {
+      const failure = toApiError(error);
+      if (failure.status === 412 || (failure.problem && problemSlug(failure.problem) === 'stale-version')) {
+        this.reviewDialog().close();
+        await this.showConflict();
+        return;
+      }
+      if (failure.problem && problemSlug(failure.problem) === 'recent-sign-in-required') {
+        this.reviewDialog().showStepUp();
+        return;
+      }
+      this.saveError.set(
+        failure.status === 403
+          ? `Only maintainers of ${this.projectName()} and organization admins can change its policy.`
+          : failure.problem
+            ? problemSentence(failure.problem, {project: this.projectName(), organization: this.organization()})
+            : 'baton did not answer, so the policy is unchanged. Try again in a moment.',
+      );
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /** The fresh sign-in in a window, keeping the reason the reader typed (ADR 0024, ADR 0043). */
+  protected async signInAgain(): Promise<void> {
+    const outcome = await this.stepUp.start();
+    if (outcome === 'blocked') {
+      this.saveError.set('Your browser blocked the sign-in window. Allow pop-ups for baton, then press the button again.');
+      return;
+    }
+    const at = this.session.signedInAt();
+    this.saveNotice.set(`Signed in again${at ? ` at ${absoluteTime(at, this.clock.now(), this.zone)}` : ''}. Your reason is kept; check it and save when ready.`);
+    this.reviewDialog().hideStepUp();
+  }
+
+  /** Someone saved a newer version meanwhile: say who and what changed, and offer to keep the reader's edits on it. */
+  private async showConflict(): Promise<void> {
+    const project = this.project();
+    const mine = this.policy();
+    if (!project || !mine) return;
+    try {
+      const current = await firstValueFrom(this.api.get('/v1/projects/{projectId}/policy', {path: {projectId: project.id}}));
+      const lines = changedFields(mine.effective, current.effective).map((field) => changeLine(field, mine.effective, current.effective));
+      this.conflict.set({policy: current, lines});
+    } catch (error) {
+      this.saveError.set(problemSentence(toApiError(error).problem ?? {type: 'stale-version', title: '', status: 412}));
+    }
+  }
+
+  protected conflictHeading(): string {
+    const conflict = this.conflict();
+    if (!conflict) return '';
+    const by = conflict.policy.created_by?.member?.display_name ?? 'Someone';
+    const first = by.split(' ')[0];
+    return `${by} saved version ${conflict.policy.version} while you were editing. Review ${first}’s changes, then apply yours again.`;
+  }
+
+  /** Takes the newer version as the base and applies the reader's changed fields on top of it. */
+  protected rebase(): void {
+    const conflict = this.conflict();
+    const form = this.form();
+    const mine = this.policy();
+    if (!conflict || !form || !mine) return;
+    const edits = changedFields(mine.effective, form);
+    const next = clone(conflict.policy.effective);
+    for (const field of edits) (next as unknown as Record<string, unknown>)[field] = JSON.parse(JSON.stringify(form[field]));
+    this.policy.set(conflict.policy);
+    this.form.set(next);
+    this.overridden.set(new Set([...conflict.policy.overrides.filter((field): field is PolicyField => (POLICY_FIELDS as readonly string[]).includes(field)), ...edits]));
+    this.conflict.set(null);
+  }
+
+  protected async openHistory(): Promise<void> {
+    this.historyOpen.set(true);
+    this.shownVersion.set(null);
+    const project = this.project();
+    if (!project) return;
+    try {
+      const page = await firstValueFrom(this.api.get('/v1/projects/{projectId}/policy/versions', {path: {projectId: project.id}, query: {limit: 100}}));
+      this.versions.set([...page.items].sort((a, b) => b.version - a.version));
+    } catch {
+      this.versions.set([]);
+    }
+  }
+
+  protected versionWords(field: PolicyField, version: Policy): string {
+    return valueWords(field, version.effective);
+  }
+
+  /** The route guard asks before leaving with unsaved changes. */
+  confirmLeave(): Promise<boolean> | boolean {
+    const changes = this.changes().length;
+    if (!changes) return true;
+    this.leaveDialog().nativeElement.showModal();
+    return new Promise((resolve) => (this.leaveResolve = resolve));
+  }
+
+  protected leave(answer: boolean): void {
+    this.leaveDialog().nativeElement.close();
+    this.leaveResolve?.(answer);
+    this.leaveResolve = null;
+  }
+
+  protected readonly count = count;
+}

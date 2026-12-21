@@ -1,0 +1,181 @@
+<bt-page-head heading="Data requests" [answer]="answer()" [busy]="!requests() && !failure()" [live]="false">
+  <p sub class="sub">Your data in {{ organization() }}: your profile, your devices, the text you wrote, and the records of your work.</p>
+</bt-page-head>
+
+@if (failure() && !requests()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not load your data requests.">
+    Nothing you asked for is lost; the page retries in 10 seconds.
+    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+  </bt-banner>
+} @else if (!requests()) {
+  <section class="panel" aria-label="Loading your data requests" aria-busy="true">
+    @for (row of [1, 2]; track row) {
+      <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w60"></span></div>
+    }
+  </section>
+} @else {
+  <section class="panel ask" aria-labelledby="ask-title">
+    <h2 id="ask-title" class="vh">What you can ask for</h2>
+    <div class="ask-row">
+      <button type="button" class="btn" [disabled]="exportBusy() || busy() === 'export'" (click)="askForCopy()">
+        <bt-icon name="download" /> Download a copy of my data
+      </button>
+      <span class="hint">Ready within 1 hour, as JSON.</span>
+    </div>
+    <div class="ask-row">
+      <button type="button" class="btn" [disabled]="erasureOpen()" (click)="openErasure()"><bt-icon name="user-x" /> Ask to erase my personal data…</button>
+      <span class="hint">{{ erasureOpen() ? 'You asked already; it is below.' : 'An admin approves it; done within 30 days.' }}</span>
+    </div>
+    @if (pageError(); as error) {
+      <p class="error-line" role="alert">{{ error }}</p>
+    }
+  </section>
+
+  <section class="section" aria-labelledby="own-title">
+    <h2 id="own-title" class="section-title">Your requests</h2>
+    @if (own().length) {
+      <ul class="panel requests">
+        @for (request of own(); track request.id) {
+          <li class="request">
+            <div class="what">
+              <span class="kind">{{ kindWord(request) }}</span>
+              @if (chip(request); as state) {
+                <bt-state-chip [group]="state.group" [state]="state.state" />
+              }
+            </div>
+            <div class="when">
+              requested <bt-time [at]="request.created_at" />
+              @if (request.kind === 'export' && request.completed_at; as done) {
+                · ready <bt-time [at]="done" />
+              } @else if (request.state !== 'completed' && request.state !== 'refused') {
+                · due <bt-time [at]="request.due_at" />
+              }
+            </div>
+            @if (request.kind === 'export') {
+              @switch (rowStatus(request).kind) {
+                @case ('ready') {
+                  <div class="act">
+                    <button type="button" class="btn primary" [disabled]="busy() === request.id" (click)="download(request)">
+                      <bt-icon name="download" /> {{ busy() === request.id ? 'Downloading…' : 'Download once' }}
+                    </button>
+                    @if (untilOf(request); as until) {
+                      <span class="hint">{{ note(until) }}</span>
+                    }
+                  </div>
+                }
+                @case ('preparing') {
+                  <p class="line">Preparing your copy. It is ready within 1 hour; you get an inbox notice.</p>
+                }
+                @case ('downloaded') {
+                  <div class="act">
+                    <p class="line">Downloaded {{ time(request.downloaded_at!) }}. baton deleted its copy; ask for a new one any time.</p>
+                    <button type="button" class="btn" [disabled]="busy() === 'export'" (click)="askForCopy()">Ask for a new copy</button>
+                  </div>
+                }
+                @case ('lapsed') {
+                  <div class="act">
+                    <p class="line">Your copy was not downloaded within 24 hours, so baton deleted it. Ask for a new one.</p>
+                    <button type="button" class="btn" [disabled]="busy() === 'export'" (click)="askForCopy()">Ask for a new copy</button>
+                  </div>
+                }
+                @case ('refused') {
+                  <p class="line">This request was refused.</p>
+                }
+              }
+            } @else if (request.state === 'requested') {
+              <p class="line">An admin approves it. When it runs, your membership ends.</p>
+            } @else if (request.state === 'refused') {
+              <p class="line">An admin refused it; the reason is in your inbox.</p>
+            }
+            @if (rowError()?.id === request.id) {
+              <p class="error-line" role="alert">{{ rowError()!.text }}</p>
+            }
+          </li>
+        }
+      </ul>
+    } @else {
+      <div class="panel">
+        <bt-empty heading="Ask for your data any time">
+          <p>A copy holds your profile, your devices, the text you wrote and the records of your work, as one JSON file you download once.</p>
+        </bt-empty>
+      </div>
+    }
+  </section>
+
+  @if (session.isAdmin()) {
+    <section class="section" aria-labelledby="approve-title">
+      <h2 id="approve-title" class="section-title">Requests to approve ({{ approvals().length }})</h2>
+      @if (approvals().length) {
+        <ul class="panel requests">
+          @for (request of approvals(); track request.id) {
+            <li class="request">
+              <div class="what"><span class="kind">Erasure for <bdi>{{ request.member.display_name }}</bdi></span></div>
+              <div class="when">requested <bt-time [at]="request.created_at" /> · due <bt-time [at]="request.due_at" /></div>
+              <div class="act">
+                <button type="button" class="btn" (click)="openDecision(request, true)">Approve…</button>
+                <button type="button" class="btn" (click)="openDecision(request, false)">Refuse…</button>
+              </div>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="muted none">No erasure waits for an admin.</p>
+      }
+    </section>
+  }
+}
+
+<bt-reason-dialog
+  #erasureDialog
+  heading="Ask to erase your personal data?"
+  reasonLabel="Reason (optional, shown to the admins)"
+  [reasonMin]="0"
+  [reasonMax]="2000"
+  safeLabel="Keep my data"
+  actionLabel="Ask to erase my data"
+  busyLabel="Sending…"
+  [busy]="busy() === 'erasure'"
+  [error]="dialogError()"
+  (confirmed)="askErasure($event)"
+>
+  <ul class="consequences">
+    <li>Your name, email, sign-in identity and device names are replaced by a pseudonym such as Former member 7, and the text you wrote is deleted.</li>
+    <li>The journal keeps its records and still verifies.</li>
+    <li>This cannot be undone. Your membership ends when it runs.</li>
+  </ul>
+</bt-reason-dialog>
+
+<bt-reason-dialog
+  #approveDialog
+  [heading]="deciding() ? (deciding()!.approve ? 'Approve the erasure for ' : 'Refuse the erasure for ') + deciding()!.request.member.display_name + '?' : 'Erasure'"
+  [reasonLabel]="deciding()?.approve ? 'Note (optional, kept in the organization journal)' : 'Reason (shown to ' + (deciding()?.request?.member?.display_name ?? 'the member') + ')'"
+  [reasonMin]="deciding()?.approve ? 0 : 10"
+  [reasonMax]="2000"
+  [shortMessage]="'Write at least 10 characters, so ' + (deciding()?.request?.member?.display_name ?? 'the member') + ' knows why.'"
+  safeLabel="Keep the request"
+  [actionLabel]="deciding()?.approve ? 'Approve erasure' : 'Refuse erasure'"
+  [tone]="deciding()?.approve ? 'danger' : 'primary'"
+  busyLabel="Saving…"
+  [busy]="busy() === 'decision'"
+  [error]="dialogError()"
+  [notice]="dialogNotice()"
+  [needsStepUp]="!session.freshForAdmin()"
+  [lastSignIn]="lastSignIn()"
+  [provider]="provider()"
+  (stepUp)="signInAgain()"
+  (confirmed)="decide($event)"
+>
+  @if (deciding(); as deciding) {
+    <ul class="consequences">
+      @if (deciding.approve) {
+        <li>Erasure runs after the {{ retention() }}-month retention the security purpose needs, or at once if no hold applies.</li>
+        @if (legalHold()) {
+          <li>{{ organization() }} has a legal hold: erasure waits until it is lifted.</li>
+        }
+        <li>{{ deciding.request.member.display_name }}’s name, email, sign-in identity and device names become a pseudonym, and the text they wrote is deleted. This cannot be undone.</li>
+      } @else {
+        <li>Nothing is erased. {{ deciding.request.member.display_name }} is told in the inbox, with your reason, and may ask again.</li>
+      }
+    </ul>
+  }
+</bt-reason-dialog>

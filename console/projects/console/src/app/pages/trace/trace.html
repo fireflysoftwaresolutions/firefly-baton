@@ -1,0 +1,164 @@
+<bt-page-head heading="Trace" [answer]="answer()" [busy]="loading() && !page()" [live]="false" />
+
+<form #form class="start panel" aria-label="Trace from" (submit)="submit($event, form)">
+  <div class="field grow">
+    <label for="trace-start">Start from</label>
+    <div class="start-row">
+      <input id="trace-start" name="start" type="search" autocomplete="off" aria-describedby="trace-hint" [value]="typed()" (input)="typed.set($any($event.target).value)" />
+      <button type="submit" class="btn primary" [disabled]="!typed().trim()">Trace</button>
+    </div>
+    <span class="hint" id="trace-hint">A commit SHA, a path, a work item id (T-…), a requirement (P-…#R4.3), a session (ses_…) or a release tag.</span>
+  </div>
+  <fieldset class="direction">
+    <legend>Direction</legend>
+    <div class="seg radios">
+      @for (choice of [['up', 'Back to the cause'], ['down', 'Forward to results'], ['both', 'Both']]; track choice[0]) {
+        <label>
+          <input type="radio" name="direction" [value]="choice[0]" [checked]="way() === choice[0]" />
+          <span>{{ choice[1] }}</span>
+        </label>
+      }
+    </div>
+  </fieldset>
+  <label class="field links">Links to follow
+    <select name="hops" [value]="links()">
+      @for (value of [1, 2, 3, 4, 5]; track value) {
+        <option [value]="value" [selected]="value === links()">{{ value }}</option>
+      }
+    </select>
+  </label>
+</form>
+
+@if (!startRef()) {
+  <section class="panel">
+    <bt-empty heading="Where a trace can start">
+      <p>Start from a commit, a path, an item, a requirement, a session, or a release. Each step back names the activity, the work item, the plan, the session, and the person and agent behind it.</p>
+    </bt-empty>
+  </section>
+} @else if (denied()) {
+  <section class="panel">
+    <bt-empty heading="This record is in a project you cannot see">
+      <p>Ask its project’s lead, or an admin, for access. Projects you can see are in the project switcher.</p>
+    </bt-empty>
+  </section>
+} @else if (notFound()) {
+  <section class="panel">
+    <bt-empty heading="Try another start">
+      <p>baton traces commits its git hooks saw, items, plans and their requirements, sessions and releases. The work item a commit belongs to is a good place to start.</p>
+    </bt-empty>
+  </section>
+} @else if (failure() && !page()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not walk this trace.">
+    <button actions type="button" class="btn" (click)="retry()">Try again</button>
+  </bt-banner>
+} @else if (loading() && !page()) {
+  <section class="panel outline-panel" aria-label="Tracing" aria-busy="true">
+    @for (row of [1, 2, 3]; track row) {
+      <div class="skel-row" aria-hidden="true"><span class="skel w25"></span><span class="skel w60"></span></div>
+    }
+  </section>
+} @else if (page(); as page) {
+  <section class="panel outline-panel" aria-label="The trace">
+    <bt-trace-outline [page]="page" [direction]="way()" [maxDepth]="links()" [traceHref]="hrefFor" (follow)="follow($event)" (details)="openDetails($event)">
+      <ng-template #restricted let-node>
+        @if (canReadOlder() && time.active()) {
+          <p class="muted">No actions while you look at {{ time.moment() }}. <button type="button" class="btn small" (click)="time.backToNow()">Back to now</button></p>
+        } @else if (canReadOlder()) {
+          @if (opened().get(node.ref); as open) {
+            <p class="opened">Opened: {{ sessionTitle(open.session) }}. <button type="button" class="btn quiet small" (click)="openDetails(node)">Details</button></p>
+          } @else {
+            <form class="reason" (submit)="openSession($event, node)">
+              @if (knownReason(node)) {
+                <p class="muted">{{ reasonNote(node) }}</p>
+              } @else {
+                <label class="field" [for]="'reason-' + refId(node.ref)">{{ reasonQuestion(node) }}
+                  <textarea
+                    [id]="'reason-' + refId(node.ref)"
+                    maxlength="500"
+                    [attr.aria-describedby]="'reason-note-' + refId(node.ref) + (reasonError(node) ? ' reason-error-' + refId(node.ref) : '')"
+                    [attr.aria-invalid]="reasonError(node) ? true : null"
+                    [value]="draft(node)"
+                    (input)="setDraft(node, $any($event.target).value)"
+                  ></textarea>
+                </label>
+                <span class="counter">{{ draftLeft(node) }}</span>
+                <p class="muted" [id]="'reason-note-' + refId(node.ref)">{{ reasonNote(node) }}</p>
+              }
+              @if (reasonError(node); as error) {
+                <p class="error-line" role="alert" [id]="'reason-error-' + refId(node.ref)">{{ error }}</p>
+              }
+              <div class="reason-actions"><button type="submit" class="btn" [disabled]="opening() === node.ref">{{ opening() === node.ref ? 'Opening…' : 'Open the session' }}</button></div>
+            </form>
+          }
+        } @else {
+          <p class="muted">{{ visibleOnly(node) }}</p>
+        }
+      </ng-template>
+    </bt-trace-outline>
+    @if (beyond()) {
+      <p class="beyond"><span>{{ beyondText() }}</span> <button type="button" class="btn small" (click)="followLinks()">{{ followText }}</button></p>
+    }
+    @if (page.next_cursor) {
+      <p class="beyond">
+        <button type="button" class="btn small" [disabled]="loadingMore()" (click)="more()">{{ loadingMore() ? 'Loading more links…' : 'Show more links' }}</button>
+      </p>
+    }
+  </section>
+}
+
+<bt-sheet [open]="!!detailNode()" (closed)="closeDetails()">
+  <span sheet-title>{{ detailNode() ? typeWord(detailNode()!.type) + ' ' + detailNode()!.label : 'Details' }}</span>
+  @if (detailNode(); as node) {
+    @if (chip(node); as state) {
+      <span sheet-chips><bt-state-chip [group]="state.group" [state]="state.state" [label]="state.label" /></span>
+    }
+    @if (detailOpened(); as open) {
+      <dl class="facts">
+        <dt>Session</dt>
+        <dd>{{ sessionTitle(open.session) }}</dd>
+        <dt>Started</dt>
+        <dd><bt-time [at]="open.session.started_at" [relative]="true" /></dd>
+        @if (open.session.ended_at; as ended) {
+          <dt>Ended</dt>
+          <dd><bt-time [at]="ended" [relative]="true" /></dd>
+        }
+        @if (open.session.branch; as branch) {
+          <dt>Branch</dt>
+          <dd><code>{{ branch }}</code></dd>
+        }
+      </dl>
+      <p class="muted">Your read and its reason are in {{ organization() }}’s journal.</p>
+    } @else {
+      <dl class="facts">
+        <dt>Record</dt>
+        <dd>{{ typeWord(node.type) }}</dd>
+        @if (node.attribution; as chain) {
+          <dt>By</dt>
+          <dd><bt-attribution [chain]="chain" /></dd>
+          <dt>Time</dt>
+          <dd><bt-time [at]="chain.at" [relative]="true" /></dd>
+        } @else if (node.unattributed) {
+          <dt>By</dt>
+          <dd>No session made this record (made outside baton). It counts against journal coverage.</dd>
+        }
+        @if (trust(node); as trust) {
+          <dt>Trust</dt>
+          <dd><bt-state-chip [group]="trust.group" [state]="trust.state" [label]="trust.label" /></dd>
+        }
+      </dl>
+      @if (node.attribution?.trust === 'imported') {
+        <p class="muted">From the devkit import: it keeps the history devkit had, and no baton hook saw it happen.</p>
+      }
+      @if (node.attribution?.trust === 'replayed') {
+        <p class="muted">Recorded on the device during an outage and sent when baton answered again. Its time is the device’s.</p>
+      }
+    }
+    <section aria-labelledby="ref-title">
+      <h3 id="ref-title" class="label">Reference</h3>
+      <bt-command [command]="node.ref" />
+    </section>
+    <div class="actions">
+      <a class="btn" routerLink="/trace" [queryParams]="{from: node.ref, direction: way() === 'both' ? null : way(), hops: links() === 3 ? null : links(), as_of: asOf()}">Trace from here</a>
+    </div>
+  }
+</bt-sheet>

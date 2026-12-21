@@ -1,0 +1,388 @@
+@if (failure(); as failure) {
+  <bt-banner tone="danger" live="alert">
+    {{ failure.status === 404 ? 'This no longer exists, or you cannot see it.' : 'baton could not load this item. Try again in a moment.' }}
+  </bt-banner>
+} @else if (loaded(); as loaded) {
+  @switch (loaded.kind) {
+    @case ('handoff') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head">
+          <h2 #heading id="detail-title" tabindex="-1">
+            {{ loaded.mine ? 'Handoff from ' + senderName() : 'Your handoff to ' + receiverName() }}
+          </h2>
+          @if (chip('handoff', loaded.handoff.state); as state) {
+            <bt-state-chip [group]="state.group" [state]="state.state" />
+          }
+        </div>
+        <p class="sub">
+          @if (loaded.handoff.receiver.team) {
+            To the {{ loaded.handoff.receiver.team.name }} team. The first to accept takes it.
+          } @else {
+            To {{ receiverName() }}
+          }
+          · sent <bt-time [at]="loaded.handoff.created_at" /> · expires <bt-time [at]="loaded.handoff.expires_at.at" [relative]="true" />
+          @if (loaded.mine && loaded.handoff.state === 'acknowledged') {
+            . {{ firstName(senderName()) }} sees that you opened it.
+          }
+        </p>
+        @if (loaded.handoff.state === 'expired') {
+          <bt-banner tone="info">This handoff expired at {{ time(loaded.handoff.expires_at.at) }}. Its claims went back to {{ senderName() }}.</bt-banner>
+        } @else if (loaded.handoff.state === 'accepted') {
+          <bt-banner tone="info">
+            {{ loaded.handoff.decided_by?.id === readerId() ? 'You' : loaded.handoff.decided_by?.display_name ?? 'Someone' }} accepted it{{ loaded.handoff.decided_at ? ' at ' + time(loaded.handoff.decided_at) : '' }}.
+          </bt-banner>
+        } @else if (loaded.handoff.state === 'declined') {
+          <bt-banner tone="info">{{ loaded.handoff.decided_by?.id === readerId() ? 'You' : loaded.handoff.decided_by?.display_name ?? 'Someone' }} declined it{{ loaded.handoff.decided_at ? ' at ' + time(loaded.handoff.decided_at) : '' }}.</bt-banner>
+        } @else if (loaded.handoff.state === 'withdrawn') {
+          <bt-banner tone="info">{{ loaded.mine ? senderName() + ' withdrew it.' : 'You withdrew it.' }}</bt-banner>
+        }
+        <section aria-labelledby="carries-title">
+          <h3 id="carries-title">It carries</h3>
+          <ul class="carries">
+            @for (title of loaded.items; track $index) {
+              <li class="row"><code>{{ loaded.handoff.items[$index] }}</code> {{ title === loaded.handoff.items[$index] ? '' : title }}</li>
+            }
+            @if (loaded.handoff.claims.length) {
+              <li class="claims">
+                @for (claim of loaded.handoff.claims; track claim.id) {
+                  <bt-claim-bar [claim]="claim" [interactive]="false" [handoff]="carriedBy(loaded.handoff)" />
+                }
+              </li>
+            }
+            @for (run of loaded.runs; track $index) {
+              <li class="row">Run “<bdi>{{ run }}</bdi>”</li>
+            }
+          </ul>
+        </section>
+        @for (section of sections(loaded.handoff); track section.label) {
+          <bt-authored-text [text]="section.text" [caption]="section.label" size="reading" [at]="loaded.handoff.created_at" />
+        }
+        @if (loaded.handoff.evidence.length) {
+          <p class="sub">Evidence: @for (link of loaded.handoff.evidence; track link.ref) {<code>{{ link.ref }}</code>{{ $last ? '' : ', ' }}}</p>
+        }
+        @if (loaded.mine && handoffOpen()) {
+          @if (noLiveSession()) {
+            <section class="where" aria-labelledby="where-title">
+              <h3 id="where-title">Where the claims go</h3>
+              <p>You have no live session in {{ projectName() }}.</p>
+            </section>
+          } @else {
+            <bt-session-pick [choices]="targets().choices" [(chosen)]="target" [project]="projectName()" [claims]="loaded.handoff.claims" [parkedUntil]="parkedUntil()" [maxHoldHours]="loaded.maxHoldHours" />
+          }
+          <p class="outcome" aria-live="polite">{{ outcome() }}</p>
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          <div class="actions">
+            <button type="button" class="btn" (click)="openDecline()">Decline…</button>
+            <button type="button" class="btn primary" [disabled]="busy()" (click)="accept()">{{ busy() ? 'Accepting…' : 'Accept handoff' }}</button>
+          </div>
+        } @else if (!loaded.mine && handoffOpen()) {
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          <div class="actions"><button type="button" class="btn" (click)="openWithdraw()">Withdraw…</button></div>
+        }
+      </section>
+      <bt-reason-dialog
+        #declineDialog
+        [heading]="'Decline ' + possessiveName(senderName()) + ' handoff?'"
+        [reasonLabel]="'Why are you declining? ' + firstName(senderName()) + ' sees this.'"
+        [reasonMax]="2000"
+        [shortMessage]="'Write at least 10 characters, so ' + firstName(senderName()) + ' knows why.'"
+        safeLabel="Keep it"
+        actionLabel="Decline handoff"
+        busyLabel="Declining…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="decline($event)"
+      >
+        <ul class="consequences">
+          @for (line of declineConsequences(); track $index) {
+            <li>{{ line }}</li>
+          }
+        </ul>
+      </bt-reason-dialog>
+      <bt-reason-dialog
+        #withdrawDialog
+        [heading]="'Withdraw your handoff to ' + receiverName() + '?'"
+        safeLabel="Keep it"
+        actionLabel="Withdraw handoff"
+        busyLabel="Withdrawing…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="withdraw()"
+      >
+        <ul class="consequences"><li>The claims come back to your session if it is live; otherwise they are released.</li></ul>
+      </bt-reason-dialog>
+    }
+    @case ('request') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head">
+          <h2 #heading id="detail-title" tabindex="-1">
+            @if (loaded.plan; as plan) {
+              Approve {{ plan.version ? 'version ' + plan.version + ' of ' : '' }}<code>{{ plan.id }}</code>?
+            } @else if (loaded.claim) {
+              {{ loaded.mine ? (loaded.request.from.member?.display_name ?? 'Someone') + ' asks for ' : 'You asked for ' }}<code>{{ claimPattern(loaded.claim) }}</code>
+            } @else {
+              {{ loaded.mine ? (loaded.request.kind === 'review' ? 'Review for you' : 'Question for you') : 'Your request to ' + (loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone') }}
+            }
+          </h2>
+          @if (chip('request', loaded.request.state); as state) {
+            <bt-state-chip [group]="state.group" [state]="state.state" />
+          }
+        </div>
+        <p class="sub">
+          {{ loaded.request.kind === 'handoff' ? 'Handoff request' : loaded.plan ? 'Approval request' : loaded.request.kind === 'review' ? 'Review request' : 'Question' }} ·
+          {{ loaded.mine ? 'from' : 'to' }} <bdi>{{ loaded.mine ? loaded.request.from.member?.display_name ?? 'someone' : loaded.request.to.member?.display_name ?? loaded.request.to.team?.name ?? 'someone' }}</bdi> ·
+          sent <bt-time [at]="loaded.request.created_at" /> · due <bt-time [at]="loaded.request.due_at" [relative]="true" />
+        </p>
+        @if (loaded.claim && loaded.mine) {
+          <p class="sub">You hold the claim{{ loaded.claim.holder.agent || loaded.claim.holder.device ? ' in ' + holderWhere(loaded.claim) : '' }}@if (loaded.claim.lease_end; as lease) {, until <bt-time [at]="lease.at" /> while it renews}.</p>
+        }
+        <bt-authored-text [text]="loaded.request.text" [at]="loaded.request.created_at" />
+        @if (loaded.request.state === 'answered') {
+          <bt-banner tone="info">{{ loaded.request.answered_by?.member?.id === readerId() ? 'You' : loaded.request.answered_by?.member?.display_name ?? 'Someone' }} answered this{{ loaded.request.answered_at ? ' at ' + time(loaded.request.answered_at) : '' }}.</bt-banner>
+          @if (loaded.request.answer; as answer) {
+            <bt-authored-text [text]="answer" [at]="loaded.request.answered_at" caption="Answer" />
+          }
+        } @else if (loaded.request.state === 'expired') {
+          <bt-banner tone="info">This request expired at {{ time(loaded.request.due_at) }}.</bt-banner>
+        } @else if (loaded.request.state === 'declined' || loaded.request.state === 'withdrawn') {
+          <bt-banner tone="info">This request was {{ loaded.request.state }}.</bt-banner>
+        } @else if (loaded.mine) {
+          @if (loaded.plan; as plan) {
+            <bt-banner tone="info" heading="The console does not approve plans yet.">
+              To approve {{ plan.version ? 'version ' + plan.version : 'it' }}, run this in your terminal or ask your agent. It answers this request too.
+            </bt-banner>
+            <bt-command [command]="planCommand(plan)" />
+          }
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          @if (answering()) {
+            <form class="answer-form" (submit)="$event.preventDefault(); sendAnswer()">
+              <label class="field" for="answer-text">
+                Your answer to {{ firstName(loaded.request.from.member?.display_name ?? 'them') }}
+                <span class="hint">{{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees it in the inbox.{{ loaded.claim ? ' The request stays open until you hand it over or decline.' : '' }}</span>
+                <textarea id="answer-text" maxlength="2000" [value]="answerText()" (input)="answerText.set($any($event.target).value)"></textarea>
+              </label>
+              <div class="actions">
+                <button type="button" class="btn quiet" (click)="answering.set(false)">Cancel</button>
+                <button type="submit" class="btn" [disabled]="busy()">Send answer</button>
+              </div>
+            </form>
+          } @else {
+            <div class="actions">
+              @if (loaded.plan; as plan) {
+                <a class="btn quiet" [routerLink]="['/plans', plan.id]">Read {{ plan.version ? 'version ' + plan.version : 'the plan' }}</a>
+              }
+              <button type="button" class="btn" (click)="openRequestDecline()">Decline…</button>
+              @if (!loaded.plan) {
+                <button type="button" class="btn" [class.primary]="!loaded.claim" (click)="startAnswer()">Answer</button>
+              }
+              @if (loaded.claim) {
+                <button type="button" class="btn primary" (click)="openHandOver()">Hand it over…</button>
+              }
+            </div>
+          }
+        } @else {
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          <div class="actions"><button type="button" class="btn" (click)="openWithdraw()">Withdraw…</button></div>
+        }
+      </section>
+      <bt-reason-dialog
+        #requestDeclineDialog
+        [heading]="'Decline ' + possessiveName(loaded.request.from.member?.display_name ?? 'this') + ' request?'"
+        [reasonLabel]="'Why are you declining? ' + firstName(loaded.request.from.member?.display_name ?? 'They') + ' sees this.'"
+        [reasonMax]="2000"
+        safeLabel="Keep it open"
+        actionLabel="Decline request"
+        busyLabel="Declining…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="declineRequest($event)"
+      >
+        <ul class="consequences">
+          @if (loaded.claim) {
+            <li>You keep <code>{{ claimPattern(loaded.claim) }}</code>. {{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
+          } @else {
+            <li>{{ firstName(loaded.request.from.member?.display_name ?? 'They') }} sees your reason in the inbox.</li>
+          }
+        </ul>
+      </bt-reason-dialog>
+      <bt-reason-dialog
+        #withdrawDialog
+        heading="Withdraw your request?"
+        safeLabel="Keep it"
+        actionLabel="Withdraw request"
+        busyLabel="Withdrawing…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="withdraw()"
+      >
+        <ul class="consequences"><li>The request closes; {{ loaded.request.to.member?.display_name ?? 'its receiver' }} no longer sees it waiting.</li></ul>
+      </bt-reason-dialog>
+      @if (loaded.claim) {
+        <bt-reason-dialog
+          #handOverDialog
+          [heading]="'Hand ' + claimPattern(loaded.claim) + ' to ' + (loaded.request.from.member?.display_name ?? 'them') + '?'"
+          [reasonLabel]="'Current state for ' + firstName(loaded.request.from.member?.display_name ?? 'them') + ' (optional)'"
+          [reasonMin]="0"
+          [reasonMax]="20000"
+          safeLabel="Keep it"
+          actionLabel="Hand it over"
+          tone="primary"
+          busyLabel="Handing over…"
+          [busy]="busy()"
+          [error]="dialogError()"
+          (confirmed)="handOver($event)"
+        >
+          <ul class="consequences">
+            @for (line of handOverConsequences(); track $index) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        </bt-reason-dialog>
+      }
+    }
+    @case ('decision') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head">
+          <h2 #heading id="detail-title" tabindex="-1">Decision for you</h2>
+          @if (loaded.decision.state === 'open') {
+            <bt-state-chip group="requests" state="open" />
+          } @else {
+            <bt-state-chip group="requests" state="answered" [label]="loaded.decision.state === 'taken' ? 'Decided' : 'Withdrawn'" />
+          }
+        </div>
+        <p class="sub">
+          Asked by <bdi>{{ loaded.decision.question.author?.display_name ?? 'someone' }}</bdi> · <bt-time [at]="loaded.decision.created_at" />{{ loaded.decision.run ? ' · its run waits on it' : '' }}
+        </p>
+        @if (loaded.decision.state === 'taken') {
+          <bt-banner tone="info">
+            {{ loaded.decision.decided_by?.id === readerId() ? 'You' : loaded.decision.decided_by?.display_name ?? 'Someone' }} decided {{ loaded.decision.chosen }}{{ loaded.decision.decided_at ? ' at ' + time(loaded.decision.decided_at) : '' }}.
+          </bt-banner>
+        } @else if (loaded.decision.state === 'withdrawn') {
+          <bt-banner tone="info">This decision was withdrawn.</bt-banner>
+        } @else {
+          <form class="decide" (submit)="$event.preventDefault(); decide()">
+            <fieldset>
+              <legend><bdi dir="auto">{{ loaded.decision.question.text }}</bdi></legend>
+              @for (option of loaded.decision.options; track option.letter) {
+                <label class="check">
+                  <input type="radio" name="decision-option" [value]="option.letter" [checked]="chosenOption() === option.letter" (change)="chosenOption.set(option.letter)" />
+                  <span><b>{{ option.letter }}.</b> <span dir="auto">{{ option.text }}</span>
+                    @if (option.letter === loaded.decision.recommended) {
+                      <span class="tag recommended">Recommended</span>
+                    }
+                  </span>
+                </label>
+              }
+            </fieldset>
+            @if (actionError(); as error) {
+              <p class="error-line" role="alert">{{ error }}</p>
+            }
+            <div class="actions"><button type="submit" class="btn primary" [disabled]="busy() || !chosenOption()">Decide</button></div>
+          </form>
+        }
+      </section>
+    }
+    @case ('approval') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head">
+          <h2 #heading id="detail-title" tabindex="-1">Approve {{ resultName(loaded.result) }}?</h2>
+          @if (chip('result', loaded.result.state); as state) {
+            <bt-state-chip [group]="state.group" [state]="state.state" />
+          }
+          <bt-state-chip group="sources" [state]="loaded.result.unattributed ? 'unattributed' : loaded.result.source" />
+        </div>
+        @if (loaded.result.attribution; as attribution) {
+          <p class="sub">Produced by <bt-attribution [chain]="attribution" />{{ loaded.result.details.branch ? ' · on ' : '' }}@if (loaded.result.details.branch; as branch) {<code>{{ branch }}</code>}</p>
+        }
+        @if (loaded.result.state === 'approved' || loaded.result.state === 'rejected') {
+          <bt-banner tone="info">This result is {{ loaded.result.state }} already.</bt-banner>
+        } @else {
+          <form class="decide" (submit)="$event.preventDefault(); approve()">
+            <fieldset>
+              <legend>Approve against these checks</legend>
+              @for (check of loaded.result.checks ?? []; track check.id) {
+                <label class="check">
+                  <input type="checkbox" [checked]="evidence().has(check.id)" (change)="toggleEvidence(check.id, $any($event.target).checked)" />
+                  <span><code>{{ check.command }}</code> {{ check.outcome }}{{ check.output_sha256 ? ' · digest ' : '' }}@if (check.output_sha256; as digest) {<code>{{ digest.slice(0, 4) }}…{{ digest.slice(-4) }}</code>} · <bt-time [at]="check.ran_at" /></span>
+                </label>
+              } @empty {
+                <p class="muted">This result has no checks yet, so it cannot be approved against evidence.</p>
+              }
+            </fieldset>
+            @if (actionError(); as error) {
+              <p class="error-line" role="alert">{{ error }}</p>
+            }
+            <div class="actions">
+              <button type="button" class="btn" (click)="openReject()">Reject…</button>
+              <button type="submit" class="btn primary" [disabled]="busy() || !evidence().size">Approve</button>
+            </div>
+          </form>
+        }
+      </section>
+      <bt-reason-dialog
+        #rejectDialog
+        [heading]="'Reject ' + resultName(loaded.result) + '?'"
+        reasonLabel="Why are you rejecting it? The person who produced it sees this."
+        [reasonMax]="2000"
+        safeLabel="Keep it"
+        actionLabel="Reject"
+        busyLabel="Rejecting…"
+        [busy]="busy()"
+        [error]="dialogError()"
+        (confirmed)="reject($event)"
+      >
+        <ul class="consequences"><li>The result is marked rejected, with your reason, in the journal.</li></ul>
+      </bt-reason-dialog>
+    }
+    @case ('team') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head"><h2 #heading id="detail-title" tabindex="-1">{{ loaded.item.kind === 'team_assignment' ? 'Team assignment' : 'Delegated item' }}</h2></div>
+        <p dir="auto">{{ loaded.item.summary }}</p>
+        <p class="sub"><code>{{ loaded.item.ref }}</code> {{ loaded.title ?? '' }}</p>
+        @if (loaded.item.taken_by; as taker) {
+          <bt-banner tone="info">{{ taker.id === readerId() ? 'You took it.' : taker.display_name + ' took it.' }}</bt-banner>
+        } @else if (!loaded.item.done_at) {
+          @if (actionError(); as error) {
+            <p class="error-line" role="alert">{{ error }}</p>
+          }
+          <div class="actions">
+            <a class="btn quiet" [routerLink]="['/items', loaded.item.ref]">Open the item</a>
+            @if (loaded.item.actions.includes('take')) {
+              <button type="button" class="btn primary" [disabled]="busy()" (click)="take()">Take it</button>
+            }
+          </div>
+        }
+      </section>
+    }
+    @case ('notice') {
+      <section class="detail" aria-labelledby="detail-title">
+        <div class="head"><h2 #heading id="detail-title" tabindex="-1">{{ noticeTitle(loaded.item) }}</h2></div>
+        <p dir="auto">{{ loaded.item.summary }}</p>
+        <p class="sub"><bt-time [at]="loaded.item.created_at" [relative]="true" /></p>
+        @if (actionError(); as error) {
+          <p class="error-line" role="alert">{{ error }}</p>
+        }
+        <div class="actions">
+          @if (noticeLink(loaded.item); as link) {
+            <a class="btn quiet" [routerLink]="link.link" [fragment]="link.fragment">{{ link.label }}</a>
+          }
+          @if (!loaded.item.done_at) {
+            <button type="button" class="btn" [disabled]="busy()" (click)="markDone()">Mark done</button>
+          }
+        </div>
+      </section>
+    }
+  }
+} @else {
+  <div class="detail" aria-busy="true" aria-label="Loading the item">
+    <div class="skel-row" aria-hidden="true"><span class="skel w60"></span><span class="skel w80"></span><span class="skel w40"></span></div>
+  </div>
+}

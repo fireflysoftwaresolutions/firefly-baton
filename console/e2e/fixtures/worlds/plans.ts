@@ -1,0 +1,145 @@
+// Plans of Payments at the fixture moment: the Refunds redesign spec (version 5, a draft again after Lea Park
+// approved version 4), a bug fix plan, a superseded plan and a doc. Test data only.
+import type {JournalEntry, Plan, PlanAnchor, PlanRevision} from '../../../projects/baton-ui/src/lib/api/index.ts';
+import {at, ref, type Person} from '../world.ts';
+
+const text = (person: Person, value: string) => ({text: value, author: ref(person)});
+const byConsole = (person: Person, minutes: number) => ({
+  member: ref(person),
+  agent: {id: `agt_claude_code_${person}`, host_kind: 'claude_code', label: 'Claude Code'},
+  device: {id: `dev_${person}_mbp`, name: `${person}-mbp`, kind: 'local' as const, platform: 'macOS 15'},
+  session: {id: `ses_${person}_cc`, host_kind: 'claude_code', started_at: at(-44)},
+  trust: 'device_hook' as const,
+  at: at(minutes),
+});
+
+export const REFUNDS_SPEC = 'P-ii8hmdz02jjq';
+
+const refundsBody = (version: number) => `# Refunds redesign
+
+## Summary
+
+Refunds today run through one 900-line handler. This spec splits it into three services: refund intake, currency
+rules and webhook delivery, so each can be tested and released alone.
+
+## Requirements
+
+- R4 Refunds follow the original payment.
+- R4.3 Refunds keep the original currency, even when the merchant's settlement currency differs.
+- R4.4 A refund never exceeds the captured amount.
+${version >= 5 ? '- R4.5 Partial refunds are allowed, each with its own reason.\n' : ''}
+## Acceptance
+
+- [x] AC-12 Refund amounts keep the original currency in every test currency.
+- [ ] AC-13 Webhook retries are idempotent.
+
+## Currencies
+
+| Currency | Minor unit | Rounding | Settlement | Refund window | Webhook | Owner |
+| --- | --- | --- | --- | --- | --- | --- |
+| EUR | 2 | half even | EUR | 180 days | refund.created | Payments |
+| JPY | 0 | half up, in the original currency, never converted for display | JPY | 180 days | refund.created | Payments |
+| KWD | 3 | half even | USD | 90 days | refund.settled | Ledger |
+
+## Retry rule
+
+\`\`\`text
+retry(refund) = backoff(attempt) with key = refund.id + ":" + attempt, at most 8 attempts over 24 hours
+\`\`\`
+
+See [the webhook guide](https://docs.acme.example/webhooks) for the delivery contract.
+`;
+
+export interface PlansWorld {
+  plans: Plan[];
+  bodies: Map<string, Map<number, string>>;
+  revisions: Map<string, PlanRevision[]>;
+  anchors: Map<string, PlanAnchor[]>;
+  drift: JournalEntry[];
+}
+
+function plan(id: string, title: string, extra: Partial<Plan>): Plan {
+  return {
+    id,
+    kind: 'plan',
+    project: 'prj_payments',
+    title,
+    state: 'draft',
+    version: 1,
+    sha256: `${id.slice(2, 10)}e9a1c2d3f4`,
+    created_at: '2026-12-01T09:00:00Z',
+    updated_at: at(-60),
+    ...extra,
+  };
+}
+
+export function buildPlansWorld(): PlansWorld {
+  const bodies = new Map<string, Map<number, string>>([
+    [REFUNDS_SPEC, new Map([1, 2, 3, 4, 5].map((version): [number, string] => [version, refundsBody(version)]))],
+    ['P-ii8hy6i0cnzb', new Map([[1, '# Fee rounding\n\n## Cause\n\nJPY fees were rounded in EUR before the conversion.\n'], [2, '# Fee rounding\n\n## Cause\n\nJPY fees were rounded in EUR before the conversion.\n\n## Fix\n\n- R1 Round fees in the original currency.\n']])],
+    ['P-ii8j2webhks', new Map([[3, '# Webhooks\n\nReplaced by the Refunds redesign spec.\n']])],
+    ['P-ii8k3archdc', new Map([[2, '# Payments architecture\n\nThe services, their stores and how a payment moves between them.\n\n## Services\n\nIntake, currency rules, webhook delivery.\n']])],
+  ]);
+  const plans: Plan[] = [
+    plan(REFUNDS_SPEC, 'Refunds redesign', {
+      kind: 'spec',
+      state: 'draft',
+      version: 5,
+      sha256: '9a7def9e1c2b3a4d5e6f',
+      approved_version: 4,
+      approved_by: ref('lea'),
+      path_hint: 'plans/2026-12-refunds-redesign.md',
+      body: text('ana', refundsBody(5)),
+      updated_at: at(-82),
+    }),
+    plan('P-ii8hy6i0cnzb', 'Fee rounding', {kind: 'bugfix', state: 'approved', version: 2, approved_version: 2, approved_by: ref('lea'), body: text('ben', bodies.get('P-ii8hy6i0cnzb')!.get(2)!), updated_at: '2026-12-19T15:00:00Z'}),
+    plan('P-ii8j2webhks', 'Webhooks', {state: 'superseded', version: 3, superseded_by: REFUNDS_SPEC, body: text('ben', bodies.get('P-ii8j2webhks')!.get(3)!), updated_at: '2026-12-15T10:00:00Z'}),
+    plan('P-ii8k3archdc', 'Payments architecture', {kind: 'doc', state: null, version: 2, body: text('lea', bodies.get('P-ii8k3archdc')!.get(2)!), updated_at: '2026-12-12T10:00:00Z'}),
+  ];
+  const reasons = ['First draft', 'Requirements for currencies', 'Retry rule', 'Ready for approval', 'Add partial refunds'];
+  const revisions = new Map<string, PlanRevision[]>([
+    [
+      REFUNDS_SPEC,
+      reasons
+        .map((reason, index) => ({
+          version: index + 1,
+          sha256: `${index + 1}a7def9e1c2b3a4d5e6f`,
+          body_changed: true,
+          approval_reset_from: index === 4 ? 4 : null,
+          reason: text(index === 3 ? 'lea' : 'ana', reason),
+          attribution: byConsole(index === 3 ? 'lea' : 'ana', -82 - (4 - index) * 60 * 24),
+          created_at: at(-82 - (4 - index) * 60 * 24),
+        }))
+        .reverse(),
+    ],
+    ['P-ii8hy6i0cnzb', [2, 1].map((version) => ({version, sha256: `${version}b2c3`, body_changed: true, reason: text('ben', version === 2 ? 'The fix' : 'The cause'), attribution: byConsole('ben', -60 * 48), created_at: at(-60 * 48)}))],
+  ]);
+  const anchors = new Map<string, PlanAnchor[]>([
+    [
+      REFUNDS_SPEC,
+      ['R4', 'R4.3', 'R4.4', 'R4.5', 'AC-12', 'AC-13'].map((anchor) => ({anchor, ref: `plan:${REFUNDS_SPEC}#${anchor}`, heading: 'Requirements', first_version: anchor === 'R4.5' ? 5 : 2})),
+    ],
+  ]);
+  const drift: JournalEntry[] = [
+    {
+      id: 'jre_drift_fee',
+      chain: 'chn_payments',
+      seq: 1201,
+      type: 'plan.body_drift_detected',
+      type_version: 1,
+      recorded_at: at(-30),
+      subject: {type: 'plan', id: 'P-ii8hy6i0cnzb'},
+      project: 'prj_payments',
+      attribution: byConsole('ben', -30),
+      payload: {recorded_sha256: '2b2c3', received_sha256: 'ff01'} as never,
+      texts: [],
+      client: {outage: false},
+      prev_hash: 'a1',
+      hash: 'b2',
+    },
+  ];
+  return {plans, bodies, revisions, anchors, drift};
+}
+
+/** The plans of the running fixture server. */
+export const plansState: {world: PlansWorld} = {world: buildPlansWorld()};

@@ -1,0 +1,56 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "paths": {
+      "baton-ui": [
+        "./projects/baton-ui/src/public-api.ts"
+      ],
+      "baton-ui/core": [
+        "./projects/baton-ui/src/core.ts"
+      ],
+      "baton-ui/testing": [
+        "./projects/baton-ui/testing/index.ts"
+      ]
+    },
+    "noImplicitOverride": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "ES2022",
+    "module": "preserve",
+    "strict": true,
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ]
+  },
+  "angularCompilerOptions": {
+    "enableI18nLegacyMessageIdFormat": false,
+    "strictInjectionParameters": true,
+    "strictInputAccessModifiers": true,
+    "strictTemplates": true,
+    "extendedDiagnostics": {
+      "defaultCategory": "error"
+    }
+  },
+  "files": [],
+  "references": [
+    {
+      "path": "./projects/console/tsconfig.app.json"
+    },
+    {
+      "path": "./projects/console/tsconfig.spec.json"
+    },
+    {
+      "path": "./projects/baton-ui/tsconfig.lib.json"
+    },
+    {
+      "path": "./projects/baton-ui/tsconfig.spec.json"
+    }
+  ]
+}

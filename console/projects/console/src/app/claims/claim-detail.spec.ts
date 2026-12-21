@@ -1,0 +1,170 @@
+import {TestBed} from '@angular/core/testing';
+import {Router} from '@angular/router';
+import {userEvent} from 'vitest/browser';
+import type {Claim, Handoff, Project} from 'baton-ui';
+import {ana, ben, claim, expectNoAxeViolations, holder, session, visibleText} from 'baton-ui/testing';
+import {answer, consoleProviders, http, me, project} from '../../testing/console-testing';
+import {ConsoleSession} from '../core/session';
+import {ClaimDetail} from './claim-detail';
+
+const path = (patterns: string[]) => ({kind: 'path' as const, patterns, branches: '**', source: 'github.com/acme/payments'});
+const anaApi = claim({id: 'clm_api', resource: path(['src/api/**']), queue_length: 1});
+const anaDocs = claim({id: 'clm_docs', mode: 'intent', resource: path(['docs/refunds.md']), queue_length: 0});
+const benWaits = claim({id: 'clm_wait', state: 'waiting', queue_position: 1, queue_length: 0, lease_end: null, holder: holder(ben), resource: path(['src/api/users.py'])});
+const handoffTo = (receiver: {id: string; display_name: string}): Handoff =>
+  ({
+    id: 'hof_refunds',
+    sender: {member: ana, agent: null, device: null, session: null, trust: 'device_hook', at: '2026-12-21T09:00:00Z'},
+    sender_kind: 'session',
+    receiver: {kind: 'member', member: receiver},
+    state: 'proposed',
+    claims: [anaApi, anaDocs],
+    items: [],
+    runs: [],
+    context: {},
+    evidence: [],
+    expires_at: {at: '2026-12-22T01:00:00Z', seconds_remaining: 55_000},
+    created_at: '2026-12-21T09:00:00Z',
+    version: 1,
+  }) as Handoff;
+const policy = (enforcement: 'advise' | 'enforce') => ({project: 'prj_payments', version: 6, document: {}, effective: {enforcement, exempt_paths: [], shared_paths: []}, overrides: [], created_at: '2026-12-18T09:00:00Z'});
+
+async function settle(fixture: {whenStable(): Promise<unknown>}): Promise<void> {
+  for (let round = 0; round < 4; round++) {
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+
+async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce'; handoff?: Handoff | null; reader?: 'admin' | 'member'; project?: Project; holderState?: 'active' | 'stale'; asOf?: string} = {}) {
+  TestBed.configureTestingModule({providers: consoleProviders()});
+  if (options.asOf) await TestBed.inject(Router).navigateByUrl(`/?as_of=${options.asOf}`);
+  const signedIn = TestBed.inject(ConsoleSession).load();
+  answer('/v1/me', me(options.reader ?? 'admin'));
+  await signedIn;
+  const fixture = TestBed.createComponent(ClaimDetail);
+  fixture.componentRef.setInput('claimId', record.id);
+  fixture.componentRef.setInput('project', options.project ?? project('acme/payments', 'Payments'));
+  fixture.componentRef.setInput('heading', true);
+  await settle(fixture);
+  answer(`/v1/claims/${record.id}`, record);
+  await settle(fixture);
+  answer(`/v1/claims/${record.id}/queue`, record.queue_length ? [benWaits] : []);
+  answer('/v1/sessions/ses_1', session({state: options.holderState ?? 'active'}));
+  answer('/v1/projects/prj_payments/policy', policy(options.enforcement ?? 'advise'));
+  if (options.handoff) answer('/v1/handoffs/hof_refunds', options.handoff);
+  await settle(fixture);
+  const element = fixture.nativeElement as HTMLElement;
+  const button = (name: string) => [...element.querySelectorAll('button, a')].find((one) => visibleText(one) === name) as HTMLElement | undefined;
+  return {fixture, element, button};
+}
+
+describe('ClaimDetail', () => {
+  afterEach(() => http().match(() => true));
+
+  it('says a carried claim follows the handoff and ends at its expiry, and points the receiver to the inbox', async () => {
+    const {element, button} = await render({...anaApi, carried_by: 'hof_refunds'}, {handoff: handoffTo({id: 'mbr_lea', display_name: 'Lea Park'})});
+    const facts = visibleText(element.querySelector('.facts'));
+    expect(facts).toContain('Until Dec 22, 02:00 (in 15 h) at the latest');
+    expect(facts).toContain('In Ana’s handoff to you, sent at 10:00. It follows the handoff, not Ana’s heartbeats: accepting moves it to you; a decline or expiry sends it back to Ana’s session.');
+    expect(button('Open the handoff in your inbox')?.getAttribute('href')).toBe('/inbox');
+    expect(button('Ask Ana to hand it over')).toBeUndefined();
+    await expectNoAxeViolations(element);
+  });
+
+  it('tells anyone but the receiver that a carried claim cannot be asked for', async () => {
+    const {element, button} = await render({...anaApi, carried_by: 'hof_refunds'}, {handoff: handoffTo({id: 'mbr_ben', display_name: 'Ben Okafor'})});
+    expect(visibleText(element.querySelector('.detail-actions .note'))).toBe('It is in Ana’s handoff to Ben Okafor, so it cannot be asked for now.');
+    expect(button('Ask Ana to hand it over')).toBeUndefined();
+    expect(button('Break claim…')).toBeDefined();
+  });
+
+  it('says whose next session a parked claim waits for, and offers its owner Release', async () => {
+    const parked = claim({id: 'clm_parked', lease_class: 'parked', holder: holder({id: 'mbr_lea', display_name: 'Lea Park'}, {session: null}), queue_length: 0, parked_from_handoff: null, lease_end: {at: '2026-12-21T17:42:00Z', seconds_remaining: 28_800}});
+    const {element} = await render(parked);
+    expect(visibleText(element.querySelector('bt-banner'))).toBe('Parked for Lea Park until Lea’s next session in Payments, until 18:42');
+    expect(visibleText(element.querySelector('.detail-actions'))).toBe('Release');
+  });
+
+  it('lists what a break does in an advise project: the token, the files, the waiter’s own request, the handoff', async () => {
+    const {fixture, element, button} = await render({...anaApi, carried_by: 'hof_refunds'}, {handoff: handoffTo({id: 'mbr_lea', display_name: 'Lea Park'})});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog.open).toBe(true);
+    expect([...dialog.querySelectorAll('.consequences li')].map((line) => visibleText(line))).toEqual([
+      'Ana’s fencing token 70 stops working at once. Payments warns on conflicts (advise), so Ana’s next edit there gets a warning.',
+      'Ana’s files are not changed; only the claim ends.',
+      'Ben Okafor, 1st of 1 waiting, gets src/api/users.py right away.',
+      'It leaves Ana’s handoff to you, which then carries only docs/refunds.md.',
+      'Ana is told in the inbox and at the session’s next call, with your reason.',
+    ]);
+    expect(visibleText(dialog.querySelector('.dlg-warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
+  });
+
+  it('uses the enforce line in an enforce project, and the stale line for a stale holder', async () => {
+    const {fixture, element, button} = await render(anaApi, {enforcement: 'enforce', holderState: 'stale'});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    expect(visibleText(dialog.querySelector('.consequences li'))).toBe('Ana’s fencing token 70 stops working at once; Ana’s next edit there is refused.');
+    expect(visibleText(dialog.querySelector('.dlg-warn'))).toBe('Ana’s session is stale (no heartbeat for 9 s).');
+    expect(dialog.querySelector('input[type=checkbox]')).toBeNull();
+  });
+
+  it('says how the claim ended when it ended before the break, and nothing was broken', async () => {
+    const {fixture, element, button} = await render(anaApi, {holderState: 'stale'});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it');
+    await settle(fixture);
+    (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+    await settle(fixture);
+    const request = http().expectOne('/v1/claims/clm_api:break');
+    expect(request.request.headers.get('X-Baton-CSRF')).toBe('csrf-test');
+    expect(request.request.headers.get('Idempotency-Key')).toBeTruthy();
+    expect(request.request.body).toEqual({reason: 'Ana is out today and Ben needs it', confirm_active: false});
+    request.flush({type: 'https://baton.firefly.dev/problems/claim-no-longer-held', title: 'gone', status: 409}, {status: 409, statusText: 'Conflict'});
+    await settle(fixture);
+    answer('/v1/claims/clm_api', {...anaApi, state: 'released', ended_at: '2026-12-21T09:44:00Z'});
+    await settle(fixture);
+    expect(visibleText(dialog.querySelector('[role=alert]'))).toBe('This claim ended before you broke it: Ana released it at 10:44. Nothing was broken.');
+  });
+
+  it('shows the box, focused, when the holder’s session became active', async () => {
+    const {fixture, element, button} = await render(anaApi, {holderState: 'stale'});
+    button('Break claim…')!.click();
+    await settle(fixture);
+    const dialog = element.querySelector('dialog') as HTMLDialogElement;
+    await userEvent.type(dialog.querySelector('textarea')!, 'Ana is out today and Ben needs it');
+    await settle(fixture);
+    (dialog.querySelector('button[type=submit]') as HTMLButtonElement).click();
+    await settle(fixture);
+    http()
+      .expectOne('/v1/claims/clm_api:break')
+      .flush({type: 'https://baton.firefly.dev/problems/confirmation-required', title: 'confirm', status: 409, holder: holder(ana)}, {status: 409, statusText: 'Conflict'});
+    await settle(fixture);
+    const box = dialog.querySelector('input[type=checkbox]') as HTMLInputElement;
+    expect(box).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+    expect(visibleText(dialog.querySelector('[role=alert]'))).toBe('Ana’s session became active. Check the box to break it anyway.');
+  });
+
+  it('tells a reader who may not break claims who can', async () => {
+    const {element, button} = await render(anaApi, {reader: 'member', project: project('acme/payments', 'Payments', {your_role: 'contributor'})});
+    expect(button('Break claim…')).toBeUndefined();
+    expect(visibleText(element.querySelector('.detail-actions .note'))).toBe('Only maintainers of Payments and admins can break claims.');
+  });
+
+  it('offers no action while a past moment is shown, and links on with the moment kept', async () => {
+    const {element, button} = await render({...anaApi, state: 'released', ended_at: '2026-12-20T15:00:00Z'}, {asOf: '2026-12-20T16:00:00Z'});
+    expect(button('Trace it')?.getAttribute('href')).toBe('/trace?from=claim:clm_api&as_of=2026-12-20T16:00:00.000Z');
+    TestBed.resetTestingModule();
+    const live = await render(anaApi, {asOf: '2026-12-20T16:00:00Z'});
+    expect(live.button('Break claim…')).toBeUndefined();
+    expect(live.button('Ask Ana to hand it over')).toBeUndefined();
+    expect(visibleText(live.element.querySelector('.detail-actions .note'))).toBe('No actions while you look at Dec 20, 17:00. Back to now');
+    expect(element).toBeTruthy();
+  });
+});

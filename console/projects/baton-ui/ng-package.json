@@ -1,0 +1,9 @@
+{
+  "$schema": "../../node_modules/ng-packagr/ng-package.schema.json",
+  "dest": "../../dist/baton-ui",
+  "allowedNonPeerDependencies": ["marked"],
+  "assets": ["src/brand/**/*", "src/styles/**/*"],
+  "lib": {
+    "entryFile": "src/public-api.ts"
+  }
+}

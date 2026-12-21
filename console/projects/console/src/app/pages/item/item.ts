@@ -1,0 +1,478 @@
+import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild, viewChildren} from '@angular/core';
+import {NgTemplateOutlet} from '@angular/common';
+import {RouterLink} from '@angular/router';
+import {debounceTime, firstValueFrom} from 'rxjs';
+import {
+  AttributionLine,
+  Banner,
+  Clock,
+  Command,
+  Empty,
+  Icon,
+  LiveAnnouncer,
+  READER_TIME_ZONE,
+  ReasonDialog,
+  StateChip,
+  Time,
+  Toasts,
+  chipFor,
+  count,
+  problemSentence,
+  problemSlug,
+  type AccountingTime,
+  type Activity,
+  type ChangelogEntry,
+  type Comment,
+  type Dependency,
+  type Result,
+  type Session,
+  type WorkItem,
+} from 'baton-ui';
+import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
+import {LiveStream} from '../../core/live-stream';
+import {Projects} from '../../core/projects';
+import {ConsoleSession} from '../../core/session';
+import {TimeControl} from '../../core/time-control';
+import {MentionComposer, type MentionCandidate} from '../../ui/mention-composer';
+import {MentionText} from '../../ui/mention-text';
+import {PageHead} from '../../ui/page-head';
+import {dateLabel} from '../items/items-model';
+import {
+  DESCRIPTION_SECTIONS,
+  PRIORITY_WORDS,
+  changeWords,
+  closedLine,
+  criteriaSummary,
+  criterionParts,
+  estimateText,
+  lockLine,
+  spentLine,
+  typeWord,
+} from './item-model';
+import {pageTitle} from '../../core/page-title';
+
+const RETRY_MS = 10_000;
+const MAX_DEPTH = 5;
+
+interface Loaded {
+  readonly item: WorkItem;
+  readonly parents: readonly WorkItem[];
+  readonly children: readonly WorkItem[];
+  readonly blockers: readonly {readonly dependency: Dependency; readonly item: WorkItem | null}[];
+  readonly activities: readonly Activity[];
+  readonly sessions: ReadonlyMap<string, Session>;
+  readonly results: readonly Result[];
+  readonly total: AccountingTime | null;
+  readonly own: number | null;
+}
+
+type Tab = 'comments' | 'changelog';
+
+/**
+ * A work item (console.md): what it is, where it stands, and what the work produced. Comments with mentions, editing
+ * and deleting one's own, and watching are the only changes the console makes here (D42); the item itself changes
+ * through the CLI and agents in v1.
+ */
+@Component({
+  selector: 'bt-item-page',
+  imports: [AttributionLine, Banner, Command, Empty, Icon, MentionComposer, MentionText, NgTemplateOutlet, PageHead, ReasonDialog, RouterLink, StateChip, Time],
+  templateUrl: './item.html',
+  styleUrl: './item.css',
+})
+export class ItemPage {
+  readonly id = input.required<string>();
+
+  private readonly api = inject(BatonApi);
+  private readonly projects = inject(Projects);
+  private readonly session = inject(ConsoleSession);
+  private readonly live = inject(LiveStream);
+  private readonly clock = inject(Clock);
+  private readonly zone = inject(READER_TIME_ZONE);
+  private readonly toasts = inject(Toasts);
+  private readonly announcer = inject(LiveAnnouncer);
+  private readonly injector = inject(Injector);
+  /** A past moment the reader looks at: reads ask for it, and the page offers no action (R51.7). */
+  protected readonly time = inject(TimeControl);
+  private readonly composer = viewChild<MentionComposer>('composer');
+  private readonly editor = viewChild<MentionComposer>('editor');
+  private readonly deleteDialog = viewChild<ReasonDialog>('deleteDialog');
+  private readonly tabButtons = viewChildren<ElementRef<HTMLButtonElement>>('tabButton');
+
+  protected readonly loaded = signal<Loaded | null>(null);
+  protected readonly comments = signal<readonly Comment[] | null>(null);
+  protected readonly commentsFailed = signal(false);
+  protected readonly changelog = signal<readonly ChangelogEntry[] | null>(null);
+  protected readonly candidates = signal<readonly MentionCandidate[]>([]);
+  protected readonly failure = signal<ApiError | null>(null);
+  protected readonly loading = signal(true);
+  protected readonly tab = signal<Tab>('comments');
+  protected readonly posting = signal(false);
+  protected readonly postError = signal<string | null>(null);
+  protected readonly editing = signal<string | null>(null);
+  protected readonly editError = signal<string | null>(null);
+  protected readonly deleting = signal<Comment | null>(null);
+  protected readonly deleteError = signal<string | null>(null);
+  protected readonly watchBusy = signal(false);
+  protected readonly watchError = signal<string | null>(null);
+  private generation = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private postKey = newIdempotencyKey();
+
+  protected readonly item = computed(() => this.loaded()?.item ?? null);
+  /** "github.com/", "acme/", … so a long address wraps after a slash, never inside a name or a number. */
+  protected readonly slashParts = (text: string) => text.split(/(?<=\/)/);
+  protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
+  protected readonly notFound = computed(() => this.failure()?.status === 404);
+  protected readonly denied = computed(() => this.failure()?.status === 403);
+  protected readonly project = computed(() => {
+    const item = this.item();
+    return item?.project ? this.projects.byKey(item.project.key) ?? null : null;
+  });
+  protected readonly projectName = computed(() => this.project()?.name ?? this.item()?.project?.key ?? 'this project');
+  protected readonly heading = computed(() => {
+    if (this.notFound()) return 'Item not found';
+    return this.item()?.title ?? this.id();
+  });
+  protected readonly closed = computed(() => {
+    const item = this.item();
+    return item ? closedLine(item, this.clock.now(), this.zone) : null;
+  });
+  protected readonly closedReason = computed(() => {
+    const entries = this.changelog() ?? [];
+    return entries.find((entry) => entry.type === 'item.transitioned' && entry.reason)?.reason?.text ?? null;
+  });
+  protected readonly answer = computed(() => {
+    if (this.notFound()) return `No item ${this.id()} in your projects. Check the id; ids never change once given.`;
+    if (this.denied()) return 'This item is in a project you cannot see.';
+    if (this.failure() && !this.loaded()) return 'baton could not load this item.';
+    const item = this.item();
+    if (!item) return `Loading ${this.id()}…`;
+    const closed = this.closed();
+    if (closed) return closed;
+    return lockLine(item, this.readerId(), this.clock.now(), this.zone) ?? 'Nobody holds the lock on this item.';
+  });
+  protected readonly stateChip = computed(() => chipFor('item', this.item()?.state));
+  protected readonly bucketChip = computed(() => {
+    const item = this.item();
+    return item && item.state !== 'done' && item.state !== 'canceled' ? {group: 'buckets' as const, state: item.bucket} : null;
+  });
+  protected readonly typeWord = computed(() => (this.item() ? typeWord(this.item()!.type) : ''));
+  protected readonly priorityWord = computed(() => (this.item() ? PRIORITY_WORDS[this.item()!.priority] : ''));
+  protected readonly sections = computed(() => {
+    const description = this.item()?.description ?? {};
+    return DESCRIPTION_SECTIONS.map((section) => ({...section, text: description[section.key] ?? null})).filter((section) => section.text && section.text.text.trim());
+  });
+  /** Who wrote the description, named once above it (principle 7). */
+  protected readonly describedBy = computed(() => {
+    const authors = new Set(this.sections().map((section) => section.text?.author?.display_name ?? 'Someone outside baton'));
+    return authors.size ? [...authors].join(', ') : null;
+  });
+  protected readonly criteria = computed(() => this.item()?.criteria ?? []);
+  protected readonly criteriaDone = computed(() => criteriaSummary(this.criteria()));
+  protected readonly due = computed(() => {
+    const item = this.item();
+    return item?.due_date ? dateLabel(item.due_date, this.clock.now()) : null;
+  });
+  protected readonly estimate = computed(() => estimateText(this.item()?.estimate_minutes));
+  protected readonly spent = computed(() => {
+    const loaded = this.loaded();
+    return loaded ? spentLine(loaded.total, loaded.own) : null;
+  });
+  protected readonly lockedByOther = computed(() => {
+    const lock = this.item()?.lock;
+    return !!lock && lock.holder.id !== this.readerId();
+  });
+  protected readonly resultsByActivity = computed(() => {
+    const loaded = this.loaded();
+    const map = new Map<string | null, Result[]>();
+    for (const result of loaded?.results ?? []) map.set(result.activity ?? null, [...(map.get(result.activity ?? null) ?? []), result]);
+    return map;
+  });
+  protected readonly editCommand = computed(() => `baton task edit ${this.id()}`);
+  protected readonly criterionParts = criterionParts;
+  protected readonly changeWords = changeWords;
+  protected readonly chip = (item: WorkItem) => chipFor('item', item.state);
+  protected readonly chipFor = (state: WorkItem['state']) => chipFor('item', state);
+  protected readonly activityChip = (activity: Activity) => chipFor('activity', activity.state);
+  protected readonly resultChip = (result: Result) => chipFor('result', result.state);
+
+  constructor() {
+    pageTitle(() => this.item()?.title);
+    effect(() => {
+      const id = this.id();
+      this.time.param();
+      untracked(() => {
+        this.loaded.set(null);
+        this.comments.set(null);
+        this.changelog.set(null);
+        this.failure.set(null);
+        void this.load(id);
+      });
+    });
+    effect(() => {
+      const key = this.item()?.project?.key;
+      if (key) untracked(() => this.projects.follow(key));
+    });
+    const subscription = this.live
+      .on('item.', 'comment.', 'activity.', 'result.', 'approval.')
+      .pipe(debounceTime(400))
+      .subscribe(() => {
+        // A past moment does not change; only the present follows the live stream.
+        if (!this.time.active()) void this.load(this.id(), true);
+      });
+    inject(DestroyRef).onDestroy(() => {
+      subscription.unsubscribe();
+      if (this.retryTimer) clearTimeout(this.retryTimer);
+    });
+    void this.loadCandidates();
+  }
+
+  protected retry(): void {
+    void this.load(this.id());
+  }
+
+  private async load(id: string, quiet = false): Promise<void> {
+    const generation = ++this.generation;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (!quiet) this.loading.set(true);
+    try {
+      const as_of = this.time.param();
+      const item = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: id}, query: {as_of}}));
+      const path = {itemId: id};
+      const [parents, children, dependencies, activities, results, total, own] = await Promise.all([
+        this.parentsOf(item),
+        firstValueFrom(this.api.get('/v1/items/{itemId}/children', {path})).then((page) => page.items).catch(() => [] as WorkItem[]),
+        firstValueFrom(this.api.get('/v1/items/{itemId}/dependencies', {path}))
+          .then((answer) => (Array.isArray(answer) ? answer : answer.blocked_by))
+          .catch(() => [] as Dependency[]),
+        firstValueFrom(this.api.get('/v1/activities', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Activity[]),
+        firstValueFrom(this.api.get('/v1/results', {query: {item: id, limit: 50}})).then((page) => page.items).catch(() => [] as Result[]),
+        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'item', id}})).catch(() => null),
+        firstValueFrom(this.api.get('/v1/accounting/time', {query: {scope: 'member', id: 'me', group_by: 'item'}}))
+          .then((time) => time.groups?.find((group) => group.key === id)?.wall_minutes ?? null)
+          .catch(() => null),
+      ]);
+      const blockers = await Promise.all(
+        dependencies.map(async (dependency) => ({
+          dependency,
+          item: await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: dependency.blocker}})).catch(() => null),
+        })),
+      );
+      const sessionIds = [...new Set(activities.map((activity) => activity.session))];
+      const sessions = new Map<string, Session>();
+      await Promise.all(
+        sessionIds.map(async (sessionId) => {
+          const found = await firstValueFrom(this.api.get('/v1/sessions/{sessionId}', {path: {sessionId}})).catch(() => null);
+          if (found) sessions.set(sessionId, found);
+        }),
+      );
+      if (generation !== this.generation) return;
+      this.loaded.set({item, parents, children, blockers, activities, sessions, results, total, own});
+      this.failure.set(null);
+      void this.loadComments(id);
+      void this.loadChangelog(id);
+    } catch (error) {
+      if (generation !== this.generation) return;
+      const failure = toApiError(error);
+      this.failure.set(failure);
+      if (failure.status !== 403 && failure.status !== 404) this.retryTimer = setTimeout(() => this.retry(), RETRY_MS);
+    } finally {
+      if (generation === this.generation) this.loading.set(false);
+    }
+  }
+
+  /** The parents of an item, nearest last, at most 5 levels (R25.2). */
+  private async parentsOf(item: WorkItem): Promise<WorkItem[]> {
+    const chain: WorkItem[] = [];
+    let parent = item.parent;
+    while (parent && chain.length < MAX_DEPTH) {
+      const found = await firstValueFrom(this.api.get('/v1/items/{itemId}', {path: {itemId: parent}})).catch(() => null);
+      if (!found) break;
+      chain.unshift(found);
+      parent = found.parent;
+    }
+    return chain;
+  }
+
+  private async loadComments(id: string): Promise<void> {
+    try {
+      const page = await firstValueFrom(this.api.get('/v1/items/{itemId}/comments', {path: {itemId: id}, query: {limit: 200, as_of: this.time.param()}}));
+      if (this.id() !== id) return;
+      // The server lists comments oldest first (x-baton-sort); the console keeps its order.
+      this.comments.set(page.items);
+      this.commentsFailed.set(false);
+    } catch {
+      if (this.id() === id) this.commentsFailed.set(true);
+    }
+  }
+
+  private async loadChangelog(id: string): Promise<void> {
+    try {
+      const page = await firstValueFrom(this.api.get('/v1/items/{itemId}/changelog', {path: {itemId: id}, query: {limit: 200}}));
+      if (this.id() === id) this.changelog.set(page.items);
+    } catch {
+      if (this.id() === id) this.changelog.set([]);
+    }
+  }
+
+  private async loadCandidates(): Promise<void> {
+    const [members, teams] = await Promise.all([
+      firstValueFrom(this.api.get('/v1/members', {query: {status: 'active', limit: 500}})).catch(() => null),
+      firstValueFrom(this.api.get('/v1/teams', {query: {limit: 200}})).catch(() => null),
+    ]);
+    const people: MentionCandidate[] = (members?.items ?? [])
+      .filter((member) => member.kind === 'person')
+      .map((member) => ({name: member.display_name, kind: 'member' as const, detail: member.id === this.readerId() ? 'You' : 'Member'}));
+    const groups: MentionCandidate[] = (teams?.items ?? []).filter((team) => !team.archived).map((team) => ({name: team.name, kind: 'team' as const, detail: 'Team'}));
+    this.candidates.set([...people, ...groups].sort((a, b) => a.name.localeCompare(b.name)));
+  }
+
+  protected selectTab(tab: Tab, focus = false): void {
+    this.tab.set(tab);
+    if (focus) queueMicrotask(() => this.tabButtons().find((button) => button.nativeElement.dataset['tab'] === tab)?.nativeElement.focus());
+  }
+
+  /** Left and Right move between the tabs (selection follows focus), Home and End to the ends. */
+  protected onTabKeydown(event: KeyboardEvent): void {
+    const order: Tab[] = ['comments', 'changelog'];
+    const index = order.indexOf(this.tab());
+    const next = {ArrowRight: order[(index + 1) % order.length], ArrowLeft: order[(index - 1 + order.length) % order.length], Home: order[0], End: order[order.length - 1]}[event.key];
+    if (!next) return;
+    event.preventDefault();
+    this.selectTab(next, true);
+  }
+
+  protected own(comment: Comment): boolean {
+    return comment.text.author?.id === this.readerId();
+  }
+
+  protected async post(text: string): Promise<void> {
+    this.posting.set(true);
+    this.postError.set(null);
+    try {
+      await firstValueFrom(this.api.post('/v1/items/{itemId}/comments', {path: {itemId: this.id()}, body: {text}, idempotencyKey: this.postKey}));
+      this.postKey = newIdempotencyKey();
+      this.composer()?.clear();
+      this.announcer.announce('Comment posted.');
+      await this.loadComments(this.id());
+    } catch (error) {
+      this.postError.set(`Your comment was not posted: ${this.problemText(toApiError(error))} Your text is kept below.`);
+    } finally {
+      this.posting.set(false);
+    }
+  }
+
+  protected startEdit(comment: Comment): void {
+    this.editing.set(comment.id);
+    this.editError.set(null);
+    afterNextRender(
+      () => {
+        this.editor()?.setDraft(comment.text.text);
+        this.editor()?.focus();
+      },
+      {injector: this.injector},
+    );
+  }
+
+  protected async saveEdit(comment: Comment, text: string): Promise<void> {
+    this.posting.set(true);
+    this.editError.set(null);
+    try {
+      await firstValueFrom(this.api.patch('/v1/comments/{commentId}', {path: {commentId: comment.id}, body: {text, base_version: comment.version}, idempotencyKey: newIdempotencyKey()}));
+      this.editing.set(null);
+      this.announcer.announce('Comment saved.');
+      await this.loadComments(this.id());
+    } catch (error) {
+      const failure = toApiError(error);
+      this.editError.set(
+        failure.problem && problemSlug(failure.problem) === 'stale-version'
+          ? 'This comment changed while you were editing it. Your text is kept; reload the comments to see the current version.'
+          : `Your change was not saved: ${this.problemText(failure)} Your text is kept.`,
+      );
+    } finally {
+      this.posting.set(false);
+    }
+  }
+
+  protected askDelete(comment: Comment): void {
+    this.deleting.set(comment);
+    this.deleteError.set(null);
+    afterNextRender(() => this.deleteDialog()?.open(), {injector: this.injector});
+  }
+
+  protected async confirmDelete(): Promise<void> {
+    const comment = this.deleting();
+    if (!comment) return;
+    this.posting.set(true);
+    try {
+      await firstValueFrom(this.api.delete('/v1/comments/{commentId}', {path: {commentId: comment.id}, idempotencyKey: newIdempotencyKey()}));
+      this.deleteDialog()?.close();
+      this.deleting.set(null);
+      this.toasts.show('Comment deleted. The journal keeps that it was deleted.');
+      await this.loadComments(this.id());
+    } catch (error) {
+      this.deleteError.set(`Your comment was not deleted: ${this.problemText(toApiError(error))}`);
+    } finally {
+      this.posting.set(false);
+    }
+  }
+
+  protected async toggleWatch(): Promise<void> {
+    const item = this.item();
+    const loaded = this.loaded();
+    if (!item || !loaded) return;
+    this.watchBusy.set(true);
+    this.watchError.set(null);
+    try {
+      if (item.watching) await firstValueFrom(this.api.delete('/v1/items/{itemId}/watchers/me', {path: {itemId: item.id}, idempotencyKey: newIdempotencyKey()}));
+      else await firstValueFrom(this.api.put('/v1/items/{itemId}/watchers/me', {path: {itemId: item.id}, idempotencyKey: newIdempotencyKey()}));
+      this.loaded.set({...loaded, item: {...item, watching: !item.watching}});
+      this.toasts.show(item.watching ? `You no longer watch ${item.title}.` : `You watch ${item.title} now. Its changes come to your inbox.`);
+    } catch (error) {
+      this.watchError.set(this.problemText(toApiError(error)));
+    } finally {
+      this.watchBusy.set(false);
+    }
+  }
+
+  private problemText(failure: ApiError): string {
+    if (failure.unreachable) return 'baton did not answer. Try again in a moment.';
+    if (failure.problem) return problemSentence(failure.problem, {project: this.projectName(), now: this.clock.now(), zone: this.zone});
+    return 'baton could not do this. Try again in a moment.';
+  }
+
+  protected countOf(amount: number | undefined | null, word: string): string {
+    return count(amount ?? 0, word);
+  }
+
+  protected resultLabel(result: Result): string {
+    const kinds: Record<Result['kind'], string> = {
+      commit: 'Commit',
+      pull_request: 'Pull request',
+      ci_run: 'CI run',
+      release_tag: 'Release',
+      deployment: 'Deployment',
+      document_version: 'Document version',
+      file: 'File',
+      test_report: 'Test report',
+      dataset_version: 'Dataset version',
+      analysis: 'Analysis',
+      finding: 'Finding',
+      decision: 'Decision',
+      report: 'Report',
+      deck: 'Deck',
+    };
+    return kinds[result.kind];
+  }
+
+  protected checksLine(result: Result): string {
+    const checks = result.checks ?? [];
+    const passed = checks.filter((check) => check.outcome === 'passed').length;
+    const parts: string[] = [];
+    if (checks.length) parts.push(passed === checks.length ? `${count(checks.length, 'check')} passed` : `${passed} of ${count(checks.length, 'check')} passed`);
+    const approval = (result.approvals ?? []).find((one) => one.verdict === 'approved');
+    if (result.self_approved_single_member) parts.push('self-approved (one-member organization)');
+    else if (approval?.approver.member) parts.push(`approved by ${approval.approver.member.display_name}`);
+    return parts.join(' · ');
+  }
+}

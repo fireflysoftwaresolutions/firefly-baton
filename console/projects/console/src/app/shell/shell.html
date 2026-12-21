@@ -1,0 +1,79 @@
+<a class="skip" href="#main">Skip to content</a>
+<div class="app" [class.sheet-beside]="sheets.besideContent()">
+  <header class="top">
+    <button type="button" class="iconbtn menu-btn" aria-label="Open the menu" aria-controls="bt-drawer" [attr.aria-expanded]="drawerOpen()" (click)="openDrawer()">
+      <bt-icon name="menu" [size]="20" />
+    </button>
+    <a class="lockup" routerLink="/board" aria-label="firefly baton, go to the board">
+      <img class="wide light" src="/brand/logos/firefly-baton-compact-color.svg" alt="" width="160" height="28" />
+      <img class="wide dark" src="/brand/logos/firefly-baton-compact-reversed.svg" alt="" width="160" height="28" />
+      <img class="sym light" src="/brand/logos/baton-symbol-color.svg" alt="" width="24" height="24" />
+      <img class="sym dark" src="/brand/logos/baton-symbol-reversed.svg" alt="" width="24" height="24" />
+    </a>
+    <bt-project-switcher />
+    <bt-search-box #search class="header-search" />
+    <span class="spacer"></span>
+    <button type="button" class="iconbtn search-btn" aria-label="Search" (click)="openSearch()"><bt-icon name="search" [size]="20" /></button>
+    <bt-live-status class="header-live" />
+    <a class="iconbtn" routerLink="/inbox" [attr.aria-label]="inboxLabel()">
+      <bt-icon name="inbox" [size]="20" />
+      @if (inbox.known() && inbox.waiting() > 0) {
+        <span class="count" aria-hidden="true">{{ inbox.label() }}</span>
+      }
+    </a>
+    <bt-person-menu (shortcutsRequested)="showShortcuts()" />
+  </header>
+  @if (time.resolvedMoment(); as moment) {
+    <section #asOfRow class="as-of" role="region" aria-label="Past moment" aria-live="polite">
+      <bt-icon name="history" [size]="20" />
+      <p class="as-of-text">As of {{ moment }}. This is how {{ projectName() }} looked then; nothing here can be changed.</p>
+      @if (picking()) {
+        <form class="as-of-pick" (submit)="$event.preventDefault(); pickMoment(pickField.value)">
+          <label class="vh" for="as-of-field">Another moment</label>
+          <input #pickField id="as-of-field" type="datetime-local" step="60" required [attr.min]="oldestLocal()" [attr.max]="nowLocal()" />
+          <button type="submit" class="btn small">Show this moment</button>
+          <button type="button" class="btn small quiet" (click)="picking.set(false)">Cancel</button>
+        </form>
+      } @else {
+        <div class="as-of-actions">
+          <button type="button" class="btn small" (click)="picking.set(true)">Pick another moment</button>
+          <button type="button" class="btn small" (click)="time.backToNow()">Back to now</button>
+        </div>
+      }
+    </section>
+  }
+  <nav class="side" aria-label="Main"><bt-nav /></nav>
+  <main id="main" tabindex="-1">
+    @if (live.state() === 'offline') {
+      <bt-banner class="shell-banner" tone="warning" icon="wifi-off" heading="You are offline.">
+        The page shows what baton knew at {{ lastHeard() ?? 'your last visit' }} and updates when you are back.
+      </bt-banner>
+    }
+    @if (readOnly.active()) {
+      <bt-banner class="shell-banner" tone="warning" heading="baton is read-only right now.">
+        You can look around; claims, handoffs and breaks wait until it is back.
+      </bt-banner>
+    }
+    <router-outlet />
+  </main>
+</div>
+
+<dialog #drawer id="bt-drawer" class="drawer" aria-label="Menu" closedby="any" (close)="drawerOpen.set(false)">
+  <div class="drawer-head">
+    <p class="drawer-title" aria-hidden="true">Menu</p>
+    <button type="button" class="iconbtn" aria-label="Close the menu" autofocus (click)="drawer.close()"><bt-icon name="x" [size]="20" /></button>
+  </div>
+  <nav class="drawer-nav" aria-label="Main"><bt-nav [collapsible]="false" /></nav>
+  <div class="drawer-live"><bt-live-status /></div>
+</dialog>
+
+<dialog #searchDialog class="search-dialog" aria-label="Search" closedby="any">
+  <div class="drawer-head">
+    <p class="drawer-title" aria-hidden="true">Search</p>
+    <button type="button" class="iconbtn" aria-label="Close search" (click)="searchDialog.close()"><bt-icon name="x" [size]="20" /></button>
+  </div>
+  <div class="search-body"><bt-search-box #phoneSearch [inline]="true" /></div>
+</dialog>
+
+<bt-shortcut-list />
+<bt-session-expiry />

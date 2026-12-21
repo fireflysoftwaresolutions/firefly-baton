@@ -1,0 +1,62 @@
+<div class="search" role="search">
+  <label class="field-wrap" [for]="id">
+    <bt-icon name="search" />
+    <span class="vh">Search items, plans and notes</span>
+    <input
+      #field
+      type="search"
+      [id]="id"
+      placeholder="Search items, plans, notes"
+      autocomplete="off"
+      [attr.aria-controls]="id + '-results'"
+      [attr.aria-describedby]="id + '-status'"
+      (input)="onInput(field.value)"
+      (keydown)="onKeydown($event)"
+    />
+    @if (!inline()) {
+      <kbd aria-hidden="true">/</kbd>
+    }
+  </label>
+  <div
+    #results
+    class="results"
+    [class.panel-pop]="!inline()"
+    [attr.popover]="inline() ? null : 'manual'"
+    [id]="id + '-results'"
+    tabindex="-1"
+    (keydown)="onResultsKeydown($event)"
+  >
+    <p class="status" [id]="id + '-status'" role="status">{{ status() }}</p>
+    @for (group of groups(); track group.kind) {
+      <section [attr.aria-labelledby]="id + '-' + group.kind">
+        <h3 [id]="id + '-' + group.kind">{{ group.heading }}</h3>
+        <ul>
+          @for (hit of group.hits; track hit.ref) {
+            <li>
+              @if (link(hit); as href) {
+                <a class="hit" [href]="href" (click)="go($event, href)">
+                  <span class="title" dir="auto">{{ hit.title }}</span>
+                  <span class="snippet" dir="auto">{{ hit.snippet }}</span>
+                  @if (projectKey(hit); as key) {
+                    <code class="project">{{ key }}</code>
+                  }
+                </a>
+              } @else {
+                <div class="hit plain">
+                  <span class="title" dir="auto">{{ hit.title }}</span>
+                  <span class="snippet" dir="auto">{{ hit.snippet }}</span>
+                  @if (projectKey(hit); as key) {
+                    <code class="project">{{ key }}</code>
+                  }
+                </div>
+              }
+            </li>
+          }
+        </ul>
+      </section>
+    }
+    @if (open() && !searching()) {
+      <p class="note">baton searches only what you may see.</p>
+    }
+  </div>
+</div>

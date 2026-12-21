@@ -1,0 +1,102 @@
+import {HttpClient, provideHttpClient, withInterceptors} from '@angular/common/http';
+import {HttpTestingController, provideHttpClientTesting} from '@angular/common/http/testing';
+import {TestBed} from '@angular/core/testing';
+import {Router, provideRouter} from '@angular/router';
+import {firstValueFrom} from 'rxjs';
+import {provideFixedClock, type Me} from 'baton-ui';
+import {ConsoleSession, LEAVE_CONSOLE, csrfInterceptor, safeReturnPath, sessionEndedInterceptor} from './session';
+
+const left: string[] = [];
+const me = (extra: Partial<Me['principal']> = {}): Me =>
+  ({
+    member: {id: 'mbr_lea', kind: 'person', status: 'active', org_role: 'admin', display_name: 'Lea Park', version: 1},
+    organization: {name: 'Acme'},
+    principal: {kind: 'console', scopes: ['read'], ...extra},
+    csrf_token: 'csrf-1',
+  }) as unknown as Me;
+
+describe('console session', () => {
+  let http: HttpTestingController;
+  let client: HttpClient;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        provideHttpClient(withInterceptors([csrfInterceptor, sessionEndedInterceptor])),
+        provideHttpClientTesting(),
+        provideFixedClock(new Date('2026-12-21T09:42:00Z')),
+        {provide: LEAVE_CONSOLE, useValue: (url: string) => left.push(url)},
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    client = TestBed.inject(HttpClient);
+  });
+
+  it('returns only to console paths after sign-in', () => {
+    expect(safeReturnPath('/p/acme/payments/claims?claim=clm_1')).toBe('/p/acme/payments/claims?claim=clm_1');
+    expect(safeReturnPath('https://evil.example/')).toBe('/board');
+    expect(safeReturnPath('//evil.example/')).toBe('/board');
+    expect(safeReturnPath('/\\evil.example')).toBe('/board');
+    expect(safeReturnPath('/sign-in?x=1')).toBe('/board');
+    expect(safeReturnPath(null)).toBe('/board');
+  });
+
+  it('knows the reader after GET /v1/me, and is signed out on 401', async () => {
+    const session = TestBed.inject(ConsoleSession);
+    const loading = session.load();
+    http.expectOne('/v1/me').flush(me());
+    expect((await loading)?.member.display_name).toBe('Lea Park');
+    expect(session.csrf()).toBe('csrf-1');
+    const again = session.load(true);
+    http.expectOne('/v1/me').flush({type: 'x/unauthorized', status: 401, title: 'unauthorized'}, {status: 401, statusText: 'Unauthorized'});
+    expect(await again).toBeNull();
+    expect(session.me()).toBeNull();
+  });
+
+  it('does not take a service account’s answer for a console reader', async () => {
+    const session = TestBed.inject(ConsoleSession);
+    const loading = session.load();
+    http.expectOne('/v1/me').flush({...me({kind: 'service'}), member: null});
+    expect(await loading).toBeNull();
+    expect(session.me()).toBeNull();
+  });
+
+  it('echoes the CSRF token on writes only', async () => {
+    const session = TestBed.inject(ConsoleSession);
+    const loading = session.load();
+    http.expectOne('/v1/me').flush(me());
+    await loading;
+    void firstValueFrom(client.post('/v1/requests', {}));
+    expect(http.expectOne('/v1/requests').request.headers.get('X-Baton-CSRF')).toBe('csrf-1');
+    void firstValueFrom(client.get('/v1/projects'));
+    expect(http.expectOne('/v1/projects').request.headers.has('X-Baton-CSRF')).toBe(false);
+  });
+
+  it('sends the reader to sign-in, with the way back, when a call says the session ended', async () => {
+    const router = TestBed.inject(Router);
+    const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+    vi.spyOn(router, 'url', 'get').mockReturnValue('/p/acme/payments/claims');
+    void firstValueFrom(client.get('/v1/claims')).catch(() => undefined);
+    http.expectOne('/v1/claims').flush({type: 'https://baton.firefly.dev/problems/token-expired', status: 401, title: 'expired'}, {status: 401, statusText: 'Unauthorized'});
+    await Promise.resolve();
+    expect(navigate).toHaveBeenCalledWith(['/sign-in'], {queryParams: {ended: 'unknown', return_to: '/p/acme/payments/claims'}});
+  });
+
+  it('allows privileged actions only until admin_until, then asks for a new sign-in', async () => {
+    const session = TestBed.inject(ConsoleSession);
+    const loading = session.load();
+    http.expectOne('/v1/me').flush(me({admin_until: '2026-12-21T09:50:00Z'}));
+    await loading;
+    expect(session.freshForAdmin()).toBe(true);
+    const stale = session.load(true);
+    http.expectOne('/v1/me').flush(me({admin_until: '2026-12-21T09:30:00Z'}));
+    await stale;
+    expect(session.freshForAdmin()).toBe(false);
+  });
+
+  it('starts a step-up sign-in with the return path', () => {
+    TestBed.inject(ConsoleSession).signIn('/members?remove=mbr_ana', true);
+    expect(left.at(-1)).toBe('/auth/login?step_up=true&return_to=%2Fmembers%3Fremove%3Dmbr_ana');
+  });
+});

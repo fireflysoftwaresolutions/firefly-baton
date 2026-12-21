@@ -1,0 +1,136 @@
+.tabs .count {
+  color: var(--muted);
+  font-weight: 400;
+}
+.filter[aria-expanded='true'] {
+  background: var(--selected);
+}
+.filter-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: end;
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.filter-form .field {
+  min-width: 10rem;
+  flex: 1;
+}
+.blocker {
+  min-height: 36px;
+  align-items: center;
+}
+.chip-filter {
+  padding-right: 0;
+  font: var(--type-label);
+  color: var(--text);
+}
+.remove {
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0;
+}
+.table-panel {
+  overflow-x: auto;
+}
+.table caption {
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+th:has(> button) {
+  padding: 0 var(--space-3);
+}
+.th-btn {
+  min-height: 36px;
+  width: 100%;
+  font: var(--type-label);
+}
+.dir {
+  visibility: hidden;
+  display: inline-flex;
+}
+th[aria-sort] .dir {
+  visibility: visible;
+}
+th[aria-sort='ascending'] .dir {
+  transform: rotate(180deg);
+}
+.idcell {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.title {
+  margin-right: var(--space-2);
+  overflow-wrap: anywhere;
+}
+td .tag {
+  margin-right: var(--space-1);
+  vertical-align: middle;
+}
+.blocked {
+  color: var(--item-blocked-ink);
+}
+.child td:nth-child(2) {
+  padding-left: var(--space-8);
+}
+.lock {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+td bt-state-chip + bt-state-chip {
+  margin-left: var(--space-1);
+}
+.more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--space-4);
+}
+@media (max-width: 759.98px) {
+  .table-panel {
+    overflow-x: visible;
+  }
+  .child td:nth-child(2) {
+    padding-left: 0;
+  }
+  .child {
+    border-left: 3px solid var(--line);
+  }
+  .sortbar .field {
+    width: 100%;
+  }
+}
+.sortbar {
+  display: none;
+  margin-bottom: var(--space-3);
+}
+@media (max-width: 759.98px) {
+  .sortbar {
+    display: flex;
+  }
+  .idcell,
+  .idcell a {
+    min-height: var(--layout-target-touch);
+  }
+  .idcell a {
+    display: inline-flex;
+    align-items: center;
+  }
+  /* Four tabs with their counts fit 358 px only without the counts; the count stays in each tab's name. */
+  .tabs .count {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* An empty cell reads "none" for screen readers and the table's phone layout, quieter than the values around it. */
+.none {
+  color: var(--muted);
+}

@@ -1,0 +1,73 @@
+<ul role="tree" class="tree" [attr.aria-label]="label()">
+  <ng-container *ngTemplateOutlet="level; context: {$implicit: nodes(), depth: 1}" />
+</ul>
+
+<ng-template #level let-nodes let-depth="depth">
+  @for (node of nodes; track node.id; let i = $index; let total = $count) {
+    <li
+      role="treeitem"
+      [attr.data-id]="node.id"
+      [attr.aria-level]="depth"
+      [attr.aria-setsize]="total"
+      [attr.aria-posinset]="i + 1"
+      [attr.aria-expanded]="node.hasChildren ? isExpanded(node) : null"
+      [attr.aria-selected]="selected() === node.id"
+      [attr.aria-labelledby]="domId(node.id) + '-n'"
+      [attr.aria-describedby]="node.description ? domId(node.id) + '-d' : null"
+      [tabindex]="tabStop() === node.id ? 0 : -1"
+      (focus)="focusedId.set(node.id)"
+      (click)="onRowClick($event, {id: node.id, node})"
+      (keydown)="onKeydown($event)"
+    >
+      <div class="node">
+        @if (node.hasChildren) {
+          <span class="twisty" aria-hidden="true"><bt-icon name="chevron-down" /></span>
+        } @else {
+          <span class="leaf" aria-hidden="true"></span>
+        }
+        @if (node.kind === 'pattern') {
+          <bt-icon name="list-filter" />
+        }
+        <span class="name" [id]="domId(node.id) + '-n'">{{ node.name }}</span>
+        @if (node.kind === 'pattern') {
+          <span class="tag">pattern</span>
+        }
+        @if (rowTemplate(); as row) {
+          <span class="row"><ng-container *ngTemplateOutlet="row; context: {$implicit: node}" /></span>
+        }
+        @if (node.description) {
+          <span class="vh" [id]="domId(node.id) + '-d'">{{ node.description }}</span>
+        }
+      </div>
+      @if (node.hasChildren && isExpanded(node)) {
+        <ul role="group">
+          @if (node.children) {
+            <ng-container *ngTemplateOutlet="level; context: {$implicit: node.children, depth: depth + 1}" />
+            @if (node.more) {
+              <li
+                role="treeitem"
+                class="more"
+                [attr.data-id]="morePrefix + node.id"
+                [attr.aria-level]="depth + 1"
+                aria-selected="false"
+                [tabindex]="tabStop() === morePrefix + node.id ? 0 : -1"
+                (focus)="focusedId.set(morePrefix + node.id)"
+                (click)="onRowClick($event, {id: morePrefix + node.id, node: null})"
+                (keydown)="onKeydown($event)"
+              >
+                <div class="node">
+                  <span class="leaf" aria-hidden="true"></span>
+                  <span class="more-label">{{ moreLabel(node) }}</span>
+                </div>
+              </li>
+            }
+          } @else {
+            <li role="treeitem" aria-disabled="true" aria-selected="false" class="loading" [attr.aria-level]="depth + 1" tabindex="-1">
+              <div class="node"><span class="leaf" aria-hidden="true"></span><span class="muted">Loading…</span></div>
+            </li>
+          }
+        </ul>
+      }
+    </li>
+  }
+</ng-template>

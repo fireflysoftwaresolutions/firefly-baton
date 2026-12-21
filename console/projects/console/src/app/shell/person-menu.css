@@ -1,0 +1,90 @@
+:host {
+  display: inline-flex;
+}
+.panel-pop {
+  position-area: block-end span-inline-start;
+  width: min(300px, calc(100vw - 16px));
+  padding: var(--space-4);
+}
+.person[aria-expanded='true'] {
+  background: var(--selected);
+}
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  font: var(--type-label);
+}
+.who {
+  display: grid;
+  gap: 2px;
+  margin-bottom: var(--space-4);
+}
+.name {
+  font: var(--type-title-sm);
+}
+.role {
+  font: var(--type-small);
+  color: var(--muted);
+}
+.theme {
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+}
+.theme legend {
+  font: var(--type-label);
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+.seg label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  cursor: pointer;
+  font: var(--type-button);
+}
+.seg label + label {
+  border-left: 1px solid var(--line);
+}
+.seg label:has(input:checked) {
+  background: var(--selected);
+}
+.seg input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.seg label:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+.shortcuts {
+  margin-bottom: var(--space-4);
+}
+.menu-actions {
+  display: grid;
+  gap: var(--space-2);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+.menu-actions .btn {
+  justify-content: flex-start;
+}
+@media (max-width: 759.98px) {
+  .person {
+    padding: 0;
+  }
+  .seg label {
+    min-height: var(--layout-target-touch);
+  }
+}

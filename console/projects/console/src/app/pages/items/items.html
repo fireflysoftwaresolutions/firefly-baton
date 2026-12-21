@@ -1,0 +1,216 @@
+<bt-page-head heading="Work items" [answer]="answer()" [busy]="loading() && !items()">
+  <p crumbs class="crumbs"><b>{{ name() }}</b> · <code>{{ key() }}</code></p>
+  <button type="button" class="filter" aria-controls="items-filters" [attr.aria-expanded]="filtersOpen()" (click)="filtersOpen.set(!filtersOpen())">
+    <bt-icon name="list-filter" /> Filter
+  </button>
+</bt-page-head>
+
+<nav class="tabs" aria-label="Buckets">
+  @for (one of buckets; track one.id) {
+    <a [routerLink]="[]" [queryParams]="bucketLink(one.id)" queryParamsHandling="merge" [attr.aria-current]="currentBucket() === one.id ? 'page' : null">
+      <bt-icon [name]="one.icon" />
+      {{ one.label }}@if (counts()[one.id]; as amount) {<span class="count"> ({{ amount }})</span>}
+    </a>
+  }
+</nav>
+
+@if (filtersOpen()) {
+  <form id="items-filters" class="filter-form" aria-label="Work item filters" (submit)="$event.preventDefault()">
+    <label class="field">Type
+      <select [value]="type() ?? ''" (change)="setParam('type', $any($event.target).value)">
+        <option value="">Every type</option>
+        @for (option of types; track option.value) {
+          <option [value]="option.value">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+    <label class="field">State
+      <select [value]="state() ?? ''" (change)="setParam('state', $any($event.target).value)">
+        <option value="">Every state</option>
+        @for (option of states; track option.value) {
+          <option [value]="option.value">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+    <label class="field">Label
+      <select [value]="label() ?? ''" (change)="setParam('label', $any($event.target).value)">
+        <option value="">Every label</option>
+        @for (option of labels(); track option.id) {
+          <option [value]="option.name">{{ option.name }}</option>
+        }
+      </select>
+    </label>
+    <label class="field">Assignee
+      <select [value]="assignee() ?? ''" (change)="setParam('assignee', $any($event.target).value)">
+        <option value="">Anyone</option>
+        <option value="me">Me</option>
+        @for (option of people(); track option.id) {
+          <option [value]="option.id">{{ option.display_name }}</option>
+        }
+      </select>
+    </label>
+    <label class="check blocker">
+      <input type="checkbox" [checked]="blocked() === 'true'" (change)="setParam('blocked', $any($event.target).checked ? 'true' : null)" />
+      <span>Has a blocker</span>
+    </label>
+  </form>
+}
+
+@if (filterChips().length) {
+  <ul class="filters" aria-label="Filters applied">
+    @for (chip of filterChips(); track chip.param) {
+      <li class="tag chip-filter">
+        {{ chip.label }}
+        <button type="button" class="iconbtn remove" [attr.aria-label]="'Remove the filter ' + chip.label" (click)="setParam(chip.param, null)"><bt-icon name="x" [size]="14" /></button>
+      </li>
+    }
+  </ul>
+}
+
+@if (projects.loaded() && !project()) {
+  <section class="panel">
+    <bt-empty heading="This project is not one you can see">
+      <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
+    </bt-empty>
+  </section>
+} @else if (denied()) {
+  <section class="panel">
+    <bt-empty [heading]="name() + ' is visible to its team only'">
+      <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+    </bt-empty>
+  </section>
+} @else if (failure() && !items()) {
+  <bt-banner tone="danger" live="alert" heading="baton could not load the work items.">
+    Your agents keep working; the list retries in 10 seconds.
+    <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+  </bt-banner>
+} @else if (!items()) {
+  <section class="panel" aria-label="Loading the work items" aria-busy="true">
+    @for (row of [1, 2, 3, 4]; track row) {
+      <div class="skel-row" aria-hidden="true"><span class="skel w25"></span><span class="skel w80"></span></div>
+    }
+  </section>
+} @else if (!items()!.length) {
+  <section class="panel">
+    @if (filtered()) {
+      <bt-empty heading="Try other filters">
+        <p>No item in {{ bucketLabel() }} matches them.</p>
+        <button type="button" class="btn" (click)="clearFilters()">Clear filters</button>
+      </bt-empty>
+    } @else if (!anyItems()) {
+      <bt-empty heading="How items get here">
+        <p>No work items in {{ name() }} yet. Add one from your terminal, or import your devkit handoff repository:</p>
+        <bt-command command='baton task add "…"' />
+        <bt-command command="baton import devkit" />
+      </bt-empty>
+    } @else if (currentBucket() === 'done') {
+      <bt-empty heading="How items get done">
+        <p>Nothing marked done yet. Items move here when their work is done or canceled.</p>
+      </bt-empty>
+    } @else {
+      <bt-empty heading="How items move here">
+        <p>Nothing in {{ bucketLabel() }}. Items move to Now when someone starts them:</p>
+        <bt-command command="baton task start T-…" />
+      </bt-empty>
+    }
+  </section>
+} @else {
+  <div class="sortbar">
+    <label class="field">Sort by
+      <select [value]="sortValue()" (change)="sortFromSelect($any($event.target).value)">
+        <option value="">Priority, then the latest change</option>
+        @for (column of columns; track column.key) {
+          <option [value]="column.key + ':ascending'">{{ column.label }}, ascending</option>
+          <option [value]="column.key + ':descending'">{{ column.label }}, descending</option>
+        }
+      </select>
+    </label>
+  </div>
+  <section class="panel table-panel">
+    <table class="table responsive" id="items-table">
+      <caption id="items-caption">{{ caption() }}</caption>
+      <thead>
+        <tr>
+          @for (column of columns; track column.key) {
+            <th scope="col" [attr.aria-sort]="ariaSort(column.key)">
+              <button type="button" class="th-btn" aria-description="Sortable" (click)="sortBy(column.key)">
+                {{ column.label }}
+                <span class="dir" aria-hidden="true"><bt-icon name="chevron-down" [size]="14" /></span>
+              </button>
+            </th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.item.id) {
+          <tr [class.child]="row.child">
+            <td class="id" data-label="Item">
+              <span class="idcell">
+                @if (row.child) {
+                  <bt-icon name="corner-down-right" />
+                }
+                <a [routerLink]="['/items', row.item.id]">{{ row.item.id }}</a>
+              </span>
+            </td>
+            <td data-label="Title" data-wide>
+              <span class="title" dir="auto">{{ row.item.title }}</span>
+              @for (tag of row.item.labels ?? []; track tag) {
+                <span class="tag"><bt-icon name="tag" [size]="12" />{{ tag }}</span>
+              }
+              @if (row.item.parent && !row.child && parents().get(row.item.parent); as parent) {
+                <p class="under">in {{ parent }}</p>
+              }
+              @if (row.item.blocked_by_open?.length) {
+                <p class="under blocked">blocked by {{ row.item.blocked_by_open!.join(', ') }}</p>
+              }
+            </td>
+            <td data-label="State">
+              @if (chip(row.item); as state) {
+                <bt-state-chip [group]="state.group" [state]="state.state" />
+              }
+              @if (row.item.state !== 'blocked' && isBlocked(row.item)) {
+                <bt-state-chip group="items" state="blocked" label="Has a blocker" />
+              }
+            </td>
+            <td data-label="Assignee">
+              @if (assigneeName(row.item); as name) {
+                <bdi>{{ name }}</bdi>
+              } @else {
+                <span class="none">none</span>
+              }
+            </td>
+            <td data-label="Lock">
+              @if (row.item.lock; as lock) {
+                <span class="lock">
+                  @if (lock.linked_branch; as branch) {
+                    <bt-icon name="git-branch" />
+                    <code>{{ branch }}</code>
+                    <span class="vh">, held by {{ lock.holder.display_name }}</span>
+                  } @else {
+                    <bt-icon name="lock" />
+                    <bdi>{{ lock.holder.display_name }}</bdi>
+                  }
+                </span>
+              } @else {
+                <span class="none">none</span>
+              }
+            </td>
+            <td data-label="Due">
+              @if (due(row.item); as due) {
+                <time [attr.datetime]="row.item.due_date">{{ due }}</time>
+              } @else {
+                <span class="none">none</span>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    <p class="vh" role="status">{{ sortStatus() }}</p>
+  </section>
+  @if (cursor()) {
+    <div class="more">
+      <button type="button" class="btn" [disabled]="loadingMore()" (click)="more()">{{ loadingMore() ? 'Loading 50 more…' : 'Show 50 more' }}</button>
+    </div>
+  }
+}

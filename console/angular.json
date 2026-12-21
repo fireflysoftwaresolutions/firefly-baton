@@ -1,0 +1,159 @@
+{
+  "$schema": "./node_modules/@angular/cli/lib/config/schema.json",
+  "version": 1,
+  "cli": {
+    "packageManager": "npm"
+  },
+  "newProjectRoot": "projects",
+  "projects": {
+    "console": {
+      "projectType": "application",
+      "schematics": {},
+      "root": "projects/console",
+      "sourceRoot": "projects/console/src",
+      "prefix": "bt",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:application",
+          "options": {
+            "browser": "projects/console/src/main.ts",
+            "tsConfig": "projects/console/tsconfig.app.json",
+            "assets": [
+              {
+                "glob": "**/*",
+                "input": "projects/baton-ui/src/brand/favicon",
+                "output": "/"
+              },
+              {
+                "glob": "*.svg",
+                "input": "projects/baton-ui/src/brand/logos",
+                "output": "brand/logos"
+              }
+            ],
+            "styles": [
+              "projects/baton-ui/src/brand/tokens.css",
+              "projects/baton-ui/src/styles/base.css",
+              "projects/console/src/styles.css"
+            ]
+          },
+          "configurations": {
+            "production": {
+              "budgets": [
+                {
+                  "type": "initial",
+                  "maximumWarning": "480kB",
+                  "maximumError": "600kB"
+                },
+                {
+                  "type": "anyComponentStyle",
+                  "maximumWarning": "8kB",
+                  "maximumError": "12kB"
+                }
+              ],
+              "outputHashing": "all",
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "fonts": false
+              },
+              "subresourceIntegrity": true
+            },
+            "development": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "serve": {
+          "builder": "@angular/build:dev-server",
+          "configurations": {
+            "production": {
+              "buildTarget": "console:build:production"
+            },
+            "development": {
+              "buildTarget": "console:build:development"
+            }
+          },
+          "defaultConfiguration": "development",
+          "options": {
+            "host": "127.0.0.1",
+            "port": 4280,
+            "proxyConfig": "proxy.conf.mjs"
+          }
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "browsers": [
+              "chromium"
+            ],
+            "headless": true,
+            "browserViewport": "1440x900",
+            "setupFiles": [
+              "projects/baton-ui/testing/setup.ts"
+            ]
+          }
+        },
+        "lint": {
+          "builder": "@angular-eslint/builder:lint",
+          "options": {
+            "lintFilePatterns": [
+              "projects/console/**/*.ts",
+              "projects/console/**/*.html"
+            ],
+            "eslintConfig": "projects/console/eslint.config.js"
+          }
+        }
+      }
+    },
+    "baton-ui": {
+      "projectType": "library",
+      "root": "projects/baton-ui",
+      "sourceRoot": "projects/baton-ui/src",
+      "prefix": "bt",
+      "architect": {
+        "build": {
+          "builder": "@angular/build:ng-packagr",
+          "configurations": {
+            "production": {
+              "tsConfig": "projects/baton-ui/tsconfig.lib.prod.json"
+            },
+            "development": {
+              "tsConfig": "projects/baton-ui/tsconfig.lib.json"
+            }
+          },
+          "defaultConfiguration": "production"
+        },
+        "test": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "tsConfig": "projects/baton-ui/tsconfig.spec.json",
+            "browsers": [
+              "chromium"
+            ],
+            "headless": true,
+            "browserViewport": "1440x900",
+            "setupFiles": [
+              "projects/baton-ui/testing/setup.ts"
+            ]
+          }
+        },
+        "lint": {
+          "builder": "@angular-eslint/builder:lint",
+          "options": {
+            "lintFilePatterns": [
+              "projects/baton-ui/**/*.ts",
+              "projects/baton-ui/**/*.html"
+            ],
+            "eslintConfig": "projects/baton-ui/eslint.config.js"
+          }
+        }
+      }
+    }
+  }
+}

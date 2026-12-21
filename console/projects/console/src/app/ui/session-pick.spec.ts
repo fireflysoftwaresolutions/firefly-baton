@@ -1,0 +1,86 @@
+import {Component, signal} from '@angular/core';
+import {TestBed} from '@angular/core/testing';
+import {userEvent} from 'vitest/browser';
+import {provideFixedClock, type Claim} from 'baton-ui';
+import {ben, claim, expectNoAxeViolations, lea, session, visibleText} from 'baton-ui/testing';
+import {claimTargets, type ClaimTarget} from '../pages/inbox/inbox-model';
+import {SessionPick} from './session-pick';
+
+const coding = session({id: 'ses_lea_cc', member: lea, branch: 'feat/export-paging', device: {id: 'dev_lea', name: 'lea-mbp', kind: 'local'}, last_seen_at: '2026-12-21T09:42:00Z'});
+const chat = session({id: 'ses_lea_chat', member: lea, host_kind: 'claude', agent: {id: 'a', host_kind: 'claude', label: 'Claude'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:40:00Z'});
+const claudeAi = session({
+  id: 'ses_lea_web',
+  member: lea,
+  host_kind: 'claude',
+  host_detected: 'claude.ai',
+  agent: {id: 'a2', host_kind: 'claude', label: 'Claude'},
+  device: {name: 'Claude', kind: 'connector'},
+  last_seen_at: '2026-12-21T09:42:00Z',
+});
+const cowork = session({id: 'ses_ben_cowork', member: ben, host_kind: 'claude', agent: {id: 'a3', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude', kind: 'connector'}, last_seen_at: '2026-12-21T09:42:00Z'});
+const code = [claim({id: 'clm_api'}), claim({id: 'clm_docs', resource: {kind: 'path', patterns: ['docs/refunds.md'], branches: '**'}})];
+const users = claim({id: 'clm_users', resource: {kind: 'path', patterns: ['src/api/users.py'], branches: '**'}});
+const section = claim({id: 'clm_section', enforcement: 'advisory', resource: {kind: 'doc_part', document: 'rollout.docx', part: {scheme: 'heading', path: ['Rollout', 'Plan']}, branches: '**'}});
+const europe = claim({id: 'clm_europe', enforcement: 'advisory', resource: {kind: 'doc_part', document: 'EU fee study.docx', part: {scheme: 'heading', path: ['Market sizing', 'Europe']}, branches: '**'}});
+const question = claim({id: 'clm_question', enforcement: 'advisory', resource: {kind: 'named', named: 'question:eu-fees-de', branches: '**'}});
+
+@Component({
+  imports: [SessionPick],
+  template: `<bt-session-pick [choices]="choices()" [(chosen)]="chosen" [project]="project()" [claims]="claims()" parkedUntil="18:42" [maxHoldHours]="8" />`,
+})
+class Host {
+  readonly choices = signal<readonly ClaimTarget[]>([]);
+  readonly chosen = signal<ClaimTarget | null>(null);
+  readonly project = signal('Payments');
+  readonly claims = signal<readonly Claim[]>([]);
+}
+
+async function render(sessions: Parameters<typeof claimTargets>[0], claims: readonly Claim[], project = 'Payments') {
+  TestBed.configureTestingModule({providers: [provideFixedClock(new Date('2026-12-21T09:42:05Z'))]});
+  const fixture = TestBed.createComponent(Host);
+  const {choices, preselected} = claimTargets(sessions, null, claims);
+  fixture.componentInstance.choices.set(choices);
+  fixture.componentInstance.chosen.set(preselected);
+  fixture.componentInstance.claims.set(claims);
+  fixture.componentInstance.project.set(project);
+  await fixture.whenStable();
+  const element: HTMLElement = fixture.nativeElement;
+  const options = () => [...element.querySelectorAll('label')].map((label) => visibleText(label));
+  const radio = (name: RegExp) => [...element.querySelectorAll<HTMLInputElement>('input[type=radio]')].find((input) => name.test(visibleText(input.closest('label'))))!;
+  return {fixture, element, options, radio};
+}
+
+describe('SessionPick', () => {
+  it('offers the latest coding session first, preselected, and says a chat cannot work in the checkout', async () => {
+    const {fixture, element, options, radio} = await render([chat, coding], code);
+    expect(visibleText(element.querySelector('legend'))).toBe('Give the claims to');
+    expect(options()).toEqual([
+      'Claude Code on lea-mbp · active now Your latest coding session in Payments, on feat/export-paging.',
+      'Claude (connector) · a chat, active 2 min ago A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.',
+    ]);
+    expect(radio(/lea-mbp/).checked).toBe(true);
+    await userEvent.click(radio(/connector/));
+    const chosen = fixture.componentInstance.chosen();
+    expect(chosen?.kind === 'session' && chosen.session.id).toBe('ses_lea_chat');
+    await expectNoAxeViolations(element);
+  });
+
+  it('splits a mixed handoff when only a chat is live, preselecting the split', async () => {
+    const {element, options, radio} = await render([claudeAi], [users, section]);
+    expect(options()).toEqual([
+      'Split them: code waits for your next coding session, the section goes to this chat src/api/users.py parks for your next coding session in Payments, until 18:42. Rollout/Plan in rollout.docx goes to your claude.ai chat now.',
+      'Claude (connector) · claude.ai, active now All of them. A chat does not work in your checkout: its claim on src/api/users.py ends 10 minutes after its last call to baton.',
+    ]);
+    expect(radio(/Split them/).checked).toBe(true);
+    await expectNoAxeViolations(element);
+  });
+
+  it('gives documents and questions to the Cowork session, and parks them when nothing is live', async () => {
+    const alone = await render([cowork], [europe, question], 'Fee pricing study');
+    expect(alone.options()).toEqual(['Claude Cowork (connector) · active now Your latest session in Fee pricing study, and it can work on documents and questions.']);
+    expect(alone.radio(/Cowork/).checked).toBe(true);
+    TestBed.resetTestingModule();
+    const none = await render([], [europe, question], 'Fee pricing study');
+    expect(none.options()).toEqual(['Your next session in Fee pricing study baton parks them for you until 18:42 (Fee pricing study’s maximum hold of 8 hours).']);
+  });
+});
