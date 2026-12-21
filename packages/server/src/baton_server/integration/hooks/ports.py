@@ -1,0 +1,41 @@
+"""What the hook endpoints record outside execution and coordination: the session's active intervals and the
+commits the git hooks saw (the ledger), and the member a commit's author email names (identity). The adapters in
+``integration.hooks.gateways`` implement them over those contexts' published interfaces."""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Sequence
+from typing import Protocol
+
+from baton_server.execution.application.api import Session
+from baton_server.shared.kernel.principal import Principal
+
+
+class HookLedger(Protocol):
+    async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
+        """Every session event extends the session's active interval or starts the next one (R36.1)."""
+        ...
+
+    async def record_commit(
+        self,
+        principal: Principal,
+        *,
+        session: Session | None,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        branch: str,
+        sha: str,
+        parents: Sequence[str],
+        paths_changed: int,
+        author_member_id: uuid.UUID | None,
+    ) -> None:
+        """``post-commit``: the commit as a result of the session that made it (``result.recorded``)."""
+        ...
+
+
+class CommitAuthors(Protocol):
+    async def member_of(self, org_id: uuid.UUID, author_email_sha256: str) -> uuid.UUID | None:
+        """The member whose verified email has this SHA-256; the hash is never stored (G-3, TM-20)."""
+        ...

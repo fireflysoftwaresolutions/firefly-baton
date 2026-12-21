@@ -7,10 +7,13 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any, Final
+
+from pyfly.domain import AggregateRoot, Entity, ValueObject
 
 from baton_protocol.problems import ProblemType
-from baton_server.shared.kernel.errors import Conflict, Forbidden, TransitionNotAllowed, ValidationFailed
-from baton_server.shared.kernel.events import DomainEvent, TextField
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
+from baton_server.shared.kernel.events import EntryDraft, TextField
 
 MAX_STEPS = 500
 
@@ -32,12 +35,12 @@ _ACTIVITY_EVENTS: dict[str, tuple[tuple[ActivityState, ...], ActivityState, str]
 }
 
 
-@dataclass(slots=True)
-class Activity:
+@dataclass(slots=True, eq=False)
+class Activity(AggregateRoot[uuid.UUID]):
     """One session's work inside a work item; running or paused only while its session is live."""
 
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     session_id: uuid.UUID
     item_id: uuid.UUID
     title: str
@@ -62,15 +65,15 @@ class Activity:
         now: dt.datetime,
         lane_id: uuid.UUID | None = None,
         step_id: uuid.UUID | None = None,
-    ) -> tuple[Activity, DomainEvent]:
+    ) -> tuple[Activity, EntryDraft]:
         name = " ".join(title.split())
         if not 1 <= len(name) <= 200:
             raise ValidationFailed("An activity title is 1 to 200 characters.", errors=[("/title", "length")])
         activity = cls(org_id, activity_id, session_id, item_id, name, now, lane_id, step_id, resumed_at=now)
         return activity, activity._event("activity.started", None)
 
-    def _event(self, type_: str, outcome: str | None) -> DomainEvent:
-        return DomainEvent(
+    def _event(self, type_: str, outcome: str | None) -> EntryDraft:
+        return EntryDraft(
             type_,
             "activity",
             self.id,
@@ -83,7 +86,7 @@ class Activity:
             },
         )
 
-    def transition(self, event: str, now: dt.datetime) -> DomainEvent:
+    def transition(self, event: str, now: dt.datetime) -> EntryDraft:
         if event not in _ACTIVITY_EVENTS:
             raise ValidationFailed("Unknown activity event.", errors=[("/event", "unknown")])
         sources, target, type_ = _ACTIVITY_EVENTS[event]
@@ -117,18 +120,35 @@ class StepState(StrEnum):
 
 
 GLYPHS = ("✓", "⚠", "✗")
+# Without a calibration, the ETA's upper bound assumes the remaining estimate runs over by half.
+UNCALIBRATED_OVERRUN: Final = 1.5
+
+
+class Keep:
+    """The value of an ``update_step`` argument that leaves its field as it is."""
+
+    def __repr__(self) -> str:
+        return "KEEP"
+
+
+KEEP: Final = Keep()
+
+
+def minutes_between(start: dt.datetime, end: dt.datetime) -> float:
+    """Elapsed minutes, to one decimal (the precision of ``active_minutes`` columns)."""
+    return round(max(0.0, (end - start).total_seconds()) / 60, 1)
 
 
 @dataclass(frozen=True, slots=True)
-class Evidence:
+class Evidence(ValueObject):
     glyph: str
     text: TextField | None
     results: tuple[uuid.UUID, ...]
 
 
-@dataclass(slots=True)
-class Step:
-    id: uuid.UUID
+@dataclass(slots=True, eq=False)
+class Step(Entity[uuid.UUID]):
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored step has its id
     number: int
     name: str
     kind_of_work: str | None = None
@@ -146,7 +166,23 @@ class Step:
     approved: bool = False
     started_at: dt.datetime | None = None
     closed_at: dt.datetime | None = None
+    active_minutes: float | None = None
     version: int = 1
+
+    def elapsed(self, now: dt.datetime) -> float:
+        """Active minutes so far: the closed spells, plus the open one while running or blocked."""
+        spent = self.active_minutes or 0.0
+        if self.state in (StepState.RUNNING, StepState.BLOCKED) and self.started_at is not None:
+            spent += minutes_between(self.started_at, now)
+        return round(spent, 1)
+
+    def remaining(self, now: dt.datetime) -> float | None:
+        """The rest of the step's estimate; None without an estimate, 0 when closed or over it."""
+        if self.estimate_minutes is None:
+            return None
+        if self.state.closed:
+            return 0.0
+        return max(0.0, self.estimate_minutes - self.elapsed(now))
 
 
 _STEP_EVENTS: dict[str, tuple[tuple[StepState, ...], StepState]] = {
@@ -173,10 +209,14 @@ class RunMode(StrEnum):
     GUIDED = "guided"
 
 
-@dataclass(slots=True)
-class ProgressRun:
+@dataclass(slots=True, eq=False)
+class ProgressRun(AggregateRoot[uuid.UUID]):
+    """A goal with its steps (R28): each step closes only with evidence and after its dependencies, and the run ends
+    done only when nothing is open, unless the end gives a reason. Every run and step entry carries ``after``, the
+    verified state of its subject (events.md, ADR 0035)."""
+
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     session_id: uuid.UUID
     owner_member_id: uuid.UUID
     goal: TextField
@@ -188,6 +228,9 @@ class ProgressRun:
     state: RunState = RunState.RUNNING
     steps: list[Step] = field(default_factory=list[Step])
     ended_at: dt.datetime | None = None
+    actual_active_minutes: float | None = None
+    playbook_ref: str | None = None
+    item_id: uuid.UUID | None = None
     version: int = 1
 
     @classmethod
@@ -198,35 +241,80 @@ class ProgressRun:
         run_id: uuid.UUID,
         session_id: uuid.UUID,
         owner_member_id: uuid.UUID,
-        goal: str,
+        goal: TextField,
         now: dt.datetime,
         project_id: uuid.UUID | None = None,
         mode: RunMode = RunMode.AUTO,
         kind_of_work: str | None = None,
         estimate_minutes: int | None = None,
-    ) -> tuple[ProgressRun, DomainEvent]:
-        if not 1 <= len(goal) <= 2000:
+        steps: Sequence[Step] = (),
+        calibration_ratio: float | None = None,
+    ) -> tuple[ProgressRun, list[EntryDraft]]:
+        """The run at version 1 with its first steps; ``run.started`` names how many and the calibration shown.
+        ``goal`` is the stored text the run and its entry both reference."""
+        if not 1 <= len(goal.text) <= 2000:
             raise ValidationFailed("A goal is 1 to 2,000 characters.", errors=[("/goal", "length")])
         run = cls(
             org_id=org_id,
             id=run_id,
             session_id=session_id,
             owner_member_id=owner_member_id,
-            goal=TextField("goal", goal, owner_member_id),
+            goal=goal,
             started_at=now,
             project_id=project_id,
             mode=mode,
             kind_of_work=kind_of_work,
             estimate_minutes=estimate_minutes,
         )
-        event = DomainEvent(
+        added = run._append_steps(steps)
+        started = run._event(
             "run.started",
-            "run",
-            run_id,
-            {"mode": mode.value, "estimate_minutes": estimate_minutes, "steps": 0, "calibration_ratio_permille": None},
+            {
+                "mode": mode.value,
+                "estimate_minutes": estimate_minutes,
+                "steps": len(run.steps),
+                "calibration_ratio_permille": round(calibration_ratio * 1000)
+                if calibration_ratio is not None
+                else None,
+            },
             (run.goal,),
         )
-        return run, event
+        return run, [started, *added]
+
+    # -- entries ---------------------------------------------------------------------------------------------------
+
+    def after(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "owner": self.owner_member_id,
+            "session": self.session_id,
+            "playbook": self.playbook_ref,
+            "item": self.item_id,
+            "version": self.version,
+        }
+
+    def step_after(self, step: Step) -> dict[str, Any]:
+        return {
+            "run": self.id,
+            "number": step.number,
+            "state": step.state.value,
+            "outcome": None,
+            "assignee_member": step.assignee_member_id,
+            "assignee_agent": step.assignee_agent_id,
+            "definition_key": None,
+            "instance": None,
+            "version": step.version,
+        }
+
+    def _event(self, type_: str, payload: dict[str, Any], texts: tuple[TextField, ...] = ()) -> EntryDraft:
+        return EntryDraft(type_, "run", self.id, {**payload, "after": self.after()}, texts)
+
+    def _step_event(
+        self, step: Step, type_: str, payload: dict[str, Any], texts: tuple[TextField, ...] = ()
+    ) -> EntryDraft:
+        return EntryDraft(type_, "step", step.id, {**payload, "after": self.step_after(step)}, texts)
+
+    # -- reads -----------------------------------------------------------------------------------------------------
 
     @property
     def live(self) -> bool:
@@ -242,21 +330,65 @@ class ProgressRun:
         for step in self.steps:
             if step.id == step_id:
                 return step
-        from baton_server.shared.kernel.errors import NotFound
-
         raise NotFound("step")
 
-    def add_steps(self, steps: Sequence[Step]) -> list[DomainEvent]:
-        """Steps are numbered in order; a dependency names an earlier or a new step (no cycles, no forward gaps)."""
-        self._require_live("add_steps")
+    def active_minutes(self, now: dt.datetime) -> float:
+        """The steps' active minutes; the run's wall time while no step has started (R28.2)."""
+        if not any(step.started_at is not None or step.active_minutes is not None for step in self.steps):
+            return minutes_between(self.started_at, self.ended_at or now)
+        return round(sum(step.elapsed(now) for step in self.steps), 1)
+
+    def eta(self, *, now: dt.datetime, ratio: float | None) -> tuple[float | None, float | None]:
+        """The range of minutes left: the remaining estimate, scaled by the calibration's median ratio (R28.2, R28.9).
+
+        The remaining estimate sums what is left of each open step's estimate, or of the run's estimate when no step
+        has one. The range runs from the remaining estimate scaled by the smaller of 1 and the ratio, to it scaled by
+        the larger; without a calibration the upper bound allows an overrun by half."""
+        left = [step.remaining(now) for step in self.steps]
+        known = [value for value in left if value is not None]
+        if known:
+            remaining = sum(known)
+        elif self.estimate_minutes is not None:
+            remaining = max(0.0, self.estimate_minutes - self.active_minutes(now))
+        else:
+            return None, None
+        if ratio is None:
+            return round(remaining, 1), round(remaining * UNCALIBRATED_OVERRUN, 1)
+        return round(remaining * min(1.0, ratio), 1), round(remaining * max(1.0, ratio), 1)
+
+    def progress(self) -> tuple[int, int, int, list[int]]:
+        """(done, counted, skipped, running numbers): skipped steps count in neither number."""
+        skipped = sum(1 for step in self.steps if step.state is StepState.SKIPPED)
+        counted = len(self.steps) - skipped
+        done = sum(1 for step in self.steps if step.state in (StepState.DONE, StepState.UNVERIFIED))
+        running = [step.number for step in self.steps if step.state is StepState.RUNNING]
+        return done, counted, skipped, running
+
+    def headline(self) -> str:
+        done, counted, skipped, running = self.progress()
+        text = f"{done} of {counted} steps"
+        if skipped:
+            text += f" · {skipped} skipped"
+        if running:
+            names = ", ".join(f"{n}. {self.steps[n - 1].name}" for n in running[:3])
+            more = f" +{len(running) - 3}" if len(running) > 3 else ""
+            text += f" · now {names}{more}"
+        return text
+
+    def missing_approvals(self) -> list[uuid.UUID]:
+        return [step.id for step in self.steps if step.needs_approval and not step.approved]
+
+    # -- changes ---------------------------------------------------------------------------------------------------
+
+    def _append_steps(self, steps: Sequence[Step]) -> list[EntryDraft]:
+        """Steps are numbered in order; a dependency names an earlier step (no cycles, no forward references)."""
         if len(self.steps) + len(steps) > MAX_STEPS:
             raise ValidationFailed("A run has at most 500 steps.", errors=[("/steps", "too many")])
         known = {step.number for step in self.steps}
-        events: list[DomainEvent] = []
+        events: list[EntryDraft] = []
         for step in steps:
             number = len(self.steps) + 1
-            if step.number != number:
-                step.number = number
+            step.number = number
             for dependency in step.depends_on:
                 if dependency not in known or dependency >= number:
                     raise ValidationFailed(
@@ -272,10 +404,9 @@ class ProgressRun:
             self.steps.append(step)
             known.add(number)
             events.append(
-                DomainEvent(
+                self._step_event(
+                    step,
                     "step.added",
-                    "step",
-                    step.id,
                     {
                         "run": self.id,
                         "number": number,
@@ -285,8 +416,65 @@ class ProgressRun:
                     },
                 )
             )
+        return events
+
+    def add_steps(self, steps: Sequence[Step]) -> list[EntryDraft]:
+        self._require_live("add_steps")
+        events = self._append_steps(steps)
         self.version += 1
         return events
+
+    def update_step(
+        self,
+        step_id: uuid.UUID,
+        *,
+        name: str | Keep = KEEP,
+        estimate_minutes: int | Keep | None = KEEP,
+        assignee_member_id: uuid.UUID | Keep | None = KEEP,
+        assignee_agent_id: uuid.UUID | Keep | None = KEEP,
+        assignee_lane_id: uuid.UUID | Keep | None = KEEP,
+        scope_patterns: tuple[str, ...] | Keep = KEEP,
+        reason: TextField | None = None,
+    ) -> list[EntryDraft]:
+        """The plan of an open step: its name, estimate, assignee and scope (``updateStep``); a closed step is
+        reopened first. Nothing changed records nothing."""
+        self._require_live("update_step")
+        step = self.step(step_id)
+        if step.state.closed:
+            raise TransitionNotAllowed("step", step.state.value, "update", ["reopen"])
+        changed: set[str] = set()
+        if not isinstance(name, Keep):
+            cleaned = " ".join(name.split())
+            if not 1 <= len(cleaned) <= 200:
+                raise ValidationFailed("A step name is 1 to 200 characters.", errors=[("/name", "length")])
+            if cleaned != step.name:
+                step.name = cleaned
+                changed.add("name")
+        if not isinstance(estimate_minutes, Keep) and estimate_minutes != step.estimate_minutes:
+            step.estimate_minutes = estimate_minutes
+            changed.add("estimate_minutes")
+        assignees = (
+            ("assignee_member_id", assignee_member_id),
+            ("assignee_agent_id", assignee_agent_id),
+            ("assignee_lane_id", assignee_lane_id),
+        )
+        for attribute, value in assignees:
+            if not isinstance(value, Keep) and value != getattr(step, attribute):
+                setattr(step, attribute, value)
+                changed.add("assignee")
+        if not isinstance(scope_patterns, Keep) and scope_patterns != step.scope_patterns:
+            if len(scope_patterns) > 100:
+                raise ValidationFailed("At most 100 scope patterns.", errors=[("/scope_patterns", "too many")])
+            step.scope_patterns = scope_patterns
+            changed.add("scope_patterns")
+        if not changed:
+            return []
+        step.version += 1
+        self.version += 1
+        payload: dict[str, Any] = {"changed": sorted(changed)}
+        if "assignee" in changed:
+            payload["assignee"] = step.assignee_member_id or step.assignee_agent_id
+        return [self._step_event(step, "step.changed", payload, (reason,) if reason is not None else ())]
 
     def transition_step(
         self,
@@ -298,9 +486,9 @@ class ProgressRun:
         text: TextField | None = None,
         results: tuple[uuid.UUID, ...] = (),
         reason: TextField | None = None,
-    ) -> list[DomainEvent]:
+    ) -> list[EntryDraft]:
         """R28.2, R28.3: close only with evidence and after the dependencies; skip and reopen need a reason; a
-        reopened step flags its closed dependents for a recheck."""
+        reopened step flags its closed dependents for a recheck (R28.5)."""
         self._require_live(event)
         step = self.step(step_id)
         if event not in _STEP_EVENTS:
@@ -325,18 +513,20 @@ class ProgressRun:
                     errors=[("/glyph", "evidence required")],
                 )
             step.evidence = Evidence(glyph, text, results)
+        if event in ("skip", "reopen") and (reason is None or not reason.text.strip()):
+            raise ValidationFailed("A reason is required.", slug=ProblemType.REASON_REQUIRED)
+        if target.closed:
+            if step.state in (StepState.RUNNING, StepState.BLOCKED):
+                step.active_minutes = step.elapsed(now)
             step.closed_at = now
-        if event in ("skip", "reopen"):
-            if reason is None or not reason.text.strip():
-                raise ValidationFailed("A reason is required.", slug=ProblemType.REASON_REQUIRED)
-            if event == "skip":
-                step.skip_reason = reason
-                step.closed_at = now
+        if event == "skip":
+            step.skip_reason = reason
         flagged: list[uuid.UUID] = []
         if event == "reopen":
             step.evidence = None
             step.closed_at = None
             step.approved = False
+            step.started_at = now
             flagged = self._flag_dependents(step.number)
         if event == "start":
             step.started_at = now
@@ -348,10 +538,9 @@ class ProgressRun:
         self.version += 1
         texts = tuple(item for item in (text, reason) if item is not None)
         events = [
-            DomainEvent(
+            self._step_event(
+                step,
                 "step.transitioned",
-                "step",
-                step.id,
                 {
                     "from": before.value,
                     "to": target.value,
@@ -381,18 +570,19 @@ class ProgressRun:
                     flagged.append(other.id)
         return flagged
 
-    def _refresh_state(self) -> list[DomainEvent]:
+    def _refresh_state(self) -> list[EntryDraft]:
         blocked = any(step.state is StepState.BLOCKED for step in self.steps)
         target = RunState.BLOCKED if blocked else RunState.RUNNING
         if self.live and target is not self.state:
             before = self.state
             self.state = target
-            return [
-                DomainEvent(
-                    "run.state_changed", "run", self.id, {"from": before.value, "to": target.value, "reason": None}
-                )
-            ]
+            return [self._event("run.state_changed", {"from": before.value, "to": target.value, "reason": None})]
         return []
+
+    def require_approvals(self, step_ids: Sequence[uuid.UUID]) -> None:
+        """Steps a decision names must be approved before the run ends done (R28.4)."""
+        for step_id in step_ids:
+            self.step(step_id).needs_approval = True
 
     def approve_step(self, step_id: uuid.UUID) -> None:
         step = self.step(step_id)
@@ -401,97 +591,74 @@ class ProgressRun:
         step.approved = True
         step.version += 1
 
-    def missing_approvals(self) -> list[uuid.UUID]:
-        return [step.id for step in self.steps if step.needs_approval and not step.approved]
-
-    def end(
-        self, *, now: dt.datetime, waiting_decisions: int, reason: TextField | None, active_minutes: float
-    ) -> list[DomainEvent]:
+    def end(self, *, now: dt.datetime, waiting_decisions: int, reason: TextField | None) -> list[EntryDraft]:
         """R28.4: done only with no pending or running step, no waiting decision and no missing approval, unless a
-        reason is given."""
+        reason is given; the active minutes are recorded against the estimate."""
         self._require_live("end")
         open_steps = [
             step.number
             for step in self.steps
             if step.state in (StepState.PENDING, StepState.RUNNING, StepState.BLOCKED)
         ]
-        forced = bool(open_steps or waiting_decisions or self.missing_approvals())
+        missing = self.missing_approvals()
+        forced = bool(open_steps or waiting_decisions or missing)
         if forced and (reason is None or not reason.text.strip()):
+            blockers: list[str] = []
+            if open_steps:
+                blockers.append(f"steps {', '.join(str(n) for n in open_steps)} are open")
+            if waiting_decisions:
+                blockers.append(f"{waiting_decisions} decision{'s' if waiting_decisions > 1 else ''} waiting")
+            if missing:
+                blockers.append(f"{len(missing)} approval{'s' if len(missing) > 1 else ''} missing")
             raise Conflict(
                 ProblemType.REASON_REQUIRED,
-                "The run has open steps, waiting decisions or missing approvals; end it with a reason.",
+                f"The run cannot end done: {'; '.join(blockers)}. End it with a reason.",
                 extensions={"allowed_transitions": ["end_with_reason"]},
             )
+        active = self.active_minutes(now)
+        for step in self.steps:
+            if step.state is StepState.BLOCKED and step.started_at is not None:
+                step.active_minutes = step.elapsed(now)
         self.state = RunState.DONE
         self.ended_at = now
+        self.actual_active_minutes = active
         self.version += 1
         return [
-            DomainEvent(
+            self._event(
                 "run.ended",
-                "run",
-                self.id,
                 {
                     "outcome": "done",
                     "forced": forced,
-                    "active_minutes_x10": round(active_minutes * 10),
+                    "active_minutes_x10": round(active * 10),
                     "estimate_minutes": self.estimate_minutes,
                 },
                 (reason,) if reason is not None else (),
             )
         ]
 
-    def orphan(self) -> list[DomainEvent]:
+    def orphan(self) -> list[EntryDraft]:
         """Session end orphans a live run; another session of the member can carry it."""
         if not self.live:
             return []
         before = self.state
         self.state = RunState.ORPHANED
         self.version += 1
-        return [
-            DomainEvent(
-                "run.state_changed", "run", self.id, {"from": before.value, "to": "orphaned", "reason": "session_end"}
-            )
-        ]
+        return [self._event("run.state_changed", {"from": before.value, "to": "orphaned", "reason": "session_end"})]
 
-    def carry(self, *, to_session: uuid.UUID, via: str) -> list[DomainEvent]:
+    def carry(self, *, to_session: uuid.UUID, via: str) -> list[EntryDraft]:
         if self.state is RunState.DONE:
             raise TransitionNotAllowed("run", self.state.value, "carry", [])
         before = self.state
         self.session_id = to_session
-        events = [DomainEvent("run.carried", "run", self.id, {"to_session": to_session, "via": via})]
-        if before is RunState.ORPHANED:
-            self.state = RunState.RUNNING
-            events.extend(self._refresh_state())
-            events.insert(
-                1,
-                DomainEvent(
-                    "run.state_changed",
-                    "run",
-                    self.id,
-                    {"from": "orphaned", "to": self.state.value, "reason": "carried"},
-                ),
-            )
         self.version += 1
-        return events
-
-    def progress(self) -> tuple[int, int, int, list[int]]:
-        """(done, counted, skipped, running numbers): skipped steps count in neither number."""
-        skipped = sum(1 for step in self.steps if step.state is StepState.SKIPPED)
-        counted = len(self.steps) - skipped
-        done = sum(1 for step in self.steps if step.state in (StepState.DONE, StepState.UNVERIFIED))
-        running = [step.number for step in self.steps if step.state is StepState.RUNNING]
-        return done, counted, skipped, running
-
-    def headline(self) -> str:
-        done, counted, skipped, running = self.progress()
-        text = f"{done} of {counted} steps"
-        if skipped:
-            text += f" · {skipped} skipped"
-        if running:
-            names = ", ".join(f"{n}. {self.steps[n - 1].name}" for n in running[:3])
-            more = f" +{len(running) - 3}" if len(running) > 3 else ""
-            text += f" · now {names}{more}"
-        return text
+        if before is not RunState.ORPHANED:
+            return [self._event("run.carried", {"to_session": to_session, "via": via})]
+        self.state = RunState.RUNNING
+        self._refresh_state()
+        return [
+            self._event("run.carried", {"to_session": to_session, "via": via}),
+            self._event("run.state_changed", {"from": "orphaned", "to": self.state.value, "reason": "carried"}),
+        ]
 
 
 class DecisionState(StrEnum):
@@ -503,12 +670,12 @@ class DecisionState(StrEnum):
 LETTERS = ("A", "B", "C", "D")
 
 
-@dataclass(slots=True)
-class Decision:
+@dataclass(slots=True, eq=False)
+class Decision(AggregateRoot[uuid.UUID]):
     """2 to 4 options with letters and a recommendation; auto takes it at once, guided waits for its person."""
 
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     question: TextField
     options: tuple[tuple[str, str], ...]
     recommended: str
@@ -533,7 +700,7 @@ class Decision:
         *,
         org_id: uuid.UUID,
         decision_id: uuid.UUID,
-        question: str,
+        question: TextField,
         options: Sequence[tuple[str, str]],
         recommended: str,
         mode: RunMode,
@@ -545,13 +712,13 @@ class Decision:
         approves_step_ids: tuple[uuid.UUID, ...] = (),
         asked_by_session_id: uuid.UUID | None = None,
         asked_by_lane_id: uuid.UUID | None = None,
-    ) -> tuple[Decision, list[DomainEvent]]:
+    ) -> tuple[Decision, list[EntryDraft]]:
         letters = [letter for letter, _ in options]
         if not 2 <= len(options) <= 4 or letters != list(LETTERS[: len(options)]):
             raise ValidationFailed("2 to 4 options lettered A, B, C, D in order.", errors=[("/options", "letters")])
         if recommended not in letters:
             raise ValidationFailed("The recommendation is one of the options.", errors=[("/recommended", "unknown")])
-        if not 1 <= len(question) <= 300 or any(not 1 <= len(text) <= 500 for _, text in options):
+        if not 1 <= len(question.text) <= 300 or any(not 1 <= len(text) <= 500 for _, text in options):
             raise ValidationFailed(
                 "A question is 1 to 300 characters, an option 1 to 500.", errors=[("/question", "length")]
             )
@@ -562,7 +729,7 @@ class Decision:
         decision = cls(
             org_id=org_id,
             id=decision_id,
-            question=TextField("question", question, author_member_id),
+            question=question,
             options=tuple(options),
             recommended=recommended,
             mode=mode,
@@ -575,7 +742,7 @@ class Decision:
             asked_by_lane_id=asked_by_lane_id,
         )
         events = [
-            DomainEvent(
+            EntryDraft(
                 "decision.opened",
                 "decision",
                 decision_id,
@@ -595,13 +762,13 @@ class Decision:
             decision.automatic = True
             decision.decided_at = now
             events.append(
-                DomainEvent(
+                EntryDraft(
                     "decision.taken", "decision", decision_id, {"chosen": recommended, "automatic": True, "by": None}
                 )
             )
         return decision, events
 
-    def decide(self, *, letter: str, by: uuid.UUID, now: dt.datetime) -> list[DomainEvent]:
+    def decide(self, *, letter: str, by: uuid.UUID, now: dt.datetime) -> list[EntryDraft]:
         """Guided decisions are answered only by their person (R37.7); a taken auto decision may be changed."""
         if letter not in [option for option, _ in self.options]:
             raise ValidationFailed("Choose one of the options.", errors=[("/choice", "unknown")])
@@ -618,32 +785,35 @@ class Decision:
             self.decided_by_member_id = by
             self.decided_at = now
             self.version += 1
-            return [DomainEvent("decision.changed", "decision", self.id, {"from": before, "to": letter})]
+            return [EntryDraft("decision.changed", "decision", self.id, {"from": before, "to": letter})]
         self.state = DecisionState.TAKEN
         self.chosen = letter
         self.decided_by_member_id = by
         self.decided_at = now
         self.version += 1
-        return [DomainEvent("decision.taken", "decision", self.id, {"chosen": letter, "automatic": False, "by": by})]
+        return [EntryDraft("decision.taken", "decision", self.id, {"chosen": letter, "automatic": False, "by": by})]
 
-    def withdraw(self) -> list[DomainEvent]:
+    def withdraw(self, reason: TextField) -> list[EntryDraft]:
+        """Only an open decision is withdrawn, with a reason of 10 to 2,000 characters."""
         if self.state is not DecisionState.OPEN:
             raise TransitionNotAllowed(
                 "decision", self.state.value, "withdraw", ["decide"] if self.state is DecisionState.TAKEN else []
             )
+        if not 10 <= len(reason.text.strip()) <= 2000:
+            raise ValidationFailed("A reason of 10 to 2,000 characters.", slug=ProblemType.REASON_REQUIRED)
         self.state = DecisionState.WITHDRAWN
         self.version += 1
-        return [DomainEvent("decision.withdrawn", "decision", self.id, {})]
+        return [EntryDraft("decision.withdrawn", "decision", self.id, {}, (reason,))]
 
     @property
     def waiting(self) -> bool:
         return self.state is DecisionState.OPEN
 
 
-@dataclass(slots=True)
-class RunMessage:
+@dataclass(slots=True, eq=False)
+class RunMessage(AggregateRoot[uuid.UUID]):
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     run_id: uuid.UUID
     kind: str
     text: TextField
@@ -664,7 +834,7 @@ class RunMessage:
         message_id: uuid.UUID,
         run_id: uuid.UUID,
         kind: str,
-        text: str,
+        text: TextField,
         now: dt.datetime,
         from_session_id: uuid.UUID | None,
         from_lane_id: uuid.UUID | None,
@@ -672,12 +842,12 @@ class RunMessage:
         to_lane_id: uuid.UUID | None = None,
         to_member_id: uuid.UUID | None = None,
         in_reply_to: uuid.UUID | None = None,
-    ) -> tuple[RunMessage, DomainEvent]:
+    ) -> tuple[RunMessage, EntryDraft]:
         if kind not in ("question", "answer", "notice"):
             raise ValidationFailed("kind is question, answer or notice.", errors=[("/kind", "unknown")])
-        if not 1 <= len(text) <= 65_536:
+        if not 1 <= len(text.text) <= 65_536:
             raise ValidationFailed("A message is 1 to 65,536 characters.", errors=[("/text", "length")])
-        field_ = TextField("message", text, from_member_id)
+        field_ = text
         message = cls(
             org_id,
             message_id,
@@ -692,7 +862,7 @@ class RunMessage:
             to_member_id,
             in_reply_to,
         )
-        event = DomainEvent(
+        event = EntryDraft(
             "message.sent",
             "message",
             message_id,
@@ -701,12 +871,12 @@ class RunMessage:
         )
         return message, event
 
-    def acknowledge(self, now: dt.datetime) -> list[DomainEvent]:
+    def acknowledge(self, now: dt.datetime) -> list[EntryDraft]:
         if self.acknowledged_at is not None:
             return []
         self.acknowledged_at = now
         return [
-            DomainEvent(
+            EntryDraft(
                 "message.acknowledged",
                 "message",
                 self.id,
@@ -722,7 +892,7 @@ NOTICE_KINDS = (
 
 
 @dataclass(frozen=True, slots=True)
-class Notice:
+class Notice(ValueObject):
     """A pending notice, returned once in the session's next hook answer or MCP tool answer (ADR 0007)."""
 
     org_id: uuid.UUID

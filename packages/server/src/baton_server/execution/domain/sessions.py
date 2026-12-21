@@ -8,17 +8,21 @@ by the sweeper; heartbeats only move a session back to active when they carry ac
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 
+from pyfly.domain import AggregateRoot, DomainEvent, ValueObject
+
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import TransitionNotAllowed, ValidationFailed
-from baton_server.shared.kernel.events import DomainEvent, TextField
+from baton_server.shared.kernel.events import EntryDraft, TextField
 
 STALE_AFTER_HEARTBEAT = dt.timedelta(seconds=90)
 STATUS_LIMIT = 2000
 LOG_OUTCOME_LIMIT = 500
+_DONE_LINE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Done:(?:\*\*)?\s*(.*)$")
 
 
 class SessionState(StrEnum):
@@ -45,7 +49,7 @@ class EndReason(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class SessionTimers:
+class SessionTimers(ValueObject):
     """The organization's timers and the project's lease time (R8.1, overview "Identity and access")."""
 
     lease_time: dt.timedelta = dt.timedelta(minutes=10)
@@ -53,10 +57,24 @@ class SessionTimers:
     stale_end: dt.timedelta = dt.timedelta(minutes=60)
 
 
-@dataclass(slots=True)
-class Session:
+@dataclass(frozen=True)
+class SessionEnded(DomainEvent):
+    """Raised when a session ends; pyfly publishes it when the unit that saved the session commits."""
+
+    org_id: uuid.UUID | None = None
+    session_id: uuid.UUID | None = None
+    member_id: uuid.UUID | None = None
+    project_id: uuid.UUID | None = None
+    reason: str = ""
+
+
+@dataclass(slots=True, eq=False)
+class Session(AggregateRoot[uuid.UUID]):
+    """``version`` is the version read: the session repository writes over it and moves it on, so no change here
+    moves it."""
+
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     agent_id: uuid.UUID
     host_kind: str
     liveness: Liveness
@@ -111,7 +129,7 @@ class Session:
         enforcement_cap: str = "none",
         branch: str | None = None,
         forked_from: uuid.UUID | None = None,
-    ) -> tuple[Session, list[DomainEvent]]:
+    ) -> tuple[Session, list[EntryDraft]]:
         if member_id is None and service_account_id is None:
             raise ValueError("a session acts for a member or a service account")
         if branch is not None and not 1 <= len(branch) <= 255:
@@ -141,7 +159,7 @@ class Session:
             branch=branch,
             forked_from_session_id=forked_from,
         )
-        event = DomainEvent(
+        event = EntryDraft(
             "session.started",
             "session",
             session_id,
@@ -162,18 +180,22 @@ class Session:
     def live(self) -> bool:
         return self.state is not SessionState.ENDED
 
-    def _move(self, to: SessionState, reason: str) -> DomainEvent:
+    @property
+    def last_seen_at(self) -> dt.datetime:
+        """The session's latest contact: a heartbeat, a call, or an event with activity."""
+        return max(self.last_heartbeat_at, self.last_activity_at)
+
+    def _move(self, to: SessionState, reason: str) -> EntryDraft:
         before = self.state
         self.state = to
         self.stale_since = None if to is not SessionState.STALE else self.stale_since
-        self.version += 1
-        return DomainEvent(
+        return EntryDraft(
             "session.state_changed", "session", self.id, {"from": before.value, "to": to.value, "reason": reason}
         )
 
     def heartbeat(
         self, *, now: dt.datetime, activity: bool, lease_time: dt.timedelta, turn_started_at: dt.datetime | None = None
-    ) -> list[DomainEvent]:
+    ) -> list[EntryDraft]:
         """A heartbeat or any call of the session: the lease never shrinks; only activity wakes an idle session."""
         if not self.live:
             raise TransitionNotAllowed("session", self.state.value, "heartbeat", [])
@@ -181,7 +203,7 @@ class Session:
         self.lease_end = max(self.lease_end, now + lease_time)
         if turn_started_at is not None:
             self.turn_started_at = turn_started_at
-        events: list[DomainEvent] = []
+        events: list[EntryDraft] = []
         if activity:
             self.last_activity_at = now
             if self.state is not SessionState.ACTIVE:
@@ -190,13 +212,13 @@ class Session:
             events.append(self._move(SessionState.IDLE, "heartbeat"))
         return events
 
-    def resume(self, *, now: dt.datetime, lease_time: dt.timedelta, source: str) -> list[DomainEvent]:
+    def resume(self, *, now: dt.datetime, lease_time: dt.timedelta, source: str) -> list[EntryDraft]:
         """The host resumed, cleared or compacted the same live session (``session.resumed``)."""
         events = self.heartbeat(now=now, activity=True, lease_time=lease_time)
-        events.append(DomainEvent("session.resumed", "session", self.id, {"source": source}))
+        events.append(EntryDraft("session.resumed", "session", self.id, {"source": source}))
         return events
 
-    def tick(self, *, now: dt.datetime, timers: SessionTimers) -> list[DomainEvent]:
+    def tick(self, *, now: dt.datetime, timers: SessionTimers) -> list[EntryDraft]:
         """The sweeper's timers: idle after the idle time, stale after 90 s without a heartbeat (or the lease time
         without a call), ended after the stale timeout (R27, D28)."""
         if not self.live or self.stale_timeout_reached(now=now, timers=timers):
@@ -212,15 +234,20 @@ class Session:
             return [self._move(SessionState.IDLE, "timeout")]
         return []
 
-    def stale_timeout_reached(self, *, now: dt.datetime, timers: SessionTimers) -> bool:
-        """A stale session ends after the organization's stale timeout (15 minutes to 24 hours)."""
-        return (
-            self.state is SessionState.STALE
-            and self.stale_since is not None
-            and now - self.stale_since >= timers.stale_end
-        )
+    def stale_timeout_reached(
+        self, *, now: dt.datetime, timers: SessionTimers, connector_lease_end: dt.datetime | None = None
+    ) -> bool:
+        """A stale session ends after the organization's stale timeout (15 minutes to 24 hours). A connector
+        session's timeout counts from the later of its staleness and the latest lease end of its connector claims
+        (claims.md P13, ADR 0040); a coding session's claims run out with its own lease."""
+        if self.state is not SessionState.STALE or self.stale_since is None:
+            return False
+        since = self.stale_since
+        if self.liveness is Liveness.CALLS and connector_lease_end is not None:
+            since = max(since, connector_lease_end)
+        return now - since >= timers.stale_end
 
-    def end(self, *, now: dt.datetime, reason: EndReason) -> list[DomainEvent]:
+    def end(self, *, now: dt.datetime, reason: EndReason) -> list[EntryDraft]:
         """The state change only; claims, activities and the run are ended by their owners in the same work."""
         if not self.live:
             return []
@@ -228,13 +255,21 @@ class Session:
         self.ended_at = now
         self.end_reason = reason
         self.lease_end = min(self.lease_end, now)
-        self.version += 1
+        self.raise_event(
+            SessionEnded(
+                org_id=self.org_id,
+                session_id=self.id,
+                member_id=self.member_id,
+                project_id=self.project_id,
+                reason=reason.value,
+            )
+        )
         return []
 
     def ended_event(
         self, *, claims_released: int, waiting_removed: int, activities_abandoned: int, run_orphaned: uuid.UUID | None
-    ) -> DomainEvent:
-        return DomainEvent(
+    ) -> EntryDraft:
+        return EntryDraft(
             "session.ended",
             "session",
             self.id,
@@ -247,24 +282,22 @@ class Session:
             },
         )
 
-    def change_branch(self, branch: str) -> list[DomainEvent]:
+    def change_branch(self, branch: str) -> list[EntryDraft]:
         if not 1 <= len(branch) <= 255:
             raise ValidationFailed("A branch is 1 to 255 characters.", errors=[("/branch", "length")])
         if branch == self.branch:
             return []
         before = self.branch
         self.branch = branch
-        self.version += 1
-        return [DomainEvent("session.branch_changed", "session", self.id, {"from": before, "to": branch})]
+        return [EntryDraft("session.branch_changed", "session", self.id, {"from": before, "to": branch})]
 
-    def change_hooks_state(self, hooks_state: str) -> list[DomainEvent]:
+    def change_hooks_state(self, hooks_state: str) -> list[EntryDraft]:
         if hooks_state not in ("active", "inactive", "unknown", "none"):
             raise ValidationFailed("Unknown hooks state.", errors=[("/hooks_state", "unknown")])
         if hooks_state == self.hooks_state:
             return []
         self.hooks_state = hooks_state
-        self.version += 1
-        return [DomainEvent("session.hooks_state_changed", "session", self.id, {"hooks_state": hooks_state})]
+        return [EntryDraft("session.hooks_state_changed", "session", self.id, {"hooks_state": hooks_state})]
 
     def seconds_remaining(self, now: dt.datetime) -> int:
         return max(0, int((self.lease_end - now).total_seconds()))
@@ -277,12 +310,12 @@ class LaneOutcome(StrEnum):
     LOST = "lost"
 
 
-@dataclass(slots=True)
-class Lane:
+@dataclass(slots=True, eq=False)
+class Lane(AggregateRoot[uuid.UUID]):
     """A sub-agent of a session: it shares the session's claims (OQ-12) and never is a session itself."""
 
     org_id: uuid.UUID
-    id: uuid.UUID
+    id: uuid.UUID  # pyright: ignore[reportIncompatibleVariableOverride] - a stored aggregate has its id
     session_id: uuid.UUID
     label: str
     started_at: dt.datetime
@@ -306,24 +339,24 @@ class Lane:
         host_agent_id: str | None = None,
         step_id: uuid.UUID | None = None,
         scope_patterns: tuple[str, ...] = (),
-    ) -> tuple[Lane, DomainEvent]:
+    ) -> tuple[Lane, EntryDraft]:
         name = " ".join(label.split())
         if not 1 <= len(name) <= 120:
             raise ValidationFailed("A lane label is 1 to 120 characters.", errors=[("/label", "length")])
         if len(scope_patterns) > 100:
             raise ValidationFailed("At most 100 scope patterns.", errors=[("/scope_patterns", "too many")])
         lane = cls(org_id, lane_id, session_id, name, now, agent_type, host_agent_id, step_id, scope_patterns)
-        event = DomainEvent(
+        event = EntryDraft(
             "lane.started", "lane", lane_id, {"label": name, "agent_type": agent_type, "step": step_id, "outcome": None}
         )
         return lane, event
 
-    def end(self, *, now: dt.datetime, outcome: LaneOutcome) -> DomainEvent:
+    def end(self, *, now: dt.datetime, outcome: LaneOutcome) -> EntryDraft:
         if self.ended_at is not None:
             raise TransitionNotAllowed("lane", "ended", "end", [])
         self.ended_at = now
         self.outcome = outcome
-        return DomainEvent(
+        return EntryDraft(
             "lane.ended",
             "lane",
             self.id,
@@ -332,7 +365,7 @@ class Lane:
 
 
 @dataclass(frozen=True, slots=True)
-class StatusBlock:
+class StatusBlock(ValueObject):
     org_id: uuid.UUID
     id: uuid.UUID
     session_id: uuid.UUID
@@ -348,19 +381,27 @@ class StatusBlock:
         status_id: uuid.UUID,
         session_id: uuid.UUID,
         project_id: uuid.UUID | None,
-        text: str,
-        author_member_id: uuid.UUID | None,
+        text: TextField,
         now: dt.datetime,
-    ) -> tuple[StatusBlock, DomainEvent]:
-        if not 1 <= len(text) <= STATUS_LIMIT:
+    ) -> tuple[StatusBlock, EntryDraft]:
+        """``text`` is the stored text (``Journal.store_text``) the block and its entry both reference."""
+        if not 1 <= len(text.text) <= STATUS_LIMIT:
             raise ValidationFailed("A status block is 1 to 2,000 characters.", errors=[("/text", "length")])
-        field = TextField("status", text, author_member_id)
+        field = text
         block = cls(org_id, status_id, session_id, project_id, field, now)
-        return block, DomainEvent("status.posted", "status_block", status_id, {"session": session_id}, (field,))
+        return block, EntryDraft("status.posted", "status_block", status_id, {"session": session_id}, (field,))
+
+    def done_line(self) -> str | None:
+        """The block's Done line (``- **Done:** …``), the outcome of its session's log line (R27.1)."""
+        for line in self.text.text.splitlines():
+            found = _DONE_LINE.match(line)
+            if found is not None and found.group(1).strip():
+                return " ".join(found.group(1).split())[:LOG_OUTCOME_LIMIT]
+        return None
 
 
 @dataclass(frozen=True, slots=True)
-class SessionLogLine:
+class SessionLogLine(ValueObject):
     org_id: uuid.UUID
     id: uuid.UUID
     project_id: uuid.UUID
@@ -381,7 +422,7 @@ class SessionLogLine:
         org_id: uuid.UUID,
         line_id: uuid.UUID,
         project_id: uuid.UUID,
-        outcome: str,
+        outcome: TextField,
         author_member_id: uuid.UUID | None,
         now: dt.datetime,
         session_id: uuid.UUID | None,
@@ -389,16 +430,16 @@ class SessionLogLine:
         agent_id: uuid.UUID | None,
         branch: str | None,
         commits: tuple[str, ...],
-    ) -> tuple[SessionLogLine, DomainEvent]:
-        if not 1 <= len(outcome) <= LOG_OUTCOME_LIMIT:
+    ) -> tuple[SessionLogLine, EntryDraft]:
+        if not 1 <= len(outcome.text) <= LOG_OUTCOME_LIMIT:
             raise ValidationFailed("An outcome is 1 to 500 characters.", errors=[("/outcome", "length")])
         if len(commits) > 100:
             raise ValidationFailed("At most 100 commits.", errors=[("/commits", "too many")])
-        field = TextField("outcome", outcome, author_member_id)
+        field = outcome
         line = cls(
             org_id, line_id, project_id, field, now, session_id, author_member_id, device_id, agent_id, branch, commits
         )
-        event = DomainEvent(
+        event = EntryDraft(
             "session.log_written",
             "session_log_line",
             line_id,

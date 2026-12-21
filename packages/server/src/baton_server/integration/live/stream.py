@@ -1,35 +1,39 @@
-"""The live stream (ADR 0007, contracts/events.md "Live stream", C-BE-17, C-BE-18).
+"""The live stream (ADR 0007, contracts/events.md "Live stream", C-BE-17, C-BE-18): what one replica fans out.
 
-Writing: every journaled fact becomes one live event (a CloudEvent with TypeIDs and ids only, never free text) that
-the live event writer inserts as the last statements of the transaction, under the global live lock, so ids follow
-commit order. Reading: one LISTEN connection per replica wakes the hub, which reads ``live_events`` after the last
-id it saw and fans each event out to the streams whose reader may see it, checked per event.
+Writing: every journaled fact becomes one live event, a CloudEvent with TypeIDs and ids only (never free text),
+inserted by the live event writer as the last statements of the transaction under the global live lock, so ids
+follow commit order. Reading: the replica's LISTEN connection wakes the hub, which reads ``live_events`` after the
+last id it saw of that organization, resolves each event once (attribution names, the texts it carries) and sends
+it to every stream whose reader may see it, checked per event and per reader.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import datetime as dt
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from baton_protocol.canonical import format_time
-from baton_protocol.ids import PREFIXES, encode
+from baton_protocol.ids import PREFIXES, InvalidTypeIdError, decode, encode
 from baton_server.journal.application.api import Entry
 from baton_server.shared.kernel.errors import RateLimited, Unavailable
 from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.persistence.live import LiveRow
 
 TYPE_PREFIX = "io.firefly.baton."
 SCHEMA_BASE = "https://baton.firefly.dev/schemas/events/"
 STREAMS_PER_MEMBER = 5
 STREAMS_PER_CONSOLE_SESSION = 2
 STREAMS_PER_REPLICA = 500
-KEEP_ALIVE_SECONDS = 15
+KEEP_ALIVE_SECONDS = 15.0
 QUEUE_SIZE = 1000
+RIGHTS_TTL_SECONDS = 30.0
+REPLAY_BATCH = 500
 _SUBJECT_PREFIX = {
     "claim": "clm", "session": "ses", "lane": "lan", "activity": "act", "run": "run", "step": "stp", "decision": "dec",
     "message": "msg", "member": "mbr", "device": "dev", "token": "tok", "agent": "agt", "team": "team", "org": "org",
@@ -37,34 +41,21 @@ _SUBJECT_PREFIX = {
     "approval": "apr", "lesson": "lsn", "status_block": "sts", "session_log_line": "sll", "chain": "chn",
     "delegation": "dlg", "binding": "bnd", "initiative": "ini", "comment": "cmt", "label": "lbl", "import": "imp",
     "data_request": "dsr", "invitation": "inv", "runner_environment": "rne", "risk": "rsk", "contract": "icn",
+    "text": "txt",
 }  # fmt: skip
 # Facts that concern one member only (their tokens and devices) go to that member and the admins.
 _MEMBER_ONLY = ("token.", "device.", "delegation.")
-
-
-@dataclass(frozen=True, slots=True)
-class LiveRow:
-    id: int
-    org_id: uuid.UUID
-    project_id: uuid.UUID | None
-    audience: str
-    type: str
-    event: Mapping[str, Any]
-    created_at: dt.datetime
+# Facts whose ``handoff`` member only the handoff's sender, receiver and admins may read (events.md).
+_HANDOFF_PRIVATE = ("claim.parked", "handoff.claims_adopted")
+_ATTRIBUTION_KINDS = {"member": "member", "agent": "agent", "device": "device", "session": "session", "lane": "lane"}
 
 
 class LiveSource(Protocol):
-    """The reading side, implemented in ``shared.persistence.live_source`` on a dedicated connection."""
+    """The reading side: the replica's LISTEN connection and reads of ``live_events`` for one organization."""
 
     def listen(self, channels: Sequence[str]) -> AsyncIterator[tuple[str, str]]: ...
-    async def events_after(self, org_id: uuid.UUID, last_id: int, limit: int = 500) -> list[LiveRow]: ...
+    async def events_after(self, org_id: uuid.UUID, last_id: int, limit: int = 500) -> Sequence[LiveRow]: ...
     async def oldest_id(self, org_id: uuid.UUID) -> int | None: ...
-
-
-class LiveWriter(Protocol):
-    async def append(
-        self, org_id: uuid.UUID, project_id: uuid.UUID | None, audience: str, type_: str, event: dict[str, Any]
-    ) -> None: ...
 
 
 def typeid_of(kind: str, value: str | None) -> str | None:
@@ -77,34 +68,41 @@ def typeid_of(kind: str, value: str | None) -> str | None:
         return value
 
 
-def _typeids(payload: Any) -> Any:
+def typeids(payload: Any) -> Any:
     """UUID strings in a payload become TypeIDs where the key names their kind (``claims`` → ``clm_``)."""
     if isinstance(payload, Mapping):
         converted: dict[str, Any] = {}
         for key, value in cast("Mapping[object, object]", payload).items():
-            kind = str(key).rstrip("s")
+            kind = str(key).removesuffix("s")
             if isinstance(value, str) and kind in _SUBJECT_PREFIX:
                 converted[str(key)] = typeid_of(kind, value)
             elif isinstance(value, list) and kind in _SUBJECT_PREFIX:
                 items = cast("list[object]", value)
-                converted[str(key)] = [typeid_of(kind, item) if isinstance(item, str) else item for item in items]
+                converted[str(key)] = [
+                    typeid_of(kind, item) if isinstance(item, str) else typeids(item) for item in items
+                ]
             else:
-                converted[str(key)] = _typeids(value)
+                converted[str(key)] = typeids(value)
         return converted
+    if isinstance(payload, list):
+        return [typeids(item) for item in cast("list[object]", payload)]
     return payload
 
 
+def _canonical(value: Any) -> Any:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {str(k): _canonical(v) for k, v in cast("Mapping[object, object]", value).items()}
+    if isinstance(value, list | tuple):
+        return [_canonical(item) for item in cast("Sequence[object]", value)]
+    return value
+
+
 def cloud_event(entry: Entry, *, source: str) -> dict[str, Any]:
-    """The CloudEvent of a journal entry (ADR 0013): TypeIDs at the edge, ids only, no free text."""
+    """The CloudEvent of a journal entry (ADR 0013): TypeIDs at the edge, ids only, the texts by id."""
     attribution = {
-        key: typeid_of(
-            {"member": "member", "agent": "agent", "device": "device", "session": "session", "lane": "lane"}.get(
-                key, ""
-            ),
-            value,
-        )
-        if isinstance(value, str)
-        else value
+        key: typeid_of(_ATTRIBUTION_KINDS.get(key, ""), value) if isinstance(value, str) else value
         for key, value in entry.attribution.canonical().items()
     }
     return {
@@ -119,7 +117,11 @@ def cloud_event(entry: Entry, *, source: str) -> dict[str, Any]:
         "batonchain": encode("chn", entry.chain_id),
         "batonseq": entry.seq,
         "batontrust": entry.attribution.trust.value,
-        "data": {"payload": _typeids(entry.payload), "attribution": attribution},
+        "data": {
+            "payload": typeids(_canonical(entry.payload)),
+            "attribution": attribution,
+            "texts": [{"field": name, "text": encode("txt", text_id)} for name, text_id, _ in entry.text_refs],
+        },
     }
 
 
@@ -129,28 +131,6 @@ def audience_of(entry: Entry) -> str:
     if entry.type.startswith(_MEMBER_ONLY) and entry.attribution.member_id is not None:
         return f"member:{entry.attribution.member_id}"
     return "admins:"
-
-
-class JournalLiveObserver:
-    """Journal observer: one live event per entry, written by the live writer before commit."""
-
-    def __init__(self, writer: LiveWriter, *, source_of: Callable[[Entry], str]) -> None:
-        self._writer = writer
-        self._source_of = source_of
-
-    async def observe(self, entries: Sequence[Entry]) -> None:
-        for entry in entries:
-            await self._writer.append(
-                entry.org_id,
-                entry.project_id,
-                audience_of(entry),
-                entry.type,
-                cloud_event(entry, source=self._source_of(entry)),
-            )
-
-
-# Rights at fan-out: may this reader see this project? (evicted on team, grant, role and visibility changes)
-type Visibility = Callable[[Principal, uuid.UUID], Awaitable[bool]]
 
 
 @dataclass(slots=True)
@@ -164,11 +144,19 @@ class StreamFilter:
 class Subscriber:
     principal: Principal
     filter: StreamFilter
-    queue: asyncio.Queue[LiveRow | None] = field(default_factory=lambda: asyncio.Queue[LiveRow | None](QUEUE_SIZE))
+    queue: asyncio.Queue[tuple[LiveRow, Mapping[str, Any]] | None] = field(
+        default_factory=lambda: asyncio.Queue[tuple[LiveRow, Mapping[str, Any]] | None](QUEUE_SIZE)
+    )
     closed: bool = False
+    visible: frozenset[uuid.UUID] = frozenset()
+    rights_at: float = float("-inf")
 
 
-async def may_see(principal: Principal, row: LiveRow, visibility: Visibility) -> bool:
+type Visibility = Callable[[Principal], Awaitable[frozenset[uuid.UUID]]]
+type Enrich = Callable[[uuid.UUID, Sequence[LiveRow]], Awaitable[Mapping[int, Mapping[str, Any]]]]
+
+
+def may_see(principal: Principal, row: LiveRow, visible: frozenset[uuid.UUID]) -> bool:
     """Visibility per event (C-BE-17): project events to readers of the project; member events to that member and
     admins; organization events to admins and auditors."""
     if row.org_id != principal.org_id:
@@ -176,7 +164,7 @@ async def may_see(principal: Principal, row: LiveRow, visibility: Visibility) ->
     audience = row.audience
     if audience.startswith("project:"):
         project_id = uuid.UUID(audience.split(":", 1)[1])
-        return principal.can_see_project(project_id) and await visibility(principal, project_id)
+        return project_id in visible and principal.can_see_project(project_id)
     if audience.startswith("member:"):
         return audience == f"member:{principal.member_id}" or principal.org_role is OrgRole.ADMIN
     if audience == "admins:":
@@ -191,22 +179,54 @@ def matches(subscriber: Subscriber, row: LiveRow) -> bool:
     if wanted.type_prefixes and not row.type.startswith(wanted.type_prefixes):
         return False
     if wanted.mine_only:
-        attribution = (
-            row.event.get("data", {}).get("attribution", {}) if isinstance(row.event.get("data"), Mapping) else {}
-        )
-        member = attribution.get("member") if isinstance(attribution, Mapping) else None
-        return member == encode("mbr", subscriber.principal.member_id) if subscriber.principal.member_id else False
+        member = subscriber.principal.member_id
+        data = row.event.get("data")
+        attribution = cast("Mapping[str, Any]", data).get("attribution") if isinstance(data, Mapping) else None
+        named = attribution.get("member") if isinstance(attribution, Mapping) else None
+        if isinstance(named, Mapping):
+            named = cast("Mapping[str, Any]", named).get("id")
+        return member is not None and named == encode("mbr", member)
     return True
+
+
+def for_reader(principal: Principal, row: LiveRow, event: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The event as this reader receives it: a parked claim's ``handoff`` only for those who may see the handoff."""
+    if row.type not in _HANDOFF_PRIVATE or principal.org_role is OrgRole.ADMIN:
+        return event
+    data = cast("Mapping[str, Any]", event.get("data") or {})
+    payload = dict(cast("Mapping[str, Any]", data.get("payload") or {}))
+    parties = {
+        payload.get("sender"),
+        payload.get("receiver"),
+        payload.get("sender_member"),
+        payload.get("receiver_member"),
+    }
+    if principal.member_id is not None and encode("mbr", principal.member_id) in parties:
+        return event
+    payload.pop("handoff", None)
+    return {**event, "data": {**data, "payload": payload}}
 
 
 class StreamHub:
     """Per-replica fan-out with the stream limits of C-BE-18."""
 
-    def __init__(self, source: LiveSource, visibility: Visibility) -> None:
+    def __init__(
+        self, source: LiveSource, visibility: Visibility, enrich: Enrich, *, clock: Callable[[], float] = time.monotonic
+    ) -> None:
         self._source = source
         self._visibility = visibility
+        self._enrich = enrich
+        self._clock = clock
         self._subscribers: list[Subscriber] = []
         self._last_id: dict[uuid.UUID, int] = {}
+
+    @property
+    def subscribers(self) -> Sequence[Subscriber]:
+        return tuple(self._subscribers)
+
+    def organizations(self) -> frozenset[uuid.UUID]:
+        """The organizations with an open stream on this replica."""
+        return frozenset(s.principal.org_id for s in self._subscribers)
 
     def open(self, principal: Principal, stream_filter: StreamFilter) -> Subscriber:
         if len(self._subscribers) >= STREAMS_PER_REPLICA:
@@ -231,30 +251,58 @@ class StreamHub:
         with contextlib.suppress(ValueError):
             self._subscribers.remove(subscriber)
 
-    def close_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
-        """Token revocation, console logout and member deactivation close the member's streams (C-BE-17)."""
-        closing = [s for s in self._subscribers if s.principal.org_id == org_id and s.principal.member_id == member_id]
+    def _close_where(self, chosen: Callable[[Subscriber], bool]) -> int:
+        closing = [s for s in self._subscribers if chosen(s)]
         for subscriber in closing:
             self.close(subscriber)
-            subscriber.queue.put_nowait(None)
+            with contextlib.suppress(asyncio.QueueFull):
+                subscriber.queue.put_nowait(None)
         return len(closing)
 
-    async def deliver(self, rows: Sequence[LiveRow]) -> int:
+    def close_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
+        """Member deactivation closes the member's streams (C-BE-17)."""
+        return self._close_where(lambda s: s.principal.org_id == org_id and s.principal.member_id == member_id)
+
+    def close_token(self, org_id: uuid.UUID, token_id: uuid.UUID) -> int:
+        """A revoked token's streams close (``baton_token_revoked``)."""
+        return self._close_where(lambda s: s.principal.org_id == org_id and s.principal.token_id == token_id)
+
+    def close_console_session(self, org_id: uuid.UUID, console_session_id: uuid.UUID) -> int:
+        """A console logout closes that console session's streams (``baton_console_session_ended``)."""
+        return self._close_where(
+            lambda s: s.principal.org_id == org_id and s.principal.console_session_id == console_session_id
+        )
+
+    async def _rights(self, subscriber: Subscriber) -> frozenset[uuid.UUID]:
+        """The reader's visible projects, re-read at most every 30 seconds (team, grant and role changes)."""
+        now = self._clock()
+        if now - subscriber.rights_at >= RIGHTS_TTL_SECONDS:
+            subscriber.visible = await self._visibility(subscriber.principal)
+            subscriber.rights_at = now
+        return subscriber.visible
+
+    async def deliver(self, org_id: uuid.UUID, rows: Sequence[LiveRow]) -> int:
+        """Each row resolved once, then queued for every open stream of the organization that may see it; a stream
+        whose queue is full is closed (its reader reconnects with ``Last-Event-ID``)."""
+        if not rows:
+            return 0
+        self._last_id[org_id] = max(self._last_id.get(org_id, 0), max(row.id for row in rows))
+        readers = [s for s in self._subscribers if s.principal.org_id == org_id and not s.closed]
+        if not readers:
+            return 0
+        resolved = await self._enrich(org_id, rows)
         delivered = 0
         for row in rows:
-            self._last_id[row.org_id] = max(self._last_id.get(row.org_id, 0), row.id)
-            for subscriber in list(self._subscribers):
-                if (
-                    subscriber.closed
-                    or not matches(subscriber, row)
-                    or not await may_see(subscriber.principal, row, self._visibility)
-                ):
+            event = resolved.get(row.id, row.event)
+            for subscriber in readers:
+                if subscriber.closed or not matches(subscriber, row):
+                    continue
+                if not may_see(subscriber.principal, row, await self._rights(subscriber)):
                     continue
                 if subscriber.queue.full():
                     self.close(subscriber)
-                    subscriber.queue.put_nowait(None)
                     continue
-                subscriber.queue.put_nowait(row)
+                subscriber.queue.put_nowait((row, for_reader(subscriber.principal, row, event)))
                 delivered += 1
         return delivered
 
@@ -265,10 +313,35 @@ class StreamHub:
             org_id = uuid.UUID(org_text)
         except ValueError:
             return 0
-        rows = await self._source.events_after(org_id, self._last_id.get(org_id, 0))
-        return await self.deliver(rows)
+        delivered = 0
+        while True:
+            rows = await self._source.events_after(org_id, self._last_id.get(org_id, 0), REPLAY_BATCH)
+            delivered += await self.deliver(org_id, rows) if rows else 0
+            if len(rows) < REPLAY_BATCH:
+                return delivered
 
-    async def replay(self, subscriber: Subscriber, last_event_id: int) -> AsyncIterator[LiveRow | str]:
+    async def revoked(self, channel: str, payload: str) -> int:
+        """``baton_token_revoked`` and ``baton_console_session_ended`` close the streams they name."""
+        org_text, _, target = payload.partition(":")
+        try:
+            org_id, target_id = uuid.UUID(org_text), uuid.UUID(target)
+        except ValueError:
+            return 0
+        if channel == "baton_token_revoked":
+            return self.close_token(org_id, target_id)
+        return self.close_console_session(org_id, target_id)
+
+    async def catch_up(self) -> int:
+        """After a lost LISTEN connection notifications may be missing: re-read every organization with an open
+        stream from its last seen id."""
+        delivered = 0
+        for org_id in sorted(self.organizations()):
+            delivered += await self.wake(f"{org_id}:0")
+        return delivered
+
+    async def replay(
+        self, subscriber: Subscriber, last_event_id: int
+    ) -> AsyncIterator[tuple[LiveRow, Mapping[str, Any]] | str]:
         """Every later event of the last 2 hours in order, none twice; ``reload`` when the id is older (R10.2)."""
         org_id = subscriber.principal.org_id
         oldest = await self._source.oldest_id(org_id)
@@ -277,21 +350,41 @@ class StreamHub:
             return
         cursor = last_event_id
         while True:
-            rows = await self._source.events_after(org_id, cursor)
+            rows = await self._source.events_after(org_id, cursor, REPLAY_BATCH)
             if not rows:
                 return
+            resolved = await self._enrich(org_id, rows)
             for row in rows:
                 cursor = row.id
-                if matches(subscriber, row) and await may_see(subscriber.principal, row, self._visibility):
-                    yield row
+                visible = await self._rights(subscriber)
+                if matches(subscriber, row) and may_see(subscriber.principal, row, visible):
+                    yield row, for_reader(subscriber.principal, row, resolved.get(row.id, row.event))
+            if len(rows) < REPLAY_BATCH:
+                return
 
-    async def run(self, channels: Sequence[str] = ("baton_live",)) -> None:
-        async for _, payload in self._source.listen(channels):
-            await self.wake(payload)
+    def last_id(self, org_id: uuid.UUID) -> int:
+        return self._last_id.get(org_id, 0)
 
 
-def sse_frame(row: LiveRow) -> str:
-    return f"id: {row.id}\nevent: {TYPE_PREFIX}{row.type}\ndata: {json.dumps(row.event, separators=(',', ':'))}\n\n"
+def parse_last_event_id(value: str | None) -> int | None:
+    if value is None or not value.strip().isdigit():
+        return None
+    return int(value.strip())
+
+
+def project_filter(values: Sequence[str]) -> frozenset[uuid.UUID]:
+    """``project`` query parameters (repeatable); one that is not a ``prj_`` id filters nothing in."""
+    found: set[uuid.UUID] = set()
+    for value in values:
+        try:
+            found.add(decode(value, "prj"))
+        except InvalidTypeIdError:
+            found.add(uuid.UUID(int=0))
+    return frozenset(found)
+
+
+def sse_frame(row: LiveRow, event: Mapping[str, Any]) -> str:
+    return f"id: {row.id}\nevent: {TYPE_PREFIX}{row.type}\ndata: {json.dumps(event, separators=(',', ':'))}\n\n"
 
 
 RELOAD_FRAME = f"event: {TYPE_PREFIX}stream.reload\ndata: {{}}\n\n"

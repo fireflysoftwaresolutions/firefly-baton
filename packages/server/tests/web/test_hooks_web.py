@@ -1,0 +1,324 @@
+"""The hook endpoints over HTTP, as the CLI uses them: ``startSession`` (and its replay with a new token),
+``postSessionEvent``, ``postGitEvent`` and ``replaySession``, every answer checked against contracts/openapi.yaml.
+
+The last tests run the CLI's own code against this server: its recorded canonical events, its replay batch builder
+and the adoption of the server's session ids, and its hook entry from a host payload to the host's output, with the
+CLI's transport sending each call to the server in this process.
+"""
+
+import json
+import subprocess
+import uuid
+from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pyfly.testing import PyFlyTestClient
+
+from baton_cli.hook import entry as hook_entry
+from baton_cli.hook.buffer import BufferedEvent
+from baton_cli.hook.transport import Response
+from baton_cli.replay import _adopt_sessions, build_batch
+from baton_protocol.ids import decode, encode
+from baton_server.coordination.application.claims import ClaimSpec
+from baton_server.coordination.domain.claims import Mode, ResourceKind
+from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
+from baton_server.execution.domain.sessions import SessionState
+from packages.server.tests.unit.coordination.builders import SOURCE
+from packages.server.tests.unit.execution.slices import (
+    EXECUTION_BEANS,
+    HOOK_BEANS,
+    INSTALL,
+    Slice,
+    device_caller,
+)
+from packages.server.tests.web.support import answer, bearer, web_client
+
+FIXTURES = Path(__file__).resolve().parents[3] / "cli" / "tests" / "fixtures" / "hosts" / "claude-code-2.1.353"
+CALLERS = {"ana": device_caller("ana"), "ben": device_caller("ben")}
+
+
+def fixture_event(name: str, **changes: Any) -> dict[str, Any]:
+    """A canonical event the CLI recorded for a real Claude Code payload, pointed at this test's repository."""
+    event = json.loads((FIXTURES / f"{name}.event.json").read_text(encoding="utf-8"))
+    event["repo"]["remote"] = "github.com/acme/payments"
+    event.update(changes)
+    return event
+
+
+@pytest.fixture
+def world() -> Slice:
+    return Slice(policy=CoordinationPolicy(enforcement=Enforcement.ENFORCE))
+
+
+@pytest.fixture
+async def client(world: Slice) -> AsyncIterator[PyFlyTestClient]:
+    async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=CALLERS, overrides=world.overrides()) as started:
+        yield started
+
+
+def start(client: PyFlyTestClient, who: str = "ana", key: str = "start:1", **changes: Any) -> Any:
+    event = fixture_event("SessionStart", **changes)
+    event["host"]["session_id"] = f"{who}-host"
+    return client.post("/v1/sessions", json=event, headers=bearer(who, **{"Idempotency-Key": key}))
+
+
+def test_a_hook_start_answers_session_started_with_its_token_and_the_briefing(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    body = answer(start(client), "startSession", 201)
+    assert body["resumed"] is False
+    assert body["session"]["project"] == {"id": body["briefing"]["project"], "key": "acme/payments"}
+    assert body["session"]["device"]["name"] == "ana-mbp"
+    assert body["session_token"]["token"]
+    assert body["session_token"]["token_info"]["session"] == body["session"]["id"]
+    assert body["answer"]["coordinated"] is True
+    assert f"baton session: {body['session']['id']}" in body["answer"]["text"]
+    assert body["answer"]["text"].startswith("baton briefing for acme/payments")
+    assert body["answer"]["policy"]["enforcement"] == "enforce"
+    assert world.types() == ["session.started"]
+
+
+def test_a_replayed_start_answers_the_same_session_with_a_new_token(client: PyFlyTestClient, world: Slice) -> None:
+    first = answer(start(client), "startSession", 201)
+    again = start(client)
+    replayed = answer(again, "startSession", 201)
+    assert again.headers["idempotency-replayed"] == "true"
+    assert replayed["session"]["id"] == first["session"]["id"]
+    assert replayed["session_token"]["token"] != first["session_token"]["token"]
+    session_id = decode(first["session"]["id"], "ses")
+    assert world.identity.ended_tokens == [session_id]
+    assert len(world.state.sessions) == 1
+
+
+def test_a_cli_start_request_of_a_live_host_session_resumes_it(client: PyFlyTestClient) -> None:
+    first = answer(start(client), "startSession", 201)
+    request = {
+        "host_kind": "claude-code",
+        "host_session_id": "ana-host",
+        "repo": {"remote": "github.com/acme/payments"},
+    }
+    resumed = answer(client.post("/v1/sessions", json=request, headers=bearer("ana")), "startSession", 200)
+    assert resumed["resumed"] is True
+    assert resumed["session"]["id"] == first["session"]["id"]
+
+
+def test_an_event_with_a_field_the_contract_does_not_name_is_refused(client: PyFlyTestClient) -> None:
+    session = answer(start(client), "startSession", 201)["session"]["id"]
+    event = fixture_event("PreToolUse.Edit")
+    event["host"]["cwd"] = "/Users/dev/src/demo"
+    refused = client.post(f"/v1/sessions/{session}/events", json=event, headers=bearer("ana"))
+    problem = answer(refused, "postSessionEvent", 422)
+    assert [error["pointer"] for error in problem["errors"]] == ["/host/cwd"]
+
+
+async def test_an_edit_inside_anothers_claim_is_denied_in_enforce_with_the_holder_named(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    ben = decode(answer(start(client, "ben", "start:ben"), "startSession", 201)["session"]["id"], "ses")
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    claim = await world.coordination.claims.request(
+        session_caller("ben", ben),
+        ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("notes.txt",), mode=Mode.EXCLUSIVE),
+    )
+    response = client.post(
+        f"/v1/sessions/{ana}/events",
+        json=fixture_event("PreToolUse.Edit"),
+        headers=bearer("ana", **{"Idempotency-Key": "edit:1"}),
+    )
+    body = answer(response, "postSessionEvent", 200)
+    assert body["decision"] == "deny"
+    assert body["conflicts"][0]["claim"] == encode("clm", claim.claim.id)
+    assert body["conflicts"][0]["holder"]["device"]["name"] == "ben-mbp"
+    assert "notes.txt is held by Ben (Claude Code on ben-mbp)" in body["text"]
+    assert "edit.inside_foreign_claim" in world.types()
+
+
+def test_a_free_path_is_claimed_automatically_and_the_event_counts_once(client: PyFlyTestClient, world: Slice) -> None:
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    headers = bearer("ana", **{"Idempotency-Key": "edit:2"})
+    first = answer(
+        client.post(f"/v1/sessions/{ana}/events", json=fixture_event("PreToolUse.Edit"), headers=headers),
+        "postSessionEvent",
+        200,
+    )
+    again = client.post(f"/v1/sessions/{ana}/events", json=fixture_event("PreToolUse.Edit"), headers=headers)
+    assert [g["path"] for g in first["granted"]] == ["notes.txt"]
+    assert again.headers["idempotency-replayed"] == "true"
+    assert answer(again, "postSessionEvent", 200)["granted"] == first["granted"]
+    assert len(world.claims_store.rows) == 1
+
+
+def test_another_devices_session_is_unknown_to_its_events(client: PyFlyTestClient) -> None:
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    refused = client.post(f"/v1/sessions/{ana}/events", json=fixture_event("PreToolUse.Edit"), headers=bearer("ben"))
+    assert answer(refused, "postSessionEvent", 404)["slug"] == "not-found"
+
+
+async def test_a_pre_commit_check_names_the_claim_that_holds_a_staged_path(
+    client: PyFlyTestClient, world: Slice
+) -> None:
+    ben = decode(answer(start(client, "ben", "start:ben"), "startSession", 201)["session"]["id"], "ses")
+    await world.coordination.claims.request(
+        session_caller("ben", ben), ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("docs/**",))
+    )
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    event = {
+        "v": 1,
+        "event": "commit.intent",
+        "repo": {"remote": "github.com/acme/payments", "branch": "main"},
+        "session_hint": {"session": ana, "host_kind": "claude-code", "host_session_id": "ana-host"},
+        "paths": [{"path": "docs/a.md", "op": "modify"}],
+        "held_tokens": [],
+        "commit": None,
+        "batch": {"index": 0, "count": 1},
+        "client": {"time": "2026-12-21T10:00:00Z", "idempotency_key": "git:1:0"},
+    }
+    body = answer(client.post("/v1/git-events", json=event, headers=bearer("ana")), "postGitEvent", 200)
+    assert body["decision"] == "deny"
+    assert body["session"]["id"] == ana
+
+
+async def test_the_clis_replay_batch_is_recorded_once_and_adopted_by_its_session_cache(
+    client: PyFlyTestClient, world: Slice, tmp_path: Path
+) -> None:
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    offline = fixture_event("SessionStart")
+    offline["host"]["session_id"] = "offline-host"
+    edit = fixture_event("PostToolUse.Edit")
+    edit["host"]["session_id"] = "offline-host"
+    edit["client"] = {"seq": 2, "time": "2026-12-21T10:01:00.000000Z", "idempotency_key": "local-1:2", "outage": True}
+    known = fixture_event("PostToolUse.Edit")
+    known["client"] = {"seq": 7, "time": "2026-12-21T10:02:00.000000Z", "idempotency_key": f"{ana}:7", "outage": True}
+    records = [
+        BufferedEvent(local_key="local-1", server_session=None, event=offline, at=1.0),
+        BufferedEvent(local_key="local-1", server_session=None, event=edit, at=2.0),
+        BufferedEvent(local_key=ana, server_session=ana, event=known, at=3.0),
+    ]
+    batch, taken = build_batch(records, INSTALL, None)
+    assert taken == 3
+    result = answer(client.post("/v1/replay", json=batch, headers=bearer("ana")), "replaySession", 200)
+    assert (result["accepted"], result["duplicates"]) == (2, 0)
+    assert [item["local_key"] for item in result["sessions"]] == ["local-1", ana]
+    again = answer(client.post("/v1/replay", json=batch, headers=bearer("ana")), "replaySession", 200)
+    assert (again["accepted"], again["duplicates"]) == (0, 2)
+    assert world.types().count("tool.recorded") == 2
+    cache = tmp_path / "sessions"
+    cache.mkdir()
+    (cache / "claude-code-offline-host.json").write_text(json.dumps({"local_key": "local-1"}), encoding="utf-8")
+    _adopt_sessions(tmp_path, result)
+    adopted = json.loads((cache / "claude-code-offline-host.json").read_text(encoding="utf-8"))
+    assert adopted["session"] == result["sessions"][0]["session"]
+
+
+def test_a_replay_from_another_installation_is_refused_and_journaled(client: PyFlyTestClient, world: Slice) -> None:
+    answer(start(client), "startSession", 201)
+    batch = {"install_id_hash": "0e" * 32, "sessions": []}
+    refused = client.post("/v1/replay", json=batch, headers=bearer("ana"))
+    assert answer(refused, "replaySession", 403)["slug"] == "forbidden"
+    assert "access.refused" in world.types()
+
+
+def test_the_heartbeat_answers_the_lease_and_the_waiting_notices(client: PyFlyTestClient, world: Slice) -> None:
+    ana = answer(start(client), "startSession", 201)["session"]["id"]
+    world.clock.advance(minutes=4)
+    body = answer(
+        client.post(f"/v1/sessions/{ana}/heartbeat", json={"activity": False, "branch": "main"}, headers=bearer("ana")),
+        "heartbeatSession",
+        200,
+    )
+    assert body == {
+        "state": "active",
+        "lease_end": {"at": "2026-12-21T10:14:00.000000Z", "seconds_remaining": 600},
+        "pending_notices": 0,
+    }
+
+
+class Bridge:
+    """The CLI's transport, sending each call to the server in this process."""
+
+    def __init__(self, client: PyFlyTestClient) -> None:
+        self.client = client
+        self.paths: list[str] = []
+
+    def __call__(
+        self,
+        method: str,
+        origin: str,
+        path: str,
+        *,
+        token: str | None,
+        environment: Mapping[str, str],
+        body: Mapping[str, object] | None = None,
+        form: Mapping[str, str] | None = None,
+        idempotency_key: str | None = None,
+        budget: float = 1.5,
+        connect: float = 0.5,
+    ) -> Response:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        self.paths.append(f"{method} {path}")
+        send = getattr(self.client, method.lower())
+        reply = send(path, json=body, headers=headers) if body is not None else send(path, headers=headers)
+        return Response(reply.status_code, bytes(reply.body), dict(reply.headers))
+
+
+def repository(root: Path) -> Path:
+    root.mkdir()
+    for command in (
+        ["git", "init", "-q", "-b", "main"],
+        ["git", "remote", "add", "origin", "https://github.com/acme/payments.git"],
+    ):
+        subprocess.run(command, cwd=root, check=True, capture_output=True)
+    (root / "notes.txt").write_text("notes\n", encoding="utf-8")
+    return root
+
+
+async def test_the_clis_hook_entry_starts_a_session_and_is_denied_inside_anothers_claim(
+    client: PyFlyTestClient, world: Slice, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge = Bridge(client)
+    monkeypatch.setattr(hook_entry, "call", bridge)
+    root = repository(tmp_path / "payments")
+    environment = {
+        "BATON_URL": "http://127.0.0.1:8080",
+        "BATON_TOKEN": "ana",
+        "BATON_DATA_DIR": str(tmp_path / "data"),
+        "HOME": str(tmp_path),
+        "CLAUDECODE": "1",
+    }
+
+    def hook(name: str) -> dict[str, Any]:
+        payload = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+        payload["cwd"] = str(root)
+        for key in ("file_path", "notebook_path"):
+            if key in (payload.get("tool_input") or {}):
+                payload["tool_input"][key] = str(root / "notes.txt")
+        output = hook_entry.run(["claude-code"], json.dumps(payload).encode(), environment, spawn=lambda _: None)
+        return json.loads(output)
+
+    started = hook("SessionStart")
+    assert "baton briefing for acme/payments" in started["hookSpecificOutput"]["additionalContext"]
+    (session,) = world.state.sessions.values()
+    assert session.state is SessionState.ACTIVE
+    ben = decode(answer(start(client, "ben", "start:ben"), "startSession", 201)["session"]["id"], "ses")
+    await world.coordination.claims.request(
+        session_caller("ben", ben), ClaimSpec(kind=ResourceKind.PATH, source_id=SOURCE, patterns=("notes.txt",))
+    )
+    denied = hook("PreToolUse.Edit")
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "notes.txt is held by Ben" in denied["hookSpecificOutput"]["permissionDecisionReason"]
+    hook("SessionEnd")
+    assert world.state.sessions[session.id].state is SessionState.ENDED
+    assert bridge.paths[0] == "POST /v1/sessions"
+    assert bridge.paths[-1] == f"POST /v1/sessions/{encode('ses', session.id)}:end"
+
+
+def session_caller(name: str, session_id: uuid.UUID) -> Any:
+    import dataclasses
+
+    from baton_server.identity.domain.tokens import TokenKind
+
+    return dataclasses.replace(device_caller(name), session_id=session_id, token_kind=TokenKind.SESSION.value)

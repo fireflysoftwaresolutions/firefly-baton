@@ -1,20 +1,29 @@
-"""Ports of the execution context (layout.md: ``SessionRepository`` with the heartbeat as one update, lanes,
-activities, runs with their steps, decisions, messages, status blocks, the session log, notices, client events)."""
+"""Ports of the execution context.
+
+Repositories (layout.md: the heartbeat as one update of ``SessionRepository``, lanes, activities, runs with their
+steps, decisions, messages, status blocks, the session log, notices, client events) are implemented by the
+``@repository`` classes of ``execution.adapters.persistence``. The gateways name what execution asks of the other
+contexts; ``execution.application.gateways`` implements each one as a ``@component`` over that context's published
+interface, and unit tests give in-memory ones.
+"""
 
 from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
+from baton_server.execution.domain.calibration import CalibrationSample
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, SessionState, StatusBlock
 from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage
-from baton_server.identity.application.api import Agent, Organization, TokenSecret
+from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
+
+# -- repositories ------------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,12 +51,17 @@ class SessionRepository(Protocol):
 
     async def list(self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest) -> Page[Session]: ...
     async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
-        """Live sessions whose idle, stale or end timer may have run out (the sweeper)."""
+        """Live sessions whose idle, stale or end timer may have run out, locked ``FOR UPDATE SKIP LOCKED``."""
+        ...
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        """Every organization with a due lease, a stale heartbeat or a stale end (``baton_due_organizations()``)."""
         ...
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]: ...
     async def live_of_member(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]: ...
     async def claims_held(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]: ...
+    async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]: ...
 
 
 class LaneRepository(Protocol):
@@ -56,6 +70,10 @@ class LaneRepository(Protocol):
     async def add(self, lane: Lane) -> None: ...
     async def save(self, lane: Lane) -> None: ...
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Lane]: ...
+    async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]: ...
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Lane]]: ...
 
 
 class ActivityRepository(Protocol):
@@ -63,6 +81,13 @@ class ActivityRepository(Protocol):
     async def add(self, activity: Activity) -> None: ...
     async def save(self, activity: Activity) -> None: ...
     async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]: ...
+    async def many(self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Activity]: ...
+    async def current_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, Activity]:
+        """Each session's running or paused activity, the newest when there are several."""
+        ...
+
     async def list(
         self,
         org_id: uuid.UUID,
@@ -70,6 +95,7 @@ class ActivityRepository(Protocol):
         *,
         item_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
     ) -> Page[Activity]: ...
 
 
@@ -79,6 +105,29 @@ class RunRepository(Protocol):
         ...
 
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None: ...
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ProgressRun]: ...
+    async def step_sites(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, str | None, int | None]]:
+        """Each step's ``(run_id, project_id, kind_of_work, estimate_minutes)``."""
+        ...
+
+    async def finished(
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_ids: Collection[uuid.UUID],
+        run_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        start: dt.datetime,
+        end: dt.datetime,
+        limit: int = 500,
+    ) -> list[ProgressRun]:
+        """Runs done in ``[start, end)``, oldest first."""
+        ...
+
     async def add(self, run: ProgressRun) -> None: ...
     async def save(self, run: ProgressRun, based_on: int) -> None:
         """Write the run and its steps; raise ``StaleVersion`` when the run moved since ``based_on``."""
@@ -91,7 +140,16 @@ class RunRepository(Protocol):
         *,
         session_id: uuid.UUID | None = None,
         member_id: uuid.UUID | None = None,
+        project_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
+        owner_member_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]: ...
+
+    async def calibration(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
+    ) -> list[tuple[int, float, uuid.UUID]]:
+        """``(estimate_minutes, actual_active_minutes, owner)`` of done runs with both values, newest first."""
+        ...
 
 
 class DecisionRepository(Protocol):
@@ -99,6 +157,7 @@ class DecisionRepository(Protocol):
     async def add(self, decision: Decision) -> None: ...
     async def save(self, decision: Decision, based_on: int) -> None: ...
     async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID) -> int: ...
+    async def many(self, org_id: uuid.UUID, decision_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Decision]: ...
     async def list(
         self,
         org_id: uuid.UUID,
@@ -106,6 +165,8 @@ class DecisionRepository(Protocol):
         *,
         run_id: uuid.UUID | None = None,
         addressee_member_id: uuid.UUID | None = None,
+        project_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
     ) -> Page[Decision]: ...
 
 
@@ -113,19 +174,41 @@ class MessageRepository(Protocol):
     async def get(self, org_id: uuid.UUID, message_id: uuid.UUID) -> RunMessage | None: ...
     async def add(self, message: RunMessage) -> None: ...
     async def save(self, message: RunMessage) -> None: ...
-    async def of_run(self, org_id: uuid.UUID, run_id: uuid.UUID, page: PageRequest) -> Page[RunMessage]: ...
+    async def of_run(
+        self,
+        org_id: uuid.UUID,
+        run_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        unacknowledged: bool = False,
+        to_lane_id: uuid.UUID | None = None,
+    ) -> Page[RunMessage]: ...
 
 
 class StatusRepository(Protocol):
     async def add(self, block: StatusBlock) -> None: ...
     async def latest(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StatusBlock]: ...
+    async def latest_of_projects(
+        self, org_id: uuid.UUID, project_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, StatusBlock]:
+        """Each project's newest status block (R27.3)."""
+        ...
 
 
 class SessionLogRepository(Protocol):
     async def add(self, line: SessionLogLine) -> None: ...
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, project_id: uuid.UUID | None = None
-    ) -> Page[SessionLogLine]: ...
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        project_id: uuid.UUID | None = None,
+        member_id: uuid.UUID | None = None,
+        since: dt.datetime | None = None,
+        until: dt.datetime | None = None,
+    ) -> Page[SessionLogLine]:
+        """Newest first by ``(at, id)``."""
+        ...
 
 
 class NoticeQueue(Protocol):
@@ -134,11 +217,18 @@ class NoticeQueue(Protocol):
         """Remove and return the session's pending notices, oldest first (each is delivered once)."""
         ...
 
+    async def pending(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
+        """How many notices wait for the session (the heartbeat's ``pending_notices``)."""
+        ...
+
 
 class ClientEventLog(Protocol):
     async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
         """Record a client sequence; False when it was recorded before (replays are idempotent)."""
         ...
+
+
+# -- gateways to other contexts ----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,14 +242,28 @@ class SessionProject:
 
 
 class ProjectResolver(Protocol):
-    """What execution needs of the portfolio, adapted from ``portfolio.application.api`` by the composition root."""
+    """What execution needs of the portfolio (``PortfolioApi``)."""
 
-    async def resolve(self, org_id: uuid.UUID, remote_url: str | None, path: str | None) -> SessionProject | None: ...
+    async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
+        """The project the repository is bound to, or None when it is not coordinated."""
+        ...
+
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta: ...
+    async def keys(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        """Each project's key (``acme/payments``) for the representations."""
+        ...
+
+    async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
+        """Every project the caller may see (team visibility and the token's project limit, C-SN-03)."""
+        ...
+
+    async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
+        """404 when the caller may not see the project, 403 below contributor, 409 when it is archived."""
+        ...
 
 
 class IdentityGateway(Protocol):
-    """What execution asks of identity (``identity.application.api.IdentityApi`` satisfies it)."""
+    """What execution asks of identity (``IdentityApi``)."""
 
     async def organization(self, org_id: uuid.UUID) -> Organization: ...
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]: ...
@@ -167,10 +271,27 @@ class IdentityGateway(Protocol):
         self, principal: Principal, *, session_id: uuid.UUID, device_id: uuid.UUID, agent_id: uuid.UUID | None
     ) -> TokenSecret: ...
     async def end_session_tokens(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int: ...
+    async def members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, MemberSummary]: ...
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Agent]: ...
+    async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Device]: ...
+    async def permit_history_read(
+        self,
+        principal: Principal,
+        *,
+        subject_member_id: uuid.UUID,
+        operation: str,
+        filters: Sequence[str],
+        reason_header: str | None,
+    ) -> None:
+        """D51: 403 or 422 ``reason-required`` unless the caller may read another member's older history; the read
+        is journaled in its own unit (``access.member_history_read``)."""
+        ...
 
 
 class CoordinationGateway(Protocol):
-    """What execution asks of coordination (``coordination.application.api.CoordinationApi`` satisfies it)."""
+    """What execution asks of coordination (``CoordinationApi``)."""
 
     async def end_session(
         self,
@@ -182,3 +303,73 @@ class CoordinationGateway(Protocol):
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
     ) -> tuple[int, int]: ...
     async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int: ...
+    async def member_locks(
+        self, principal: Principal, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        """Each member's live work item locks, as ``Claim`` representations (presence, R27.2)."""
+        ...
+
+
+class LedgerGateway(Protocol):
+    """What execution asks of the ledger (``LedgerApi``)."""
+
+    async def approve_step(
+        self,
+        principal: Principal,
+        *,
+        run: ProgressRun,
+        step_id: uuid.UUID,
+        evidence: Sequence[uuid.UUID],
+        reason: str | None,
+        covers_version: int | None,
+        acting_session_id: uuid.UUID | None,
+    ) -> Mapping[str, Any]:
+        """Applies the ledger's approval rules (``self-approval``), records the approval; its ``Approval`` body."""
+        ...
+
+    async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
+        """The commit SHAs the session's commit results name, oldest first (the session log line, R27.1)."""
+        ...
+
+
+class ItemDirectory(Protocol):
+    """Work items as the contract names them, by human id (``T-…``), from the work context (``WorkApi``)."""
+
+    async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]: ...
+    async def human_ids(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+
+
+class InboxGateway(Protocol):
+    """A guided decision waits in its person's inbox (``InboxApi``, R37.3)."""
+
+    async def decision_waiting(self, decision: Decision, summary: str) -> None: ...
+
+
+class KnowledgeGateway(Protocol):
+    """What the session's answers show of knowledge (``KnowledgeApi``): the briefing and recalled lessons."""
+
+    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
+        """The contract's ``Briefing`` of the session (R29.4)."""
+        ...
+
+    async def recall_bodies(
+        self,
+        principal: Principal,
+        *,
+        session_id: uuid.UUID,
+        paths: Sequence[str],
+        kind_of_work: str | None,
+    ) -> list[Mapping[str, Any]]:
+        """At most three ``LessonRecall`` bodies for a hook answer, each at most once per session an hour (R29.3)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationQuery:
+    org_id: uuid.UUID
+    project_id: uuid.UUID | None
+    kind_of_work: str | None
+
+
+def samples_of(rows: Sequence[tuple[int, float, uuid.UUID]]) -> list[CalibrationSample]:
+    return [CalibrationSample(estimate, actual, owner) for estimate, actual, owner in rows]

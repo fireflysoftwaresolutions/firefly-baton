@@ -5,14 +5,17 @@ import uuid
 
 import pytest
 
+from baton_server.execution.domain.calibration import CalibrationSample, calibrate
 from baton_server.execution.domain.sessions import (
     EndReason,
     Lane,
     LaneOutcome,
     Liveness,
     Session,
+    SessionEnded,
     SessionState,
     SessionTimers,
+    StatusBlock,
 )
 from baton_server.execution.domain.work import (
     Activity,
@@ -105,6 +108,73 @@ def test_ending_caps_the_lease_and_is_final() -> None:
     assert live.end(now=at(minutes=4), reason=EndReason.CLI) == []
 
 
+def test_ending_raises_one_session_ended_fact_for_other_contexts() -> None:
+    live = session()
+    live.end(now=at(minutes=2), reason=EndReason.STALE_TIMEOUT)
+    live.end(now=at(minutes=3), reason=EndReason.CLI)
+    (fact,) = live.clear_events()
+    assert isinstance(fact, SessionEnded)
+    assert (fact.org_id, fact.session_id, fact.member_id, fact.reason) == (ORG, live.id, ANA, "stale_timeout")
+
+
+def test_a_connector_sessions_stale_timeout_counts_from_its_latest_connector_claim_lease() -> None:
+    live = session(Liveness.CALLS)
+    live.tick(now=at(minutes=10), timers=TIMERS)
+    assert live.state is SessionState.STALE
+    assert live.stale_timeout_reached(now=at(minutes=70), timers=TIMERS)
+    held_until = at(minutes=40)
+    assert not live.stale_timeout_reached(now=at(minutes=99), timers=TIMERS, connector_lease_end=held_until)
+    assert live.stale_timeout_reached(now=at(minutes=100), timers=TIMERS, connector_lease_end=held_until)
+
+
+def test_a_coding_session_ignores_connector_claim_leases_for_its_stale_timeout() -> None:
+    live = session()
+    live.tick(now=at(seconds=90), timers=TIMERS)
+    assert live.stale_timeout_reached(now=at(minutes=61, seconds=30), timers=TIMERS, connector_lease_end=at(hours=5))
+
+
+def test_last_seen_is_the_latest_heartbeat_or_activity() -> None:
+    live = session()
+    live.heartbeat(now=at(minutes=3), activity=True, lease_time=TIMERS.lease_time)
+    live.heartbeat(now=at(minutes=4), activity=False, lease_time=TIMERS.lease_time)
+    assert live.last_seen_at == at(minutes=4)
+
+
+@pytest.mark.parametrize(
+    ("text", "done"),
+    [
+        (
+            "**[Firefly> DevKit]** baton · `main` · refunds\n- **Done:** refund rounding fixed\n- **Check:** ✓",
+            "refund rounding fixed",
+        ),
+        ("Done: shipped the export", "shipped the export"),
+        ("- Done:   trimmed  ", "trimmed"),
+        ("- **Check:** ✓ 12 tests\n- **Next:** review", None),
+        ("Not done: nothing", None),
+    ],
+)
+def test_the_done_line_of_a_status_block_is_its_sessions_outcome(text: str, done: str | None) -> None:
+    block, _ = StatusBlock.post(
+        org_id=ORG,
+        status_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        project_id=None,
+        text=TextField("status", text, ANA),
+        now=START,
+    )
+    assert block.done_line() == done
+
+
+def test_a_sessions_changes_leave_its_version_to_the_repository_that_writes_it() -> None:
+    """The session repository writes over the version read and moves it on; a change here would double it."""
+    live = session()
+    live.change_branch("feat/x")
+    live.change_hooks_state("active")
+    live.tick(now=at(seconds=90), timers=TIMERS)
+    live.end(now=at(minutes=1), reason=EndReason.CLI)
+    assert live.version == 1
+
+
 def test_a_branch_change_is_a_fact() -> None:
     live = session()
     (changed,) = live.change_branch("feat/refunds")
@@ -140,7 +210,12 @@ def test_an_activity_counts_its_running_time_only() -> None:
 
 def run_with_steps() -> ProgressRun:
     run, _ = ProgressRun.start(
-        org_id=ORG, run_id=uuid.uuid4(), session_id=uuid.uuid4(), owner_member_id=ANA, goal="ship refunds", now=START
+        org_id=ORG,
+        run_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        owner_member_id=ANA,
+        goal=TextField("goal", "ship refunds", ANA),
+        now=START,
     )
     run.add_steps(
         [
@@ -207,11 +282,175 @@ def test_a_blocked_step_blocks_the_run() -> None:
 def test_a_run_ends_done_only_when_finished_or_with_a_reason() -> None:
     run = run_with_steps()
     with pytest.raises(Conflict):
-        run.end(now=START, waiting_decisions=0, reason=None, active_minutes=5)
+        run.end(now=at(minutes=5), waiting_decisions=0, reason=None)
     (ended,) = run.end(
-        now=START, waiting_decisions=1, reason=TextField("reason", "out of scope now", ANA), active_minutes=12.34
+        now=at(minutes=12, seconds=20), waiting_decisions=1, reason=TextField("reason", "out of scope", ANA)
     )
-    assert ended.payload == {"outcome": "done", "forced": True, "active_minutes_x10": 123, "estimate_minutes": None}
+    assert ended.payload["outcome"] == "done"
+    assert ended.payload["forced"] is True
+    assert ended.payload["active_minutes_x10"] == 123
+    assert run.state is RunState.DONE
+
+
+def test_a_steps_active_minutes_run_from_its_start_to_its_close_and_the_run_sums_them() -> None:
+    run = run_with_steps()
+    design, api, docs = run.steps
+    run.transition_step(design.id, "start", now=at(minutes=1))
+    run.transition_step(design.id, "close", now=at(minutes=31), glyph="✓", text=evidence())
+    run.transition_step(api.id, "start", now=at(minutes=40))
+    run.transition_step(api.id, "close", now=at(minutes=52, seconds=30), glyph="⚠", text=evidence())
+    run.transition_step(docs.id, "skip", now=at(minutes=53), reason=TextField("reason", "not needed", ANA))
+    assert (design.active_minutes, api.active_minutes, docs.active_minutes) == (30.0, 12.5, None)
+    (ended,) = run.end(now=at(minutes=90), waiting_decisions=0, reason=None)
+    assert run.actual_active_minutes == 42.5
+    assert ended.payload["active_minutes_x10"] == 425
+
+
+def test_a_run_whose_steps_never_started_counts_its_wall_time() -> None:
+    run, _ = ProgressRun.start(
+        org_id=ORG,
+        run_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        owner_member_id=ANA,
+        goal=TextField("goal", "ship", ANA),
+        now=START,
+    )
+    run.end(now=at(minutes=20), waiting_decisions=0, reason=None)
+    assert run.actual_active_minutes == 20.0
+
+
+def test_run_and_step_entries_carry_their_verified_state() -> None:
+    run, (started,) = ProgressRun.start(
+        org_id=ORG,
+        run_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        owner_member_id=ANA,
+        goal=TextField("goal", "ship", ANA),
+        now=START,
+    )
+    assert started.payload["after"] == {
+        "state": "running",
+        "owner": ANA,
+        "session": run.session_id,
+        "playbook": None,
+        "item": None,
+        "version": 1,
+    }
+    (added,) = run.add_steps([Step(uuid.uuid4(), 0, "design", assignee_member_id=ANA)])
+    step = run.steps[0]
+    assert added.payload["after"] == {
+        "run": run.id,
+        "number": 1,
+        "state": "pending",
+        "outcome": None,
+        "assignee_member": ANA,
+        "assignee_agent": None,
+        "definition_key": None,
+        "instance": None,
+        "version": 1,
+    }
+    (moved,) = run.transition_step(step.id, "start", now=START)
+    assert moved.payload["after"]["state"] == "running"
+    assert moved.payload["after"]["version"] == 2
+
+
+def test_updating_a_step_changes_its_plan_and_bumps_its_version() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    ben = uuid.uuid4()
+    (changed,) = run.update_step(design.id, name="  design  the schema ", estimate_minutes=45, assignee_member_id=ben)
+    assert (design.name, design.estimate_minutes, design.assignee_member_id) == ("design the schema", 45, ben)
+    assert changed.type == "step.changed"
+    assert changed.payload["changed"] == ["assignee", "estimate_minutes", "name"]
+    assert changed.payload["assignee"] == ben
+    assert design.version == 2
+    assert run.update_step(design.id, name="design the schema") == []
+
+
+def test_a_closed_step_is_reopened_before_it_is_changed() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    run.transition_step(design.id, "start", now=START)
+    run.transition_step(design.id, "close", now=START, glyph="✓", text=evidence())
+    with pytest.raises(TransitionNotAllowed) as refused:
+        run.update_step(design.id, estimate_minutes=10)
+    assert refused.value.allowed == ("reopen",)
+
+
+def test_the_eta_range_is_the_remaining_estimate_scaled_by_the_calibration() -> None:
+    run, _ = ProgressRun.start(
+        org_id=ORG,
+        run_id=uuid.uuid4(),
+        session_id=uuid.uuid4(),
+        owner_member_id=ANA,
+        goal=TextField("goal", "ship", ANA),
+        now=START,
+    )
+    run.add_steps(
+        [Step(uuid.uuid4(), 0, "design", estimate_minutes=30), Step(uuid.uuid4(), 0, "api", estimate_minutes=60)]
+    )
+    design, api = run.steps
+    run.transition_step(design.id, "start", now=START)
+    run.transition_step(design.id, "close", now=at(minutes=20), glyph="✓", text=evidence())
+    run.transition_step(api.id, "start", now=at(minutes=20))
+    assert run.eta(now=at(minutes=30), ratio=1.4) == (50.0, 70.0)
+    assert run.eta(now=at(minutes=30), ratio=0.8) == (40.0, 50.0)
+    assert run.eta(now=at(minutes=30), ratio=None) == (50.0, 75.0)
+    assert run.eta(now=at(minutes=100), ratio=1.4) == (0.0, 0.0)
+
+
+def test_a_run_without_estimates_has_no_eta() -> None:
+    run = run_with_steps()
+    assert run.eta(now=START, ratio=1.2) == (None, None)
+
+
+def test_steps_a_decision_names_need_an_approval_before_the_run_ends() -> None:
+    run = run_with_steps()
+    design = run.steps[0]
+    run.require_approvals([design.id])
+    for step in run.steps:
+        run.transition_step(step.id, "start", now=START)
+        run.transition_step(step.id, "close", now=START, glyph="✓", text=evidence())
+    assert run.missing_approvals() == [design.id]
+    with pytest.raises(Conflict):
+        run.end(now=START, waiting_decisions=0, reason=None)
+    run.approve_step(design.id)
+    assert run.missing_approvals() == []
+    run.end(now=START, waiting_decisions=0, reason=None)
+    assert run.state is RunState.DONE
+
+
+def sample(ratio: float, owner: uuid.UUID, estimate: int = 60) -> CalibrationSample:
+    return CalibrationSample(estimate, estimate * ratio, owner)
+
+
+PEOPLE = [uuid.UUID(int=n) for n in range(1, 4)]
+
+
+def test_calibration_is_the_median_ratio_and_suggests_an_estimate() -> None:
+    samples = [sample(ratio, PEOPLE[n % 3]) for n, ratio in enumerate([1.2, 1.4, 1.4, 1.6, 2.0])]
+    found = calibrate(samples, reader=ANA, estimate_minutes=60)
+    assert (found.runs_counted, found.median_ratio, found.suggested_minutes, found.suppressed) == (5, 1.4, 84, None)
+
+
+def test_calibration_counts_the_last_twenty_finished_runs_only() -> None:
+    samples = [sample(1.0, PEOPLE[n % 3]) for n in range(20)] + [sample(9.0, PEOPLE[0]) for _ in range(30)]
+    found = calibrate(samples, reader=ANA, estimate_minutes=30)
+    assert (found.runs_counted, found.median_ratio, found.suggested_minutes) == (20, 1.0, 30)
+
+
+def test_calibration_over_fewer_than_three_people_is_hidden_from_others_but_not_from_its_owner() -> None:
+    samples = [sample(1.5, ANA), sample(1.5, PEOPLE[0])]
+    hidden = calibrate(samples, reader=PEOPLE[1], estimate_minutes=60)
+    assert (hidden.runs_counted, hidden.median_ratio, hidden.suggested_minutes) == (2, None, None)
+    assert hidden.suppressed == "fewer than 3 people"
+    own = calibrate([sample(1.5, ANA), sample(1.25, ANA)], reader=ANA, estimate_minutes=None)
+    assert (own.median_ratio, own.suggested_minutes, own.suppressed) == (1.38, None, None)
+
+
+def test_calibration_without_finished_runs_is_empty() -> None:
+    found = calibrate([], reader=ANA, estimate_minutes=60)
+    assert (found.runs_counted, found.median_ratio, found.suggested_minutes, found.suppressed) == (0, None, None, None)
 
 
 def test_skipped_steps_count_in_neither_number() -> None:
@@ -239,7 +478,7 @@ def test_an_auto_decision_takes_the_recommendation_at_once() -> None:
     decision, events = Decision.open(
         org_id=ORG,
         decision_id=uuid.uuid4(),
-        question="Empty lines?",
+        question=TextField("question", "Empty lines?", ANA),
         options=options(),
         recommended="A",
         mode=RunMode.AUTO,
@@ -258,7 +497,7 @@ def test_a_guided_decision_waits_for_its_person_only() -> None:
     decision, events = Decision.open(
         org_id=ORG,
         decision_id=uuid.uuid4(),
-        question="Empty lines?",
+        question=TextField("question", "Empty lines?", ANA),
         options=options(),
         recommended="A",
         mode=RunMode.GUIDED,
@@ -285,7 +524,7 @@ def test_decisions_need_two_to_four_lettered_options_and_a_valid_recommendation(
         Decision.open(
             org_id=ORG,
             decision_id=uuid.uuid4(),
-            question="q",
+            question=TextField("question", "q", ANA),
             options=[(letter, "x") for letter in letters],
             recommended=recommended,
             mode=RunMode.AUTO,

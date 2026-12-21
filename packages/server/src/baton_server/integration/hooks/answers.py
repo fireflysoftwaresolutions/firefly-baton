@@ -1,4 +1,5 @@
-"""Hook answers (contracts/hooks.md "Answers"): the server builds what an agent reads from fixed templates.
+"""Hook answers (contracts/hooks.md "Answers", the ``HookAnswer`` schema): the server builds what an agent reads from
+fixed templates.
 
 Every slot of a template takes either baton's own words, a value through ``sanitize_inline`` (names, labels,
 devices, branches, paths, keys) or a person's free text through ``frame`` (C-BE-16, TM-01). Baton's text never asks
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,16 +29,54 @@ HOST_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "direct": "the con
 
 @dataclass(frozen=True, slots=True)
 class HolderInfo:
-    """Who holds a conflicting claim, as the reader may see it."""
+    """Who holds a claim, as the reader may see them (the contract's ``HolderSummary``). A parked claim's holder is
+    its receiver member with no agent, device or session."""
 
     member_id: uuid.UUID | None
     display_name: str
+    former: bool
     your_other_session: bool
-    host_kind: str | None
-    agent_label: str
-    device_name: str | None
-    session_id: uuid.UUID | None
-    session_started_at: dt.datetime | None
+    agent_id: uuid.UUID | None = None
+    host_kind: str | None = None
+    agent_label: str = ""
+    device_id: uuid.UUID | None = None
+    device_name: str | None = None
+    device_kind: str = "local"
+    device_platform: str | None = None
+    session_id: uuid.UUID | None = None
+    session_started_at: dt.datetime | None = None
+    session_state: str | None = None
+
+    def wire(self) -> dict[str, Any]:
+        return {
+            "member": {"id": encode("mbr", self.member_id), "display_name": self.display_name, "former": self.former}
+            if self.member_id is not None
+            else None,
+            "your_other_session": self.your_other_session,
+            "agent": {
+                "id": encode("agt", self.agent_id),
+                "host_kind": self.host_kind or "unknown",
+                "label": self.agent_label,
+            }
+            if self.agent_id is not None
+            else None,
+            "device": {
+                "id": encode("dev", self.device_id),
+                "name": self.device_name or "unknown device",
+                "kind": self.device_kind,
+                "platform": self.device_platform,
+            }
+            if self.device_id is not None
+            else None,
+            "session": {
+                "id": encode("ses", self.session_id),
+                "host_kind": self.host_kind or "unknown",
+                "started_at": format_time(self.session_started_at),
+                "state": self.session_state or "active",
+            }
+            if self.session_id is not None and self.session_started_at is not None
+            else None,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,13 +86,15 @@ class ConflictView:
     holder: HolderInfo
     mode: str
     patterns: tuple[str, ...]
-    granted_at: dt.datetime | None
-    lease_end: dt.datetime | None
+    granted_at: dt.datetime
+    lease_end: dt.datetime
     seconds_remaining: int
     queue_length: int
     reason: str | None
+    reason_author_id: uuid.UUID | None
     reason_author: str | None
     position_if_waiting: int
+    overlap: str = "certain"
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,9 +109,9 @@ class Granted:
 class Lost:
     claim_id: uuid.UUID
     reason: str
-    at: dt.datetime | None
-    new_holder: str | None
-    new_holder_host: str | None
+    at: dt.datetime
+    new_holder: HolderInfo | None
+    free: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +131,7 @@ class HookAnswer:
     granted: list[Granted] = field(default_factory=list[Granted])
     lost: list[Lost] = field(default_factory=list[Lost])
     notices: list[NoticeView] = field(default_factory=list[NoticeView])
-    lessons: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    lessons: list[Mapping[str, Any]] = field(default_factory=list[Mapping[str, Any]])
     session: dict[str, Any] | None = None
     policy: dict[str, Any] | None = None
     coordinated: bool = True
@@ -113,10 +154,9 @@ class HookAnswer:
                 {
                     "claim": encode("clm", lost.claim_id),
                     "reason": lost.reason,
-                    "at": format_time(lost.at) if lost.at else None,
-                    "new_holder": {"display_name": sanitize_inline(lost.new_holder), "host_kind": lost.new_holder_host}
-                    if lost.new_holder
-                    else None,
+                    "at": format_time(lost.at),
+                    "new_holder": lost.new_holder.wire() if lost.new_holder is not None else None,
+                    "free": lost.free,
                 }
                 for lost in self.lost
             ],
@@ -130,7 +170,7 @@ class HookAnswer:
                 }
                 for notice in self.notices
             ],
-            "lessons": self.lessons,
+            "lessons": [dict(lesson) for lesson in self.lessons],
             "session": self.session,
             "policy": self.policy,
             "coordinated": self.coordinated,
@@ -152,6 +192,8 @@ def ordinal(n: int) -> str:
 
 def holder_phrase(holder: HolderInfo) -> str:
     name = "your other session" if holder.your_other_session else sanitize_inline(holder.display_name)
+    if holder.session_id is None and holder.host_kind is None:
+        return f"{name} (reserved after a handoff)"
     host = HOST_NAMES.get(holder.host_kind or "", sanitize_inline(holder.host_kind or "an agent"))
     where = f" on {sanitize_inline(holder.device_name)}" if holder.device_name else ""
     return f"{name} ({host}{where})"
@@ -193,28 +235,30 @@ def conflict_text(conflicts: Sequence[ConflictView]) -> str:
 
 
 def conflict_wire(conflict: ConflictView) -> dict[str, Any]:
-    holder = conflict.holder
+    """The contract's ``Conflict``."""
+    reason: dict[str, Any] | None = None
+    if conflict.reason:
+        author = (
+            {
+                "id": encode("mbr", conflict.reason_author_id),
+                "display_name": conflict.reason_author or "",
+                "former": False,
+            }
+            if conflict.reason_author_id is not None
+            else None
+        )
+        framed = frame(conflict.reason, conflict.reason_author or "unknown", None, REASON_LIMIT)
+        reason = {"text": conflict.reason, "author": author, "framed": framed}
     return {
         "claim": encode("clm", conflict.claim_id),
-        "holder": {
-            "member": encode("mbr", holder.member_id) if holder.member_id else None,
-            "display_name": holder.display_name,
-            "your_other_session": holder.your_other_session,
-        },
-        "agent": {"host_kind": holder.host_kind, "label": holder.agent_label},
-        "device": {"name": holder.device_name},
-        "session": {
-            "id": encode("ses", holder.session_id) if holder.session_id else None,
-            "host_kind": holder.host_kind,
-            "started_at": format_time(holder.session_started_at) if holder.session_started_at else None,
-        },
-        "reason": {"text": conflict.reason, "author": conflict.reason_author} if conflict.reason else None,
+        "holder": conflict.holder.wire(),
         "mode": conflict.mode,
-        "granted_at": format_time(conflict.granted_at) if conflict.granted_at else None,
-        "lease_end": format_time(conflict.lease_end) if conflict.lease_end else None,
-        "seconds_remaining": conflict.seconds_remaining,
-        "queue_length": conflict.queue_length,
         "patterns": list(conflict.patterns),
+        "reason": reason,
+        "granted_at": format_time(conflict.granted_at),
+        "lease_end": {"at": format_time(conflict.lease_end), "seconds_remaining": conflict.seconds_remaining},
+        "queue_length": conflict.queue_length,
+        "overlap": conflict.overlap,
     }
 
 

@@ -1,1 +1,1 @@
-"""The live stream: the LISTEN fan-out and the SSE endpoint."""
+"""The live stream: the journal observer, the LISTEN fan-out and GET /v1/stream."""

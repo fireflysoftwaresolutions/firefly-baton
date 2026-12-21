@@ -1,0 +1,164 @@
+"""Request bodies of execution's operations, as contracts/openapi.yaml defines them; unknown fields are refused.
+Ids stay strings here: the controller decodes each TypeID with its pointer, so a malformed one answers 422 there."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+type Pattern = Annotated[str, Field(min_length=1, max_length=4096)]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class SessionEndBody(Strict):
+    reason: Literal["host_end", "cli", "admin"] = "cli"
+    admin_reason: Annotated[str, Field(min_length=10, max_length=500)] | None = None
+    outcome: Annotated[str, Field(max_length=500)] | None = None
+
+
+class HeartbeatBody(Strict):
+    activity: bool = False
+    branch: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+    turn_started_at: str | None = None
+
+
+class LaneStartBody(Strict):
+    label: Annotated[str, Field(min_length=1, max_length=120)]
+    agent_type: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    host_agent_id: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    step: str | None = None
+    scope_patterns: Annotated[list[Pattern], Field(max_length=100)] = []
+
+
+class LaneEndBody(Strict):
+    outcome: Literal["done", "unverified", "stopped", "lost"]
+
+
+class StatusBlockBody(Strict):
+    text: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class SessionLogBody(Strict):
+    project: str
+    outcome: Annotated[str, Field(min_length=1, max_length=500)]
+    branch: Annotated[str, Field(min_length=1, max_length=255)] | None = None
+    commits: Annotated[
+        list[Annotated[str, Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]], Field(max_length=100)
+    ] = []
+
+
+class ActivityStartBody(Strict):
+    item: Annotated[str, Field(pattern=r"^[A-Z]{1,3}-[0-9a-z]{12,13}$")]
+    title: Annotated[str, Field(min_length=1, max_length=200)]
+    step: str | None = None
+    lane: str | None = None
+    session: str | None = None
+
+
+class ActivityTransitionBody(Strict):
+    event: Literal["pause", "resume", "succeed", "fail", "abandon"]
+    reason: Annotated[str, Field(max_length=500)] | None = None
+
+
+class StepCreateBody(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    kind_of_work: Annotated[str, Field(min_length=1, max_length=60)] | None = None
+    estimate_minutes: Annotated[int, Field(ge=1, le=100_000)] | None = None
+    depends_on: list[Annotated[int, Field(ge=1)]] = []
+    assignee_member: str | None = None
+    assignee_agent: str | None = None
+    scope_patterns: Annotated[list[Pattern], Field(max_length=100)] = []
+
+
+class RunStartBody(Strict):
+    goal: Annotated[str, Field(min_length=1, max_length=2000)]
+    mode: Literal["auto", "guided"] = "auto"
+    kind_of_work: Annotated[str, Field(min_length=1, max_length=60)] | None = None
+    estimate_minutes: Annotated[int, Field(ge=1, le=100_000)] | None = None
+    project: str | None = None
+    session: str | None = None
+    steps: Annotated[list[StepCreateBody], Field(max_length=500)] = []
+
+
+class RunEndBody(Strict):
+    reason: Annotated[str, Field(max_length=2000)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class RunCarryBody(Strict):
+    session: str
+
+
+class RunNoteBody(Strict):
+    text: Annotated[str, Field(min_length=1, max_length=2000)]
+    next: Annotated[str, Field(max_length=500)] | None = None
+
+
+class StepsAddBody(Strict):
+    steps: Annotated[list[StepCreateBody], Field(min_length=1, max_length=500)]
+
+
+class StepUpdateBody(Strict):
+    name: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    estimate_minutes: Annotated[int, Field(ge=1, le=100_000)] | None = None
+    assignee_member: str | None = None
+    assignee_agent: str | None = None
+    assignee_lane: str | None = None
+    scope_patterns: Annotated[list[Pattern], Field(max_length=100)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+    why: Annotated[str, Field(max_length=500)] | None = None
+
+
+class StepTransitionBody(Strict):
+    event: Literal["start", "block", "unblock", "close", "unverify", "review_pass", "skip", "reopen"]
+    glyph: Literal["✓", "⚠", "✗"] | None = None
+    text: Annotated[str, Field(max_length=2000)] | None = None
+    results: Annotated[list[str], Field(max_length=50)] = []
+    reason: Annotated[str, Field(max_length=2000)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+    outcome: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")] | None = None
+
+
+class ApprovalCreateBody(Strict):
+    evidence: Annotated[list[str], Field(max_length=50)] = []
+    reason: Annotated[str, Field(max_length=2000)] | None = None
+    covers_version: Annotated[int, Field(ge=1)] | None = None
+    session: str | None = None
+
+
+class RunMessageBody(Strict):
+    kind: Literal["question", "answer", "notice"]
+    to_lane: str | None = None
+    to_member: str | None = None
+    in_reply_to: str | None = None
+    text: Annotated[str, Field(min_length=1, max_length=65_536)]
+
+
+class OptionBody(Strict):
+    letter: Literal["A", "B", "C", "D"]
+    text: Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class DecisionCreateBody(Strict):
+    run: str | None = None
+    project: str | None = None
+    question: Annotated[str, Field(min_length=1, max_length=300)]
+    options: Annotated[list[OptionBody], Field(min_length=2, max_length=4)]
+    recommended: Literal["A", "B", "C", "D"]
+    mode: Literal["auto", "guided"] | None = None
+    addressee: str | None = None
+    approves_steps: list[str] = []
+
+
+class DecideBody(Strict):
+    chosen: Literal["A", "B", "C", "D"]
+    reason: Annotated[str, Field(max_length=2000)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class WithdrawBody(Strict):
+    reason: Annotated[str, Field(min_length=10, max_length=2000)]

@@ -1,5 +1,9 @@
 """Session use cases: start or resume, heartbeat, end, branch and hooks state, lanes, status blocks, the session
-log, notices and the session timers (ADR 0005, ADR 0017, claims.md P4 and P13, R27)."""
+log, notices, presence and the session timers (ADR 0005, ADR 0017, claims.md P4 and P13, R27).
+
+Each method runs in the unit of work its handler opened; it records one journal entry per fact in that unit. Times
+are the database's (``DatabaseClock``), never the process clock.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +12,16 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from pyfly.container import service
+
+from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_protocol.problems import ProblemType
 from baton_server.execution.application.ports import (
     ActivityRepository,
     CoordinationGateway,
     IdentityGateway,
     LaneRepository,
+    LedgerGateway,
     NoticeQueue,
     ProjectResolver,
     RunRepository,
@@ -24,28 +32,33 @@ from baton_server.execution.application.ports import (
     StatusRepository,
 )
 from baton_server.execution.domain.sessions import (
+    LOG_OUTCOME_LIMIT,
+    STATUS_LIMIT,
     EndReason,
     Lane,
     LaneOutcome,
     Liveness,
     Session,
     SessionLogLine,
+    SessionState,
     SessionTimers,
     StatusBlock,
 )
 from baton_server.execution.domain.work import Notice
-from baton_server.identity.application.api import TokenSecret
+from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
-from baton_server.shared.kernel.events import ChainRef, DomainEvent
+from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 
 NOTICES_PER_ANSWER = 10
 TOKEN_KIND_SESSION = "session"  # noqa: S105 (a token kind, not a secret)
+VISIBLE_AFTER_END = dt.timedelta(hours=24)
+CONSOLE_LEASE = dt.timedelta(hours=8)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +86,21 @@ class StartedSession:
     project: SessionProject | None
 
 
-class SessionService:
+@dataclass(frozen=True, slots=True)
+class SessionQuery:
+    """``listSessions``: ``member`` and ``device`` filters name another member's history only for admins and
+    auditors with a reason (D51)."""
+
+    project_id: uuid.UUID | None = None
+    member_id: uuid.UUID | None = None
+    device_id: uuid.UUID | None = None
+    live: bool | None = None
+    state: SessionState | None = None
+    access_reason: str | None = None
+
+
+@service
+class SessionService(ConsoleSessionStarter):
     def __init__(
         self,
         sessions: SessionRepository,
@@ -86,6 +113,7 @@ class SessionService:
         projects: ProjectResolver,
         identity: IdentityGateway,
         coordination: CoordinationGateway,
+        ledger: LedgerGateway,
         journal: Journal,
         clock: DatabaseClock,
     ) -> None:
@@ -99,10 +127,11 @@ class SessionService:
         self._projects = projects
         self._identity = identity
         self._coordination = coordination
+        self._ledger = ledger
         self._journal = journal
         self._clock = clock
 
-    async def _record(self, session: Session, events: Sequence[DomainEvent], attribution: Attribution) -> None:
+    async def _record(self, session: Session, events: Sequence[EntryDraft], attribution: Attribution) -> None:
         if not events:
             return
         chain = ChainRef.project(session.project_id) if session.project_id else ChainRef.organization(session.org_id)
@@ -130,40 +159,24 @@ class SessionService:
             stale_end=dt.timedelta(minutes=organization.stale_end_minutes),
         )
 
-    # -- start
+    # -- start -------------------------------------------------------------------------------------------------------
+
     async def start(self, principal: Principal, request: SessionStartRequest) -> StartedSession:
-        """UC-2: a device (or runner, delegated, connector) token starts or resumes a session; a known live host
-        session on the same device resumes; the session token is issued once."""
+        """UC-2: a device (or delegated, connector) token starts or resumes a session; a known live host session on
+        the same device resumes; the session token is issued once per start (a replayed start revokes the token
+        issued under its key and issues a new one, ADR 0024)."""
         if principal.session_id is not None and principal.token_kind == TOKEN_KIND_SESSION:
             raise Forbidden("A session token cannot start another session; use the device token.")
-        if not principal.has_scope(Scope.CLAIMS) and not principal.has_scope(Scope.READ):
-            raise Forbidden("The claims or read scope is required.")
+        if not principal.has_scope(Scope.CLAIMS):
+            raise Forbidden("The claims scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
         now = await self._clock.now()
+        project = await self._projects.resolve(principal, request.remote, request.path) if request.remote else None
         if request.host_session_id is not None:
             existing = await self._sessions.find_live(
                 principal.org_id, principal.device_id, request.host_kind, request.host_session_id
             )
             if existing is not None and existing.member_id == principal.member_id:
-                lease_time = await self._projects.lease_time(principal.org_id, existing.project_id)
-                events = existing.resume(now=now, lease_time=lease_time, source=request.source or "resume")
-                if request.branch:
-                    events.extend(existing.change_branch(request.branch))
-                await self._sessions.save(existing)
-                await self._record(existing, events, self.attribution_of(existing))
-                project = (
-                    await self._projects.resolve(principal.org_id, request.remote, request.path)
-                    if request.remote
-                    else None
-                )
-                token = None
-                if principal.device_id is not None:
-                    token = await self._identity.issue_session_token(
-                        principal, session_id=existing.id, device_id=principal.device_id, agent_id=existing.agent_id
-                    )
-                return StartedSession(existing, token, True, project)
-        project = (
-            await self._projects.resolve(principal.org_id, request.remote, request.path) if request.remote else None
-        )
+                return await self._resume(principal, existing, request, project, now)
         agent, _ = await self._identity.resolve_agent(principal, host_kind=request.host_kind, label=request.agent_label)
         connector = principal.surface in (Surface.CLAUDE_CONNECTORS, Surface.CHATGPT_APP)
         liveness = (
@@ -197,18 +210,35 @@ class SessionService:
             forked_from=request.forked_from,
         )
         await self._sessions.add(session)
-        token = None
-        if principal.device_id is not None:
-            token = await self._identity.issue_session_token(
-                principal, session_id=session.id, device_id=principal.device_id, agent_id=agent.id
-            )
+        token = await self._issue(principal, session)
         await self._record(session, events, self.attribution_of(session))
         return StartedSession(session, token, False, project)
 
-    async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
-        """The execution session behind a console sign-in (agent ``direct``, device web console)."""
-        from baton_server.shared.kernel.principal import PrincipalKind
+    async def _resume(
+        self,
+        principal: Principal,
+        session: Session,
+        request: SessionStartRequest,
+        project: SessionProject | None,
+        now: dt.datetime,
+    ) -> StartedSession:
+        lease_time = await self._projects.lease_time(principal.org_id, session.project_id)
+        events = session.resume(now=now, lease_time=lease_time, source=request.source or "resume")
+        if request.branch:
+            events.extend(session.change_branch(request.branch))
+        await self._sessions.save(session)
+        await self._record(session, events, self.attribution_of(session))
+        return StartedSession(session, await self._issue(principal, session), True, project)
 
+    async def _issue(self, principal: Principal, session: Session) -> TokenSecret | None:
+        if principal.device_id is None:
+            return None
+        return await self._identity.issue_session_token(
+            principal, session_id=session.id, device_id=principal.device_id, agent_id=session.agent_id
+        )
+
+    async def start_console_session(self, org_id: uuid.UUID, member_id: uuid.UUID) -> uuid.UUID:
+        """The execution session behind a console sign-in (agent ``direct``, device web console), in the open unit."""
         principal = Principal(
             org_id=org_id,
             kind=PrincipalKind.MEMBER,
@@ -219,7 +249,6 @@ class SessionService:
             device_label=DeviceLabel.WEB_CONSOLE,
         )
         agent, _ = await self._identity.resolve_agent(principal, host_kind="direct")
-        now = await self._clock.now()
         session, events = Session.start(
             org_id=org_id,
             session_id=uuid7(),
@@ -227,8 +256,8 @@ class SessionService:
             host_kind="direct",
             liveness=Liveness.CALLS,
             trust=TrustLevel.CONSOLE,
-            now=now,
-            lease_time=dt.timedelta(hours=8),
+            now=await self._clock.now(),
+            lease_time=CONSOLE_LEASE,
             member_id=member_id,
             hooks_state="none",
         )
@@ -236,42 +265,107 @@ class SessionService:
         await self._record(session, events, self.attribution_of(session))
         return session.id
 
-    # -- the caller's own session --------------------------------------------------------------------------------
+    # -- the caller's own session and visibility --------------------------------------------------------------------
+
     async def own(self, principal: Principal, session_id: uuid.UUID) -> Session:
-        """C-BE-12: a handle belongs to the caller: the session token's own session, or a session of the device
-        token's device; anything else answers 404 like an unknown id."""
+        """C-BE-12: a handle belongs to the caller: the session token's own session, a session of the device
+        token's device, or (no device) a session of the caller's member; anything else answers 404 like an unknown
+        id."""
         session = await self._sessions.get(principal.org_id, session_id)
         if session is None:
             raise NotFound("session")
-        if principal.session_id is not None and principal.session_id == session.id:
-            return session
-        if (
-            principal.session_id is None
-            and principal.device_id is not None
-            and session.device_id == principal.device_id
-        ):
-            return session
-        if (
-            principal.session_id is None
-            and principal.device_id is None
-            and principal.member_id is not None
-            and session.member_id == principal.member_id
-        ):
+        if principal.session_id is not None:
+            if principal.session_id == session.id:
+                return session
+            raise NotFound("session")
+        if principal.device_id is not None:
+            if session.device_id == principal.device_id:
+                return session
+            raise NotFound("session")
+        if principal.member_id is not None and session.member_id == principal.member_id:
             return session
         raise NotFound("session")
 
-    async def visible(self, principal: Principal, session_id: uuid.UUID) -> Session:
-        """Reading a session: one's own, or one of a project the caller may see (D51 for ended ones)."""
+    async def visible(
+        self, principal: Principal, session_id: uuid.UUID, *, access_reason: str | None = None
+    ) -> Session:
+        """Reading a session (D51): one's own always; another member's while live and for 24 hours after it ends,
+        to readers of its project; older ones only to an admin or auditor with a reason, which is journaled."""
         session = await self._sessions.get(principal.org_id, session_id)
         if session is None:
             raise NotFound("session")
-        if session.member_id == principal.member_id or principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+        if session.member_id is not None and session.member_id == principal.member_id:
             return session
-        if session.project_id is not None and principal.can_see_project(session.project_id):
-            now = await self._clock.now()
-            if session.live or (session.ended_at is not None and now - session.ended_at <= dt.timedelta(hours=24)):
-                return session
+        now = await self._clock.now()
+        recent = session.live or (session.ended_at is not None and now - session.ended_at <= VISIBLE_AFTER_END)
+        if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+            if not recent and session.member_id is not None:
+                await self._identity.permit_history_read(
+                    principal,
+                    subject_member_id=session.member_id,
+                    operation=HistoryOperation.GET_SESSION.value,
+                    filters=["session"],
+                    reason_header=access_reason,
+                )
+            return session
+        if recent and session.project_id is not None and session.project_id in await self.visible_projects(principal):
+            return session
         raise NotFound("session")
+
+    async def list(self, principal: Principal, query: SessionQuery, page: PageRequest) -> Page[Session]:
+        """D51: others' sessions only while live and for 24 hours after they end; a member or device filter that
+        names another member's history needs the admin or auditor role and the access reason."""
+        member = query.member_id
+        other = member is not None and member != principal.member_id
+        if query.device_id is not None and not other:
+            other = principal.device_id != query.device_id and principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR)
+        if other and principal.org_role not in (OrgRole.ADMIN, OrgRole.AUDITOR):
+            raise Forbidden("Another member's session history needs an admin or auditor.")
+        if other and member is not None:
+            filters = [name for name, value in (("member", member), ("device", query.device_id)) if value is not None]
+            await self._identity.permit_history_read(
+                principal,
+                subject_member_id=member,
+                operation=HistoryOperation.LIST_SESSIONS.value,
+                filters=filters,
+                reason_header=query.access_reason,
+            )
+        live_states = (SessionState.ACTIVE, SessionState.IDLE, SessionState.STALE)
+        if query.state is not None:
+            states: tuple[SessionState, ...] = (query.state,)
+        elif query.live is True:
+            states = live_states
+        elif query.live is False:
+            states = (SessionState.ENDED,)
+        else:
+            states = (*live_states, SessionState.ENDED)
+        own_history = member == principal.member_id and member is not None
+        ended_since = None if other or own_history else await self._clock.now() - VISIBLE_AFTER_END
+        found = await self._sessions.list(
+            principal.org_id,
+            SessionFilter(
+                project_id=query.project_id,
+                member_id=member,
+                device_id=query.device_id,
+                states=states,
+                ended_since=ended_since,
+            ),
+            page,
+        )
+        visible = await self.visible_projects(principal)
+        return Page(
+            [s for s in found.items if other or own_history or sees(principal, s.project_id, s.member_id, visible)],
+            found.next_cursor,
+        )
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
+        return await self._projects.visible(principal)
+
+    async def resolve_project(self, principal: Principal, remote: str) -> SessionProject | None:
+        """The project a repository remote is bound to, or None when it is not coordinated (R2.2)."""
+        return await self._projects.resolve(principal, remote, None)
+
+    # -- heartbeat, branch and hooks state --------------------------------------------------------------------------
 
     async def heartbeat(
         self,
@@ -282,7 +376,8 @@ class SessionService:
         branch: str | None = None,
         turn_started_at: dt.datetime | None = None,
     ) -> Session:
-        """P4: one update of the session row; no scope lock, no claim row, no journal entry for the beat itself."""
+        """P4: one update of the session row; no scope lock, no claim row, no journal entry for the beat itself
+        (a state change it causes is journaled)."""
         session = await self.own(principal, session_id)
         if not session.live:
             raise NotFound("session")
@@ -310,11 +405,18 @@ class SessionService:
         await self._record(session, events, self.attribution_of(session))
         return session
 
-    # -- end
+    # -- end ---------------------------------------------------------------------------------------------------------
+
     async def end(
-        self, principal: Principal, session_id: uuid.UUID, *, reason: EndReason, admin_reason: str | None = None
+        self,
+        principal: Principal,
+        session_id: uuid.UUID,
+        *,
+        reason: EndReason,
+        admin_reason: str | None = None,
+        outcome: str | None = None,
     ) -> Session:
-        """The host, the CLI, or an admin with a reason (P13)."""
+        """The host, the CLI, the session's member, or an admin with a reason (P13)."""
         if reason is EndReason.ADMIN:
             if principal.org_role is not OrgRole.ADMIN:
                 raise Forbidden("Only an admin ends another person's session.")
@@ -329,11 +431,13 @@ class SessionService:
             session = await self.own(principal, session_id)
         if not session.live:
             return session
-        return await self.end_session(session, reason=reason, attribution=principal.attribution())
+        return await self.end_session(session, reason=reason, attribution=principal.attribution(), outcome=outcome)
 
-    async def end_session(self, session: Session, *, reason: EndReason, attribution: Attribution) -> Session:
-        """Claims first (their scopes locked before the session row), then activities, the run and the token."""
-        released_waiting: list[tuple[int, int]] = []
+    async def end_session(
+        self, session: Session, *, reason: EndReason, attribution: Attribution, outcome: str | None = None
+    ) -> Session:
+        """Claims first (their scopes locked before the session row), then activities, the run, lanes, the
+        session's tokens, and the session log line (R27.1)."""
 
         async def first_batch(at: dt.datetime) -> None:
             session.end(now=at, reason=reason)
@@ -342,9 +446,10 @@ class SessionService:
         released, waiting = await self._coordination.end_session(
             session.org_id, session.id, reason=reason.value, attribution=attribution, first_batch=first_batch
         )
-        released_waiting.append((released, waiting))
+        if session.live:
+            await first_batch(await self._clock.now())
         now = session.ended_at or await self._clock.now()
-        events: list[DomainEvent] = []
+        events: list[EntryDraft] = []
         abandoned = 0
         for activity in await self._activities.open_of_session(session.org_id, session.id):
             events.append(activity.transition("abandon", now))
@@ -367,7 +472,42 @@ class SessionService:
         )
         await self._identity.end_session_tokens(session.org_id, session.id)
         await self._record(session, events, attribution)
+        await self._log_line_of(session, outcome, attribution, now)
         return session
+
+    async def _log_line_of(
+        self, session: Session, outcome: str | None, attribution: Attribution, now: dt.datetime
+    ) -> None:
+        """Each session of a project leaves one log line: the given outcome, else its latest status block's Done
+        line, with the commits it made (R27.1, AC-105)."""
+        if session.project_id is None:
+            return
+        text = (outcome or "").strip()
+        if not text:
+            latest = (await self._statuses.latest(session.org_id, [session.id])).get(session.id)
+            text = (latest.done_line() if latest is not None else None) or ""
+        if not text:
+            return
+        commits = await self._ledger.commits_of_session(session.org_id, session.id)
+        line, event = SessionLogLine.write(
+            org_id=session.org_id,
+            line_id=uuid7(),
+            project_id=session.project_id,
+            outcome=await self._journal.store_text(
+                session.org_id, "outcome", text, author_member_id=session.member_id, limit=LOG_OUTCOME_LIMIT
+            ),
+            author_member_id=session.member_id,
+            now=now,
+            session_id=session.id,
+            device_id=session.device_id,
+            agent_id=session.agent_id,
+            branch=session.branch,
+            commits=tuple(commits[:100]),
+        )
+        await self._log.add(line)
+        await self._journal.record(
+            session.org_id, ChainRef.project(session.project_id), [event], attribution, project_id=session.project_id
+        )
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]:
         return await self._sessions.live_of_device(org_id, device_id)
@@ -385,7 +525,7 @@ class SessionService:
         return ended
 
     async def sweep(self, org_id: uuid.UUID, limit: int = 500) -> int:
-        """The session timers (every second, per organization): idle, stale, then ended after the stale timeout."""
+        """The session timers of one organization: idle, stale, then ended after the stale timeout (R27, D28)."""
         now = await self._clock.now()
         changed = 0
         for session_id in await self._sessions.due(org_id, now, limit):
@@ -400,21 +540,15 @@ class SessionService:
             events = session.tick(now=now, timers=timers)
             if events:
                 await self._sessions.save(session)
-                await self._record(session, events, Attribution.system(org_id).with_trust(TrustLevel.SYSTEM))
+                await self._record(session, events, Attribution.system(org_id))
                 changed += 1
         return changed
 
-    # -- reads
-    async def list(self, principal: Principal, session_filter: SessionFilter, page: PageRequest) -> Page[Session]:
-        """D51: other members' sessions only while live and for 24 hours after they end."""
-        if session_filter.member_id not in (None, principal.member_id) and principal.org_role not in (
-            OrgRole.ADMIN,
-            OrgRole.AUDITOR,
-        ):
-            raise Forbidden("Another member's session history needs an admin or auditor.")
-        return await self._sessions.list(principal.org_id, session_filter, page)
+    async def due_organizations(self) -> list[uuid.UUID]:
+        return await self._sessions.due_organizations()
 
-    # -- lanes, status, session log
+    # -- lanes, status, session log ---------------------------------------------------------------------------------
+
     async def start_lane(
         self,
         principal: Principal,
@@ -426,18 +560,21 @@ class SessionService:
         step_id: uuid.UUID | None = None,
         scope_patterns: tuple[str, ...] = (),
     ) -> Lane:
+        """A sub-agent of the session (R28.6); the same live host agent id is the same lane."""
         session = await self.own(principal, session_id)
+        if not session.live:
+            raise NotFound("session")
         if host_agent_id is not None:
             existing = await self._lanes.find_live(principal.org_id, session.id, host_agent_id)
             if existing is not None:
                 return existing
-        for pattern in scope_patterns:
-            from baton_protocol.paths import InvalidPatternError, parse_pattern
-
+        for index, pattern in enumerate(scope_patterns):
             try:
                 parse_pattern(pattern)
             except InvalidPatternError as error:
-                raise ValidationFailed(error.detail, slug=ProblemType.INVALID_PATTERN) from error
+                raise ValidationFailed(
+                    error.detail, errors=[(f"/scope_patterns/{index}", error.reason)], slug=ProblemType.INVALID_PATTERN
+                ) from error
         lane, event = Lane.start(
             org_id=principal.org_id,
             lane_id=uuid7(),
@@ -483,8 +620,9 @@ class SessionService:
             status_id=uuid7(),
             session_id=session.id,
             project_id=session.project_id,
-            text=text,
-            author_member_id=principal.member_id,
+            text=await self._journal.store_text(
+                principal.org_id, "status", text, author_member_id=principal.member_id, limit=STATUS_LIMIT
+            ),
             now=await self._clock.now(),
         )
         await self._statuses.add(block)
@@ -500,14 +638,16 @@ class SessionService:
         branch: str | None,
         commits: tuple[str, ...],
     ) -> SessionLogLine:
-        if not principal.can_see_project(project_id):
-            raise NotFound("project")
+        """``baton log "…"`` (R27.5): a contributor's line by hand, with agent ``direct`` when no session wrote it."""
+        await self._projects.require_contributor(principal, project_id)
         session = await self._sessions.get(principal.org_id, principal.session_id) if principal.session_id else None
         line, event = SessionLogLine.write(
             org_id=principal.org_id,
             line_id=uuid7(),
             project_id=project_id,
-            outcome=outcome,
+            outcome=await self._journal.store_text(
+                principal.org_id, "outcome", outcome, author_member_id=principal.member_id, limit=LOG_OUTCOME_LIMIT
+            ),
             author_member_id=principal.member_id,
             now=await self._clock.now(),
             session_id=principal.session_id,
@@ -522,7 +662,26 @@ class SessionService:
         )
         return line
 
-    # -- notices
+    async def session_log(
+        self,
+        principal: Principal,
+        page: PageRequest,
+        *,
+        project_id: uuid.UUID | None,
+        member_id: uuid.UUID | None,
+        since: dt.datetime | None,
+        until: dt.datetime | None,
+    ) -> Page[SessionLogLine]:
+        visible = await self.visible_projects(principal)
+        if project_id is not None and project_id not in visible:
+            raise NotFound("project")
+        found = await self._log.list(
+            principal.org_id, page, project_id=project_id, member_id=member_id, since=since, until=until
+        )
+        return Page([line for line in found.items if line.project_id in visible], found.next_cursor)
+
+    # -- notices -----------------------------------------------------------------------------------------------------
+
     async def add_notice(
         self, org_id: uuid.UUID, session_id: uuid.UUID, kind: str, summary: str, ref: str | None = None
     ) -> None:
@@ -532,3 +691,39 @@ class SessionService:
     async def take_notices(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Notice]:
         """Each pending notice once, in the session's next answer (ADR 0007)."""
         return await self._notices.take(org_id, session_id, NOTICES_PER_ANSWER)
+
+    async def pending_notices(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
+        return await self._notices.pending(org_id, session_id)
+
+    # -- presence ----------------------------------------------------------------------------------------------------
+
+    async def presence(
+        self, principal: Principal, *, project_id: uuid.UUID | None, member_id: uuid.UUID | None
+    ) -> list[Session]:
+        """R27.2, R27.4: the live sessions the caller may see, for grouping by device; only what sessions report."""
+        visible = await self.visible_projects(principal)
+        if project_id is not None and project_id not in visible:
+            raise NotFound("project")
+        found: list[Session] = []
+        cursor: str | None = None
+        while True:
+            page = await self._sessions.list(
+                principal.org_id,
+                SessionFilter(project_id=project_id, member_id=member_id),
+                PageRequest.of(500, cursor),
+            )
+            found.extend(s for s in page.items if sees(principal, s.project_id, s.member_id, visible))
+            if page.next_cursor is None or len(found) >= 2000:
+                return found[:2000]
+            cursor = page.next_cursor
+
+
+def sees(
+    principal: Principal, project_id: uuid.UUID | None, member_id: uuid.UUID | None, visible: frozenset[uuid.UUID]
+) -> bool:
+    """A record of a project or a member: its member, admins and auditors, and readers of its project see it."""
+    if member_id is not None and member_id == principal.member_id:
+        return True
+    if principal.org_role in (OrgRole.ADMIN, OrgRole.AUDITOR):
+        return True
+    return project_id is not None and project_id in visible and principal.can_see_project(project_id)

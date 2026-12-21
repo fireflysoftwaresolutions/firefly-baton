@@ -1,12 +1,15 @@
-"""In-memory execution ports and gateways for unit tests."""
+"""In-memory execution ports and gateways for unit tests: the same contracts as the ``@repository`` classes and the
+gateway adapters, with every filter applied."""
 
 from __future__ import annotations
 
 import copy
 import datetime as dt
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from typing import Any
 
+from baton_protocol.ids import encode
 from baton_server.execution.application.ports import SessionFilter, SessionProject
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
 from baton_server.execution.domain.work import (
@@ -17,12 +20,15 @@ from baton_server.execution.domain.work import (
     Notice,
     ProgressRun,
     RunMessage,
+    RunState,
 )
-from baton_server.identity.application.api import Agent, Organization, TokenSecret
+from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
+from baton_server.identity.domain.organization import MemberStatus
 from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
 from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import Principal, Scope
+from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
 
 
 class MemoryExecution:
@@ -37,6 +43,11 @@ class MemoryExecution:
         self.log_lines: list[SessionLogLine] = []
         self.notices: list[Notice] = []
         self.heartbeats = 0
+        self.calibration_rows: list[tuple[int, float, uuid.UUID]] = []
+
+
+def _page[T](items: list[T], page: PageRequest) -> Page[T]:
+    return Page(items[: page.limit], None)
 
 
 class Sessions:
@@ -51,11 +62,8 @@ class Sessions:
         self, org_id: uuid.UUID, device_id: uuid.UUID | None, host_kind: str, host_session_id: str
     ) -> Session | None:
         for session in self.state.sessions.values():
-            if (session.device_id, session.host_kind, session.host_session_id) == (
-                device_id,
-                host_kind,
-                host_session_id,
-            ) and session.live:
+            key = (session.device_id, session.host_kind, session.host_session_id)
+            if key == (device_id, host_kind, host_session_id) and session.live:
                 return copy.copy(session)
         return None
 
@@ -70,10 +78,23 @@ class Sessions:
         await self.save(session)
 
     async def list(self, org_id: uuid.UUID, session_filter: SessionFilter, page: PageRequest) -> Page[Session]:
-        return Page([s for s in self.state.sessions.values() if s.state in session_filter.states], None)
+        found = [
+            copy.copy(s)
+            for s in self.state.sessions.values()
+            if s.state in session_filter.states
+            and (session_filter.project_id is None or s.project_id == session_filter.project_id)
+            and (session_filter.member_id is None or s.member_id == session_filter.member_id)
+            and (session_filter.device_id is None or s.device_id == session_filter.device_id)
+            and (session_filter.ended_since is None or s.ended_at is None or s.ended_at >= session_filter.ended_since)
+        ]
+        found.sort(key=lambda s: (s.started_at, s.id), reverse=True)
+        return _page(found, page)
 
     async def due(self, org_id: uuid.UUID, at: dt.datetime, limit: int) -> list[uuid.UUID]:
-        return [s.id for s in self.state.sessions.values() if s.live][:limit]
+        return [s.id for s in self.state.sessions.values() if s.live and s.org_id == org_id][:limit]
+
+    async def due_organizations(self) -> list[uuid.UUID]:
+        return sorted({s.org_id for s in self.state.sessions.values() if s.live})
 
     async def live_of_device(self, org_id: uuid.UUID, device_id: uuid.UUID) -> list[uuid.UUID]:
         return [s.id for s in self.state.sessions.values() if s.device_id == device_id and s.live]
@@ -83,6 +104,9 @@ class Sessions:
 
     async def claims_held(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         return dict.fromkeys(session_ids, 0)
+
+    async def many(self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Session]:
+        return {i: copy.copy(self.state.sessions[i]) for i in session_ids if i in self.state.sessions}
 
 
 class Lanes:
@@ -111,6 +135,21 @@ class Lanes:
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Lane]:
         return [lane for lane in self.state.lanes.values() if lane.session_id == session_id and lane.ended_at is None]
 
+    async def many(self, org_id: uuid.UUID, lane_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Lane]:
+        return {i: self.state.lanes[i] for i in lane_ids if i in self.state.lanes}
+
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Lane]]:
+        found: dict[uuid.UUID, list[Lane]] = {}
+        for lane in self.state.lanes.values():
+            if lane.session_id in session_ids and lane.ended_at is None:
+                found.setdefault(lane.session_id, []).append(lane)
+        return found
+
+
+_OPEN = (ActivityState.RUNNING, ActivityState.PAUSED)
+
 
 class Activities:
     def __init__(self, state: MemoryExecution) -> None:
@@ -126,11 +165,19 @@ class Activities:
         self.state.activities[activity.id] = activity
 
     async def open_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[Activity]:
-        return [
-            a
-            for a in self.state.activities.values()
-            if a.session_id == session_id and a.state in (ActivityState.RUNNING, ActivityState.PAUSED)
-        ]
+        return [a for a in self.state.activities.values() if a.session_id == session_id and a.state in _OPEN]
+
+    async def many(self, org_id: uuid.UUID, activity_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Activity]:
+        return {i: self.state.activities[i] for i in activity_ids if i in self.state.activities}
+
+    async def current_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, Activity]:
+        found: dict[uuid.UUID, Activity] = {}
+        for activity in sorted(self.state.activities.values(), key=lambda a: a.started_at):
+            if activity.session_id in session_ids and activity.state in _OPEN:
+                found[activity.session_id] = activity
+        return found
 
     async def list(
         self,
@@ -139,8 +186,16 @@ class Activities:
         *,
         item_id: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
     ) -> Page[Activity]:
-        return Page(list(self.state.activities.values()), None)
+        found = [
+            a
+            for a in self.state.activities.values()
+            if (item_id is None or a.item_id == item_id)
+            and (session_id is None or a.session_id == session_id)
+            and (states is None or a.state.value in states)
+        ]
+        return _page(found, page)
 
 
 class Runs:
@@ -152,6 +207,43 @@ class Runs:
 
     async def live_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> ProgressRun | None:
         return next((r for r in self.state.runs.values() if r.session_id == session_id and r.live), None)
+
+    async def live_of_sessions(
+        self, org_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ProgressRun]:
+        return {r.session_id: r for r in self.state.runs.values() if r.session_id in session_ids and r.live}
+
+    async def step_sites(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID | None, str | None, int | None]]:
+        return {
+            step.id: (run.id, run.project_id, step.kind_of_work, step.estimate_minutes)
+            for run in self.state.runs.values()
+            for step in run.steps
+            if step.id in step_ids
+        }
+
+    async def finished(
+        self,
+        org_id: uuid.UUID,
+        *,
+        project_ids: Collection[uuid.UUID],
+        run_id: uuid.UUID | None,
+        kind_of_work: str | None,
+        start: dt.datetime,
+        end: dt.datetime,
+        limit: int = 500,
+    ) -> list[ProgressRun]:
+        found = [
+            r
+            for r in self.state.runs.values()
+            if r.state is RunState.DONE
+            and r.ended_at is not None
+            and start <= r.ended_at < end
+            and r.project_id in project_ids
+            and (run_id is None or r.id == run_id)
+        ]
+        return sorted(found, key=lambda r: (r.ended_at or start, r.id))[:limit]
 
     async def add(self, run: ProgressRun) -> None:
         self.state.runs[run.id] = run
@@ -166,8 +258,25 @@ class Runs:
         *,
         session_id: uuid.UUID | None = None,
         member_id: uuid.UUID | None = None,
+        project_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
+        owner_member_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]:
-        return Page(list(self.state.runs.values()), None)
+        found = [
+            r
+            for r in self.state.runs.values()
+            if (session_id is None or r.session_id == session_id)
+            and (member_id is None or r.owner_member_id == member_id)
+            and (owner_member_id is None or r.owner_member_id == owner_member_id)
+            and (project_id is None or r.project_id == project_id)
+            and (states is None or r.state.value in states)
+        ]
+        return _page(found, page)
+
+    async def calibration(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
+    ) -> list[tuple[int, float, uuid.UUID]]:
+        return self.state.calibration_rows[:limit]
 
 
 class Decisions:
@@ -186,6 +295,9 @@ class Decisions:
     async def waiting_of_run(self, org_id: uuid.UUID, run_id: uuid.UUID) -> int:
         return sum(1 for d in self.state.decisions.values() if d.run_id == run_id and d.state is DecisionState.OPEN)
 
+    async def many(self, org_id: uuid.UUID, decision_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Decision]:
+        return {i: self.state.decisions[i] for i in decision_ids if i in self.state.decisions}
+
     async def list(
         self,
         org_id: uuid.UUID,
@@ -193,8 +305,18 @@ class Decisions:
         *,
         run_id: uuid.UUID | None = None,
         addressee_member_id: uuid.UUID | None = None,
+        project_id: uuid.UUID | None = None,
+        states: tuple[str, ...] | None = None,
     ) -> Page[Decision]:
-        return Page(list(self.state.decisions.values()), None)
+        found = [
+            d
+            for d in self.state.decisions.values()
+            if (run_id is None or d.run_id == run_id)
+            and (addressee_member_id is None or d.addressee_member_id == addressee_member_id)
+            and (project_id is None or d.project_id == project_id)
+            and (states is None or d.state.value in states)
+        ]
+        return _page(found, page)
 
 
 class Messages:
@@ -210,8 +332,23 @@ class Messages:
     async def save(self, message: RunMessage) -> None:
         self.state.messages[message.id] = message
 
-    async def of_run(self, org_id: uuid.UUID, run_id: uuid.UUID, page: PageRequest) -> Page[RunMessage]:
-        return Page([m for m in self.state.messages.values() if m.run_id == run_id], None)
+    async def of_run(
+        self,
+        org_id: uuid.UUID,
+        run_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        unacknowledged: bool = False,
+        to_lane_id: uuid.UUID | None = None,
+    ) -> Page[RunMessage]:
+        found = [
+            m
+            for m in self.state.messages.values()
+            if m.run_id == run_id
+            and (not unacknowledged or m.acknowledged_at is None)
+            and (to_lane_id is None or m.to_lane_id == to_lane_id)
+        ]
+        return _page(found, page)
 
 
 class Statuses:
@@ -224,6 +361,13 @@ class Statuses:
     async def latest(self, org_id: uuid.UUID, session_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, StatusBlock]:
         return {block.session_id: block for block in self.state.statuses if block.session_id in session_ids}
 
+    async def latest_of_projects(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StatusBlock]:
+        return {
+            b.project_id: b for b in self.state.statuses if b.project_id is not None and b.project_id in project_ids
+        }
+
 
 class SessionLog:
     def __init__(self, state: MemoryExecution) -> None:
@@ -233,9 +377,25 @@ class SessionLog:
         self.state.log_lines.append(line)
 
     async def list(
-        self, org_id: uuid.UUID, page: PageRequest, *, project_id: uuid.UUID | None = None
+        self,
+        org_id: uuid.UUID,
+        page: PageRequest,
+        *,
+        project_id: uuid.UUID | None = None,
+        member_id: uuid.UUID | None = None,
+        since: dt.datetime | None = None,
+        until: dt.datetime | None = None,
     ) -> Page[SessionLogLine]:
-        return Page(self.state.log_lines, None)
+        found = [
+            line
+            for line in self.state.log_lines
+            if (project_id is None or line.project_id == project_id)
+            and (member_id is None or line.member_id == member_id)
+            and (since is None or line.at >= since)
+            and (until is None or line.at < until)
+        ]
+        found.sort(key=lambda line: (line.at, line.id), reverse=True)
+        return _page(found, page)
 
 
 class Notices:
@@ -250,33 +410,58 @@ class Notices:
         self.state.notices = [notice for notice in self.state.notices if notice not in mine]
         return mine
 
+    async def pending(self, org_id: uuid.UUID, session_id: uuid.UUID) -> int:
+        return sum(1 for notice in self.state.notices if notice.session_id == session_id)
+
 
 class Projects:
+    """One project, visible to every member but the ``outsiders``."""
+
     def __init__(self, project: SessionProject | None) -> None:
         self.project = project
+        self.outsiders: set[uuid.UUID] = set()
 
-    async def resolve(self, org_id: uuid.UUID, remote_url: str | None, path: str | None) -> SessionProject | None:
-        return self.project if remote_url else None
+    async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
+        return self.project
 
     async def lease_time(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> dt.timedelta:
         return dt.timedelta(minutes=10)
 
+    async def keys(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        if self.project is None:
+            return {}
+        return {self.project.project_id: self.project.key} if self.project.project_id in project_ids else {}
+
+    async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
+        if self.project is None or principal.member_id in self.outsiders:
+            return frozenset()
+        return frozenset({self.project.project_id})
+
+    async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
+        if project_id not in await self.visible(principal):
+            raise NotFound("project")
+
 
 class Identity:
+    """Identity as execution sees it; ``history_reads`` records each D51 permission asked."""
+
     def __init__(self, organization: Organization, now: Callable[[], dt.datetime]) -> None:
         self._organization = organization
         self._now = now
-        self.agents: dict[tuple[uuid.UUID | None, str, str], Agent] = {}
+        self.known_agents: dict[tuple[uuid.UUID | None, str, str], Agent] = {}
+        self.names: dict[uuid.UUID, str] = {}
+        self.known_devices: dict[uuid.UUID, Device] = {}
         self.issued: list[TokenSecret] = []
         self.ended_tokens: list[uuid.UUID] = []
+        self.history_reads: list[tuple[uuid.UUID, str, tuple[str, ...]]] = []
 
     async def organization(self, org_id: uuid.UUID) -> Organization:
         return self._organization
 
     async def resolve_agent(self, principal: Principal, *, host_kind: str, label: str = "") -> tuple[Agent, bool]:
         key = (principal.member_id, host_kind, label)
-        if key in self.agents:
-            return self.agents[key], False
+        if key in self.known_agents:
+            return self.known_agents[key], False
         agent, _ = Agent.register(
             org_id=principal.org_id,
             agent_id=uuid.uuid4(),
@@ -285,7 +470,7 @@ class Identity:
             now=self._now(),
             member_id=principal.member_id,
         )
-        self.agents[key] = agent
+        self.known_agents[key] = agent
         return agent, True
 
     async def issue_session_token(
@@ -310,11 +495,40 @@ class Identity:
         self.ended_tokens.append(session_id)
         return 1
 
+    async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, MemberSummary]:
+        return {
+            m: MemberSummary(m, self.names[m], self.names[m].lower(), MemberStatus.ACTIVE)
+            for m in member_ids
+            if m in self.names
+        }
+
+    async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Agent]:
+        return {agent.id: agent for agent in self.known_agents.values() if agent.id in agent_ids}
+
+    async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Device]:
+        return {i: self.known_devices[i] for i in device_ids if i in self.known_devices}
+
+    async def permit_history_read(
+        self,
+        principal: Principal,
+        *,
+        subject_member_id: uuid.UUID,
+        operation: str,
+        filters: Sequence[str],
+        reason_header: str | None,
+    ) -> None:
+        if principal.org_role not in (OrgRole.ADMIN, OrgRole.AUDITOR):
+            raise Forbidden("Another member's history needs an admin or auditor.")
+        if not reason_header or len(reason_header.strip()) < 10:
+            raise ValidationFailed("Give the reason in X-Baton-Access-Reason.", errors=[("/header", "reason")])
+        self.history_reads.append((subject_member_id, operation, tuple(filters)))
+
 
 class Coordination:
     def __init__(self) -> None:
         self.ended: list[uuid.UUID] = []
         self.renewed: list[tuple[uuid.UUID, str]] = []
+        self.locks: dict[uuid.UUID, list[dict[str, Any]]] = {}
 
     async def end_session(
         self,
@@ -333,3 +547,75 @@ class Coordination:
     async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
         self.renewed.append((project_id, branch))
         return 1
+
+    async def member_locks(
+        self, principal: Principal, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        return {member: self.locks[member] for member in member_ids if member in self.locks}
+
+
+class Ledger:
+    """The ledger's approvals and commits; ``approvals`` records each approval asked."""
+
+    def __init__(self) -> None:
+        self.commits: dict[uuid.UUID, list[str]] = {}
+        self.approvals: list[tuple[uuid.UUID, uuid.UUID, tuple[uuid.UUID, ...]]] = []
+
+    async def approve_step(
+        self,
+        principal: Principal,
+        *,
+        run: ProgressRun,
+        step_id: uuid.UUID,
+        evidence: Sequence[uuid.UUID],
+        reason: str | None,
+        covers_version: int | None,
+        acting_session_id: uuid.UUID | None,
+    ) -> Mapping[str, Any]:
+        if acting_session_id is not None and acting_session_id == run.session_id:
+            raise Forbidden("The session that produced the work cannot approve it.")
+        self.approvals.append((run.id, step_id, tuple(evidence)))
+        return {"target_kind": "step", "target": encode("stp", step_id), "verdict": "approved"}
+
+    async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
+        return self.commits.get(session_id, [])[:limit]
+
+
+class Inbox:
+    def __init__(self) -> None:
+        self.waiting: list[tuple[uuid.UUID | None, uuid.UUID]] = []
+
+    async def decision_waiting(self, decision: Decision, summary: str) -> None:
+        self.waiting.append((decision.addressee_member_id, decision.id))
+
+
+class Knowledge:
+    def __init__(self) -> None:
+        self.recalls: list[uuid.UUID] = []
+
+    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
+        return {"session": encode("ses", session_id), "text": "baton briefing", "coordinated": True}
+
+    async def recall_bodies(
+        self, principal: Principal, *, session_id: uuid.UUID, paths: Sequence[str], kind_of_work: str | None
+    ) -> list[Mapping[str, Any]]:
+        self.recalls.append(session_id)
+        return []
+
+
+class Items:
+    """Work items by human id; ``add`` registers one."""
+
+    def __init__(self) -> None:
+        self.by_human: dict[str, uuid.UUID] = {}
+
+    def add(self, human_id: str) -> uuid.UUID:
+        item_id = uuid.uuid5(uuid.NAMESPACE_URL, f"item:{human_id}")
+        self.by_human[human_id] = item_id
+        return item_id
+
+    async def item_ids(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, uuid.UUID]:
+        return {h: self.by_human[h] for h in human_ids if h in self.by_human}
+
+    async def human_ids(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {i: h for h, i in self.by_human.items() if i in item_ids}

@@ -6,126 +6,30 @@ import uuid
 
 import pytest
 
-from baton_server.execution.application.api import subscribe
-from baton_server.execution.application.ports import SessionProject
-from baton_server.execution.application.runs import RunService
-from baton_server.execution.application.sessions import SessionService, SessionStartRequest, StartedSession
+from baton_protocol.ids import encode
+from baton_server.coordination.domain.events import HolderNotice
+from baton_server.execution.application.sessions import (
+    SessionQuery,
+    SessionStartRequest,
+)
 from baton_server.execution.domain.sessions import EndReason, SessionState
 from baton_server.execution.domain.work import ActivityState, RunMode, RunState
 from baton_server.identity.domain.events import DeviceRevoked
-from baton_server.identity.domain.organization import Organization
-from baton_server.identity.domain.tokens import TokenKind
-from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Forbidden, NotFound
-from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PreconditionRequired
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
-from packages.server.tests.unit.execution.fakes import (
-    Activities,
-    Coordination,
-    Decisions,
-    Identity,
-    Lanes,
-    MemoryExecution,
-    Messages,
-    Notices,
-    Projects,
-    Runs,
-    SessionLog,
-    Sessions,
-    Statuses,
+from packages.server.tests.unit.execution.world import (
+    ANA,
+    BEN,
+    DEVICE,
+    ORG,
+    PROJECT,
+    World,
+    device_principal,
+    session_principal,
 )
-from packages.server.tests.unit.journal.fakes import MemoryJournal
-from packages.server.tests.unit.shared.clock import START, FixedClock
-
-ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
-ANA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a0a0")
-BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000beef")
-DEVICE = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000dede0")
-PROJECT = SessionProject(uuid.uuid4(), uuid.uuid4(), "acme/payments", dt.timedelta(minutes=10))
-
-
-def device_principal(member: uuid.UUID = ANA, device: uuid.UUID = DEVICE) -> Principal:
-    return Principal(
-        org_id=ORG,
-        kind=PrincipalKind.MEMBER,
-        scopes=frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK}),
-        trust=TrustLevel.DEVICE_HOOK,
-        surface=Surface.LOCAL,
-        member_id=member,
-        device_id=device,
-        token_kind=TokenKind.DEVICE.value,
-        org_role=OrgRole.MEMBER,
-    )
-
-
-def session_principal(session_id: uuid.UUID, member: uuid.UUID = ANA) -> Principal:
-    base = device_principal(member)
-    return Principal(
-        org_id=ORG,
-        kind=base.kind,
-        scopes=base.scopes,
-        trust=base.trust,
-        surface=base.surface,
-        member_id=member,
-        device_id=DEVICE,
-        session_id=session_id,
-        token_kind=TokenKind.SESSION.value,
-        org_role=OrgRole.MEMBER,
-    )
-
-
-class World:
-    def __init__(self) -> None:
-        self.clock = FixedClock()
-        self.state = MemoryExecution()
-        self.journal_store = MemoryJournal()
-        journal = Journal(
-            self.journal_store,
-            self.clock,
-            reader=self.journal_store,
-            texts=self.journal_store,
-            text_writer=self.journal_store,
-        )
-        organization, _ = Organization.found(
-            org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
-        )
-        self.identity = Identity(organization, lambda: self.clock.current)
-        self.coordination = Coordination()
-        self.sessions = SessionService(
-            Sessions(self.state),
-            Lanes(self.state),
-            Activities(self.state),
-            Runs(self.state),
-            Statuses(self.state),
-            SessionLog(self.state),
-            Notices(self.state),
-            Projects(PROJECT),
-            self.identity,
-            self.coordination,
-            journal,
-            self.clock,
-        )
-        self.runs = RunService(
-            self.sessions,
-            Activities(self.state),
-            Runs(self.state),
-            Decisions(self.state),
-            Messages(self.state),
-            journal,
-            self.clock,
-        )
-        self.facts = FactBus()
-        subscribe(self.facts, self.sessions)
-
-    def types(self) -> list[str]:
-        return [entry.type for entries in self.journal_store.entries_by_chain.values() for entry in entries]
-
-    async def start(self, host_session_id: str = "host-1") -> StartedSession:
-        request = SessionStartRequest(
-            host_kind="claude-code", host_session_id=host_session_id, remote="github.com/acme/payments", branch="main"
-        )
-        return await self.sessions.start(device_principal(), request)
+from packages.server.tests.unit.shared.clock import START
 
 
 async def test_a_session_starts_in_the_project_with_a_token_shown_once() -> None:
@@ -184,9 +88,8 @@ async def test_ending_a_session_ends_its_claims_activities_run_lanes_and_token()
     world = World()
     session = (await world.start()).session
     principal = session_principal(session.id)
-    activity = await world.runs.start_activity(
-        principal, item_id=uuid.uuid4(), title="refunds", project_id=PROJECT.project_id
-    )
+    world.items.add("T-ihu5cyodam75")
+    activity = await world.runs.start_activity(principal, item="T-ihu5cyodam75", title="refunds")
     run = await world.runs.start_run(
         principal,
         goal="ship refunds",
@@ -249,7 +152,7 @@ async def test_the_timers_make_a_quiet_session_stale_then_end_it() -> None:
 async def test_a_revoked_device_ends_its_sessions() -> None:
     world = World()
     session = (await world.start()).session
-    await world.facts.publish(DeviceRevoked(ORG, DEVICE, lost=True))
+    await world.api.on_device_revoked(DeviceRevoked(ORG, DEVICE, lost=True))
     assert world.state.sessions[session.id].end_reason is EndReason.DEVICE_LOST
 
 
@@ -298,8 +201,109 @@ async def test_one_live_run_per_session_and_guided_decisions_wait() -> None:
     )
     assert decision.waiting
     assert decision.addressee_member_id == ANA
-    with pytest.raises(Exception, match="end it with a reason"):
-        await world.runs.end_run(principal, run.id, reason=None, base_version=None, active_minutes=1)
-    await world.runs.decide(principal, decision.id, "A")
-    ended = await world.runs.end_run(principal, run.id, reason=None, base_version=None, active_minutes=1)
+    with pytest.raises(Conflict, match="1 decision waiting"):
+        await world.runs.end_run(principal, run.id, reason=None, base_version=None)
+    with pytest.raises(PreconditionRequired):
+        await world.runs.decide(principal, decision.id, "A")
+    await world.runs.decide(principal, decision.id, "A", base_version=decision.version)
+    ended = await world.runs.end_run(principal, run.id, reason=None, base_version=None)
     assert ended.state is RunState.DONE
+
+
+async def test_an_ended_session_leaves_one_log_line_with_its_done_line_and_its_commits() -> None:
+    world = World()
+    session = (await world.start()).session
+    principal = session_principal(session.id)
+    await world.sessions.post_status(principal, session.id, "- **Done:** refund rounding fixed\n- **Check:** ✓ 12")
+    world.ledger.commits[session.id] = ["a" * 40, "b" * 40]
+    await world.sessions.end(principal, session.id, reason=EndReason.HOST_END)
+    (line,) = world.state.log_lines
+    assert line.outcome.text == "refund rounding fixed"
+    assert (line.session_id, line.member_id, line.device_id, line.branch) == (session.id, ANA, DEVICE, "main")
+    assert line.agent_id == session.agent_id
+    assert line.commits == ("a" * 40, "b" * 40)
+    assert world.types()[-1] == "session.log_written"
+
+
+async def test_the_outcome_given_at_the_end_wins_over_the_status_block() -> None:
+    world = World()
+    session = (await world.start()).session
+    principal = session_principal(session.id)
+    await world.sessions.post_status(principal, session.id, "Done: an older line")
+    await world.sessions.end(principal, session.id, reason=EndReason.CLI, outcome="shipped the export")
+    assert [line.outcome.text for line in world.state.log_lines] == ["shipped the export"]
+
+
+async def test_a_session_with_nothing_done_leaves_no_log_line() -> None:
+    world = World()
+    session = (await world.start()).session
+    await world.sessions.post_status(session_principal(session.id), session.id, "- **Check:** nothing yet")
+    await world.sessions.end(session_principal(session.id), session.id, reason=EndReason.HOST_END)
+    assert world.state.log_lines == []
+
+
+async def test_a_member_outside_the_project_cannot_read_anothers_session() -> None:
+    world = World()
+    session = (await world.start()).session
+    reader = device_principal(BEN, uuid.uuid4())
+    assert (await world.sessions.visible(reader, session.id)).id == session.id
+    world.projects.outsiders.add(BEN)
+    with pytest.raises(NotFound):
+        await world.sessions.visible(reader, session.id)
+    assert (await world.sessions.list(reader, SessionQuery(), PageRequest.of(50, None))).items == []
+
+
+async def test_another_members_session_history_needs_an_admin_or_auditor_with_a_reason() -> None:
+    world = World()
+    await world.start()
+    with pytest.raises(Forbidden):
+        await world.sessions.list(
+            device_principal(BEN, uuid.uuid4()), SessionQuery(member_id=ANA), PageRequest.of(50, None)
+        )
+    auditor = Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ}),
+        trust=TrustLevel.CONSOLE,
+        surface=Surface.CONSOLE,
+        member_id=BEN,
+        org_role=OrgRole.AUDITOR,
+    )
+    found = await world.sessions.list(
+        auditor, SessionQuery(member_id=ANA, access_reason="incident review of the outage"), PageRequest.of(50, None)
+    )
+    assert len(found.items) == 1
+    assert world.identity.history_reads == [(ANA, "listSessions", ("member",))]
+
+
+async def test_an_ended_session_of_another_member_disappears_after_a_day() -> None:
+    world = World()
+    session = (await world.start()).session
+    await world.sessions.end(session_principal(session.id), session.id, reason=EndReason.HOST_END)
+    reader = device_principal(BEN, uuid.uuid4())
+    ended_at = world.state.sessions[session.id].ended_at
+    assert ended_at is not None
+    world.clock.current = ended_at + dt.timedelta(hours=24)
+    assert (await world.sessions.visible(reader, session.id)).id == session.id
+    world.clock.current = ended_at + dt.timedelta(hours=24, seconds=1)
+    with pytest.raises(NotFound):
+        await world.sessions.visible(reader, session.id)
+
+
+async def test_the_heartbeat_counts_the_notices_waiting_without_taking_them() -> None:
+    world = World()
+    session = (await world.start()).session
+    await world.sessions.add_notice(ORG, session.id, "broken", "baton: a maintainer broke one of your claims")
+    assert await world.sessions.pending_notices(ORG, session.id) == 1
+    assert len(await world.sessions.take_notices(ORG, session.id)) == 1
+    assert await world.sessions.pending_notices(ORG, session.id) == 0
+
+
+async def test_a_holder_notice_reaches_the_holders_session_once() -> None:
+    world = World()
+    session = (await world.start()).session
+    claim = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000c1a1a")
+    await world.api.on_holder_notice(HolderNotice(ORG, session.id, ANA, claim, "granted_from_queue"))
+    await world.api.on_holder_notice(HolderNotice(ORG, session.id, ANA, claim, "unknown_kind"))
+    (notice,) = await world.sessions.take_notices(ORG, session.id)
+    assert (notice.kind, notice.ref) == ("granted_from_queue", encode("clm", claim))

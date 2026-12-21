@@ -1,0 +1,364 @@
+"""Execution's and the hook endpoints' beans for a pyfly web slice, with in-memory ports in place of the database
+and the other contexts (``tests/web/support.web_client`` starts the slice)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from baton_protocol.ids import encode
+from baton_server.coordination.application.api import CoordinationApi
+from baton_server.coordination.application.claims import ClaimService
+from baton_server.coordination.domain.policy import CoordinationPolicy
+from baton_server.execution.adapters.web.controller import ExecutionController
+from baton_server.execution.application import handlers
+from baton_server.execution.application.ports import (
+    ActivityRepository,
+    ClientEventLog,
+    CoordinationGateway,
+    DecisionRepository,
+    IdentityGateway,
+    InboxGateway,
+    ItemDirectory,
+    KnowledgeGateway,
+    LaneRepository,
+    LedgerGateway,
+    MessageRepository,
+    NoticeQueue,
+    ProjectResolver,
+    RunRepository,
+    SessionLogRepository,
+    SessionProject,
+    SessionRepository,
+    StatusRepository,
+)
+from baton_server.execution.application.runs import RunService
+from baton_server.execution.application.sessions import SessionService
+from baton_server.execution.application.views import Representations
+from baton_server.execution.domain.sessions import Session
+from baton_server.execution.domain.work import ProgressRun
+from baton_server.identity.domain.devices import Device, DeviceKind
+from baton_server.identity.domain.organization import Organization
+from baton_server.identity.domain.tokens import TokenKind
+from baton_server.integration.hooks.commands import (
+    PostGitEventHandler,
+    PostSessionEventHandler,
+    ReissueSessionTokenHandler,
+    ReplaySessionHandler,
+    StartSessionHandler,
+)
+from baton_server.integration.hooks.controller import HookController
+from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
+from baton_server.integration.hooks.service import HolderLookup, HookService
+from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.clock import DatabaseClock
+from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
+from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
+from packages.server.tests.unit.coordination.fakes import MemoryClaims
+from packages.server.tests.unit.execution.fakes import (
+    Activities,
+    Decisions,
+    Identity,
+    Inbox,
+    Items,
+    Lanes,
+    MemoryExecution,
+    Messages,
+    Notices,
+    Projects,
+    Runs,
+    SessionLog,
+    Sessions,
+    Statuses,
+)
+from packages.server.tests.unit.journal.fakes import MemoryJournal
+from packages.server.tests.unit.shared.clock import START, FixedClock
+
+INSTALL = "1f" * 32
+HANDLERS: tuple[type, ...] = tuple(
+    value
+    for name, value in vars(handlers).items()
+    if isinstance(value, type) and value.__module__ == handlers.__name__ and name.endswith("Handler")
+)
+EXECUTION_BEANS: tuple[type, ...] = (
+    ExecutionController,
+    SessionService,
+    RunService,
+    Representations,
+    handlers.RunViews,
+    *HANDLERS,
+)
+HOOK_BEANS: tuple[type, ...] = (
+    HookController,
+    HookService,
+    HolderLookup,
+    StartSessionHandler,
+    ReissueSessionTokenHandler,
+    PostSessionEventHandler,
+    PostGitEventHandler,
+    ReplaySessionHandler,
+)
+
+
+def member(name: str) -> uuid.UUID:
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"member:{name}")
+
+
+def device(name: str) -> uuid.UUID:
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"device:{name}")
+
+
+def device_caller(name: str, *scopes: Scope, role: OrgRole = OrgRole.MEMBER) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset(scopes or (Scope.READ, Scope.CLAIMS, Scope.WORK, Scope.LEDGER, Scope.INBOX)),
+        trust=TrustLevel.DEVICE_HOOK,
+        surface=Surface.LOCAL,
+        member_id=member(name),
+        device_id=device(name),
+        token_id=uuid.uuid5(uuid.NAMESPACE_URL, f"token:{name}"),
+        token_kind=TokenKind.DEVICE.value,
+        org_role=role,
+    )
+
+
+def console_caller(name: str, role: OrgRole) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.READ, Scope.CLAIMS, Scope.WORK, Scope.LEDGER, Scope.INBOX}),
+        trust=TrustLevel.CONSOLE,
+        surface=Surface.CONSOLE,
+        member_id=member(name),
+        console_session_id=uuid.uuid5(uuid.NAMESPACE_URL, f"console:{name}"),
+        org_role=role,
+    )
+
+
+class ClientEvents(ClientEventLog):
+    def __init__(self) -> None:
+        self.seen_keys: set[tuple[uuid.UUID, int]] = set()
+
+    async def seen(self, org_id: uuid.UUID, session_id: uuid.UUID, client_seq: int, kind: str) -> bool:
+        if (session_id, client_seq) in self.seen_keys:
+            return False
+        self.seen_keys.add((session_id, client_seq))
+        return True
+
+
+class HookRecords(HookLedger):
+    def __init__(self) -> None:
+        self.activity: list[uuid.UUID] = []
+        self.commits: list[tuple[str, uuid.UUID | None, uuid.UUID | None]] = []
+
+    async def record_activity(self, session: Session, *, item_id: uuid.UUID | None, at: dt.datetime) -> None:
+        self.activity.append(session.id)
+
+    async def record_commit(
+        self,
+        principal: Principal,
+        *,
+        session: Session | None,
+        project_id: uuid.UUID,
+        source_id: uuid.UUID,
+        branch: str,
+        sha: str,
+        parents: Sequence[str],
+        paths_changed: int,
+        author_member_id: uuid.UUID | None,
+    ) -> None:
+        self.commits.append((sha, session.id if session else None, author_member_id))
+
+
+class Authors(CommitAuthors):
+    async def member_of(self, org_id: uuid.UUID, author_email_sha256: str) -> uuid.UUID | None:
+        return None
+
+
+class Briefings(KnowledgeGateway):
+    """The knowledge context's answers as the contract writes them: an empty briefing and no lessons."""
+
+    async def briefing_body(self, principal: Principal, session_id: uuid.UUID) -> Mapping[str, Any]:
+        return {
+            "session": encode("ses", session_id),
+            "project": encode("prj", PROJECT),
+            "coordinated": True,
+            "text": "baton briefing for acme/payments: nothing waits for you.",
+            "pending_handoffs": [],
+            "now_items": [],
+            "locked_by_others": [],
+            "live_sessions": [],
+            "claims_by_others": [],
+            "lessons": [],
+            "counts": {},
+            "ttl_ms": 30000,
+        }
+
+    async def recall_bodies(
+        self, principal: Principal, *, session_id: uuid.UUID, paths: Sequence[str], kind_of_work: str | None
+    ) -> list[Mapping[str, Any]]:
+        return []
+
+
+class Approvals(LedgerGateway):
+    """The ledger's step approvals as the contract writes them; ``commits`` per session for the log line."""
+
+    def __init__(self) -> None:
+        self.commits: dict[uuid.UUID, list[str]] = {}
+
+    async def approve_step(
+        self,
+        principal: Principal,
+        *,
+        run: ProgressRun,
+        step_id: uuid.UUID,
+        evidence: Sequence[uuid.UUID],
+        reason: str | None,
+        covers_version: int | None,
+        acting_session_id: uuid.UUID | None,
+    ) -> Mapping[str, Any]:
+        return {
+            "id": encode("apr", uuid.uuid5(step_id, "approval")),
+            "target_kind": "step",
+            "target": encode("stp", step_id),
+            "verdict": "approved",
+            "covers_version": covers_version,
+            "evidence": [encode("res", item) for item in evidence],
+            "reason": None,
+            "approver": {
+                "member": {"id": encode("mbr", principal.member_id), "display_name": "Ben", "former": False}
+                if principal.member_id is not None
+                else None,
+                "agent": None,
+                "device": None,
+                "session": None,
+                "lane": None,
+                "service_account": None,
+                "on_behalf_of": None,
+                "trust": principal.trust.value,
+                "at": "2026-12-21T10:00:00.000000Z",
+            },
+            "self_approved_single_member": False,
+            "created_at": "2026-12-21T10:00:00.000000Z",
+        }
+
+    async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
+        return self.commits.get(session_id, [])[:limit]
+
+
+class ClaimsAndLocks(CoordinationGateway):
+    """Coordination as execution sees it: the real claims on memory, and members' item locks as given bodies
+    (the claim representations are coordination's to render)."""
+
+    def __init__(self, coordination: CoordinationApi, locks: Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]) -> None:
+        self._coordination = coordination
+        self._locks = locks
+
+    async def end_session(
+        self,
+        org_id: uuid.UUID,
+        session_id: uuid.UUID,
+        *,
+        reason: str,
+        attribution: Attribution,
+        first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
+    ) -> tuple[int, int]:
+        return await self._coordination.end_session(
+            org_id, session_id, reason=reason, attribution=attribution, first_batch=first_batch
+        )
+
+    async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
+        return await self._coordination.renew_locks_on_branch(principal, project_id=project_id, branch=branch)
+
+    async def member_locks(
+        self, principal: Principal, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        return {member_id: self._locks[member_id] for member_id in member_ids if member_id in self._locks}
+
+
+@dataclass
+class Slice:
+    """The ports a slice runs on, kept by the test to arrange and inspect state."""
+
+    policy: CoordinationPolicy = field(default_factory=CoordinationPolicy)
+    clock: FixedClock = field(default_factory=FixedClock)
+    state: MemoryExecution = field(default_factory=MemoryExecution)
+    journal_store: MemoryJournal = field(default_factory=MemoryJournal)
+    client_events: ClientEvents = field(default_factory=ClientEvents)
+    records: HookRecords = field(default_factory=HookRecords)
+    approvals: Approvals = field(default_factory=Approvals)
+    inbox: Inbox = field(default_factory=Inbox)
+    items: Items = field(default_factory=Items)
+    locks: dict[uuid.UUID, list[dict[str, Any]]] = field(default_factory=dict[uuid.UUID, list[dict[str, Any]]])
+
+    def __post_init__(self) -> None:
+        self.claims_store = MemoryClaims(self.clock, self.policy)
+        self.journal = Journal(
+            self.journal_store,
+            self.clock,
+            reader=self.journal_store,
+            texts=self.journal_store,
+            text_writer=self.journal_store,
+        )
+        service = ClaimService(
+            self.claims_store,
+            self.claims_store,
+            self.claims_store,
+            self.claims_store,
+            self.journal,
+            FactBus(),
+            self.clock,
+        )
+        self.coordination = CoordinationApi(service, self.claims_store, self.clock)
+        organization, _ = Organization.found(
+            org_id=ORG, slug="acme", name="Acme", default_team_id=uuid.uuid4(), now=START
+        )
+        self.identity = Identity(organization, lambda: self.clock.current)
+        self.projects = Projects(SessionProject(PROJECT, SOURCE, "acme/payments", dt.timedelta(minutes=10)))
+        for name in ("ana", "ben"):
+            self.identity.names[member(name)] = name.capitalize()
+            self.identity.known_devices[device(name)] = Device(
+                org_id=ORG,
+                id=device(name),
+                kind=DeviceKind.LOCAL,
+                name=f"{name}-mbp",
+                created_at=START,
+                member_id=member(name),
+                platform="macos",
+                install_id_hash=bytes.fromhex(INSTALL),
+            )
+
+    def overrides(self) -> dict[type, Any]:
+        return {
+            SessionRepository: Sessions(self.state),
+            LaneRepository: Lanes(self.state),
+            ActivityRepository: Activities(self.state),
+            RunRepository: Runs(self.state),
+            DecisionRepository: Decisions(self.state),
+            MessageRepository: Messages(self.state),
+            StatusRepository: Statuses(self.state),
+            SessionLogRepository: SessionLog(self.state),
+            NoticeQueue: Notices(self.state),
+            ClientEventLog: self.client_events,
+            ProjectResolver: self.projects,
+            IdentityGateway: self.identity,
+            CoordinationGateway: ClaimsAndLocks(self.coordination, self.locks),
+            ItemDirectory: self.items,
+            CoordinationApi: self.coordination,
+            LedgerGateway: self.approvals,
+            InboxGateway: self.inbox,
+            KnowledgeGateway: Briefings(),
+            HookLedger: self.records,
+            CommitAuthors: Authors(),
+            Journal: self.journal,
+            DatabaseClock: self.clock,
+        }
+
+    def types(self) -> list[str]:
+        return [entry.type for entries in self.journal_store.entries_by_chain.values() for entry in entries]

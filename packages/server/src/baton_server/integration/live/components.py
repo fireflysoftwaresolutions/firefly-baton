@@ -1,0 +1,292 @@
+"""The live stream's beans: the journal observer that writes each entry's live event, the replica's LISTEN fan-out
+(ADR 0007), the per-event resolution of names and texts, and the presence digest every 30 seconds.
+
+The observer and the fan-out resolve identity, the portfolio and the journal lazily: the journal calls the observer
+from inside every context's transaction, so resolving them at construction would be a cycle.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import timedelta
+from typing import Any, cast
+
+from pyfly.container import Provider, bean, component, configuration, service
+from pyfly.context import post_construct, pre_destroy
+from pyfly.context.events import app_event_listener
+from pyfly.core import Config
+from pyfly.data.transaction import TransactionTemplate
+from pyfly.logging import get_logger
+from pyfly.scheduling import scheduled
+
+from baton_protocol.canonical import format_time
+from baton_protocol.ids import InvalidTypeIdError, decode, encode
+from baton_server.execution.application.ports import IdentityGateway, ProjectResolver, SessionFilter, SessionRepository
+from baton_server.identity.domain.events import MemberDeactivated
+from baton_server.integration.live.stream import (
+    TYPE_PREFIX,
+    LiveSource,
+    StreamHub,
+    audience_of,
+    cloud_event,
+)
+from baton_server.journal.application.api import Entry, EntryObserver, Journal
+from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.text import frame
+from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
+from baton_server.shared.persistence.live import LiveEvent, LiveEventRepository, LiveEventWriter, LiveRow
+from baton_server.shared.persistence.live_source import RECONNECTED, PostgresLiveSource
+
+FAN_OUT = "live-fan-out"
+CHANNELS = ("baton_live", "baton_token_revoked", "baton_console_session_ended")
+TEXT_LIMIT = 2000
+_log = get_logger(__name__)
+
+
+@configuration
+class LiveSourceConfiguration:
+    @bean
+    def live_source(self, config: Config, events: LiveEventRepository) -> LiveSource:
+        """The replica's dedicated LISTEN connection on the configured PostgreSQL URL."""
+        return PostgresLiveSource(str(config.get("pyfly.data.relational.url")), events)
+
+
+@component
+class JournalLiveObserver(EntryObserver):
+    """One live event per journal entry, written as the last statements of the appending transaction."""
+
+    def __init__(
+        self, writer: LiveEventWriter, identity: Provider[IdentityGateway], projects: Provider[ProjectResolver]
+    ) -> None:
+        self._writer = writer
+        self._identity = identity
+        self._projects = projects
+
+    async def observe(self, entries: Sequence[Entry]) -> None:
+        for org_id in sorted({entry.org_id for entry in entries}):
+            batch = [entry for entry in entries if entry.org_id == org_id]
+            slug = (await self._identity.get().organization(org_id)).slug
+            projects = {entry.project_id for entry in batch if entry.project_id is not None}
+            keys = await self._projects.get().keys(org_id, projects) if projects else {}
+            for entry in batch:
+                source = f"/orgs/{slug}"
+                if entry.project_id is not None and entry.project_id in keys:
+                    source += f"/projects/{keys[entry.project_id]}"
+                await self._writer.append(
+                    LiveEvent(
+                        entry.org_id,
+                        entry.project_id,
+                        audience_of(entry),
+                        entry.type,
+                        cloud_event(entry, source=source),
+                    )
+                )
+
+
+def _decoded(value: object, prefix: str) -> uuid.UUID | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return decode(value, prefix)
+    except InvalidTypeIdError:
+        return None
+
+
+@component
+class LiveResolver:
+    """Each event once per batch: its attribution with the names readers see, and the free texts it carries
+    (events.md "Live stream"); the stored event holds ids only."""
+
+    def __init__(self, identity: Provider[IdentityGateway], journal: Provider[Journal]) -> None:
+        self._identity = identity
+        self._journal = journal
+
+    async def __call__(self, org_id: uuid.UUID, rows: Sequence[LiveRow]) -> Mapping[int, Mapping[str, Any]]:
+        with bind_transaction_settings(TransactionSettings.system(org_id, FAN_OUT)):
+            async with TransactionTemplate().transaction(read_only=True):
+                return await self._resolve(org_id, rows)
+
+    async def _resolve(self, org_id: uuid.UUID, rows: Sequence[LiveRow]) -> dict[int, Mapping[str, Any]]:
+        attributions = [self._attribution(row) for row in rows]
+        members = {_decoded(a.get("member"), "mbr") for a in attributions} - {None}
+        agents = {_decoded(a.get("agent"), "agt") for a in attributions} - {None}
+        devices = {_decoded(a.get("device"), "dev") for a in attributions} - {None}
+        text_ids = {_decoded(t.get("text"), "txt") for row in rows for t in self._texts(row)} - {None}
+        identity = self._identity.get()
+        names = await identity.members(org_id, cast("set[uuid.UUID]", members)) if members else {}
+        found_agents = await identity.agents(org_id, cast("set[uuid.UUID]", agents)) if agents else {}
+        found_devices = await identity.devices(org_id, cast("set[uuid.UUID]", devices)) if devices else {}
+        bodies = await self._journal.get().texts(org_id, sorted(cast("set[uuid.UUID]", text_ids))) if text_ids else {}
+        resolved: dict[int, Mapping[str, Any]] = {}
+        for row, attribution in zip(rows, attributions, strict=True):
+            people = dict(attribution)
+            member = _decoded(attribution.get("member"), "mbr")
+            if member is not None:
+                summary = names.get(member)
+                people["member"] = {
+                    "id": encode("mbr", member),
+                    "display_name": summary.display_name if summary is not None else "former member",
+                    "former": summary.former if summary is not None else True,
+                }
+            agent = _decoded(attribution.get("agent"), "agt")
+            if agent is not None and agent in found_agents:
+                people["agent"] = {
+                    "id": encode("agt", agent),
+                    "host_kind": found_agents[agent].host_kind,
+                    "label": found_agents[agent].label,
+                }
+            device = _decoded(attribution.get("device"), "dev")
+            if device is not None and device in found_devices:
+                found = found_devices[device]
+                people["device"] = {
+                    "id": encode("dev", device),
+                    "name": found.name,
+                    "kind": found.kind.value,
+                    "platform": found.platform,
+                }
+            texts: list[dict[str, Any]] = []
+            for reference in self._texts(row):
+                text_id = _decoded(reference.get("text"), "txt")
+                view = bodies.get(text_id) if text_id is not None else None
+                if view is None or view.erased or view.body is None:
+                    continue
+                author = names.get(view.author_member_id) if view.author_member_id is not None else None
+                author_name = author.display_name if author is not None else "unknown"
+                texts.append(
+                    {"field": view.field, "text": view.body, "framed": frame(view.body, author_name, None, TEXT_LIMIT)}
+                )
+            data = dict(cast("Mapping[str, Any]", row.event.get("data") or {}))
+            data["attribution"] = people
+            data["texts"] = texts
+            resolved[row.id] = {**row.event, "data": data}
+        return resolved
+
+    @staticmethod
+    def _attribution(row: LiveRow) -> Mapping[str, Any]:
+        data = row.event.get("data")
+        found = cast("Mapping[str, Any]", data).get("attribution") if isinstance(data, Mapping) else None
+        return cast("Mapping[str, Any]", found) if isinstance(found, Mapping) else {}
+
+    @staticmethod
+    def _texts(row: LiveRow) -> list[Mapping[str, Any]]:
+        data = row.event.get("data")
+        found = cast("Mapping[str, Any]", data).get("texts") if isinstance(data, Mapping) else None
+        return (
+            [cast("Mapping[str, Any]", t) for t in cast("list[object]", found) if isinstance(t, Mapping)]
+            if isinstance(found, list)
+            else []
+        )
+
+
+@component
+class LiveFanOut:
+    """The replica's hub and its LISTEN loop, started with the application and stopped before it closes."""
+
+    def __init__(self, source: LiveSource, projects: Provider[ProjectResolver], resolver: LiveResolver) -> None:
+        self._source = source
+        self._projects = projects
+        self.hub = StreamHub(source, self._visible, resolver)
+        self._task: asyncio.Task[None] | None = None
+
+    async def _visible(self, principal: Principal) -> frozenset[uuid.UUID]:
+        with bind_transaction_settings(TransactionSettings.for_principal(principal, FAN_OUT)):
+            async with TransactionTemplate().transaction(read_only=True):
+                return await self._projects.get().visible(principal)
+
+    @post_construct
+    async def start(self) -> None:
+        self._task = asyncio.create_task(self._run(), name="baton-live-fan-out")
+
+    @pre_destroy
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+        for subscriber in self.hub.subscribers:
+            self.hub.close(subscriber)
+            with contextlib.suppress(asyncio.QueueFull):
+                subscriber.queue.put_nowait(None)
+
+    async def _run(self) -> None:
+        async for channel, payload in self._source.listen(CHANNELS):
+            try:
+                await self.handle(channel, payload)
+            except Exception:
+                _log.exception("live fan-out failed", channel=channel)
+
+    async def handle(self, channel: str, payload: str) -> int:
+        if (channel, payload) == RECONNECTED:
+            return await self.hub.catch_up()
+        if channel == "baton_live":
+            return await self.hub.wake(payload)
+        return await self.hub.revoked(channel, payload)
+
+    @app_event_listener
+    async def on_member_deactivated(self, fact: MemberDeactivated) -> None:
+        self.hub.close_member(fact.org_id, fact.member_id)
+
+
+@service
+class PresenceDigests:
+    """``io.firefly.baton.presence.digest`` every 30 seconds per project with live sessions, for the organizations
+    with an open stream on this replica (events.md "Live stream")."""
+
+    def __init__(
+        self,
+        fan_out: LiveFanOut,
+        sessions: SessionRepository,
+        writer: LiveEventWriter,
+        identity: Provider[IdentityGateway],
+        projects: Provider[ProjectResolver],
+    ) -> None:
+        self._fan_out = fan_out
+        self._sessions = sessions
+        self._writer = writer
+        self._identity = identity
+        self._projects = projects
+
+    @scheduled(fixed_delay=timedelta(seconds=30))
+    async def publish(self) -> int:
+        written = 0
+        for org_id in sorted(self._fan_out.hub.organizations()):
+            with bind_transaction_settings(TransactionSettings.system(org_id, "presence-digest")):
+                async with TransactionTemplate().transaction():
+                    written += await self._digest(org_id)
+        return written
+
+    async def _digest(self, org_id: uuid.UUID) -> int:
+        live = (await self._sessions.list(org_id, SessionFilter(), PageRequest.of(500, None))).items
+        projects: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for session in live:
+            if session.project_id is not None:
+                projects.setdefault(session.project_id, []).append(
+                    {
+                        "id": encode("ses", session.id),
+                        "state": session.state.value,
+                        "last_seen_at": format_time(session.last_seen_at),
+                        "branch": session.branch,
+                        "turn_started_at": format_time(session.turn_started_at) if session.turn_started_at else None,
+                    }
+                )
+        if not projects:
+            return 0
+        slug = (await self._identity.get().organization(org_id)).slug
+        keys = await self._projects.get().keys(org_id, projects.keys())
+        for project_id, sessions in sorted(projects.items()):
+            event = {
+                "specversion": "1.0",
+                "id": encode("lve", uuid7()),
+                "source": f"/orgs/{slug}/projects/{keys.get(project_id, encode('prj', project_id))}",
+                "type": TYPE_PREFIX + "presence.digest",
+                "datacontenttype": "application/json",
+                "data": {"sessions": sessions},
+            }
+            await self._writer.append(LiveEvent(org_id, project_id, f"project:{project_id}", "presence.digest", event))
+        return len(projects)
