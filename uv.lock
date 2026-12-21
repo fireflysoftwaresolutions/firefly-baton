@@ -618,6 +618,7 @@ dependencies = [
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "firefly-baton-protocol" },
+    { name = "jsonschema" },
     { name = "pyfly", extra = ["cache", "client", "data-relational", "fastapi", "mcp", "observability", "postgresql", "security"] },
 ]
 
@@ -626,6 +627,7 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "asyncpg", specifier = ">=0.32.0" },
     { name = "firefly-baton-protocol", editable = "packages/protocol" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pyfly", extras = ["fastapi", "security", "data-relational", "postgresql", "observability", "client", "mcp", "cache"], git = "https://github.com/fireflyframework/fireflyframework-pyfly.git?tag=v26.11.08" },
 ]
 

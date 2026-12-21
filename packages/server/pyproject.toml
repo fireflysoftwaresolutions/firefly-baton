@@ -27,6 +27,8 @@ dependencies = [
     "pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache]==26.11.8",
     "asyncpg>=0.32.0",
     "alembic>=1.20.1",
+    # Validates payloads and registry documents against their published JSON Schemas (ADR 0033).
+    "jsonschema>=4.26.0",
 ]
 
 [project.scripts]
