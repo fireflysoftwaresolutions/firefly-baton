@@ -6,7 +6,8 @@ as of that resolved journal position (ADR 0036, through ``AsOfReader``) in the o
 unit, and ``None`` for a record that did not exist then; without it, the present. ``save`` methods take the
 version the change was based on and raise ``StaleVersion`` when the row moved. Lookups that run before the
 organization is known (a presented token, a console cookie, a device code, an organization slug) go through the
-security-definer resolvers of data-model.md. The runner exchange and its environments are the next release (ADR 0041): no port here.
+security-definer resolvers of data-model.md. The runner exchange and its environments are the next release
+(ADR 0041): no port here.
 """
 
 from __future__ import annotations
