@@ -63,3 +63,7 @@ member's agent time are visible only to the member; totals shown to others need 
 > **Amended by [ADR 0025](0025-others-history-and-personal-data-in-shared-records.md)** (2026-12-21): no email,
 > email hash or `user@machine` string in hashed content (G-2, G-3); the export is downloaded once within 24 hours
 > through a one-time link (D55) and carries the article 15(1) information (G-6).
+>
+> **Amended by [ADR 0032](0032-results-findings-citations-and-checks-of-every-kind.md)** (2026-12-21): citation quotes (at most 500 characters) are erasable texts, only their hash in the journal.
+>
+> **Amended by [ADR 0036](0036-time-travel-with-history-tables-and-journal-positions.md)** (2026-12-21): erasure rewrites the personal columns of history rows; history ages out with the journal.

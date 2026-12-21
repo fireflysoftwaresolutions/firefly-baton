@@ -4,7 +4,9 @@ How the repository is organized so ten implementers can build in parallel withou
 Decisions: [ADR 0002](../adr/0002-pyfly-postgresql-uv-workspace.md) (workspace),
 [ADR 0003](../adr/0003-modular-monolith-of-bounded-contexts.md) (contexts and layers),
 [ADR 0018](../adr/0018-console-and-mcp-app-build.md) (console), [ADR 0019](../adr/0019-packaging-for-agent-hosts.md)
-(packaging), [ADR 0022](../adr/0022-client-platforms.md) (platforms).
+(packaging), [ADR 0022](../adr/0022-client-platforms.md) (platforms),
+[ADR 0033](../adr/0033-schema-registry-and-versioned-definitions.md) (the registry context),
+[ADR 0039](../adr/0039-baton-watch-companion.md) (`baton watch`).
 
 ## Contents
 
@@ -34,7 +36,9 @@ firefly-baton/
 ├── console/                  Angular 22 workspace: projects/console, projects/live-board, projects/baton-ui
 ├── integrations/             host packages: Claude Code and Codex plugins, marketplaces, skill, ChatGPT app
 ├── e2e/                      end-to-end suite (pytest): harness/, scenarios/, contract/devkit/, perf/
-├── contracts/                openapi.yaml, mcp-tools.json and the contract documents
+├── contracts/                openapi.yaml, mcp-tools.json and the contract documents;
+│                             schemas/ (meta-schemas, item types, result, check and evidence kinds, capabilities)
+│                             and playbooks/: the built-in registry documents, checked by tools/check_contract_documents.py
 ├── deploy/                   docker/ (server image), compose/ (local stack), keycloak/ (realm), postgres/ (settings, roles)
 ├── docs/                     MkDocs Material site; docs/architecture/ and docs/adr/ belong to the architect
 ├── brand/                    identity assets (UX designer)
@@ -49,7 +53,7 @@ firefly-baton/
 | `firefly-baton-protocol` | `baton_protocol` | 3.11+ | standard library only | Shared by every client and the server: path normalization and the pattern language (`paths`), the canonical hook event (`hooks`), TypeID codec (`ids`), canonical JSON and journal hashing (`canonical`), problem type slugs (`problems`) |
 | `firefly-baton-server` | `baton_server` | 3.13 | `pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache]` from git tag `v26.11.08`, `asyncpg`, `alembic`, `baton_protocol` | The server |
 | `firefly-baton-sdk` | `baton_sdk` | 3.11+ | `httpx`, `baton_protocol`; extras `claude-agent-sdk`, `openai-agents` | Typed client for every operation; host SDK helpers |
-| `firefly-baton-cli` | `baton_cli` | 3.11+ | `baton_sdk`, `baton_protocol`, `keyring`, `platformdirs` | The `baton` command, hook adapters, git hooks, heartbeat, outage buffer |
+| `firefly-baton-cli` | `baton_cli` | 3.11+ | `baton_sdk`, `baton_protocol`, `keyring`, `platformdirs`; extra `watch` adds `watchfiles==1.3.0` | The `baton` command, hook adapters, git hooks, heartbeat, outage buffer, and `baton watch` (`baton_cli.watch`, ADR 0039) |
 | `firefly-baton-devkit-import` | `baton_import` | 3.11+ | `baton_sdk`, `baton_protocol` | Parses a devkit handoff repository into import records |
 
 pyfly is declared once, in the server's `pyproject.toml`:
@@ -71,18 +75,19 @@ packages/server/src/baton_server/
 │   └── web/                problem details handlers, idempotency filter, ETag and If-Match helpers, cursor helpers, CSRF check,
 │                           authentication filter (baton tokens, console cookie), surface switch check, rate limits
 ├── identity/               domain/ application/ adapters/{persistence, web, oidc}
-├── portfolio/              domain/ application/ adapters/{persistence, web}
+├── portfolio/              domain/ application/ adapters/{persistence, web}            (projects, sources of every kind, corpora, document aliases, policies)
+├── registry/               domain/ application/ adapters/{persistence, web}            (schema registry, item types and templates, playbook documents, validation)
 ├── work/                   domain/ application/ adapters/{persistence, web}            (items, plans, comments, labels, search)
-├── execution/              domain/ application/ adapters/{persistence, web}            (sessions, presence, lanes, activities, runs, decisions)
-├── coordination/           domain/ application/ adapters/{persistence, web}            (claims, scopes, sweeper)
-├── ledger/                 domain/ application/ adapters/{persistence, web}            (results, checks, approvals, trace, accounting)
+├── execution/              domain/ application/ adapters/{persistence, web}            (sessions, presence, lanes, activities, runs, playbook runs, checkpoints, decisions)
+├── coordination/           domain/ application/ adapters/{persistence, web}            (claims of every kind, parts, datasets, scopes, sweeper)
+├── ledger/                 domain/ application/ adapters/{persistence, web}            (results of every kind, findings, citations, checks, approvals, trace, accounting)
 ├── handoffs/               domain/ application/ adapters/{persistence, web}
 ├── inbox/                  domain/ application/ adapters/{persistence, web}            (requests, notifications, inbox)
 ├── knowledge/              domain/ application/ adapters/{persistence, web}            (lessons, recall, briefing composer)
-├── journal/                domain/ application/ adapters/{persistence, web, sink}      (append, verify, export, checkpoints, retention, erasure)
+├── journal/                domain/ application/ adapters/{persistence, web, sink}      (append, positions, verify, state verification, export, checkpoints, retention, erasure)
 └── integration/
     ├── rest/               router assembly, OpenAPI document serving, contract test helpers
-    ├── hooks/              POST /v1/sessions, /events, /heartbeat, /replay, /git-events orchestration (answers built here)
+    ├── hooks/              POST /v1/sessions, /events, /heartbeat, /replay, /git-events, /watch/events orchestration (answers built here)
     ├── live/               LISTEN connection, fan-out, SSE endpoint, presence digest
     ├── mcp/                tools, resources, prompts, session resolution, text renderer, ui resource
     │   └── oauth/          protected resource metadata, challenges, JWT validation for /mcp
@@ -108,15 +113,17 @@ the seam both sides build against.
 | Context | Port | Main operations |
 | --- | --- | --- |
 | identity | `OrganizationRepository`, `TeamRepository`, `MemberRepository`, `AgentRepository`, `DeviceRepository`, `TokenStore`, `DelegationRepository`, `RunnerEnvironmentRepository`, `DeviceAuthorizationStore`, `ConsoleSessionStore` | get, add, save with version; `TokenStore.resolve(hash)` through `baton_resolve_token` |
-| portfolio | `ProjectRepository`, `SourceRepository`, `BindingRepository` (exclusion constraint violations raise `BindingOverlap`), `GrantRepository`, `NoteRepository`, `InitiativeRepository`, `PolicyRepository`, `DeliveryPolicyRepository` | get, add, save with version, `resolve_by_remote(url, path)` |
+| portfolio | `ProjectRepository`, `SourceRepository`, `BindingRepository` (exclusion constraint violations raise `BindingOverlap`), `GrantRepository`, `NoteRepository`, `InitiativeRepository`, `PolicyRepository`, `DeliveryPolicyRepository`, `CorpusRepository`, `DocumentAliasRepository` | get, add, save with version, `resolve_by_remote(url, path)`, `resolve_document(source, uri)` |
+| registry | `SchemaDocumentRepository` (insert-only, withdraw once), `ItemTypeRepository`, `ValidatorCache` (compiled validators per reference) | `get(ref)`, `latest(kind, namespace, name)`, `publish(document)`, `validate(ref, instance) -> errors` |
 | work | `WorkItemRepository`, `DependencyGraph` (cycle check under the dependency lock), `PlanRepository` (revisions, anchors), `LabelRepository`, `CommentRepository`, `WatchRepository`, `SearchIndex` | get by human id or uuid, save with version, list with filters and cursor |
-| execution | `SessionRepository` (heartbeat as one update), `LaneRepository`, `ActivityRepository`, `RunRepository` (steps inside), `DecisionRepository`, `MessageRepository`, `StatusRepository`, `SessionLogRepository`, `NoticeQueue`, `ClientEventLog` | get, save, due queries for the sweeper |
+| execution | `SessionRepository` (heartbeat as one update), `LaneRepository`, `ActivityRepository`, `RunRepository` (steps inside), `CheckpointRepository`, `CapabilityIndex` (routing), `DecisionRepository`, `MessageRepository`, `StatusRepository`, `SessionLogRepository`, `NoticeQueue`, `ClientEventLog` | get, save, due queries for the sweeper |
 | coordination | `ClaimScope` (opened by `ScopeLocks.lock(scope_keys)`: candidates, granted set, waiters, insert, end, promote), `ClaimRepository` (reads), `FencingSequence` | everything that changes a claim runs on an open `ClaimScope` |
-| ledger | `ResultRepository`, `CheckRepository`, `ApprovalRepository`, `TraceGraph` (add edge, walk), `IntervalStore` | — |
+| ledger | `ResultRepository`, `FindingRepository` (citations inside), `CheckRepository`, `ApprovalRepository`, `TraceGraph` (add edge, walk), `IntervalStore` | — |
 | handoffs | `HandoffRepository` | — |
 | inbox | `RequestRepository`, `InboxRepository` | — |
 | knowledge | `LessonRepository`, `RecallMarks`, `LessonCache` | — |
-| journal | `JournalPort.append(chain, entry)`, `TextStore` (commitments), `ChainReader`, `CheckpointStore`, `CheckpointSink` (external), `RetentionGateway` (definer functions) | `append` only inside an open unit of work |
+| journal | `JournalPort.append(chain, entry)`, `TextStore` (commitments), `ChainReader`, `CheckpointStore`, `CheckpointSink` (external), `RetentionGateway` (definer functions), `PositionPort` (`commit_position()`, `resolve(as_of)`, `head()`), `StateFold` (the `after` fold for state verification) | `append` only inside an open unit of work |
+| shared | `AsOfReader` (`shared/persistence`: the current-plus-history union at a position for every tracked table, one `REPEATABLE READ READ ONLY` unit) | used by every context's read repositories |
 
 ## Dependency rules
 
@@ -149,13 +156,13 @@ Each step owns exactly these paths; anything else needs the owner's or the tech 
 
 | Implementer (step) | Owns | Reads |
 | --- | --- | --- |
-| Software architect (The Architect) | `docs/architecture/**`, `docs/adr/**`, `contracts/**`, `AGENTS.md`, `CLAUDE.md` | everything |
+| Software architect (The Architect) | `docs/architecture/**`, `docs/adr/**`, `contracts/**` (with `contracts/schemas/**` and `contracts/playbooks/**`), `AGENTS.md`, `CLAUDE.md`, `tools/check_contract_documents.py` and its test | everything |
 | Backend engineer (Tank): identity and access, sessions and presence, coordination, journal, live stream, then the execution ledger | `packages/server/src/baton_server/shared/kernel/**`, `shared/web/**`, `identity/{domain,application,adapters/web,adapters/oidc}/**`, `execution/{domain,application,adapters/web}/**`, `coordination/{domain,application,adapters/web}/**`, `journal/{domain,application,adapters/web,adapters/sink}/**`, `ledger/{domain,application,adapters/web}/**`, `handoffs/{domain,application,adapters/web}/**`, `integration/{rest,hooks,live}/**`, `packages/protocol/src/baton_protocol/{paths,ids,canonical,problems}/**` and its tests, `app.py`, `main.py`, `configuration.py`, `packages/server/tests/unit/{identity,execution,coordination,journal,ledger,handoffs}/**`, `packages/server/tests/property/**` | contracts, data model |
-| Senior engineer (Neo): portfolio, work items, plans and specs, notes, search, reports, inbox, knowledge | `packages/server/src/baton_server/{portfolio,work,inbox,knowledge}/{domain,application,adapters/web}/**`, `packages/server/tests/unit/{portfolio,work,inbox,knowledge}/**` | contracts, data model |
+| Senior engineer (Neo): portfolio, work items, plans and specs, notes, search, reports, inbox, knowledge, the registry | `packages/server/src/baton_server/{portfolio,work,inbox,knowledge,registry}/{domain,application,adapters/web}/**`, `packages/server/tests/unit/{portfolio,work,inbox,knowledge,registry}/**` | contracts (with `contracts/schemas/**` and `contracts/playbooks/**`), data model |
 | Database engineer (Dozer): persistence adapters and migrations | `packages/server/src/baton_server/*/adapters/persistence/**`, `shared/persistence/**`, `packages/server/migrations/**`, `packages/server/tests/integration/**`, `deploy/postgres/**` | ports, data model |
 | AI engineer (Rama-Kandra): the MCP adapter | `packages/server/src/baton_server/integration/mcp/**` except `oauth/`, `packages/server/tests/mcp/**` | contracts/mcp*, application APIs |
 | Security engineer (The Keymaker): `mcp-oauth`, then the threat model | `packages/server/src/baton_server/integration/mcp/oauth/**`, `deploy/keycloak/**`, `docs/security/**` | everything |
-| DevEx engineer (Kid): CLI, SDK, hooks, git hooks, `packaging` | `packages/cli/**`, `packages/sdk/**`, `packages/protocol/src/baton_protocol/hooks/**` and its tests, `integrations/**` | contracts/hooks.md, packaging.md, openapi.yaml |
+| DevEx engineer (Kid): CLI, SDK, hooks, git hooks, `baton watch`, `packaging` | `packages/cli/**` (with `baton_cli/watch/**`), `packages/sdk/**`, `packages/protocol/src/baton_protocol/hooks/**` and its tests, `integrations/**` | contracts/hooks.md, packaging.md, openapi.yaml, ADR 0039 |
 | Frontend engineer (Trinity): the console and `mcp-app` | `console/**` | openapi.yaml, mcp-app.md, `brand/tokens.*` |
 | QA engineer (Mouse): the end-to-end suite | `e2e/**` except `e2e/contract/devkit/` | everything |
 | Migration engineer (The Trainman): the devkit importer and its contract tests | `packages/devkit-import/**`, `packages/server/src/baton_server/integration/devkit/**`, `e2e/contract/devkit/**` | ADR 0015, openapi `imports` tag |
@@ -201,7 +208,17 @@ brackets follow devkit's catalog.
 | 23 | `docs` [docs] | Technical writer | grows with each slice | MkDocs site, README, deployment guide (public endpoint, allowlists, plans per surface) |
 | 24 | `review` [review] | Code reviewer and the architect | each slice | contract conformance of each merged slice |
 
-Steps 2 and 3, steps 6 and 14, and steps 10 and 12 run in parallel; their files do not overlap.
+| 25 | `time-travel` [database] | Database engineer | 3, 5 | `journal_transactions`, `baton_commit_position()`, the history helper and triggers on every tracked table, `AsOfReader`, the as_of contract tests on two replicas |
+| 26 | `registry` [backend] | Senior engineer | 3, 6 | the registry context, the built-in documents loaded at start, payload schemas built from the contracts, item types and templates, validation on every write that names a reference |
+| 27 | `multipurpose-claims` [backend] | Backend engineer | 7, 26 | `doc_part` and `dataset` claims, aliases, scopes, the connector lease class, D93 in P10 and P16, the new properties of claims.md |
+| 28 | `playbook-runs` [backend] | Backend engineer | 8, 26 | `startPlaybookRun`, routing by capability, the entry and exit gates, outcomes and transitions, checkpoints, resume and reassign |
+| 29 | `findings` [backend] | Backend engineer | 12, 26 | results by registry kind, findings and citations, fact checks, marks, the PROV relations |
+| 30 | `state-verification` [backend] | Backend engineer | 5, 25 | `after` on the four families' entries, `verifyState`, `baton verify state` |
+| 31 | `watch` [devex] | DevEx engineer | 14, 27 | `baton watch` on three platforms with the File Provider and Windows spike first |
+| 32 | `resilience-and-budgets` [performance] | Performance analyst with the Release engineer | 13, 25 | the nightly load scenarios, plan-shape capture, the restore test, the budget table as release evidence |
+
+Steps 2 and 3, steps 6 and 14, and steps 10 and 12 run in parallel; their files do not overlap. Steps 26 and 25 run in
+parallel; 27 to 30 follow them and run in parallel with each other (separate contexts and files).
 
 ## Commands
 
@@ -218,10 +235,18 @@ uv run pytest packages/server/tests/integration packages/server/tests/mcp       
 uv run pytest e2e                         # the end-to-end suite against a real server and PostgreSQL
 uv run baton-server                       # the server from source (development and the macOS and Windows CI harness)
 (cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
+uv run python tools/check_mcp_tools.py
+uv run python tools/check_contract_documents.py   # the built-in registry documents against their meta-schemas
 cd console && npm ci && npx ng test && npx ng build
 ```
 
 ## Changelog
+
+### 2026-12-21: multipurpose work, the registry, time travel
+
+- **Added:** the `registry` context (Senior engineer), `baton_cli.watch` behind the CLI's `watch` extra (DevEx
+  engineer), `contracts/schemas/` and `contracts/playbooks/` with their check, the new ports (registry, positions,
+  the state fold, `AsOfReader`), and plan steps 25 to 32.
 
 ### 2026-12-21: pyfly natively
 

@@ -93,3 +93,5 @@ attribution chain member → agent → device → session must live somewhere ev
 > kinds `connector` (D45) and `admin`; runner tokens last 12 hours, not 30 days; rotation reuse revokes the family;
 > claude.ai and Claude Desktop register per member, `baton-claude` is a public fallback client (D48); a revocation
 > watermark on `auth_time` holds connector revocations.
+>
+> **Amended by [ADR 0041](0041-runner-identity-leaves-v1.md)** (2026-12-21): the runner token exchange and runner environments are next release; cloud sessions use the connector token.

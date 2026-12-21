@@ -19,6 +19,8 @@ Implementer: DevEx engineer (Kid) for the CLI side; the server side of the endpo
 - [Timeouts and budgets](#timeouts-and-budgets)
 - [Fail open, fail closed, the outage buffer and replay](#fail-open-fail-closed-the-outage-buffer-and-replay)
 - [Local state](#local-state)
+- [baton watch](#baton-watch)
+- [CLI commands of the multipurpose work](#cli-commands-of-the-multipurpose-work)
 - [Fixtures and tests](#fixtures-and-tests)
 - [Changelog](#changelog)
 
@@ -331,6 +333,52 @@ library (lazy imports for everything else).
 | Session cache: host session id → baton session id, held claims and tokens, cached policy, dedupe set of `tool_use_id` | data directory, `sessions/<host>-<host session id>.json`, user-only permissions, no tokens | until the session ends plus 1 day |
 | Outage buffer | data directory, `buffer/` | 7 days |
 | Heartbeat process id | data directory, `sessions/…pid` | while it runs |
+| Watched folders: folder source id → local root | data directory, `watch/folders.json`, user-only permissions; the local root never leaves the device | until `baton watch remove` |
+| Watch index (path → size, mtime, inode, last hash) and its `client_seq` | data directory, `watch/index-<source>.sqlite` | until the folder is removed |
+
+## baton watch
+
+The companion for folders that are not git ([ADR 0039](../docs/adr/0039-baton-watch-companion.md), R47). It is part
+of the CLI (`baton_cli.watch`) behind the extra `firefly-baton-cli[watch]` (`watchfiles==1.3.0`); the hook start path
+never imports it.
+
+| Command | Does |
+| --- | --- |
+| `baton watch add <source> <local path>` | Maps a folder source of a project the member contributes to onto a local folder (R42.2) |
+| `baton watch remove <source>` | Stops watching it on this device |
+| `baton watch install` / `uninstall` | Registers the per-user agent: a macOS LaunchAgent (`ProcessType` Background), a Windows scheduled task at logon, a Linux `systemd --user` unit; no administrator rights |
+| `baton watch run` | The agent's entry point (foreground); `baton watch status` shows each folder, its mode (`native` or `polling`), the last batch and the buffer |
+
+Each observation goes through: event hint → `lstat` (never follow a link) → skip placeholders and ignored files
+(R47.5) → hash only on a changed size, mtime or inode (git blob form; no hash under 64 bytes or over 2 GiB) →
+attribution signal (`agent_report` when a live session of this member on this device reported the path within 10
+seconds, `agent_claim` when such a session holds a covering claim, `office_lock`, `sync_client`, else
+`unattributed`) → batch of at most 500 to `POST /v1/watch/events` (`WatchEventBatch`) with the device token, at most
+one batch every 2 seconds. Conflicts in the answer become a desktop notification within 10 seconds of the save, its
+text the answer's `notification` (a fixed template with sanitized names). When baton is unreachable, observations go
+to the same outage buffer as hook events and are replayed in `client_seq` order through the same endpoint with
+`outage: true`; nothing ever blocks or delays a save. A `scandir` sweep runs every 5 minutes and after wake; on Linux,
+a folder that needs more than 80% of the free inotify watches, and every network share, is watched by the sweep only,
+and `baton doctor` names the limit and the `sysctl` an administrator can run (OQ-56).
+
+## CLI commands of the multipurpose work
+
+The CLI's commands for R41 to R52, each a thin call of one operation (the names the console's copy blocks use):
+
+| Command | Operation |
+| --- | --- |
+| `baton playbook list [--item-type <key>]` | `listPlaybooks` |
+| `baton playbook start <name> --project <key> [--item <id>] [--input k=v]… [--assign <step>=<member or agent>]…` | `startPlaybookRun` |
+| `baton step start\|close <stp_ id> [--outcome <o>] [--glyph ✓] [--text "…"] [--result <res_ id>]…` | `transitionStep` |
+| `baton step checkpoint <stp_ id> --note "…"` | `postCheckpoint` |
+| `baton step resume <stp_ id>` | `resumeStep` (in the current session) |
+| `baton step reassign <stp_ id> --to <member email, mbr_ id or agt_ id> --reason "…"` | `reassignStep` |
+| `baton task move-template <item id> --version <n> --reason "…"` | `moveItemTemplate` (the item type's template version in the organization's namespace) |
+| `baton finding record --statement "…" --cite <uri> --quote "…" [--retrieved <time>]` | `recordFinding` (the CLI fetches nothing) |
+| `baton citation check <res_ id>` | fetches each cited source from this device with conditional GET, compares the quote, and records `recordCheck` kind `fact_check` (D87: the client fetches, never the server) |
+| `baton schema get <kind> <name> [--version <n>]`, `baton schema validate <ref> <file>` | `getSchemaVersion`, `validateAgainstSchema` |
+| `baton verify state [--project <key>] [--families claims,work_items,handoffs,runs]` | `verifyState`; exit 0 only on agreement |
+| `--as-of <position or time>` on every read command | `as_of` |
 
 ## Fixtures and tests
 
@@ -359,6 +407,11 @@ library (lazy imports for everything else).
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-21: baton watch and the multipurpose commands
+
+- **Added:** [baton watch](#baton-watch) (ADR 0039) with its local state, and the
+  [CLI commands of the multipurpose work](#cli-commands-of-the-multipurpose-work), with `--as-of` on every read.
 
 ### 2026-12-21: threat model, compliance and implementer review
 

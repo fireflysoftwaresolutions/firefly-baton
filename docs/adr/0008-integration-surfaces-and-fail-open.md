@@ -79,3 +79,5 @@ NFR-4).
 > **Amended by [ADR 0026](0026-text-that-reaches-agents-and-vendors.md)** (2026-12-21): one `frame()` and one
 > `sanitize_inline()` for all text that reaches agents, and lesson provenance (D47); and by
 > [ADR 0027](0027-pull-request-check.md) (2026-12-21): a pull request check outside the member's machine (D46).
+>
+> **Amended by [ADR 0039](0039-baton-watch-companion.md)** (2026-12-21): `baton watch` is an observed integration for folders that are not git, with trust level `device_watch`.

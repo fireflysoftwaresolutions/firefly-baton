@@ -93,3 +93,5 @@ process and shared by cloned machines. GitHub-hosted macOS and Windows runners h
 - Windows host fixtures (seven Windows payloads from public issues in the research note) are recorded in the hook
   fixture tree; a Windows CI job replays them and measures hook latency first ([hooks.md](../../contracts/hooks.md#fixtures-and-tests)).
 - macOS runner minutes cost about ten times Linux minutes; the nightly split keeps the bill bounded.
+
+> **Amended by [ADR 0039](0039-baton-watch-companion.md)** (2026-12-21): `baton watch` runs on macOS, Windows and Linux as a per-user agent.

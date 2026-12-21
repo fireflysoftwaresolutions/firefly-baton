@@ -1,0 +1,139 @@
+{
+  "ref": "baton:result-kind/finding@1",
+  "kind": "result-kind",
+  "name": "finding",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Finding",
+  "description": "A statement with its citations (R44.1, R44.2); recorded through recordFinding, which stores the statement and quotes as erasable texts and computes each quote's hash (ADR 0032).",
+  "key": "finding",
+  "natural_key": null,
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "statement": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "confidence": {
+        "enum": [
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      "topic": {
+        "type": "string",
+        "pattern": "^(question|topic):.{1,159}$"
+      },
+      "citations": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "object",
+              "properties": {
+                "uri": {
+                  "type": "string",
+                  "format": "uri",
+                  "minLength": 3,
+                  "maxLength": 2048
+                },
+                "doi": {
+                  "type": "string",
+                  "pattern": "^10\\.[0-9]{4,9}/\\S{1,300}$"
+                },
+                "result": {
+                  "type": "string",
+                  "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+                }
+              },
+              "minProperties": 1,
+              "maxProperties": 1,
+              "additionalProperties": false
+            },
+            "retrieved_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Client information (D87): never decides anything"
+            },
+            "etag": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "last_modified": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "selector": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "const": "TextQuoteSelector"
+                },
+                "exact": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                },
+                "prefix": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "suffix": {
+                  "type": "string",
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "type",
+                "exact"
+              ],
+              "additionalProperties": false
+            },
+            "quote_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "Optional: must equal the server's hash of quote-normalization-v1(exact)"
+            },
+            "archive": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "format": "uri",
+                  "minLength": 3,
+                  "maxLength": 2048
+                },
+                "datetime": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "target",
+            "retrieved_at",
+            "selector"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "statement",
+      "citations"
+    ],
+    "additionalProperties": false
+  }
+}

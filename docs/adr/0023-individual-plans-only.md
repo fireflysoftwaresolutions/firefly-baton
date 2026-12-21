@@ -55,3 +55,5 @@ not want to depend on Team, Business, Enterprise, or Edu plans. The vendor help 
 - The board shows, for each member, which surfaces are connected and whether their hooks are active.
 - If OpenAI documents custom MCP for Plus or Pro later, the ChatGPT app moves from best effort to supported without
   code changes.
+
+> **Amended by [ADR 0041](0041-runner-identity-leaves-v1.md)** (2026-12-21): no individual plan issues a cloud runner identity, so the runner exchange leaves v1.

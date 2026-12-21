@@ -1,0 +1,267 @@
+{
+  "ref": "baton:playbook/document-analysis@1",
+  "kind": "playbook",
+  "name": "document-analysis",
+  "version": 1,
+  "meta": "baton:meta/playbook@1",
+  "title": "Document analysis",
+  "description": "Register the documents with their hashes, plan the extraction, extract findings citing parts, verify a sample, summarize and approve (R45.3).",
+  "item_type": "analysis",
+  "inputs": [
+    {
+      "name": "documents",
+      "label": "Documents",
+      "value_kind": "long_text",
+      "required": true
+    },
+    {
+      "name": "questions",
+      "label": "Questions",
+      "value_kind": "long_text",
+      "required": true
+    }
+  ],
+  "start": "intake",
+  "steps": [
+    {
+      "key": "intake",
+      "name": "Register the documents",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "entry_criteria": [
+        {
+          "type": "input_present",
+          "input": "documents"
+        }
+      ],
+      "inputs": [
+        "documents"
+      ],
+      "results": [
+        {
+          "kind": "document_version",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "extraction-plan"
+        }
+      ]
+    },
+    {
+      "key": "extraction-plan",
+      "name": "Plan the extraction",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "intake"
+        }
+      ],
+      "inputs": [
+        "questions"
+      ],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "The questions and the fields to extract are written."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "extract"
+        }
+      ]
+    },
+    {
+      "key": "extract",
+      "name": "Extract findings",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "instances": "many",
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "extraction-plan"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "finding",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "verify-sample"
+        }
+      ]
+    },
+    {
+      "key": "verify-sample",
+      "name": "Verify a sample",
+      "performer": {
+        "role": "contributor"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "extract"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "fact_check",
+          "on": "finding",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        },
+        {
+          "type": "criterion",
+          "text": "The sample size and the precision found are written in the check."
+        }
+      ],
+      "outcomes": [
+        "done",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "summarize"
+        },
+        {
+          "on": "changes_requested",
+          "to": "extract"
+        }
+      ]
+    },
+    {
+      "key": "summarize",
+      "name": "Summarize and report",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "verify-sample",
+          "outcome": "done"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "report",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "findings_cited"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "approve"
+        }
+      ]
+    },
+    {
+      "key": "approve",
+      "name": "Approve",
+      "performer": {
+        "role": "maintainer"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "summarize"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [
+        {
+          "count": 1,
+          "role": "maintainer"
+        }
+      ],
+      "exit_criteria": [
+        {
+          "type": "approvals_given"
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "end"
+        },
+        {
+          "on": "changes_requested",
+          "to": "summarize"
+        }
+      ]
+    }
+  ]
+}

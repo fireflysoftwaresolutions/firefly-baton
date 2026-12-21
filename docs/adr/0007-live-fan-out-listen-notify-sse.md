@@ -60,3 +60,5 @@ owner). pyfly's database event bus uses LISTEN/NOTIFY as a wake-up but its outbo
 
 - **2026-12-21:** v1 keeps the global live lock; the per-organization key is named as the step before logical
   decoding (Database engineer's data design review).
+
+> **Amended by [ADR 0036](0036-time-travel-with-history-tables-and-journal-positions.md)** (2026-12-21): the live lock also allocates the journal position (`baton_commit_position()`) before the live events.

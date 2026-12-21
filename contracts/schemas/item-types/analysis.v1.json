@@ -1,0 +1,46 @@
+{
+  "ref": "baton:item-type/analysis@1",
+  "kind": "item-type",
+  "name": "analysis",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Analysis",
+  "description": "Answer a question from documents or data with a stated method (R41.3).",
+  "key": "analysis",
+  "prefix": "AN",
+  "built_in": true,
+  "fields": [],
+  "sections": [
+    {
+      "name": "question",
+      "label": "Question",
+      "required": true
+    },
+    {
+      "name": "inputs",
+      "label": "Inputs",
+      "required": false
+    },
+    {
+      "name": "method",
+      "label": "Method",
+      "required": false
+    }
+  ],
+  "done_when": [
+    "The method and its inputs are recorded with their versions."
+  ],
+  "required_checks": [
+    {
+      "kind": "peer_review",
+      "min": 1
+    }
+  ],
+  "required_approvals": [],
+  "result_kinds": [
+    "analysis",
+    "finding",
+    "report"
+  ],
+  "procedure": "baton:playbook/single-step@1"
+}

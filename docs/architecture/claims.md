@@ -5,7 +5,9 @@ claims. It is normative: the coordination module (Backend engineer), the pattern
 (shared with the CLI), the persistence adapters (Database engineer) and the property-based tests (QA engineer)
 implement exactly this. Decisions behind it: [ADR 0005](../adr/0005-lease-model-and-grant-serialization.md),
 [ADR 0006](../adr/0006-claim-pattern-language-and-overlap.md), [ADR 0022](../adr/0022-client-platforms.md),
-[ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md).
+[ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md),
+[ADR 0031](../adr/0031-sources-resources-and-part-claims.md) (documents, parts and datasets),
+[ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md) (non-file claims in chat sessions).
 Tables: [data-model.md](data-model.md#coordination).
 
 ## Contents
@@ -16,6 +18,7 @@ Tables: [data-model.md](data-model.md#coordination).
 - [Overlap decision procedure](#overlap-decision-procedure)
 - [Worked examples](#worked-examples)
 - [Branch scopes, documents, named resources, items](#branch-scopes-documents-named-resources-items)
+- [Documents, parts and datasets](#documents-parts-and-datasets)
 - [Modes and compatibility](#modes-and-compatibility)
 - [Exempt and shared-by-default paths](#exempt-and-shared-by-default-paths)
 - [Scopes and lock keys](#scopes-and-lock-keys)
@@ -33,14 +36,23 @@ A resource is given on the wire as a structured object ([openapi.yaml](../../con
 `ResourceRef`). Its text key, used in the journal subject, the CLI and logs, follows this grammar (ABNF, RFC 5234):
 
 ```abnf
-resource-key   = item-key / activity-key / path-key / doc-key / named-key
+resource-key   = item-key / activity-key / path-key / doc-key / doc-part-key / dataset-key / named-key
 item-key       = "item:" item-id                         ; item:T-ihu5cyodam75
 activity-key   = "activity:" typeid                      ; activity:act_01jf...
 path-key       = "path:" source-id "@" branch-scope ":" pattern
                                                         ; path:src_01jf...@**:src/api/**
-doc-key        = "doc:" normalized-uri                   ; doc:https://acme.sharepoint.com/sites/pay/specs/
+doc-key        = "doc:" (normalized-uri / provider-id)    ; doc:https://acme.sharepoint.com/sites/pay/specs/
+provider-id    = ("sharepoint" / "onedrive" / "gdrive" / "confluence" / "notion") ":" 1*300(%x21-7E)
+                                                        ; doc:gdrive:1AbCdEf…, doc:sharepoint:b!x2Fq…!01ABCDEF
+doc-part-key   = doc-key "#" scheme ":" part-value       ; doc:gdrive:1AbC…#heading:id=h.7x2k
+                                                        ; doc:https://…/plan.xlsx#range:Summary!B2:D40
+scheme         = "heading" / "content_control" / "bookmark" / "sheet" / "range" / "named_range" / "slide" / "page"
+               / "block" / "text_quote"
+part-value     = 1*600(%x21-7E / %x80-10FFFF)            ; the canonical form of the PartSelector, below
+dataset-key    = "dataset:" namespace "/" name *(";" pkey "=" pvalue)
+                                                        ; dataset:postgres://db.acme.example:5432/sales.public.orders;region=eu
 named-key      = "named:" kind ":" name                  ; named:environment:staging
-item-id        = ("T" / "F" / "B" / "S") "-" 12*13(%x30-39 / %x61-7A)
+item-id        = 1*3(%x41-5A) "-" 12*13(%x30-39 / %x61-7A)  ; the type's prefix (ADR 0033): T, RS, DOC, …
 typeid         = prefix "_" 26(crockford-lower)
 source-id      = "src_" 26(crockford-lower)
 branch-scope   = pattern                                ; "**" means every branch (the default, D5)
@@ -213,6 +225,61 @@ alike.
 - **Work items and activities.** A key overlaps only itself. A work item lock is an exclusive member-bound claim on
   `item:<id>`.
 
+## Documents, parts and datasets
+
+![A synced folder path, a document URI and a provider id resolve to one document in one claim scope, where part claims are compared by scheme; a dataset partition is compared in its namespace's scope](diagrams/resource-identity-light.svg#gh-light-mode-only)
+![A synced folder path, a document URI and a provider id resolve to one document in one claim scope, where part claims are compared by scheme; a dataset partition is compared in its namespace's scope](diagrams/resource-identity-dark.svg#gh-dark-mode-only)
+
+The resource kinds of multipurpose work ([ADR 0031](../adr/0031-sources-resources-and-part-claims.md)). Overlap is
+decided from addresses only, never from contents (R43.6). Every claim below is **advisory** (D90): it is granted,
+queued, fenced, handed off and broken like a path claim, but no hook can stop an edit made outside baton, so its
+answer carries `enforcement: advisory`, and project enforcement `enforce` does not turn its warnings into denials.
+
+**Document identity.** A document is named by its provider id (`gdrive:<file id>`, `sharepoint:<drive id>!<item
+id>`, `onedrive:…`, `confluence:<cloud id>/<page id>`, `notion:<page id>`) or by its normalized URI. Inside a
+registered documents source, a URI is resolved through `document_aliases` before the overlap test: when the source
+knows the URI's provider id, the claim is stored and compared under the provider id. SharePoint and OneDrive URIs
+compare their path casefolded (`path_case` insensitive); other URIs keep the path's case.
+
+**Part selectors.** A `doc_part` names one part of one document with a `PartSelector`. Its canonical value, used in
+the key and in comparisons, is per scheme:
+
+| Scheme | Fields | Canonical value | Same-scheme overlap |
+| --- | --- | --- | --- |
+| `heading` | `id` (Docs `headingId`, ADF `localId`) or `path` (heading texts from the top) | `id=<id>` or `path=<t1>/<t2>/…` with each text NFC, white space collapsed, `/` escaped as `%2F` | ids equal; or one path is a prefix (by whole segments) of the other |
+| `content_control`, `bookmark`, `slide`, `block`, `named_range` | `id` (`w:sdt` id or tag, bookmark name, `sldId` or Slides `objectId`, Notion block id, defined name or `namedRangeId`) | `id=<id>` | ids equal |
+| `sheet` | `sheet` (name) or `id` (`sheetId`) | `sheet=<name>` or `id=<id>` | equal |
+| `range` | `sheet` and `range` (A1) | `<sheet>!<A1 range, uppercase, $ removed>` | same sheet and the rectangles share a cell |
+| `page` | `pages` (`n` or `n-m`) | `pages=<n>-<m>` | the page ranges intersect |
+| `text_quote` | `quote` (TextQuoteSelector) | `quote=<SHA-256 of quote-normalization-v1 of prefix, exact and suffix joined by U+001F>` | equal |
+
+Rules between claims on one document:
+
+1. A claim on the whole document (`doc`) overlaps every part claim of that document.
+2. A `sheet` claim overlaps every `range` of that sheet.
+3. Two parts of the same scheme overlap by the table.
+4. Two parts of different schemes (other than rule 2), and a `heading` named by `id` against one named by `path`
+   (unless both carry both forms), are a **possible overlap**: listed to both holders with `overlap: possible`, like an
+   intent claim, never a conflict (ADR 0031 decision 4).
+
+**Datasets.** A `dataset` names an OpenLineage `{namespace, name}` and an optional partition, an ordered list of
+`key=value` pairs (keys are compared exactly; the canonical form sorts the pairs by key). Rules:
+
+1. A claim without a partition overlaps every claim on the same `{namespace, name}`.
+2. Two partitions of one dataset overlap when they agree on every key they share (`region=eu` overlaps
+   `region=eu;date=2026-12-01` and `date=2026-12-01`; it does not overlap `region=us`).
+3. A name ending in `/` (an object storage prefix) overlaps every name in the same namespace that starts with it, and
+   two prefixes overlap when one starts with the other.
+
+**Folder sources.** Paths in a folder source use the `path` kind and the pattern language, with branch scope `**`
+always. A folder source that syncs a base URI (D75) is compared in that library's document key space: a path
+pattern `p` stands for the document URIs `base_uri + p` (the URI-prefix rule for `**` patterns and literal equality
+otherwise, under the library's `path_case`), so a claim on `reports/q4.docx` in the folder and a part claim on the
+document it syncs collide (R43.5).
+
+**Questions, topics, deliverables.** Named resources `question:<name>`, `topic:<name>` and `deliverable:<name>`
+(R43.4), compared exactly like every named resource; a deliverable is also claimable as its work item's lock.
+
 ## Modes and compatibility
 
 ![Claim states: granted, queued or denied; granted ends released, expired, transferred or broken](diagrams/claim-states-light.svg#gh-light-mode-only)
@@ -258,7 +325,9 @@ alike.
 | Resource kind | Scope string | Notes |
 | --- | --- | --- |
 | path | `path:<source uuid>` | One scope per repository, every branch and every binding prefix |
-| doc | `doc:<scheme>://<host>` | One per document authority |
+| doc, doc_part | `doc:<source uuid>` inside a registered documents source; `doc:<scheme>://<host>` or `doc:<provider>` outside one | One per library, so alias resolution never crosses scopes (ADR 0031) |
+| path in a folder source that syncs a base URI | the scope of the library it syncs | A file and the document it syncs therefore collide (D75) |
+| dataset | `dataset:<namespace>` | Prefixes of one namespace compare in one scope |
 | named | `named:<kind>:<name>` | One per name |
 | item | `item:<item uuid>` | — |
 | activity | `activity:<activity uuid>` | — |
@@ -272,6 +341,7 @@ ascending key order. Every procedure below that changes a granted or waiting row
 ```text
 effective_end(claim) =
     session-bound, not carried : LEAST(sessions.lease_end, claim.hold_until)
+    connector, not carried     : LEAST(claim.lease_end, claim.hold_until)   -- non-file claim of a connector session (ADR 0040)
     member-bound               : claim.lease_end
     parked                     : claim.lease_end      -- accepted_at + policy.max_hold (P10, ADR 0029)
     carried by a handoff       : handoffs.expires_at
@@ -293,6 +363,13 @@ conflict test, check and candidate query sees it without a change.
 - The maximum-hold warning fires once, 10 minutes before `hold_until`, as a session notice and a live event.
 - A parked claim has no session to warn: the receiver gets an inbox item when the claims park (with the lapse time)
   and another when they lapse.
+- A **connector** claim (lease class `connector`, [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md)) is a
+  non-file claim (anything but a path in a git source) held by a connector session: claude.ai, Claude Desktop chat,
+  Cowork through the connector, ChatGPT. It is granted with `lease_end = t + policy.connector_claim_lease` (default 60
+  minutes, 10 to 240) and renewed by any call of its session to `GREATEST(lease_end, t + connector_claim_lease)` when
+  less than half is left (journal `claim.renewed`, `via: connector_call`). The session's staleness does not end it;
+  the session's end releases it. A connector session's stale timeout counts from the later of its last call and the
+  latest `lease_end` of its connector claims. Git path claims of a connector session stay `session`.
 
 ## Procedures
 
@@ -471,32 +548,40 @@ journaled in a separate transaction after the refusal (UC-9 1x). A parked claim 
 - **Accept (R35.6, D63, D65, D66).** Input: the handoff, the accepting member `m` (the receiver, or the first member
   of a receiving team to accept), the calling session `c` (none from the console), and the optional named session
   `s` (`HandoffAccept.session`). `p` is the handoff's project. A session is **eligible** when it is a session of `m`
-  in `p` that is not ended, whose `lease_end` is after `t`, and that is not the handoff's sending session. A
+  in `p` that is not ended, whose `lease_end` is after `t`, that is not the handoff's sending session, and that is
+  not a console sign-in (D99: the console's own session is never listed, named or chosen). A
   **coding session** is one whose `host_kind` is neither `direct` nor `mcp:…` (a session that can edit files: Claude
-  Code, Codex, the SDK runners; not the console, the CLI outside an agent, or a chat).
+  Code, Codex, the SDK runners; not the console, the CLI outside an agent, or a chat). An **agent session** is a
+  coding session or a chat or Cowork session (`host_kind` `mcp:…`). A **git path claim** is a `path` claim in a `git`
+  source; every other carried claim is a **non-file claim** (D93, [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md)).
 
   ```text
   1. BEGIN. Lock the park key of (m, p):
        pg_advisory_xact_lock(hashtextextended('baton:park:' || org_id || ':' || m || ':' || p, 0))
      then every carried claim's scope (ascending). t = clock_timestamp().
   2. Lock the handoff row; refuse as today (409 already-accepted, transition-not-allowed).
-  3. Resolve the target T of the session-bound carried claims, reading sessions FOR SHARE:
-     a. s named: T = s when s is eligible; otherwise 409 session-not-eligible, one answer for an unknown,
-        ended, another member's or another project's session, so the answer reveals nothing about it.
-     b. none named, c is an eligible coding session with state active or idle: T = c.
-     c. none named: T = the latest eligible coding session of m in p with state active or idle,
-        ORDER BY last_activity_at DESC, started_at DESC, id LIMIT 1.
-     d. none found: T = parked.
+  3. Resolve two targets, T_git for git path claims and T_other for non-file claims, reading sessions FOR SHARE:
+     a. s named: T_git = T_other = s when s is eligible; otherwise 409 session-not-eligible, one answer for an
+        unknown, ended, another member's or another project's session, so the answer reveals nothing about it.
+     b. none named, T_git: c when c is an eligible coding session with state active or idle; else the latest
+        eligible coding session of m in p with state active or idle,
+        ORDER BY last_activity_at DESC, started_at DESC, id LIMIT 1; else parked.
+     c. none named, T_other (D93): c when c is an eligible agent session with state active or idle; else the
+        latest eligible coding session as in b; else the latest eligible chat or Cowork session, same order;
+        else parked.
   4. For each carried claim, in scope order: a due one is expired first (P7) and not transferred. Otherwise
      old granted → transferred (successor set) and insert its successor with the same patterns, mode, branch
      scope and reason, a new token, granted_at t, created_via handoff:
-       session-bound, T a session : lease_class session, holder T, hold_until = t + max_hold;
+       T is T_git for a git path claim and T_other for a non-file claim:
+       session-bound, T a session : lease_class session, holder T, hold_until = t + max_hold; a non-file
+                                    claim to a connector session gets lease_class connector and
+                                    lease_end = t + connector_claim_lease (ADR 0040);
                                     journal claim.transferred (old) and claim.granted (new, via handoff)
        session-bound, T parked    : lease_class parked, holder_member m, no session, no lane,
                                     lease_end = t + max_hold of the claim's project, parked_from_handoff_id;
                                     journal claim.transferred (old) and claim.parked (new)
        member-bound (item lock)   : to m as before, lease_end = t + lock_time
-  5. Handoff accepted: decided_at t, decided_by m, accepting_session_id T (null when parked),
+  5. Handoff accepted: decided_at t, decided_by m, accepting_session_id T_other, else T_git (null when both parked),
      claims_parked_until = the latest lease_end of its parked claims. Items change assignee and lock holder;
      runs change owner (other contexts, same transaction). Journal handoff.accepted. When claims parked, an
      inbox item to m names them and their lapse time.
@@ -528,7 +613,8 @@ check already warned or denied).
 ### P13 Session end, staleness, revocation
 
 - **Stale** (sweeper, no heartbeat for 90 s): session `active|idle → stale`; its waiting claims expire (P7); its
-  granted claims are untouched and run out at `lease_end` (R4.4).
+  granted claims are untouched and run out at `lease_end` (R4.4). A connector session's connector claims keep their
+  own `lease_end` (ADR 0040), and its stale timeout counts from the later of its last call and that `lease_end`.
 - **End** (host end hook, `baton session end`, admin with reason, stale timeout, token or device revocation, member
   removal): in batches of 50 scopes per transaction, the scopes of its live, non-carried, session-bound claims
   sorted by key. Each batch locks its scopes first; the first batch then sets `sessions.lease_end = t`, `state =
@@ -551,9 +637,10 @@ session's last contact: each produces `conflict.after_outage` (journal) and a no
 
 ### P16 Adopt parked claims (D65)
 
-Runs for an eligible coding session (P10) of member `m` in project `p`: **inside the session start transaction**
+Runs for an eligible agent session (P10) of member `m` in project `p`: **inside the session start transaction**
 (`startSession`, the session-start hook, `baton_session`), for a new or a resumed session, and after a heartbeat or
-call that moves such a session out of `stale` (P4), in its own transaction.
+call that moves such a session out of `stale` (P4), in its own transaction. A coding session adopts git path claims
+of its source and every non-file claim; a chat or Cowork session adopts non-file claims only (D93, ADR 0040).
 
 ```text
 1. Lock the park key of (m, p) (P10 step 1).
@@ -561,8 +648,8 @@ call that moves such a session out of `stale` (P4), in its own transaction.
      SELECT id, scope_key, kind, source_id FROM claims
       WHERE org_id = $org AND holder_member_id = m AND project_id = p
         AND state = 'granted' AND lease_class = 'parked'
-   Keep path claims of the session's source, and every doc, named and activity claim. Take their distinct
-   scopes, ascending, at most 50.
+   A coding session keeps git path claims of its own source and every non-file claim; a chat or Cowork session
+   keeps the non-file claims only. Take their distinct scopes, ascending, at most 50.
 3. Lock those scopes (ascending). t = clock_timestamp().
 4. Start only: insert or resume the session row (the start's own work: lease_end = t + lease_time, state
    active). The row comes after the park key and the scope locks, as every row lock does.
@@ -573,9 +660,12 @@ call that moves such a session out of `stale` (P4), in its own transaction.
                               WHERE org_id = $org AND id = $id AND state = 'granted'
                                 AND lease_class = 'parked' AND lease_end > t;
                              no row → skip it (another session adopted it first);
-                             one row → insert the successor: lease_class session, holder the session, same
-                               patterns, mode, branch scope and reason, a new token, granted_at t,
-                               hold_until = t + max_hold, created_via handoff, predecessor set;
+                             one row → insert the successor: lease_class session (connector for a non-file
+                               claim adopted by a connector session, with lease_end = t + connector_claim_lease),
+                               holder the session, same patterns, mode, branch scope and reason, a new token,
+                               granted_at t, hold_until = the parked claim's lease_end (D68: the maximum hold
+                               counts from the acceptance and does not start again), created_via handoff,
+                               predecessor set;
                                journal claim.transferred (old, reason adopted) and claim.granted (new, via adoption).
 6. Journal one handoff.claims_adopted per handoff whose claims moved. The start's briefing lists them under
    adopted_claims and its first line names them; a heartbeat-triggered adoption sends a session notice.
@@ -585,7 +675,7 @@ call that moves such a session out of `stale` (P4), in its own transaction.
 A start answers within the hook budget, so it adopts at most 50 scopes; the rest are adopted after the start
 commits, in transactions of 50 scopes each, by the same steps without step 4, and the briefing gives their count.
 Two sessions of `m` starting at once serialize on the park key; the second finds nothing left to adopt. The
-adopted claim's maximum hold counts from the adoption, as a grant from an accept does.
+adopted claim's maximum hold keeps the end set at the acceptance (D68): parking never lengthens a hold.
 
 ## Fencing
 
@@ -640,6 +730,18 @@ over (baton handoff request clm_01jf…), or pick other work.
 | Lease time | 2 to 60 minutes (default 10) | policy 422 |
 | Maximum hold | 15 minutes to 72 hours (default 8 hours) | policy 422 |
 | Lock time | 1 to 72 hours (default 8 hours) | policy 422 |
+| Connector claim lease | 10 to 240 minutes (default 60) | policy 422 |
+| Part selector value | 600 characters canonical; heading paths 12 levels of 200 characters | 422 `invalid-pattern` |
+| Dataset partition | 10 pairs; key 100, value 200 characters | 422 |
+
+## Verified fields
+
+`baton verify state` ([ADR 0035](../adr/0035-determinism-and-state-verification.md)) folds the `after` object every
+claim entry carries and compares it with the claim's state at the same journal position. The verified fields of a
+claim are: `state`, `mode`, `lease_class`, `holder_session`, `holder_member`, `fencing_token`, `resource_key`,
+`carried_by`, `parked_from_handoff`, `ended_reason`, `successor` and `version`. Lease ends and hold times are not
+verified: heartbeats move a session's lease without a journal entry, and the claim's own times follow from its
+grant entry and the policy.
 
 ## Properties to test
 
@@ -676,8 +778,36 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
     receiver is committed.
 17. **Lapse bound:** no parked claim stays granted past `lease_end` plus the sweeper's 5-second bound (NFR-2), and
     the first waiter it blocked is granted in that sweep (P8).
+18. **Part overlap is symmetric and decided by address only:** for any two part selectors of one document,
+    `parts_overlap(a, b) == parts_overlap(b, a)`, the whole document overlaps both, and the answer never depends on
+    anything but the two selectors and the document's aliases.
+19. **Range overlap soundness:** two A1 ranges of one sheet overlap exactly when an oracle that enumerates cells up to
+    `Z99` finds a shared cell.
+20. **Partition overlap:** two partitions overlap exactly when no shared key has different values; adding a pair to a
+    partition never makes it overlap a partition it did not overlap.
+21. **One identity, one scope:** a claim under a document's URI and a claim under its provider id, after the alias is
+    learned, conflict in the same scope; a synced folder path and its document URI conflict (D75).
+22. **Connector lease:** a connector claim is live while its session calls at least once per half lease; after the last
+    call it ends within `connector_claim_lease` plus 5 seconds, or at session end, never later than `hold_until`.
+23. **Adoption keeps the hold (D68):** an adopted claim's `hold_until` equals the parked claim's `lease_end`.
 
 ## Changelog
+
+### 2026-12-21: multipurpose resources, non-file claims in chat sessions
+
+Changes for multipurpose work ([ADR 0031](../adr/0031-sources-resources-and-part-claims.md)), D93 and requirements
+v8 R4 ([ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md)).
+
+- **Added:** resource kinds `doc_part` and `dataset`, provider ids for documents, the key grammar for both, and
+  [Documents, parts and datasets](#documents-parts-and-datasets): part selectors by scheme, overlap within and across
+  schemes (possible overlaps are listed, never conflicts), partitions, object storage prefixes, folder sources that
+  sync a library, questions, topics and deliverables. Claims on them are advisory (D90).
+- **Changed:** scopes for documents (per documents source), synced folders (the library's scope) and datasets (per
+  namespace); item ids carry 1 to 3 capital letters.
+- **Added:** the `connector` lease class for non-file claims of connector sessions, with its own lease renewed at
+  half-life; P10 resolves separate targets for git path claims and non-file claims, and chat and Cowork sessions
+  receive and adopt non-file claims (D93); P16 keeps the maximum hold set at the acceptance (D68).
+- **Added:** [Verified fields](#verified-fields) for `baton verify state`; limits; properties 18 to 23.
 
 ### 2026-12-21: parked claims and the accepting session
 

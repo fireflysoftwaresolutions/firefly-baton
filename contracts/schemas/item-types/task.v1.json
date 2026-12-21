@@ -1,0 +1,25 @@
+{
+  "ref": "baton:item-type/task@1",
+  "kind": "item-type",
+  "name": "task",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Task",
+  "description": "A piece of work with a clear outcome (R23.1).",
+  "key": "task",
+  "prefix": "T",
+  "built_in": true,
+  "fields": [],
+  "sections": [
+    {
+      "name": "context",
+      "label": "Context",
+      "required": false
+    }
+  ],
+  "done_when": [],
+  "required_checks": [],
+  "required_approvals": [],
+  "result_kinds": [],
+  "procedure": "baton:playbook/single-step@1"
+}

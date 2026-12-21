@@ -92,3 +92,5 @@ the next security pass.
 - The receiver's chat or console session conflicts with their own parked claims; it cannot edit files, so the
   answer explains rather than blocks real work.
 - ADR 0005's lease table gains a fourth class; ADR 0017's session start adopts parked claims.
+
+> **Amended by [ADR 0040](0040-non-file-claims-in-chat-sessions.md)** (2026-12-21): chat and Cowork sessions receive and adopt accepted claims that are not git paths (D93), a console sign-in is never eligible (D99), and adoption keeps `hold_until` at the parked claim's `lease_end` (D68), which corrects decision 3's fresh maximum hold.

@@ -1,0 +1,30 @@
+{
+  "ref": "baton:item-type/feature@1",
+  "kind": "item-type",
+  "name": "feature",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Feature",
+  "description": "New or changed behavior (R23.1).",
+  "key": "feature",
+  "prefix": "F",
+  "built_in": true,
+  "fields": [],
+  "sections": [
+    {
+      "name": "context",
+      "label": "Context",
+      "required": false
+    },
+    {
+      "name": "scope",
+      "label": "Scope",
+      "required": false
+    }
+  ],
+  "done_when": [],
+  "required_checks": [],
+  "required_approvals": [],
+  "result_kinds": [],
+  "procedure": "baton:playbook/single-step@1"
+}

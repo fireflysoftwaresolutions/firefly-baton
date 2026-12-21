@@ -36,3 +36,14 @@ its options and mark the old one superseded.
 | [0028](0028-pyfly-native-implementation.md) | pyfly natively in every layer; the domain on pyfly.domain and pyfly.kernel only | Accepted |
 | [0029](0029-parked-claims-after-an-accepted-handoff.md) | Parked claims after an accepted handoff, and which session receives them | Accepted |
 | [0030](0030-console-only-flows-and-imported-lesson-confirmation.md) | The operations of the console-only flows; imported lessons of the importing member | Accepted |
+| [0031](0031-sources-resources-and-part-claims.md) | Sources of every kind; document parts and dataset partitions as advisory claims; provider ids before URIs | Accepted |
+| [0032](0032-results-findings-citations-and-checks-of-every-kind.md) | Results of every kind; findings with citations whose quotes baton hashes and never fetches; independent checks | Accepted |
+| [0033](0033-schema-registry-and-versioned-definitions.md) | One schema registry by reference, immutable versions, work item types as data with their prefixes | Accepted |
+| [0034](0034-playbooks-and-procedures.md) | Playbooks as declarative versioned procedures, runs pinned to a version, routing by capability | Accepted |
+| [0035](0035-determinism-and-state-verification.md) | Declared sort keys, canonical forms, idempotency everywhere, no language model; state verified against the journal | Accepted |
+| [0036](0036-time-travel-with-history-tables-and-journal-positions.md) | History tables by triggers, journal positions in commit order, `as_of` on every read | Accepted |
+| [0037](0037-resilience-and-recovery.md) | Resumption, step checkpoints, graceful shutdown, breakers, the outbox, RPO and RTO, the failure catalog | Accepted |
+| [0038](0038-performance-budgets-and-caches.md) | Published budgets, nightly load tests, query plan shapes in CI, caches with exact invalidation | Accepted |
+| [0039](0039-baton-watch-companion.md) | `baton watch` for folders that are not git | Accepted |
+| [0040](0040-non-file-claims-in-chat-sessions.md) | Chat and Cowork sessions receive and adopt non-file claims; the connector lease class | Accepted |
+| [0041](0041-runner-identity-leaves-v1.md) | The cloud runner identity leaves v1 | Accepted |

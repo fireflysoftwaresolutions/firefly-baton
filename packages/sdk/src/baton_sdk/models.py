@@ -58,7 +58,43 @@ ProblemType = Literal[
     "session-not-eligible",
     "recent-sign-in-required",
     "selection-changed",
+    "credentials-in-address",
+    "alias-conflict",
+    "schema-version-unknown",
+    "schema-withdrawn",
+    "schema-too-expensive",
+    "item-type-taken",
+    "citation-required",
+    "entry-criteria-unmet",
+    "exit-criteria-unmet",
+    "capability-missing",
+    "as-of-in-future",
+    "as-of-before-retention",
+    "as-of-on-write",
+    "verification-running",
+    "session-ended",
 ]
+
+
+SchemaKind = Literal[
+    "meta",
+    "item-type",
+    "playbook",
+    "result-kind",
+    "check-kind",
+    "evidence-kind",
+    "capability",
+    "handoff-package",
+    "briefing",
+    "journal-payload",
+    "live-event",
+    "webhook",
+    "mcp-tool",
+    "hook-event",
+]
+
+
+SchemaRef = str
 
 
 Trust = Literal[
@@ -144,6 +180,8 @@ class Agent(TypedDict):
     label: str
     created_at: NotRequired[str]
     version: int
+    capabilities: NotRequired[list[str]]
+    surfaces: NotRequired[list[str]]
 
 
 class AgentPage(TypedDict):
@@ -158,7 +196,9 @@ class AgentRef(TypedDict):
 
 
 class AgentUpdate(TypedDict):
-    label: str
+    label: NotRequired[str]
+    capabilities: NotRequired[list[str]]
+    surfaces: NotRequired[list[str]]
 
 
 class Approval(TypedDict):
@@ -279,11 +319,16 @@ class ChangelogEntryPage(TypedDict):
 
 
 class CheckCreate(TypedDict):
-    command: str
+    """command is required for kind tests and ci, and holds the kind key otherwise"""
+
+    command: NotRequired[str]
     outcome: Literal["passed", "partial", "failed"]
     output_sha256: NotRequired[str]
     summary: NotRequired[str]
     session: NotRequired[str]
+    kind: NotRequired[str]
+    kind_ref: NotRequired[object]
+    evidence: NotRequired[dict[str, object]]
 
 
 class CheckRequest(TypedDict):
@@ -334,9 +379,48 @@ class Checkpoint(TypedDict):
     issued_at: str
 
 
+class CheckpointCreate(TypedDict):
+    note: str
+    session: NotRequired[str]
+
+
 class CheckpointPage(TypedDict):
     items: list[Checkpoint]
     next_cursor: str | None
+
+
+class Citation(TypedDict):
+    id: str
+    ordinal: int
+    uri: NotRequired[str | None]
+    doi: NotRequired[str | None]
+    result: NotRequired[str | None]
+    part: NotRequired[PartSelector | None]
+    retrieved_at: str
+    etag: NotRequired[str | None]
+    last_modified: NotRequired[str | None]
+    quote: NotRequired[TextQuoteSelector | None]
+    quote_sha256: str
+    archive_url: NotRequired[str | None]
+    archive_datetime: NotRequired[str | None]
+    latest_check: NotRequired[Literal["unchanged", "changed", "gone", "unreachable"] | None]
+    latest_check_at: NotRequired[str | None]
+
+
+class CitationCreate(TypedDict):
+    """Exactly one of uri, doi and result"""
+
+    uri: NotRequired[str]
+    doi: NotRequired[str]
+    result: NotRequired[str]
+    part: NotRequired[PartSelector]
+    retrieved_at: str
+    etag: NotRequired[str]
+    last_modified: NotRequired[str]
+    selector: TextQuoteSelector
+    quote_sha256: NotRequired[str]
+    archive_url: NotRequired[str]
+    archive_datetime: NotRequired[str]
 
 
 class Claim(TypedDict):
@@ -345,7 +429,7 @@ class Claim(TypedDict):
     resource_key: str
     mode: Literal["exclusive", "shared", "intent"]
     state: Literal["waiting", "granted", "released", "expired", "transferred", "broken", "denied"]
-    lease_class: Literal["session", "member", "parked"]
+    lease_class: Literal["session", "member", "parked", "connector"]
     holder: HolderSummary
     parked_from_handoff: NotRequired[str | None]
     reason: NotRequired[AuthoredText | None]
@@ -363,6 +447,7 @@ class Claim(TypedDict):
     successor: NotRequired[str | None]
     auto: bool
     project: NotRequired[str | None]
+    enforcement: NotRequired[Literal["enforced", "advisory"]]
 
 
 class ClaimBreak(TypedDict):
@@ -480,6 +565,7 @@ class Conflict(TypedDict):
     granted_at: str
     lease_end: Seconds
     queue_length: int
+    overlap: NotRequired[Literal["certain", "possible"]]
 
 
 class ConnectorTokenCreate(TypedDict):
@@ -488,6 +574,33 @@ class ConnectorTokenCreate(TypedDict):
     name: str
     scopes: list[Literal["read", "claims", "work", "plans", "ledger", "handoffs", "inbox", "journal:read"]]
     project_ids: NotRequired[list[str]]
+
+
+class CorpusEntry(TypedDict):
+    id: str
+    uri: NotRequired[str | None]
+    result: NotRequired[str | None]
+    title: str
+    retrieved_at: str
+    added_in_version: int
+    removed_in_version: NotRequired[int | None]
+    added_by: Attribution
+    added_at: str
+
+
+class CorpusEntryCreate(TypedDict):
+    """Exactly one of uri and result (a document version)"""
+
+    uri: NotRequired[str]
+    result: NotRequired[str]
+    title: str
+    retrieved_at: str
+
+
+class CorpusEntryPage(TypedDict):
+    items: list[CorpusEntry]
+    corpus_version: int
+    next_cursor: str | None
 
 
 class Criterion(TypedDict):
@@ -528,6 +641,19 @@ class DataRequestLink(TypedDict):
 class DataRequestPage(TypedDict):
     items: list[DataRequest]
     next_cursor: str | None
+
+
+class DatasetRefPartitionItem(TypedDict):
+    key: str
+    value: str
+
+
+class DatasetRef(TypedDict):
+    """An OpenLineage dataset name with an optional partition (ADR 0031); never credentials (R42.5)"""
+
+    namespace: str
+    name: str
+    partition: NotRequired[list[DatasetRefPartitionItem]]
 
 
 class Decide(TypedDict):
@@ -740,6 +866,25 @@ class DeviceUpdate(TypedDict):
     name: str
 
 
+class DocumentAlias(TypedDict):
+    id: str
+    source: str
+    uri: str
+    provider_id: str
+    reported_by: Attribution
+    created_at: str
+
+
+class DocumentAliasCreate(TypedDict):
+    uri: str
+    provider_id: str
+
+
+class DocumentAliasPage(TypedDict):
+    items: list[DocumentAlias]
+    next_cursor: str | None
+
+
 class EstimatesReportRowsItem(TypedDict):
     ref: str
     kind_of_work: NotRequired[str | None]
@@ -752,6 +897,33 @@ class EstimatesReportRowsItem(TypedDict):
 class EstimatesReport(TypedDict):
     scope: str
     rows: list[EstimatesReportRowsItem]
+
+
+class Finding(TypedDict):
+    result: Result
+    statement: AuthoredText
+    confidence: NotRequired[Literal["low", "medium", "high"] | None]
+    topic: NotRequired[str | None]
+    citations: list[Citation]
+    used_by: list[str]
+
+
+class FindingCreate(TypedDict):
+    statement: str
+    confidence: NotRequired[Literal["low", "medium", "high"]]
+    topic: NotRequired[str]
+    citations: list[CitationCreate]
+    kind_ref: NotRequired[object]
+    project: NotRequired[str]
+    item: NotRequired[str]
+    step: NotRequired[str]
+    activity: NotRequired[str]
+    session: NotRequired[str]
+
+
+class FindingPage(TypedDict):
+    items: list[Finding]
+    next_cursor: str | None
 
 
 class GitEventRepo(TypedDict):
@@ -850,7 +1022,7 @@ class Handoff(TypedDict):
 
 
 class HandoffAccept(TypedDict):
-    """Where the claims go. Without session: the calling session when it is an active or idle coding session (Claude..."""
+    """Where the claims go (each claim its own default, D96). Without session, a git path claim goes to the calling..."""
 
     session: NotRequired[str]
 
@@ -1256,9 +1428,25 @@ class ItemDescription(TypedDict):
     timebox: NotRequired[str]
 
 
+class ItemFieldDefinition(TypedDict):
+    name: str
+    label: str
+    value_kind: Literal["text", "long_text", "number", "date", "choice", "member", "uri", "boolean"]
+    required: bool
+    choices: NotRequired[list[str]]
+    max_length: NotRequired[int]
+
+
 class ItemLink(TypedDict):
     kind: Literal["branch", "pull_request", "url", "plan", "requirement", "item", "result"]
     ref: str
+
+
+class ItemTemplateMove(TypedDict):
+    template: SchemaRef
+    fields: NotRequired[dict[str, object]]
+    base_version: NotRequired[int]
+    reason: str
 
 
 class ItemTransition(TypedDict):
@@ -1281,6 +1469,57 @@ class ItemTransition(TypedDict):
     evidence: NotRequired[list[str]]
     unchecked_ok: NotRequired[list[int]]
     base_version: NotRequired[int]
+
+
+class ItemTypeSectionsItem(TypedDict):
+    name: str
+    label: str
+    required: bool
+
+
+class ItemTypeRequiredChecksItem(TypedDict):
+    kind: str
+    on: NotRequired[str]
+    min: NotRequired[int]
+
+
+class ItemTypeRequiredApprovalsItem(TypedDict):
+    count: int
+    role: Literal["requester", "contributor", "maintainer", "lead"]
+
+
+class ItemType(TypedDict):
+    """A work item type and its current template (R41.1, R41.2); the template document is in the registry"""
+
+    key: str
+    name: str
+    prefix: str
+    built_in: bool
+    hidden: bool
+    template: SchemaRef
+    fields: list[ItemFieldDefinition]
+    sections: list[ItemTypeSectionsItem]
+    required_checks: list[ItemTypeRequiredChecksItem]
+    required_approvals: list[ItemTypeRequiredApprovalsItem]
+    result_kinds: list[str]
+    procedure: SchemaRef
+    version: int
+
+
+class ItemTypeCreate(TypedDict):
+    key: str
+    name: str
+    prefix: str
+    template: dict[str, object]
+    reason: str
+
+
+class ItemTypeUpdate(TypedDict):
+    name: NotRequired[str]
+    hidden: NotRequired[bool]
+    template: NotRequired[dict[str, object]]
+    base_version: NotRequired[int]
+    reason: str
 
 
 class JournalEntrySubject(TypedDict):
@@ -1718,6 +1957,14 @@ class MetaLimits(TypedDict):
     page_max: NotRequired[int]
 
 
+class MetaJournal(TypedDict):
+    head_position: int
+    oldest_position: int
+    oldest_as_of: str
+    retention_months: int
+    legal_hold: bool
+
+
 class Meta(TypedDict):
     service: Literal["firefly-baton"]
     version: str
@@ -1726,6 +1973,7 @@ class Meta(TypedDict):
     organization: NotRequired[MetaOrganization | None]
     auth: MetaAuth
     limits: MetaLimits
+    journal: NotRequired[MetaJournal]
 
 
 class Note(TypedDict):
@@ -1851,6 +2099,30 @@ class OverviewReport(TypedDict):
     initiatives: list[OverviewReportInitiativesItem]
 
 
+class PartSelector(TypedDict):
+    """A typed part of one document (ADR 0031); fields by scheme as in docs/architecture/claims.md"""
+
+    scheme: Literal[
+        "heading",
+        "content_control",
+        "bookmark",
+        "sheet",
+        "range",
+        "named_range",
+        "slide",
+        "page",
+        "block",
+        "text_quote",
+    ]
+    id: NotRequired[str]
+    path: NotRequired[list[str]]
+    sheet: NotRequired[str]
+    range: NotRequired[str]
+    pages: NotRequired[str]
+    quote: NotRequired[TextQuoteSelector]
+    label: NotRequired[str]
+
+
 class Plan(TypedDict):
     id: str
     uuid: NotRequired[str]
@@ -1939,6 +2211,43 @@ class PlanSupersede(TypedDict):
     reason: str
 
 
+class Playbook(TypedDict):
+    summary: PlaybookSummary
+    digest: str
+    document: dict[str, object]
+
+
+class PlaybookPage(TypedDict):
+    items: list[PlaybookSummary]
+    next_cursor: str | None
+
+
+class PlaybookStart(TypedDict):
+    version: NotRequired[int]
+    project: str
+    item: NotRequired[str]
+    title: NotRequired[str]
+    session: NotRequired[str]
+    mode: NotRequired[Literal["auto", "guided"]]
+    inputs: NotRequired[dict[str, object]]
+    assignments: NotRequired[dict[str, object]]
+    skip: NotRequired[list[str]]
+    reason: NotRequired[str]
+
+
+class PlaybookSummary(TypedDict):
+    ref: SchemaRef
+    namespace: Literal["baton", "org"]
+    name: str
+    version: int
+    title: str
+    description: str
+    item_type: str | None
+    project: NotRequired[str | None]
+    steps: int
+    capabilities: list[str]
+
+
 class Policy(TypedDict):
     project: NotRequired[str | None]
     version: int
@@ -1959,10 +2268,12 @@ class PolicyDocumentApprovals(TypedDict):
 class PolicyDocument(TypedDict):
     """Project policy values and ranges (R8.1)"""
 
-    kinds_needing_claims: list[Literal["path", "item", "named", "doc", "activity"]]
+    kinds_needing_claims: list[Literal["path", "item", "named", "doc", "doc_part", "dataset", "activity"]]
     enforcement: Literal["advise", "enforce"]
+    store_quotes: NotRequired[bool]
     lease_minutes: int
     max_hold_minutes: int
+    connector_claim_lease_minutes: NotRequired[int]
     wait_minutes: int
     lock_hours: int
     auto_claim: bool
@@ -1977,13 +2288,42 @@ class PolicyDocument(TypedDict):
     approvals: PolicyDocumentApprovals
 
 
+class PolicyDocumentPatchApprovals(TypedDict):
+    agent_approvals_for: NotRequired[list[str]]
+    single_member_self_approval: NotRequired[bool]
+    plan_approvers: NotRequired[Literal["maintainers", "contributors"]]
+
+
+class PolicyDocumentPatch(TypedDict):
+    """A partial PolicyDocument for putProjectPolicy and putPolicyDefaults: every key optional; absent keys inherit..."""
+
+    kinds_needing_claims: NotRequired[list[Literal["path", "item", "named", "doc", "doc_part", "dataset", "activity"]]]
+    enforcement: NotRequired[Literal["advise", "enforce"]]
+    store_quotes: NotRequired[bool]
+    lease_minutes: NotRequired[int]
+    max_hold_minutes: NotRequired[int]
+    connector_claim_lease_minutes: NotRequired[int]
+    wait_minutes: NotRequired[int]
+    lock_hours: NotRequired[int]
+    auto_claim: NotRequired[bool]
+    auto_mode: NotRequired[Literal["exclusive", "shared", "intent"]]
+    exempt_paths: NotRequired[list[str]]
+    shared_paths: NotRequired[list[str]]
+    fail: NotRequired[Literal["open", "closed"]]
+    fail_closed_contact: NotRequired[str | None]
+    handoff_window_hours: NotRequired[int]
+    request_due_hours: NotRequired[int]
+    path_case: NotRequired[Literal["insensitive", "sensitive"]]
+    approvals: NotRequired[PolicyDocumentPatchApprovals]
+
+
 class PolicyPage(TypedDict):
     items: list[Policy]
     next_cursor: str | None
 
 
 class PolicyPut(TypedDict):
-    document: dict[str, object]
+    document: PolicyDocumentPatch
     base_version: NotRequired[int]
     reason: str
 
@@ -2050,6 +2390,14 @@ class Problem(TypedDict):
     surface: NotRequired[str]
     children: NotRequired[list[str]]
     current_count: NotRequired[int]
+    did_not_exist_as_of: NotRequired[str]
+    existed_from: NotRequired[str]
+    existed_from_position: NotRequired[int]
+    oldest_as_of: NotRequired[str]
+    fixed_by: NotRequired[SchemaRef]
+    criterion: NotRequired[dict[str, object]]
+    missing: NotRequired[list[str]]
+    capability: NotRequired[str]
     slug: NotRequired[ProblemType]
 
 
@@ -2301,14 +2649,17 @@ class RequestPage(TypedDict):
 
 
 class ResourceRef(TypedDict):
-    """Exactly the fields of its kind: path → source or project, patterns, branches; doc → uri; named → named; item..."""
+    """Exactly the fields of its kind: path → source or project, patterns, branches (folder sources: branches **); d..."""
 
-    kind: Literal["path", "doc", "named", "item", "activity"]
+    kind: Literal["path", "doc", "doc_part", "dataset", "named", "item", "activity"]
     source: NotRequired[str]
     project: NotRequired[str]
     patterns: NotRequired[list[str]]
     branches: NotRequired[str]
     uri: NotRequired[str]
+    document: NotRequired[str]
+    part: NotRequired[PartSelector]
+    dataset: NotRequired[DatasetRef]
     named: NotRequired[str]
     item: NotRequired[str]
     activity: NotRequired[str]
@@ -2317,7 +2668,20 @@ class ResourceRef(TypedDict):
 class Result(TypedDict):
     id: str
     kind: Literal[
-        "commit", "pull_request", "ci_run", "release_tag", "deployment", "document_version", "file", "test_report"
+        "commit",
+        "pull_request",
+        "ci_run",
+        "release_tag",
+        "deployment",
+        "document_version",
+        "file",
+        "test_report",
+        "dataset_version",
+        "analysis",
+        "finding",
+        "decision",
+        "report",
+        "deck",
     ]
     natural_key: str
     source: Literal["observed", "reported"]
@@ -2335,6 +2699,8 @@ class Result(TypedDict):
     self_approved_single_member: NotRequired[bool]
     recorded_at: str
     version: int
+    kind_ref: NotRequired[object]
+    marks: NotRequired[list[ResultMark]]
 
 
 class ResultCheck(TypedDict):
@@ -2346,11 +2712,28 @@ class ResultCheck(TypedDict):
     summary: NotRequired[AuthoredText | None]
     ran_by: Attribution
     ran_at: str
+    kind: NotRequired[str]
+    kind_ref: NotRequired[object]
+    evidence: NotRequired[dict[str, object]]
+    independent: NotRequired[bool]
 
 
 class ResultCreate(TypedDict):
     kind: Literal[
-        "commit", "pull_request", "ci_run", "release_tag", "deployment", "document_version", "file", "test_report"
+        "commit",
+        "pull_request",
+        "ci_run",
+        "release_tag",
+        "deployment",
+        "document_version",
+        "file",
+        "test_report",
+        "dataset_version",
+        "analysis",
+        "finding",
+        "decision",
+        "report",
+        "deck",
     ]
     details: ResultDetails
     project: NotRequired[str]
@@ -2360,6 +2743,7 @@ class ResultCreate(TypedDict):
     session: NotRequired[str]
     claim: NotRequired[HeldToken]
     supersedes: NotRequired[str]
+    kind_ref: NotRequired[object]
 
 
 class ResultDetails(TypedDict):
@@ -2391,6 +2775,49 @@ class ResultDetails(TypedDict):
     failed: NotRequired[int]
     skipped: NotRequired[int]
     digest: NotRequired[str]
+    provider_id: NotRequired[str]
+    document_format: NotRequired[Literal["docx", "pdf", "md", "html", "gdoc", "pptx", "key", "gslides", "other"]]
+    dataset: NotRequired[DatasetRef]
+    tool: NotRequired[
+        Literal[
+            "lakefs",
+            "delta",
+            "iceberg",
+            "dvc",
+            "dbt",
+            "s3",
+            "gcs",
+            "azure_blob",
+            "postgresql",
+            "bigquery",
+            "snowflake",
+            "file",
+            "other",
+        ]
+    ]
+    tool_ref: NotRequired[str]
+    row_count: NotRequired[int]
+    schema_digest: NotRequired[str]
+    checksum: NotRequired[str]
+    checksum_algorithm: NotRequired[Literal["sha256", "md5", "etag", "crc32c", "other"]]
+    expires_hint: NotRequired[str]
+    inputs: NotRequired[list[str]]
+    method_uri: NotRequired[str]
+    method_sha256: NotRequired[str]
+    language: NotRequired[Literal["sql", "python", "r", "notebook", "spreadsheet", "other"]]
+    output_digest: NotRequired[str]
+    question: NotRequired[str]
+    options: NotRequired[list[str]]
+    choice: NotRequired[str]
+    decision: NotRequired[str]
+
+
+class ResultMark(TypedDict):
+    """Computed at read time from the trace and the latest versions and checks (R44.4, R44.5)"""
+
+    mark: Literal["input_changed", "source_changed", "source_missing"]
+    because: str
+    since: str
 
 
 class ResultPage(TypedDict):
@@ -2446,6 +2873,11 @@ class Run(TypedDict):
     started_at: str
     ended_at: NotRequired[str | None]
     version: int
+    playbook: NotRequired[SchemaRef | None]
+    playbook_digest: NotRequired[str | None]
+    item: NotRequired[str | None]
+    inputs: NotRequired[dict[str, object]]
+    unassigned_steps: NotRequired[list[str]]
 
 
 class RunCarry(TypedDict):
@@ -2540,6 +2972,58 @@ class RunnerEnvironmentPage(TypedDict):
 class RunnerEnvironmentUpdate(TypedDict):
     enabled: NotRequired[bool]
     name: NotRequired[str]
+    reason: str
+
+
+class SchemaPublish(TypedDict):
+    document: dict[str, object]
+    project: NotRequired[str]
+    based_on: NotRequired[SchemaRef]
+    reason: str
+
+
+class SchemaValidation(TypedDict):
+    schema: SchemaRef
+    pointer: NotRequired[str]
+    instance: object
+
+
+class SchemaValidationResultErrorsItem(TypedDict):
+    pointer: str
+    message: str
+
+
+class SchemaValidationResult(TypedDict):
+    valid: bool
+    schema: SchemaRef
+    errors: list[SchemaValidationResultErrorsItem]
+
+
+class SchemaVersion(TypedDict):
+    ref: SchemaRef
+    namespace: Literal["baton", "org"]
+    kind: SchemaKind
+    name: str
+    version: int
+    project: NotRequired[str | None]
+    title: str
+    digest: str
+    meta: NotRequired[SchemaRef]
+    published_at: str
+    published_by: NotRequired[MemberRef | None]
+    withdrawn_at: NotRequired[str | None]
+    withdrawn_by: NotRequired[SchemaRef | None]
+    withdraw_reason: NotRequired[AuthoredText | None]
+    document: NotRequired[dict[str, object]]
+
+
+class SchemaVersionPage(TypedDict):
+    items: list[SchemaVersion]
+    next_cursor: str | None
+
+
+class SchemaWithdraw(TypedDict):
+    fixed_by: SchemaRef
     reason: str
 
 
@@ -2713,15 +3197,62 @@ class SessionStarted(TypedDict):
 
 class Source(TypedDict):
     id: str
-    kind: Literal["git", "documents"]
+    kind: Literal["git", "documents", "folder", "dataset", "corpus", "uri"]
     normalized_url: str
     display_url: str
+    provider: NotRequired[
+        Literal[
+            "git",
+            "sharepoint",
+            "onedrive",
+            "google_drive",
+            "confluence",
+            "notion",
+            "web",
+            "local",
+            "s3",
+            "gcs",
+            "azure_blob",
+            "postgresql",
+            "bigquery",
+            "snowflake",
+            "file",
+            "other",
+        ]
+    ]
+    path_case: NotRequired[Literal["sensitive", "insensitive"]]
+    base_uri: NotRequired[str | None]
+    corpus_version: NotRequired[int | None]
 
 
 class SourceBind(TypedDict):
+    """url is the remote, document base URI, dataset namespace and name (namespace/name), or for folder and corpus s..."""
+
     url: str
-    kind: Literal["git", "documents"]
+    kind: Literal["git", "documents", "folder", "dataset", "corpus", "uri"]
     path_prefix: NotRequired[str]
+    provider: NotRequired[
+        Literal[
+            "git",
+            "sharepoint",
+            "onedrive",
+            "google_drive",
+            "confluence",
+            "notion",
+            "web",
+            "local",
+            "s3",
+            "gcs",
+            "azure_blob",
+            "postgresql",
+            "bigquery",
+            "snowflake",
+            "file",
+            "other",
+        ]
+    ]
+    name: NotRequired[str]
+    base_uri: NotRequired[str]
 
 
 class SourceBinding(TypedDict):
@@ -2749,6 +3280,37 @@ class StandupReport(TypedDict):
     entries: list[StandupReportEntriesItem]
 
 
+class StateVerificationRequest(TypedDict):
+    families: NotRequired[list[Literal["claims", "work_items", "handoffs", "runs"]]]
+    project: NotRequired[str]
+    up_to_position: NotRequired[int]
+
+
+class StateVerificationResultChecked(TypedDict):
+    claims: NotRequired[int]
+    work_items: NotRequired[int]
+    handoffs: NotRequired[int]
+    runs: NotRequired[int]
+
+
+class StateVerificationResultDifference(TypedDict):
+    family: Literal["claims", "work_items", "handoffs", "runs"]
+    subject: str
+    field: str | None
+    journal_value: NotRequired[object]
+    state_value: NotRequired[object]
+    missing_in: NotRequired[Literal["journal", "state"] | None]
+    journal_position: int
+
+
+class StateVerificationResult(TypedDict):
+    agree: bool
+    position: int
+    checked: StateVerificationResultChecked
+    difference: StateVerificationResultDifference | None
+    entry: NotRequired[str]
+
+
 class StatusBlock(TypedDict):
     id: str
     session: str
@@ -2773,6 +3335,16 @@ class StepEvidence(TypedDict):
     results: list[str]
 
 
+class StepPerformer(TypedDict):
+    role: NotRequired[str]
+    capability: NotRequired[str]
+
+
+class StepNeedsItem(TypedDict):
+    type: str
+    detail: str
+
+
 class Step(TypedDict):
     id: str
     number: int
@@ -2787,6 +3359,35 @@ class Step(TypedDict):
     needs_recheck: bool
     active_minutes: NotRequired[float | None]
     version: int
+    definition_key: NotRequired[str | None]
+    instance: NotRequired[int | None]
+    performer: NotRequired[StepPerformer | None]
+    outcomes: NotRequired[list[str]]
+    outcome: NotRequired[str | None]
+    optional: NotRequired[bool]
+    needs: NotRequired[list[StepNeedsItem]]
+    last_checkpoint: NotRequired[StepCheckpoint | None]
+    approvals: NotRequired[list[Approval]]
+    results: NotRequired[list[str]]
+
+
+class StepCheckpoint(TypedDict):
+    """The state of a running step or activity at a moment, from which it resumes (R52.7)"""
+
+    id: str
+    step: NotRequired[str | None]
+    activity: NotRequired[str | None]
+    cause: Literal["note", "result", "claim", "resume_note", "session_ended"]
+    note: NotRequired[AuthoredText | None]
+    results: list[str]
+    claims: list[str]
+    session: NotRequired[str | None]
+    recorded_at: str
+
+
+class StepCheckpointPage(TypedDict):
+    items: list[StepCheckpoint]
+    next_cursor: str | None
 
 
 class StepCreate(TypedDict):
@@ -2799,6 +3400,20 @@ class StepCreate(TypedDict):
     scope_patterns: NotRequired[list[str]]
 
 
+class StepReassign(TypedDict):
+    """Exactly one of assignee_member and assignee_agent; an agent without the step's capability answers 422 capabil..."""
+
+    assignee_member: NotRequired[str]
+    assignee_agent: NotRequired[str]
+    base_version: NotRequired[int]
+    reason: str
+
+
+class StepResume(TypedDict):
+    session: str
+    base_version: NotRequired[int]
+
+
 class StepTransition(TypedDict):
     """close needs glyph and text or results (R28.2); skip and reopen need a reason"""
 
@@ -2808,6 +3423,7 @@ class StepTransition(TypedDict):
     results: NotRequired[list[str]]
     reason: NotRequired[str]
     base_version: NotRequired[int]
+    outcome: NotRequired[str]
 
 
 class StepUpdate(TypedDict):
@@ -2863,6 +3479,15 @@ class TeamPage(TypedDict):
 class TeamUpdate(TypedDict):
     name: NotRequired[str]
     archived: NotRequired[bool]
+
+
+class TextQuoteSelector(TypedDict):
+    """W3C Web Annotation TextQuoteSelector; stored as erasable texts (D89)"""
+
+    type: Literal["TextQuoteSelector"]
+    exact: str
+    prefix: NotRequired[str]
+    suffix: NotRequired[str]
 
 
 class Token(TypedDict):
@@ -2933,7 +3558,7 @@ TraceEdge = TypedDict(
     {
         "id": "str",
         "from": "str",
-        "relation": "Literal['wasGeneratedBy', 'used', 'wasAssociatedWith', 'actedOnBehalfOf', 'wasAttributedTo', 'wasDerivedFrom', 'wasInformedBy', 'baton:implements', 'baton:partOf', 'baton:checks', 'baton:approves', 'baton:decides', 'baton:carries', 'baton:ranOn', 'baton:retracts']",
+        "relation": "Literal['wasGeneratedBy', 'used', 'wasAssociatedWith', 'actedOnBehalfOf', 'wasAttributedTo', 'wasDerivedFrom', 'wasInformedBy', 'baton:implements', 'baton:partOf', 'baton:checks', 'baton:approves', 'baton:decides', 'baton:carries', 'baton:ranOn', 'baton:retracts', 'wasQuotedFrom', 'hadPrimarySource', 'baton:cites']",
         "to": "str",
         "plan": NotRequired["str | None"],
         "depth": "int",
@@ -2979,6 +3604,13 @@ class TraceNode(TypedDict):
         "handoff",
         "claim",
         "service_account",
+        "project",
+        "finding",
+        "citation",
+        "dataset",
+        "source",
+        "uri",
+        "playbook",
     ]
     label: str
     state: NotRequired[str | None]
@@ -3025,6 +3657,39 @@ class VerificationResult(TypedDict):
     at_seq: NotRequired[int | None]
     at_checkpoint: NotRequired[str | None]
     verified_at: str
+
+
+class WatchEventBatch(TypedDict):
+    observations: list[WatchObservation]
+
+
+class WatchObservation(TypedDict):
+    client_seq: int
+    source: str
+    event: Literal["saved", "created", "renamed", "deleted", "metadata_changed"]
+    path: str
+    from_path: NotRequired[str]
+    content_hash: NotRequired[str]
+    size: NotRequired[int]
+    placeholder: NotRequired[bool]
+    signal: Literal["agent_report", "agent_claim", "office_lock", "sync_client", "unattributed"]
+    session: NotRequired[str]
+    client_time: NotRequired[str]
+    outage: NotRequired[bool]
+
+
+class WatchResultConflictsItem(TypedDict):
+    client_seq: int
+    path: str
+    conflict: Conflict
+    notification: str
+
+
+class WatchResult(TypedDict):
+    accepted: int
+    duplicates: int
+    conflicts: list[WatchResultConflictsItem]
+    ignored: list[int]
 
 
 class WhoReportSessionsItem(TypedDict):
@@ -3086,7 +3751,7 @@ class WorkItemDescription(TypedDict):
 class WorkItem(TypedDict):
     id: str
     uuid: NotRequired[str]
-    type: Literal["task", "feature", "bug", "spike"]
+    type: str
     project: NotRequired[WorkItemProject | None]
     initiative: NotRequired[WorkItemInitiative | None]
     title: str
@@ -3128,12 +3793,14 @@ class WorkItem(TypedDict):
     created_at: str
     updated_at: str
     version: int
+    template: NotRequired[object]
+    fields: NotRequired[dict[str, object]]
 
 
 class WorkItemCreate(TypedDict):
     """project or initiative is required"""
 
-    type: Literal["task", "feature", "bug", "spike"]
+    type: str
     project: NotRequired[str]
     initiative: NotRequired[str]
     title: str
@@ -3152,6 +3819,8 @@ class WorkItemCreate(TypedDict):
     external_refs: NotRequired[list[str]]
     links: NotRequired[list[ItemLink]]
     reason: NotRequired[str]
+    template: NotRequired[object]
+    fields: NotRequired[dict[str, object]]
 
 
 class WorkItemPage(TypedDict):
@@ -3179,6 +3848,7 @@ class WorkItemUpdate(TypedDict):
     links: NotRequired[list[ItemLink]]
     base_version: NotRequired[int]
     reason: NotRequired[str]
+    fields: NotRequired[dict[str, object]]
 
 
 class WorkstreamProject(TypedDict):

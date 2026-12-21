@@ -1,0 +1,355 @@
+{
+  "ref": "baton:playbook/market-research@1",
+  "kind": "playbook",
+  "name": "market-research",
+  "version": 1,
+  "meta": "baton:meta/playbook@1",
+  "title": "Market and desk research",
+  "description": "PRISMA-shaped research: frame the question, plan and collect sources, screen them, extract findings with citations, fact check, synthesize the report, review and approve (R45.3).",
+  "item_type": "research",
+  "inputs": [
+    {
+      "name": "question",
+      "label": "Research question",
+      "value_kind": "long_text",
+      "required": true
+    },
+    {
+      "name": "scope",
+      "label": "Scope",
+      "value_kind": "long_text",
+      "required": false
+    },
+    {
+      "name": "corpus",
+      "label": "Research corpus",
+      "value_kind": "source",
+      "required": false
+    }
+  ],
+  "start": "frame",
+  "steps": [
+    {
+      "key": "frame",
+      "name": "Frame the question",
+      "performer": {
+        "role": "requester"
+      },
+      "entry_criteria": [
+        {
+          "type": "input_present",
+          "input": "question"
+        }
+      ],
+      "inputs": [
+        "question",
+        "scope"
+      ],
+      "results": [],
+      "checks": [],
+      "approvals": [
+        {
+          "count": 1,
+          "role": "maintainer"
+        }
+      ],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "The research questions and the scope are written in the item."
+        },
+        {
+          "type": "approvals_given"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "plan-sources"
+        }
+      ]
+    },
+    {
+      "key": "plan-sources",
+      "name": "Plan the sources",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "optional": true,
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "frame"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "The source plan names the corpus, the search strings and the inclusion rules."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "collect"
+        }
+      ]
+    },
+    {
+      "key": "collect",
+      "name": "Collect sources",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "frame"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "Every collected source has its retrieval time, and the count per source is recorded."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "screen"
+        }
+      ]
+    },
+    {
+      "key": "screen",
+      "name": "Screen sources",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "optional": true,
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "collect"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "criterion",
+          "text": "Each source is marked included or excluded, with a reason for each exclusion."
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "extract"
+        }
+      ]
+    },
+    {
+      "key": "extract",
+      "name": "Extract findings with citations",
+      "kind_of_work": "research",
+      "performer": {
+        "capability": "research"
+      },
+      "instances": "many",
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "collect"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "finding",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "fact-check"
+        }
+      ]
+    },
+    {
+      "key": "fact-check",
+      "name": "Fact check",
+      "kind_of_work": "review",
+      "performer": {
+        "capability": "review"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "extract"
+        },
+        {
+          "type": "results_present",
+          "kind": "finding",
+          "min": 1,
+          "from_step": "extract"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "fact_check",
+          "on": "finding",
+          "min": 1
+        }
+      ],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        }
+      ],
+      "outcomes": [
+        "done",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "synthesize"
+        },
+        {
+          "on": "changes_requested",
+          "to": "extract"
+        }
+      ]
+    },
+    {
+      "key": "synthesize",
+      "name": "Write the report",
+      "kind_of_work": "writing",
+      "performer": {
+        "capability": "writing"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "fact-check",
+          "outcome": "done"
+        }
+      ],
+      "inputs": [],
+      "results": [
+        {
+          "kind": "report",
+          "min": 1
+        }
+      ],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "findings_cited"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "review"
+        }
+      ]
+    },
+    {
+      "key": "review",
+      "name": "Review and approve",
+      "performer": {
+        "role": "requester"
+      },
+      "entry_criteria": [
+        {
+          "type": "step_closed",
+          "step": "synthesize"
+        }
+      ],
+      "inputs": [],
+      "results": [],
+      "checks": [
+        {
+          "kind": "peer_review",
+          "on": "report",
+          "min": 1
+        }
+      ],
+      "approvals": [
+        {
+          "count": 1,
+          "role": "requester"
+        }
+      ],
+      "exit_criteria": [
+        {
+          "type": "checks_passed"
+        },
+        {
+          "type": "approvals_given"
+        }
+      ],
+      "outcomes": [
+        "approved",
+        "changes_requested"
+      ],
+      "transitions": [
+        {
+          "on": "approved",
+          "to": "end"
+        },
+        {
+          "on": "changes_requested",
+          "to": "synthesize"
+        }
+      ]
+    }
+  ]
+}

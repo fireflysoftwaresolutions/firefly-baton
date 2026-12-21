@@ -1,0 +1,120 @@
+{
+  "ref": "baton:result-kind/dataset_version@1",
+  "kind": "result-kind",
+  "name": "dataset_version",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Dataset version",
+  "description": "A version of a dataset by reference to the tool that keeps it, with a fingerprint; never the data (R44.1, ADR 0032).",
+  "key": "dataset_version",
+  "natural_key": "dsv:{dataset.namespace}/{dataset.name}@{tool}:{tool_ref}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "dataset": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "OpenLineage namespace, such as postgres://db.acme.example:5432 or s3://acme-data"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "OpenLineage name, such as sales.public.orders or a key prefix ending in /"
+          },
+          "partition": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                }
+              },
+              "required": [
+                "key",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "namespace",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "tool": {
+        "enum": [
+          "lakefs",
+          "delta",
+          "iceberg",
+          "dvc",
+          "dbt",
+          "s3",
+          "gcs",
+          "azure_blob",
+          "postgresql",
+          "bigquery",
+          "snowflake",
+          "file",
+          "other"
+        ]
+      },
+      "tool_ref": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300,
+        "description": "lakeFS commit id, Delta version, Iceberg snapshot id or tag, DVC revision and path, dbt invocation id and node, S3 VersionId"
+      },
+      "row_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "schema_digest": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "checksum": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "checksum_algorithm": {
+        "enum": [
+          "sha256",
+          "md5",
+          "etag",
+          "crc32c",
+          "other"
+        ]
+      },
+      "expires_hint": {
+        "type": "string",
+        "format": "date-time",
+        "description": "When the tool's retention may remove this version"
+      }
+    },
+    "required": [
+      "dataset",
+      "tool",
+      "tool_ref",
+      "row_count",
+      "schema_digest"
+    ],
+    "additionalProperties": false
+  }
+}

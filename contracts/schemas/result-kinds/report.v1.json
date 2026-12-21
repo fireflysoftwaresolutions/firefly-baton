@@ -1,0 +1,52 @@
+{
+  "ref": "baton:result-kind/report@1",
+  "kind": "result-kind",
+  "name": "report",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Report",
+  "description": "A report as a document version with its hash (R44.1).",
+  "key": "report",
+  "natural_key": "report:{uri}#{document_version_id}",
+  "document_like": true,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "uri": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 3,
+        "maxLength": 2048
+      },
+      "provider_id": {
+        "type": "string",
+        "pattern": "^(sharepoint|onedrive|gdrive|confluence|notion):[^\\s]{1,300}$"
+      },
+      "document_version_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "content_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "format": {
+        "enum": [
+          "docx",
+          "pdf",
+          "md",
+          "html",
+          "gdoc",
+          "other"
+        ]
+      }
+    },
+    "required": [
+      "uri",
+      "document_version_id",
+      "content_hash"
+    ],
+    "additionalProperties": false
+  }
+}

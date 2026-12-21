@@ -22,6 +22,7 @@ on top of pyfly, the import rule, and the order in which the engineers move thei
 - [Every pyfly module: adopt or not](#every-pyfly-module-adopt-or-not)
 - [What replaces baton's hand-written code](#what-replaces-batons-hand-written-code)
 - [What stays as baton's extension](#what-stays-as-batons-extension)
+- [The needs of multipurpose work, time travel and resilience](#the-needs-of-multipurpose-work-time-travel-and-resilience)
 - [The import rule](#the-import-rule)
 - [Order of the move](#order-of-the-move)
 - [Verification](#verification)
@@ -445,6 +446,32 @@ These have no pyfly API; each lives in `shared` as a pyfly bean or a plain modul
 - **Problem slugs**: `baton_protocol.problems`, shared with the clients.
 - **The console's CSRF check**: `ConsoleCsrfFilter(OncePerRequestFilter)` on the contract's header and cookie names.
 
+## The needs of multipurpose work, time travel and resilience
+
+What serves each need of R41 to R53 (ADRs 0031 to 0041), with the layer it lives in:
+
+| Need | pyfly serves it with | baton's own part |
+| --- | --- | --- |
+| `baton.txn` per transaction (ADR 0036) | the `AfterBeginCustomizer` bean that already sets `baton.org_id`, `baton.member_id` and `baton.request_id` | a UUIDv7 per unit of work, set with them |
+| The journal position as the last step | `TransactionSynchronization.before_commit`, the hook the live writer already uses | `PositionPort.commit_position()` calls `baton_commit_position()`, then the live writer runs |
+| `as_of` reads | `@transactional(read_only=True, isolation=REPEATABLE_READ)` on `@query_handler` classes; `Pageable`, `Window` and `KeysetPosition` with the declared sort keys | `shared.persistence.AsOfReader`: the current-plus-history union per tracked table, the 30-second window, the position headers |
+| History tables and their triggers | Alembic (pyfly's migration environment) | the `baton_track_history()` helper in the migrations |
+| Validation against registry versions (R48.2) | none: pyfly `validation` is pydantic for request models | the `registry` context validates with `jsonschema` 4.26 (Draft 2020-12, already locked in the workspace's `contracts` group; the Backend engineer adds it to the server's dependencies) and the safety rules of ADR 0033 |
+| Compiled validators per reference | `@cacheable` over the in-memory cache (immutable keys, never evicted) | — |
+| Policy and lesson caches with exact invalidation (R53.4) | `@cacheable`, `@cache_evict` over `TransactionAwareCache`, evicted after commit | `NOTIFY baton_cache` for the other replicas; entries stamped with their journal position, bypassed below `Baton-Min-Position` |
+| Outbound calls (R52.4) | `@http_client` with `RetryPolicy`, `CircuitBreaker`, `bulkhead`, `time_limiter` | the breaker metric `baton_breaker_open{dependency}` |
+| Integration events (R52.5) | `eda` with the PostgreSQL transactional outbox and its relay | the CloudEvents mapping of journal entries (ADR 0013), event id = entry id |
+| Health, readiness, graceful shutdown (R52.1, R52.2) | `actuator` health and readiness indicators; `@pre_destroy` lifecycle order; `launch` with Uvicorn's graceful timeout | readiness rules of ADR 0037 (database, LISTEN connection, migrations, draining) |
+| Retries of serialization failures | `@retry` with baton's retryable SQL states | a new transaction with the same idempotency key |
+| Sweeps and nightly jobs | `@scheduled` with `PostgresAdvisoryLock` | connector claim lapse, history partitions ahead, nightly `verifyState`, retention of history and positions |
+| The journal position in MCP answers | the MCP SDK's `CallToolResult` with `_meta`, which pyfly's `McpServer._native_call` passes through (`src/pyfly/mcp/server.py`) | the tool adapter adds `io.firefly.baton/journal_position` |
+| Part and partition overlap, the playbook gate | none (pure rules) | `coordination.domain` and `execution.domain`, on `pyfly.domain` value objects; no `rule_engine` |
+| State verification (R50.8) | `@query_handler` on the read-only role | `journal.application` `StateFold` |
+| `baton watch` | none: a client in the CLI package (Python 3.11+, no pyfly) | `baton_cli.watch` on `watchfiles` (ADR 0039) |
+
+`eventsourcing` stays unadopted (D80): history rows are written by triggers in the same transaction, and the journal
+remains the proof.
+
 ## The import rule
 
 Rule 2 of [layout.md](layout.md#dependency-rules) changes from "the domain imports no framework" to: **the domain
@@ -509,6 +536,11 @@ Step A2 starts with a test of both; if either fails, the authorization check mov
 handler and the table above is corrected.
 
 ## Changelog
+
+### 2026-12-21: the needs of R41 to R53
+
+- **Added:** [The needs of multipurpose work, time travel and resilience](#the-needs-of-multipurpose-work-time-travel-and-resilience):
+  which pyfly module serves each need and what stays baton's (ADR 0031 to ADR 0041).
 
 ### 2026-12-21: first version
 

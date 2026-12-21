@@ -1,0 +1,47 @@
+{
+  "ref": "baton:item-type/data@1",
+  "kind": "item-type",
+  "name": "data",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Data",
+  "description": "Change or produce a dataset under validation rules (R41.3).",
+  "key": "data",
+  "prefix": "DAT",
+  "built_in": true,
+  "fields": [
+    {
+      "name": "dataset",
+      "label": "Dataset",
+      "value_kind": "uri",
+      "required": true
+    }
+  ],
+  "sections": [
+    {
+      "name": "change",
+      "label": "Change",
+      "required": true
+    },
+    {
+      "name": "validation_rules",
+      "label": "Validation rules",
+      "required": true
+    }
+  ],
+  "done_when": [
+    "The new dataset version is recorded and passed its validation rules."
+  ],
+  "required_checks": [
+    {
+      "kind": "data_validation",
+      "on": "dataset_version",
+      "min": 1
+    }
+  ],
+  "required_approvals": [],
+  "result_kinds": [
+    "dataset_version"
+  ],
+  "procedure": "baton:playbook/single-step@1"
+}

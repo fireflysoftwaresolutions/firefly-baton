@@ -20,6 +20,8 @@ MCP App in Angular 22.
 | hooks, the CLI | [contracts/hooks.md](contracts/hooks.md) |
 | MCP | [contracts/mcp.md](contracts/mcp.md), [contracts/mcp-tools.json](contracts/mcp-tools.json), [contracts/mcp-auth.md](contracts/mcp-auth.md), [contracts/mcp-app.md](contracts/mcp-app.md) |
 | journal entries, live events | [contracts/events.md](contracts/events.md) |
+| item types, playbooks, result, check and evidence kinds | [contracts/schemas/](contracts/schemas/), [contracts/playbooks/](contracts/playbooks/), ADR 0033 and 0034 |
+| past moments (`as_of`), positions, history tables | ADR 0036, [data-model.md](docs/architecture/data-model.md#journal-positions-and-history-tables) |
 | a decision | [docs/adr/](docs/adr/) |
 | words | [docs/architecture/glossary.md](docs/architecture/glossary.md) |
 
@@ -37,17 +39,21 @@ packages/devkit-import  baton_import: devkit handoff repository importer
 console/                Angular workspace: console, live-board (MCP App), baton-ui
 integrations/           Claude Code and Codex plugins, skill, ChatGPT app
 e2e/                    end-to-end suite against a real server and PostgreSQL
-contracts/              REST, MCP, hooks, events contracts
+contracts/              REST, MCP, hooks, events contracts; schemas/ and playbooks/: the built-in registry documents
 ```
 
-Each server context (`identity`, `portfolio`, `work`, `execution`, `coordination`, `ledger`, `handoffs`, `inbox`,
-`knowledge`, `journal`) has `domain/`, `application/` and `adapters/{persistence,web}/`.
+Each server context (`identity`, `portfolio`, `registry`, `work`, `execution`, `coordination`, `ledger`, `handoffs`,
+`inbox`, `knowledge`, `journal`) has `domain/`, `application/` and `adapters/{persistence,web}/`.
 
 ## Rules that are checked
 
-- **The domain imports no framework.** `*/domain/` imports only the standard library, `baton_server.shared.kernel`
-  and `baton_protocol`. Contexts talk through `<context>/application/api.py` and domain events only.
-  `uv run lint-imports` fails otherwise.
+- **pyfly natively in every layer** ([the pyfly design](docs/architecture/pyfly-native.md), ADR 0028):
+  `@service`, CQRS handlers and `@transactional` in `application/`, `@repository` with `Repository` and `Mapper` in
+  persistence, `@rest_controller` in web. When pyfly has an API for it, use it; baton's own code is only what that
+  page lists as extensions.
+- **The domain imports only `pyfly.domain` and `pyfly.kernel`** of pyfly, plus the standard library,
+  `baton_server.shared.kernel` and `baton_protocol`. Contexts talk through `<context>/application/api.py` and domain
+  events only. `uv run lint-imports` fails otherwise.
 - **SQL lives in `adapters/persistence/`, `shared/persistence/` and `migrations/` only.**
 - **Every state change appends its journal entry in the same transaction** through `JournalPort.append`. No
   `UPDATE` or `DELETE` of journal rows, ever.
@@ -64,6 +70,13 @@ Each server context (`identity`, `portfolio`, `work`, `execution`, `coordination
 - **No token an agent holds carries `admin`**: privileged operations need the console's fresh sign-in or an admin
   token ([ADR 0024](docs/adr/0024-agent-held-tokens-and-step-up.md)).
 - **Every mutating endpoint is idempotent by key; every versioned write checks its version.**
+- **Deterministic** (ADR 0035): database time only; randomness only for ids, secrets and retry timing; every list in
+  the order its `x-baton-sort` declares, the id last; RFC 8785 wherever something is hashed or compared; no language
+  model in any decision baton makes.
+- **Every read answers its journal position, and reads of state take `as_of`** through `shared.persistence`'s
+  `AsOfReader` in one `REPEATABLE READ READ ONLY` unit; every writing unit ends with `baton_commit_position()` (ADR 0036).
+- **A write that names a registry reference is validated against exactly that version** (ADR 0033); a released
+  document under `contracts/schemas/` or `contracts/playbooks/` is never edited, only followed by a new version.
 - **The hook start path stays light**: `baton_cli.hook` imports only the standard library and `baton_protocol` at
   module level; a test measures start time.
 - **Wire paths are POSIX, repository-relative, NFC**; Windows conversion happens in the client.
@@ -82,6 +95,7 @@ dev docker up && uv run pytest packages/server/tests/integration packages/server
 uv run pytest e2e
 (cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
 uv run python tools/check_mcp_tools.py
+uv run python tools/check_contract_documents.py
 cd console && npm ci && npx ng test && npx ng build
 ```
 

@@ -38,7 +38,8 @@ under the realm).
 
 | Case | Answer |
 | --- | --- |
-| No token, malformed, expired, wrong issuer, wrong audience, unknown or inactive member | `401` with `WWW-Authenticate: Bearer resource_metadata="https://baton.example.org/.well-known/oauth-protected-resource/mcp", scope="baton.read baton.claims"` |
+| No token, malformed, wrong issuer, wrong audience, unknown or inactive member | `401` with `WWW-Authenticate: Bearer resource_metadata="https://baton.example.org/.well-known/oauth-protected-resource/mcp", scope="baton.read baton.claims"` |
+| Expired or revoked token (OQ-48) | the same `401`, adding `error="invalid_token", error_description="Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept."`, the only place a host can show baton's words once every call answers 401; the release check (R38.16) records what each host shows |
 | Valid token without the scope a tool needs | `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="baton.claims", resource_metadata="…"` |
 | Surface family switched off for the organization (D31) | a tool error with problem `surface-disabled` naming the surface and the organization (403 at the HTTP level for initialize and discovery calls) |
 
@@ -51,8 +52,8 @@ pyfly's transport emits a bare `Bearer` challenge; baton's middleware in front o
 | --- | --- | --- |
 | `baton.read` | `read` | every read-only tool |
 | `baton.claims` | `claims` | `baton_session`, `baton_claim`, `baton_renew`, `baton_release`, `baton_session_end` |
-| `baton.work` | `work`, `plans` | `baton_task_*`, `baton_status_post`, `baton_lesson_record` |
-| `baton.ledger` | `ledger` | `baton_activity_*`, `baton_result_*` |
+| `baton.work` | `work`, `plans` | `baton_task_*`, `baton_status_post`, `baton_lesson_record`, `baton_playbook_start`, `baton_step` |
+| `baton.ledger` | `ledger` | `baton_activity_*`, `baton_result_*`, `baton_finding_record`, `baton_citation_check` |
 | `baton.handoffs` | `handoffs` | `baton_handoff`, `baton_handoff_respond` |
 | `baton.inbox` | `inbox` | `baton_ask`, `baton_answer`, `baton_request_handoff` |
 

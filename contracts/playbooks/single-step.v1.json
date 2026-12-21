@@ -1,0 +1,47 @@
+{
+  "ref": "baton:playbook/single-step@1",
+  "kind": "playbook",
+  "name": "single-step",
+  "version": 1,
+  "meta": "baton:meta/playbook@1",
+  "title": "Single-step procedure",
+  "description": "The procedure of work without a playbook (R49.5): one step whose results, checks, approvals and criteria come from the item's template.",
+  "item_type": null,
+  "inputs": [],
+  "start": "work",
+  "steps": [
+    {
+      "key": "work",
+      "name": "Do the work",
+      "performer": {
+        "role": "contributor"
+      },
+      "from_template": true,
+      "entry_criteria": [],
+      "inputs": [],
+      "results": [],
+      "checks": [],
+      "approvals": [],
+      "exit_criteria": [
+        {
+          "type": "results_valid"
+        },
+        {
+          "type": "checks_passed"
+        },
+        {
+          "type": "approvals_given"
+        }
+      ],
+      "outcomes": [
+        "done"
+      ],
+      "transitions": [
+        {
+          "on": "done",
+          "to": "end"
+        }
+      ]
+    }
+  ]
+}

@@ -68,3 +68,5 @@ claims map with no file tree (OQ-8).
   property-based suite checks the procedure against a brute-force oracle over a small alphabet ([claims.md](../architecture/claims.md#properties-to-test)).
 - Over-approximated conflicts near exempt paths are possible; the answer names the patterns, and an exact claim on
   the exempt file is the workaround.
+
+> **Amended by [ADR 0031](0031-sources-resources-and-part-claims.md)** (2026-12-21): resource kinds `doc_part` and `dataset`, provider ids for documents, part and partition overlap, folder sources that sync a library.

@@ -1,0 +1,24 @@
+{
+ "kind": "flow",
+ "name": "resource-identity",
+ "title": "Claims on documents, parts and datasets",
+ "desc": "A path in a folder that syncs a SharePoint library, the document's URI and its provider id resolve to one document in one claim scope, where part claims are compared by scheme; a dataset partition is compared in its namespace's scope.",
+ "nodes": [
+  {"id": "folder", "label": "Synced folder path", "sub": "folder source", "family": "steel", "col": 0, "row": 0},
+  {"id": "uri", "label": "Document URI", "sub": "normalized", "family": "steel", "col": 0, "row": 1},
+  {"id": "pid", "label": "Provider id", "sub": "drive and item id", "family": "steel", "col": 0, "row": 2},
+  {"id": "doc", "label": "One document", "sub": "document aliases", "emphasis": true, "col": 1, "row": 1},
+  {"id": "scope", "label": "Library scope", "sub": "doc:<source>", "family": "olive", "col": 2, "row": 1},
+  {"id": "parts", "label": "Part claims", "sub": "compared by scheme", "col": 3, "row": 1},
+  {"id": "ds", "label": "Dataset partition", "sub": "OpenLineage name", "family": "steel", "col": 0, "row": 3},
+  {"id": "dscope", "label": "Namespace scope", "sub": "dataset:<namespace>", "family": "olive", "col": 2, "row": 3}
+ ],
+ "edges": [
+  {"from": "folder", "to": "doc", "label": "base URI"},
+  {"from": "uri", "to": "doc", "label": "resolves"},
+  {"from": "pid", "to": "doc", "label": "preferred"},
+  {"from": "doc", "to": "scope", "label": "locks"},
+  {"from": "scope", "to": "parts", "label": "overlap"},
+  {"from": "ds", "to": "dscope", "label": "locks"}
+ ]
+}

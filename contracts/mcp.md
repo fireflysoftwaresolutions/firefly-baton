@@ -78,6 +78,24 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_session_end` | no | yes | `endSession` | Releases the session's claims |
 | `baton_delivery_policy` | yes | no | `getDeliveryPolicy` | AC-136 |
 | `baton_search` | yes | no | `search` | Returns matching text (titles, notes, plans, comments): through connectors only while that surface is on (D44) |
+| `baton_finding_record` | no | no | `recordFinding` | A statement with at least one citation; the quote (at most 500 characters) is stored as erasable text and hashed by baton; baton never fetches the source (D87, D89, ADR 0032) |
+| `baton_citation_check` | no | no | `recordCheck` (kind `fact_check`) | The caller re-read each cited source: `unchanged`, `changed`, `gone`, `unreachable`; counts only when the caller did not record the finding |
+| `baton_playbook_start` | no | no | `startPlaybookRun` | Pins one playbook version; routes steps by capability (R45.2, R46.3) |
+| `baton_playbooks` | yes | no | `listPlaybooks` | — |
+| `baton_run` | yes | no | `getRun` | Steps with what each still needs, evidence, approvals and last checkpoint |
+| `baton_step` | no | no | `transitionStep`, `postCheckpoint`, `resumeStep` | Start (entry criteria), close with an outcome (exit criteria), checkpoint, resume (R49.3, R49.4, R52.7, R52.8) |
+| `baton_schema` | yes | no | `listSchemas`, `getSchemaVersion` | Templates, playbooks and kinds from the registry (R48.3) |
+| `search` | yes | no | `search`, `listFindings` | OpenAI's search shape (exact name, `query` in, `results` of `id`, `title`, `url` out) for ChatGPT deep research and Claude Research; the records the caller may read, under the same surface switches |
+| `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
+
+Every read-only tool takes `as_of` (a journal position or an RFC 3339 time, R51), except `baton_check`,
+`baton_lessons_recall`, `search` and `fetch`, which serve the work now and say so in `x-baton.as_of`. Every answer's
+`_meta` carries `io.firefly.baton/journal_position` (and `io.firefly.baton/as_of` when the call named one), so the
+structured content stays equal to the REST body (R11.3) while the position travels as the REST header does. Each
+tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). `ResourceRef` takes the kinds `doc_part` and
+`dataset`, so a chat agent claims a section, a slide, a sheet range or a dataset partition with `baton_claim`
+(R46.3); their answers say `enforcement: advisory`. 42 tools in all; the descriptions stay short so models pick well
+(research note, recommendation 8).
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
 ChatGPT asks on every non-read-only tool by default. A tool is destructive when it gives up or moves what someone
@@ -152,6 +170,12 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-21: multipurpose tools, past moments
+
+- **Added:** `baton_finding_record`, `baton_citation_check`, `baton_playbook_start`, `baton_playbooks`, `baton_run`,
+  `baton_step`, `baton_schema`, and OpenAI's `search` and `fetch`; `as_of` on the read tools; the journal position in
+  `_meta`; text budgets per tool; `ResourceRef` kinds `doc_part` and `dataset`; scopes in mcp-auth.md.
 
 ### 2026-12-21: where accepted claims go
 

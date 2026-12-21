@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baton.firefly.dev/schemas/meta/check-kind/1",
+  "title": "Check kind",
+  "description": "A kind of verification (R44.3): who may run it, what it applies to, and the JSON Schema of its evidence.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/envelope"
+    }
+  ],
+  "properties": {
+    "ref": true,
+    "kind": {
+      "const": "check-kind"
+    },
+    "name": true,
+    "version": true,
+    "meta": {
+      "const": "baton:meta/check-kind@1"
+    },
+    "title": true,
+    "description": true,
+    "key": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+    },
+    "independent": {
+      "type": "boolean",
+      "description": "Counts only when run by someone other than the producing member and session (D10, ADR 0032)"
+    },
+    "applies_to": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/result_kind"
+          },
+          {
+            "const": "*"
+          }
+        ]
+      }
+    },
+    "evidence_schema": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/json_schema"
+    }
+  },
+  "required": [
+    "ref",
+    "kind",
+    "name",
+    "version",
+    "meta",
+    "title",
+    "description",
+    "key",
+    "independent",
+    "applies_to",
+    "evidence_schema"
+  ],
+  "unevaluatedProperties": false
+}

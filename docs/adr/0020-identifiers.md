@@ -36,3 +36,5 @@ inserts) and that say what they are in logs and answers. PostgreSQL 17 has no `u
 ## Consequences
 
 - One encoder and decoder in `baton_server.shared.ids` and `baton_protocol.ids`; a wrong prefix answers 404.
+
+> **Amended by [ADR 0033](0033-schema-registry-and-versioned-definitions.md)** (2026-12-21): work item ids take their type's prefix of 1 to 3 capital letters (RS, AN, DOC, DAT, RV, DEC, DLV); new TypeID prefixes `cit`, `cpe`, `dal`, `scp`.

@@ -1,0 +1,32 @@
+{
+  "ref": "baton:evidence-kind/statement@1",
+  "kind": "evidence-kind",
+  "name": "statement",
+  "version": 1,
+  "meta": "baton:meta/evidence-kind@1",
+  "title": "Statement",
+  "description": "The closing statement with its glyph, as devkit records step evidence (R28.2).",
+  "key": "statement",
+  "entry_schema": {
+    "type": "object",
+    "properties": {
+      "glyph": {
+        "enum": [
+          "✓",
+          "⚠",
+          "✗"
+        ]
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      }
+    },
+    "required": [
+      "glyph",
+      "text"
+    ],
+    "additionalProperties": false
+  }
+}

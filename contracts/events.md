@@ -65,6 +65,24 @@ Rules for every value:
   safe (CO-02).
 - `device_label` is set when there is no device record: `web_console`, `connector`, `cloud`, `runner`.
 
+**Outside the hashed content** each entry row stores `txn_id`, the writing transaction (`baton.txn`). The
+transaction's **journal position** is its row in `journal_transactions`, allocated under the live lock as the last
+step before commit ([ADR 0036](../docs/adr/0036-time-travel-with-history-tables-and-journal-positions.md)), so
+positions follow commit order across every chain of the deployment and every entry of one transaction shares one
+position. Exports and `listJournalEntries` show it as `position`; checkpoints anchor it (`last_position`).
+
+**The verified state.** Entries of claims, work items, handoffs, and runs and steps carry `after`: the verified
+fields of their subject after the change, which `baton verify state` folds and compares with the state at the same
+position ([ADR 0035](../docs/adr/0035-determinism-and-state-verification.md)). They are ids, states, versions and
+tokens only:
+
+| Family | Subject types | `after` fields |
+| --- | --- | --- |
+| claims | claim | `state`, `mode`, `lease_class`, `holder_session`, `holder_member`, `fencing_token`, `resource_key`, `carried_by`, `parked_from_handoff`, `ended_reason`, `successor`, `version` |
+| work_items | item | `state`, `type`, `template`, `bucket`, `priority`, `assignee_member`, `assignee_team`, `assignee_agent`, `parent`, `lock_claim`, `version` |
+| handoffs | handoff | `state`, `sender_session`, `receiver_member`, `receiver_team`, `accepting_session`, `claims` (sorted ids), `items` (sorted ids), `claims_parked_until`, `version` |
+| runs | run, step | run: `state`, `owner`, `session`, `playbook`, `item`, `version`; step: `run`, `number`, `state`, `outcome`, `assignee_member`, `assignee_agent`, `definition_key`, `instance`, `version` |
+
 ## Trust levels
 
 `trust` says how the fact reached baton ([ADR 0008](../docs/adr/0008-integration-surfaces-and-fail-open.md)):
@@ -83,6 +101,7 @@ Rules for every value:
 | `service` | An integrating system (CI, forge, agent bridge, devkit) with a service or delegated token | reported |
 | `replayed` | Sent from a client's outage buffer after an outage | reported |
 | `imported` | devkit history brought in by the importer | reported |
+| `device_watch` | `baton watch` on a registered device: the file change is observed, its actor is the signal's inference (ADR 0039) | observed for the file, reported for the actor |
 
 ## Hash chain
 
@@ -116,9 +135,13 @@ A checkpoint states a chain's verified extent at a moment (OQ-7). Written every 
   "last_hash": "9c1e…64 hex…",
   "issued_at": "2026-12-21T11:00:00.000000Z",
   "reason": "hourly",
-  "prev_checkpoint": "3b7a…64 hex… or null"
+  "prev_checkpoint": "3b7a…64 hex… or null",
+  "last_position": 1204330
 }
 ```
+
+`last_position` is the journal position of the entry at `last_seq`; verification checks it against
+`journal_transactions`, so an operator who re-associates entries with other transactions breaks a checkpoint.
 
 `digest = SHA-256("baton-checkpoint-v1\n" || JCS(body))`. The body is stored in `journal_checkpoints` and written
 as `<chain>/<last_seq>-<digest>.json` to the external checkpoint sink. Next release adds
@@ -150,6 +173,14 @@ the body and digest do not change.
 An auditor runs the same procedure independently: `baton journal verify --sink <url>` from their own machine, with
 read-only sink credentials and a `journal:export` export, so a compromised server cannot misreport the result.
 
+### State verification
+
+`POST /v1/journal/state-verifications` and `baton verify state` (R50.8, ADR 0035): fold the `after` objects of the
+requested families up to a position, read the state as of that position, compare both in subject id order, and
+answer `{"agree": true, "position": P, "checked": {…}}` or the first difference `{"agree": false, "difference":
+{"family", "subject", "field", "journal_value", "state_value", "missing_in", "journal_position"}}`. The outcome is
+journaled as `journal.state_verified`. It runs nightly on the reporting replica and before every release.
+
 Erasure keeps verification green because only `texts.body` and `texts.salt` are deleted; the commitment inside the
 entry never changes (AC-45). Retention keeps it green because the verifier starts at `first_retained_seq` with the
 retention checkpoint's `first_prev_hash` (AC-49).
@@ -174,6 +205,12 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `org.created` | org | `slug: str` | `baton admin bootstrap` |
 | `org.settings_changed` | org | `changed: [str]` (field names), `retention_months?: int`, `stale_end_minutes?: int`, `idle_after_minutes?: int` | `updateOrganization` |
 | `org.surface_changed` | org | `surface: claude_connectors\|chatgpt_app\|api_tokens`, `enabled: bool` | `updateOrganization` |
+| `schema.published` | schema | `ref: str`, `kind: str`, `digest: str`, `project?: uuid`, `based_on?: str` | `publishSchemaVersion`, `createItemType`, `updateItemType`; `system` for the baton namespace at start |
+| `schema.withdrawn` | schema | `ref: str`, `fixed_by: str` | `withdrawSchemaVersion` |
+| `item_type.created`, `item_type.changed` | item_type | `key: str`, `prefix: str`, `template: str`, `changed?: [str]`, `hidden?: bool` | `createItemType`, `updateItemType` |
+| `agent.capabilities_changed` | agent | `capabilities: [str]` (sorted), `surfaces: [str]` (sorted) | `updateAgent` |
+| `journal.state_verified` | org | `agree: bool`, `position: int`, `families: [str]`, `checked: {…}`, `difference?: {family, subject, field, journal_position}` (values omitted) | `verifyState` |
+| `retention.state_removed` | org | `table: str`, `rows: int`, `cutoff: time` | `system` (state cleanups that history must see, ADR 0036) |
 | `org.legal_hold_set`, `org.legal_hold_released` | org | — (reason in `texts`) | `updateOrganization` |
 | `team.created`, `team.renamed`, `team.archived` | team | `name?: str` | `createTeam`, `updateTeam` |
 | `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member` | `addTeamMember`, `removeTeamMember` |
@@ -220,6 +257,9 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `note.section_changed` | note | `section: str`, `version: int` | `updateNoteSection` |
 | `policy.changed` | project | `policy_version: int`, `changed: [str]` | `putProjectPolicy` |
 | `delivery_policy.revised` | project or initiative | `version: int`, `sha256: str` | `putDeliveryPolicy` |
+| `corpus.entry_added`, `corpus.entry_removed` | source | `entry: uuid`, `corpus_version: int`, `uri?: str`, `result?: uuid` | `addCorpusEntry`, `removeCorpusEntry` |
+| `document.alias_learned` | source | `uri_key: str`, `provider_id: str` | `reportDocumentAlias`, results and watch reports that carry both |
+| `watch.observed` | source | `device: uuid`, `event: saved\|created\|renamed\|deleted\|metadata_changed`, `path: path`, `from_path?: path`, `content_hash?: str`, `size?: int`, `placeholder: bool`, `signal: agent_report\|agent_claim\|office_lock\|sync_client\|unattributed`, `session?: uuid` | `postWatchEvents` (trust `device_watch`) |
 
 ### Initiative chain
 
@@ -276,14 +316,18 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `outage.gap_recorded` | session | `dropped_events: int`, `from_seq: int`, `to_seq: int` | `replaySession` |
 | `hook.unknown_payload` | session | `host_kind: str`, `event: str`, `keys: [str]` (field names only, the event's `unknown_keys`: at most 200, each at most 100 characters) | session events with `host.kind` `unknown` |
 | `usage.reported` | session | `model?: str`, `input_tokens?: int`, `output_tokens?: int` (raw; reports next release) | hook `turn.end` |
-| `run.started` | run | `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int` | `startRun` |
+| `run.started` | run | `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int`, `playbook?: str` (registry ref), `playbook_digest?: str`, `item?: uuid`, `unassigned_steps?: [str]`, `after` | `startRun`, `startPlaybookRun` |
 | `run.state_changed` | run | `from: str`, `to: str`, `reason?: str` | `system`, `endRun`, `carryRun` |
 | `run.ended` | run | `outcome: done`, `forced: bool`, `active_minutes_x10: int`, `estimate_minutes?: int` | `endRun` |
 | `run.carried` | run | `to_session: uuid`, `via: session\|handoff` | `carryRun`, `acceptHandoff` |
 | `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
 | `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
-| `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `results: [uuid]`, `flagged_for_recheck: [uuid]` | `transitionStep`, `system` |
+| `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `outcome?: str`, `transition_to?: str` (the step key it led to, or `end`), `results: [uuid]`, `flagged_for_recheck: [uuid]`, `after` | `transitionStep`, `system` |
+| `step.checkpointed` | step or activity | `cause: note\|result\|claim\|resume_note\|session_ended`, `results: [uuid]`, `claims: [uuid]` (the note in `texts`) | `postCheckpoint`, `postActivityCheckpoint`, `system` |
+| `step.unverified` | step | `session: uuid` (the session that ended), `checkpoint: uuid`, `after` | `system` (session end, ADR 0037) |
+| `step.resumed` | step | `session: uuid`, `checkpoint: uuid`, `after` | `resumeStep` |
+| `step.reassigned` | step | `from_member?: uuid`, `from_agent?: uuid`, `to_member?: uuid`, `to_agent?: uuid`, `checkpoint?: uuid`, `after` (the reason in `texts`) | `reassignStep` |
 | `decision.opened` | decision | `run?: uuid`, `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid` | `createDecision` |
 | `decision.taken` | decision | `chosen: A-D`, `automatic: bool`, `by?: uuid` | `createDecision` (auto), `decide` |
 | `decision.changed` | decision | `from: A-D`, `to: A-D` | `decide` |
@@ -294,11 +338,12 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `claim.granted` | claim | `resource_key: str` (first pattern's key, [claims.md](../docs/architecture/claims.md#resource-kinds-and-the-key-grammar)), `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `lease_class: session\|member`, `hold_until?: time`, `lease_end?: time`, `via: request\|queue\|handoff\|return\|advise_intent\|adoption` (`adoption`: a session took a parked claim, [claims.md](../docs/architecture/claims.md#p16-adopt-parked-claims-d65)), `auto: bool`, `listed: [uuid]` (compatible others shown) | `createClaim`, hook `edit.intent`, `system` (P8), handoff acceptance |
+| `claim.granted` | claim | `resource_key: str` (first pattern's key, [claims.md](../docs/architecture/claims.md#resource-kinds-and-the-key-grammar)), `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `lease_class: session\|member\|connector`, `enforcement: enforced\|advisory`, `part?: {scheme, value}`, `dataset?: {namespace, name, partition}`, `hold_until?: time`, `lease_end?: time`, `via: request\|queue\|handoff\|return\|advise_intent\|adoption` (`adoption`: a session took a parked claim, [claims.md](../docs/architecture/claims.md#p16-adopt-parked-claims-d65)), `auto: bool`, `listed: [uuid]` (compatible others shown) | `createClaim`, hook `edit.intent`, `system` (P8), handoff acceptance |
 | `claim.parked` | claim | `resource_key: str`, `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `for_member: uuid` (the receiver), `handoff: uuid`, `lease_end: time` (the lapse) | `acceptHandoff` when the receiver has no eligible session (claims.md P10, D65) |
 | `claim.queued` | claim | `position: int`, `blocked_by: [uuid]`, `wait_until: time` | `createClaim` |
+| `claim.conflict_observed` | claim | `path: path` (a watched save), `device: uuid`, `signal: str`, `observer_member: uuid` | `postWatchEvents` (ADR 0039) |
 | `claim.denied` | claim | `reason: conflict\|queue_full\|policy`, `conflicts: [uuid]` | `createClaim`, hook `edit.intent` |
-| `claim.renewed` | claim | `lease_end: time` (explicit renewals and lock renewals only) | `renewClaim`, `system` |
+| `claim.renewed` | claim | `lease_end: time`, `via: request\|lock_work\|connector_call` (explicit renewals, lock renewals, and connector claims renewed by a call at half-life, ADR 0040), `after` | `renewClaim`, `system`, any call of a connector session |
 | `claim.upgraded` | claim | `from: shared`, `to: exclusive`, `fencing_token: int` | `createClaim` |
 | `claim.extended` | claim | `added_pattern: pattern`, `from: path` | hook `edit.done` with moves |
 | `claim.released` | claim | `reason: released\|session_end\|item_closed\|returned` | `releaseClaim`, `system` |
@@ -313,9 +358,10 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `result.recorded` | result | `kind: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents; a commit's `author` is a member id or `null`, never an email or its hash, G-3) | `recordResult`, hook `commit.done`, `push.intent` |
+| `result.recorded` | result | `kind: str`, `kind_ref: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents; a commit's `author` is a member id or `null`, never an email or its hash, G-3) | `recordResult`, hook `commit.done`, `push.intent` |
 | `result.superseded` | result | `by: uuid`, `reason: rewritten\|newer` | `recordResult` |
-| `check.recorded` | check | `result: uuid`, `command: str` (safe words), `outcome: passed\|partial\|failed`, `output_sha256?: str` | `recordCheck` |
+| `check.recorded` | check | `result: uuid`, `kind: str`, `kind_ref: str`, `command: str` (safe words, or the kind key), `outcome: passed\|partial\|failed`, `output_sha256?: str`, `independent: bool`, `citations?: [{citation: uuid, outcome: unchanged\|changed\|gone\|unreachable, observed_sha256?: str}]` (fact checks; the observed passage is never stored) | `recordCheck`, `baton_citation_check` |
+| `finding.recorded` | result | `confidence?: str`, `topic?: str`, `citations: [{citation: uuid, ordinal: int, target_key: str, quote_sha256: str, retrieved_at: time (client), archive_url?: str}]` (statement and quotes in `texts`, D89; the hash only here) | `recordFinding`, `baton_finding_record` |
 | `result.verification_changed` | result | `from: str`, `to: str`, `check?: uuid` | `recordCheck` |
 | `approval.recorded` | approval | `target_kind: str`, `target: uuid`, `verdict: approved\|rejected`, `covers_version?: int`, `evidence: [uuid]`, `self_approved_single_member: bool` | `approveResult`, `rejectResult`, `approveStep`, `approvePlan` |
 | `trace.linked` | the edge's from-node | `relation: str`, `to_type: str`, `to_id: str` (only for explicit links; implicit edges ride on the fact's own entry) | `createTraceLink` |
@@ -367,7 +413,8 @@ data: {"specversion":"1.0","id":"jre_01jfb0…","source":"/orgs/acme/projects/ac
   `member=me` (only what concerns the reader).
 - Events beyond the journal: `io.firefly.baton.presence.digest` (every 30 seconds per project:
   `{"sessions": [{"id", "state", "last_seen_at", "branch", "turn_started_at"}]}`),
-  `io.firefly.baton.claim.lease_warning` (10 minutes before the maximum hold), `io.firefly.baton.inbox.item_added`
+  `io.firefly.baton.claim.lease_warning` (10 minutes before the maximum hold, and before a connector claim's own
+  lease end, ADR 0040), `io.firefly.baton.inbox.item_added`
   (to its member only), `io.firefly.baton.stream.reload`.
 - Visibility: an event is sent to a reader who may see its project (or, for organization chain events, admins and
   auditors, and the member concerned); inbox events only to their member. Filtering is done per event at fan-out.
@@ -390,12 +437,27 @@ offered first: `claim.granted`, `claim.denied`, `claim.expired`, `claim.broken`,
 
 ## Versioning the catalog
 
-A type's payload may gain optional fields in place (`null` until set) without a version change; removing or
+Each type's payload schema is published in the registry as `baton:journal-payload/<type>@<type_version>` (and each
+live event as `baton:live-event/<type>@1`), built by the server from this catalog; the CloudEvent's `dataschema` names
+it, and a contract test checks every entry the suite writes against it (R48.5). A type's payload may gain optional
+fields in place (`null` until set) without a version change; removing or
 retyping a field, or changing its meaning, makes `type_version` 2 and a new `dataschema` URL, and both versions stay
 readable. Consumers ignore unknown fields and unknown types. Canonical content of version 1 entries never changes,
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: positions, the verified state, multipurpose entries
+
+- **Added:** `txn_id` and the journal position outside the hashed content; `last_position` in checkpoints; `after`
+  on the entries of claims, work items, handoffs, and runs and steps, and [State verification](#state-verification)
+  (ADR 0035, ADR 0036).
+- **Added:** trust level `device_watch`; entry types `schema.published`, `schema.withdrawn`, `item_type.created`,
+  `item_type.changed`, `agent.capabilities_changed`, `journal.state_verified`, `retention.state_removed`,
+  `corpus.entry_added`, `corpus.entry_removed`, `document.alias_learned`, `watch.observed`, `step.checkpointed`,
+  `step.unverified`, `step.resumed`, `step.reassigned`, `claim.conflict_observed`, `finding.recorded`; playbook fields
+  on `run.started`, outcomes on `step.transitioned`, kinds on `check.recorded` and `result.recorded`.
+- **Added:** payload schemas in the registry (`baton:journal-payload/<type>@n`).
 
 ### 2026-12-21: parked claims, console flows and implementers' points
 

@@ -1,0 +1,71 @@
+{
+  "ref": "baton:check-kind/fact_check@1",
+  "kind": "check-kind",
+  "name": "fact_check",
+  "version": 1,
+  "meta": "baton:meta/check-kind@1",
+  "title": "Fact check",
+  "description": "Each citation of a finding re-checked by the client that runs the check (D87): unchanged, changed, gone or unreachable (R44.4, ADR 0032).",
+  "key": "fact_check",
+  "independent": true,
+  "applies_to": [
+    "finding",
+    "report",
+    "deck",
+    "document_version"
+  ],
+  "evidence_schema": {
+    "type": "object",
+    "properties": {
+      "citations": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "properties": {
+            "citation": {
+              "type": "string",
+              "pattern": "^cit_[0-9a-hjkmnp-tv-z]{26}$"
+            },
+            "outcome": {
+              "enum": [
+                "unchanged",
+                "changed",
+                "gone",
+                "unreachable"
+              ]
+            },
+            "observed_quote": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "Hashed by the server and discarded"
+            },
+            "observed_quote_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "observed_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "http_status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            }
+          },
+          "required": [
+            "citation",
+            "outcome"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "citations"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -56,3 +56,5 @@ v1 ships, from `integrations/` ([packaging.md](../../contracts/packaging.md) has
 - Managed snippets are documentation the organization's admin deploys; baton cannot install them.
 
 > **Amended by [ADR 0023](0023-individual-plans-only.md)** (2026-12-21): v1 runs on individual plans only; enterprise-only parts of this record (managed snippets, Claude Tag in Slack, organization connectors, Codex cloud OIDC runner identity) are not built in v1.
+>
+> **Amended by [ADR 0039](0039-baton-watch-companion.md)** (2026-12-21): the CLI's `watch` extra and its per-user agents.

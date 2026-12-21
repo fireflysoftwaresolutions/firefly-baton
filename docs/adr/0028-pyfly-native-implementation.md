@@ -94,3 +94,7 @@ The move changes code, not entry points; it keeps every control and moves some i
   the pin moves.
 - Two claims could not be verified before writing (method security with a command argument, and its order with
   `@transactional`); the first platform step tests them and corrects the design if they fail.
+
+> **Amended by [ADR 0037](0037-resilience-and-recovery.md)** (2026-12-21): pyfly `resilience`, `client` and the `eda` outbox serve recovery.
+>
+> **Amended by [ADR 0038](0038-performance-budgets-and-caches.md)** (2026-12-21): what pyfly `cache` may hold, with exact invalidation.

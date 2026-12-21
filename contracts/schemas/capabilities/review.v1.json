@@ -1,0 +1,10 @@
+{
+  "ref": "baton:capability/review@1",
+  "kind": "capability",
+  "name": "review",
+  "version": 1,
+  "meta": "baton:meta/capability@1",
+  "title": "Review",
+  "description": "Review others' work: peer review, fact check, data validation, code review.",
+  "key": "review"
+}

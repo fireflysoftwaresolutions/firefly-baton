@@ -30,6 +30,12 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
 - [Search](#search)
 - [Imports and data requests](#imports-and-data-requests)
 - [Security-definer functions](#security-definer-functions)
+- [Multipurpose work: documents, corpora, capabilities](#multipurpose-work-documents-corpora-capabilities)
+- [Schema registry and item types](#schema-registry-and-item-types)
+- [Playbook runs and checkpoints](#playbook-runs-and-checkpoints)
+- [Findings and citations](#findings-and-citations)
+- [Journal positions and history tables](#journal-positions-and-history-tables)
+- [The outbox](#the-outbox)
 - [Hot queries and their indexes](#hot-queries-and-their-indexes)
 - [Transactions per command](#transactions-per-command)
 - [LISTEN and NOTIFY](#listen-and-notify)
@@ -76,6 +82,20 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
 - **ON DELETE.** Records of the ledger are never deleted by the application: foreign keys are `ON DELETE RESTRICT`
   unless the child is an owned part of a row that retention deletes (then `CASCADE`, marked in each table).
 - **Text column limits** are `CHECK (char_length(x) BETWEEN …)`, matching the API's limits.
+- **Attribution columns.** Every record whose answer embeds an `Attribution` (openapi.yaml) stores it whole, from
+  the principal, in the same insert or update: `member_id`, `agent_id`, `device_id`, `device_label`, `session_id`,
+  `lane_id`, `service_account_id`, `on_behalf_member_id` and `trust` (the journal's values), named with the record's
+  prefix where it has several (`ran_by_…`, `approver_…`, `updated_by_…`, `created_by_…`, `answered_by_…`). This
+  applies to `requests` (from and answered by), `comments`, `note_sections`, `policies`, `plan_revisions`,
+  `approvals`, `checks`, `results`, `corpus_entries` and `document_aliases`; the DDL below shows the member and agent
+  columns, and the migrations add the rest by this rule. A sessionless write (the console, a device CLI call, a
+  service account, a connector) has no other place to answer trust and device from. Attribution columns are an
+  exception to the foreign-key rule, like the journal's.
+- **History columns.** Every tracked state table carries `sys_from_txn uuid NOT NULL` and `sys_from_at timestamptz
+  NOT NULL`, set by its stamp trigger, and has a `<table>_history` table; insert-only tables carry the two columns
+  only. The DDL of each table below omits them; `baton_track_history()` adds them
+  ([Journal positions and history tables](#journal-positions-and-history-tables)). History rows and
+  `run_step_checkpoints.result_ids` and `claim_ids` are further exceptions to the foreign-key rule.
 
 ## ER diagram
 
@@ -127,6 +147,7 @@ ALTER ROLE baton_readonly SET search_path = baton, extensions, pg_catalog, pg_te
 ALTER ROLE baton_app SET statement_timeout = '5s';
 ALTER ROLE baton_app SET lock_timeout = '2s';
 ALTER ROLE baton_app SET idle_in_transaction_session_timeout = '10s';
+ALTER ROLE baton_app SET transaction_timeout = '30s';          -- PostgreSQL 17; positions and history assume it (ADR 0036)
 ALTER ROLE baton_readonly SET default_transaction_read_only = on;
 ```
 
@@ -143,6 +164,9 @@ GRANT SELECT ON journal_heads TO baton_app;
 GRANT SELECT, INSERT ON texts TO baton_app;
 GRANT UPDATE (body, salt, erased_at) ON texts TO baton_app;        -- erasure only; texts_immutable checks the rest
 GRANT USAGE, SELECT ON SEQUENCE fencing_token_seq, live_event_seq TO baton_app;
+-- time travel (Journal positions and history tables): insert-only, like the journal
+GRANT SELECT, INSERT ON journal_transactions, <every *_history table> TO baton_app;
+GRANT EXECUTE ON FUNCTION baton_commit_position() TO baton_app;   -- journal_position_seq is used only inside it
 ```
 
 `baton_owner`'s credential exists only for the migration job, from the secret manager, never in the server's
@@ -305,7 +329,7 @@ CREATE TABLE invitations (
   org_role    text NOT NULL DEFAULT 'member' CHECK (org_role IN ('admin', 'auditor', 'member')),
   team_id     uuid,
   team_role   text CHECK (team_role IN ('lead', 'member')),
-  invited_by  uuid NOT NULL,
+  invited_by  uuid,                                               -- null only for the bootstrap admin binding (C-BE-09)
   expires_at  timestamptz NOT NULL,
   accepted_at timestamptz,
   member_id   uuid,
@@ -314,7 +338,8 @@ CREATE TABLE invitations (
   FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
   FOREIGN KEY (org_id, invited_by) REFERENCES members (org_id, id),
   CHECK (email IS NOT NULL OR (oidc_issuer IS NOT NULL AND oidc_subject IS NOT NULL)),
-  CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL))
+  CHECK ((oidc_issuer IS NULL) = (oidc_subject IS NULL)),
+  CHECK (invited_by IS NOT NULL OR (oidc_subject IS NOT NULL AND email IS NULL AND org_role = 'admin'))
 );
 CREATE UNIQUE INDEX invitations_open_uq ON invitations (org_id, lower(email)) WHERE accepted_at IS NULL AND email IS NOT NULL;
 
@@ -338,6 +363,7 @@ CREATE TABLE agents (
   service_account_id uuid,
   host_kind          text NOT NULL CHECK (host_kind ~ '^(claude-code|codex|claude-agent-sdk|openai-agents-sdk|direct|unknown|mcp:[A-Za-z0-9._:-]{1,120})$'),
   label              text NOT NULL DEFAULT '' CHECK (char_length(label) <= 80),
+  surfaces           text[] NOT NULL DEFAULT '{}' CHECK (cardinality(surfaces) <= 20),   -- R46.1; capabilities in agent_capabilities
   created_at         timestamptz NOT NULL DEFAULT now(),
   version            integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
@@ -347,6 +373,8 @@ CREATE TABLE agents (
 );
 CREATE UNIQUE INDEX agents_identity_uq ON agents (org_id, coalesce(member_id, service_account_id), host_kind, label);
 
+-- Next release (ADR 0041): runner_environments, runner_member_subjects, runner_token_uses and
+-- baton_runner_environments_for_issuer are not created by v1 migrations; no individual plan issues a runner identity.
 CREATE TABLE runner_environments (          -- R38.8: cloud environments an admin mapped to the organization
   org_id          uuid NOT NULL REFERENCES organizations (id),
   id              uuid NOT NULL,
@@ -597,11 +625,24 @@ CREATE INDEX texts_author_ix ON texts (org_id, author_member_id) WHERE erased_at
 CREATE TABLE sources (
   org_id         uuid NOT NULL REFERENCES organizations (id),
   id             uuid NOT NULL,
-  kind           text NOT NULL CHECK (kind IN ('git', 'documents')),
-  normalized_url text NOT NULL CHECK (char_length(normalized_url) BETWEEN 3 AND 2048),  -- R2.2 / R3.4 form
+  kind           text NOT NULL CHECK (kind IN ('git', 'documents', 'folder', 'dataset', 'corpus', 'uri')),   -- R42.1
+  normalized_url text NOT NULL CHECK (char_length(normalized_url) BETWEEN 3 AND 2048),  -- R2.2 / R3.4 form; folder and
+                                                -- corpus: urn:baton:folder:<name>, urn:baton:corpus:<name>;
+                                                -- dataset: <namespace>/<name> (OpenLineage)
   display_url    text NOT NULL,
+  provider       text NOT NULL DEFAULT 'other' CHECK (provider IN ('git', 'sharepoint', 'onedrive', 'google_drive',
+                   'confluence', 'notion', 'web', 'local', 's3', 'gcs', 'azure_blob', 'postgresql', 'bigquery',
+                   'snowflake', 'file', 'other')),
+  path_case      text NOT NULL DEFAULT 'sensitive' CHECK (path_case IN ('sensitive', 'insensitive')),   -- ADR 0031
+  base_uri       text CHECK (char_length(base_uri) BETWEEN 3 AND 2048),   -- folder: the library it syncs (D75)
+  base_source_id uuid,                          -- folder: the documents source of base_uri, when registered
+  corpus_version integer CHECK (corpus_version >= 1),                      -- corpus: current version (R42.4)
   created_at     timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (org_id, id)
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, base_source_id) REFERENCES sources (org_id, id),
+  CHECK ((kind = 'corpus') = (corpus_version IS NOT NULL)),
+  CHECK (base_uri IS NULL OR kind = 'folder'),
+  CHECK (normalized_url !~ '^[a-z][a-z0-9+.-]*://[^/@]*@')  -- no userinfo; token-like query parameters are refused by the API (R42.5)
 );
 CREATE UNIQUE INDEX sources_url_uq ON sources (org_id, kind, normalized_url);
 
@@ -789,8 +830,11 @@ the DDL of this page applies top to bottom.
 CREATE TABLE work_items (
   org_id              uuid NOT NULL REFERENCES organizations (id),
   id                  uuid NOT NULL,
-  human_id            text NOT NULL CHECK (human_id ~ '^[TFBS]-[0-9a-z]{12,13}$'),
-  type                text NOT NULL CHECK (type IN ('task', 'feature', 'bug', 'spike')),
+  human_id            text NOT NULL CHECK (human_id ~ '^[A-Z]{1,3}-[0-9a-z]{12,13}$'),   -- the type's prefix (ADR 0033)
+  type                text NOT NULL,                 -- item_types.key
+  template_ref        text NOT NULL CHECK (template_ref ~ '^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$'),
+  fields              jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(fields) = 'object' AND pg_column_size(fields) <= 16384),
+                                                     -- typed field values, validated against template_ref; free text by text id
   project_id          uuid,
   initiative_id       uuid,
   title               text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
@@ -825,6 +869,8 @@ CREATE TABLE work_items (
   FOREIGN KEY (org_id, assignee_team_id) REFERENCES teams (org_id, id),
   FOREIGN KEY (org_id, assignee_agent_id) REFERENCES agents (org_id, id),
   FOREIGN KEY (org_id, closed_by_member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, type) REFERENCES item_types (org_id, key),
+  FOREIGN KEY (org_id, template_ref) REFERENCES schema_documents (org_id, ref),
   CHECK (project_id IS NOT NULL OR initiative_id IS NOT NULL),
   CHECK ((state IN ('done', 'canceled')) = (closed_at IS NOT NULL)),
   CHECK (closed_by_member_id IS NULL OR state IN ('done', 'canceled')),
@@ -1125,9 +1171,16 @@ CREATE TABLE progress_runs (
   ended_at        timestamptz,
   end_reason_text_id uuid,
   actual_active_minutes numeric(10, 1),
+  playbook_ref    text,                          -- the pinned playbook version (R49.2); null without a playbook
+  playbook_digest bytea CHECK (octet_length(playbook_digest) = 32),
+  item_id         uuid,                          -- the work item the run serves
+  inputs          jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (pg_column_size(inputs) <= 16384),   -- ids and text ids only
   version         integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, session_id) REFERENCES sessions (org_id, id),
+  FOREIGN KEY (org_id, playbook_ref) REFERENCES schema_documents (org_id, ref),
+  FOREIGN KEY (org_id, item_id) REFERENCES work_items (org_id, id),
+  CHECK ((playbook_ref IS NULL) = (playbook_digest IS NULL)),
   CHECK ((state = 'done') = (ended_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX progress_runs_live_uq ON progress_runs (org_id, session_id) WHERE state IN ('running', 'blocked');
@@ -1149,6 +1202,12 @@ CREATE TABLE run_steps (
   evidence        jsonb,                          -- {"glyph": "✓|⚠|✗", "text_id": "...", "result_ids": [...]}
   skip_reason_text_id uuid,
   needs_recheck   boolean NOT NULL DEFAULT false,
+  definition_key  text CHECK (definition_key ~ '^[a-z][a-z0-9-]{0,39}$'),   -- the playbook step it instantiates
+  instance        integer CHECK (instance BETWEEN 1 AND 500),                -- instances many
+  performer       jsonb,                                                     -- {"role": …} or {"capability": …}
+  optional        boolean NOT NULL DEFAULT false,
+  outcome         text CHECK (outcome ~ '^[a-z][a-z0-9_]{0,39}$'),            -- the outcome it closed with
+  session_id      uuid,                                                      -- the session running it, for resumption
   started_at      timestamptz,
   closed_at       timestamptz,
   active_minutes  numeric(10, 1),
@@ -1156,8 +1215,11 @@ CREATE TABLE run_steps (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, run_id) REFERENCES progress_runs (org_id, id),
   UNIQUE (org_id, run_id, number),
-  CHECK (state NOT IN ('done') OR evidence IS NOT NULL)
+  UNIQUE (org_id, run_id, definition_key, instance),
+  CHECK (state NOT IN ('done') OR evidence IS NOT NULL),
+  CHECK (outcome IS NULL OR state IN ('done', 'skipped'))
 );
+CREATE INDEX run_steps_session_ix ON run_steps (org_id, session_id) WHERE state = 'running';   -- unverified at session end
 
 CREATE TABLE step_dependencies (
   org_id     uuid NOT NULL,
@@ -1232,12 +1294,14 @@ CREATE INDEX client_events_age_ix ON client_events (received_at);          -- 30
 CREATE TABLE claims (
   org_id             uuid NOT NULL REFERENCES organizations (id),
   id                 uuid NOT NULL,
-  kind               text NOT NULL CHECK (kind IN ('path', 'doc', 'named', 'item', 'activity')),
+  kind               text NOT NULL CHECK (kind IN ('path', 'doc', 'doc_part', 'dataset', 'named', 'item', 'activity')),
   scope              text NOT NULL,                       -- claims.md "Scopes and lock keys"
   scope_key          bigint NOT NULL,                     -- hashtextextended('baton:claim-scope:'||org||':'||scope, 0)
   project_id         uuid,                                -- the project whose policy and visibility apply
-  lease_class        text NOT NULL CHECK (lease_class IN ('session', 'member', 'parked')),
+  lease_class        text NOT NULL CHECK (lease_class IN ('session', 'member', 'parked', 'connector')),
       -- parked: a session-bound claim of an accepted handoff whose receiver had no eligible session (claims.md P10)
+      -- connector: a claim that is not a git path, held by a connector session, with its own lease_end (ADR 0040)
+  enforcement        text NOT NULL DEFAULT 'enforced' CHECK (enforcement IN ('enforced', 'advisory')),   -- D90
   holder_session_id  uuid,                                -- session-bound holder; for locks, the starting session; null when parked
   holder_member_id   uuid,                                -- the member (always set except service-account sessions)
   holder_service_account_id uuid,
@@ -1247,7 +1311,14 @@ CREATE TABLE claims (
   source_id          uuid,                                -- kind 'path'
   branch_scope       text NOT NULL DEFAULT '**',          -- kind 'path'
   branch_key         text NOT NULL DEFAULT '**',
-  doc_uri            text,                                -- kind 'doc', normalized
+  doc_uri            text,                                -- kind 'doc' and 'doc_part': normalized URI or provider id key
+  part_scheme        text CHECK (part_scheme IN ('heading', 'content_control', 'bookmark', 'sheet', 'range', 'named_range',
+                       'slide', 'page', 'block', 'text_quote')),                    -- kind 'doc_part' (claims.md)
+  part_value         text CHECK (char_length(part_value) BETWEEN 1 AND 600),         -- canonical part value
+  part_label         text CHECK (char_length(part_label) <= 200),
+  dataset_namespace  text CHECK (char_length(dataset_namespace) BETWEEN 1 AND 300),  -- kind 'dataset'
+  dataset_name       text COLLATE "C" CHECK (char_length(dataset_name) BETWEEN 1 AND 1000),
+  partition          jsonb CHECK (partition IS NULL OR jsonb_typeof(partition) = 'array'),   -- [[key, value], …] sorted by key
   named_key          text CHECK (char_length(named_key) BETWEEN 3 AND 200),  -- kind 'named': 'kind:name'
   item_id            uuid,                                -- kind 'item'
   activity_id        uuid,                                -- kind 'activity'
@@ -1289,6 +1360,12 @@ CREATE TABLE claims (
   CHECK (parked_from_handoff_id IS NULL OR lease_class = 'parked'),
   CHECK (kind <> 'path' OR source_id IS NOT NULL),
   CHECK (kind <> 'doc' OR doc_uri IS NOT NULL),
+  CHECK (kind <> 'doc_part' OR (doc_uri IS NOT NULL AND part_scheme IS NOT NULL AND part_value IS NOT NULL)),
+  CHECK ((part_scheme IS NULL) = (kind <> 'doc_part')),
+  CHECK (kind <> 'dataset' OR (dataset_namespace IS NOT NULL AND dataset_name IS NOT NULL)),
+  CHECK (lease_class <> 'connector' OR (holder_session_id IS NOT NULL AND lease_end IS NOT NULL AND hold_until IS NOT NULL
+         AND kind <> 'item' AND carried_by_handoff_id IS NULL)),
+  CHECK (enforcement = 'advisory' OR kind NOT IN ('doc', 'doc_part', 'dataset')),
   CHECK (kind <> 'named' OR named_key IS NOT NULL),
   CHECK (kind <> 'item' OR item_id IS NOT NULL),
   CHECK (kind <> 'activity' OR activity_id IS NOT NULL),
@@ -1306,7 +1383,10 @@ CREATE INDEX claims_parked_member_ix ON claims (org_id, holder_member_id, projec
   WHERE state = 'granted' AND lease_class = 'parked';                                                            -- adoption (P16)
 CREATE INDEX claims_wait_due_ix ON claims (wait_until) WHERE state = 'waiting';
 CREATE INDEX claims_carried_ix ON claims (org_id, carried_by_handoff_id) WHERE carried_by_handoff_id IS NOT NULL;
-CREATE INDEX claims_doc_ix ON claims (org_id, doc_uri text_pattern_ops) WHERE kind = 'doc' AND state IN ('granted', 'waiting');
+CREATE INDEX claims_doc_ix ON claims (org_id, doc_uri text_pattern_ops) WHERE kind IN ('doc', 'doc_part') AND state IN ('granted', 'waiting');
+CREATE INDEX claims_dataset_ix ON claims (org_id, dataset_namespace, dataset_name text_pattern_ops)
+  WHERE kind = 'dataset' AND state IN ('granted', 'waiting');
+CREATE INDEX claims_connector_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'connector';   -- sweeper
 CREATE INDEX claims_item_ix ON claims (org_id, item_id) WHERE kind = 'item' AND state IN ('granted', 'waiting');
 CREATE INDEX claims_ended_ix ON claims (ended_at) WHERE ended_at IS NOT NULL;      -- 30-day cleanup
 
@@ -1345,10 +1425,13 @@ btree serve both the equality lookup (`= ANY(ancestors)`) and the range scan (`>
 CREATE TABLE results (
   org_id        uuid NOT NULL,
   id            uuid NOT NULL,
-  kind          text NOT NULL CHECK (kind IN ('commit', 'pull_request', 'ci_run', 'release_tag', 'deployment', 'document_version', 'file', 'test_report')),
+  kind          text NOT NULL CHECK (kind ~ '^[a-z][a-z0-9_]{0,39}$'),   -- a result kind key (ADR 0032)
+  kind_ref      text NOT NULL,                  -- the registry version its details follow
   natural_key   text NOT NULL CHECK (char_length(natural_key) <= 600),
       -- commit:<source uuid>:<sha> · pr:<url> · ci:<system>:<run id> · tag:<source uuid>:<tag> · deploy:<env>:<version>:<time>
       -- docv:<uri>#<version id> · file:<source uuid>:<path>:<content hash> · test:<digest>
+      -- dsv:<namespace>/<name>@<tool>:<ref> · ana:<method sha256>:<output digest> · report: and deck: like docv
+      -- finding:, decision: and kinds without a template: the result's own id
   source        text NOT NULL CHECK (source IN ('observed', 'reported')),
   state         text NOT NULL DEFAULT 'recorded' CHECK (state IN ('recorded', 'passed', 'partial', 'failed', 'approved', 'rejected', 'superseded')),
   project_id    uuid,
@@ -1369,7 +1452,8 @@ CREATE TABLE results (
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
   FOREIGN KEY (org_id, activity_id) REFERENCES activities (org_id, id),
   FOREIGN KEY (org_id, item_id) REFERENCES work_items (org_id, id),
-  FOREIGN KEY (org_id, session_id) REFERENCES sessions (org_id, id)
+  FOREIGN KEY (org_id, session_id) REFERENCES sessions (org_id, id),
+  FOREIGN KEY (org_id, kind_ref) REFERENCES schema_documents (org_id, ref)
 );
 CREATE UNIQUE INDEX results_natural_uq ON results (org_id, natural_key) WHERE state <> 'superseded';
 CREATE INDEX results_activity_ix ON results (org_id, activity_id) WHERE activity_id IS NOT NULL;
@@ -1381,16 +1465,22 @@ CREATE TABLE checks (
   org_id        uuid NOT NULL,
   id            uuid NOT NULL,
   result_id     uuid NOT NULL,
-  command_safe  text NOT NULL CHECK (char_length(command_safe) <= 300),   -- R33.3 safe words
+  kind          text NOT NULL DEFAULT 'tests' CHECK (kind ~ '^[a-z][a-z0-9_]{0,39}$'),   -- check kind key (R44.3)
+  kind_ref      text NOT NULL,
+  command_safe  text NOT NULL CHECK (char_length(command_safe) <= 300),   -- R33.3 safe words; the kind key for non-command kinds
+  evidence      jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (pg_column_size(evidence) <= 32768),  -- validated by kind_ref; no contents
+  independent   boolean NOT NULL,               -- runner is not the producing member and session (ADR 0032)
   outcome       text NOT NULL CHECK (outcome IN ('passed', 'partial', 'failed')),
   output_sha256 bytea CHECK (octet_length(output_sha256) = 32),
   summary_text_id uuid,
   ran_by_session_id uuid, ran_by_member_id uuid, ran_by_service_account_id uuid,
   ran_at        timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id, id),
-  FOREIGN KEY (org_id, result_id) REFERENCES results (org_id, id)
+  FOREIGN KEY (org_id, result_id) REFERENCES results (org_id, id),
+  FOREIGN KEY (org_id, kind_ref) REFERENCES schema_documents (org_id, ref)
 );
 CREATE INDEX checks_result_ix ON checks (org_id, result_id, ran_at DESC);
+CREATE INDEX checks_kind_ix ON checks (org_id, result_id, kind, ran_at DESC);
 
 CREATE TABLE approvals (
   org_id             uuid NOT NULL,
@@ -1674,7 +1764,8 @@ CREATE TABLE journal_entries (
   subject_type        text NOT NULL,
   subject_id          text NOT NULL CHECK (char_length(subject_id) <= 600),
   project_id          uuid,
-  trust               text NOT NULL CHECK (trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console', 'mcp_device', 'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
+  trust               text NOT NULL CHECK (trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console', 'mcp_device', 'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported', 'device_watch')),
+  txn_id              uuid NOT NULL,                 -- the writing transaction (baton.txn); its position is journal_transactions'
   member_id           uuid,
   agent_id            uuid,
   device_id           uuid,
@@ -1709,6 +1800,7 @@ CREATE INDEX journal_entries_device_ix  ON journal_entries (org_id, device_id, r
 CREATE INDEX journal_entries_item_ix    ON journal_entries (org_id, item_id, recorded_at DESC) WHERE item_id IS NOT NULL;
 CREATE INDEX journal_entries_type_ix    ON journal_entries (org_id, type, recorded_at DESC);
 CREATE INDEX journal_entries_time_brin  ON journal_entries USING brin (recorded_at);
+CREATE INDEX journal_entries_txn_ix     ON journal_entries (org_id, txn_id);
 
 CREATE TABLE journal_paths (                 -- one row per path an entry names, for queries by path (R9.6, AC-48)
   org_id      uuid NOT NULL,
@@ -1980,6 +2072,365 @@ validates its arguments, returns the minimum, and is granted only as the table s
 | `journal_entries_chain_guard()` | `baton_owner`, definer trigger | — | Moves the head by compare-and-swap | trigger only |
 | `journal_heads_guard()`, `baton_reject_mutation()`, `baton_reject_truncate()`, `texts_immutable()`, `claim_patterns_live_on_insert()`, `claim_patterns_follow_state()` | invoker triggers | — | Run as the caller, so the guards see the real `current_user` | trigger only |
 
+## Multipurpose work: documents, corpora, capabilities
+
+Sources of every kind live in `sources` ([Portfolio](#portfolio)); claims on parts and datasets in `claims`
+([Coordination](#coordination)). The tables below hold what the multipurpose design adds
+([ADR 0031](../adr/0031-sources-resources-and-part-claims.md), [ADR 0034](../adr/0034-playbooks-and-procedures.md),
+[ADR 0039](../adr/0039-baton-watch-companion.md)).
+
+```sql
+CREATE TABLE document_aliases (                -- a URI and a provider id that name one document of a source
+  org_id        uuid NOT NULL,
+  id            uuid NOT NULL,                 -- dal_ at the edge
+  source_id     uuid NOT NULL,
+  uri_key       text NOT NULL COLLATE "C" CHECK (char_length(uri_key) BETWEEN 3 AND 2048),   -- normalized, path casefolded when path_case is insensitive
+  provider_id   text NOT NULL CHECK (provider_id ~ '^(sharepoint|onedrive|gdrive|confluence|notion):\S{1,300}$'),
+  reported_by_member_id uuid NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, source_id) REFERENCES sources (org_id, id),
+  FOREIGN KEY (org_id, reported_by_member_id) REFERENCES members (org_id, id)
+);
+CREATE UNIQUE INDEX document_aliases_uri_uq ON document_aliases (org_id, source_id, uri_key);       -- one id per URI: a contradiction is 409 alias-conflict
+CREATE INDEX document_aliases_provider_ix ON document_aliases (org_id, source_id, provider_id);
+
+CREATE TABLE corpus_entries (                  -- R42.4: a versioned list; an entry is never deleted, only ended
+  org_id             uuid NOT NULL,
+  id                 uuid NOT NULL,            -- cpe_ at the edge
+  source_id          uuid NOT NULL,            -- a source of kind corpus
+  uri                text CHECK (char_length(uri) BETWEEN 3 AND 2048),
+  result_id          uuid,                     -- a document version
+  title              text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 300),
+  client_retrieved_at timestamptz NOT NULL,    -- information only (R50.1)
+  added_in_version   integer NOT NULL CHECK (added_in_version >= 1),
+  removed_in_version integer CHECK (removed_in_version > added_in_version),
+  added_by_member_id uuid NOT NULL,
+  added_at           timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, source_id) REFERENCES sources (org_id, id),
+  FOREIGN KEY (org_id, result_id) REFERENCES results (org_id, id),
+  CHECK ((uri IS NULL) <> (result_id IS NULL))
+);
+CREATE INDEX corpus_entries_version_ix ON corpus_entries (org_id, source_id, added_in_version, id);
+-- entries of version v: added_in_version <= v AND (removed_in_version IS NULL OR removed_in_version > v)
+
+CREATE TABLE agent_capabilities (              -- R46.1; capability keys are registry documents of kind capability
+  org_id         uuid NOT NULL,
+  agent_id       uuid NOT NULL,
+  capability     text NOT NULL CHECK (capability ~ '^[a-z][a-z0-9_]{0,39}$'),
+  PRIMARY KEY (org_id, agent_id, capability),
+  FOREIGN KEY (org_id, agent_id) REFERENCES agents (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX agent_capabilities_route_ix ON agent_capabilities (org_id, capability, agent_id);    -- routing (R45.2)
+-- agents.surfaces text[] (R46.1, at most 20 names of R38 and R12.1) is a column of agents; it decides nothing
+
+CREATE TABLE watch_client_events (             -- baton watch idempotency by device and client_seq (ADR 0039)
+  org_id      uuid NOT NULL,
+  device_id   uuid NOT NULL,
+  client_seq  bigint NOT NULL CHECK (client_seq >= 1),
+  received_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, device_id, client_seq),
+  FOREIGN KEY (org_id, device_id) REFERENCES devices (org_id, id)
+);
+CREATE INDEX watch_client_events_age_ix ON watch_client_events (received_at);   -- 30-day cleanup
+```
+
+What baton watch observes is journaled (`watch.observed`, `claim.conflict_observed`, trust `device_watch`) with
+the path in `journal_paths` (role `edited`), so the trace and the journal-by-path queries find it; there is no
+other table for observations. `agents` gains `surfaces text[] NOT NULL DEFAULT '{}' CHECK (cardinality(surfaces) <=
+20)`.
+
+## Schema registry and item types
+
+```sql
+CREATE TABLE schema_documents (                -- R48.3: one row per published version; immutable (ADR 0033)
+  org_id          uuid NOT NULL REFERENCES organizations (id),
+  ref             text NOT NULL CHECK (ref ~ '^(baton|org):[a-z-]+/[a-z][a-z0-9_-]{0,62}@[1-9][0-9]{0,8}$'),
+  namespace       text NOT NULL CHECK (namespace IN ('baton', 'org')),
+  kind            text NOT NULL CHECK (kind IN ('meta', 'item-type', 'playbook', 'result-kind', 'check-kind', 'evidence-kind',
+                    'capability', 'handoff-package', 'briefing', 'journal-payload', 'live-event', 'webhook', 'mcp-tool', 'hook-event')),
+  name            text NOT NULL CHECK (name ~ '^[a-z][a-z0-9_-]{0,62}$'),
+  version         integer NOT NULL CHECK (version >= 1),
+  project_id      uuid,                          -- a project playbook (R45.5)
+  title           text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 200),
+  meta_ref        text,                          -- null for meta-schemas and payload schemas
+  document        jsonb NOT NULL CHECK (pg_column_size(document) <= 65536),
+  digest          bytea NOT NULL CHECK (octet_length(digest) = 32),   -- SHA-256 of RFC 8785 JCS(document)
+  published_at    timestamptz NOT NULL DEFAULT now(),
+  published_by_member_id uuid,                   -- null for the baton namespace
+  reason_text_id  uuid,
+  withdrawn_at    timestamptz,
+  withdrawn_by_ref text,                         -- the fixed version (D82)
+  withdraw_reason_text_id uuid,
+  PRIMARY KEY (org_id, ref),
+  FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
+  FOREIGN KEY (org_id, withdrawn_by_ref) REFERENCES schema_documents (org_id, ref),
+  UNIQUE (org_id, namespace, kind, name, version),
+  CHECK (ref = namespace || ':' || kind || '/' || name || '@' || version),
+  CHECK ((withdrawn_at IS NULL) = (withdrawn_by_ref IS NULL)),
+  CHECK (namespace = 'org' OR (project_id IS NULL AND published_by_member_id IS NULL)),
+  CHECK (project_id IS NULL OR kind = 'playbook')
+);
+CREATE INDEX schema_documents_latest_ix ON schema_documents (org_id, kind, namespace, name, version DESC) WHERE withdrawn_at IS NULL;
+CREATE INDEX schema_documents_project_ix ON schema_documents (org_id, project_id) WHERE project_id IS NOT NULL;
+-- schema_documents_immutable (BEFORE UPDATE, SECURITY INVOKER): only withdrawn_at, withdrawn_by_ref and
+-- withdraw_reason_text_id may change, once, from null; DELETE raises (no retention, no erasure: documents hold no
+-- personal data, and reasons are texts).
+
+CREATE TABLE item_types (                      -- R41.1
+  org_id        uuid NOT NULL REFERENCES organizations (id),
+  key           text NOT NULL CHECK (key ~ '^[a-z][a-z0-9-]{0,39}$'),
+  name          text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  prefix        text NOT NULL CHECK (prefix ~ '^[A-Z]{1,3}$' AND prefix NOT IN ('P', 'L', 'D', 'E', 'M', 'R', 'AC', 'EC', 'UC', 'OQ', 'NFR', 'PO')),
+  built_in      boolean NOT NULL,
+  hidden        boolean NOT NULL DEFAULT false,
+  template_ref  text NOT NULL,                   -- the current template version
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  version       integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  PRIMARY KEY (org_id, key),
+  FOREIGN KEY (org_id, template_ref) REFERENCES schema_documents (org_id, ref)
+);
+CREATE UNIQUE INDEX item_types_prefix_uq ON item_types (org_id, prefix);
+-- built_in rows keep their prefix: item_types_prefix_fixed (BEFORE UPDATE) raises on a changed prefix
+```
+
+At start the server loads the `baton` namespace (the files under `contracts/schemas/` and `contracts/playbooks/`,
+plus the payload schemas it builds from the contracts) into `schema_documents` of each organization: an insert of
+each missing reference, never an update, so a release that changes a document ships it as a new version. The eleven
+built-in item types are seeded with the organization; the devkit importer maps devkit's four types to them with
+their prefixes unchanged (R41.7). Compiled validators are cached per reference on each replica; a reference never
+changes, so the cache needs no invalidation ([ADR 0038](../adr/0038-performance-budgets-and-caches.md)).
+
+## Playbook runs and checkpoints
+
+`progress_runs` and `run_steps` ([Execution](#execution)) carry the pinned playbook and each step's definition.
+
+```sql
+CREATE TABLE run_step_checkpoints (            -- R52.7, ADR 0037
+  org_id        uuid NOT NULL,
+  id            uuid NOT NULL,                 -- scp_ at the edge
+  run_id        uuid,
+  step_id       uuid,
+  activity_id   uuid,
+  cause         text NOT NULL CHECK (cause IN ('note', 'result', 'claim', 'resume_note', 'session_ended')),
+  note_text_id  uuid,                          -- the resume note (up to 2,000 characters)
+  result_ids    uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(result_ids) <= 200),
+  claim_ids     uuid[] NOT NULL DEFAULT '{}' CHECK (cardinality(claim_ids) <= 200),
+  session_id    uuid,
+  recorded_at   timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, run_id) REFERENCES progress_runs (org_id, id),
+  FOREIGN KEY (org_id, step_id) REFERENCES run_steps (org_id, id),
+  FOREIGN KEY (org_id, activity_id) REFERENCES activities (org_id, id),
+  CHECK ((step_id IS NULL) <> (activity_id IS NULL)),
+  CHECK ((step_id IS NULL) = (run_id IS NULL))
+);
+CREATE INDEX run_step_checkpoints_step_ix ON run_step_checkpoints (org_id, step_id, recorded_at DESC, id) WHERE step_id IS NOT NULL;
+CREATE INDEX run_step_checkpoints_activity_ix ON run_step_checkpoints (org_id, activity_id, recorded_at DESC, id) WHERE activity_id IS NOT NULL;
+```
+
+Checkpoints are insert-only. `claim_ids` and `result_ids` reference rows that retention may delete (claims after
+30 days), so they are plain arrays, one of the listed exceptions of [Conventions](#conventions). When the session of
+a running step ends, the session end batch (claims.md P13) sets the step `unverified`, writes a checkpoint with
+cause `session_ended`, and journals `step.unverified`, in the same transaction.
+
+## Findings and citations
+
+```sql
+CREATE TABLE findings (                        -- R44.1; the result row (kind finding) holds attribution and state
+  org_id            uuid NOT NULL,
+  result_id         uuid NOT NULL,
+  statement_text_id uuid NOT NULL,             -- up to 2,000 characters, erasable
+  confidence        text CHECK (confidence IN ('low', 'medium', 'high')),
+  topic             text CHECK (topic ~ '^(question|topic):.{1,159}$'),
+  project_id        uuid,
+  PRIMARY KEY (org_id, result_id),
+  FOREIGN KEY (org_id, result_id) REFERENCES results (org_id, id),
+  FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id)
+);
+CREATE INDEX findings_topic_ix ON findings (org_id, project_id, topic) WHERE topic IS NOT NULL;
+
+CREATE TABLE citations (                       -- R44.1, ADR 0032; ordinal is the order given
+  org_id              uuid NOT NULL,
+  id                  uuid NOT NULL,           -- cit_ at the edge
+  finding_result_id   uuid NOT NULL,
+  ordinal             smallint NOT NULL CHECK (ordinal BETWEEN 1 AND 50),
+  target_uri          text CHECK (char_length(target_uri) BETWEEN 3 AND 2048),
+  target_key          text COLLATE "C" NOT NULL,   -- normalized URI, 'doi:<doi>' or 'result:<uuid>': the trace up from a source (R44.6)
+  doi                 text CHECK (doi ~ '^10\.[0-9]{4,9}/\S{1,300}$'),
+  target_result_id    uuid,
+  part                jsonb,                   -- a PartSelector of the cited document
+  client_retrieved_at timestamptz NOT NULL,    -- information only (D87, R50.1)
+  etag                text CHECK (char_length(etag) <= 300),
+  last_modified       text CHECK (char_length(last_modified) <= 100),
+  exact_text_id       uuid,                    -- the quote (at most 500 characters), erasable (D89); null with store_quotes off
+  prefix_text_id      uuid,
+  suffix_text_id      uuid,
+  quote_sha256        bytea NOT NULL CHECK (octet_length(quote_sha256) = 32),   -- server-computed, quote-normalization-v1
+  archive_url         text CHECK (char_length(archive_url) <= 2048),
+  client_archive_at   timestamptz,
+  latest_outcome      text CHECK (latest_outcome IN ('unchanged', 'changed', 'gone', 'unreachable')),
+  latest_check_id     uuid,
+  latest_checked_at   timestamptz,
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, finding_result_id) REFERENCES findings (org_id, result_id),
+  FOREIGN KEY (org_id, target_result_id) REFERENCES results (org_id, id),
+  FOREIGN KEY (org_id, latest_check_id) REFERENCES checks (org_id, id),
+  UNIQUE (org_id, finding_result_id, ordinal),
+  CHECK (num_nonnulls(target_uri, doi, target_result_id) = 1)
+);
+CREATE INDEX citations_target_ix ON citations (org_id, target_key, finding_result_id);
+
+CREATE TABLE check_citation_outcomes (         -- R44.4: one row per citation a fact check covered
+  org_id          uuid NOT NULL,
+  check_id        uuid NOT NULL,
+  citation_id     uuid NOT NULL,
+  outcome         text NOT NULL CHECK (outcome IN ('unchanged', 'changed', 'gone', 'unreachable')),
+  observed_sha256 bytea CHECK (octet_length(observed_sha256) = 32),   -- the passage found now, hashed and discarded
+  http_status     smallint CHECK (http_status BETWEEN 100 AND 599),
+  PRIMARY KEY (org_id, check_id, citation_id),
+  FOREIGN KEY (org_id, check_id) REFERENCES checks (org_id, id),
+  FOREIGN KEY (org_id, citation_id) REFERENCES citations (org_id, id)
+);
+```
+
+A fact check updates `citations.latest_*` of each covered citation in its transaction; the marks `source_changed` and
+`source_missing` are read from them, and `input_changed` from the newest `dataset_version` per dataset
+(`results_project_ix` with the details' dataset), both through the trace at read time (R44.4, R44.5). The trace
+edges of a finding (`baton:cites` to each citation, `wasQuotedFrom` from each citation to its target,
+`wasDerivedFrom` from reports to findings) are written by the ledger in the same transaction.
+
+## Journal positions and history tables
+
+The time axis of every `as_of` read ([ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md)).
+
+```sql
+CREATE SEQUENCE journal_position_seq AS bigint START 1 INCREMENT 1 NO CYCLE CACHE 1;
+
+CREATE TABLE journal_transactions (            -- one row per writing transaction, in commit order
+  org_id        uuid NOT NULL,
+  position      bigint NOT NULL,
+  txn_id        uuid NOT NULL,                 -- baton.txn, a UUIDv7 the unit of work sets at BEGIN
+  committed_at  timestamptz NOT NULL,          -- greatest(clock_timestamp(), the previous row's) under the live lock
+  PRIMARY KEY (org_id, position),
+  UNIQUE (org_id, txn_id)
+);
+CREATE INDEX journal_transactions_time_ix ON journal_transactions (org_id, committed_at, position);
+
+CREATE FUNCTION baton_commit_position() RETURNS bigint
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = baton, pg_catalog, pg_temp AS $$
+DECLARE p bigint; t uuid := nullif(current_setting('baton.txn', true), '')::uuid; last_at timestamptz;
+BEGIN
+  IF current_setting('baton.position', true) IS NOT NULL AND current_setting('baton.position', true) <> '' THEN
+    RETURN current_setting('baton.position')::bigint;           -- once per transaction
+  END IF;
+  IF t IS NULL THEN RAISE EXCEPTION 'baton.txn is not set' USING ERRCODE = 'BT001'; END IF;
+  IF clock_timestamp() - now() > interval '30 seconds' THEN
+    RAISE EXCEPTION 'transaction older than 30 seconds' USING ERRCODE = 'BT002';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM journal_entries WHERE org_id = current_setting('baton.org_id')::uuid AND txn_id = t) THEN
+    RAISE EXCEPTION 'a state change without a journal entry' USING ERRCODE = 'BT003';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('baton:live', 0));   -- the live lock (ADR 0007), held to COMMIT
+  p := nextval('journal_position_seq');
+  SELECT committed_at INTO last_at FROM journal_transactions ORDER BY position DESC LIMIT 1;
+  INSERT INTO journal_transactions (org_id, position, txn_id, committed_at)
+  VALUES (current_setting('baton.org_id')::uuid, p, t, greatest(clock_timestamp(), coalesce(last_at, '-infinity')));
+  PERFORM set_config('baton.position', p::text, true);
+  RETURN p;
+END $$;
+```
+
+The journal adapter calls `baton_commit_position()` right after it appends the transaction's entries, and the live
+event writer runs after it under the same lock; the function is idempotent within the transaction. `baton_owner`
+owns it, `baton_app` may execute it, and `journal_transactions` is insert-only for `baton_app` with the journal's
+mutation guards. The role setting `transaction_timeout = '30s'` (PostgreSQL 17) backs the 30-second check. A
+checkpoint body names the position of its last entry (`last_position`, events.md), so positions of checkpointed
+entries are covered by the external sink.
+
+**History tables.** Every tracked table `t` gets, by one migration helper `baton_track_history('t', excluded)`:
+
+1. two columns on `t`: `sys_from_txn uuid NOT NULL` and `sys_from_at timestamptz NOT NULL`;
+2. `t_history`, with every column of `t` (types only, no constraints but `NOT NULL` on the key) plus `sys_to_txn uuid
+   NOT NULL` and `sys_to_at timestamptz NOT NULL`, `PARTITION BY RANGE (sys_to_at)` in monthly partitions that
+   `baton_journal_ensure_partitions` creates with the journal's, and a primary key `(org_id, id, sys_to_at, sys_from_txn)`
+   (or the table's own key columns in place of `id`);
+3. `t_history_stamp` (`BEFORE INSERT OR UPDATE`, `SECURITY INVOKER`): on insert, and on an update that changes a
+   tracked column, set `NEW.sys_from_txn = baton.txn` and `NEW.sys_from_at = now()`; an update that changes only
+   excluded columns keeps the old values;
+4. `t_history_copy` (`AFTER UPDATE OR DELETE`, `SECURITY DEFINER` owned by `baton_owner`, `search_path` ending in
+   `pg_temp`): when a tracked column changed (or on delete), and `OLD.sys_from_txn <> baton.txn` (no zero-length
+   version), insert `OLD.*` with `sys_to_txn = baton.txn` and `sys_to_at = now()` into `t_history`. Skipped while
+   `baton.journal_maintenance` is `on` (erasure and retention rewrite rows themselves);
+5. `t_history_require_position` (`CONSTRAINT TRIGGER … AFTER INSERT OR UPDATE OR DELETE … DEFERRABLE INITIALLY
+   DEFERRED`, once per statement): at commit, raises `BT004` unless `baton.position` is set, so no tracked change
+   commits without its journal entry and its position;
+6. grants: `baton_app` `SELECT, INSERT` on `t_history`, nothing else; `baton_reject_mutation()` and a `BEFORE
+   TRUNCATE` guard on it as on the journal tables; `baton_readonly` `SELECT`.
+
+| Context | Tracked tables | Excluded (volatile, not journaled) columns |
+| --- | --- | --- |
+| Identity | `organizations`, `teams`, `team_members`, `members`, `service_accounts`, `agents`, `agent_capabilities`, `devices`, `delegations`, `tokens` | `devices.last_seen_at`, `tokens.last_used_at`, `tokens.last_used_ip` and every `last_*_at` |
+| Portfolio | `sources`, `projects`, `source_bindings`, `project_grants`, `note_sections`, `initiatives`, `initiative_projects`, `initiative_contracts`, `initiative_risks`, `policies`, `delivery_policies`, `document_aliases`, `corpus_entries`, `schema_documents`, `item_types` | — |
+| Work | `work_items`, `work_item_dependencies`, `labels`, `work_item_labels`, `comments`, `watchers`, `plans` | — |
+| Execution | `sessions`, `lanes`, `activities`, `progress_runs`, `run_steps`, `step_dependencies`, `decisions` | `sessions.last_heartbeat_at`, `last_activity_at`, `lease_end`, `turn_started_at`, `client_seq_high`; `run_steps.active_minutes`; `progress_runs.actual_active_minutes` |
+| Coordination | `claims`, `claim_patterns` | `claim_patterns.live` (follows `claims.state`) |
+| Ledger | `results`, `approvals`, `findings`, `citations` | `citations.latest_outcome`, `latest_check_id`, `latest_checked_at` (derived from checks, which are insert-only) |
+| Handoffs and inbox | `handoffs`, `handoff_items`, `requests` | — |
+| Knowledge | `lessons` | `lessons.last_recalled_at` |
+
+Insert-only tables need no history table: a row exists from its transaction on, so they carry only `sys_from_txn`
+and `sys_from_at`: `plan_revisions`, `plan_anchors`, `checks`, `check_citation_outcomes`, `trace_edges`,
+`run_messages`, `status_blocks`, `session_log_lines`, `mentions`, `run_step_checkpoints`. Not tracked at all:
+`texts` (shared by id, erased in place), the journal tables (the history itself), `live_events`, `session_notices`,
+`idempotency_keys`, `search_documents` (derived), `client_events`, `watch_client_events`, `inbox_items` (personal
+read state), `active_intervals` (closed intervals are the history), `imports`, `import_records`,
+`device_authorizations`, `console_sessions`, `console_login_attempts`, and the next-release runner tables.
+
+**An `as_of` read.** The request resolves `as_of` to a position `P` and its commit time `C` (for a time `T`: `P =
+max(position) WHERE committed_at <= T`), in one `REPEATABLE READ READ ONLY` transaction whose first statement also
+reads the head (`max(position)`) for `Baton-Journal-Position`. Each table is read as the union of its current and its
+history rows valid at `P`, prefiltered by time on btree indexes and decided exactly by position only inside the
+30-second window:
+
+```sql
+-- claims of a project as of P (C = committed_at of P); pos(x) = (SELECT position FROM journal_transactions WHERE org_id = $o AND txn_id = x)
+SELECT … FROM claims c
+ WHERE c.org_id = $o AND c.project_id = $p
+   AND c.sys_from_at <= $C AND (c.sys_from_at <= $C - interval '30 s' OR pos(c.sys_from_txn) <= $P)
+UNION ALL
+SELECT … FROM claims_history h
+ WHERE h.org_id = $o AND h.project_id = $p AND h.sys_to_at > $C - interval '30 s'
+   AND h.sys_from_at <= $C AND (h.sys_from_at <= $C - interval '30 s' OR pos(h.sys_from_txn) <= $P)
+   AND (h.sys_to_at > $C + interval '30 s' OR pos(h.sys_to_txn) > $P)
+ ORDER BY requested_at DESC, id;            -- the declared x-baton-sort
+```
+
+History indexes per table: `(org_id, id, sys_to_at)` for point reads and `(org_id, <the table's main list column>,
+sys_to_at)` for lists (claims and work items by `project_id`, sessions by `project_id` and `member_id`, steps by
+`run_id`, results by `project_id`, handoffs by `project_id`); the state tables gain `(org_id, sys_from_at)` only
+where a list reads without a narrower index. A record with no current row and no history row valid at `P` answers 404
+`did_not_exist_as_of`; `P` below the oldest kept position answers 422 `as-of-before-retention`.
+
+**Retention and erasure of history.** History partitions whose month ends before the journal's retention cutoff
+are dropped with the journal's partitions, and `journal_transactions` rows older than the cutoff are deleted in
+batches; the oldest kept position is `min(position)`. The cleanup that deletes ended claims after 30 days is a
+journaled change (`retention.state_removed`, one entry per batch), so `as_of` before it still finds them in
+`claims_history`. Erasure rewrites, under `baton.journal_maintenance`, the personal columns of the member's rows in
+`members_history` and `devices_history` with the pseudonyms of the state rows, in the same definer function and
+transaction ([Retention, partitions and erasure](#retention-partitions-and-erasure)); free text is shared by text id,
+so an erased text is erased in every version.
+
+## The outbox
+
+Integration events (R52.5, [ADR 0037](../adr/0037-resilience-and-recovery.md)) use pyfly's PostgreSQL outbox in
+schema `pyfly` (`pyfly_outbox_events` and its relay state), created from pyfly's framework metadata like the MCP
+session tables, written in the change's transaction by the `eda` outbox publisher, and delivered at least once by
+its relay; each event's id is the journal entry id. The outbox tables have no `org_id` and no row-level security:
+they hold CloudEvents of journal entries (ids and metadata, the same rule as the journal) and are read only by the
+relay, which runs as `baton_app`. Delivered events are deleted after 7 days.
+
 ## Hot queries and their indexes
 
 Plans measured on PostgreSQL 17.12 as `baton_app`, with the tenant policy on and `baton.org_id` set, by
@@ -2013,6 +2464,14 @@ documents, 438,000 active intervals and 50,000 live events. The performance suit
 | Live stream read | `live_events WHERE org_id = $o AND id > $last ORDER BY id LIMIT 500` | `live_events_pkey` | Index Scan, 0.12 ms |
 | Token resolution | `baton_resolve_token($hash)` | `tokens_hash_uq` | 0.16 ms |
 | Documents claims (kind `doc`) | `doc_uri = ANY($ancestor_uris) OR (doc_uri ~>=~ $folder AND doc_uri ~<~ $folder_next)` | `claims_doc_ix` (`text_pattern_ops`) | Written with the pattern operators, which are leakproof; `LIKE 'prefix%'` is not, and under the tenant policy would not use the index |
+| `as_of` point read (one claim, item, run or handoff) | current row by primary key, else `<t>_history` by `(org_id, id, sys_to_at)` with the 30-second window of [Journal positions and history tables](#journal-positions-and-history-tables) | primary key, `<t>_history` point index | Not yet measured; budget in [overview.md](overview.md#performance-budgets). The performance suite seeds a year of history |
+| `as_of` list (claims or items of a project) | the union of current and history rows valid at `P`, ordered by the declared sort | `claims_project_live_ix` is not usable for terminal claims; `claims_history (org_id, project_id, sys_to_at)` | Not yet measured |
+| Time to position | `journal_transactions WHERE org_id = $o AND committed_at <= $t ORDER BY committed_at DESC, position DESC LIMIT 1` | `journal_transactions_time_ix` | One index probe |
+| Sweeper: connector claims | `claims WHERE … AND state = 'granted' AND lease_class = 'connector' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_connector_due_ix` | Same shape as the parked sweep |
+| Dataset claims | `dataset_namespace = $n AND (dataset_name = ANY($ancestor_names) OR (dataset_name ~>=~ $prefix AND dataset_name ~<~ $prefix_next))` | `claims_dataset_ix` | Pattern operators, as for documents |
+| Routing by capability (R45.2) | `agent_capabilities WHERE org_id = $o AND capability = $c` joined to live sessions of the project | `agent_capabilities_route_ix` | Not yet measured |
+| Registry lookup | `schema_documents WHERE org_id = $o AND ref = $r` (validators cached per replica) | primary key | One probe per reference per replica |
+| Findings citing a source | `citations WHERE org_id = $o AND target_key = $k` | `citations_target_ix` | Not yet measured |
 | Retention cleanups | `DELETE … WHERE <age column> < $cutoff` in batches | `claims_ended_ix`, `live_events_age_ix`, `idempotency_keys_age_ix`, `session_notices_age_ix`, `client_events_age_ix`, `active_intervals_age_ix` | Index Scans; before the last three indexes existed, their cleanups were Seq Scans |
 
 ## Transactions per command
@@ -2027,6 +2486,9 @@ journal heads (ascending chain id), the live lock last. Two rules make that orde
   updates the session row: on PostgreSQL 17, a grant holding a scope lock and waiting for the holder's session row
   (P1 step 7), and an end holding that session row and waiting for the same scope lock, deadlocked (`40P01`) on the
   first try. With the scope locks first, the two serialize on the scope lock instead.
+- **The journal position is the last step.** After the journal entries, `baton_commit_position()` takes the live
+  lock, allocates the position and records `journal_transactions`; the live events follow under the same lock, then
+  COMMIT, when the deferred history checks run ([ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md)).
 - **No claim row changes outside its scope lock.** The heartbeat changes only the session row; renewing a member's
   work item locks happens after it, under each lock's `item:` scope (claims.md P4), so a heartbeat never holds a
   session row while it waits for a claim row that a grant holds.
@@ -2088,7 +2550,11 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `live_events` | 2 hours | Every minute |
 | `session_notices` | 7 days | Daily, through `session_notices_age_ix` |
 | `idempotency_keys` | 24 hours | Every 10 minutes |
-| `client_events` | 30 days | Daily, through `client_events_age_ix` |
+| `client_events`, `watch_client_events` | 30 days | Daily, through their `*_age_ix` |
+| `*_history` partitions, `journal_transactions` | Same as the journal; legal hold stops removal | Daily: drop history partitions whose month ends before the cutoff; delete `journal_transactions` older than the cutoff in batches of 5,000 |
+| `pyfly_outbox_*` (delivered) | 7 days | pyfly's relay cleanup |
+| `schema_documents` | Kept as long as the organization exists (immutable) | — |
+| `findings`, `citations`, `check_citation_outcomes`, `run_step_checkpoints` | With their results and runs (never deleted in v1); quotes and notes are erasable texts | Erasure |
 | `sessions` | Heartbeat history is never stored (only `last_heartbeat_at`). Ended sessions are not deleted in v1: results, runs, lanes and status blocks keep restricting foreign keys to them, and erasure pseudonymizes what names a person | — |
 | `active_intervals` | Same as the journal | Daily, through `active_intervals_age_ix` |
 | `device_authorizations` | 1 day after expiry | Hourly |
@@ -2105,6 +2571,10 @@ UPDATE members SET display_name = 'former member ' || n, email = NULL, oidc_issu
        placeholder_identity = CASE WHEN kind = 'placeholder' THEN 'erased:' || n END
  WHERE org_id = $o AND id = $m;           -- n from organizations.pseudonym_counter, incremented in the same transaction
 UPDATE devices SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
+-- history (ADR 0036), with baton.journal_maintenance on so no new history row is written for the rewrite:
+UPDATE members_history SET display_name = 'former member ' || n, email = NULL, oidc_issuer = NULL, oidc_subject = NULL,
+       placeholder_identity = NULL WHERE org_id = $o AND id = $m;
+UPDATE devices_history SET name = 'former device ' || k WHERE org_id = $o AND member_id = $m;
 UPDATE texts SET body = NULL, salt = NULL, erased_at = now() WHERE org_id = $o AND author_member_id = $m AND erased_at IS NULL;
 DELETE FROM search_documents WHERE org_id = $o AND author_member_id = $m;
 DELETE FROM invitations WHERE org_id = $o AND (member_id = $m OR lower(email) = lower(<the member's email>));
@@ -2180,6 +2650,34 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: multipurpose work, the registry, time travel, resilience
+
+For R41 to R53 ([ADR 0031](../adr/0031-sources-resources-and-part-claims.md) to
+[ADR 0041](../adr/0041-runner-identity-leaves-v1.md)).
+
+- **Added:** [Journal positions and history tables](#journal-positions-and-history-tables): `journal_position_seq`,
+  `journal_transactions`, `baton_commit_position()` under the live lock, `journal_entries.txn_id`, the history helper
+  with its stamp, copy and deferred position triggers, the tracked tables and their excluded columns, the `as_of`
+  query shape, history grants, retention and erasure; `transaction_timeout = '30s'` for `baton_app`.
+- **Added:** `schema_documents` (immutable, withdrawn only with a fix) and `item_types`; `work_items.type` becomes a
+  type key with `template_ref` and `fields`, and `human_id` takes 1 to 3 capital letters.
+- **Added:** source kinds folder, dataset, corpus and uri with `provider`, `path_case`, `base_uri`; `document_aliases`,
+  `corpus_entries`, `agent_capabilities`, `agents.surfaces`, `watch_client_events`.
+- **Added:** claim kinds `doc_part` and `dataset` with their columns, checks and indexes; lease class `connector`
+  (ADR 0040) with its sweep index; `claims.enforcement`.
+- **Added:** `results.kind_ref` (kinds by registry), `checks.kind`, `kind_ref`, `evidence`, `independent`;
+  `findings`, `citations`, `check_citation_outcomes`.
+- **Added:** `progress_runs.playbook_ref`, `playbook_digest`, `item_id`, `inputs`; `run_steps.definition_key`,
+  `instance`, `performer`, `optional`, `outcome`, `session_id`; `run_step_checkpoints`.
+- **Added:** the pyfly outbox in v1; retention rows for history, positions, watch idempotency and the outbox; hot
+  queries for `as_of`, positions, connector sweeps, dataset claims, routing, the registry and citations.
+- **Changed:** the runner tables are next release (ADR 0041); trust `device_watch` joins the journal's values.
+- **Added:** the attribution columns convention: records that answer an `Attribution` store it whole (the Senior
+  engineer's finding).
+- **Fixed:** `invitations.invited_by` is null only for the bootstrap admin binding (issuer and subject, no email, role
+  admin), so `baton-server bootstrap` can insert it before any member exists (C-BE-09; the Security engineer's and
+  the Database engineer's finding).
 
 ### 2026-12-21: parked claims, the console flows and implementers' points
 

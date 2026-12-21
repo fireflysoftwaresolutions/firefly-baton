@@ -1,0 +1,37 @@
+{
+  "ref": "baton:result-kind/deployment@1",
+  "kind": "result-kind",
+  "name": "deployment",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Deployment",
+  "description": "A deployment to an environment (R33.1).",
+  "key": "deployment",
+  "natural_key": "deploy:{environment}:{deploy_version}:{deployed_at}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "environment": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "deploy_version": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "deployed_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "environment",
+      "deploy_version",
+      "deployed_at"
+    ],
+    "additionalProperties": false
+  }
+}

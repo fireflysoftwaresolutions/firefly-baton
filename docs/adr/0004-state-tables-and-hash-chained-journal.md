@@ -69,3 +69,9 @@ canonical form (`pyfly-json-v1`) is explicitly not RFC 8785.
   the checkpoints so an auditor can verify offline (UC-14).
 - An operator with database owner rights can still rewrite everything except the external checkpoint sink; that is
   why the sink must have separate custody, and why signing comes before the first outside organization.
+
+> **Amended by [ADR 0035](0035-determinism-and-state-verification.md)** (2026-12-21): entries of claims, work items, handoffs and runs carry `after`, the verified fields, and `baton verify state` compares the state with the journal's fold.
+>
+> **Amended by [ADR 0036](0036-time-travel-with-history-tables-and-journal-positions.md)** (2026-12-21): every writing transaction gets a journal position under the live lock; entries record their `txn_id` outside the hashed content; history tables keep every past version.
+>
+> **Amended by [ADR 0037](0037-resilience-and-recovery.md)** (2026-12-21): the outbox for integration events is in v1.

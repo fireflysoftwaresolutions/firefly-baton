@@ -56,3 +56,9 @@ send headers.
 
 > **Amended by [ADR 0024](0024-agent-held-tokens-and-step-up.md)** (2026-12-21): token-issuing operations store no
 > secret, and their replay re-issues the token (D54).
+>
+> **Amended by [ADR 0033](0033-schema-registry-and-versioned-definitions.md)** (2026-12-21): writes name the registry version they follow.
+>
+> **Amended by [ADR 0035](0035-determinism-and-state-verification.md)** (2026-12-21): every list declares its sort keys (`x-baton-sort`); operations without an idempotency key say why (`x-baton-idempotency`).
+>
+> **Amended by [ADR 0036](0036-time-travel-with-history-tables-and-journal-positions.md)** (2026-12-21): every read takes `as_of` and answers `Baton-Journal-Position`; `Baton-Min-Position` reads one's own write.

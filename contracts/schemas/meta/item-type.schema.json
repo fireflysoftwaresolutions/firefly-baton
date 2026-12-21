@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baton.firefly.dev/schemas/meta/item-type/1",
+  "title": "Work item type and its template",
+  "description": "A work item type an organization configures (R41): its id prefix, typed fields, description sections, done-when criteria, required checks and approvals, expected result kinds and its procedure.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/envelope"
+    }
+  ],
+  "properties": {
+    "ref": true,
+    "kind": {
+      "const": "item-type"
+    },
+    "name": true,
+    "version": true,
+    "meta": {
+      "const": "baton:meta/item-type@1"
+    },
+    "title": true,
+    "description": true,
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "prefix": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}$",
+      "not": {
+        "enum": [
+          "P",
+          "L",
+          "D",
+          "E",
+          "M",
+          "R",
+          "AC",
+          "EC",
+          "UC",
+          "OQ",
+          "NFR",
+          "PO"
+        ]
+      }
+    },
+    "built_in": {
+      "type": "boolean"
+    },
+    "fields": {
+      "type": "array",
+      "maxItems": 25,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+          },
+          "label": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/title"
+          },
+          "value_kind": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/value_kind"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+            }
+          },
+          "max_length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "value_kind",
+          "required"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "value_kind": {
+              "const": "choice"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "choices"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "choices"
+            ]
+          }
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+          },
+          "label": {
+            "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/title"
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "required"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "done_when": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/text"
+      },
+      "description": "Default done-when criteria a new item starts with"
+    },
+    "required_checks": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/required_check"
+      }
+    },
+    "required_approvals": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/required_approval"
+      }
+    },
+    "result_kinds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/result_kind"
+      },
+      "description": "Expected result kinds; empty means any"
+    },
+    "procedure": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/ref"
+    }
+  },
+  "required": [
+    "ref",
+    "kind",
+    "name",
+    "version",
+    "meta",
+    "title",
+    "description",
+    "key",
+    "prefix",
+    "built_in",
+    "fields",
+    "sections",
+    "done_when",
+    "required_checks",
+    "required_approvals",
+    "result_kinds",
+    "procedure"
+  ],
+  "unevaluatedProperties": false
+}

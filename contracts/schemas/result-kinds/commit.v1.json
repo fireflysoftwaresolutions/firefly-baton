@@ -1,0 +1,55 @@
+{
+  "ref": "baton:result-kind/commit@1",
+  "kind": "result-kind",
+  "name": "commit",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "Commit",
+  "description": "A git commit (R33.1).",
+  "key": "commit",
+  "natural_key": "commit:{repository}:{sha}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "sha": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+        "description": "git object id (SHA-1 or SHA-256)"
+      },
+      "branch": {
+        "type": "string",
+        "maxLength": 255
+      },
+      "parents": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+          "description": "git object id (SHA-1 or SHA-256)"
+        }
+      },
+      "paths_changed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "author": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$"
+      }
+    },
+    "required": [
+      "repository",
+      "sha"
+    ],
+    "additionalProperties": false
+  }
+}

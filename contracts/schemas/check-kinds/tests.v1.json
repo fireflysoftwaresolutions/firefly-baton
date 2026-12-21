@@ -1,0 +1,48 @@
+{
+  "ref": "baton:check-kind/tests@1",
+  "kind": "check-kind",
+  "name": "tests",
+  "version": 1,
+  "meta": "baton:meta/check-kind@1",
+  "title": "Tests",
+  "description": "A test command and its output digest (R33.3): the command as safe words only.",
+  "key": "tests",
+  "independent": false,
+  "applies_to": [
+    "commit",
+    "file",
+    "test_report",
+    "pull_request",
+    "analysis"
+  ],
+  "evidence_schema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "output_sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "passed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "failed": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "skipped": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,5 +1,5 @@
 {
- "description": "MCP tools, resources and prompts of firefly baton v1 (contracts/mcp.md). Tool input and output schemas reference the shared $defs below; the server inlines the referenced definitions into each tool's schema when it registers the tool, so every schema it sends is self-contained. The $defs are the OpenAPI components of contracts/openapi.yaml.",
+ "description": "MCP tools, resources and prompts of firefly baton v1 (contracts/mcp.md). Tool input and output schemas reference the shared $defs below; the server inlines the referenced definitions into each tool's schema when it registers the tool, so every schema it sends is self-contained. The $defs are the OpenAPI components of contracts/openapi.yaml. Every answer's _meta carries io.firefly.baton/journal_position (and io.firefly.baton/as_of when the call named one): the journal position the answer reflects (R51, ADR 0036).",
  "version": "1.0.0",
  "protocol_versions": [
   "2025-11-25",
@@ -71,7 +71,10 @@
     ],
     "scopes": [
      "claims"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -90,6 +93,11 @@
     "properties": {
      "session": {
       "$ref": "#/$defs/SessionHandle"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -108,7 +116,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
    }
   },
   {
@@ -130,6 +141,11 @@
      },
      "project": {
       "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -158,7 +174,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -183,6 +202,11 @@
      },
      "session": {
       "$ref": "#/$defs/SessionHandle"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -211,7 +235,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -279,7 +306,14 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 1200
+    },
+    "as_of": {
+     "supported": false,
+     "why": "A check decides on the current claims"
+    }
    }
   },
   {
@@ -350,7 +384,10 @@
     ],
     "scopes": [
      "claims"
-    ]
+    ],
+    "budget": {
+     "text_chars": 1200
+    }
    }
   },
   {
@@ -401,7 +438,10 @@
     ],
     "scopes": [
      "claims"
-    ]
+    ],
+    "budget": {
+     "text_chars": 1200
+    }
    }
   },
   {
@@ -456,7 +496,10 @@
     ],
     "scopes": [
      "claims"
-    ]
+    ],
+    "budget": {
+     "text_chars": 1200
+    }
    }
   },
   {
@@ -486,6 +529,11 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 255
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -505,7 +553,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -563,7 +614,7 @@
       "type": "array",
       "items": {
        "type": "string",
-       "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+       "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
        "examples": [
         "T-ihu5cyodam75"
        ]
@@ -607,7 +658,10 @@
     ],
     "scopes": [
      "handoffs"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -680,7 +734,10 @@
     ],
     "scopes": [
      "handoffs"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -736,7 +793,10 @@
     ],
     "scopes": [
      "inbox"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -794,6 +854,11 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 100
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -812,7 +877,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -831,12 +899,8 @@
     "properties": {
      "type": {
       "type": "string",
-      "enum": [
-       "task",
-       "feature",
-       "bug",
-       "spike"
-      ]
+      "pattern": "^[a-z][a-z0-9-]{0,39}$",
+      "description": "A work item type key: task, feature, bug, spike, research, analysis, document, data, review, decision, deliverable, or an organization type (R41)"
      },
      "project": {
       "type": "string",
@@ -922,7 +986,7 @@
      },
      "parent": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -958,6 +1022,14 @@
      },
      "idempotency_key": {
       "$ref": "#/$defs/IdempotencyKey"
+     },
+     "template": {
+      "$ref": "#/$defs/SchemaRef"
+     },
+     "fields": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Values of the template's typed fields"
      }
     },
     "required": [
@@ -980,7 +1052,10 @@
     ],
     "scopes": [
      "work"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1002,7 +1077,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1036,7 +1111,10 @@
     ],
     "scopes": [
      "work"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1058,7 +1136,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1122,7 +1200,10 @@
     ],
     "scopes": [
      "work"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1144,7 +1225,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1182,7 +1263,10 @@
     ],
     "scopes": [
      "ledger"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1250,7 +1334,10 @@
     ],
     "scopes": [
      "ledger"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1306,7 +1393,10 @@
     ],
     "scopes": [
      "ledger"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1336,7 +1426,13 @@
        "deployment",
        "document_version",
        "file",
-       "test_report"
+       "test_report",
+       "dataset_version",
+       "analysis",
+       "finding",
+       "decision",
+       "report",
+       "deck"
       ]
      },
      "details": {
@@ -1344,7 +1440,7 @@
      },
      "item": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -1365,6 +1461,9 @@
      },
      "idempotency_key": {
       "$ref": "#/$defs/IdempotencyKey"
+     },
+     "kind_ref": {
+      "$ref": "#/$defs/SchemaRef"
      }
     },
     "required": [
@@ -1387,7 +1486,10 @@
     ],
     "scopes": [
      "ledger"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1430,11 +1532,24 @@
      "output_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+     },
+     "kind": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$",
+      "default": "tests",
+      "description": "peer_review, fact_check, data_validation, tests, ci, or an organization kind (R44.3)"
+     },
+     "kind_ref": {
+      "$ref": "#/$defs/SchemaRef"
+     },
+     "evidence": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Validated against the check kind's evidence_schema"
      }
     },
     "required": [
      "result",
-     "command",
      "outcome"
     ],
     "additionalProperties": false
@@ -1453,7 +1568,10 @@
     ],
     "scopes": [
      "ledger"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1490,6 +1608,11 @@
      },
      "cursor": {
       "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "required": [
@@ -1511,7 +1634,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1640,7 +1766,10 @@
     ],
     "scopes": [
      "inbox"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1719,7 +1848,10 @@
     ],
     "scopes": [
      "inbox"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1746,6 +1878,11 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 100
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -1764,7 +1901,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1802,6 +1942,11 @@
      },
      "cursor": {
       "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "additionalProperties": false
@@ -1819,7 +1964,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1846,6 +1994,11 @@
      "version": {
       "type": "integer",
       "minimum": 1
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "required": [
@@ -1866,7 +2019,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -1935,7 +2091,14 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "Recall serves the work now"
+    }
    }
   },
   {
@@ -1991,7 +2154,10 @@
     ],
     "scopes": [
      "work"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -2035,7 +2201,10 @@
     ],
     "scopes": [
      "work"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -2084,7 +2253,10 @@
     ],
     "scopes": [
      "claims"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -2103,6 +2275,11 @@
     "properties": {
      "project": {
       "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "required": [
@@ -2123,7 +2300,10 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
    }
   },
   {
@@ -2153,6 +2333,11 @@
      },
      "cursor": {
       "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
      }
     },
     "required": [
@@ -2173,7 +2358,761 @@
     ],
     "scopes": [
      "read"
-    ]
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_finding_record",
+   "title": "Record a finding with its citations",
+   "description": "Records a finding (a statement of up to 2,000 characters) with at least one citation: a URI, DOI or result, the time you retrieved it, and the quoted passage (at most 500 characters) as a TextQuoteSelector. baton hashes the quote itself and never fetches the source (D87). Claim the document part or question first.",
+   "annotations": {
+    "title": "Record a finding with its citations",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "statement": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "confidence": {
+      "type": "string",
+      "enum": [
+       "low",
+       "medium",
+       "high"
+      ]
+     },
+     "topic": {
+      "type": "string",
+      "pattern": "^(question|topic):.{1,159}$"
+     },
+     "citations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+       "$ref": "#/$defs/CitationCreate"
+      }
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$"
+     },
+     "step": {
+      "type": "string",
+      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "statement",
+     "citations"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Finding"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "recordFinding"
+    ],
+    "requirements": [
+     "R44.1",
+     "R44.2",
+     "R46.3"
+    ],
+    "scopes": [
+     "ledger"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_citation_check",
+   "title": "Report a fact check of a finding's citations",
+   "description": "Reports what you found when you re-read each cited source now: unchanged, changed, gone or unreachable, with the passage you found (baton hashes and discards it). Counts as a fact check only when you did not record the finding.",
+   "annotations": {
+    "title": "Report a fact check of a finding's citations",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "finding": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "citations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+       "type": "object",
+       "properties": {
+        "citation": {
+         "type": "string",
+         "pattern": "^cit_[0-9a-hjkmnp-tv-z]{26}$"
+        },
+        "outcome": {
+         "type": "string",
+         "enum": [
+          "unchanged",
+          "changed",
+          "gone",
+          "unreachable"
+         ]
+        },
+        "observed_quote": {
+         "type": "string",
+         "maxLength": 500
+        },
+        "observed_quote_sha256": {
+         "type": "string",
+         "pattern": "^[0-9a-f]{64}$"
+        },
+        "http_status": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 599
+        }
+       },
+       "required": [
+        "citation",
+        "outcome"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "finding",
+     "citations"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/ResultCheck"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "recordCheck"
+    ],
+    "requirements": [
+     "R44.4",
+     "R46.3"
+    ],
+    "scopes": [
+     "ledger"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_playbook_start",
+   "title": "Start a playbook",
+   "description": "Starts a playbook as a progress run pinned to one version, for a project and optionally a work item; steps are assigned to the members or agents you name, else routed by capability (R45.2).",
+   "annotations": {
+    "title": "Start a playbook",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "namespace": {
+      "type": "string",
+      "enum": [
+       "baton",
+       "org"
+      ],
+      "default": "baton"
+     },
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,62}$",
+      "examples": [
+       "market-research"
+      ]
+     },
+     "version": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "project": {
+      "type": "string",
+      "description": "prj_ id or project key"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$"
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "inputs": {
+      "type": "object",
+      "additionalProperties": true
+     },
+     "assignments": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "object",
+       "properties": {
+        "member": {
+         "type": "string"
+        },
+        "agent": {
+         "type": "string"
+        }
+       },
+       "additionalProperties": false
+      }
+     },
+     "skip": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "name",
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Run"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "startPlaybookRun"
+    ],
+    "requirements": [
+     "R45.2",
+     "R45.4",
+     "R46.3"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_playbooks",
+   "title": "List playbooks",
+   "description": "Lists the playbooks you may start, newest version of each, with their item type and the capabilities their steps need.",
+   "annotations": {
+    "title": "List playbooks",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "item_type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+     },
+     "project": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/PlaybookSummary"
+      }
+     },
+     "next_cursor": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "items",
+     "next_cursor"
+    ],
+    "additionalProperties": false
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listPlaybooks"
+    ],
+    "requirements": [
+     "R45.4"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_run",
+   "title": "Read a progress run",
+   "description": "Reads a run with its playbook version and each step's state, what it still needs, its evidence, approvals and last checkpoint.",
+   "annotations": {
+    "title": "Read a progress run",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "run": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "required": [
+     "run"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Run"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getRun"
+    ],
+    "requirements": [
+     "R45.4",
+     "R49",
+     "R51"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_step",
+   "title": "Start, close, checkpoint or resume a run step",
+   "description": "Moves a step of a run: start (checks its entry criteria), close with an outcome and evidence (checks its exit criteria), checkpoint with a resume note, or resume a stopped step in this session from its last checkpoint.",
+   "annotations": {
+    "title": "Start, close, checkpoint or resume a run step",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "run": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "step": {
+      "type": "string",
+      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "start",
+       "close",
+       "checkpoint",
+       "resume",
+       "block",
+       "skip"
+      ]
+     },
+     "outcome": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+     },
+     "glyph": {
+      "type": "string",
+      "enum": [
+       "✓",
+       "⚠",
+       "✗"
+      ]
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+      }
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "run",
+     "step",
+     "action"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Step"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "transitionStep",
+     "postCheckpoint",
+     "resumeStep"
+    ],
+    "requirements": [
+     "R49.3",
+     "R49.4",
+     "R52.7",
+     "R52.8"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_schema",
+   "title": "Read a registry definition",
+   "description": "Reads a definition from the schema registry: an item type's template, a playbook, a result, check or evidence kind, by namespace, kind, name and version; without a name it lists the newest versions of the kind.",
+   "annotations": {
+    "title": "Read a registry definition",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "namespace": {
+      "type": "string",
+      "enum": [
+       "baton",
+       "org"
+      ],
+      "default": "baton"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "meta",
+       "item-type",
+       "playbook",
+       "result-kind",
+       "check-kind",
+       "evidence-kind",
+       "capability",
+       "handoff-package",
+       "briefing",
+       "journal-payload",
+       "live-event",
+       "webhook",
+       "mcp-tool",
+       "hook-event"
+      ]
+     },
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+     },
+     "version": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "items": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/SchemaVersion"
+      }
+     },
+     "next_cursor": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "items",
+     "next_cursor"
+    ],
+    "additionalProperties": false
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listSchemas",
+     "getSchemaVersion"
+    ],
+    "requirements": [
+     "R48.3"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "search",
+   "title": "Search baton",
+   "description": "Searches findings, decisions, deliverables, results, items and plans you may read; each hit has an id, a title and a URL to the record. The OpenAI search tool shape, for deep research.",
+   "annotations": {
+    "title": "Search baton",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "results": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "url": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "title",
+        "url"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "results"
+    ],
+    "additionalProperties": false
+   },
+   "x-baton": {
+    "rest_operations": [
+     "search",
+     "listFindings"
+    ],
+    "requirements": [
+     "R46.3"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "The search index keeps no history in v1"
+    }
+   }
+  },
+  {
+   "name": "fetch",
+   "title": "Fetch a baton record",
+   "description": "Fetches one record found by search as text with its metadata. The OpenAI fetch tool shape, for deep research; text written by people and agents comes framed as quoted data.",
+   "annotations": {
+    "title": "Fetch a baton record",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "metadata": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "text",
+     "url"
+    ],
+    "additionalProperties": false
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getFinding",
+     "getResult",
+     "getItem",
+     "getPlan",
+     "getDecision"
+    ],
+    "requirements": [
+     "R46.3"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    },
+    "as_of": {
+     "supported": false,
+     "why": "Fetches the record as it is now; baton_run, baton_plan_get and the other reads take as_of"
+    }
    }
   }
  ],
@@ -2291,7 +3230,7 @@
     },
     "item": {
      "type": "string",
-     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -2938,9 +3877,10 @@
      "enum": [
       "session",
       "member",
-      "parked"
+      "parked",
+      "connector"
      ],
-     "description": "parked: reserved for the holder member's next coding session in the project after an accepted handoff; the holder has no session, and lease_end is when it lapses (D65)"
+     "description": "parked: reserved for the holder member's next coding session in the project after an accepted handoff (or, for a claim that is not a git path, their next chat or Cowork session, D93); the holder has no session, and lease_end is when it lapses (D65). connector: a claim that is not a git path held by a connector session, with its own lease_end renewed by the session's calls (ADR 0040)"
     },
     "holder": {
      "$ref": "#/$defs/HolderSummary"
@@ -3067,6 +4007,14 @@
      "examples": [
       "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
      ]
+    },
+    "enforcement": {
+     "type": "string",
+     "enum": [
+      "enforced",
+      "advisory"
+     ],
+     "description": "advisory for documents, parts, datasets and folder paths (D90): baton grants and fences them, but only hooks on git paths can stop an edit"
     }
    },
    "required": [
@@ -3192,6 +4140,15 @@
     },
     "queue_length": {
      "type": "integer"
+    },
+    "overlap": {
+     "type": "string",
+     "enum": [
+      "certain",
+      "possible"
+     ],
+     "default": "certain",
+     "description": "possible: two parts of one document named by different schemes, or a heading by id against a heading by text; listed to both holders, never a conflict (ADR 0031)"
     }
    },
    "required": [
@@ -3621,7 +4578,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -5159,6 +6116,8 @@
      "enum": [
       "path",
       "doc",
+      "doc_part",
+      "dataset",
       "named",
       "item",
       "activity"
@@ -5199,7 +6158,23 @@
     "uri": {
      "type": "string",
      "minLength": 1,
-     "maxLength": 2048
+     "maxLength": 2048,
+     "description": "doc and doc_part: the document URI"
+    },
+    "document": {
+     "type": "string",
+     "pattern": "^(sharepoint|onedrive|gdrive|confluence|notion):\\S{1,300}$",
+     "examples": [
+      "gdrive:1AbC…",
+      "sharepoint:b!x2Fq…!01ABCDEF"
+     ],
+     "description": "doc and doc_part: the provider's stable id, preferred to the URI (ADR 0031)"
+    },
+    "part": {
+     "$ref": "#/$defs/PartSelector"
+    },
+    "dataset": {
+     "$ref": "#/$defs/DatasetRef"
     },
     "named": {
      "type": "string",
@@ -5210,7 +6185,7 @@
     },
     "item": {
      "type": "string",
-     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -5227,7 +6202,7 @@
     "kind"
    ],
    "additionalProperties": false,
-   "description": "Exactly the fields of its kind: path → source or project, patterns, branches; doc → uri; named → named; item → item; activity → activity"
+   "description": "Exactly the fields of its kind: path → source or project, patterns, branches (folder sources: branches **); doc → uri or document; doc_part → uri or document, and part; dataset → dataset; named → named (also question:<name>, topic:<name>, deliverable:<name>); item → item; activity → activity. Documents, parts, datasets and folder paths are advisory claims (D90): granted, queued and fenced like files, but no hook can stop an edit made outside baton"
   },
   "Result": {
    "type": "object",
@@ -5249,7 +6224,13 @@
       "deployment",
       "document_version",
       "file",
-      "test_report"
+      "test_report",
+      "dataset_version",
+      "analysis",
+      "finding",
+      "decision",
+      "report",
+      "deck"
      ]
     },
     "natural_key": {
@@ -5312,7 +6293,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -5362,6 +6343,21 @@
     "version": {
      "type": "integer",
      "minimum": 1
+    },
+    "kind_ref": {
+     "allOf": [
+      {
+       "$ref": "#/$defs/SchemaRef"
+      }
+     ],
+     "description": "The result kind's registry version the details follow; defaults to baton:result-kind/<kind>@1"
+    },
+    "marks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ResultMark"
+     },
+     "description": "input_changed, source_changed and source_missing, computed at read time (R44.4, R44.5)"
     }
    },
    "required": [
@@ -5430,6 +6426,29 @@
     "ran_at": {
      "type": "string",
      "format": "date-time"
+    },
+    "kind": {
+     "type": "string",
+     "pattern": "^[a-z][a-z0-9_]{0,39}$",
+     "default": "tests",
+     "description": "The check kind: peer_review, fact_check, data_validation, tests, ci, or an organization kind (R44.3)"
+    },
+    "kind_ref": {
+     "allOf": [
+      {
+       "$ref": "#/$defs/SchemaRef"
+      }
+     ],
+     "description": "Defaults to baton:check-kind/<kind>@1"
+    },
+    "evidence": {
+     "type": "object",
+     "additionalProperties": true,
+     "description": "Validated against the kind's evidence_schema; fact_check: one outcome per citation (unchanged, changed, gone, unreachable) with the observed quote or its hash, which baton hashes and discards (ADR 0032)"
+    },
+    "independent": {
+     "type": "boolean",
+     "description": "The runner is not the producing member and session; only such checks count toward required checks"
     }
    },
    "required": [
@@ -5566,10 +6585,133 @@
     "digest": {
      "type": "string",
      "pattern": "^[0-9a-f]{64}$"
+    },
+    "provider_id": {
+     "type": "string",
+     "pattern": "^(sharepoint|onedrive|gdrive|confluence|notion):\\S{1,300}$"
+    },
+    "document_format": {
+     "type": "string",
+     "enum": [
+      "docx",
+      "pdf",
+      "md",
+      "html",
+      "gdoc",
+      "pptx",
+      "key",
+      "gslides",
+      "other"
+     ]
+    },
+    "dataset": {
+     "$ref": "#/$defs/DatasetRef"
+    },
+    "tool": {
+     "type": "string",
+     "enum": [
+      "lakefs",
+      "delta",
+      "iceberg",
+      "dvc",
+      "dbt",
+      "s3",
+      "gcs",
+      "azure_blob",
+      "postgresql",
+      "bigquery",
+      "snowflake",
+      "file",
+      "other"
+     ]
+    },
+    "tool_ref": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300
+    },
+    "row_count": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "schema_digest": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "checksum": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "checksum_algorithm": {
+     "type": "string",
+     "enum": [
+      "sha256",
+      "md5",
+      "etag",
+      "crc32c",
+      "other"
+     ]
+    },
+    "expires_hint": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "inputs": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+     }
+    },
+    "method_uri": {
+     "type": "string",
+     "format": "uri"
+    },
+    "method_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "language": {
+     "type": "string",
+     "enum": [
+      "sql",
+      "python",
+      "r",
+      "notebook",
+      "spreadsheet",
+      "other"
+     ]
+    },
+    "output_digest": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "question": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 500
+    },
+    "options": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     }
+    },
+    "choice": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "decision": {
+     "type": "string",
+     "pattern": "^dec_[0-9a-hjkmnp-tv-z]{26}$"
     }
    },
    "additionalProperties": false,
-   "description": "Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest. No contents."
+   "description": "Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest; dataset_version dataset, tool, tool_ref, row_count, schema_digest, checksum, checksum_algorithm, expires_hint; analysis inputs, method_uri, method_sha256 (never the method's text, D77), language, output_digest; decision question, options, choice, decision; report and deck uri, document_version_id, content_hash, provider_id, document_format; finding through recordFinding. Each kind's exact schema is its registry document baton:result-kind/<kind>@1 (contracts/schemas/result-kinds/). No contents."
   },
   "SearchHit": {
    "type": "object",
@@ -6080,7 +7222,10 @@
       "baton:decides",
       "baton:carries",
       "baton:ranOn",
-      "baton:retracts"
+      "baton:retracts",
+      "wasQuotedFrom",
+      "hadPrimarySource",
+      "baton:cites"
      ]
     },
     "to": {
@@ -6149,7 +7294,14 @@
       "decision",
       "handoff",
       "claim",
-      "service_account"
+      "service_account",
+      "project",
+      "finding",
+      "citation",
+      "dataset",
+      "source",
+      "uri",
+      "playbook"
      ]
     },
     "label": {
@@ -6281,7 +7433,7 @@
    "properties": {
     "id": {
      "type": "string",
-     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -6295,12 +7447,8 @@
     },
     "type": {
      "type": "string",
-     "enum": [
-      "task",
-      "feature",
-      "bug",
-      "spike"
-     ]
+     "pattern": "^[a-z][a-z0-9-]{0,39}$",
+     "description": "A work item type key (R41): built in task, feature, bug, spike, research, analysis, document, data, review, decision, deliverable, or one the organization created"
     },
     "project": {
      "type": [
@@ -6534,7 +7682,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -6546,7 +7694,7 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
       "examples": [
        "T-ihu5cyodam75"
       ]
@@ -6625,6 +7773,19 @@
     "version": {
      "type": "integer",
      "minimum": 1
+    },
+    "template": {
+     "allOf": [
+      {
+       "$ref": "#/$defs/SchemaRef"
+      }
+     ],
+     "description": "The template version the item follows (R41.5); on create, defaults to the type's current version"
+    },
+    "fields": {
+     "type": "object",
+     "additionalProperties": true,
+     "description": "Values of the template's typed fields by name, validated against the template version (R41.4)"
     }
    },
    "required": [
@@ -6726,7 +7887,7 @@
       "string",
       "null"
      ],
-     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
      "examples": [
       "T-ihu5cyodam75"
      ]
@@ -6773,10 +7934,1152 @@
      "type": "string",
      "minLength": 0,
      "maxLength": 2000
+    },
+    "fields": {
+     "type": "object",
+     "additionalProperties": true,
+     "description": "Changed field values, validated against the item's template version"
     }
    },
    "additionalProperties": false,
    "description": "A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3)"
+  },
+  "PartSelector": {
+   "type": "object",
+   "properties": {
+    "scheme": {
+     "type": "string",
+     "enum": [
+      "heading",
+      "content_control",
+      "bookmark",
+      "sheet",
+      "range",
+      "named_range",
+      "slide",
+      "page",
+      "block",
+      "text_quote"
+     ]
+    },
+    "id": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300,
+     "description": "The provider's stable id (Docs headingId, w:sdt id, sldId or Slides objectId, sheetId, defined name, Notion block id, ADF localId); compared when both claims carry one (OQ-53)"
+    },
+    "path": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 12,
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "description": "heading: the heading texts from the top, such as [\"Market sizing\", \"Europe\"]; compared NFC with white space collapsed"
+    },
+    "sheet": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 100,
+     "description": "sheet and range: the sheet name"
+    },
+    "range": {
+     "type": "string",
+     "pattern": "^\\$?[A-Z]{1,3}\\$?[0-9]{1,7}(:\\$?[A-Z]{1,3}\\$?[0-9]{1,7})?$",
+     "description": "range: an A1 range"
+    },
+    "pages": {
+     "type": "string",
+     "pattern": "^[1-9][0-9]{0,5}(-[1-9][0-9]{0,5})?$",
+     "description": "page: one page or a range"
+    },
+    "quote": {
+     "$ref": "#/$defs/TextQuoteSelector"
+    },
+    "label": {
+     "type": "string",
+     "maxLength": 200,
+     "description": "The readable form shown to people (a heading, a slide title)"
+    }
+   },
+   "required": [
+    "scheme"
+   ],
+   "additionalProperties": false,
+   "description": "A typed part of one document (ADR 0031); fields by scheme as in docs/architecture/claims.md"
+  },
+  "DatasetRef": {
+   "type": "object",
+   "properties": {
+    "namespace": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 300,
+     "examples": [
+      "postgres://db.acme.example:5432",
+      "s3://acme-data"
+     ]
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 1000,
+     "examples": [
+      "sales.public.orders",
+      "sales/2026/"
+     ]
+    },
+    "partition": {
+     "type": "array",
+     "maxItems": 10,
+     "items": {
+      "type": "object",
+      "properties": {
+       "key": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]{1,100}$"
+       },
+       "value": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       }
+      },
+      "required": [
+       "key",
+       "value"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "required": [
+    "namespace",
+    "name"
+   ],
+   "additionalProperties": false,
+   "description": "An OpenLineage dataset name with an optional partition (ADR 0031); never credentials (R42.5)"
+  },
+  "SchemaRef": {
+   "type": "string",
+   "pattern": "^(baton|org):[a-z-]+/[a-z][a-z0-9_-]{0,62}@[1-9][0-9]{0,8}$",
+   "examples": [
+    "baton:item-type/research@1",
+    "org:playbook/vendor-due-diligence@3"
+   ],
+   "description": "A registry reference <namespace>:<kind>/<name>@<version>; a write names the exact version it follows (R48.2)"
+  },
+  "ResultMark": {
+   "type": "object",
+   "properties": {
+    "mark": {
+     "type": "string",
+     "enum": [
+      "input_changed",
+      "source_changed",
+      "source_missing"
+     ]
+    },
+    "because": {
+     "type": "string",
+     "pattern": "^(res|cit)_[0-9a-hjkmnp-tv-z]{26}$",
+     "description": "The newer dataset version, or the citation whose fact check failed"
+    },
+    "since": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "mark",
+    "because",
+    "since"
+   ],
+   "additionalProperties": false,
+   "description": "Computed at read time from the trace and the latest versions and checks (R44.4, R44.5)"
+  },
+  "StepCheckpoint": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^scp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "scp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "step": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "activity": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "cause": {
+     "type": "string",
+     "enum": [
+      "note",
+      "result",
+      "claim",
+      "resume_note",
+      "session_ended"
+     ]
+    },
+    "note": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "results": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+     }
+    },
+    "claims": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$"
+     }
+    },
+    "session": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "recorded_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "cause",
+    "results",
+    "claims",
+    "recorded_at"
+   ],
+   "additionalProperties": false,
+   "description": "The state of a running step or activity at a moment, from which it resumes (R52.7)"
+  },
+  "Finding": {
+   "type": "object",
+   "properties": {
+    "result": {
+     "$ref": "#/$defs/Result"
+    },
+    "statement": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "confidence": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      null
+     ]
+    },
+    "topic": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "citations": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Citation"
+     },
+     "description": "In ordinal order"
+    },
+    "used_by": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "description": "Results derived from it (reports, decks, deliverables), sorted by id"
+    }
+   },
+   "required": [
+    "result",
+    "statement",
+    "citations",
+    "used_by"
+   ],
+   "additionalProperties": false
+  },
+  "Citation": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^cit_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "cit_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "ordinal": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "The order the citation was given in; lists use it"
+    },
+    "uri": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "doi": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "result": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "part": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/PartSelector"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "retrieved_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "etag": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "last_modified": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "quote": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TextQuoteSelector"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Null when erased or when the organization keeps hashes only"
+    },
+    "quote_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "archive_url": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "archive_datetime": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "latest_check": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "unchanged",
+      "changed",
+      "gone",
+      "unreachable",
+      null
+     ]
+    },
+    "latest_check_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "ordinal",
+    "retrieved_at",
+    "quote_sha256"
+   ],
+   "additionalProperties": false
+  },
+  "CitationCreate": {
+   "type": "object",
+   "properties": {
+    "uri": {
+     "type": "string",
+     "format": "uri",
+     "minLength": 3,
+     "maxLength": 2048
+    },
+    "doi": {
+     "type": "string",
+     "pattern": "^10\\.[0-9]{4,9}/\\S{1,300}$"
+    },
+    "result": {
+     "type": "string",
+     "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "A document version, dataset version or analysis result"
+    },
+    "part": {
+     "$ref": "#/$defs/PartSelector"
+    },
+    "retrieved_at": {
+     "type": "string",
+     "format": "date-time",
+     "description": "The client's report (D87); decides nothing"
+    },
+    "etag": {
+     "type": "string",
+     "maxLength": 300
+    },
+    "last_modified": {
+     "type": "string",
+     "maxLength": 100
+    },
+    "selector": {
+     "$ref": "#/$defs/TextQuoteSelector"
+    },
+    "quote_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$",
+     "description": "Must equal the server's hash when sent"
+    },
+    "archive_url": {
+     "type": "string",
+     "format": "uri",
+     "maxLength": 2048
+    },
+    "archive_datetime": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "retrieved_at",
+    "selector"
+   ],
+   "additionalProperties": false,
+   "description": "Exactly one of uri, doi and result"
+  },
+  "TextQuoteSelector": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "type": "string",
+     "const": "TextQuoteSelector"
+    },
+    "exact": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 500
+    },
+    "prefix": {
+     "type": "string",
+     "maxLength": 64
+    },
+    "suffix": {
+     "type": "string",
+     "maxLength": 64
+    }
+   },
+   "required": [
+    "type",
+    "exact"
+   ],
+   "additionalProperties": false,
+   "description": "W3C Web Annotation TextQuoteSelector; stored as erasable texts (D89)"
+  },
+  "PlaybookSummary": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/SchemaRef"
+    },
+    "namespace": {
+     "type": "string",
+     "enum": [
+      "baton",
+      "org"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "title": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    },
+    "item_type": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "steps": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "capabilities": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "The capabilities its steps name, sorted"
+    }
+   },
+   "required": [
+    "ref",
+    "namespace",
+    "name",
+    "version",
+    "title",
+    "description",
+    "item_type",
+    "steps",
+    "capabilities"
+   ],
+   "additionalProperties": false
+  },
+  "Run": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "session": {
+     "type": "string",
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "owner": {
+     "$ref": "#/$defs/MemberRef"
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "goal": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "guided"
+     ]
+    },
+    "kind_of_work": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "estimate_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "running",
+      "blocked",
+      "done",
+      "orphaned"
+     ]
+    },
+    "steps": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Step"
+     }
+    },
+    "decisions_waiting": {
+     "type": "integer"
+    },
+    "approvals_missing": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "headline": {
+     "type": "string"
+    },
+    "progress": {
+     "type": "object",
+     "properties": {
+      "done": {
+       "type": "integer"
+      },
+      "counted": {
+       "type": "integer"
+      },
+      "skipped": {
+       "type": "integer"
+      },
+      "running": {
+       "type": "array",
+       "items": {
+        "type": "integer"
+       }
+      },
+      "active_minutes": {
+       "type": "number"
+      },
+      "eta_low_minutes": {
+       "type": [
+        "number",
+        "null"
+       ]
+      },
+      "eta_high_minutes": {
+       "type": [
+        "number",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "done",
+      "counted",
+      "skipped",
+      "running",
+      "active_minutes"
+     ],
+     "additionalProperties": false
+    },
+    "started_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "ended_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "playbook": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SchemaRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The pinned playbook version (R49.2); null for a run without a playbook"
+    },
+    "playbook_digest": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "item": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{12,13}$",
+     "examples": [
+      "RS-ihu5cyodam75"
+     ]
+    },
+    "inputs": {
+     "type": "object",
+     "additionalProperties": true
+    },
+    "unassigned_steps": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Step keys no one with the capability could take at the start (R45.2)"
+    }
+   },
+   "required": [
+    "id",
+    "session",
+    "owner",
+    "goal",
+    "mode",
+    "state",
+    "steps",
+    "headline",
+    "progress",
+    "started_at",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "Step": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "number": {
+     "type": "integer"
+    },
+    "name": {
+     "type": "string"
+    },
+    "kind_of_work": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "estimate_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "pending",
+      "running",
+      "blocked",
+      "done",
+      "skipped",
+      "unverified"
+     ]
+    },
+    "assignee": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "member": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MemberRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "agent": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AgentRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "lane": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^lan_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "lan_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "scope_patterns": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "depends_on": {
+     "type": "array",
+     "items": {
+      "type": "integer"
+     }
+    },
+    "evidence": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "glyph": {
+       "type": "string",
+       "enum": [
+        "✓",
+        "⚠",
+        "✗"
+       ]
+      },
+      "text": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "results": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+        "examples": [
+         "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+        ]
+       }
+      }
+     },
+     "required": [
+      "glyph",
+      "text",
+      "results"
+     ],
+     "additionalProperties": false
+    },
+    "needs_recheck": {
+     "type": "boolean"
+    },
+    "active_minutes": {
+     "type": [
+      "number",
+      "null"
+     ]
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "definition_key": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "The playbook step it instantiates"
+    },
+    "instance": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "description": "For a step with instances many: its number"
+    },
+    "performer": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "role": {
+       "type": "string"
+      },
+      "capability": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    },
+    "outcomes": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "The outcomes it may close with; done unless the playbook declares others"
+    },
+    "outcome": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "The outcome it closed with"
+    },
+    "optional": {
+     "type": "boolean"
+    },
+    "needs": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "type": {
+        "type": "string",
+        "description": "A criterion type of the playbook language, or result, check, approval"
+       },
+       "detail": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "detail"
+      ],
+      "additionalProperties": false
+     },
+     "description": "What the step still needs to start or close, in the playbook's order (R49.3, R49.4)"
+    },
+    "last_checkpoint": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/StepCheckpoint"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "approvals": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Approval"
+     },
+     "description": "The step's approvals, oldest first (the console's Run view, D94)"
+    },
+    "results": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "description": "The results recorded for the step, oldest first"
+    }
+   },
+   "required": [
+    "id",
+    "number",
+    "name",
+    "state",
+    "depends_on",
+    "needs_recheck",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "SchemaVersion": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "$ref": "#/$defs/SchemaRef"
+    },
+    "namespace": {
+     "type": "string",
+     "enum": [
+      "baton",
+      "org"
+     ]
+    },
+    "kind": {
+     "$ref": "#/$defs/SchemaKind"
+    },
+    "name": {
+     "type": "string"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "A project playbook's project"
+    },
+    "title": {
+     "type": "string"
+    },
+    "digest": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$",
+     "description": "SHA-256 of the RFC 8785 form of the document"
+    },
+    "meta": {
+     "$ref": "#/$defs/SchemaRef"
+    },
+    "published_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "published_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "withdrawn_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "withdrawn_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SchemaRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The fixed version that replaced it (D82)"
+    },
+    "withdraw_reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "document": {
+     "type": "object",
+     "additionalProperties": true,
+     "description": "The document exactly as published (omitted in lists)"
+    }
+   },
+   "required": [
+    "ref",
+    "namespace",
+    "kind",
+    "name",
+    "version",
+    "title",
+    "digest",
+    "published_at"
+   ],
+   "additionalProperties": false
+  },
+  "SchemaKind": {
+   "type": "string",
+   "enum": [
+    "meta",
+    "item-type",
+    "playbook",
+    "result-kind",
+    "check-kind",
+    "evidence-kind",
+    "capability",
+    "handoff-package",
+    "briefing",
+    "journal-payload",
+    "live-event",
+    "webhook",
+    "mcp-tool",
+    "hook-event"
+   ],
+   "description": "Definitions (item-type to capability) may be published by an organization; payload schemas (handoff-package to hook-event) and meta-schemas only by baton, built from the contracts at start (ADR 0033)"
   }
  }
 }

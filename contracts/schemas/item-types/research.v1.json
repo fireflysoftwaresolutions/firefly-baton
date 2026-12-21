@@ -1,0 +1,53 @@
+{
+  "ref": "baton:item-type/research@1",
+  "kind": "item-type",
+  "name": "research",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Research",
+  "description": "Answer a question from sources, with findings that cite them (R41.3).",
+  "key": "research",
+  "prefix": "RS",
+  "built_in": true,
+  "fields": [
+    {
+      "name": "due",
+      "label": "Due",
+      "value_kind": "date",
+      "required": false
+    }
+  ],
+  "sections": [
+    {
+      "name": "question",
+      "label": "Question",
+      "required": true
+    },
+    {
+      "name": "scope",
+      "label": "Scope",
+      "required": false
+    },
+    {
+      "name": "sources_to_use",
+      "label": "Sources to use",
+      "required": false
+    }
+  ],
+  "done_when": [
+    "Every finding has at least one citation, and every citation passed a fact check."
+  ],
+  "required_checks": [
+    {
+      "kind": "fact_check",
+      "on": "finding",
+      "min": 1
+    }
+  ],
+  "required_approvals": [],
+  "result_kinds": [
+    "finding",
+    "report"
+  ],
+  "procedure": "baton:playbook/single-step@1"
+}

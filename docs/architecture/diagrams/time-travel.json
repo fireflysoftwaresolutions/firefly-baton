@@ -1,0 +1,86 @@
+{
+ "kind": "flow",
+ "name": "time-travel",
+ "title": "Time travel · history rows and journal positions",
+ "desc": "A command changes state rows; triggers copy each old version into its history table; the journal entry is appended; at the end, under the live lock, the transaction gets the next journal position. An as_of read resolves a time to a position and reads current and history rows valid at that position.",
+ "nodes": [
+  {
+   "id": "cmd",
+   "label": "Command",
+   "sub": "one transaction",
+   "col": 0,
+   "row": 0
+  },
+  {
+   "id": "state",
+   "label": "State tables",
+   "sub": "current rows",
+   "family": "slate",
+   "col": 1,
+   "row": 0
+  },
+  {
+   "id": "history",
+   "label": "History tables",
+   "sub": "past versions",
+   "family": "slate",
+   "col": 2,
+   "row": 0
+  },
+  {
+   "id": "journal",
+   "label": "Journal entries",
+   "sub": "hash chain, after",
+   "family": "slate",
+   "col": 1,
+   "row": 1
+  },
+  {
+   "id": "position",
+   "label": "Journal position",
+   "sub": "live lock, commit order",
+   "emphasis": true,
+   "col": 2,
+   "row": 1
+  },
+  {
+   "id": "read",
+   "label": "as_of read",
+   "sub": "time to position",
+   "col": 3,
+   "row": 0
+  }
+ ],
+ "edges": [
+  {
+   "from": "cmd",
+   "to": "state",
+   "label": "writes"
+  },
+  {
+   "from": "state",
+   "to": "history",
+   "label": "trigger copies"
+  },
+  {
+   "from": "cmd",
+   "to": "journal",
+   "label": "appends"
+  },
+  {
+   "from": "journal",
+   "to": "position",
+   "label": "last step"
+  },
+  {
+   "from": "history",
+   "to": "read",
+   "label": "valid at P"
+  },
+  {
+   "from": "position",
+   "to": "read",
+   "label": "resolves"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+  "ref": "baton:result-kind/file@1",
+  "kind": "result-kind",
+  "name": "file",
+  "version": 1,
+  "meta": "baton:meta/result-kind@1",
+  "title": "File",
+  "description": "A file in a source with its content hash, the git blob form (R33.1, ADR 0022).",
+  "key": "file",
+  "natural_key": "file:{repository}:{path}:{content_hash}",
+  "document_like": false,
+  "details_schema": {
+    "type": "object",
+    "properties": {
+      "repository": {
+        "type": "string",
+        "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$"
+      },
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "Wire path: '/' separators, NFC, relative (claims.md)"
+      },
+      "content_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+      }
+    },
+    "required": [
+      "repository",
+      "path",
+      "content_hash"
+    ],
+    "additionalProperties": false
+  }
+}

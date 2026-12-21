@@ -61,3 +61,5 @@ no hooks. Every record carries a session (R1.2).
 > (and its return from stale) adopts the claims parked for its member in its project, inside the start transaction,
 > with new tokens; `HandoffAccept.session` may name any live session of the accepting member in the project (D63,
 > D65, D66).
+>
+> **Amended by [ADR 0037](0037-resilience-and-recovery.md)** (2026-12-21): a session that has not ended resumes on its next call; a stopped step resumes from its checkpoint.

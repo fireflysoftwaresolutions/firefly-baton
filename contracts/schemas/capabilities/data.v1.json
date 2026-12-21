@@ -1,0 +1,10 @@
+{
+  "ref": "baton:capability/data@1",
+  "kind": "capability",
+  "name": "data",
+  "version": 1,
+  "meta": "baton:meta/capability@1",
+  "title": "Data",
+  "description": "Register datasets and their versions, validate data, run queries, notebooks and analyses.",
+  "key": "data"
+}

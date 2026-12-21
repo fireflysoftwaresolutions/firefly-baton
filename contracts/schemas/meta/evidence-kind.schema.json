@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baton.firefly.dev/schemas/meta/evidence-kind/1",
+  "title": "Evidence kind",
+  "description": "A kind of evidence a step names when it closes (R49.4): the JSON Schema of one evidence entry.",
+  "type": "object",
+  "allOf": [
+    {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/envelope"
+    }
+  ],
+  "properties": {
+    "ref": true,
+    "kind": {
+      "const": "evidence-kind"
+    },
+    "name": true,
+    "version": true,
+    "meta": {
+      "const": "baton:meta/evidence-kind@1"
+    },
+    "title": true,
+    "description": true,
+    "key": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/key"
+    },
+    "entry_schema": {
+      "$ref": "https://baton.firefly.dev/schemas/meta/common/1#/$defs/json_schema"
+    }
+  },
+  "required": [
+    "ref",
+    "kind",
+    "name",
+    "version",
+    "meta",
+    "title",
+    "description",
+    "key",
+    "entry_schema"
+  ],
+  "unevaluatedProperties": false
+}

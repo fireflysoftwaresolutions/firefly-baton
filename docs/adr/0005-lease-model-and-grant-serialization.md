@@ -94,3 +94,7 @@ sweep in parallel without double work; NFR-2's 5-second bound holds with one rep
 > project are held by the receiver member with no session (`lease_end` = accept time + maximum hold) until their
 > next coding session adopts them with new tokens, or they lapse (`handoff_window`). Accepts and coding session
 > starts take a park key per member and project before the scope locks (D65).
+>
+> **Amended by [ADR 0031](0031-sources-resources-and-part-claims.md)** (2026-12-21): document parts and datasets are claimable resources with their own scopes; their claims are advisory.
+>
+> **Amended by [ADR 0040](0040-non-file-claims-in-chat-sessions.md)** (2026-12-21): a fifth lease class, `connector`, for non-file claims of connector sessions.

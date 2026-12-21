@@ -149,7 +149,88 @@ person's agent receives from another person; `frame()` builds it.
 by `sanitize_inline()` and placed only in a fixed slot.
 _Avoid_: unframed text
 
+## Multipurpose work
+
+**Work item type**: A kind of work item an organization configures (research, document, deliverable…), with its
+prefix and its **Template**.
+_Avoid_: kind of work (that routes a run's steps), issue type
+
+**Template**: The versioned definition of a **Work item type**: fields, sections, done-when criteria, required checks
+and approvals, expected result kinds.
+
+**Registry reference**: The exact name of one published definition: namespace, kind, name and version.
+_Avoid_: schema URL, latest
+
+**Playbook**: A versioned procedure of steps, each with its entry criteria, performer, required results, checks and
+approvals, exit criteria, outcomes and transitions. A **Run** follows exactly one version.
+_Avoid_: workflow, template (for the procedure)
+
+**Outcome**: What a step closed with (done, approved, changes requested); its transition says which step comes next.
+
+**Capability**: Something an **Agent** can do (research, writing, data, code, review), used to route steps.
+_Avoid_: skill (a host's instructions file)
+
+**Step checkpoint**: The recorded state of a running step or activity, with a resume note, from which someone
+resumes or takes it over.
+_Avoid_: checkpoint (unqualified: that is the journal's)
+
+**Document part**: One section, slide, sheet, range, page or block of one document, named by a **Part selector**.
+
+**Part selector**: The typed name of a **Document part**: its scheme, the provider's stable id where there is one,
+and a readable label.
+
+**Possible overlap**: Two parts of one document named in different schemes, which baton cannot compare: both holders
+are told, nobody waits.
+
+**Advisory claim**: A **Claim** baton grants and fences but cannot enforce at the resource: documents, parts,
+datasets and folders that are not git.
+_Avoid_: soft lock, weak claim
+
+**Non-file claim**: Any **Claim** that is not a path in a git repository.
+
+**Connector claim**: A **Non-file claim** of a chat or Cowork session, with its own lease kept alive by the
+session's calls.
+
+**Dataset**: A table, a set of files or an object storage prefix, named by namespace and name.
+
+**Partition**: A part of a **Dataset** named by keys and values.
+
+**Folder source**: A folder that is not git, mapped on each device by `baton watch`; it may sync a document library.
+
+**Corpus**: A named, versioned list of sources for research.
+
+**Finding**: A statement with at least one **Citation**.
+_Avoid_: insight, fact
+
+**Citation**: Where a **Finding** comes from: the source, when it was read, and the quoted passage with its hash.
+_Avoid_: reference, link
+
+**Fact check**: A **Check** that re-reads every **Citation** of a **Finding** and reports unchanged, changed, gone or
+unreachable.
+
+**Mark**: What a result shows when what it rests on moved: input changed, source changed, source missing.
+
+**Watched edit**: A save, creation, rename or deletion `baton watch` observed, with the evidence that attributed it.
+
+## Time
+
+**Journal position**: The place of a committed change in the order of all changes of the deployment; every answer
+says which position it reflects.
+_Avoid_: version (a record's), sequence (a chain's)
+
+**As-of read**: A read of the state at a past **Journal position** or time.
+_Avoid_: snapshot, history view
+
+**History row**: A past version of a state record, with the positions it was valid between.
+
+**Verified state**: The fields of claims, work items, handoffs and runs that the journal records after each change,
+so the state can be checked against it.
+
 ## Changelog
+
+### 2026-12-21: multipurpose work and time
+
+- **Added:** the terms of R41 to R53 under [Multipurpose work](#multipurpose-work) and [Time](#time).
 
 ### 2026-12-21: parked claims
 

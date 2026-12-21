@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="672" viewBox="0 0 1200 672" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Claims on documents, parts and datasets</title>
+<desc id="dk-desc">A path in a folder that syncs a SharePoint library, the document's URI and its provider id resolve to one document in one claim scope, where part claims are compared by scheme; a dataset partition is compared in its namespace's scope.</desc>
+<rect width="1200" height="672" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">CLAIMS ON DOCUMENTS, PARTS AND DATASETS</text>
+<g transform="translate(64.0,104.0)">
+<path d="M192.0,40.0 L244.0,40.0 Q256.0,40.0 256.0,52.0 L256.0,161.3 Q256.0,173.3 268.0,173.3 L312.5,173.3" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,173.3 312.0,177.3 312.0,169.3" fill="#62645B"/>
+<rect x="219.7" y="94.7" width="72.6" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="256.0" y="110.7" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">base URI</text>
+<path d="M192.0,192.0 L312.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,192.0 312.0,196.0 312.0,188.0" fill="#62645B"/>
+<rect x="222.7" y="180.0" width="66.6" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="256.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">resolves</text>
+<path d="M192.0,344.0 L244.0,344.0 Q256.0,344.0 256.0,332.0 L256.0,222.7 Q256.0,210.7 268.0,210.7 L312.5,210.7" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="320.0,210.7 312.0,214.7 312.0,206.7" fill="#62645B"/>
+<rect x="220.4" y="265.3" width="71.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="256.0" y="281.3" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">preferred</text>
+<path d="M480.0,192.0 L576.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="584.0,192.0 576.0,196.0 576.0,188.0" fill="#62645B"/>
+<rect x="508.6" y="180.0" width="46.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="532.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">locks</text>
+<path d="M776.0,192.0 L888.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="896.0,192.0 888.0,196.0 888.0,188.0" fill="#62645B"/>
+<rect x="805.7" y="180.0" width="60.6" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="836.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">overlap</text>
+<path d="M192.0,464.0 L576.5,464.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="584.0,464.0 576.0,468.0 576.0,460.0" fill="#62645B"/>
+<rect x="364.6" y="452.0" width="46.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="388.0" y="468.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">locks</text>
+<rect x="0.0" y="0.0" width="192.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Synced folder path</text>
+<text x="96.0" y="56.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">folder source</text>
+<rect x="0.0" y="152.0" width="192.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Document URI</text>
+<text x="96.0" y="208.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">normalized</text>
+<rect x="0.0" y="304.0" width="192.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="338.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Provider id</text>
+<text x="96.0" y="360.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">drive and item id</text>
+<rect x="320.0" y="152.0" width="160.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="400.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">One document</text>
+<text x="400.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">document aliases</text>
+<rect x="584.0" y="152.0" width="192.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="680.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Library scope</text>
+<text x="680.0" y="208.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">doc:&lt;source&gt;</text>
+<rect x="896.0" y="152.0" width="176.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="984.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Part claims</text>
+<text x="984.0" y="208.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">compared by scheme</text>
+<rect x="0.0" y="424.0" width="192.0" height="80.0" rx="6.0" fill="#E6E8E6" stroke="#8D9391" stroke-width="1.5"/>
+<text x="96.0" y="458.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Dataset partition</text>
+<text x="96.0" y="480.0" font-size="13" font-weight="400" fill="#596060" text-anchor="middle">OpenLineage name</text>
+<rect x="584.0" y="424.0" width="192.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="680.0" y="458.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Namespace scope</text>
+<text x="680.0" y="480.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">dataset:&lt;namespace&gt;</text>
+</g>
+</g>
+</svg>

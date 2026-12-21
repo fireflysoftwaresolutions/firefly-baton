@@ -28,7 +28,7 @@ in-toto export a mapping, not a remodel.
    | `wasDerivedFrom` | result → result (rewrite, supersede) | PROV |
    | `wasInformedBy` | activity or session → handoff | PROV |
    | `baton:implements` | item → requirement, plan | baton |
-   | `baton:partOf` | item → initiative, parent item; activity → item; step → run | baton |
+   | `baton:partOf` | item → initiative, parent item; activity → item; step → run; result → item (a result that names an item but no activity) | baton |
    | `baton:checks` | check → result | baton |
    | `baton:approves` | approval → result, step, plan, item | baton |
    | `baton:decides` | decision → run, item, project | baton |
@@ -56,3 +56,5 @@ in-toto export a mapping, not a remodel.
 
 - PROV-JSON, PROV-O and in-toto Statement exports are mappings of this table (later).
 - Edges are immutable; a correction is a retracting edge type `baton:retracts` pointing at the edge id.
+
+> **Amended by [ADR 0032](0032-results-findings-citations-and-checks-of-every-kind.md)** (2026-12-21): relations `wasQuotedFrom`, `hadPrimarySource` and `baton:cites`, and nodes for findings, citations, datasets, sources and URIs; a result that names a work item but no activity is `baton:partOf` that item, and a decision on a project is walkable (`project` nodes; the Senior engineer's points).

@@ -1,0 +1,61 @@
+{
+  "ref": "baton:item-type/document@1",
+  "kind": "item-type",
+  "name": "document",
+  "version": 1,
+  "meta": "baton:meta/item-type@1",
+  "title": "Document",
+  "description": "Write or change a document for an audience and a purpose (R41.3).",
+  "key": "document",
+  "prefix": "DOC",
+  "built_in": true,
+  "fields": [
+    {
+      "name": "audience",
+      "label": "Audience",
+      "value_kind": "text",
+      "required": true,
+      "max_length": 200
+    },
+    {
+      "name": "purpose",
+      "label": "Purpose",
+      "value_kind": "text",
+      "required": true,
+      "max_length": 500
+    },
+    {
+      "name": "document",
+      "label": "Document",
+      "value_kind": "uri",
+      "required": false
+    }
+  ],
+  "sections": [
+    {
+      "name": "outline",
+      "label": "Outline",
+      "required": false
+    }
+  ],
+  "done_when": [
+    "The approved version is recorded with its hash."
+  ],
+  "required_checks": [
+    {
+      "kind": "peer_review",
+      "on": "document_version",
+      "min": 1
+    }
+  ],
+  "required_approvals": [
+    {
+      "count": 1,
+      "role": "contributor"
+    }
+  ],
+  "result_kinds": [
+    "document_version"
+  ],
+  "procedure": "baton:playbook/single-step@1"
+}

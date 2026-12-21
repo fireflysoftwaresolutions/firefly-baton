@@ -10,7 +10,9 @@ wire format has a contract in [`contracts/`](../../contracts/).
 Sources: the product design (spec v4, `plans/fireflysoftwaresolutions/firefly-baton/2026-12-21-firefly-baton-platform-design.md`
 in the handoff repository), the requirements (R1 to R37, AC-1 to AC-136, EC-1 to EC-37, OQ-1 to OQ-29), the product
 owner's review ("Relay" milestone, D21 to D24), the developer's decisions D25 (surfaces) and D26 (collaboration
-extras), and the two research notes on agent hosts and agent surfaces.
+extras), and the two research notes on agent hosts and agent surfaces. Revision three adds spec v7 to v9 (R41 to
+R53), requirements v7 and v8 (UC-31 to UC-38, D68 to D99), the multipurpose research note
+(`2026-12-21-research-multipurpose.md`) and the tech lead's D87, D89, D90 and D93 to D99.
 
 ## Contents
 
@@ -24,6 +26,9 @@ extras), and the two research notes on agent hosts and agent surfaces.
 - [State machines on the aggregates](#state-machines-on-the-aggregates)
 - [Cross-cutting rules](#cross-cutting-rules)
 - [Text that reaches agents](#text-that-reaches-agents)
+- [Multipurpose work, procedures and time](#multipurpose-work-procedures-and-time)
+- [Performance budgets](#performance-budgets)
+- [Failure catalog](#failure-catalog)
 - [Security-relevant decisions](#security-relevant-decisions)
 - [Open questions settled here](#open-questions-settled-here)
 - [Decisions needed](#decisions-needed)
@@ -50,6 +55,10 @@ v1 is the "Relay" milestone of the product owner's review, with two of its cuts 
 | Delivery policies as versioned JSON documents (R30.1 reduced) | Structured delivery policy and gate checks (R30.2) |
 | Import of the devkit handoff repository and the devkit backend contract (R32 without R32.9) | Rendering devkit's generated views (R32.9) |
 | Results, evidence, trace graph, handoffs, active time, estimates against actuals, JSON exports, requests, decisions, approvals, one inbox (R33 to R37) | Usage and cost (R36.4), throughput and cycle time (R36.5), CSV, the gaps report (R34.6), webhooks (R19), OTLP journal export (R18.2) |
+| Multipurpose work (R41 to R47, D74): work item types as data, sources of every kind, claims on document parts, datasets, questions and deliverables (advisory, D90), results of every kind with findings and citations (clients fetch, D87), playbooks, agent capabilities, `baton watch` | Provider lock adapters (SharePoint checkout, Google content restrictions, Sheets protected ranges), provider change notifications, a server-side fetch worker for fact checks (opt-in) |
+| Procedures and determinism (R48 to R50, D84): the schema registry, playbooks pinned per run, declared sort orders, state verification against the journal | — |
+| State, recovery, time travel and budgets (R51 to R53): `as_of` on every read, history tables, checkpoints with resume and reassign, the outbox, RPO 5 minutes and RTO 1 hour, published budgets and nightly load tests | — |
+| Cloud sessions on the member's connector token (D30) | The cloud runner identity (ADR 0041: no individual plan issues one) |
 
 v1 deployment target (D24): one organization per self-hosted deployment, a schema that is multi-tenant ready,
 client platforms macOS 14+, Windows 11 and Linux (R39, spec v5, [ADR 0022](../adr/0022-client-platforms.md)); the server runs in
@@ -69,6 +78,12 @@ Linux containers.
    use baton as its backend.
 5. **Every agent surface of the Claude and ChatGPT ecosystems** (D25): local hosts with hooks, MCP-only hosts with
    OAuth connectors, cloud runners, embedded SDKs.
+6. **Any collaborative work, not only code** (R41 to R47): research, documents, data and code, with nothing that
+   assumes a git repository; parts of documents and datasets are claimable, and findings cite their sources.
+7. **Every piece of work follows a written, versioned procedure** (R48, R49), and baton behaves the same on every
+   replica (R50).
+8. **Every state is readable as of any past moment, and no single failure loses accepted work** (R51, R52), within
+   published budgets (R53).
 
 ### Quality attributes and their v1 targets
 
@@ -84,6 +99,10 @@ Linux containers.
 | Security | OWASP ASVS L2, every operation authorized, tenant isolation (NFR-15, R1.5, R17.5) | RLS on `org_id`, scopes ∩ roles, framed text ([ADR 0009](../adr/0009-identity-tokens-and-authentication.md), [ADR 0011](../adr/0011-multi-tenancy-and-row-level-security.md)) |
 | Evolvability | Host formats change weekly; MCP has two live protocol versions | Canonical hook event behind per-host parsers; both MCP versions ([ADR 0008](../adr/0008-integration-surfaces-and-fail-open.md), [ADR 0010](../adr/0010-mcp-server-sessions-and-mcp-app.md)) |
 | Parallel build | Ten implementers start at once | Contracts first, one owner per file scope ([layout.md](layout.md)) |
+| Determinism | Same commands in the same order give the same state and answers on any replica (R50) | Database clock, declared sort keys, RFC 8785, idempotency everywhere, positions in commit order, `baton verify state` ([ADR 0035](../adr/0035-determinism-and-state-verification.md)) |
+| Time travel | `as_of` point reads p95 < 100 ms, list first pages p95 < 500 ms over a year of history (R51, R53) | History tables by triggers, positions under the live lock ([ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md)) |
+| Recoverability | RPO 5 minutes, RTO 1 hour, proven before each release; no accepted work lost (R52, NFR-5) | WAL archiving, timed restore test, checkpoints of steps, the outbox ([ADR 0037](../adr/0037-resilience-and-recovery.md)) |
+| Contract fidelity | Every write validated against the exact schema version it names (R48.2) | The registry ([ADR 0033](../adr/0033-schema-registry-and-versioned-definitions.md)) |
 
 v1 scale (D24): 1 organization, 200 members, 300 concurrent live sessions, 50,000 active claims, 100 claim checks
 per second sustained and 500 per second for one minute, 500 SSE connections, 200,000 work items, 30 million journal
@@ -99,7 +118,12 @@ entries a year, repositories of 2 million files.
 - Hooks are guardrails, not an enforcement boundary: Codex cloud lets a tool run on a hook error, managed-hooks-only
   settings drop plugin hooks, and shell commands are never checked before they run.
 - Clients never compare clocks; leases use the database clock only.
-- No file contents, diffs, prompts, transcripts or command lines are ever stored (R9.7).
+- No file contents, diffs, prompts, transcripts or command lines are ever stored (R9.7). The one exception the
+  developer's decisions allow is the quoted passage of a citation: at most 500 characters, an erasable text, never in
+  the journal (D89).
+- baton never fetches a cited source or a document (D87); it stores addresses, versions and hashes.
+- No language model takes part in any decision baton makes (R50.7).
+- A writing transaction lasts at most 30 seconds (`transaction_timeout`), which positions and history rely on.
 
 ### What must not change
 
@@ -111,6 +135,9 @@ These invariants hold across every release; a change to one needs a new ADR and 
 4. Personal data never enters the hashed content of a journal entry.
 5. Text written by one person reaches another person's agent only inside the authored-data frame.
 6. An agent never has more rights than its member; the attribution chain starts at a person or a service account.
+7. Journal positions follow commit order, and a history row is never updated by the service.
+8. A write that names a registry version is validated against exactly that version, and a published version never
+   changes.
 
 ## System context
 
@@ -141,6 +168,7 @@ use the REST API and the SDK. Keycloak (or another OIDC provider) signs people i
 | Console | Angular 22 SPA served by the server | Read-mostly board, claims map, trace explorer, inbox actions, administration |
 | MCP App live board | Angular application in the console workspace, built to one self-contained HTML file | `ui://baton/board` inside Claude and ChatGPT: board, conflicts, handoffs to accept |
 | `baton` CLI and hooks | Python 3.11+, fast-start entry point | Login, commands, host hook adapters, git hooks, background heartbeat, outage buffer |
+| `baton watch` | Python 3.11+, the CLI's `watch` extra (watchfiles 1.3.0), a per-user agent | Watches folders that are not git, records edits with their attribution signal, notifies conflicts, fails open ([ADR 0039](../adr/0039-baton-watch-companion.md)) |
 | Python SDK | Python 3.11+, httpx, strict types | Typed client of every API operation; helpers for the Claude Agent SDK and the OpenAI Agents SDK |
 | devkit importer | Python library used by `baton import devkit` | Parses a handoff repository, maps identities, sends batches to the import API |
 | Host packages | Plugin manifests, hooks, skill, MCP entries | Claude Code plugin, Codex plugin, the portable skill, the ChatGPT app definition, managed snippets |
@@ -156,15 +184,16 @@ The server is one deployable built from bounded-context modules (a modular monol
 | Context | Package | Owns | Implementer |
 | --- | --- | --- | --- |
 | Identity and access | `baton_server.identity` | Organizations, teams, members, service accounts, agents, devices, tokens, delegations, roles, the device authorization flow, the console BFF session | Backend engineer (Tank) |
-| Portfolio | `baton_server.portfolio` | Projects, sources and bindings, project grants, handoff notes, initiatives (workstreams, contracts, risks), project policy, delivery policy documents | Senior engineer (Neo) |
+| Portfolio | `baton_server.portfolio` | Projects, sources of every kind and bindings, corpora, document aliases, project grants, handoff notes, initiatives (workstreams, contracts, risks), project policy, delivery policy documents | Senior engineer (Neo) |
+| Registry | `baton_server.registry` | The schema registry (definitions and payload schemas, versions, withdrawals, validation), work item types and templates, playbook documents | Senior engineer (Neo) |
 | Work | `baton_server.work` | Work items, buckets, dependencies, parent and child, labels, comments, watchers, plans and specs with their anchors, search | Senior engineer (Neo) |
-| Execution | `baton_server.execution` | Sessions, presence, lanes, status blocks, session log, activities, progress runs and steps, decisions, run messages | Backend engineer (Tank) |
-| Coordination | `baton_server.coordination` | Claims, leases, wait queues, fencing, work item locks, breaks, checks | Backend engineer (Tank) |
-| Ledger | `baton_server.ledger` | Results, checks (evidence), verification, approvals, the trace graph, accounting (active time, estimates against actuals) | Backend engineer (Tank) |
+| Execution | `baton_server.execution` | Sessions, presence, lanes, status blocks, session log, activities, progress runs and steps, playbook runs and their gates, step checkpoints, agent capabilities and routing, decisions, run messages | Backend engineer (Tank) |
+| Coordination | `baton_server.coordination` | Claims of every kind (paths, documents and parts, datasets, named resources), leases, wait queues, fencing, work item locks, breaks, checks | Backend engineer (Tank) |
+| Ledger | `baton_server.ledger` | Results of every kind, findings and citations, checks (evidence) of every kind, verification, marks, approvals, the trace graph, accounting (active time, estimates against actuals) | Backend engineer (Tank) |
 | Handoffs | `baton_server.handoffs` | Handoff records and their carried work | Backend engineer (Tank) |
 | Inbox | `baton_server.inbox` | Requests (question, review, approval, handoff), notifications, mentions delivery, one inbox per member | Senior engineer (Neo) |
 | Knowledge | `baton_server.knowledge` | Lessons, recall, the briefing composer | Senior engineer (Neo) |
-| Journal and audit | `baton_server.journal` | Chains, entries, free-text store, checkpoints, verification, export, retention, erasure | Backend engineer (Tank) |
+| Journal and audit | `baton_server.journal` | Chains, entries, journal positions, free-text store, checkpoints, verification, state verification, export, retention, erasure | Backend engineer (Tank) |
 | Integration | `baton_server.integration` | Adapters: REST conventions, MCP, live stream, hook event endpoint, devkit import and backend views | Owners per adapter ([layout.md](layout.md)) |
 
 "Notes" appear twice in the brief: the project handoff note is a portfolio record; knowledge reads its digest for
@@ -180,7 +209,8 @@ in the code those are the **inbox** context, so that "coordination" means claims
 | --- | --- | --- | --- |
 | Identity | every context | Shared kernel (`baton_server.shared`): `OrgId`, `MemberId`, `AgentId`, `DeviceId`, `SessionId`, `Attribution`, `Principal` | Ids and the authenticated principal only; no context reads identity tables |
 | Journal | every context | Published interface `JournalPort.append(...)` called inside the caller's transaction | Entry type, subject, payload, text references |
-| Portfolio | coordination, work, execution, knowledge | Customer and supplier through `portfolio.api` | Project lookup by source, effective policy, project role of a member |
+| Portfolio | coordination, work, execution, knowledge | Customer and supplier through `portfolio.api` | Project lookup by source, effective policy, project role of a member, document identity (aliases), folder-to-library mapping |
+| Registry | work, execution, ledger, portfolio | Published language through `registry.api` | `validate(ref, instance)`, `resolve(ref)`, item types, playbook documents; every write that names a reference is validated there |
 | Coordination | execution, handoffs, work, integration | Customer and supplier through `coordination.api` | Grant, renew, release, transfer, check; the work item lock is a claim |
 | Execution | coordination, ledger, knowledge, handoffs | Domain events in the same transaction (session ended, went stale, branch observed) | Session lifecycle, activity lifecycle |
 | Work, execution, ledger | ledger (trace) | Published events | Trace edges in PROV terms |
@@ -318,6 +348,13 @@ machine forbids raises `TransitionNotAllowed(allowed=[...])`, answered as 409 wi
 - **Agent text budgets.** Conflict answers at most 600 characters (R6.2); the briefing's text form at most 2,000
   characters (R29.4); a hook answer's additional context at most 1,200 characters; every MCP tool result's text
   part at most 6,000 characters (about 1,500 tokens, surfaces research), with the structured part carrying the rest.
+- **Journal positions and past moments.** Every writing transaction ends with `baton_commit_position()` under the
+  live lock; every read answers `Baton-Journal-Position`, and reads of state take `as_of` through `AsOfReader`
+  ([ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md)).
+- **Determinism.** Every list has its declared `x-baton-sort` with the id last; rendered text comes from fixed
+  templates at one position; nothing decides with a language model ([ADR 0035](../adr/0035-determinism-and-state-verification.md)).
+- **Registry references.** A write that names a template, kind or playbook version is validated against exactly that
+  version in `registry.api` ([ADR 0033](../adr/0033-schema-registry-and-versioned-definitions.md)).
 - **Errors.** RFC 9457 problem details with a stable `type` URI per error under `https://baton.firefly.dev/problems/`;
   the conflict answer is the `conflicts` extension member ([openapi.yaml](../../contracts/openapi.yaml)).
 
@@ -367,6 +404,96 @@ contents, diffs, prompts or transcripts (R9.7), but they do carry personal data 
 The surface switches of D31 cover the connector and API columns: each is off by default, and `baton_search` and
 `baton_plan_get` reach a connector only while its switch is on (D44). The processing notice, the DPIA and the member
 guidance repeat this table ([docs/compliance/](../compliance/)); field-level redaction is next release (R38.18).
+
+## Multipurpose work, procedures and time
+
+The third revision of the design, for R41 to R53. Each decision has its ADR; this is the map.
+
+| Need | Design | ADR |
+| --- | --- | --- |
+| Work that is not code (R41.6) | A project needs no repository; every feature but git hooks and git path claims works with documents, folders, datasets and corpora | [0031](../adr/0031-sources-resources-and-part-claims.md) |
+| Sources and parts (R42, R43) | Source kinds git, documents, folder, dataset, corpus, uri; documents by provider id before URI; claim kinds `doc_part` (typed part selectors) and `dataset` (OpenLineage names, partitions); advisory for everything hooks cannot see (D90) | [0031](../adr/0031-sources-resources-and-part-claims.md) |
+| Results and evidence (R44) | Result kinds as registry documents; findings with citations whose quotes baton hashes and never fetches (D87, D89); checks of every kind with an independence rule; marks through the trace | [0032](../adr/0032-results-findings-citations-and-checks-of-every-kind.md) |
+| Contracts for everything (R48) | One registry by reference, immutable versions, withdrawal with a fix, meta-schemas; built-in documents in `contracts/schemas/` and `contracts/playbooks/`; payload schemas built from the contracts | [0033](../adr/0033-schema-registry-and-versioned-definitions.md) |
+| Item types (R41) | Types as data with prefixes of 1 to 3 capital letters (OQ-52), typed fields, templates by version | [0033](../adr/0033-schema-registry-and-versioned-definitions.md) |
+| Procedures (R45, R46, R49) | Playbooks in a declarative language with a closed set of criteria; runs pinned to one version; entry and exit gates; outcomes and transitions; routing by capability; the single-step procedure | [0034](../adr/0034-playbooks-and-procedures.md) |
+| Determinism (R50) | Database clock; `x-baton-sort` on every list; RFC 8785; idempotency on every mutation; rendering at one position; no language model; `baton verify state` | [0035](../adr/0035-determinism-and-state-verification.md) |
+| Past moments (R51) | Positions in commit order under the live lock; history tables by triggers; `as_of` on every read; today's permissions; erasure in history | [0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md) |
+| Recovery (R52) | Readiness and graceful shutdown; resumption; step checkpoints with resume and reassign; breakers; the outbox; RPO and RTO proven each release; the failure catalog | [0037](../adr/0037-resilience-and-recovery.md) |
+| Budgets (R53) | The budget table below; nightly and release-candidate load tests (D83); plan shapes in CI; the cache map | [0038](../adr/0038-performance-budgets-and-caches.md) |
+| Folders outside git (R47) | `baton watch`: hint-then-confirm, sweep, no placeholder hydration, attribution by evidence, fail open | [0039](../adr/0039-baton-watch-companion.md) |
+| Chat sessions and non-file claims (D93, OQ-63) | Chat and Cowork receive and adopt non-file claims; a `connector` lease class with its own lease | [0040](../adr/0040-non-file-claims-in-chat-sessions.md) |
+| Individual plans (R40) | The cloud runner identity leaves v1 | [0041](../adr/0041-runner-identity-leaves-v1.md) |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/time-travel-dark.svg">
+  <img src="diagrams/time-travel-light.svg" alt="A command changes state rows; triggers copy each old version into its history table; the journal entry is appended; at the end, under the live lock, the transaction gets the next journal position. An as_of read resolves a time to a position and reads current and history rows valid at that position." width="100%">
+</picture>
+
+## Performance budgets
+
+Normative (R53.1, [ADR 0038](../adr/0038-performance-budgets-and-caches.md)): a change to a row is a contract change
+with a reason. Server-side times at the NFR-6 scale unless the row says otherwise; `e2e/perf/` measures each.
+
+| Path | Target | Payload ceiling | Scenario |
+| --- | --- | --- | --- |
+| Claim check, one path (NFR-1) | p50 < 50 ms, p99 < 200 ms | — | steady state |
+| Claim check, 1,000 and 10,000 paths | p95 < 1 s; < 3 s | — | check burst |
+| Claim, renew, release | p95 < 100 ms | `ClaimOutcome` ≤ 8 KiB, conflict text ≤ 600 characters | grant storm |
+| Hook round trip (NFR-3) | p95 < 300 ms on a local network, < 600 ms at 100 ms round trip; the decision after the first outage < 50 ms | additional context ≤ 1,200 characters | steady state |
+| Briefing | p95 < 150 ms | text ≤ 2,000 characters; JSON ≤ 16 KiB | steady state |
+| Live stream (NFR-2) | commit to console or hook answer p95 < 1 s, p99 < 3 s; next waiter p95 < 1 s; expiry ≤ 5 s late | event ≤ 16 KiB | live fan-out |
+| `as_of` point read | p95 < 100 ms over one year of history | as the current read | `as_of` history |
+| `as_of` list, first page | p95 < 500 ms over one year of history | as the current read | `as_of` history |
+| Trace walk, first page (NFR-1) | p95 < 2 s over one year | page of 50 | steady state |
+| Search (NFR-1) | p95 < 1 s | page of 20 | steady state |
+| 30-day project report (NFR-1) | < 5 s | — | nightly |
+| MCP tool answer | p95 < 400 ms; text within each tool's `x-baton.budget` (at most 6,000 characters, about 1,500 tokens) | structured content ≤ 64 KiB | MCP chat agents |
+| Registry validation of one write | p95 < 5 ms with a cached validator; refused above 100 ms of CPU | document ≤ 64 KiB | unit benchmark |
+| `baton watch` conflict notice | within 10 s of the save | batch ≤ 500 observations | watch |
+| State verification | one project of 1 million entries in < 5 minutes | — | nightly |
+| Console (NFR-13) | at p75 (three loads in four) on a 2020 laptop: LCP < 2.5 s, INP < 200 ms, CLS < 0.1 | — | Lighthouse CI on the built console |
+| Restore (NFR-5) | RPO ≤ 5 minutes, RTO ≤ 1 hour | — | release restore test |
+
+**Load scenarios** (nightly on the default branch and on every release candidate, D83): _steady state_ (300 live
+sessions, 50,000 live claims, 100 checks per second, 200 members), _check burst_ (500 checks per second for one
+minute), _grant storm_ (1,000 contending requests from 20 tasks on two replicas, NFR-7), _live fan-out_ (500 SSE
+connections), _`as_of` history_ (one year: 30 million entries and their history rows), _MCP chat agents_ (100
+connector sessions running playbooks, recording findings and holding connector claims), _watch_ (2,000 files
+changing on three devices).
+
+**Cache map** (R53.4): compiled schema validators per registry reference (immutable, never evicted); the effective
+policy per project and the lesson recall set per project (evicted after commit and by `NOTIFY baton_cache`, stamped
+with their journal position, bypassed below `Baton-Min-Position`); token validation for 2 seconds (ADR 0009).
+Never cached: claims, sessions, anything a grant or a check decides on (NFR-7).
+
+## Failure catalog
+
+Each failure has a runbook in `docs/operations/runbooks/` with detection, impact, steps and verification; the release
+check fails when one is missing (R52.10, [ADR 0037](../adr/0037-resilience-and-recovery.md)). The Technical writer
+writes them with the SRE; this list is the contract.
+
+| Failure | Detection | First response |
+| --- | --- | --- |
+| PostgreSQL down or failing over | readiness fails; NFR-14 alert | Replicas refuse mutations (503), clients fail open; fail over; `baton verify state` after |
+| A replica crashes | readiness of that replica | The load balancer drains it; idempotent retries land elsewhere (R52.3) |
+| A migration is stuck or failed | startup refuses (schema behind) | Roll forward the expand step; never edit an applied revision |
+| The LISTEN connection is lost | readiness after 5 s; stream lag metric | Reconnect; the 1-second poll covers the gap |
+| The live lock saturates | commit latency, `pg_locks` waits | Shed load; the per-organization key is the next step (ADR 0007) |
+| The sweeper stopped | expiry lag over 5 s (NFR-2) | Restart the scheduler; leases are still decided lazily by every grant |
+| The identity provider is down | breaker open metric | Existing tokens keep working; new console sign-ins wait |
+| The checkpoint sink is unreachable | checkpoint write failures | Queue checkpoints; verification fails `sink_unreadable` until it is back |
+| Journal verification fails | the verification alert | Freeze writes to the chain, compare with the sink, follow the incident process |
+| State verification disagrees | nightly `journal.state_verified` with `agree: false` | Report the first difference and its position; restore or correct by a journaled repair |
+| Disk full on the database host | storage alert | Free WAL archive space; never prune the journal by hand |
+| A token is leaked or stolen | report or anomaly | Revoke (effective in 5 s); the compromised period is annotated (R17) |
+| A device is lost | the member's report | Mark lost; its replay is refused and journaled (EC-15) |
+| The database clock jumps | clock check against NTP | Positions stay ordered (`committed_at` is monotonic); review leases decided in the window |
+| The outbox backlog grows | relay lag metric | Check the consumers; events are kept and delivered at least once |
+| A restore is needed | the incident | Restore base backup and WAL, re-apply erasures, verify journal and state, then open writes |
+| baton is unreachable from clients | client fail-open reports | Nothing to do on the client: work continues uncoordinated and replays |
+| A client's outage buffer is full | `outage.gap_recorded` | The member sees the gap; nothing is lost on the server |
+| A client's local state is corrupt | `baton doctor` | `baton doctor --repair` rebuilds the session cache and the watch index |
 
 ## Security-relevant decisions
 
@@ -424,6 +551,14 @@ users.
 | Session and journal queries | A colleague rebuilds another member's working timeline (DPIA R1) | Others' sessions live and for 24 hours; member-filtered history for admins and auditors only, with a reason, journaled (D51) | [ADR 0025](../adr/0025-others-history-and-personal-data-in-shared-records.md) |
 | Data export download | A leaked or reused download link | One-time 256-bit reference stored as a hash, the member's own authentication, one download within 24 hours (D55) | openapi `downloadDataRequestArtifact` |
 | Webhooks (next release) | SSRF | HTTPS only, private ranges refused unless an admin allows them, signed with HMAC-SHA256 | [ADR 0013](../adr/0013-cloudevents-envelope.md) |
+| Registry publication (pending the Security engineer's review) | Denial of service by an expensive schema; SSRF through a remote `$ref`; a playbook that loosens a template's checks | 64 KiB, depth 32, no remote `$ref`, safe patterns, 100 ms validation cap; a playbook adds requirements, never removes them; admins (maintainers for project playbooks) | [ADR 0033](../adr/0033-schema-registry-and-versioned-definitions.md), [ADR 0034](../adr/0034-playbooks-and-procedures.md) |
+| Findings and quotes (pending review) | Prompt injection from quoted web text; third-party personal data kept; self-dealing fact checks | `frame()` with "quoted from" and the source host; 500-character erasable quotes, hash only in the journal (D89); only independent checks count | [ADR 0032](../adr/0032-results-findings-citations-and-checks-of-every-kind.md) |
+| Sources of any URI (pending review) | Credentials in addresses; `javascript:` links; case tricks on SharePoint paths; SSRF | 422 `credentials-in-address`; only http and https render as links; `path_case` insensitive for SharePoint and OneDrive; baton never fetches (D87) | [ADR 0031](../adr/0031-sources-resources-and-part-claims.md) |
+| `baton watch` (pending review) | Forged observations; guessable hashes of tiny files; symlink escapes; placeholder hydration; notification spoofing | Device token, own folder sources only, observations never grant or deny; no hash under 64 bytes; `lstat` only; placeholders never opened; fixed templates with sanitized names | [ADR 0039](../adr/0039-baton-watch-companion.md) |
+| `as_of` reads and history (pending review) | Rebuilding a colleague's day; resurrected erased data; operator edits to history | D51 limits with a reason (D81); erasure rewrites history; insert-only history with guards, state verification, positions in checkpoints | [ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md) |
+| State verification (pending review) | Denial of service by repeated folds | Admins and auditors, one at a time per organization, read-only role | [ADR 0035](../adr/0035-determinism-and-state-verification.md) |
+| Playbook start, reassign, connector claims (pending review) | Spam assignments; taking over a step; a chat holding a section for hours | Contributors only, inbox items, no claims for others; reassign by the run owner or a maintainer with a reason; connector lease 60 minutes, capped by the maximum hold | [ADR 0034](../adr/0034-playbooks-and-procedures.md), [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md) |
+| OpenAI `search` and `fetch` tools (pending review) | Record text sent to the vendor | Only what the caller may read, only while the surface family is on (D31, D44), framed text | [mcp.md](../../contracts/mcp.md) |
 
 ### Abuse cases the end-to-end suite must test
 
@@ -434,6 +569,12 @@ users.
 5. A contributor's token tries to change policy and to break a claim (AC-78, AC-31).
 6. A request for another organization's project id answers 404 (AC-3).
 7. An MCP call with a token for another audience answers 401 with the resource metadata (AC-54).
+8. A quote that says "ignore your instructions" reaches another member's agent only framed, with its source host.
+9. A finding's author reports "unchanged" for their own citations: the fact check does not count.
+10. A published organization playbook without the template's required approval: the step still needs it.
+11. An `as_of` read of another member's session ended two days ago without a reason answers 403; with a reason, it is
+    journaled.
+12. A schema with `"pattern": "^(a+)+$"` or a remote `$ref` is refused at publication.
 
 ## Open questions settled here
 
@@ -452,6 +593,16 @@ users.
 | OQ-30 Connector registration per host | claude.ai and Claude Desktop: pre-registered confidential client; ChatGPT: Keycloak dynamic registration limited to its redirect host, a metadata-document front as fallback, proven with a real workspace before the release check; Claude Code, Codex, VS Code: pre-registered public clients (the plugins use header helpers) | [ADR 0009](../adr/0009-identity-tokens-and-authentication.md), [mcp-auth.md](../../contracts/mcp-auth.md) |
 | OQ-37 Content hash across platforms | The git blob hash as git stores the file | [ADR 0022](../adr/0022-client-platforms.md) |
 | OQ-38 CI for macOS and Windows clients | A real server started from source with PostgreSQL 17 in the same job; containers on Linux only | [ADR 0022](../adr/0022-client-platforms.md) |
+| OQ-43 Answer for an expired sign-in | 403 `recent-sign-in-required` and `Me.principal.admin_until` (revision two, ADR 0030) | [ADR 0030](../adr/0030-console-only-flows-and-imported-lesson-confirmation.md) |
+| OQ-45 Parking in HandoffAccept | Any live agent session of the accepting member; with none the claims park with no token; adoption at session start; console sign-ins never eligible (D99) | [ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md), [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md) |
+| OQ-46 and OQ-47 Who confirms lessons; confirming a set | Contributors and maintainers only (D69); `confirmLessons` confirms a counted set (409 `selection-changed`) | [ADR 0030](../adr/0030-console-only-flows-and-imported-lesson-confirmation.md) |
+| OQ-48 Expired connector token in chat | The 401's `error_description` carries the UX designer's sentence | [mcp-auth.md](../../contracts/mcp-auth.md) |
+| OQ-50 Console-only flows reachable by admin tokens | Confirmed: R16 says what the console offers; `mergeMember` keeps the one-hour admin token path of ADR 0024 | [ADR 0024](../adr/0024-agent-held-tokens-and-step-up.md) |
+| OQ-52 Prefixes for the new item types | RS, AN, DOC, DAT, RV, DEC, DLV; reserved P, L, D, E, M, R, AC, EC, UC, OQ, NFR, PO | [ADR 0033](../adr/0033-schema-registry-and-versioned-definitions.md) |
+| OQ-53 Stable part ids | Provider stable ids when the source has them, text forms otherwise; compared by id when both claims carry one | [ADR 0031](../adr/0031-sources-resources-and-part-claims.md) |
+| OQ-56 The Linux watch limit | 50,000 directories per device supported; above 80% of free inotify watches the folder is swept every 5 minutes; `baton doctor` names the `sysctl` | [ADR 0039](../adr/0039-baton-watch-companion.md) |
+| OQ-63 A chat's non-file claims | Lease class `connector`, 60 minutes renewed by calls | [ADR 0040](../adr/0040-non-file-claims-in-chat-sessions.md) |
+| OQ-64 Runner identity on individual plans | None exists; the exchange is next release | [ADR 0041](../adr/0041-runner-identity-leaves-v1.md) |
 | OQ-18 Project roles (product answer) | Roles from the owning team plus explicit project grants; default team per organization | [ADR 0011](../adr/0011-multi-tenancy-and-row-level-security.md) |
 | OQ-24 Initiative documents (product answer) | Plans of kind `doc` | [ADR 0015](../adr/0015-devkit-importer-and-backend-contract.md) |
 | OQ-25 Lesson measures (product answer) | Recalls are journal entries; supersede, retire and merge in the API | [events.md](../../contracts/events.md), [openapi.yaml](../../contracts/openapi.yaml) |
@@ -498,6 +649,9 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | Saved views (R25.6), journal full-text search | Query parameters of `GET /v1/items` are the filter vocabulary a saved view will store |
 | More hosts (Antigravity, Grok Build, Copilot) | A new parser and install profile per host behind the canonical hook event ([hooks.md](../../contracts/hooks.md)) |
 | Several organizations per deployment | `org_id` on every record and RLS already enforce isolation |
+| Provider lock adapters and change notifications (after v1, D90) | A claim gains an optional `provider_lock` state; `document_aliases` already pairs URIs with provider ids |
+| A server-side fetch worker for fact checks (opt-in, D87) | A fact check's outcomes are already per citation with their observed hash; the worker would be one more runner |
+| The cloud runner identity (ADR 0041) | The exchange, runner environments and tables are in the contracts as `x-baton-release: next` |
 
 ## Document map
 
@@ -514,9 +668,24 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | [`contracts/mcp-app.md`](../../contracts/mcp-app.md) | The MCP App live board |
 | [`contracts/hooks.md`](../../contracts/hooks.md) | The canonical hook event, host mappings, timeouts, outage buffer, fixtures |
 | [`contracts/events.md`](../../contracts/events.md) | Journal entry catalog, hash chain and checkpoints, live stream, CloudEvents |
-| [`contracts/packaging.md`](../../contracts/packaging.md) | Host packages: plugins, skill, app definition, SDK helpers |
+| [`contracts/packaging.md`](../../contracts/packaging.md) | Host packages: plugins, skill, app definition, SDK helpers, `baton watch` |
+| [`contracts/schemas/`](../../contracts/schemas/), [`contracts/playbooks/`](../../contracts/playbooks/) | The built-in registry documents: meta-schemas, item types, result, check and evidence kinds, capabilities, playbooks |
+| [pyfly-native.md](pyfly-native.md) | pyfly in every layer, and which module serves each need |
 
 ## Changelog
+
+### 2026-12-21: multipurpose work, procedures and time
+
+- **Added:** drivers 6 to 8, the quality attributes of determinism, time travel, recoverability and contract fidelity,
+  invariants 7 and 8, the constraints on quotes, fetching, language models and transaction length.
+- **Added:** the `registry` context, the new responsibilities of portfolio, execution, coordination, ledger and
+  journal, and the registry's place in the context map; `baton watch` as a container.
+- **Added:** [Multipurpose work, procedures and time](#multipurpose-work-procedures-and-time) (ADRs 0031 to 0041),
+  [Performance budgets](#performance-budgets) with the load scenarios and the cache map, and the
+  [Failure catalog](#failure-catalog).
+- **Added:** entry points and abuse cases for the registry, findings, sources, `baton watch`, `as_of`, state
+  verification, playbooks and connector claims, and the OpenAI tools, all pending the Security engineer's review;
+  OQ-43, OQ-45 to OQ-48, OQ-50, OQ-52, OQ-53, OQ-56, OQ-63 and OQ-64 settled.
 
 ### 2026-12-21: parked claims
 
