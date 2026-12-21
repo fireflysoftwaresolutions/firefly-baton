@@ -297,7 +297,7 @@ Each aggregate is the consistency boundary for its invariants; the repository po
 | Aggregate | Invariants |
 | --- | --- |
 | Handoff | Carries only claims of the sender not carried by another pending handoff (R35.11); one acceptance wins (R35.9); context up to 20,000 characters; a decline needs a reason of 10+ characters. |
-| Request | Kinds question, review, approval, handoff; states open, answered, declined, expired, withdrawn; a due time; an approval or guided decision is answered only by its person. baton opens a run step's approval requests (subject `step:<stp_ id>`) once only approvals are missing, and withdraws the rest when the step has them ([ADR 0042](../adr/0042-role-scoped-writes-self-service-and-version-usage.md)). |
+| Request | Kinds question, review, approval, handoff, take (a take request, answered by its decider: the unit's accountable, else the plan's owner, else a maintainer, [ADR 0044](../adr/0044-plans-decide-who-does-what.md)); states open, answered, declined, expired, withdrawn; a due time; an approval or guided decision is answered only by its person. baton opens a run step's approval requests (subject `step:<stp_ id>`) once only approvals are missing, and withdraws the rest when the step has them ([ADR 0042](../adr/0042-role-scoped-writes-self-service-and-version-usage.md)). |
 | Inbox item | One per member and fact; marking it done is personal state, not a journal fact. |
 | Lesson | One per prevention: a repeat increments occurrences (R29.2); supersede, retire and merge keep the history (OQ-25 answer). |
 | Journal chain | Gapless sequence; each entry's hash covers its canonical content and the previous hash; entries are never updated; removal only by retention from the oldest end, leaving a checkpoint. |

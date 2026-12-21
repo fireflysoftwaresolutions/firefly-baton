@@ -21,6 +21,7 @@ Implementer: DevEx engineer (Kid) for the CLI side; the server side of the endpo
 - [Local state](#local-state)
 - [baton watch](#baton-watch)
 - [CLI commands of the multipurpose work](#cli-commands-of-the-multipurpose-work)
+- [CLI commands of plans, the board, projects and teams](#cli-commands-of-plans-the-board-projects-and-teams)
 - [Fixtures and tests](#fixtures-and-tests)
 - [Changelog](#changelog)
 
@@ -385,6 +386,45 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
 | `baton agent set [--agent <agt_ id>] [--capabilities a,b] [--surfaces x,y] [--label "…"]` | `updateAgent` (the current session's agent; outside a session `--agent` is required; a list replaces the agent's whole list) |
 | `--as-of <position or time>` on every read command | `as_of` |
 
+## CLI commands of plans, the board, projects and teams
+
+Each command is a thin call of one operation ([ADR 0044](../docs/adr/0044-plans-decide-who-does-what.md),
+[ADR 0045](../docs/adr/0045-work-board-projects-and-teams.md)). `<unit>` is an item id (`DOC-…`) or a step
+(`stp_…`); `<who>` is a member's email or `mbr_` id, an `agt_` id, a team name or `team_` id, or `me`. Every read
+takes `--json` and `--as-of`; the reads with a Markdown form take `--markdown`.
+
+| Command | Operation |
+| --- | --- |
+| `baton plan work P-… [--markdown]` | `getPlanWork` |
+| `baton plan add P-… <item or run_ id>… --reason "…"`, `baton plan remove P-… <item or run_ id>… --reason "…"` | `addPlanWork`, `removePlanWork` |
+| `baton plan set P-… [--owner <member>] [--open-to-take on\|off] [--accountable <member>] [--milestone <name or mst_ id>] [--reason "…"]` | `updatePlanSettings` (a new owner needs `--reason`) |
+| `baton plan distribute P-… --by hand\|capability\|load\|capability,load [--reassign-not-started] [--set <unit>=<who>]… [--apply --reason "…"]` | `previewDistribution`; with `--apply`, `applyDistribution` with the preview's basis and the proposals, `--set` overriding one |
+| `baton work assign <unit> [--to <who>\|--unassign] [--accountable <member>] [--consult <who>]… [--inform <who>]… [--drop-consulted <who>]… [--drop-informed <who>]… [--reason "…"]` | `assignItem`, `assignStep` (`--unassign` hands your own work back, with `--reason`) |
+| `baton work mine [--role responsible\|accountable\|consulted\|informed] [--project <key>]` | `listAssignments` |
+| `baton work take <unit> [--for me\|person] [--note "…"]` | `takeItem`, `takeStep` (says whether it took the work or who has the request) |
+| `baton work answer <req_ id> accept\|decline [--reason "…"]` | `answerRequest` with `accept`, `declineRequest` (a decline needs `--reason`) |
+| `baton work requests [--to-me\|--mine]` | `listRequests` of kind take |
+| `baton task renew <item>` | `renewItemLock` |
+| `baton board [--project <key>\|--plan P-…\|--team <team>\|--mine] [--by none\|person\|agent\|team\|plan\|milestone\|priority] [--responsible <who>\|--unassigned] [--milestone …] [--type …] [--label …] [--overdue] [--blocked] [--due-within <days>]` | `getBoard`, then `listBoardCards` for `--all` |
+| `baton board move <item> [--event <event> [--reason "…"]] [--to <who>\|--unassign [--reason "…"]] [--after <item>\|--before <item>]` | `moveItem` |
+| `baton board limits (--project <key>\|--plan P-…\|--team <team>) --set <state>=<n>[/<lane n>]… [--clear <state>]…` | `putBoardLimits` |
+| `baton project create <key> --team <team> [--name "…"] [--time-zone <zone>]`, `baton project set <key> [--status …] [--priority …] [--time-zone …] [--visibility … --reason "…"] [--team <team> --work-to <member> --reason "…"] [--open-to-take on\|off] [--default-type <type>]` | `createProject`, `updateProject` (`--team` first shows `previewProjectMove`) |
+| `baton project archive <key> --reason "…"`, `baton project unarchive <key> --reason "…"`, `baton project overview <key> [--markdown]` | `archiveProject`, `unarchiveProject`, `reportProjectOverview` |
+| `baton milestone add <name> --project <key> [--due <date>] [--description "…"]`, `baton milestone set <mst_ id or name> […]`, `baton milestone close\|cancel\|reopen <mst_ id or name> [--reason "…"]`, `baton milestone ls --project <key> [--state …]` | `createMilestone`, `updateMilestone`, `transitionMilestone`, `listMilestones` |
+| `baton team ls`, `baton team show <team> [--markdown]` | `listTeams`, `reportTeam` |
+| `baton team create <name> [--lead <member>]…`, `baton team set <team> [--name "…"] [--archive]` | `createTeam`, `updateTeam` (admins with `baton login --admin`) |
+| `baton team add <team> <member> [--lead]`, `baton team remove <team> <member> --reason "…" [--work-to <member>]` | `addTeamMember`, `removeTeamMember` (admins with an admin token; a lead uses the console, D143); `remove` first shows `previewTeamMemberRemoval` |
+| `baton me capacity <n> [--capabilities a,b]`, `baton me away add <from> <to> [--note "…"]`, `baton me away ls`, `baton me away remove <awy_ id>` | `setMemberWork`, `addAwayPeriod`, `listAwayPeriods`, `removeAwayPeriod` |
+
+**Never buffered (R54.9).** Assignments, take requests and their answers, distributions, board moves, lock renewals
+and every project, milestone, team, capacity and away command depend on the current state: while baton is
+unreachable, the CLI and the hooks print "baton is unreachable; nothing changed." and exit 5, and the outage buffer
+holds nothing for them.
+
+**Agents.** Inside an agent session the CLI uses the session token, so a change to another person's work answers
+`person-required` and the CLI prints the console page and the command to run outside the session (R46.7). Project,
+milestone, team, capacity and away commands need the device token, outside any agent session.
+
 ## Fixtures and tests
 
 - **Layout:** `packages/cli/tests/fixtures/hosts/<host>-<version>/<HostEvent>[.<variant>].json`, copied verbatim
@@ -412,6 +452,13 @@ The CLI's commands for R41 to R52, each a thin call of one operation (the names 
   PreToolUse allow-with-reason reaching the model.
 
 ## Changelog
+
+### 2026-12-21: plans, the board, projects and teams from the CLI
+
+- **Added:** [CLI commands of plans, the board, projects and teams](#cli-commands-of-plans-the-board-projects-and-teams)
+  (ADR 0044, ADR 0045), none of them buffered while baton is unreachable (R54.9).
+- **Changed:** a session's place is a source and a part of it: `HookEvent.repo` stays for git sessions, and the
+  session start and heartbeat send `place` (ADR 0044 decision 11).
 
 ### 2026-12-21: sources, corpus entries and capabilities from the CLI
 

@@ -90,6 +90,18 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_schema` | yes | no | `listSchemas`, `getSchemaVersion` | Templates, playbooks and kinds from the registry (R48.3) |
 | `baton_corpus_add` | no | no | `addCorpusEntry` | A URI or a recorded document version with its title and retrieval time; baton fetches nothing (R42.4, D113) |
 | `baton_agent_set` | no | no | `updateAgent` | The calling agent's own capabilities and surfaces only (R46.1, D113) |
+| `baton_plan_work` | yes | no | `getPlanWork` | A plan's Who does what: every item and step with its roles, the person first on every agent, and the totals (R26.10) |
+| `baton_assignments` | yes | no | `listAssignments` | What the caller, or their person and that person's agents, hold a role on (R57.1) |
+| `baton_take` | no | no | `takeItem`, `takeStep` | Takes free work at once or opens a take request for itself or its person; another person's work needs the person (R56, R46.7) |
+| `baton_take_answer` | no | yes | `answerRequest`, `declineRequest` (a take request) | Accepts or declines a take request; counts as the person's only from their own chat or Cowork session, which the host confirms (H6, ADR 0044) |
+| `baton_assign` | no | yes | `assignItem`, `assignStep` | Changes a responsible, an accountable, the consulted or the informed; another person's work only from that person's own chat or Cowork session, confirmed (R46.7, ADR 0044) |
+| `baton_distribute` | yes | no | `previewDistribution` | A distribution preview with its basis; changes nothing (R55.2) |
+| `baton_distribute_apply` | no | yes | `applyDistribution` | Applies a preview as previewed; 412 with a fresh preview when an input changed; the person's own chat or Cowork session, confirmed (R55.4, H6) |
+| `baton_work_board` | yes | no | `getBoard`, `listBoardCards` | The work board as text and JSON within the budget; `baton_board` stays the live board (R57.11) |
+| `baton_board_move` | no | no | `moveItem` | A card's state, responsible or place; cards of the agent's own, its person's, their agents', their team's or nobody's work only (R57.7, R46.7) |
+| `baton_task_renew` | no | no | `renewItemLock` | Renews the caller's lock of an item, as any action on it does (R24.2) |
+| `baton_team_view` | yes | no | `reportTeam` | A team's people with their agents, availability, capacity and load, in name order (R31.6) |
+| `baton_project_overview` | yes | no | `reportProjectOverview` | The overview a lead reads (R31.7) |
 | `search` | yes | no | `search`, `listFindings` | OpenAI's search shape (exact name, `query` in, `results` of `id`, `title`, `url` out) for ChatGPT deep research and Claude Research; the records the caller may read, under the same surface switches |
 | `fetch` | yes | no | `getFinding`, `getResult`, `getItem`, `getPlan`, `getDecision` | OpenAI's fetch shape; person-written text framed |
 
@@ -101,13 +113,15 @@ tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inli
 in output schemas it leaves out their `description` and `examples` (about a third of `tools/list`), in input schemas
 it keeps them, since models read those. `ResourceRef` takes the kinds `doc_part` and
 `dataset`, so a chat agent claims a section, a slide, a sheet range or a dataset partition with `baton_claim`
-(R46.3); their answers say `enforcement: advisory`. 45 tools in all; the descriptions stay short so models pick well
+(R46.3); their answers say `enforcement: advisory`. 57 tools in all; the descriptions stay short so models pick well
 (research note, recommendation 8).
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
 ChatGPT asks on every non-read-only tool by default. A tool is destructive when it gives up or moves what someone
 holds, or gives a person's approval: releasing a claim, handing work off, answering a handoff, ending a session,
-approving or rejecting a run step (C-AI-04, TM-23, ADR 0043). Every
+approving or rejecting a run step, and changing who does another person's work: applying a distribution, answering a
+take request, assigning (C-AI-04, TM-23, ADR 0043, ADR 0044). An agent's call that changes another person's work
+through any other tool answers 403 `person-required` with `how` the person does it (R46.7). Every
 `outputSchema` has `type: "object"` at its top, as MCP requires, also where the content is one of two records
 (`baton_ask`, `baton_answer`: `anyOf` of `Request` and `Decision` under `type: "object"`).
 
@@ -178,6 +192,16 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-21: plans decide who does what, the work board, teams
+
+- **Added:** `baton_plan_work`, `baton_assignments`, `baton_take`, `baton_take_answer`, `baton_assign`,
+  `baton_distribute`, `baton_distribute_apply`, `baton_work_board`, `baton_board_move`, `baton_task_renew`,
+  `baton_team_view` and `baton_project_overview`; the three that change another person's work are destructive and
+  count only from that person's own chat or Cowork session (H6,
+  [ADR 0044](../docs/adr/0044-plans-decide-who-does-what.md), [ADR 0045](../docs/adr/0045-work-board-projects-and-teams.md)).
+- **Changed:** `$defs` follow `AgentRef.member`, `SessionRef.surface`, `Attribution.surface`, the RACI roles of
+  `WorkItem` and `Step`, `Session.place`, `Request.take` and the new kinds of `InboxItem` and `Notice`.
 
 ### 2026-12-21: step approvals the host confirms
 

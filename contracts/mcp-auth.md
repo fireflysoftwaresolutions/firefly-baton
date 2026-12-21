@@ -72,11 +72,16 @@ client creates the member's `connector` device for that client and the agent `mc
 comes from the client: `claude-ai` (also used by Claude Desktop), `chatgpt`, `claude-code`, `codex`, `vscode`,
 `other`.
 
-**Revocation watermark (C-SE-04, TM-13).** Revoking a connector in the console, or deactivating the member, sets a
-watermark per (member, client): a JWT whose `auth_time` is before it is refused with 401 even though Keycloak would
-still refresh it, and no connector device is re-created for it. baton also asks Keycloak to revoke the member's
-offline sessions for that client through an admin client allowed only two actions: viewing clients and revoking
-offline sessions. Viewing clients is how baton learns the vendor of a dynamically registered client: its id says
+**Revocation watermark (C-SE-04, TM-13).** Revoking a connector in the console sets a watermark per (member, client), and
+deactivating the member sets one for each OAuth client of that member: a JWT whose `auth_time` is before it is refused
+with 401 even though Keycloak would still refresh it, and no connector device is re-created for it. baton also asks
+Keycloak to revoke the member's offline sessions for that client through its admin client `baton-resource`, which
+holds three roles of the baton realm and no other: `view-clients`, `manage-users` (to revoke a member's offline
+sessions) and `manage-clients` (to delete unused registered clients); no `manage-realm`, no `impersonation`, no role
+of another realm (D153). Each revocation and each deletion is journaled as `operation.reported` of kind
+`connector_sessions_revoked`, `connector_sessions_not_revoked` (Keycloak refused or was unreachable; baton retries
+and the watermark still holds) or `registered_client_deleted`, with the client id as target, attributed to
+`system` (D154, [events.md](events.md#organization-chain-identity-and-administration)). Viewing clients is how baton learns the vendor of a dynamically registered client: its id says
 nothing, so baton reads the client's redirect URIs once at its first call to set the connector host and surface. A new sign-in at the vendor
 (a new `auth_time`) is needed to connect again.
 
@@ -119,7 +124,8 @@ Dynamic registration policies (Keycloak "anonymous" client registration policies
 client URIs only on `chatgpt.com`, `chat.openai.com`, `claude.ai` and `claude.com`, host sending verification on;
 C-SE-01, D48; the vendors register from egress addresses that may not resolve to those hosts, so the release spike
 checks it, and if it refuses their registrations, host sending verification goes off and the redirect host check
-with the 24-hour cleanup remain), Allowed Client Scopes (the `baton.*` scopes and `offline_access` only), Full Scope Disabled, Consent
+with the 24-hour cleanup remain; a registered client is unused, and deleted by the cleanup, when it has no active
+connector device and no session for 24 hours), Allowed Client Scopes (the `baton.*` scopes and `offline_access` only), Full Scope Disabled, Consent
 Required, Max Clients sized at 5 per member (1,000 for 200 members) with an alert at 80 %, Allowed Protocol Mapper
 Types with an empty list (a registered client adds no protocol mapper of any type, not even an audience mapper: the
 `baton-mcp` scope already sets the audience, [ADR 0042](../docs/adr/0042-role-scoped-writes-self-service-and-version-usage.md)),
@@ -178,6 +184,13 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-21: the connector cleanup's roles
+
+- **Changed:** `baton-resource` holds three roles, `view-clients`, `manage-users` and `manage-clients` (D153);
+  deactivation sets the watermark of each of the member's OAuth clients; an unused registered client has no active
+  connector device and no session for 24 hours; the revocations and deletions are journaled (D154,
+  [ADR 0046](../docs/adr/0046-fields-the-console-reads-and-connector-cleanup.md)).
 
 ### 2026-12-21: step approvals the host confirms
 

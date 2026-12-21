@@ -69,20 +69,21 @@ packages/server/src/baton_server/
 ├── configuration.py        typed settings (pyfly Config), profiles dev, test, prod
 ├── shared/
 │   ├── kernel/             ids (uuid7, TypeID), clock (DatabaseClock port), attribution, principal, errors (DomainError, TransitionNotAllowed),
-│   │                       domain events base, pagination (Cursor), authored text and the framing function, versions
+│   │                       domain events base, pagination (Cursor), authored text and the framing function, versions,
+│   │                       assignment (the one rule of who may change which role of which unit, and person-required, ADR 0044)
 │   ├── persistence/        unit of work (@transactional with SET LOCAL baton.*), advisory lock helper, retry policy, idempotency store,
 │   │                       live event writer, NOTIFY helper, base SQLAlchemy metadata and table conventions
 │   └── web/                problem details handlers, idempotency filter, ETag and If-Match helpers, cursor helpers, CSRF check,
 │                           authentication filter (baton tokens, console cookie), surface switch check, rate limits
-├── identity/               domain/ application/ adapters/{persistence, web, oidc}
-├── portfolio/              domain/ application/ adapters/{persistence, web}            (projects, sources of every kind, corpora, document aliases, policies)
+├── identity/               domain/ application/ adapters/{persistence, web, oidc}   (members, teams and leads, agents, capacity, capabilities, away periods)
+├── portfolio/              domain/ application/ adapters/{persistence, web}            (projects and their settings and time zone, milestones, sources of every kind, corpora, document aliases, policies)
 ├── registry/               domain/ application/ adapters/{persistence, web}            (schema registry, item types and templates, playbook documents, validation)
-├── work/                   domain/ application/ adapters/{persistence, web}            (items, plans, comments, labels, search)
-├── execution/              domain/ application/ adapters/{persistence, web}            (sessions, presence, lanes, activities, runs, playbook runs, checkpoints, decisions)
+├── work/                   domain/ application/ adapters/{persistence, web}            (items, plans and their work, owners and settings, RACI roles of items, distribution, the work board, comments, labels, search)
+├── execution/              domain/ application/ adapters/{persistence, web}            (sessions and their places, presence, lanes, activities, runs, steps and their RACI roles, playbook runs, checkpoints, decisions)
 ├── coordination/           domain/ application/ adapters/{persistence, web}            (claims of every kind, parts, datasets, scopes, sweeper)
 ├── ledger/                 domain/ application/ adapters/{persistence, web}            (results of every kind, findings, citations, checks, approvals, trace, accounting)
 ├── handoffs/               domain/ application/ adapters/{persistence, web}
-├── inbox/                  domain/ application/ adapters/{persistence, web}            (requests, notifications, inbox)
+├── inbox/                  domain/ application/ adapters/{persistence, web}            (requests, take requests and their deciders, notifications, inbox)
 ├── knowledge/              domain/ application/ adapters/{persistence, web}            (lessons, recall, briefing composer)
 ├── journal/                domain/ application/ adapters/{persistence, web, sink}      (append, positions, verify, state verification, export, checkpoints, retention, erasure)
 └── integration/
@@ -112,15 +113,15 @@ the seam both sides build against.
 
 | Context | Port | Main operations |
 | --- | --- | --- |
-| identity | `OrganizationRepository`, `TeamRepository`, `MemberRepository`, `AgentRepository`, `DeviceRepository`, `TokenStore`, `DelegationRepository`, `RunnerEnvironmentRepository`, `DeviceAuthorizationStore`, `ConsoleSessionStore` | get, add, save with version; `TokenStore.resolve(hash)` through `baton_resolve_token` |
-| portfolio | `ProjectRepository`, `SourceRepository`, `BindingRepository` (exclusion constraint violations raise `BindingOverlap`), `GrantRepository`, `NoteRepository`, `InitiativeRepository`, `PolicyRepository`, `DeliveryPolicyRepository`, `CorpusRepository`, `DocumentAliasRepository` | get, add, save with version, `resolve_by_remote(url, path)`, `resolve_document(source, uri)` |
+| identity | `OrganizationRepository`, `TeamRepository`, `MemberRepository` (capacity and capabilities inside), `AwayPeriodRepository`, `AgentRepository`, `DeviceRepository`, `TokenStore`, `DelegationRepository`, `RunnerEnvironmentRepository`, `DeviceAuthorizationStore`, `ConsoleSessionStore` | get, add, save with version; `TokenStore.resolve(hash)` through `baton_resolve_token` |
+| portfolio | `ProjectRepository`, `SourceRepository`, `BindingRepository` (exclusion constraint violations raise `BindingOverlap`), `GrantRepository`, `NoteRepository`, `InitiativeRepository`, `PolicyRepository`, `DeliveryPolicyRepository`, `CorpusRepository`, `DocumentAliasRepository`, `MilestoneRepository` | get, add, save with version, `resolve_by_remote(url, path)`, `resolve_document(source, uri)` |
 | registry | `SchemaDocumentRepository` (insert-only, withdraw once), `ItemTypeRepository`, `ValidatorCache` (compiled validators per reference) | `get(ref)`, `latest(kind, namespace, name)`, `publish(document)`, `validate(ref, instance) -> errors` |
-| work | `WorkItemRepository`, `DependencyGraph` (cycle check under the dependency lock), `PlanRepository` (revisions, anchors), `LabelRepository`, `CommentRepository`, `WatchRepository`, `SearchIndex` | get by human id or uuid, save with version, list with filters and cursor |
-| execution | `SessionRepository` (heartbeat as one update), `LaneRepository`, `ActivityRepository`, `RunRepository` (steps inside), `CheckpointRepository`, `CapabilityIndex` (routing), `DecisionRepository`, `MessageRepository`, `StatusRepository`, `SessionLogRepository`, `NoticeQueue`, `ClientEventLog` | get, save, due queries for the sweeper |
+| work | `WorkItemRepository`, `DependencyGraph` (cycle check under the dependency lock), `PlanRepository` (revisions, anchors, settings, its work), `ItemRolesRepository`, `BoardRepository` (ranks, WIP limits, board reads), `LoadReader` (load over visible projects, never stored), `LabelRepository`, `CommentRepository`, `WatchRepository`, `SearchIndex` | get by human id or uuid, save with version, list with filters and cursor |
+| execution | `SessionRepository` (heartbeat as one update), `LaneRepository`, `ActivityRepository`, `RunRepository` (steps and their roles inside), `CheckpointRepository`, `CapabilityIndex` (routing), `DecisionRepository`, `MessageRepository`, `StatusRepository`, `SessionLogRepository`, `NoticeQueue`, `ClientEventLog` | get, save, due queries for the sweeper |
 | coordination | `ClaimScope` (opened by `ScopeLocks.lock(scope_keys)`: candidates, granted set, waiters, insert, end, promote), `ClaimRepository` (reads), `FencingSequence` | everything that changes a claim runs on an open `ClaimScope` |
 | ledger | `ResultRepository`, `FindingRepository` (citations inside), `CheckRepository`, `ApprovalRepository`, `TraceGraph` (add edge, walk), `IntervalStore` | — |
 | handoffs | `HandoffRepository` | — |
-| inbox | `RequestRepository`, `InboxRepository` | — |
+| inbox | `RequestRepository` (take requests and their deciders inside), `InboxRepository` | — |
 | knowledge | `LessonRepository`, `RecallMarks`, `LessonCache` | — |
 | journal | `JournalPort.append(chain, entry)`, `TextStore` (commitments), `ChainReader`, `CheckpointStore`, `CheckpointSink` (external), `RetentionGateway` (definer functions), `PositionPort` (`commit_position()`, `resolve(as_of)`, `head()`), `StateFold` (the `after` fold for state verification) | `append` only inside an open unit of work |
 | shared | `AsOfReader` (`shared/persistence`: the current-plus-history union at a position for every tracked table, one `REPEATABLE READ READ ONLY` unit) | used by every context's read repositories |
@@ -241,6 +242,14 @@ cd console && npm ci && npx ng test && npx ng build
 ```
 
 ## Changelog
+
+### 2026-12-21: who does what, the board, projects and teams
+
+- **Changed:** which context owns what (ADR 0044, ADR 0045): portfolio holds projects, their settings and time zone,
+  and milestones; work holds plans with their work, owners and settings, items' RACI roles, distribution and the work
+  board; execution holds steps' RACI roles and a session's place; inbox holds take requests and their deciders;
+  identity holds teams and leads, capacity, people's capabilities and away periods. The one assignment rule lives in
+  `shared.kernel.assignment`, so work and execution apply the same rule without depending on each other.
 
 ### 2026-12-21: multipurpose work, the registry, time travel
 

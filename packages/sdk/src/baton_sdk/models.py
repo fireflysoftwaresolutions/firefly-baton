@@ -73,6 +73,10 @@ ProblemType = Literal[
     "as-of-on-write",
     "verification-running",
     "session-ended",
+    "person-required",
+    "work-in-progress",
+    "work-in-flight",
+    "last-lead",
 ]
 
 
@@ -173,6 +177,7 @@ class ActivityTransition(TypedDict):
 
 
 class Agent(TypedDict):
+    capacity: NotRequired[int]
     id: str
     member: NotRequired[MemberRef | None]
     service_account: NotRequired[str | None]
@@ -189,13 +194,23 @@ class AgentPage(TypedDict):
     next_cursor: str | None
 
 
+class AgentRefServiceAccount(TypedDict):
+    """The integrating system of a service account's agent, which names the member it acts for (R46.6)"""
+
+    id: str
+    name: str
+
+
 class AgentRef(TypedDict):
+    member: NotRequired[MemberRef | None]
+    service_account: NotRequired[AgentRefServiceAccount | None]
     id: str
     host_kind: str
     label: NotRequired[str]
 
 
 class AgentUpdate(TypedDict):
+    capacity: NotRequired[int]
     label: NotRequired[str]
     capabilities: NotRequired[list[str]]
     surfaces: NotRequired[list[str]]
@@ -223,6 +238,56 @@ class ApprovalCreate(TypedDict):
     session: NotRequired[str]
 
 
+class ArchiveReason(TypedDict):
+    reason: str
+
+
+class AssigneeRefLane(TypedDict):
+    id: str
+    label: str
+
+
+class AssigneeRef(TypedDict):
+    """Who holds a role on a work item or a step (ADR 0044): one person, one team, one agent with its person, or a l..."""
+
+    kind: Literal["person", "team", "agent", "lane"]
+    member: MemberRef | None
+    team: TeamRef | None
+    agent: AgentRef | None
+    lane: NotRequired[AssigneeRefLane | None]
+    away_until: NotRequired[str | None]
+
+
+class AssigneeWrite(TypedDict):
+    """Exactly one holder; lane only for a step's responsible. An agent whose person may not work in the project ans..."""
+
+    member: NotRequired[str]
+    team: NotRequired[str]
+    agent: NotRequired[str]
+    lane: NotRequired[str]
+
+
+class AssignmentChange(TypedDict):
+    """A change of the RACI roles of one item or step (R54.2 to R54.6). Lanes are never consulted or informed; at mo..."""
+
+    responsible: NotRequired[AssigneeWrite | None]
+    accountable: NotRequired[str | None]
+    consulted_add: NotRequired[list[AssigneeWrite]]
+    consulted_remove: NotRequired[list[AssigneeWrite]]
+    informed_add: NotRequired[list[AssigneeWrite]]
+    informed_remove: NotRequired[list[AssigneeWrite]]
+    reason: NotRequired[str]
+    base_version: NotRequired[int]
+
+
+class AssignmentResult(TypedDict):
+    """The unit after the change (exactly one of item and step) and the warnings that never refuse it"""
+
+    item: WorkItem | None
+    step: Step | None
+    warnings: list[ChangeWarning]
+
+
 class AttributionLane(TypedDict):
     id: str
     label: str
@@ -236,6 +301,7 @@ class AttributionServiceAccount(TypedDict):
 class Attribution(TypedDict):
     """member → agent → device → session (R1.2)"""
 
+    surface: NotRequired[str | None]
     member: MemberRef | None
     agent: AgentRef | None
     device: DeviceRef | None
@@ -253,6 +319,208 @@ class AuthoredText(TypedDict):
     text: str
     author: MemberRef | None
     framed: NotRequired[str]
+
+
+class AvailabilityNext(TypedDict):
+    starts_on: str
+    ends_on: str
+
+
+class Availability(TypedDict):
+    """Only to readers who share a team or a project with the person (R59.7, D152); notes never here"""
+
+    away: bool
+    until: str | None
+    next: AvailabilityNext | None
+
+
+class AwayPeriod(TypedDict):
+    id: str
+    member: MemberRef
+    starts_on: str
+    ends_on: str
+    note: NotRequired[AuthoredText | None]
+    created_at: str
+
+
+class AwayPeriodCreate(TypedDict):
+    """Calendar days in the person's time zone, ends_on not before starts_on, up to one year ahead; at most 20 futur..."""
+
+    starts_on: str
+    ends_on: str
+    note: NotRequired[str]
+
+
+class AwayPeriodPage(TypedDict):
+    items: list[AwayPeriod]
+    next_cursor: str | None
+
+
+class BoardScope(TypedDict):
+    kind: Literal["project", "initiative", "plan", "team", "mine"]
+    id: str | None
+    label: str
+
+
+class Board(TypedDict):
+    """A work board (R57, ADR 0045); every count and card covers only items the reader may see"""
+
+    scope: BoardScope
+    by: Literal["none", "person", "agent", "team", "plan", "milestone", "priority"]
+    columns: list[BoardColumn]
+    lanes: list[BoardLane]
+    read_only: bool
+    read_only_reason: NotRequired[Literal["archived_project", "as_of", "viewer"] | None]
+    lane_moves: bool
+    generated_at: str
+
+
+class BoardCardPlan(TypedDict):
+    id: str
+    title: str
+
+
+class BoardCardSteps(TypedDict):
+    """For an item with a run, its steps done of counted"""
+
+    done: int
+    counted: int
+
+
+class BoardCardMovesItem(TypedDict):
+    event: Literal[
+        "refine",
+        "defer",
+        "start",
+        "release",
+        "block",
+        "unblock",
+        "submit",
+        "request_changes",
+        "done",
+        "cancel",
+        "reopen",
+    ]
+    to: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    needs_reason: bool
+
+
+class BoardCard(TypedDict):
+    id: str
+    title: str
+    type: str
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    responsible: AssigneeRef | None
+    lock_holder: NotRequired[MemberRef | None]
+    priority: Literal["high", "normal", "low"]
+    due_date: NotRequired[str | None]
+    overdue: bool
+    due_after_milestone: NotRequired[bool]
+    blocked_by: NotRequired[list[str]]
+    milestone: NotRequired[MilestoneRef | None]
+    plan: NotRequired[BoardCardPlan | None]
+    labels: list[str]
+    more_labels: int
+    steps: NotRequired[BoardCardSteps | None]
+    marks: list[ResultMark]
+    take_requested: bool
+    rank: str
+    version: int
+    moves: list[BoardCardMovesItem]
+
+
+class BoardCardPage(TypedDict):
+    items: list[BoardCard]
+    next_cursor: str | None
+
+
+class BoardCell(TypedDict):
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    count: int
+    lane_limit: NotRequired[int | None]
+    over_limit: bool
+    cards: list[BoardCard]
+    next_cursor: str | None
+
+
+class BoardColumn(TypedDict):
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    label: str
+    count: int
+    limit: int | None
+    over_limit: bool
+
+
+class BoardLane(TypedDict):
+    key: str
+    kind: Literal["all", "unassigned", "person", "agent", "team", "plan", "milestone", "priority"]
+    label: str
+    holder: NotRequired[AssigneeRef | None]
+    load: NotRequired[Load | None]
+    cells: list[BoardCell]
+
+
+class BoardLimitsScope(TypedDict):
+    kind: Literal["project", "plan", "team"]
+    id: str
+
+
+class BoardLimitsColumnsItem(TypedDict):
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done"]
+    limit: int
+    lane_limit: NotRequired[int | None]
+
+
+class BoardLimits(TypedDict):
+    scope: BoardLimitsScope
+    columns: list[BoardLimitsColumnsItem]
+    version: int
+
+
+class BoardLimitsPutColumnsItem(TypedDict):
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done"]
+    limit: int
+    lane_limit: NotRequired[int | None]
+
+
+class BoardLimitsPut(TypedDict):
+    columns: list[BoardLimitsPutColumnsItem]
+    base_version: NotRequired[int]
+
+
+class BoardMoveBoard(TypedDict):
+    """The board the move is made on, whose WIP limits apply; the item's project by default"""
+
+    kind: Literal["project", "plan", "team"]
+    id: str
+
+
+class BoardMove(TypedDict):
+    """One move, applied whole or refused whole (R57.7, EC-100); at most one of after and before. Lanes by plan, mil..."""
+
+    event: NotRequired[
+        Literal[
+            "refine",
+            "defer",
+            "start",
+            "release",
+            "block",
+            "unblock",
+            "submit",
+            "request_changes",
+            "done",
+            "cancel",
+            "reopen",
+        ]
+    ]
+    reason: NotRequired[str]
+    responsible: NotRequired[AssigneeWrite | None]
+    assignment_reason: NotRequired[str]
+    after: NotRequired[str]
+    before: NotRequired[str]
+    board: NotRequired[BoardMoveBoard]
+    session: NotRequired[str]
+    base_version: NotRequired[int]
 
 
 class Briefing(TypedDict):
@@ -299,6 +567,13 @@ class Chain(TypedDict):
 class ChainPage(TypedDict):
     items: list[Chain]
     next_cursor: str | None
+
+
+class ChangeWarning(TypedDict):
+    """A warning that never refuses the change (R57.6, R59.5)"""
+
+    code: Literal["over_capacity", "over_wip_limit", "due_after_milestone", "person_away"]
+    text: str
 
 
 class ChangelogEntry(TypedDict):
@@ -424,6 +699,7 @@ class CitationCreate(TypedDict):
 
 
 class Claim(TypedDict):
+    requested_at: NotRequired[str | None]
     id: str
     resource: ResourceRef
     resource_key: str
@@ -485,6 +761,7 @@ class ClaimTokenBody(TypedDict):
 
 
 class ClaimsMap(TypedDict):
+    next_cursor: NotRequired[str | None]
     project: str
     source: str
     root: str
@@ -501,6 +778,7 @@ class ClaimsMapNodeClaimsItem(TypedDict):
 
 
 class ClaimsMapNode(TypedDict):
+    recently_touched_by: NotRequired[Attribution | None]
     path: str
     kind: Literal["dir", "file", "pattern"]
     claims: list[ClaimsMapNodeClaimsItem]
@@ -793,6 +1071,9 @@ class DeviceApproval(TypedDict):
 
 
 class DeviceApprovalView(TypedDict):
+    state: NotRequired[Literal["pending", "approved", "denied", "expired", "used"]]
+    used_at: NotRequired[str | None]
+    locked: NotRequired[bool]
     user_code: str
     device_name: str
     platform: str
@@ -864,6 +1145,55 @@ class DeviceTokenResponse(TypedDict):
 
 class DeviceUpdate(TypedDict):
     name: str
+
+
+class DistributionApplyChangesItem(TypedDict):
+    unit: str
+    responsible: AssigneeWrite
+
+
+class DistributionApply(TypedDict):
+    basis: DistributionBasis
+    changes: list[DistributionApplyChangesItem]
+    reason: str
+
+
+class DistributionBasis(TypedDict):
+    position: int
+    by: list[Literal["hand", "capability", "load"]]
+    reassign_not_started: bool
+    inputs_sha256: str
+
+
+class DistributionPreview(TypedDict):
+    plan: str
+    basis: DistributionBasis
+    units: list[DistributionUnit]
+    remaining: int
+    message: str | None
+    can_apply: bool
+
+
+class DistributionResult(TypedDict):
+    distribution: str
+    applied: int
+    units: list[WorkUnit]
+    warnings: list[ChangeWarning]
+
+
+class DistributionUnitCandidatesItem(TypedDict):
+    holder: AssigneeRef
+    free_capacity: int
+    load: Load
+
+
+class DistributionUnit(TypedDict):
+    unit: WorkUnit
+    current: AssigneeRef | None
+    proposed: AssigneeRef | None
+    why: str
+    offered: bool
+    candidates: list[DistributionUnitCandidatesItem]
 
 
 class DocumentAlias(TypedDict):
@@ -1024,6 +1354,7 @@ class Handoff(TypedDict):
 class HandoffAccept(TypedDict):
     """Where the claims go (each claim its own default, D96). Without session, a git path claim goes to the calling..."""
 
+    park: NotRequired[bool]
     session: NotRequired[str]
 
 
@@ -1070,6 +1401,7 @@ class HandoffPage(TypedDict):
 
 
 class Heartbeat(TypedDict):
+    place: NotRequired[WorkPlaceWrite]
     activity: NotRequired[bool]
     branch: NotRequired[str]
     turn_started_at: NotRequired[str]
@@ -1298,6 +1630,10 @@ class InboxItem(TypedDict):
         "session_ended",
         "change_not_applied",
         "notice",
+        "assignment",
+        "consulted",
+        "informed",
+        "lock_expiring",
     ]
     ref: str
     project: NotRequired[InboxItemProject | None]
@@ -1305,7 +1641,9 @@ class InboxItem(TypedDict):
     created_at: str
     taken_by: NotRequired[MemberRef | None]
     done_at: NotRequired[str | None]
-    actions: list[Literal["open", "accept", "decline", "answer", "decide", "approve", "reject", "take", "done"]]
+    actions: list[
+        Literal["open", "accept", "decline", "answer", "decide", "approve", "reject", "take", "done", "renew"]
+    ]
 
 
 class InboxItemPage(TypedDict):
@@ -1610,6 +1948,9 @@ class LessonScope(TypedDict):
 
 
 class Lesson(TypedDict):
+    recorded: NotRequired[Attribution | None]
+    recorded_at: NotRequired[str | None]
+    imported_at: NotRequired[str | None]
     id: str
     uuid: NotRequired[str]
     scope: LessonScope
@@ -1778,6 +2119,14 @@ class LessonsConfirmed(TypedDict):
     confirmed: int
 
 
+class Load(TypedDict):
+    """Shown as "3 of 5" (R59.6): counts only projects the reader may see, never measured time, never a ranking (D21..."""
+
+    open: int
+    capacity: int
+    remaining_estimate_minutes: NotRequired[int | None]
+
+
 class LostClaim(TypedDict):
     claim: str
     reason: Literal["expired", "broken", "transferred", "released"]
@@ -1830,6 +2179,9 @@ class MeUpdate(TypedDict):
 
 
 class Member(TypedDict):
+    capacity: NotRequired[int]
+    capabilities: NotRequired[list[str]]
+    availability: NotRequired[Availability | None]
     id: str
     kind: Literal["person", "placeholder"]
     status: Literal["invited", "active", "deactivated", "erased"]
@@ -1936,6 +2288,12 @@ class MemberUpdate(TypedDict):
     time_zone: NotRequired[str]
 
 
+class MemberWorkProfile(TypedDict):
+    capacity: NotRequired[int]
+    capabilities: NotRequired[list[str]]
+    base_version: NotRequired[int]
+
+
 class MergeReport(TypedDict):
     """Reported by devkit, CI or the post-merge record (R24.7)"""
 
@@ -1994,6 +2352,75 @@ class Meta(TypedDict):
     journal: NotRequired[MetaJournal]
 
 
+class MilestoneProject(TypedDict):
+    id: str
+    key: str
+
+
+class MilestoneOpenByState(TypedDict):
+    backlog: NotRequired[int]
+    ready: NotRequired[int]
+    in_progress: NotRequired[int]
+    blocked: NotRequired[int]
+    in_review: NotRequired[int]
+
+
+class Milestone(TypedDict):
+    """A project's milestone (R58.5, D142); counts cover the items the reader may see"""
+
+    id: str
+    project: MilestoneProject
+    name: str
+    description: NotRequired[AuthoredText | None]
+    due_date: NotRequired[str | None]
+    state: Literal["open", "done", "canceled"]
+    items_done: int
+    items_total: int
+    open_by_state: MilestoneOpenByState
+    overdue_items: int
+    closed_at: NotRequired[str | None]
+    created_at: str
+    version: int
+
+
+class MilestoneCreate(TypedDict):
+    name: str
+    due_date: NotRequired[str]
+    description: NotRequired[str]
+
+
+class MilestonePage(TypedDict):
+    items: list[Milestone]
+    next_cursor: str | None
+
+
+class MilestoneRef(TypedDict):
+    id: str
+    name: str
+    due_date: NotRequired[str | None]
+    state: Literal["open", "done", "canceled"]
+
+
+class MilestoneTransition(TypedDict):
+    event: Literal["close", "cancel", "reopen"]
+    reason: NotRequired[str]
+    base_version: NotRequired[int]
+
+
+class MilestoneUpdate(TypedDict):
+    name: NotRequired[str]
+    due_date: NotRequired[str | None]
+    description: NotRequired[str | None]
+    base_version: NotRequired[int]
+
+
+class MoveResult(TypedDict):
+    item: WorkItem
+    card: BoardCard
+    take_request: Request | None
+    warnings: list[ChangeWarning]
+
+
 class Note(TypedDict):
     project: str
     sections: list[NoteSection]
@@ -2012,6 +2439,7 @@ class NoteGenerated(TypedDict):
 
 
 class NoteSection(TypedDict):
+    reason: NotRequired[AuthoredText | None]
     section: str
     title: NotRequired[str]
     text: AuthoredText
@@ -2044,6 +2472,11 @@ class Notice(TypedDict):
         "conflict_after_outage",
         "policy_changed",
         "message",
+        "assignment",
+        "take_request",
+        "consulted",
+        "informed",
+        "lock_expiring",
     ]
     summary: str
     ref: NotRequired[str | None]
@@ -2072,6 +2505,8 @@ class OperationReport(TypedDict):
 
 
 class Organization(TypedDict):
+    time_zone: NotRequired[str | None]
+    work_limits: NotRequired[WorkLimits]
     id: str
     slug: str
     name: str
@@ -2088,6 +2523,8 @@ class Organization(TypedDict):
 
 
 class OrganizationUpdate(TypedDict):
+    time_zone: NotRequired[str | None]
+    work_limits: NotRequired[WorkLimits]
     name: NotRequired[str]
     retention_months: NotRequired[int]
     legal_hold: NotRequired[bool]
@@ -2143,7 +2580,28 @@ class PartSelector(TypedDict):
     label: NotRequired[str]
 
 
+class PlanSettings(TypedDict):
+    """null for adr and doc, which hold no work"""
+
+    open_to_take: bool
+    default_accountable: MemberRef | None
+    milestone: MilestoneRef | None
+    version: int
+
+
+class PlanBodyDrift(TypedDict):
+    """Set while the last verifyPlanBody found a body changed without a revision (R26.6); the next revision clears it"""
+
+    detected_at: str
+    received_sha256: str
+
+
 class Plan(TypedDict):
+    owner: NotRequired[MemberRef | None]
+    owner_active: NotRequired[bool]
+    settings: NotRequired[PlanSettings | None]
+    approved_at: NotRequired[str | None]
+    body_drift: NotRequired[PlanBodyDrift | None]
     id: str
     uuid: NotRequired[str]
     kind: Literal["plan", "spec", "spike", "bugfix", "adr", "doc"]
@@ -2226,8 +2684,57 @@ class PlanRevisionPage(TypedDict):
     next_cursor: str | None
 
 
+class PlanSettingsUpdate(TypedDict):
+    owner: NotRequired[str]
+    open_to_take: NotRequired[bool]
+    default_accountable: NotRequired[str | None]
+    milestone: NotRequired[str | None]
+    reason: NotRequired[str]
+    base_version: NotRequired[int]
+
+
 class PlanSupersede(TypedDict):
     by: str
+    reason: str
+
+
+class PlanWorkPlan(TypedDict):
+    id: str
+    title: str
+    owner: MemberRef | None
+    owner_active: bool
+    open_to_take: bool
+
+
+class PlanWorkTotalsLoadItem(TypedDict):
+    person: MemberRef
+    load: Load
+
+
+class PlanWorkTotals(TypedDict):
+    by_state: dict[str, object]
+    unassigned: int
+    overdue: int
+    blocked: int
+    take_requests_waiting: int
+    load: list[PlanWorkTotalsLoadItem]
+
+
+class PlanWork(TypedDict):
+    """A plan's Who does what (R26.10); totals cover the whole plan, units the page"""
+
+    plan: PlanWorkPlan
+    units: list[WorkUnit]
+    runs: list[str]
+    totals: PlanWorkTotals
+    next_cursor: str | None
+
+
+class PlanWorkChange(TypedDict):
+    """Items of the plan's project (for an initiative's plan, of the initiative or a member project); an item in ano..."""
+
+    items: NotRequired[list[str]]
+    runs: NotRequired[list[str]]
     reason: str
 
 
@@ -2243,6 +2750,7 @@ class PlaybookPage(TypedDict):
 
 
 class PlaybookStart(TypedDict):
+    plan: NotRequired[str]
     version: NotRequired[int]
     project: str
     item: NotRequired[str]
@@ -2386,6 +2894,22 @@ class PrivacyNotice(TypedDict):
     identity_provider: NotRequired[str]
 
 
+class ProblemHow(TypedDict):
+    """person-required: how the person makes the change themself (R46.7, ADR 0044)"""
+
+    console_path: str
+    command: NotRequired[str]
+
+
+class ProblemBlocking(TypedDict):
+    """work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1)"""
+
+    claims: NotRequired[list[str]]
+    locks: NotRequired[list[str]]
+    runs: NotRequired[list[str]]
+    projects: NotRequired[list[str]]
+
+
 class ProblemErrorsItem(TypedDict):
     pointer: str
     message: str
@@ -2394,6 +2918,13 @@ class ProblemErrorsItem(TypedDict):
 class Problem(TypedDict):
     """RFC 9457 problem details with baton extension members"""
 
+    how: NotRequired[ProblemHow]
+    session: NotRequired[SessionRef | None]
+    blocking: NotRequired[ProblemBlocking]
+    preview: NotRequired[DistributionPreview]
+    differences: NotRequired[list[str]]
+    open_requests: NotRequired[list[str]]
+    person: NotRequired[MemberRef]
     type: str
     title: str
     status: int
@@ -2421,12 +2952,25 @@ class Problem(TypedDict):
     slug: NotRequired[ProblemType]
 
 
+class ProjectArchived(TypedDict):
+    at: str
+    by: Attribution
+    reason: AuthoredText
+    from_status: Literal["active", "paused", "blocked", "done"]
+
+
 class ProjectTeam(TypedDict):
     id: str
     name: str
 
 
 class Project(TypedDict):
+    time_zone: NotRequired[str | None]
+    default_item_type: NotRequired[str | None]
+    open_to_take_default: NotRequired[bool]
+    next_milestone: NotRequired[MilestoneRef | None]
+    archived: NotRequired[ProjectArchived | None]
+    team_leads: NotRequired[list[MemberRef]]
     id: str
     key: str
     name: str
@@ -2453,6 +2997,9 @@ class Project(TypedDict):
 class ProjectCreate(TypedDict):
     """team defaults to the organization's default team"""
 
+    time_zone: NotRequired[str]
+    default_item_type: NotRequired[str]
+    open_to_take_default: NotRequired[bool]
     key: str
     name: str
     team: NotRequired[str]
@@ -2474,6 +3021,58 @@ class ProjectGrant(TypedDict):
 class ProjectGrantPut(TypedDict):
     role: Literal["contributor", "maintainer"]
     reason: str
+
+
+class ProjectOverviewProject(TypedDict):
+    id: str
+    key: str
+    name: str
+    status: Literal["active", "paused", "blocked", "done", "archived"]
+    priority: Literal["high", "normal", "low"]
+    health: Literal["on_track", "at_risk", "off_track"]
+    health_reason: str
+    time_zone: str
+
+
+class ProjectOverviewOpenByPersonItemAgentsItem(TypedDict):
+    agent: AgentRef
+    items: int
+
+
+class ProjectOverviewOpenByPersonItem(TypedDict):
+    person: MemberRef
+    items: int
+    agents: list[ProjectOverviewOpenByPersonItemAgentsItem]
+
+
+class ProjectOverviewTakeRequestsWaitingItem(TypedDict):
+    request: str
+    age_hours: int
+
+
+class ProjectOverviewStepApprovalsWaitingItem(TypedDict):
+    request: str
+    age_hours: int
+
+
+class ProjectOverview(TypedDict):
+    """The overview a lead reads (R31.7, R58.9); counts cover what the reader may see"""
+
+    project: ProjectOverviewProject
+    milestones: list[Milestone]
+    open_by_state: dict[str, object]
+    open_by_person: list[ProjectOverviewOpenByPersonItem]
+    unassigned_items: int
+    unassigned_steps: int
+    overdue_items: int
+    blocked_items: int
+    over_limit_columns: list[BoardColumn]
+    take_requests_waiting: list[ProjectOverviewTakeRequestsWaitingItem]
+    step_approvals_waiting: list[ProjectOverviewStepApprovalsWaitingItem]
+    runs_active: list[str]
+    needs_new_responsible: list[WorkUnit]
+    live_sessions: int
+    latest_status: StatusBlock | None
 
 
 class ProjectPage(TypedDict):
@@ -2514,6 +3113,10 @@ class ProjectResolution(TypedDict):
 
 
 class ProjectUpdate(TypedDict):
+    time_zone: NotRequired[str | None]
+    default_item_type: NotRequired[str | None]
+    open_to_take_default: NotRequired[bool]
+    work_to: NotRequired[str]
     name: NotRequired[str]
     team: NotRequired[str]
     visibility: NotRequired[Literal["organization", "team"]]
@@ -2628,6 +3231,24 @@ class ReplayResult(TypedDict):
     not_applied: list[ReplayResultNotAppliedItem]
 
 
+class RequestTakePassedOverItem(TypedDict):
+    member: MemberRef
+    reason: Literal["away", "no_role"]
+    until: NotRequired[str | None]
+
+
+RequestTake = TypedDict(
+    "RequestTake",
+    {
+        "unit": "str",
+        "for": "Literal['person', 'agent']",
+        "requester_load": NotRequired["Load | None"],
+        "decider_basis": "Literal['accountable', 'plan_owner', 'maintainer']",
+        "passed_over": "list[RequestTakePassedOverItem]",
+    },
+)
+
+
 class RequestToTeam(TypedDict):
     id: str
     name: str
@@ -2642,8 +3263,9 @@ class RequestTo(TypedDict):
 Request = TypedDict(
     "Request",
     {
+        "take": NotRequired["RequestTake | None"],
         "id": "str",
-        "kind": "Literal['question', 'review', 'approval', 'handoff']",
+        "kind": "Literal['question', 'review', 'approval', 'handoff', 'take']",
         "project": NotRequired["str | None"],
         "subject": NotRequired["str | None"],
         "from": "Attribution",
@@ -2661,6 +3283,7 @@ Request = TypedDict(
 
 
 class RequestAnswer(TypedDict):
+    accept: NotRequired[bool]
     text: NotRequired[str]
     approve: NotRequired[bool]
     evidence: NotRequired[list[str]]
@@ -2897,6 +3520,7 @@ class RunProgress(TypedDict):
 
 
 class Run(TypedDict):
+    plan: NotRequired[str | None]
     id: str
     session: str
     owner: MemberRef
@@ -2972,6 +3596,7 @@ class RunPage(TypedDict):
 
 
 class RunStart(TypedDict):
+    plan: NotRequired[str]
     goal: str
     mode: NotRequired[Literal["auto", "guided"]]
     kind_of_work: NotRequired[str]
@@ -3138,6 +3763,7 @@ class SessionRun(TypedDict):
 
 
 class Session(TypedDict):
+    place: NotRequired[WorkPlace | None]
     id: str
     member: NotRequired[MemberRef | None]
     service_account: NotRequired[str | None]
@@ -3173,6 +3799,7 @@ class SessionEnd(TypedDict):
 
 
 class SessionLogLine(TypedDict):
+    place: NotRequired[WorkPlace | None]
     id: str
     project: str
     session: NotRequired[str | None]
@@ -3190,6 +3817,7 @@ class SessionLogLinePage(TypedDict):
 
 
 class SessionLogWrite(TypedDict):
+    place: NotRequired[WorkPlaceWrite]
     project: str
     outcome: str
     branch: NotRequired[str]
@@ -3202,6 +3830,7 @@ class SessionPage(TypedDict):
 
 
 class SessionRef(TypedDict):
+    surface: NotRequired[str | None]
     id: str
     host_kind: str
     started_at: str
@@ -3222,6 +3851,7 @@ class SessionStartRequestClient(TypedDict):
 class SessionStartRequest(TypedDict):
     """Session start from the CLI, SDK or MCP; hooks send a HookEvent of session.start instead"""
 
+    place: NotRequired[WorkPlaceWrite]
     host_kind: str
     host_session_id: NotRequired[str]
     agent_label: NotRequired[str]
@@ -3240,6 +3870,25 @@ class SessionStarted(TypedDict):
     briefing: Briefing
     resumed: bool
     lost_claims: list[LostClaim]
+
+
+class SignInChosenOrganization(TypedDict):
+    slug: str
+    name: str
+
+
+class SignInChosen(TypedDict):
+    organization: SignInChosenOrganization
+    return_to: str
+
+
+class SignInOrganizationsItemsItem(TypedDict):
+    slug: str
+    name: str
+
+
+class SignInOrganizations(TypedDict):
+    items: list[SignInOrganizationsItemsItem]
 
 
 class Source(TypedDict):
@@ -3371,6 +4020,8 @@ class StatusBlockPost(TypedDict):
 
 
 class StepAssignee(TypedDict):
+    kind: NotRequired[Literal["person", "team", "agent", "lane"]]
+    team: NotRequired[TeamRef | None]
     member: NotRequired[MemberRef | None]
     agent: NotRequired[AgentRef | None]
     lane: NotRequired[str | None]
@@ -3393,6 +4044,10 @@ class StepNeedsItem(TypedDict):
 
 
 class Step(TypedDict):
+    accountable: NotRequired[MemberRef | None]
+    consulted: NotRequired[list[AssigneeRef]]
+    informed: NotRequired[list[AssigneeRef]]
+    take_requests_open: NotRequired[int]
     id: str
     number: int
     name: str
@@ -3439,6 +4094,8 @@ class StepCheckpointPage(TypedDict):
 
 
 class StepCreate(TypedDict):
+    assignee_team: NotRequired[str]
+    accountable: NotRequired[str]
     name: str
     kind_of_work: NotRequired[str]
     estimate_minutes: NotRequired[int]
@@ -3449,8 +4106,9 @@ class StepCreate(TypedDict):
 
 
 class StepReassign(TypedDict):
-    """Exactly one of assignee_member and assignee_agent; an agent without the step's capability answers 422 capabil..."""
+    """Exactly one of assignee_member, assignee_team and assignee_agent; an agent without the step's capability answ..."""
 
+    assignee_team: NotRequired[str]
     assignee_member: NotRequired[str]
     assignee_agent: NotRequired[str]
     base_version: NotRequired[int]
@@ -3497,6 +4155,30 @@ class SurfaceSwitches(TypedDict):
     api_tokens: bool
 
 
+TakeInboxItem = TypedDict("TakeInboxItem", {"for": NotRequired["Literal['self', 'person']"]})
+
+
+TakeRequestCreate = TypedDict(
+    "TakeRequestCreate",
+    {"for": NotRequired["Literal['self', 'person']"], "note": NotRequired["str"], "base_version": NotRequired["int"]},
+)
+
+
+class TakeResultPassedOverItem(TypedDict):
+    member: MemberRef
+    reason: Literal["away", "no_role"]
+    until: NotRequired[str | None]
+
+
+class TakeResult(TypedDict):
+    outcome: Literal["taken", "requested"]
+    unit: WorkUnit
+    request: Request | None
+    decider: MemberRef | None
+    passed_over: list[TakeResultPassedOverItem]
+    warnings: list[ChangeWarning]
+
+
 class Team(TypedDict):
     id: str
     name: str
@@ -3506,6 +4188,7 @@ class Team(TypedDict):
 
 
 class TeamCreate(TypedDict):
+    leads: NotRequired[list[str]]
     name: str
 
 
@@ -3517,6 +4200,11 @@ class TeamMember(TypedDict):
 
 class TeamMemberPut(TypedDict):
     role: Literal["lead", "member"]
+
+
+class TeamMemberRemove(TypedDict):
+    reason: str
+    work_to: NotRequired[str]
 
 
 class TeamPage(TypedDict):
@@ -3533,6 +4221,32 @@ class TeamRef(TypedDict):
 class TeamUpdate(TypedDict):
     name: NotRequired[str]
     archived: NotRequired[bool]
+
+
+class TeamViewRowsItemAgentsItem(TypedDict):
+    agent: Agent
+    live_sessions: list[SessionRef]
+
+
+class TeamViewRowsItemNow(TypedDict):
+    items_in_progress: list[str]
+    steps_running: list[str]
+    claims_held: int
+
+
+class TeamViewRowsItem(TypedDict):
+    member: MemberRef
+    role: Literal["lead", "member"]
+    capabilities: list[str]
+    agents: list[TeamViewRowsItemAgentsItem]
+    availability: Availability | None
+    load: Load
+    now: TeamViewRowsItemNow
+
+
+class TeamView(TypedDict):
+    team: TeamRef
+    rows: list[TeamViewRowsItem]
 
 
 class TextQuoteSelector(TypedDict):
@@ -3633,6 +4347,7 @@ TraceLinkCreate = TypedDict(
 
 
 class TraceNode(TypedDict):
+    entry: NotRequired[str | None]
     ref: str
     type: Literal[
         "initiative",
@@ -3761,6 +4476,17 @@ class Withdraw(TypedDict):
     reason: str
 
 
+class WithdrawNote(TypedDict):
+    reason: NotRequired[str]
+
+
+class WorkItemPlan(TypedDict):
+    """The one plan that holds it (R26.9, ADR 0044)"""
+
+    id: str
+    title: str
+
+
 class WorkItemProject(TypedDict):
     id: str
     key: str
@@ -3777,12 +4503,15 @@ class WorkItemAssigneeTeam(TypedDict):
 
 
 class WorkItemAssignee(TypedDict):
+    kind: NotRequired[Literal["person", "team", "agent"]]
     member: NotRequired[MemberRef | None]
     team: NotRequired[WorkItemAssigneeTeam | None]
     agent: NotRequired[AgentRef | None]
 
 
 class WorkItemLock(TypedDict):
+    last_renewed_at: NotRequired[str | None]
+    renewed_by: NotRequired[Literal["activity", "step", "claim", "branch", "action", "watch"] | None]
     claim: str
     holder: MemberRef
     linked_branch: NotRequired[str | None]
@@ -3803,6 +4532,15 @@ class WorkItemDescription(TypedDict):
 
 
 class WorkItem(TypedDict):
+    plan: NotRequired[WorkItemPlan | None]
+    milestone: NotRequired[MilestoneRef | None]
+    accountable: NotRequired[MemberRef | None]
+    consulted: NotRequired[list[AssigneeRef]]
+    informed: NotRequired[list[AssigneeRef]]
+    capability: NotRequired[str | None]
+    rank: NotRequired[str]
+    overdue: NotRequired[bool]
+    take_requests_open: NotRequired[int]
     id: str
     uuid: NotRequired[str]
     type: str
@@ -3854,6 +4592,10 @@ class WorkItem(TypedDict):
 class WorkItemCreate(TypedDict):
     """project or initiative is required"""
 
+    plan: NotRequired[str]
+    milestone: NotRequired[str]
+    accountable: NotRequired[str]
+    capability: NotRequired[str]
     type: str
     project: NotRequired[str]
     initiative: NotRequired[str]
@@ -3884,8 +4626,10 @@ class WorkItemPage(TypedDict):
 
 
 class WorkItemUpdate(TypedDict):
-    """A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3)"""
+    """A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3). The assi..."""
 
+    milestone: NotRequired[str | None]
+    capability: NotRequired[str | None]
     title: NotRequired[str]
     bucket: NotRequired[Literal["now", "next", "later"]]
     priority: NotRequired[Literal["high", "normal", "low"]]
@@ -3904,6 +4648,85 @@ class WorkItemUpdate(TypedDict):
     base_version: NotRequired[int]
     reason: NotRequired[str]
     fields: NotRequired[dict[str, object]]
+
+
+class WorkLimits(TypedDict):
+    """Open take requests per requester in a project (R56.7), and the units one distribution covers (ADR 0044); orga..."""
+
+    take_requests_per_person: NotRequired[int]
+    take_requests_per_agent: NotRequired[int]
+    distribution_units: NotRequired[int]
+
+
+class WorkPlaceSource(TypedDict):
+    id: str
+    kind: Literal["git", "documents", "folder", "dataset", "corpus", "uri"]
+    name: str
+
+
+class WorkPlacePart(TypedDict):
+    kind: Literal["folder", "document", "section", "dataset", "partition", "path", "branch", "other"]
+    label: str
+
+
+class WorkPlace(TypedDict):
+    """Where a session works (ADR 0044): a source and a part of it, either null; a git branch is one kind of part"""
+
+    source: WorkPlaceSource | None
+    part: WorkPlacePart | None
+
+
+class WorkPlaceWritePart(TypedDict):
+    kind: Literal["folder", "document", "section", "dataset", "partition", "path", "branch", "other"]
+    label: str
+
+
+class WorkPlaceWrite(TypedDict):
+    source: NotRequired[str]
+    part: NotRequired[WorkPlaceWritePart]
+
+
+class WorkToHandOverPeopleItem(TypedDict):
+    member: MemberRef
+    items: list[str]
+    locks: list[str]
+    claims: list[str]
+    parked_claims: list[str]
+    running_steps: list[str]
+    take_requests: list[str]
+
+
+class WorkToHandOver(TypedDict):
+    people: list[WorkToHandOverPeopleItem]
+
+
+class WorkUnit(TypedDict):
+    """One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5)"""
+
+    unit: str
+    kind: Literal["item", "step"]
+    id: str
+    title: str
+    run: NotRequired[str | None]
+    project: NotRequired[str | None]
+    plan: NotRequired[str | None]
+    state: str
+    responsible: AssigneeRef | None
+    accountable: MemberRef | None
+    consulted: list[AssigneeRef]
+    informed: list[AssigneeRef]
+    due_date: NotRequired[str | None]
+    overdue: bool
+    milestone: NotRequired[MilestoneRef | None]
+    capability: NotRequired[str | None]
+    estimate_minutes: NotRequired[int | None]
+    take_requests_open: int
+    version: int
+
+
+class WorkUnitPage(TypedDict):
+    items: list[WorkUnit]
+    next_cursor: str | None
 
 
 class WorkstreamProject(TypedDict):

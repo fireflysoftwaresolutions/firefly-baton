@@ -452,13 +452,21 @@ token the claim shows to that member (`getClaim`), `ended_reason: released`. Loc
 - **Heartbeat** (`POST /v1/sessions/{id}/heartbeat` and every call): `UPDATE sessions SET last_heartbeat_at =
   now(), lease_end = GREATEST(lease_end, now() + lease_time), state = CASE ... END`. No scope lock, no claim row
   change, no journal entry (session state changes are journaled by the session module). After it commits, the
-  member-bound locks of the member whose `linked_branch` equals the session's branch in the session's project, and
+  member-bound work item locks of the session's member in the session's project that this session works on, and
   whose `lease_end < now() + lock_time - interval '5 minutes'`, are renewed one per transaction, each inside its
   `item:` scope lock: `UPDATE claims SET lease_end = t + lock_time WHERE … AND state = 'granted' AND lease_end > t`
-  with `t` the decision time (journal claim.renewed). Renewing them inside the heartbeat's transaction would change
+  with `t` the decision time (journal claim.renewed, `via: lock_work` with its `lock_cause`). A session works on an
+  item when it runs an activity in the item (`activity`), runs a step of the item's run (`step`), holds a claim linked
+  to the item or to one of its activities (`claim`), or, only when the work is code, its place is the item's linked
+  branch (`branch`); nothing else renews a lock, whatever the item's kind (R24.2, D149, ADR 0044). Renewing them inside the heartbeat's transaction would change
   claim rows outside their scope lock and hold the session row while waiting for a claim row a grant holds. A
   heartbeat or call that moves a coding session out of `stale` is followed the same way by P16 for its member and
   project, so a laptop that slept through the accept still gets the parked claims.
+- **The holder's own actions** (D149 as the Product owner's review 5 changed it): any write of the lock holder on
+  the item renews its lock in the write's transaction, inside the `item:` scope lock, with or without a session: a
+  comment, a state change, a result or a check, a claim on one of its parts, or a save that `baton watch` records in
+  a source part linked to the item (`lock_cause` `action` or `watch`), and `renewItemLock`. One hour before a lock
+  would expire, the sweeper sends the holder one inbox notice of kind `lock_expiring` with the renew action.
 - **Explicit renew** (`POST /v1/claims/{id}:renew` with the token): same as a heartbeat for the claim's session, plus
   journal claim.renewed. A renewal never revives a due or terminal claim: it answers 409 `claim-no-longer-held`.
 
@@ -609,8 +617,10 @@ check already warned or denied).
 ### P12 Work item lock
 
 - **Start** (`transitionItem` `start`): P1 on `item:<id>`, exclusive, member-bound, `lease_end = now() + lock_time`,
-  `linked_branch` = the session's branch, in the same transaction as the item transition (R24.1).
-- **Renewal** in P4 (work on the linked branch); **release** on release, done, cancel, delegate (R24.5).
+  `linked_branch` = the session's branch when the session works in a git source (else none), in the same transaction
+  as the item transition (R24.1).
+- **Renewal** in P4 (any work of the holder's live sessions on the item, the holder's own actions, the linked
+  branch only for code); **release** on release, done, cancel, delegate (R24.5) and a hand back (D159).
 - **Expiry** in P7; the item moves to ready unless blocked (R24.3).
 
 ### P13 Session end, staleness, revocation
@@ -795,6 +805,13 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 23. **Adoption keeps the hold (D68):** an adopted claim's `hold_until` equals the parked claim's `lease_end`.
 
 ## Changelog
+
+### 2026-12-21: locks renew through any work on the item
+
+- **Changed:** P4 renews a work item lock through any work of the holder's live sessions on the item (an activity, a
+  step of its run, a claim linked to it or to its activities), the linked branch only for code, and the holder's own
+  actions on the item; one inbox notice an hour before expiry (D149, R24.2,
+  [ADR 0044](../adr/0044-plans-decide-who-does-what.md) decision 10). P12 links the branch only for a git source.
 
 ### 2026-12-21: connector claims in handoffs
 

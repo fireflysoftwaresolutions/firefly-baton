@@ -34,6 +34,7 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
 - [Schema registry and item types](#schema-registry-and-item-types)
 - [Playbook runs and checkpoints](#playbook-runs-and-checkpoints)
 - [Findings and citations](#findings-and-citations)
+- [Plans, assignment, the board, projects and teams](#plans-assignment-the-board-projects-and-teams)
 - [Journal positions and history tables](#journal-positions-and-history-tables)
 - [The outbox](#the-outbox)
 - [Hot queries and their indexes](#hot-queries-and-their-indexes)
@@ -2371,6 +2372,217 @@ A fact check updates `citations.latest_*` of each covered citation in its transa
 edges of a finding (`baton:cites` to each citation, `wasQuotedFrom` from each citation to its target,
 `wasDerivedFrom` from reports to findings) are written by the ledger in the same transaction.
 
+## Plans, assignment, the board, projects and teams
+
+What [ADR 0044](../adr/0044-plans-decide-who-does-what.md) and [ADR 0045](../adr/0045-work-board-projects-and-teams.md)
+add: a plan's work and settings, the RACI roles of items and steps, take requests, the board's rank and WIP limits,
+milestones, a project's time zone and settings, people's capacity, capabilities and away periods, and a session's
+place. Every new table is a tenant table with the tenant policy, and every new state table is tracked
+([Journal positions and history tables](#journal-positions-and-history-tables)). Owners: portfolio holds projects and
+milestones; work holds plans, items, their roles and the board; execution holds runs, steps and their roles; inbox
+holds take requests; identity holds teams, capacity, capabilities and away periods
+([layout.md](layout.md#the-server-package)).
+
+```sql
+-- Identity: capacity, people's capabilities, away periods, the organization's time zone and work limits
+ALTER TABLE organizations ADD COLUMN time_zone text CHECK (char_length(time_zone) <= 60);      -- null: UTC
+ALTER TABLE organizations ADD COLUMN take_requests_per_person smallint NOT NULL DEFAULT 10 CHECK (take_requests_per_person BETWEEN 1 AND 100);
+ALTER TABLE organizations ADD COLUMN take_requests_per_agent  smallint NOT NULL DEFAULT 3  CHECK (take_requests_per_agent BETWEEN 1 AND 50);
+ALTER TABLE organizations ADD COLUMN distribution_units       smallint NOT NULL DEFAULT 500 CHECK (distribution_units BETWEEN 10 AND 2000);
+ALTER TABLE members ADD COLUMN capacity smallint NOT NULL DEFAULT 5 CHECK (capacity BETWEEN 1 AND 50);   -- R59.5
+ALTER TABLE agents  ADD COLUMN capacity smallint NOT NULL DEFAULT 3 CHECK (capacity BETWEEN 1 AND 20);   -- R46.8, its person only
+
+CREATE TABLE member_capabilities (             -- D158; the agents' vocabulary, set by the person only
+  org_id      uuid NOT NULL,
+  member_id   uuid NOT NULL,
+  capability  text NOT NULL CHECK (capability ~ '^[a-z][a-z0-9_]{0,39}$'),
+  PRIMARY KEY (org_id, member_id, capability),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX member_capabilities_route_ix ON member_capabilities (org_id, capability, member_id);   -- distribution by capability
+
+CREATE TABLE member_away_periods (             -- R59.7; personal data: dates here, the note in texts
+  org_id        uuid NOT NULL,
+  id            uuid NOT NULL,
+  member_id     uuid NOT NULL,
+  starts_on     date NOT NULL,                 -- calendar days in the person's time zone (EC-105)
+  ends_on       date NOT NULL,
+  note_text_id  uuid,                          -- up to 200 characters; erased with the member's texts
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (org_id, note_text_id) REFERENCES texts (org_id, id),
+  CHECK (ends_on >= starts_on)
+);
+CREATE INDEX member_away_periods_member_ix ON member_away_periods (org_id, member_id, ends_on, starts_on, id);
+-- away today: ends_on >= $today AND starts_on <= $today, for each candidate; the service keeps at most 20 future
+-- periods and none starting more than a year ahead (counted under the member row's lock, SELECT … FOR UPDATE)
+
+-- Portfolio: a project's settings and milestones
+ALTER TABLE projects ADD COLUMN time_zone text CHECK (char_length(time_zone) <= 60);           -- null: the organization's
+ALTER TABLE projects ADD COLUMN default_item_type text;                                        -- FK (org_id, default_item_type) → item_types
+ALTER TABLE projects ADD COLUMN open_to_take_default boolean NOT NULL DEFAULT false;
+ALTER TABLE projects ADD COLUMN archived_from_status text CHECK (archived_from_status IN ('active', 'paused', 'blocked', 'done'));
+ALTER TABLE projects ADD COLUMN archived_reason_text_id uuid;
+ALTER TABLE projects ADD COLUMN archived_by_member_id uuid;                                    -- attribution columns archived_by_* by the rule
+ALTER TABLE projects ADD CONSTRAINT projects_archive_ck CHECK ((status = 'archived') = (archived_from_status IS NOT NULL));
+-- projects.milestone stays for v1 clients and is no longer written: Project.milestone is read from milestones
+-- (expand); a data migration turns each non-empty value into an open milestone of that name; a later revision drops it
+
+CREATE TABLE milestones (                      -- R58.5, D142
+  org_id         uuid NOT NULL,
+  id             uuid NOT NULL,
+  project_id     uuid NOT NULL,
+  name           text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 100),   -- stored in NFC (R3.2)
+  due_date       date,
+  description_text_id uuid,
+  state          text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'done', 'canceled')),
+  closed_at      timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  version        integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  PRIMARY KEY (org_id, id),
+  FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
+  CHECK ((state = 'open') = (closed_at IS NULL))
+);
+CREATE UNIQUE INDEX milestones_name_uq ON milestones (org_id, project_id, name);      -- names arrive NFC-normalized (EC-120)
+CREATE INDEX milestones_next_ix ON milestones (org_id, project_id, due_date, name, id) WHERE state = 'open';
+-- at most 200 per project: counted under the project row's lock
+
+-- Work: a plan's owner, settings and work; items' roles, rank and capability
+ALTER TABLE plans ADD COLUMN owner_member_id uuid;                                   -- FK → members; null only for adr and doc
+ALTER TABLE plans ADD COLUMN open_to_take boolean NOT NULL DEFAULT false;
+ALTER TABLE plans ADD COLUMN default_accountable_member_id uuid;                     -- FK → members; null: the owner
+ALTER TABLE plans ADD COLUMN milestone_id uuid;                                      -- FK → milestones
+ALTER TABLE plans ADD COLUMN settings_version integer NOT NULL DEFAULT 1 CHECK (settings_version >= 1);
+ALTER TABLE plans ADD COLUMN body_drift_detected_at timestamptz;
+ALTER TABLE plans ADD COLUMN body_drift_sha256 bytea CHECK (body_drift_sha256 IS NULL OR octet_length(body_drift_sha256) = 32);
+ALTER TABLE plans ADD CONSTRAINT plans_owner_ck CHECK ((kind IN ('adr', 'doc')) = (owner_member_id IS NULL));
+-- a settings change updates settings_version, never current_version (the body's) or the approval (R26.9);
+-- imported plans take the importing member's mapped author as owner, else the importing member
+
+ALTER TABLE work_items ADD COLUMN plan_id uuid;                                      -- FK → plans; at most one plan (R26.9)
+ALTER TABLE work_items ADD COLUMN milestone_id uuid;                                 -- FK → milestones
+ALTER TABLE work_items ADD COLUMN accountable_member_id uuid;                        -- FK → members (R54.2)
+ALTER TABLE work_items ADD COLUMN capability text CHECK (capability ~ '^[a-z][a-z0-9_]{0,39}$');
+ALTER TABLE work_items ADD COLUMN board_rank text COLLATE "C" NOT NULL;              -- fractional key (D150); a new item goes last
+ALTER TABLE work_items ADD COLUMN lock_renewed_by text CHECK (lock_renewed_by IN ('activity', 'step', 'claim', 'branch', 'action', 'watch'));
+ALTER TABLE work_items ADD CONSTRAINT work_items_assignee_ck CHECK (num_nonnulls(assignee_member_id, assignee_team_id) <= 1);
+-- an agent assignee keeps assignee_member_id = the agent's person (R54.1): the agent's person is always named
+-- board_rank: base-62 keys between the neighbors' keys, written by moveItem; rank changes do not bump version (D150)
+
+CREATE TABLE work_item_roles (                 -- consulted and informed of an item (R54.2); watchers are informed people
+  org_id      uuid NOT NULL,
+  item_id     uuid NOT NULL,
+  role        text NOT NULL CHECK (role IN ('consulted', 'informed')),
+  member_id   uuid,
+  team_id     uuid,
+  agent_id    uuid,
+  holder_id   uuid NOT NULL GENERATED ALWAYS AS (coalesce(member_id, team_id, agent_id)) STORED,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  created_by_member_id uuid,
+  PRIMARY KEY (org_id, item_id, role, holder_id),
+  FOREIGN KEY (org_id, item_id) REFERENCES work_items (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
+  FOREIGN KEY (org_id, agent_id) REFERENCES agents (org_id, id),
+  CHECK (num_nonnulls(member_id, team_id, agent_id) = 1)
+);
+CREATE INDEX work_item_roles_holder_ix ON work_item_roles (org_id, holder_id, role, item_id);
+-- at most 20 consulted and 50 informed per item: counted under the item row's lock.
+-- watchers: a data migration copies each row into work_item_roles (role informed, member_id); watchItem and
+-- unwatchItem write work_item_roles from then on; a later revision drops watchers (expand, migrate, contract)
+
+CREATE TABLE board_wip_limits (                -- R57.6, D140; one row per board and column
+  org_id      uuid NOT NULL,
+  project_id  uuid,
+  plan_id     uuid,
+  team_id     uuid,
+  scope_id    uuid NOT NULL GENERATED ALWAYS AS (coalesce(project_id, plan_id, team_id)) STORED,
+  state       text NOT NULL CHECK (state IN ('backlog', 'ready', 'in_progress', 'blocked', 'in_review', 'done')),
+  column_limit smallint NOT NULL CHECK (column_limit BETWEEN 1 AND 999),
+  lane_limit  smallint CHECK (lane_limit BETWEEN 1 AND 999),
+  version     integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  PRIMARY KEY (org_id, scope_id, state),
+  FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
+  FOREIGN KEY (org_id, plan_id) REFERENCES plans (org_id, id),
+  FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
+  CHECK (num_nonnulls(project_id, plan_id, team_id) = 1)
+);
+-- putBoardLimits replaces a board's rows in one transaction; BoardLimits.version is the highest row version
+
+-- Execution: a run's plan, a step's team and RACI roles, a session's place
+ALTER TABLE progress_runs ADD COLUMN plan_id uuid;                                   -- FK → plans (R26.9)
+ALTER TABLE run_steps ADD COLUMN assignee_team_id uuid;                              -- FK → teams (R28.10)
+ALTER TABLE run_steps ADD COLUMN accountable_member_id uuid;                         -- FK → members; null only for runs started before (R28.11)
+ALTER TABLE run_steps ADD CONSTRAINT run_steps_assignee_ck CHECK (num_nonnulls(assignee_member_id, assignee_team_id) <= 1);
+
+CREATE TABLE run_step_roles (                  -- consulted and informed of a step (R28.11), as work_item_roles
+  org_id      uuid NOT NULL,
+  step_id     uuid NOT NULL,
+  role        text NOT NULL CHECK (role IN ('consulted', 'informed')),
+  member_id   uuid,
+  team_id     uuid,
+  agent_id    uuid,
+  holder_id   uuid NOT NULL GENERATED ALWAYS AS (coalesce(member_id, team_id, agent_id)) STORED,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  created_by_member_id uuid,
+  PRIMARY KEY (org_id, step_id, role, holder_id),
+  FOREIGN KEY (org_id, step_id) REFERENCES run_steps (org_id, id),
+  FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id),
+  FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
+  FOREIGN KEY (org_id, agent_id) REFERENCES agents (org_id, id),
+  CHECK (num_nonnulls(member_id, team_id, agent_id) = 1)
+);
+CREATE INDEX run_step_roles_holder_ix ON run_step_roles (org_id, holder_id, role, step_id);
+
+ALTER TABLE sessions ADD COLUMN place_source_id uuid;                                -- FK → sources
+ALTER TABLE sessions ADD COLUMN place_part_kind text CHECK (place_part_kind IN ('folder', 'document', 'section', 'dataset', 'partition', 'path', 'branch', 'other'));
+ALTER TABLE sessions ADD COLUMN place_part_label text CHECK (char_length(place_part_label) <= 300);
+ALTER TABLE sessions ADD COLUMN surface text CHECK (char_length(surface) <= 60);
+ALTER TABLE session_log_lines ADD COLUMN place_source_id uuid;
+ALTER TABLE session_log_lines ADD COLUMN place_part_kind text;
+ALTER TABLE session_log_lines ADD COLUMN place_part_label text CHECK (char_length(place_part_label) <= 300);
+-- sessions.branch stays: written with place_part_kind = 'branch' for a git session, read by the git rules only
+
+-- Inbox: take requests are requests of kind take
+ALTER TABLE requests DROP CONSTRAINT requests_kind_check;
+ALTER TABLE requests ADD CONSTRAINT requests_kind_check CHECK (kind IN ('question', 'review', 'approval', 'handoff', 'take'));
+ALTER TABLE requests ADD COLUMN take_for text CHECK (take_for IN ('person', 'agent'));
+ALTER TABLE requests ADD COLUMN decider_basis text CHECK (decider_basis IN ('accountable', 'plan_owner', 'maintainer'));
+ALTER TABLE requests ADD COLUMN passed_over jsonb NOT NULL DEFAULT '[]'::jsonb;      -- [{"member": uuid, "reason": "away|no_role", "until": date}]
+ALTER TABLE requests ADD CONSTRAINT requests_take_ck CHECK ((kind = 'take') = (take_for IS NOT NULL AND decider_basis IS NOT NULL));
+-- one open take request per requester (person, or agent) and unit (R56.7)
+CREATE UNIQUE INDEX requests_take_open_uq ON requests (org_id, from_member_id, coalesce(from_agent_id, from_member_id), subject_ref)
+  WHERE kind = 'take' AND state = 'open';
+-- the open take requests of a requester in a project, counted against work_limits; and of a unit, withdrawn on accept
+CREATE INDEX requests_take_requester_ix ON requests (org_id, project_id, from_member_id, from_agent_id) WHERE kind = 'take' AND state = 'open';
+CREATE INDEX requests_take_unit_ix ON requests (org_id, subject_ref) WHERE kind = 'take' AND state = 'open';
+ALTER TABLE inbox_items DROP CONSTRAINT inbox_items_kind_check;
+ALTER TABLE inbox_items ADD CONSTRAINT inbox_items_kind_check CHECK (kind IN ('request', 'decision', 'approval', 'mention', 'handoff', 'delegated_item', 'team_assignment', 'contention', 'break', 'session_ended', 'change_not_applied', 'notice', 'assignment', 'consulted', 'informed', 'lock_expiring'));
+
+-- The board's reads and load (R57.12, NFR-17, R59.6)
+CREATE INDEX work_items_board_project_ix ON work_items (org_id, project_id, state, board_rank, id) WHERE project_id IS NOT NULL;
+CREATE INDEX work_items_board_plan_ix ON work_items (org_id, plan_id, state, board_rank, id) WHERE plan_id IS NOT NULL;
+CREATE INDEX work_items_milestone_ix ON work_items (org_id, milestone_id, state) WHERE milestone_id IS NOT NULL;
+CREATE INDEX work_items_accountable_ix ON work_items (org_id, accountable_member_id, state) WHERE accountable_member_id IS NOT NULL;
+CREATE INDEX work_items_agent_ix ON work_items (org_id, assignee_agent_id, state) WHERE assignee_agent_id IS NOT NULL AND state NOT IN ('done', 'canceled');
+CREATE INDEX work_items_team_ix ON work_items (org_id, assignee_team_id, state) WHERE assignee_team_id IS NOT NULL AND state NOT IN ('done', 'canceled');
+CREATE INDEX run_steps_assignee_ix ON run_steps (org_id, assignee_member_id, state) WHERE state IN ('pending', 'running', 'blocked', 'unverified');
+CREATE INDEX run_steps_agent_ix ON run_steps (org_id, assignee_agent_id, state) WHERE assignee_agent_id IS NOT NULL AND state IN ('pending', 'running', 'blocked', 'unverified');
+CREATE INDEX progress_runs_plan_ix ON progress_runs (org_id, plan_id, state) WHERE plan_id IS NOT NULL;
+```
+
+**What is personal data here.** A person's capacity and capabilities (identity, kept while the membership lasts),
+their away periods (dates in `member_away_periods`, the note in `texts`, so erasure scrubs it: the erasure function
+deletes the member's `member_away_periods` rows with the member's other personal rows), and the reasons of
+assignments, take requests, distributions and removals (`texts`). Journal payloads carry ids, dates and numbers only
+([events.md](../../contracts/events.md#personal-data-in-these-entries)). Load is never stored: it is a count over the
+indexes above, computed for each reader over the projects the reader may see (ADR 0045).
+
+**Who may see away dates.** The service filters, not the policy: `member_away_periods` rows reach a reader who
+shares a team (`team_members`) or a project (the project roles) with the person, and the note only the person and the
+leads of their teams. The tenant policy alone isolates organizations.
+
 ## Journal positions and history tables
 
 The time axis of every `as_of` read ([ADR 0036](../adr/0036-time-travel-with-history-tables-and-journal-positions.md)).
@@ -2442,10 +2654,10 @@ entries are covered by the external sink.
 
 | Context | Tracked tables | Excluded (volatile, not journaled) columns |
 | --- | --- | --- |
-| Identity | `organizations`, `teams`, `team_members`, `members`, `service_accounts`, `agents`, `agent_capabilities`, `devices`, `delegations`, `tokens` | `devices.last_seen_at`, `tokens.last_used_at`, `tokens.last_used_ip` and every `last_*_at` |
-| Portfolio | `sources`, `projects`, `source_bindings`, `project_grants`, `note_sections`, `initiatives`, `initiative_projects`, `initiative_contracts`, `initiative_risks`, `initiative_sections`, `policies`, `delivery_policies`, `document_aliases`, `corpus_entries`, `schema_documents`, `item_types` | — |
-| Work | `work_items`, `work_item_dependencies`, `labels`, `work_item_labels`, `comments`, `watchers`, `plans` | — |
-| Execution | `sessions`, `lanes`, `activities`, `progress_runs`, `run_steps`, `step_dependencies`, `decisions` | `sessions.last_heartbeat_at`, `last_activity_at`, `lease_end`, `turn_started_at`, `client_seq_high`; `run_steps.active_minutes`; `progress_runs.actual_active_minutes` |
+| Identity | `organizations`, `teams`, `team_members`, `members`, `service_accounts`, `agents`, `agent_capabilities`, `member_capabilities`, `member_away_periods`, `devices`, `delegations`, `tokens` | `devices.last_seen_at`, `tokens.last_used_at`, `tokens.last_used_ip` and every `last_*_at` |
+| Portfolio | `sources`, `projects`, `source_bindings`, `project_grants`, `note_sections`, `initiatives`, `initiative_projects`, `initiative_contracts`, `initiative_risks`, `initiative_sections`, `policies`, `delivery_policies`, `document_aliases`, `corpus_entries`, `schema_documents`, `item_types`, `milestones` | — |
+| Work | `work_items`, `work_item_dependencies`, `labels`, `work_item_labels`, `comments`, `watchers` (until it is dropped), `work_item_roles`, `board_wip_limits`, `plans` | — (`work_items.board_rank` is tracked and journaled, though it changes no version, D150) |
+| Execution | `sessions`, `lanes`, `activities`, `progress_runs`, `run_steps`, `run_step_roles`, `step_dependencies`, `decisions` | `sessions.last_heartbeat_at`, `last_activity_at`, `lease_end`, `turn_started_at`, `client_seq_high`; `run_steps.active_minutes`; `progress_runs.actual_active_minutes` |
 | Coordination | `claims`, `claim_patterns` | `claim_patterns.live` (follows `claims.state`) |
 | Ledger | `results`, `approvals`, `findings`, `citations` | `citations.latest_outcome`, `latest_check_id`, `latest_checked_at` (derived from checks, which are insert-only) |
 | Handoffs and inbox | `handoffs`, `handoff_items`, `requests` | `handoffs.dismissed_at` (a view mark of the receiver, [events.md](../../contracts/events.md#view-marks)) |
@@ -2550,6 +2762,14 @@ documents, 438,000 active intervals and 50,000 live events. The performance suit
 | Routing by capability (R45.2) | `agent_capabilities WHERE org_id = $o AND capability = $c` joined to live sessions of the project | `agent_capabilities_route_ix` | Not yet measured |
 | Registry lookup | `schema_documents WHERE org_id = $o AND ref = $r` (validators cached per replica) | primary key | One probe per reference per replica |
 | Findings citing a source | `citations WHERE org_id = $o AND target_key = $k` | `citations_target_ix` | Not yet measured |
+| Board column (R57.12) | `work_items WHERE org_id = $o AND project_id = $p AND state = $s [AND closed_at >= now() - $done_days] ORDER BY board_rank, id LIMIT 51`, once per visible column, with the filters as extra conditions; a plan's board on `plan_id` | `work_items_board_project_ix`, `work_items_board_plan_ix` | Not yet measured; budget 1 s at p95 for 1,000 open cards (NFR-17), the performance suite seeds 1,200 (EC-121) |
+| Board counts per column and lane | `work_items WHERE org_id = $o AND project_id = $p GROUP BY state, assignee_member_id, assignee_agent_id, assignee_team_id` | `work_items_board_project_ix` (index only for the column counts) | Not yet measured |
+| Load of the people of a team or a preview | open items `WHERE assignee_member_id = ANY($people) AND state IN (…) AND project_id = ANY($visible)`, plus open steps of the same people joined to their runs' projects, counted per person | `work_items_assignee_ix`, `work_items_agent_ix`, `run_steps_assignee_ix`, `run_steps_agent_ix` | Not yet measured; one grouped query per kind, never one per person |
+| Who does what (R26.10) | `work_items WHERE org_id = $o AND plan_id = $p ORDER BY board_rank, id`, and the steps of `progress_runs WHERE plan_id = $p`, with their roles from `work_item_roles` and `run_step_roles` | `work_items_board_plan_ix`, `progress_runs_plan_ix`, the roles' primary keys | Not yet measured |
+| My work (`listAssignments`) | items and steps by `assignee_member_id`, `assignee_agent_id` or `accountable_member_id`, and `work_item_roles`, `run_step_roles` by `holder_id`, merged by due date | as named | Not yet measured |
+| Take requests open for a requester or a unit | `requests WHERE org_id = $o AND kind = 'take' AND state = 'open' AND (project_id, from_member_id) = ($p, $m)`; `… AND subject_ref = $u` | `requests_take_requester_ix`, `requests_take_unit_ix` | Not yet measured |
+| Milestone counts and the next one | `work_items WHERE org_id = $o AND milestone_id = $m GROUP BY state`; `milestones WHERE project_id = $p AND state = 'open' ORDER BY due_date NULLS LAST, name, id LIMIT 1` | `work_items_milestone_ix`, `milestones_next_ix` | Not yet measured |
+| Away today | `member_away_periods WHERE org_id = $o AND member_id = ANY($people) AND ends_on >= $today AND starts_on <= $today` | `member_away_periods_member_ix` | Not yet measured |
 | Retention cleanups | `DELETE … WHERE <age column> < $cutoff` in batches | `claims_ended_ix`, `live_events_age_ix`, `idempotency_keys_age_ix`, `session_notices_age_ix`, `client_events_age_ix`, `active_intervals_age_ix` | Index Scans; before the last three indexes existed, their cleanups were Seq Scans |
 
 ## Transactions per command
@@ -2728,6 +2948,23 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: plans, assignment, the board, projects and teams
+
+From [ADR 0044](../adr/0044-plans-decide-who-does-what.md), [ADR 0045](../adr/0045-work-board-projects-and-teams.md)
+and [ADR 0046](../adr/0046-fields-the-console-reads-and-connector-cleanup.md); each needs a new revision:
+
+- **Added:** [Plans, assignment, the board, projects and teams](#plans-assignment-the-board-projects-and-teams):
+  `member_capabilities`, `member_away_periods`, `milestones`, `work_item_roles`, `board_wip_limits`,
+  `run_step_roles`, with their indexes, tenant policies and history tracking.
+- **Added:** columns of `organizations` (time zone, work limits), `members` and `agents` (capacity), `projects`
+  (time zone, default type, open to take, archive), `plans` (owner, settings and their version, body drift),
+  `work_items` (plan, milestone, accountable, capability, `board_rank`, the lock's renewal cause), `progress_runs`
+  (plan), `run_steps` (team assignee, accountable), `sessions` and `session_log_lines` (place, surface), `requests`
+  (take requests); the kinds of `requests` and `inbox_items`.
+- **Changed:** `watchers` rows are copied into `work_item_roles` as informed people and the table is dropped in a
+  later revision; `projects.milestone` is read from `milestones` and dropped later (expand, migrate, contract).
+- **Added:** the board, load, Who does what, My work, take request, milestone and away hot queries.
 
 ### 2026-12-21: contract gaps from the devkit importer
 

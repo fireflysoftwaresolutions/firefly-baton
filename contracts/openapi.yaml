@@ -54,7 +54,7 @@ info:
   license: {name: Apache-2.0, identifier: Apache-2.0}
   contact: {name: Firefly Software Solutions, url: 'https://github.com/fireflysoftwaresolutions/firefly-baton'}
 servers:
-- {url: /, description: The deployment that serves this document (self-hosted; one organization per deployment in v1)}
+- {url: /, description: The deployment that serves this document (self-hosted; one or more organizations per deployment; each token and console session is bound to one (D160))}
 security:
 - batonToken: []
 - consoleSession: []
@@ -166,6 +166,11 @@ paths:
       summary: Start the console sign-in (OIDC authorization code with PKCE, server side)
       description: Redirects to the identity provider. No body.
       parameters:
+      - name: organization
+        in: query
+        required: false
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,62}$'}
+        description: Sign in to this organization of the person's, skipping the chooser (D160)
       - name: return_to
         in: query
         required: false
@@ -198,10 +203,13 @@ paths:
       operationId: consoleCallback
       tags: [auth]
       summary: Complete the console sign-in and set the session cookie
-      description: 'Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct
-        session of R1.2. A sign-in that fails (the provider refused, the state or PKCE check failed, no active membership)
-        sets no cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied,
-        membership-inactive, expired-token, bad-request); the console shows the matching text.'
+      description: 'Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the
+        direct session of R1.2. When the person has an active membership in several organizations of the deployment and
+        consoleLogin named none, it sets the pending sign-in cookie `__Host-baton_signin` instead and redirects to
+        `/choose-organization`, which calls listSignInOrganizations and chooseSignInOrganization (D160). A sign-in that
+        fails (the provider refused, the state or PKCE check failed, no active membership in any organization) sets no
+        cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied, membership-inactive,
+        expired-token, bad-request); the console shows the matching text.'
       parameters:
       - name: code
         in: query
@@ -224,6 +232,65 @@ paths:
       x-baton-as-of: {supported: false, why: 'A redirect from the identity provider'}
       x-baton-authorization:
         scopes: []
+        roles: public
+  /auth/organizations:
+    get:
+      operationId: listSignInOrganizations
+      tags: [auth]
+      summary: The organizations a person signing in belongs to (D160)
+      description: 'After consoleCallback, when the person has an active membership in several organizations of the
+        deployment, it sets the pending sign-in cookie __Host-baton_signin (5 minutes, no organization) and redirects to
+        /choose-organization, which reads this list. Without that cookie, 401.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignInOrganizations'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSignIn: []
+      x-baton-as-of: {supported: false, why: 'A sign-in step, not a record'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: public
+  /auth/organizations/{slug}:choose:
+    post:
+      operationId: chooseSignInOrganization
+      tags: [auth]
+      summary: 'Finish the console sign-in in one of the person''s organizations (D160)'
+      description: 'Creates the console session in that organization (__Host-baton_session, R1.2), clears the pending
+        sign-in cookie and answers where the console goes next. An organization where the person holds no active
+        membership answers 403 membership-inactive.'
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,62}$'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SignInChosen'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSignIn: []
+        consoleCsrf: []
+      x-baton-as-of: {supported: false, why: 'A sign-in step, not a record'}
+      x-baton-idempotency: {by: protocol, why: Choosing the same organization again with the same pending sign-in answers the same session}
+      x-baton-authorization:
+        scopes: [read]
         roles: public
   /auth/logout:
     post:
@@ -547,6 +614,8 @@ paths:
       operationId: createTeam
       tags: [teams]
       summary: Create a team
+      description: 'A name unique in the organization and at least one lead, the creating admin by default (R59.1).
+        Journaled team.created with the leads.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -608,6 +677,8 @@ paths:
       operationId: updateTeam
       tags: [teams]
       summary: Rename or archive a team
+      description: 'Archiving a team that owns a project that is not archived answers 409 work-in-flight naming the
+        projects (R59.1); never through a token an agent holds. Journaled team.renamed or team.archived.'
       parameters:
       - {$ref: '#/components/parameters/P_teamId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -639,9 +710,12 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - work-in-flight
+      - person-required
       x-baton-authorization:
-        scopes: [admin]
-        roles: admin
+        scopes: [read]
+        roles: an admin with the admin scope renames or archives; a lead of the team renames from the console session (R59.1)
   /v1/teams/{teamId}/members/{memberId}:
     put:
       operationId: addTeamMember
@@ -680,6 +754,8 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - last-lead
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope; or, in the console, a lead of the team
@@ -687,13 +763,20 @@ paths:
       operationId: removeTeamMember
       tags: [teams]
       summary: Remove a member from a team
-      description: 'The rights of addTeamMember: an admin with the admin scope, or a lead of the team in the console (ADR
-        0042); a lead may remove themself. 409 transition-not-allowed on an archived team. Journaled team.member_removed
-        with the actor.'
+      description: 'A reason of 10 to 500 characters (422 reason-required). The member''s open work in the team''s
+        projects where they will hold no role moves as one handoff to work_to (previewTeamMemberRemoval lists it), and
+        their open take requests there are withdrawn (R59.4, D146). Removing or demoting the team''s last lead answers
+        409 last-lead. A lead acts from the console session with a sign-in under 15 minutes old, never with a token an
+        agent holds (D143); an admin with the admin scope. Journaled team.member_removed with the handoff.'
       parameters:
       - {$ref: '#/components/parameters/P_teamId'}
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TeamMemberRemove'}
       responses:
         '204':
           description: Success
@@ -710,9 +793,40 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - reason-required
+      - last-lead
       x-baton-authorization:
         scopes: [read]
         roles: an admin with the admin scope; or, in the console, a lead of the team
+  /v1/teams/{teamId}/members/{memberId}:removal-preview:
+    get:
+      operationId: previewTeamMemberRemoval
+      tags: [teams]
+      summary: 'A member''s open work that moves if they leave a team (R59.4)'
+      parameters:
+      - {$ref: '#/components/parameters/P_teamId'}
+      - {$ref: '#/components/parameters/P_memberId'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkToHandOver'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: 'an admin, or a lead of the team'
   /v1/members:
     get:
       operationId: listMembers
@@ -828,6 +942,158 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+  /v1/members/{memberId}/work-profile:
+    put:
+      operationId: setMemberWork
+      tags: [members]
+      summary: 'Set a person''s capacity and capabilities (R59.5, D158)'
+      description: 'The person sets both from the console or the device CLI (baton me capacity); a lead of a team the
+        person belongs to sets the capacity, and the person is told; capabilities are the person''s own. Never through a
+        token an agent holds (403 person-required). Journaled member.capacity_changed and member.capabilities_changed.'
+      parameters:
+      - {$ref: '#/components/parameters/P_memberId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MemberWorkProfile'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Member'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - stale-version
+      x-baton-authorization:
+        scopes: [work]
+        roles: the person; for capacity also a lead of a team they belong to; never through a token an agent holds (403 person-required)
+  /v1/members/{memberId}/away-periods:
+    get:
+      operationId: listAwayPeriods
+      tags: [members]
+      summary: 'A person''s away periods (R59.7)'
+      description: 'To the person, the leads of their teams and admins; other members who share a team or a project see
+        the dates without the note, everyone else 404.'
+      parameters:
+      - {$ref: '#/components/parameters/P_memberId'}
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+        description: Periods that end on or after this day; today by default
+      - {$ref: '#/components/parameters/Cursor'}
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AwayPeriodPage'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-sort:
+      - {key: starts_on, order: asc}
+      - {key: id, order: asc}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+    post:
+      operationId: addAwayPeriod
+      tags: [members]
+      summary: Mark an away period (R59.7)
+      description: 'The person (console or device CLI) or an admin; never through a token an agent holds. The note goes
+        to texts; the journal entry carries the id and the dates only. Journaled member.away_added.'
+      parameters:
+      - {$ref: '#/components/parameters/P_memberId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AwayPeriodCreate'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AwayPeriod'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      x-baton-authorization:
+        scopes: [work]
+        roles: the person or an admin; never through a token an agent holds (403 person-required)
+  /v1/members/{memberId}/away-periods/{awayPeriodId}:
+    delete:
+      operationId: removeAwayPeriod
+      tags: [members]
+      summary: Remove an away period (R59.7)
+      parameters:
+      - {$ref: '#/components/parameters/P_memberId'}
+      - {$ref: '#/components/parameters/P_awayPeriodId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '204':
+          description: Success
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      x-baton-authorization:
+        scopes: [work]
+        roles: the person or an admin; never through a token an agent holds (403 person-required)
   /v1/members/{memberId}:deactivate:
     post:
       operationId: deactivateMember
@@ -1360,9 +1626,10 @@ paths:
       tags: [agents]
       summary: Change an agent's label, capabilities or surfaces (R1.3, R46.1)
       description: 'Each list replaces the agent''s whole list; capabilities and surfaces decide the playbook steps
-        offered to the agent (R46.1). The agent''s member changes any of their agents from the console or the device
-        CLI (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set
-        does (ADR 0043). Journaled agent.capabilities_changed when a list changes.'
+        offered to the agent (R46.1). The agent''s member changes any of their agents from the console or the device CLI
+        (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set does (ADR
+        0043), and never its capacity, which only its person sets (403 person-required, F11). Journaled
+        agent.capabilities_changed when a list changes, agent.capacity_changed for the capacity.'
       parameters:
       - {$ref: '#/components/parameters/P_agentId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -1882,7 +2149,7 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
-        roles: admin or a lead of the owning team
+        roles: 'an admin, or a lead of the owning team (R58.1); never through a token an agent holds (403 person-required)'
   /v1/projects:resolve:
     get:
       operationId: resolveProject
@@ -1959,6 +2226,10 @@ paths:
       operationId: updateProject
       tags: [projects]
       summary: Change project fields (status, priority, milestone, due, tags, stack, commands)
+      description: 'Settings change only by the project''s maintainers and admins, each journaled with the previous
+        value (R58.2); a visibility change from organization to team needs a reason of 10 to 500 characters and tells
+        the members who lose access. A change of team moves the open work of people who will hold no role as one handoff
+        to work_to (previewProjectMove lists it). milestone is deprecated (ADR 0045).'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -1990,17 +2261,29 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
       x-baton-authorization:
         scopes: [work]
-        roles: maintainer
+        roles: 'maintainer or admin; a change of team needs an admin, or a lead of both teams, with a reason and work_to (R58.3); never through a token an agent holds (403 person-required)'
   /v1/projects/{projectId}:archive:
     post:
       operationId: archiveProject
       tags: [projects]
       summary: 'Archive a project (read-only, no claims: R21.5)'
+      description: 'A reason of 10 to 500 characters (422 reason-required). Refused with 409 work-in-flight naming the
+        held claims, item locks and running or blocked runs (blocking), changing nothing (R58.4, D145). Once archived,
+        its open take requests and pending handoffs are withdrawn with the reason; its boards and items are read-only.
+        Never through a token an agent holds. Journaled project.archived.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArchiveReason'}
       responses:
         '200':
           description: Success
@@ -2020,6 +2303,10 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - reason-required
+      - person-required
+      - work-in-flight
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
@@ -2028,9 +2315,16 @@ paths:
       operationId: unarchiveProject
       tags: [projects]
       summary: Unarchive a project
+      description: 'A reason of 10 to 500 characters; back to the status it had before archiving (R58.4). Journaled
+        project.unarchived.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ArchiveReason'}
       responses:
         '200':
           description: Success
@@ -2050,9 +2344,231 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - reason-required
+      - person-required
       x-baton-authorization:
         scopes: [work]
         roles: maintainer
+  /v1/projects/{projectId}:move-preview:
+    get:
+      operationId: previewProjectMove
+      tags: [projects]
+      summary: 'Who loses their role if a project moves to another team, and their open work (R58.3)'
+      parameters:
+      - {$ref: '#/components/parameters/P_projectId'}
+      - name: team
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkToHandOver'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: 'an admin, or a lead of both teams'
+  /v1/projects/{projectId}/milestones:
+    get:
+      operationId: listMilestones
+      tags: [projects]
+      summary: 'A project''s milestones (R58.5)'
+      parameters:
+      - {$ref: '#/components/parameters/P_projectId'}
+      - name: state
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [open, done, canceled]
+      - {$ref: '#/components/parameters/Cursor'}
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MilestonePage'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-sort:
+      - {key: due_date, order: asc}
+      - {key: name, order: asc}
+      - {key: id, order: asc}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+    post:
+      operationId: createMilestone
+      tags: [projects]
+      summary: Add a milestone to a project (R58.5)
+      description: 'At most 200 per project; the name is unique in the project after NFC normalization (409 naming the
+        milestone of that name). Journaled milestone.created.'
+      parameters:
+      - {$ref: '#/components/parameters/P_projectId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MilestoneCreate'}
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Milestone'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      x-baton-authorization:
+        scopes: [work]
+        roles: maintainer or admin; never through a token an agent holds (403 person-required)
+  /v1/milestones/{milestoneId}:
+    get:
+      operationId: getMilestone
+      tags: [projects]
+      summary: A milestone with its counts (R58.5)
+      parameters:
+      - {$ref: '#/components/parameters/P_milestoneId'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Milestone'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+    patch:
+      operationId: updateMilestone
+      tags: [projects]
+      summary: 'Rename a milestone, or change its due date or description'
+      parameters:
+      - {$ref: '#/components/parameters/P_milestoneId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MilestoneUpdate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Milestone'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - stale-version
+      x-baton-authorization:
+        scopes: [work]
+        roles: maintainer or admin; never through a token an agent holds (403 person-required)
+  /v1/milestones/{milestoneId}/transitions:
+    post:
+      operationId: transitionMilestone
+      tags: [projects]
+      summary: 'Close, cancel or reopen a milestone (R58.5)'
+      description: 'Closing a milestone with open items needs a reason that names them; cancel and reopen need a reason
+        (422 reason-required). The project''s next milestone moves to the next open one. Journaled
+        milestone.transitioned.'
+      parameters:
+      - {$ref: '#/components/parameters/P_milestoneId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MilestoneTransition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Milestone'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - transition-not-allowed
+      - reason-required
+      - person-required
+      x-baton-authorization:
+        scopes: [work]
+        roles: maintainer or admin; never through a token an agent holds (403 person-required)
   /v1/projects/{projectId}/sources:
     get:
       operationId: listBindings
@@ -2585,6 +3101,8 @@ paths:
         in: query
         required: false
         schema: {type: integer, minimum: 1, maximum: 10, default: 3}
+      - {$ref: '#/components/parameters/Cursor'}
+      - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/AsOf'}
       - {$ref: '#/components/parameters/MinPosition'}
       responses:
@@ -3297,6 +3815,7 @@ paths:
         in: query
         required: false
         schema: {type: boolean}
+        description: 'Past 00:00 of the day after the due date in the project''s time zone (R58.7)'
       - name: parent
         in: query
         required: false
@@ -3318,8 +3837,34 @@ paths:
         required: false
         schema:
           type: string
-          enum: [priority, updated, due, created]
-        description: Default priority then updated
+          enum: [priority, updated, due, created, rank]
+        description: Default priority then updated; rank is the board's shared order
+      - name: plan
+        in: query
+        required: false
+        schema: {type: string, pattern: '^P-[0-9a-z]{11,13}$'}
+      - name: milestone
+        in: query
+        required: false
+        schema: {type: string, pattern: '^mst_[0-9a-hjkmnp-tv-z]{26}$'}
+      - name: responsible
+        in: query
+        required: false
+        schema: {type: string, maxLength: 40}
+        description: A mbr_, agt_ or team_ id, me (the caller and their agents) or unassigned; assignee stays for v1 clients
+      - name: accountable
+        in: query
+        required: false
+        schema: {type: string, maxLength: 40}
+        description: A mbr_ id or me
+      - name: due_within_days
+        in: query
+        required: false
+        schema: {type: integer, minimum: 0, maximum: 365}
+      - name: capability
+        in: query
+        required: false
+        schema: {type: string, pattern: '^[a-z][a-z0-9_]{0,39}$'}
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -3344,6 +3889,9 @@ paths:
       - {key: updated_at, order: desc}
       - {key: id, order: asc}
       x-baton-sort-options:
+        rank:
+        - {key: rank, order: asc}
+        - {key: id, order: asc}
         priority:
         - {key: priority, order: asc}
         - {key: updated_at, order: desc}
@@ -3528,9 +4076,195 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
       x-baton-authorization:
         scopes: [work]
-        roles: lock holder or maintainer
+        roles: 'the lock holder, the responsible, the plan''s owner, the accountable, a maintainer or an admin (R54.4, R54.8); an agent as ADR 0044 decision 7 says'
+  /v1/items/{itemId}:assign:
+    post:
+      operationId: assignItem
+      tags: [items]
+      summary: 'Change who does a work item: responsible, accountable, consulted, informed (R54)'
+      description: 'One rule for every path that changes who does what (ADR 0044): the plan''s owner, the item''s
+        accountable, a maintainer or an admin change any role; the responsible moves their own work to themselves, their
+        agents, a team they belong to, or with a reason to a teammate who may work in the project, or hands it back with
+        a reason (D159); an agent as R46.7 says, else 403 person-required. Replacing a responsible or an accountable
+        needs a reason (422 reason-required). An item under another member''s lock answers 409 work-in-progress naming
+        the holder; delegateItem hands it over (R54.7). Journaled item.assigned and item.roles_changed; the new and
+        previous responsible, the accountable and the informed are told (R54.6). Over capacity is a warning, never a
+        refusal (R59.5).'
+      parameters:
+      - {$ref: '#/components/parameters/P_itemId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssignmentChange'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssignmentResult'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
+      - work-in-progress
+      - capability-missing
+      - stale-version
+      x-baton-authorization:
+        scopes: [work]
+        roles: as R54.4 says; an agent as ADR 0044 decision 7 says
+  /v1/items/{itemId}:take:
+    post:
+      operationId: takeItem
+      tags: [items]
+      summary: 'Take a work item at once, or ask to take it (R56)'
+      description: 'Taken at once (outcome taken) when the item is unassigned and in no plan, assigned to a team of the
+        requester, or unassigned in a plan open to take (R56.1, R56.2); otherwise a take request of kind take opens to
+        its decider: the item''s accountable, else the plan''s owner, else a maintainer, skipping one who is away or
+        holds no role (R56.3). Work under another member''s lock answers 409 work-in-progress and opens nothing (R56.6).
+        A closed item, an archived project, a superseded plan or a requester who may not work in the project answers 422
+        validation with the reason (R56.8). One open request per requester and item; at most the organization''s
+        work_limits per requester in a project (429 rate-limited with open_requests). An agent takes or asks for itself
+        or its person; for work assigned to another person only with its person (403 person-required).'
+      parameters:
+      - {$ref: '#/components/parameters/P_itemId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TakeRequestCreate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TakeResult'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - work-in-progress
+      - rate-limited
+      - person-required
+      x-baton-authorization:
+        scopes: [inbox]
+        roles: a member who may work in the project; an agent for itself or its person
+  /v1/items/{itemId}:move:
+    post:
+      operationId: moveItem
+      tags: [items]
+      summary: 'Move a card on the work board: column, lane and position as one change (R57.7)'
+      description: 'The event runs as transitionItem would, the responsible as assignItem would; both apply or neither
+        (EC-100). A move into the mover''s own lane that the assignment rule does not allow opens a take request instead
+        and leaves the card (take_request in the answer). A position-only move changes the shared rank (D150): no
+        reason, no version change, journaled item.reranked. A WIP limit never refuses a move: the answer warns and
+        item.transitioned records it (D140). Agents move only the cards of work assigned to themselves, their person,
+        their person''s agents, a team of their person, or nobody (403 person-required). A board of an archived project
+        answers 409 archived-project.'
+      parameters:
+      - {$ref: '#/components/parameters/P_itemId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BoardMove'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MoveResult'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - transition-not-allowed
+      - reason-required
+      - person-required
+      - work-in-progress
+      - stale-version
+      - archived-project
+      x-baton-authorization:
+        scopes: [work]
+        roles: 'as the item''s transitions and R54.4 allow; an agent as ADR 0044 decision 7 says'
+  /v1/items/{itemId}/lock:renew:
+    post:
+      operationId: renewItemLock
+      tags: [items]
+      summary: Renew your lock of a work item (R24.2)
+      description: 'The holder renews the lock for the policy''s lock time from now, as any action of theirs on the item
+        does (D149 as changed); answered from the console, baton task renew or a chat. A lock that has expired answers
+        409 claim-no-longer-held. Journaled claim.renewed with lock_cause action.'
+      parameters:
+      - {$ref: '#/components/parameters/P_itemId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkItem'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - claim-no-longer-held
+      x-baton-authorization:
+        scopes: [work]
+        roles: 'the lock holder, or their agent'
   /v1/items/{itemId}/changelog:
     get:
       operationId: listItemChangelog
@@ -3831,6 +4565,8 @@ paths:
       operationId: watchItem
       tags: [items]
       summary: Watch an item
+      description: 'Watching adds the caller to the item''s informed, and unwatching removes them (R54.2, ADR 0044).
+        Journaled watch.added.'
       parameters:
       - {$ref: '#/components/parameters/P_itemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -3943,6 +4679,408 @@ paths:
       x-baton-authorization:
         scopes: [work]
         roles: contributor
+  /v1/board:
+    get:
+      operationId: getBoard
+      tags: [items]
+      summary: 'A work board: columns by state, lanes, the first cards of each cell (R57, ADR 0045)'
+      description: 'Exactly one scope: project, initiative, plan_board, team or mine (422 validation otherwise). Columns
+        are the item states; done shows the items closed in the last done_days, canceled is hidden unless asked (R57.2).
+        Filters and grouping are the board''s address (R57.4). Counts and cards cover only items the reader may see
+        (R25.7). A board of an archived project, or with as_of, is read_only and offers no move (R57.13).'
+      parameters:
+      - name: project
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: initiative
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^ini_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: plan_board
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^P-[0-9a-z]{11,13}$'
+        description: The board of one plan (scope plan)
+      - name: team
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
+        description: The items of the projects it owns and those assigned to it or its members
+      - name: mine
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: 'My work: what the reader or their agents are responsible for'
+      - name: by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [none, person, agent, team, plan, milestone, priority]
+        description: Swimlanes (R57.3); none by default
+      - name: plan
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^P-[0-9a-z]{11,13}$'
+      - name: milestone
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^mst_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9-]{0,39}$
+      - name: label
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 50
+        description: Repeat for several; a card matches any
+      - name: priority
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [high, normal, low]
+      - name: bucket
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [now, next, later]
+      - name: responsible
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+        description: 'A mbr_, agt_ or team_ id, me, or unassigned (R57.4)'
+      - name: accountable
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+        description: A mbr_ id or me
+      - name: overdue
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: due_within_days
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 365
+      - name: blocked
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description: Text in the title
+      - name: columns
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+        description: Comma-separated states to hide
+      - name: show_canceled
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - name: done_days
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 90
+          default: 14
+      - name: per_cell
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [json, markdown]
+        description: json (default) or markdown for a handoff note (R31.5)
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Board'}
+            text/markdown:
+              schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+  /v1/board/cards:
+    get:
+      operationId: listBoardCards
+      tags: [items]
+      summary: More cards of one cell of a work board (R57.12)
+      parameters:
+      - name: project
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: initiative
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^ini_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: plan_board
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^P-[0-9a-z]{11,13}$'
+        description: The board of one plan (scope plan)
+      - name: team
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
+        description: The items of the projects it owns and those assigned to it or its members
+      - name: mine
+        in: query
+        required: false
+        schema:
+          type: boolean
+        description: 'My work: what the reader or their agents are responsible for'
+      - name: by
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [none, person, agent, team, plan, milestone, priority]
+      - name: lane
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+        description: The lane key of Board.lanes
+      - name: state
+        in: query
+        required: true
+        schema:
+          type: string
+          enum: [backlog, ready, in_progress, blocked, in_review, done, canceled]
+      - name: plan
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^P-[0-9a-z]{11,13}$'
+      - name: milestone
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^mst_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: type
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[a-z][a-z0-9-]{0,39}$
+      - name: label
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 50
+        description: Repeat for several; a card matches any
+      - name: priority
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [high, normal, low]
+      - name: bucket
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [now, next, later]
+      - name: responsible
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+        description: 'A mbr_, agt_ or team_ id, me, or unassigned (R57.4)'
+      - name: accountable
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+        description: A mbr_ id or me
+      - name: overdue
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: due_within_days
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 365
+      - name: blocked
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description: Text in the title
+      - {$ref: '#/components/parameters/Cursor'}
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BoardCardPage'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-sort:
+      - {key: rank, order: asc}
+      - {key: id, order: asc}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+  /v1/board/limits:
+    put:
+      operationId: putBoardLimits
+      tags: [items]
+      summary: 'Set the WIP limits of a project''s, a plan''s or a team''s board (R57.6)'
+      description: 'Exactly one of project, plan_board and team. A project''s board by its maintainers, a plan''s by its
+        owner, a team''s by its leads; never through a token an agent holds (403 person-required). Limits warn and never
+        refuse a move (D140). Journaled board.limits_changed.'
+      parameters:
+      - name: project
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: plan_board
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^P-[0-9a-z]{11,13}$'
+      - name: team
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BoardLimitsPut'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BoardLimits'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - stale-version
+      x-baton-authorization:
+        scopes: [work]
+        roles: 'project maintainers, the plan''s owner or the team''s leads; never through a token an agent holds (403 person-required)'
   /v1/plans:
     get:
       operationId: listPlans
@@ -4009,6 +5147,9 @@ paths:
       operationId: createPlan
       tags: [plans]
       summary: Create a plan (draft, version 1)
+      description: 'The owner of a plan of kind plan, spec, spike or bugfix is the caller, or the member for whom an
+        agent creates it (R26.8); its settings start with open_to_take from the project''s open_to_take_default and its
+        owner as default accountable.'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -4140,6 +5281,265 @@ paths:
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
+  /v1/plans/{planId}/work:
+    get:
+      operationId: getPlanWork
+      tags: [plans]
+      summary: 'Who does what: every item and step of a plan with its roles and the totals (R26.10)'
+      parameters:
+      - {$ref: '#/components/parameters/P_planId'}
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [json, markdown]
+        description: json (default) or markdown for a handoff note (R31.5)
+      - {$ref: '#/components/parameters/Cursor'}
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanWork'}
+            text/markdown:
+              schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-sort:
+      - {key: rank, order: asc}
+      - {key: id, order: asc}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+    post:
+      operationId: addPlanWork
+      tags: [plans]
+      summary: 'Add items and runs to a plan, with a reason (R26.9)'
+      description: 'Needs the plan''s owner, a maintainer of its project (for an initiative''s plan, of a member
+        project) or an admin. An item in another plan moves to this one; the plan''s body, version and approval do not
+        change. A plan of kind adr or doc, or a superseded plan, answers 422 validation. Journaled plan.work_added.'
+      parameters:
+      - {$ref: '#/components/parameters/P_planId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanWorkChange'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanWork'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
+      x-baton-authorization:
+        scopes: [plans]
+        roles: 'the plan''s owner, a maintainer or an admin; never through a token an agent holds (403 person-required)'
+  /v1/plans/{planId}/work:remove:
+    post:
+      operationId: removePlanWork
+      tags: [plans]
+      summary: 'Remove items and runs from a plan, with a reason (R26.9)'
+      parameters:
+      - {$ref: '#/components/parameters/P_planId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanWorkChange'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PlanWork'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
+      x-baton-authorization:
+        scopes: [plans]
+        roles: 'the plan''s owner, a maintainer or an admin; never through a token an agent holds (403 person-required)'
+  /v1/plans/{planId}/settings:
+    patch:
+      operationId: updatePlanSettings
+      tags: [plans]
+      summary: 'Change a plan''s owner, open to take, default accountable or milestone (R26.8, R26.11)'
+      description: 'If-Match carries Plan.settings.version; the body''s version and approval never change. A new owner
+        needs a reason of 10 to 500 characters and is told, as the old owner is. An agent never changes an owner (403
+        person-required); it may change the settings of a plan its person owns. Journaled plan.owner_changed or
+        plan.settings_changed.'
+      parameters:
+      - {$ref: '#/components/parameters/P_planId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PlanSettingsUpdate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Plan'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
+      - stale-version
+      x-baton-authorization:
+        scopes: [plans]
+        roles: 'the plan''s owner, a maintainer or an admin; an owner change never through a token an agent holds'
+  /v1/plans/{planId}/distribution:
+    get:
+      operationId: previewDistribution
+      tags: [plans]
+      summary: 'Preview a distribution of a plan''s work; changes nothing (R55.1 to R55.3)'
+      description: 'Deterministic: it reads only stored data at one journal position and answers the same preview for
+        the same data at the same position (R55.3). By capability, a unit that names a capability goes to the people and
+        agents who list it (D158); free capacity orders them, then fewer open units, then member id and agent id; an
+        agent counts the lower of its own and its person''s free capacity (H4). People who are away on the day of the
+        read, and their agents, are never proposed (R59.7). Load counts only projects the reader may see. Without
+        reassign_not_started only unassigned units that are open and not started are proposed. Any member who may see
+        the plan previews, agents included (R46.7).'
+      parameters:
+      - {$ref: '#/components/parameters/P_planId'}
+      - name: by
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: '^(hand|capability|load|capability,load|load,capability)$'
+        description: 'hand, capability, load, or capability,load (R55.1)'
+      - name: reassign_not_started
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DistributionPreview'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+    post:
+      operationId: applyDistribution
+      tags: [plans]
+      summary: 'Apply a previewed distribution exactly as previewed, with a reason (R55.4)'
+      description: 'baton reads the inputs again: when their digest differs from basis.inputs_sha256, it answers 412
+        stale-version with a fresh preview in preview and each difference in differences (read as of basis.position),
+        and nothing changes. Otherwise the changes apply as one change set (distribution, dst_) in one transaction,
+        through the assignment rule of ADR 0044: each a journal entry naming the distribution, then
+        distribution.applied; each person whose work changed gets one inbox entry listing it (R55.5). From an agent:
+        only for the steps of a run its own session owns, else 403 person-required, or through baton_distribute_apply
+        from the person''s own chat or Cowork session, which the host confirms (H6).'
+      parameters:
+      - {$ref: '#/components/parameters/P_planId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DistributionApply'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DistributionResult'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - stale-version
+      - person-required
+      - reason-required
+      - session-not-eligible
+      - work-in-progress
+      x-baton-authorization:
+        scopes: [work]
+        roles: 'the plan''s owner, a maintainer or an admin; an agent as ADR 0044 decision 7 says'
   /v1/plans/{planId}:approve:
     post:
       operationId: approvePlan
@@ -4181,6 +5581,8 @@ paths:
       operationId: supersedePlan
       tags: [plans]
       summary: Supersede by another plan
+      description: 'The superseding plan takes the open items and the running and blocked runs of this one, with this
+        reason (R26.9); a superseded plan takes no new work. Its open take requests are withdrawn (R56.8).'
       parameters:
       - {$ref: '#/components/parameters/P_planId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -5300,9 +6702,13 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - reason-required
+      - person-required
+      - work-in-progress
       x-baton-authorization:
         scopes: [work]
-        roles: the run's owner
+        roles: 'as R54.4 says for the assignee fields (the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin); the run''s owner for the rest; an agent as ADR 0044 decision 7 says'
   /v1/runs/{runId}/steps/{stepId}/transitions:
     post:
       operationId: transitionStep
@@ -5391,6 +6797,99 @@ paths:
         roles: a member the step's approvals name (their project role on the run's project, or the run's starter for
           requester), never a producer of what it approves
       x-baton-problems: [self-approval, transition-not-allowed]
+  /v1/runs/{runId}/steps/{stepId}:assign:
+    post:
+      operationId: assignStep
+      tags: [runs]
+      summary: 'Change who does a run step: responsible, accountable, consulted, informed (R54, R28.10 to R28.12)'
+      description: 'The rule of assignItem: the run''s owner, the plan''s owner, the step''s accountable, a maintainer
+        or an admin; the responsible for their own step; an agent for the steps of a run its own session owns, with no
+        reason for unassigned steps (R28.12), else as R46.7 says. A step''s accountable is one person and never null
+        (422 validation). A step a live session runs answers 409 work-in-progress naming the session: a handoff of the
+        run, or the step going unverified, moves it (R54.7). Assigning never starts a step (R28.12). Journaled
+        step.assigned and step.roles_changed.'
+      parameters:
+      - {$ref: '#/components/parameters/P_runId'}
+      - {$ref: '#/components/parameters/P_stepId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssignmentChange'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssignmentResult'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - reason-required
+      - work-in-progress
+      - capability-missing
+      - stale-version
+      x-baton-authorization:
+        scopes: [work]
+        roles: as R54.4 says; an agent as ADR 0044 decision 7 says
+  /v1/runs/{runId}/steps/{stepId}:take:
+    post:
+      operationId: takeStep
+      tags: [runs]
+      summary: 'Take a run step at once, or ask to take it (R56)'
+      description: 'As takeItem: at once for a step assigned to a team of the requester or unassigned in a plan open to
+        take, else a take request to the step''s accountable, else the plan''s owner, else a maintainer. A step a live
+        session runs answers 409 work-in-progress.'
+      parameters:
+      - {$ref: '#/components/parameters/P_runId'}
+      - {$ref: '#/components/parameters/P_stepId'}
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TakeRequestCreate'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TakeResult'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-problems:
+      - work-in-progress
+      - rate-limited
+      - person-required
+      x-baton-authorization:
+        scopes: [inbox]
+        roles: 'a member who may work in the run''s project; an agent for itself or its person'
   /v1/runs/{runId}/messages:
     get:
       operationId: listRunMessages
@@ -5977,6 +7476,11 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_claimId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WithdrawNote'}
       responses:
         '200':
           description: Success
@@ -6804,6 +8308,11 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_handoffId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WithdrawNote'}
       responses:
         '200':
           description: Success
@@ -6973,7 +8482,7 @@ paths:
       operationId: answerRequest
       tags: [requests]
       summary: 'Answer a request (an approval request only by its person: R37.7)'
-      description: 'text is required except when approving an approval request. An approval request of a run step
+      description: 'A take request (kind take) is answered by its current decider with accept true: the requester becomes responsible through the assignment rule of ADR 0044, with the request as reason, and the unit''s other open take requests are withdrawn (R56.4, R56.5); an agent answers only through baton_take_answer from its person''s own chat or Cowork session (H6). text is required except when approving an approval request or accepting a take request. An approval request of a run step
         (subject step:<stp_ id>, D115) is answered here or with the MCP tool baton_step_approve: approve true records
         the step approval exactly as approveStep does, against the evidence named in the answer (checks, or the
         results of a step that requires no check, D124), with text as its optional note; approve false records a
@@ -7014,7 +8523,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
-      x-baton-problems: [transition-not-allowed, self-approval, session-not-eligible, reason-required]
+      x-baton-problems: [transition-not-allowed, self-approval, session-not-eligible, reason-required, person-required, work-in-progress]
   /v1/requests/{requestId}:decline:
     post:
       operationId: declineRequest
@@ -7058,6 +8567,11 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_requestId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WithdrawNote'}
       responses:
         '200':
           description: Success
@@ -7162,6 +8676,11 @@ paths:
       parameters:
       - {$ref: '#/components/parameters/P_inboxItemId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TakeInboxItem'}
       responses:
         '200':
           description: Success
@@ -7183,7 +8702,74 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [inbox]
-        roles: a member of the team
+        roles: 'a member of the team, or an agent of one for itself or its person (R37.1, D151)'
+  /v1/assignments:
+    get:
+      operationId: listAssignments
+      tags: [items]
+      summary: 'The items and steps someone holds a role on: My work for people and agents (R26.10, R57.1)'
+      description: 'holder is me (the caller and, for a person, their agents; for an agent, itself), a mbr_, agt_ or
+        team_ id. Only units of projects the reader may see. Agents read their own assignments here
+        (baton_assignments).'
+      parameters:
+      - name: holder
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+        description: 'me (default), or a mbr_, agt_ or team_ id'
+      - name: role
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [responsible, accountable, consulted, informed]
+        description: responsible (default)
+      - name: project
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: plan
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: '^P-[0-9a-z]{11,13}$'
+      - name: open
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+        description: Only open items and steps
+      - {$ref: '#/components/parameters/Cursor'}
+      - {$ref: '#/components/parameters/Limit'}
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkUnitPage'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-sort:
+      - {key: due_date, order: asc}
+      - {key: unit, order: asc}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
   /v1/lessons:
     get:
       operationId: listLessons
@@ -7231,6 +8817,32 @@ paths:
           type: string
           enum: [system, device_hook, git_hook, device_cli, console, mcp_device, mcp_connector, cloud_runner, cloud_reported,
             service, replayed, imported]
+      - name: kind
+        in: query
+        required: false
+        schema: {type: string, maxLength: 40}
+      - name: severity
+        in: query
+        required: false
+        schema: {type: string, maxLength: 20}
+      - name: agent
+        in: query
+        required: false
+        schema: {type: string, pattern: '^agt_[0-9a-hjkmnp-tv-z]{26}$'}
+      - name: imported
+        in: query
+        required: false
+        schema: {type: boolean}
+      - name: from
+        in: query
+        required: false
+        schema: {type: string, format: date-time}
+        description: Recorded at or after
+      - name: to
+        in: query
+        required: false
+        schema: {type: string, format: date-time}
+        description: Recorded before
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       - {$ref: '#/components/parameters/AsOf'}
@@ -8036,6 +9648,90 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/WhoReport'}
+            text/markdown:
+              schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+  /v1/reports/team:
+    get:
+      operationId: reportTeam
+      tags: [reports]
+      summary: 'Team view: each person with their agents, availability, capacity, load and work now (R31.6)'
+      description: 'Rows in name order, never ordered or ranked by load (R36.2); no measured time. Load counts only
+        projects the reader may see; availability only to readers who share a team or a project with the person (D152).'
+      parameters:
+      - name: team
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: '^team_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [json, markdown]
+        description: json (default) or markdown for a handoff note (R31.5)
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TeamView'}
+            text/markdown:
+              schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
+          headers:
+            Baton-Journal-Position: {$ref: '#/components/headers/JournalPosition'}
+            Baton-As-Of: {$ref: '#/components/headers/AsOfResolved'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member who may see the resource
+  /v1/reports/project-overview:
+    get:
+      operationId: reportProjectOverview
+      tags: [reports]
+      summary: 'The project overview a lead reads (R31.7, R58.9)'
+      parameters:
+      - name: project
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [json, markdown]
+        description: json (default) or markdown for a handoff note (R31.5)
+      - {$ref: '#/components/parameters/AsOf'}
+      - {$ref: '#/components/parameters/MinPosition'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectOverview'}
             text/markdown:
               schema: {type: string, description: 'Markdown for a handoff note (format=markdown, R31.5)'}
           headers:
@@ -9253,9 +10949,12 @@ paths:
       - batonToken: []
       - consoleSession: []
         consoleCsrf: []
+      x-baton-problems:
+      - person-required
+      - work-in-progress
       x-baton-authorization:
         scopes: [work]
-        roles: the run's owner or a maintainer
+        roles: 'the run''s owner, the plan''s owner, the step''s accountable, a maintainer or an admin (R54.4, R52.8); an agent as ADR 0044 decision 7 says'
   /v1/activities/{activityId}/checkpoints:
     post:
       operationId: postActivityCheckpoint
@@ -9672,6 +11371,9 @@ components:
         (backend for frontend)}
     consoleCsrf: {type: apiKey, in: header, name: X-Baton-CSRF, description: Echo of the __Host-baton_csrf cookie; required
         with the console session on every mutating call}
+    consoleSignIn: {type: apiKey, in: cookie, name: __Host-baton_signin, description: 'Pending console sign-in set by
+        /auth/callback for 5 minutes when the person belongs to several organizations; it names no organization and
+        reaches only listSignInOrganizations and chooseSignInOrganization (D160)'}
   parameters:
     AccessReason:
       name: X-Baton-Access-Reason
@@ -10066,6 +11768,22 @@ components:
         type: string
         pattern: ^cpe_[0-9a-hjkmnp-tv-z]{26}$
         examples: [cpe_01jfb0q4z6x8n2m4k6h8g0f2d4]
+    P_milestoneId:
+      name: milestoneId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^mst_[0-9a-hjkmnp-tv-z]{26}$
+        examples: [mst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+    P_awayPeriodId:
+      name: awayPeriodId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^awy_[0-9a-hjkmnp-tv-z]{26}$
+        examples: [awy_01jfb0q4z6x8n2m4k6h8g0f2d4]
   headers:
     ETag:
       description: The record's version
@@ -10282,6 +12000,7 @@ components:
     Agent:
       type: object
       properties:
+        capacity: {type: integer, minimum: 1, maximum: 20, description: 'Its own, counted inside its person''s (R46.8, H4)'}
         id:
           type: string
           pattern: ^agt_[0-9a-hjkmnp-tv-z]{26}$
@@ -10322,6 +12041,22 @@ components:
     AgentRef:
       type: object
       properties:
+        member:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: The agent's person, named first wherever the agent is (R46.5); null for an integrating system's agent
+        service_account:
+          type: [object, 'null']
+          properties:
+            id:
+              type: string
+              pattern: ^sva_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [sva_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            name: {type: string}
+          required: [id, name]
+          additionalProperties: false
+          description: The integrating system of a service account's agent, which names the member it acts for (R46.6)
         id:
           type: string
           pattern: ^agt_[0-9a-hjkmnp-tv-z]{26}$
@@ -10333,6 +12068,11 @@ components:
     AgentUpdate:
       type: object
       properties:
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 20
+          description: Its person only; through a session or connector token 403 person-required (F11)
         label: {type: string, minLength: 0, maxLength: 80}
         capabilities:
           type: array
@@ -10399,9 +12139,142 @@ components:
           examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
       additionalProperties: false
       description: The approver differs from the producing member and session (R33.6); rejections need a reason
+    ArchiveReason:
+      type: object
+      properties:
+        reason: {type: string, minLength: 10, maxLength: 500}
+      required: [reason]
+      additionalProperties: false
+    AssigneeRef:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [person, team, agent, lane]
+        member:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: 'The person: for kind person the person, for an agent or a lane the agent''s person, named first
+            in every answer (R46.5); null for a team'
+        team:
+          anyOf:
+          - {$ref: '#/components/schemas/TeamRef'}
+          - {type: 'null'}
+        agent:
+          anyOf:
+          - {$ref: '#/components/schemas/AgentRef'}
+          - {type: 'null'}
+          description: The agent, with its person in agent.member; for a lane, the agent of the lane's session
+        lane:
+          type: [object, 'null']
+          properties:
+            id:
+              type: string
+              pattern: ^lan_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [lan_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            label: {type: string}
+          required: [id, label]
+          additionalProperties: false
+        away_until:
+          type: [string, 'null']
+          format: date
+          description: The last day of the person's current away period, only to readers who share a team or a project
+            with them (R59.7, D152)
+      required: [kind, member, team, agent]
+      additionalProperties: false
+      description: 'Who holds a role on a work item or a step (ADR 0044): one person, one team, one agent with its
+        person, or a lane of a session (responsible of a step only)'
+    AssigneeWrite:
+      type: object
+      properties:
+        member:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        team:
+          type: string
+          pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        agent:
+          type: string
+          pattern: ^agt_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [agt_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        lane:
+          type: string
+          pattern: ^lan_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [lan_01jfb0q4z6x8n2m4k6h8g0f2d4]
+      minProperties: 1
+      maxProperties: 1
+      additionalProperties: false
+      description: Exactly one holder; lane only for a step's responsible. An agent whose person may not work in the
+        project answers 422 validation naming the person; an agent without the capability the unit names 422
+        capability-missing (R54.1, R46.2)
+    AssignmentChange:
+      type: object
+      properties:
+        responsible:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeWrite'}
+          - {type: 'null'}
+          description: The new responsible; null hands the work back to unassigned (D159), with a reason
+        accountable:
+          type: [string, 'null']
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: One person; a team or an agent answers 422 validation "The accountable is one person." (R54.2).
+            A step always has one, so null is refused for a step
+        consulted_add:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeWrite'}
+          maxItems: 20
+        consulted_remove:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeWrite'}
+          maxItems: 20
+        informed_add:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeWrite'}
+          maxItems: 50
+        informed_remove:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeWrite'}
+          maxItems: 50
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Required when the change replaces a responsible or an accountable, or hands work back (422
+            reason-required); not needed to set one where there was none or to change consulted and informed (R54.4)
+        base_version: {type: integer, minimum: 1}
+      minProperties: 1
+      additionalProperties: false
+      description: A change of the RACI roles of one item or step (R54.2 to R54.6). Lanes are never consulted or
+        informed; at most 20 consulted and 50 informed after the change (422 validation)
+    AssignmentResult:
+      type: object
+      properties:
+        item:
+          anyOf:
+          - {$ref: '#/components/schemas/WorkItem'}
+          - {type: 'null'}
+        step:
+          anyOf:
+          - {$ref: '#/components/schemas/Step'}
+          - {type: 'null'}
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/ChangeWarning'}
+      required: [item, step, warnings]
+      additionalProperties: false
+      description: The unit after the change (exactly one of item and step) and the warnings that never refuse it
     Attribution:
       type: object
       properties:
+        surface:
+          type: [string, 'null']
+          maxLength: 60
+          description: 'The surface of the write: the session''s, or console or cli for a sessionless write (R46.5)'
         member:
           anyOf:
           - {$ref: '#/components/schemas/MemberRef'}
@@ -10459,6 +12332,337 @@ components:
       required: [text, author]
       additionalProperties: false
       description: Free text written by a person or agent, with its author (R6.3)
+    Availability:
+      type: object
+      properties:
+        away: {type: boolean}
+        until: {type: [string, 'null'], format: date, description: The last day of the current away period}
+        next:
+          type: [object, 'null']
+          properties:
+            starts_on: {type: string, format: date}
+            ends_on: {type: string, format: date}
+          required: [starts_on, ends_on]
+          additionalProperties: false
+      required: [away, until, next]
+      additionalProperties: false
+      description: Only to readers who share a team or a project with the person (R59.7, D152); notes never here
+    AwayPeriod:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^awy_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [awy_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        member: {$ref: '#/components/schemas/MemberRef'}
+        starts_on: {type: string, format: date, description: 'The first day, in the person''s time zone'}
+        ends_on: {type: string, format: date, description: 'The last day, in the person''s time zone'}
+        note:
+          anyOf:
+          - {$ref: '#/components/schemas/AuthoredText'}
+          - {type: 'null'}
+          description: Only to the person and the leads of their teams (R59.7); null for every other reader
+        created_at: {type: string, format: date-time}
+      required: [id, member, starts_on, ends_on, created_at]
+      additionalProperties: false
+    AwayPeriodCreate:
+      type: object
+      properties:
+        starts_on: {type: string, format: date}
+        ends_on: {type: string, format: date}
+        note: {type: string, minLength: 1, maxLength: 200}
+      required: [starts_on, ends_on]
+      additionalProperties: false
+      description: Calendar days in the person's time zone, ends_on not before starts_on, up to one year ahead; at most
+        20 future periods (422 validation)
+    AwayPeriodPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AwayPeriod'}
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor of the next page; null on the last page
+      required: [items, next_cursor]
+      additionalProperties: false
+    Board:
+      type: object
+      properties:
+        scope:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [project, initiative, plan, team, mine]
+            id: {type: [string, 'null'], description: 'The prj_, ini_, team_ id or plan P- id; null for mine'}
+            label: {type: string}
+          required: [kind, id, label]
+          additionalProperties: false
+        by:
+          type: string
+          enum: [none, person, agent, team, plan, milestone, priority]
+        columns:
+          type: array
+          items: {$ref: '#/components/schemas/BoardColumn'}
+          description: In state order backlog, ready, in_progress, blocked, in_review, done, canceled, without the hidden
+            ones (R57.2)
+        lanes:
+          type: array
+          items: {$ref: '#/components/schemas/BoardLane'}
+          description: 'Unassigned first, then a lane per team for work assigned to a team, then the rest by name (R57.3);
+            one lane with key all when by is none'
+        read_only: {type: boolean}
+        read_only_reason:
+          type: [string, 'null']
+          enum: [archived_project, as_of, viewer, null]
+        lane_moves:
+          type: boolean
+          description: True when cards move between lanes (by person, agent or team); lanes by plan, milestone or
+            priority only group in v1 (H5)
+        generated_at: {type: string, format: date-time}
+      required: [scope, by, columns, lanes, read_only, lane_moves, generated_at]
+      additionalProperties: false
+      description: A work board (R57, ADR 0045); every count and card covers only items the reader may see
+    BoardCard:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+          examples: [DOC-ihu5cyodam75]
+        title: {type: string}
+        type: {type: string}
+        state:
+          type: string
+          enum: [backlog, ready, in_progress, blocked, in_review, done, canceled]
+        responsible:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+        lock_holder:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: The lock holder when it is not the responsible's person
+        priority:
+          type: string
+          enum: [high, normal, low]
+        due_date: {type: [string, 'null'], format: date}
+        overdue: {type: boolean, description: 'Past 00:00 of the day after the due date in the project''s time zone (R58.7)'}
+        due_after_milestone: {type: boolean}
+        blocked_by:
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+            examples: [T-ihu5cyodam75]
+        milestone:
+          anyOf:
+          - {$ref: '#/components/schemas/MilestoneRef'}
+          - {type: 'null'}
+        plan:
+          type: [object, 'null']
+          properties:
+            id:
+              type: string
+              pattern: ^P-[0-9a-z]{11,13}$
+              examples: [P-ii8hy6i0cnzb]
+            title: {type: string}
+          required: [id, title]
+          additionalProperties: false
+        labels:
+          type: array
+          items: {type: string}
+          maxItems: 3
+        more_labels: {type: integer, minimum: 0}
+        steps:
+          type: [object, 'null']
+          properties:
+            done: {type: integer}
+            counted: {type: integer}
+          required: [done, counted]
+          additionalProperties: false
+          description: For an item with a run, its steps done of counted
+        marks:
+          type: array
+          items: {$ref: '#/components/schemas/ResultMark'}
+        take_requested: {type: boolean, description: The reader has an open take request for it}
+        rank: {type: string, description: The shared order within its column (D150)}
+        version: {type: integer, minimum: 1}
+        moves:
+          type: array
+          items:
+            type: object
+            properties:
+              event:
+                type: string
+                enum: [refine, defer, start, release, block, unblock, submit, request_changes, done, cancel, reopen]
+              to:
+                type: string
+                enum: [backlog, ready, in_progress, blocked, in_review, done, canceled]
+              needs_reason: {type: boolean}
+            required: [event, to, needs_reason]
+            additionalProperties: false
+          description: The column moves the reader may make now (R57.7, R57.9); empty on a read-only board
+      required: [id, title, type, state, responsible, priority, overdue, labels, more_labels, marks, take_requested, rank,
+        version, moves]
+      additionalProperties: false
+    BoardCardPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/BoardCard'}
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor of the next page; null on the last page
+      required: [items, next_cursor]
+      additionalProperties: false
+    BoardCell:
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [backlog, ready, in_progress, blocked, in_review, done, canceled]
+        count: {type: integer, minimum: 0}
+        lane_limit: {type: [integer, 'null'], minimum: 1, maximum: 999}
+        over_limit: {type: boolean}
+        cards:
+          type: array
+          items: {$ref: '#/components/schemas/BoardCard'}
+        next_cursor:
+          type: [string, 'null']
+          description: For listBoardCards with the same filters, lane and state
+      required: [state, count, over_limit, cards, next_cursor]
+      additionalProperties: false
+    BoardColumn:
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [backlog, ready, in_progress, blocked, in_review, done, canceled]
+        label: {type: string}
+        count: {type: integer, minimum: 0}
+        limit: {type: [integer, 'null'], minimum: 1, maximum: 999}
+        over_limit: {type: boolean, description: 'Shown as "4 of 3" with a warning in text and an icon (R57.6)'}
+      required: [state, label, count, limit, over_limit]
+      additionalProperties: false
+    BoardLane:
+      type: object
+      properties:
+        key: {type: string, description: 'unassigned, all, or the lane''s id (mbr_, agt_, team_, P-, mst_ or a priority)'}
+        kind:
+          type: string
+          enum: [all, unassigned, person, agent, team, plan, milestone, priority]
+        label: {type: string}
+        holder:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+        load:
+          anyOf:
+          - {$ref: '#/components/schemas/Load'}
+          - {type: 'null'}
+          description: A person's or an agent's lane only
+        cells:
+          type: array
+          items: {$ref: '#/components/schemas/BoardCell'}
+      required: [key, kind, label, cells]
+      additionalProperties: false
+    BoardLimits:
+      type: object
+      properties:
+        scope:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [project, plan, team]
+            id: {type: string}
+          required: [kind, id]
+          additionalProperties: false
+        columns:
+          type: array
+          items:
+            type: object
+            properties:
+              state:
+                type: string
+                enum: [backlog, ready, in_progress, blocked, in_review, done]
+              limit: {type: integer, minimum: 1, maximum: 999}
+              lane_limit: {type: [integer, 'null'], minimum: 1, maximum: 999}
+            required: [state, limit]
+            additionalProperties: false
+          maxItems: 6
+        version: {type: integer, minimum: 1}
+      required: [scope, columns, version]
+      additionalProperties: false
+    BoardLimitsPut:
+      type: object
+      properties:
+        columns:
+          type: array
+          items:
+            type: object
+            properties:
+              state:
+                type: string
+                enum: [backlog, ready, in_progress, blocked, in_review, done]
+              limit: {type: integer, minimum: 1, maximum: 999}
+              lane_limit: {type: [integer, 'null'], minimum: 1, maximum: 999}
+            required: [state, limit]
+            additionalProperties: false
+          maxItems: 6
+          uniqueItems: true
+          description: The whole set; a column left out has no limit
+        base_version: {type: integer, minimum: 1}
+      required: [columns]
+      additionalProperties: false
+    BoardMove:
+      type: object
+      properties:
+        event:
+          type: string
+          enum: [refine, defer, start, release, block, unblock, submit, request_changes, done, cancel, reopen]
+          description: The column move, as an item transition with the same rules as transitionItem
+        reason: {type: string, minLength: 1, maxLength: 2000, description: For an event that needs one (R23.3 to R23.6)}
+        responsible:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeWrite'}
+          - {type: 'null'}
+          description: The lane move between people, agents or teams; null moves it to Unassigned (a hand back)
+        assignment_reason: {type: string, minLength: 10, maxLength: 500, description: When the lane move replaces a
+            responsible (R54.4)}
+        after:
+          type: string
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+          examples: [T-ihu5cyodam75]
+          description: Place it right after this item of its column
+        before:
+          type: string
+          pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+          examples: [T-ihu5cyodam75]
+        board:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [project, plan, team]
+            id: {type: string}
+          required: [kind, id]
+          additionalProperties: false
+          description: The board the move is made on, whose WIP limits apply; the item's project by default
+        session:
+          type: string
+          pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        base_version: {type: integer, minimum: 1, description: 'Required with event or responsible; a position-only move
+            changes no version (D150)'}
+      minProperties: 1
+      additionalProperties: false
+      description: One move, applied whole or refused whole (R57.7, EC-100); at most one of after and before. Lanes by
+        plan, milestone or priority only group in v1, so a move names none of them (H5)
     Briefing:
       type: object
       properties:
@@ -10571,6 +12775,17 @@ components:
           description: Opaque cursor of the next page; null on the last page
       required: [items, next_cursor]
       additionalProperties: false
+    ChangeWarning:
+      type: object
+      properties:
+        code:
+          type: string
+          enum: [over_capacity, over_wip_limit, due_after_milestone, person_away]
+        text: {type: string, maxLength: 300, description: 'Fixed words, such as "Ben Ortiz has 6 of 5." or "In progress
+            is over its limit of 3."'}
+      required: [code, text]
+      additionalProperties: false
+      description: A warning that never refuses the change (R57.6, R59.5)
     ChangelogEntry:
       type: object
       properties:
@@ -10833,6 +13048,7 @@ components:
     Claim:
       type: object
       properties:
+        requested_at: {type: [string, 'null'], format: date-time, description: When it was asked for (granted_at for a claim granted at once)}
         id:
           type: string
           pattern: ^clm_[0-9a-hjkmnp-tv-z]{26}$
@@ -10981,6 +13197,9 @@ components:
     ClaimsMap:
       type: object
       properties:
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor of the next page of nodes, in path order; null on the last page
         project:
           type: string
           pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
@@ -10999,6 +13218,11 @@ components:
     ClaimsMapNode:
       type: object
       properties:
+        recently_touched_by:
+          anyOf:
+          - {$ref: '#/components/schemas/Attribution'}
+          - {type: 'null'}
+          description: Who made the latest journaled edit under it in the last 24 hours, resolved at read time
         path: {type: string}
         kind:
           type: string
@@ -11593,6 +13817,11 @@ components:
     DeviceApprovalView:
       type: object
       properties:
+        state:
+          type: string
+          enum: [pending, approved, denied, expired, used]
+        used_at: {type: [string, 'null'], format: date-time, description: When the device took its token}
+        locked: {type: boolean, description: 'The code was entered wrong too often; the flow must restart'}
         user_code: {type: string}
         device_name: {type: string}
         platform: {type: string}
@@ -11715,6 +13944,116 @@ components:
       properties:
         name: {type: string, minLength: 1, maxLength: 80}
       required: [name]
+      additionalProperties: false
+    DistributionApply:
+      type: object
+      properties:
+        basis: {$ref: '#/components/schemas/DistributionBasis'}
+        changes:
+          type: array
+          items:
+            type: object
+            properties:
+              unit: {type: string, description: 'item:<id> or step:<stp_ id>'}
+              responsible: {$ref: '#/components/schemas/AssigneeWrite'}
+            required: [unit, responsible]
+            additionalProperties: false
+          minItems: 1
+          maxItems: 500
+          description: The proposals the person keeps, each as previewed or with another holder the person picked;
+            units the preview did not offer answer 422 validation
+        reason: {type: string, minLength: 10, maxLength: 500}
+      required: [basis, changes, reason]
+      additionalProperties: false
+    DistributionBasis:
+      type: object
+      properties:
+        position: {type: integer, minimum: 1, description: The journal position the preview read}
+        by:
+          type: array
+          items:
+            type: string
+            enum: [hand, capability, load]
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          description: hand alone, or capability, load, or both (R55.1)
+        reassign_not_started: {type: boolean}
+        inputs_sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          description: SHA-256 of the RFC 8785 form of every input the preview read (units with state, responsible and
+            version; candidates with capacity, load and away periods)
+      required: [position, by, reassign_not_started, inputs_sha256]
+      additionalProperties: false
+    DistributionPreview:
+      type: object
+      properties:
+        plan:
+          type: string
+          pattern: ^P-[0-9a-z]{11,13}$
+          examples: [P-ii8hy6i0cnzb]
+        basis: {$ref: '#/components/schemas/DistributionBasis'}
+        units:
+          type: array
+          items: {$ref: '#/components/schemas/DistributionUnit'}
+          description: In the plan's rank order, then by id (R55.3)
+        remaining:
+          type: integer
+          minimum: 0
+          description: Units past the organization's distribution limit (default 500), left for the next preview
+        message:
+          type: [string, 'null']
+          description: '"This plan has no work to assign." when there is none; then no apply is offered (R55.2)'
+        can_apply: {type: boolean, description: 'False for a reader who may not apply it (R55.1, R46.7)'}
+      required: [plan, basis, units, remaining, message, can_apply]
+      additionalProperties: false
+    DistributionResult:
+      type: object
+      properties:
+        distribution:
+          type: string
+          pattern: ^dst_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [dst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        applied: {type: integer, minimum: 0}
+        units:
+          type: array
+          items: {$ref: '#/components/schemas/WorkUnit'}
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/ChangeWarning'}
+      required: [distribution, applied, units, warnings]
+      additionalProperties: false
+    DistributionUnit:
+      type: object
+      properties:
+        unit: {$ref: '#/components/schemas/WorkUnit'}
+        current:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+        proposed:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+          description: null when the unit stays as it is
+        why: {type: string, maxLength: 300, description: 'Fixed words: "has research; free capacity 3", "No available
+            agent has code: Raj Mehta is away until Jan 6.", "Ben Ortiz is working on it."'}
+        offered: {type: boolean, description: 'False for work the preview never changes (started, in review, under a lock)'}
+        candidates:
+          type: array
+          items:
+            type: object
+            properties:
+              holder: {$ref: '#/components/schemas/AssigneeRef'}
+              free_capacity: {type: integer, description: 'Capacity minus load; for an agent the lower of its own and its
+                  person''s (H4)'}
+              load: {$ref: '#/components/schemas/Load'}
+            required: [holder, free_capacity, load]
+            additionalProperties: false
+          maxItems: 20
+          description: Who may take it, in the order R55.3 gives; for by hand the eligible people and agents
+      required: [unit, current, proposed, why, offered, candidates]
       additionalProperties: false
     DocumentAlias:
       type: object
@@ -12049,6 +14388,10 @@ components:
     HandoffAccept:
       type: object
       properties:
+        park:
+          type: boolean
+          description: Park every session-bound claim for the accepting member, whatever sessions they have, until a
+            session adopts it or it lapses (ADR 0046); excludes session (422)
         session:
           type: string
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
@@ -12163,8 +14506,9 @@ components:
     Heartbeat:
       type: object
       properties:
+        place: {$ref: '#/components/schemas/WorkPlaceWrite'}
         activity: {type: boolean}
-        branch: {type: string, minLength: 1, maxLength: 255}
+        branch: {deprecated: true, description: 'The place''s part when it is a git branch; read place', type: string, minLength: 1, maxLength: 255}
         turn_started_at: {type: string, format: date-time}
       additionalProperties: false
     HeartbeatResult:
@@ -12520,7 +14864,7 @@ components:
         kind:
           type: string
           enum: [request, decision, approval, mention, handoff, delegated_item, team_assignment, contention, break, session_ended,
-            change_not_applied, notice]
+            change_not_applied, notice, assignment, consulted, informed, lock_expiring]
         ref: {type: string}
         project:
           type: [object, 'null']
@@ -12548,7 +14892,7 @@ components:
           type: array
           items:
             type: string
-            enum: [open, accept, decline, answer, decide, approve, reject, take, done]
+            enum: [open, accept, decline, answer, decide, approve, reject, take, done, renew]
       required: [id, kind, ref, summary, created_at, actions]
       additionalProperties: false
     InboxItemPage:
@@ -12768,8 +15112,9 @@ components:
       properties:
         to:
           type: string
-          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          pattern: ^(mbr|team|agt)_[0-9a-hjkmnp-tv-z]{26}$
           examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: A person, a team or an agent with its person (R54.8)
         reason: {type: string, minLength: 10, maxLength: 2000, description: Required reason for a change of scope (at least
             10 characters)}
         base_version: {type: integer, minimum: 1}
@@ -13090,6 +15435,13 @@ components:
     Lesson:
       type: object
       properties:
+        recorded:
+          anyOf:
+          - {$ref: '#/components/schemas/Attribution'}
+          - {type: 'null'}
+          description: Who recorded it, with agent, device, session and surface
+        recorded_at: {type: [string, 'null'], format: date-time}
+        imported_at: {type: [string, 'null'], format: date-time}
         id:
           type: string
           pattern: ^L-[0-9a-z]{11,13}$
@@ -13384,6 +15736,17 @@ components:
         base_version: {type: integer, minimum: 1}
         why: {type: string, minLength: 0, maxLength: 2000}
       additionalProperties: false
+    Load:
+      type: object
+      properties:
+        open: {type: integer, minimum: 0, description: 'Open items (ready, in progress, blocked, in review) and steps
+            (pending, running, blocked, unverified) they or their agents are responsible for'}
+        capacity: {type: integer, minimum: 1, maximum: 50}
+        remaining_estimate_minutes: {type: [integer, 'null'], minimum: 0}
+      required: [open, capacity]
+      additionalProperties: false
+      description: 'Shown as "3 of 5" (R59.6): counts only projects the reader may see, never measured time, never a
+        ranking (D21, D152)'
     LostClaim:
       type: object
       properties:
@@ -13488,6 +15851,16 @@ components:
     Member:
       type: object
       properties:
+        capacity: {type: integer, minimum: 1, maximum: 50, description: Open items and steps they and their agents take on at once (R59.5)}
+        capabilities:
+          type: array
+          items: {type: string, pattern: '^[a-z][a-z0-9_]{0,39}$'}
+          description: The person's own capabilities, sorted (D158)
+        availability:
+          anyOf:
+          - {$ref: '#/components/schemas/Availability'}
+          - {type: 'null'}
+          description: Only to readers who share a team or a project with the person (R59.7)
         id:
           type: string
           pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
@@ -13665,6 +16038,21 @@ components:
         display_name: {type: string, minLength: 1, maxLength: 120}
         time_zone: {type: string, minLength: 1, maxLength: 60}
       additionalProperties: false
+    MemberWorkProfile:
+      type: object
+      properties:
+        capacity: {type: integer, minimum: 1, maximum: 50}
+        capabilities:
+          type: array
+          uniqueItems: true
+          maxItems: 20
+          items:
+            type: string
+            pattern: ^[a-z][a-z0-9_]{0,39}$
+          description: The person's own capabilities, the agents' vocabulary (D158); set by the person only
+        base_version: {type: integer, minimum: 1}
+      minProperties: 1
+      additionalProperties: false
     MergeReport:
       type: object
       properties:
@@ -13749,6 +16137,125 @@ components:
           additionalProperties: false
       required: [service, version, api_versions, time, auth, limits]
       additionalProperties: false
+    Milestone:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^mst_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        project:
+          type: object
+          properties:
+            id:
+              type: string
+              pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            key:
+              type: string
+              pattern: ^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$
+              examples: [acme/market-study-eu]
+          required: [id, key]
+          additionalProperties: false
+        name: {type: string}
+        description:
+          anyOf:
+          - {$ref: '#/components/schemas/AuthoredText'}
+          - {type: 'null'}
+        due_date: {type: [string, 'null'], format: date}
+        state:
+          type: string
+          enum: [open, done, canceled]
+        items_done: {type: integer, minimum: 0}
+        items_total: {type: integer, minimum: 0}
+        open_by_state:
+          type: object
+          properties:
+            backlog: {type: integer}
+            ready: {type: integer}
+            in_progress: {type: integer}
+            blocked: {type: integer}
+            in_review: {type: integer}
+          additionalProperties: false
+        overdue_items: {type: integer, minimum: 0}
+        closed_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
+        version: {type: integer, minimum: 1}
+      required: [id, project, name, state, items_done, items_total, open_by_state, overdue_items, created_at, version]
+      additionalProperties: false
+      description: A project's milestone (R58.5, D142); counts cover the items the reader may see
+    MilestoneCreate:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100, description: 'Unique in the project, compared in NFC (R3.2)'}
+        due_date: {type: string, format: date}
+        description: {type: string, minLength: 1, maxLength: 2000}
+      required: [name]
+      additionalProperties: false
+    MilestonePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Milestone'}
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor of the next page; null on the last page
+      required: [items, next_cursor]
+      additionalProperties: false
+    MilestoneRef:
+      type: object
+      properties:
+        id:
+          type: string
+          pattern: ^mst_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        name: {type: string}
+        due_date: {type: [string, 'null'], format: date}
+        state:
+          type: string
+          enum: [open, done, canceled]
+      required: [id, name, state]
+      additionalProperties: false
+    MilestoneTransition:
+      type: object
+      properties:
+        event:
+          type: string
+          enum: [close, cancel, reopen]
+        reason:
+          type: string
+          minLength: 10
+          maxLength: 500
+          description: Required to cancel or reopen, and to close a milestone with open items, naming them (422
+            reason-required)
+        base_version: {type: integer, minimum: 1}
+      required: [event]
+      additionalProperties: false
+    MilestoneUpdate:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 100}
+        due_date: {type: [string, 'null'], format: date}
+        description: {type: [string, 'null'], minLength: 1, maxLength: 2000}
+        base_version: {type: integer, minimum: 1}
+      minProperties: 1
+      additionalProperties: false
+    MoveResult:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/WorkItem'}
+        card: {$ref: '#/components/schemas/BoardCard'}
+        take_request:
+          anyOf:
+          - {$ref: '#/components/schemas/Request'}
+          - {type: 'null'}
+          description: The take request a move into the mover's own lane opened instead of an assignment (R57.7)
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/ChangeWarning'}
+      required: [item, card, take_request, warnings]
+      additionalProperties: false
     Note:
       type: object
       properties:
@@ -13783,6 +16290,11 @@ components:
     NoteSection:
       type: object
       properties:
+        reason:
+          anyOf:
+          - {$ref: '#/components/schemas/AuthoredText'}
+          - {type: 'null'}
+          description: The reason of its latest change
         section:
           type: string
           pattern: ^(purpose|current_state|decisions_gotchas|links|other-[a-z0-9][a-z0-9-]{0,59})$
@@ -13832,7 +16344,7 @@ components:
         kind:
           type: string
           enum: [granted_from_queue, claim_lost, broken, lease_warning, max_hold_warning, handoff, request, decision, lesson,
-            conflict_after_outage, policy_changed, message]
+            conflict_after_outage, policy_changed, message, assignment, take_request, consulted, informed, lock_expiring]
         summary: {type: string, maxLength: 300}
         ref:
           type: [string, 'null']
@@ -13864,6 +16376,8 @@ components:
     Organization:
       type: object
       properties:
+        time_zone: {type: [string, 'null'], description: 'The default of projects without one; null for UTC (R58.7)'}
+        work_limits: {$ref: '#/components/schemas/WorkLimits'}
         id:
           type: string
           pattern: ^org_[0-9a-hjkmnp-tv-z]{26}$
@@ -13892,6 +16406,8 @@ components:
     OrganizationUpdate:
       type: object
       properties:
+        time_zone: {type: [string, 'null'], minLength: 1, maxLength: 60}
+        work_limits: {$ref: '#/components/schemas/WorkLimits'}
         name: {type: string, minLength: 1, maxLength: 200}
         retention_months: {type: integer, minimum: 3, maximum: 120}
         legal_hold: {type: boolean}
@@ -13974,6 +16490,37 @@ components:
     Plan:
       type: object
       properties:
+        owner:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: One member for kinds plan, spec, spike and bugfix (R26.8); null for adr and doc
+        owner_active: {type: boolean, description: 'False shows "owner no longer active" (R26.8)'}
+        settings:
+          type: [object, 'null']
+          properties:
+            open_to_take: {type: boolean}
+            default_accountable:
+              anyOf:
+              - {$ref: '#/components/schemas/MemberRef'}
+              - {type: 'null'}
+            milestone:
+              anyOf:
+              - {$ref: '#/components/schemas/MilestoneRef'}
+              - {type: 'null'}
+            version: {type: integer, minimum: 1, description: 'The settings'' own version, apart from the body''s (R26.9)'}
+          required: [open_to_take, default_accountable, milestone, version]
+          additionalProperties: false
+          description: null for adr and doc, which hold no work
+        approved_at: {type: [string, 'null'], format: date-time}
+        body_drift:
+          type: [object, 'null']
+          properties:
+            detected_at: {type: string, format: date-time}
+            received_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+          required: [detected_at, received_sha256]
+          additionalProperties: false
+          description: Set while the last verifyPlanBody found a body changed without a revision (R26.6); the next revision clears it
         id:
           type: string
           pattern: ^P-[0-9a-z]{11,13}$
@@ -14124,6 +16671,28 @@ components:
           description: Opaque cursor of the next page; null on the last page
       required: [items, next_cursor]
       additionalProperties: false
+    PlanSettingsUpdate:
+      type: object
+      properties:
+        owner:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: A member who may see the plan; needs a reason (R26.8); never from an agent (403 person-required)
+        open_to_take: {type: boolean}
+        default_accountable:
+          type: [string, 'null']
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: null for the owner
+        milestone:
+          type: [string, 'null']
+          pattern: ^mst_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        reason: {type: string, minLength: 10, maxLength: 500}
+        base_version: {type: integer, minimum: 1, description: Plan.settings.version}
+      minProperties: 1
+      additionalProperties: false
     PlanSupersede:
       type: object
       properties:
@@ -14135,6 +16704,87 @@ components:
             10 characters)}
       required: [by, reason]
       additionalProperties: false
+    PlanWork:
+      type: object
+      properties:
+        plan:
+          type: object
+          properties:
+            id:
+              type: string
+              pattern: ^P-[0-9a-z]{11,13}$
+              examples: [P-ii8hy6i0cnzb]
+            title: {type: string}
+            owner:
+              anyOf:
+              - {$ref: '#/components/schemas/MemberRef'}
+              - {type: 'null'}
+            owner_active: {type: boolean}
+            open_to_take: {type: boolean}
+          required: [id, title, owner, owner_active, open_to_take]
+          additionalProperties: false
+        units:
+          type: array
+          items: {$ref: '#/components/schemas/WorkUnit'}
+          description: Every item and step of the plan in rank order (items by their rank, each item's run steps after
+            it by number), then by id
+        runs:
+          type: array
+          items:
+            type: string
+            pattern: ^run_[0-9a-hjkmnp-tv-z]{26}$
+            examples: [run_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        totals:
+          type: object
+          properties:
+            by_state: {type: object, additionalProperties: {type: integer}}
+            unassigned: {type: integer}
+            overdue: {type: integer}
+            blocked: {type: integer}
+            take_requests_waiting: {type: integer}
+            load:
+              type: array
+              items:
+                type: object
+                properties:
+                  person: {$ref: '#/components/schemas/MemberRef'}
+                  load: {$ref: '#/components/schemas/Load'}
+                required: [person, load]
+                additionalProperties: false
+              description: Each responsible person, in name order (never by load, R36.2)
+          required: [by_state, unassigned, overdue, blocked, take_requests_waiting, load]
+          additionalProperties: false
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor of the next page; null on the last page
+      required: [plan, units, runs, totals, next_cursor]
+      additionalProperties: false
+      description: A plan's Who does what (R26.10); totals cover the whole plan, units the page
+    PlanWorkChange:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+            examples: [RS-ihu5cyodam75]
+          maxItems: 200
+          uniqueItems: true
+        runs:
+          type: array
+          items:
+            type: string
+            pattern: ^run_[0-9a-hjkmnp-tv-z]{26}$
+            examples: [run_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          maxItems: 50
+          uniqueItems: true
+        reason: {type: string, minLength: 10, maxLength: 500}
+      required: [reason]
+      minProperties: 2
+      additionalProperties: false
+      description: Items of the plan's project (for an initiative's plan, of the initiative or a member project); an
+        item in another plan moves (R26.9)
     Playbook:
       type: object
       properties:
@@ -14160,6 +16810,11 @@ components:
     PlaybookStart:
       type: object
       properties:
+        plan:
+          type: string
+          pattern: ^P-[0-9a-z]{11,13}$
+          examples: [P-ii8hy6i0cnzb]
+          description: 'For a run without an item: the plan it belongs to; needs the plan''s owner, a maintainer or an admin'
         version: {type: integer, minimum: 1, description: Defaults to the newest version that is not withdrawn}
         project:
           type: string
@@ -14461,6 +17116,50 @@ components:
     Problem:
       type: object
       properties:
+        how:
+          type: object
+          properties:
+            console_path: {type: string, description: The console page where the person does it}
+            command: {type: string, description: The CLI command the person runs outside an agent session}
+          required: [console_path]
+          additionalProperties: false
+          description: 'person-required: how the person makes the change themself (R46.7, ADR 0044)'
+        session:
+          anyOf:
+          - {$ref: '#/components/schemas/SessionRef'}
+          - {type: 'null'}
+          description: 'work-in-progress: the live session that runs the step (R54.7)'
+        blocking:
+          type: object
+          properties:
+            claims:
+              type: array
+              items: {type: string, pattern: '^clm_[0-9a-hjkmnp-tv-z]{26}$'}
+            locks:
+              type: array
+              items: {type: string, pattern: '^[A-Z]{1,3}-[0-9a-z]{11,13}$'}
+            runs:
+              type: array
+              items: {type: string, pattern: '^run_[0-9a-hjkmnp-tv-z]{26}$'}
+            projects:
+              type: array
+              items: {type: string, pattern: '^prj_[0-9a-hjkmnp-tv-z]{26}$'}
+          additionalProperties: false
+          description: 'work-in-flight: what keeps a project or a team from being archived (R58.4, R59.1)'
+        preview:
+          $ref: '#/components/schemas/DistributionPreview'
+          description: 'stale-version of applyDistribution: the fresh preview (R55.4)'
+        differences:
+          type: array
+          items: {type: string, maxLength: 300}
+          description: 'stale-version of applyDistribution: each input that changed, in fixed words'
+        open_requests:
+          type: array
+          items: {type: string, pattern: '^req_[0-9a-hjkmnp-tv-z]{26}$'}
+          description: 'rate-limited of a take: the requester''s open take requests (R56.7)'
+        person:
+          $ref: '#/components/schemas/MemberRef'
+          description: 'validation of an assignment: the agent''s person who may not work in the project (R54.1)'
         type:
           type: string
           format: uri
@@ -14532,11 +17231,37 @@ components:
         access-denied, insufficient-scope, session-not-eligible, recent-sign-in-required, selection-changed,
         credentials-in-address, alias-conflict, schema-version-unknown, schema-withdrawn, schema-too-expensive,
         item-type-taken, citation-required, entry-criteria-unmet, exit-criteria-unmet, capability-missing,
-        as-of-in-future, as-of-before-retention, as-of-on-write, verification-running, session-ended]
+        as-of-in-future, as-of-before-retention, as-of-on-write, verification-running, session-ended,
+        person-required, work-in-progress, work-in-flight, last-lead]
       description: Slug of the problem type; the full type is https://baton.firefly.dev/problems/<slug>
     Project:
       type: object
       properties:
+        time_zone:
+          type: [string, 'null']
+          description: 'An IANA name; null for the organization''s, else UTC: due dates fall due in it (R58.7, D148)'
+        default_item_type: {type: [string, 'null'], pattern: '^[a-z][a-z0-9-]{0,39}$'}
+        open_to_take_default: {type: boolean, description: Whether new plans start open to take (R56.2)}
+        next_milestone:
+          anyOf:
+          - {$ref: '#/components/schemas/MilestoneRef'}
+          - {type: 'null'}
+          description: The next open milestone by due date, then name; milestone keeps its name for v1 clients (R58.5)
+        archived:
+          type: [object, 'null']
+          properties:
+            at: {type: string, format: date-time}
+            by: {$ref: '#/components/schemas/Attribution'}
+            reason: {$ref: '#/components/schemas/AuthoredText'}
+            from_status:
+              type: string
+              enum: [active, paused, blocked, done]
+          required: [at, by, reason, from_status]
+          additionalProperties: false
+        team_leads:
+          type: array
+          items: {$ref: '#/components/schemas/MemberRef'}
+          description: The owning team's leads, the project's maintainers through the team (R58.8)
         id:
           type: string
           pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
@@ -14567,6 +17292,7 @@ components:
           enum: [high, normal, low]
         milestone:
           type: [string, 'null']
+          description: The name of next_milestone, for v1 clients
         due_date:
           type: [string, 'null']
           format: date
@@ -14604,6 +17330,9 @@ components:
     ProjectCreate:
       type: object
       properties:
+        time_zone: {type: string, minLength: 1, maxLength: 60}
+        default_item_type: {type: string, pattern: '^[a-z][a-z0-9-]{0,39}$'}
+        open_to_take_default: {type: boolean}
         key:
           type: string
           pattern: ^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$
@@ -14653,6 +17382,104 @@ components:
             10 characters)}
       required: [role, reason]
       additionalProperties: false
+    ProjectOverview:
+      type: object
+      properties:
+        project:
+          type: object
+          properties:
+            id:
+              type: string
+              pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            key: {type: string}
+            name: {type: string}
+            status:
+              type: string
+              enum: [active, paused, blocked, done, archived]
+            priority:
+              type: string
+              enum: [high, normal, low]
+            health: {type: string, enum: [on_track, at_risk, off_track]}
+            health_reason: {type: string}
+            time_zone: {type: string}
+          required: [id, key, name, status, priority, health, health_reason, time_zone]
+          additionalProperties: false
+        milestones:
+          type: array
+          items: {$ref: '#/components/schemas/Milestone'}
+          description: The open milestones by due date, then name
+        open_by_state: {type: object, additionalProperties: {type: integer}}
+        open_by_person:
+          type: array
+          items:
+            type: object
+            properties:
+              person: {$ref: '#/components/schemas/MemberRef'}
+              items: {type: integer}
+              agents:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    agent: {$ref: '#/components/schemas/AgentRef'}
+                    items: {type: integer}
+                  required: [agent, items]
+                  additionalProperties: false
+            required: [person, items, agents]
+            additionalProperties: false
+          description: In name order
+        unassigned_items: {type: integer}
+        unassigned_steps: {type: integer}
+        overdue_items: {type: integer}
+        blocked_items: {type: integer}
+        over_limit_columns:
+          type: array
+          items: {$ref: '#/components/schemas/BoardColumn'}
+        take_requests_waiting:
+          type: array
+          items:
+            type: object
+            properties:
+              request:
+                type: string
+                pattern: ^req_[0-9a-hjkmnp-tv-z]{26}$
+                examples: [req_01jfb0q4z6x8n2m4k6h8g0f2d4]
+              age_hours: {type: integer, minimum: 0}
+            required: [request, age_hours]
+            additionalProperties: false
+        step_approvals_waiting:
+          type: array
+          items:
+            type: object
+            properties:
+              request:
+                type: string
+                pattern: ^req_[0-9a-hjkmnp-tv-z]{26}$
+                examples: [req_01jfb0q4z6x8n2m4k6h8g0f2d4]
+              age_hours: {type: integer, minimum: 0}
+            required: [request, age_hours]
+            additionalProperties: false
+        runs_active:
+          type: array
+          items:
+            type: string
+            pattern: ^run_[0-9a-hjkmnp-tv-z]{26}$
+            examples: [run_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        needs_new_responsible:
+          type: array
+          items: {$ref: '#/components/schemas/WorkUnit'}
+          description: Work whose responsible is deactivated or away (R31.7, EC-112)
+        live_sessions: {type: integer}
+        latest_status:
+          anyOf:
+          - {$ref: '#/components/schemas/StatusBlock'}
+          - {type: 'null'}
+      required: [project, milestones, open_by_state, open_by_person, unassigned_items, unassigned_steps, overdue_items,
+        blocked_items, over_limit_columns, take_requests_waiting, step_approvals_waiting, runs_active,
+        needs_new_responsible, live_sessions, latest_status]
+      additionalProperties: false
+      description: The overview a lead reads (R31.7, R58.9); counts cover what the reader may see
     ProjectPage:
       type: object
       properties:
@@ -14745,6 +17572,18 @@ components:
     ProjectUpdate:
       type: object
       properties:
+        time_zone:
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 60
+          description: Changes when work becomes overdue from then on, never past records (R58.7)
+        default_item_type: {type: [string, 'null'], pattern: '^[a-z][a-z0-9-]{0,39}$'}
+        open_to_take_default: {type: boolean}
+        work_to:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: With team, who takes the open work of people who will hold no role, as one handoff (R58.3)
         name: {type: string, minLength: 1, maxLength: 200}
         team:
           type: string
@@ -14760,6 +17599,8 @@ components:
           type: string
           enum: [high, normal, low]
         milestone:
+          deprecated: true
+          description: 'Finds the open milestone of that name or creates it (ADR 0045); use the milestone operations'
           type: [string, 'null']
           minLength: 1
           maxLength: 200
@@ -14970,13 +17811,43 @@ components:
     Request:
       type: object
       properties:
+        take:
+          type: [object, 'null']
+          properties:
+            unit: {type: string, description: 'item:<id> or step:<stp_ id>'}
+            for:
+              type: string
+              enum: [person, agent]
+            requester_load:
+              anyOf:
+              - {$ref: '#/components/schemas/Load'}
+              - {type: 'null'}
+              description: Computed for the reader, over projects they may see (R56.9)
+            decider_basis:
+              type: string
+              enum: [accountable, plan_owner, maintainer]
+            passed_over:
+              type: array
+              items:
+                type: object
+                properties:
+                  member: {$ref: '#/components/schemas/MemberRef'}
+                  reason:
+                    type: string
+                    enum: [away, no_role]
+                  until: {type: [string, 'null'], format: date}
+                required: [member, reason]
+                additionalProperties: false
+          required: [unit, for, decider_basis, passed_over]
+          additionalProperties: false
+          description: For kind take (R56); text holds the note, to the decider
         id:
           type: string
           pattern: ^req_[0-9a-hjkmnp-tv-z]{26}$
           examples: [req_01jfb0q4z6x8n2m4k6h8g0f2d4]
         kind:
           type: string
-          enum: [question, review, approval, handoff]
+          enum: [question, review, approval, handoff, take]
         project:
           type: [string, 'null']
           pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
@@ -15033,6 +17904,10 @@ components:
     RequestAnswer:
       type: object
       properties:
+        accept:
+          type: boolean
+          description: For a take request, true accepts it (the requester becomes responsible with the request as reason,
+            R56.4); declineRequest declines it
         text:
           type: string
           minLength: 1
@@ -15093,7 +17968,8 @@ components:
     RequestDecline:
       type: object
       properties:
-        reason: {type: string, minLength: 1, maxLength: 2000}
+        reason: {type: string, minLength: 1, maxLength: 2000, description: 'For a take request 10 to 500 characters, which
+            the requester sees (422 reason-required, R56.4)'}
       required: [reason]
       additionalProperties: false
     RequestPage:
@@ -15453,6 +18329,11 @@ components:
     Run:
       type: object
       properties:
+        plan:
+          type: [string, 'null']
+          pattern: ^P-[0-9a-z]{11,13}$
+          examples: [P-ii8hy6i0cnzb]
+          description: The plan it belongs to, that of its item or the one named at its start (R26.9)
         id:
           type: string
           pattern: ^run_[0-9a-hjkmnp-tv-z]{26}$
@@ -15635,6 +18516,11 @@ components:
     RunStart:
       type: object
       properties:
+        plan:
+          type: string
+          pattern: ^P-[0-9a-z]{11,13}$
+          examples: [P-ii8hy6i0cnzb]
+          description: 'For a run without an item: the plan it belongs to; needs the plan''s owner, a maintainer or an admin'
         goal: {type: string, minLength: 1, maxLength: 2000}
         mode:
           type: string
@@ -15941,6 +18827,11 @@ components:
     Session:
       type: object
       properties:
+        place:
+          anyOf:
+          - {$ref: '#/components/schemas/WorkPlace'}
+          - {type: 'null'}
+          description: Where it works, a source and a part of it (ADR 0044)
         id:
           type: string
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
@@ -15985,6 +18876,8 @@ components:
           enum: [none, advise]
         trust: {$ref: '#/components/schemas/Trust'}
         branch:
+          deprecated: true
+          description: The place's part when it is a git branch; read place
           type: [string, 'null']
         state:
           type: string
@@ -16037,6 +18930,11 @@ components:
     SessionLogLine:
       type: object
       properties:
+        place:
+          anyOf:
+          - {$ref: '#/components/schemas/WorkPlace'}
+          - {type: 'null'}
+          description: Where it works, a source and a part of it (ADR 0044)
         id:
           type: string
           pattern: ^sll_[0-9a-hjkmnp-tv-z]{26}$
@@ -16051,6 +18949,8 @@ components:
           examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
         attribution: {$ref: '#/components/schemas/Attribution'}
         branch:
+          deprecated: true
+          description: The place's part when it is a git branch; read place
           type: [string, 'null']
         outcome: {$ref: '#/components/schemas/AuthoredText'}
         commits:
@@ -16074,12 +18974,13 @@ components:
     SessionLogWrite:
       type: object
       properties:
+        place: {$ref: '#/components/schemas/WorkPlaceWrite'}
         project:
           type: string
           pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
           examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
         outcome: {type: string, minLength: 1, maxLength: 500}
-        branch: {type: string, minLength: 1, maxLength: 255}
+        branch: {deprecated: true, description: 'The place''s part when it is a git branch; read place', type: string, minLength: 1, maxLength: 255}
         commits:
           type: array
           items: {type: string, pattern: '^[0-9a-f]{40}([0-9a-f]{24})?$', description: git object id (SHA-1 or SHA-256)}
@@ -16100,6 +19001,10 @@ components:
     SessionRef:
       type: object
       properties:
+        surface:
+          type: [string, 'null']
+          maxLength: 60
+          description: The surface the session runs on (R38, R12.1 names), shown beside the agent (R46.5)
         id:
           type: string
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
@@ -16114,6 +19019,7 @@ components:
     SessionStartRequest:
       type: object
       properties:
+        place: {$ref: '#/components/schemas/WorkPlaceWrite'}
         host_kind: {type: string, pattern: '^(claude-code|codex|claude-agent-sdk|openai-agents-sdk|direct|mcp:[A-Za-z0-9._:-]{1,120})$'}
         host_session_id: {type: string, minLength: 1, maxLength: 200}
         agent_label: {type: string, minLength: 0, maxLength: 80}
@@ -16162,6 +19068,34 @@ components:
           type: array
           items: {$ref: '#/components/schemas/LostClaim'}
       required: [session, answer, briefing, resumed, lost_claims]
+      additionalProperties: false
+    SignInChosen:
+      type: object
+      properties:
+        organization:
+          type: object
+          properties:
+            slug: {type: string}
+            name: {type: string}
+          required: [slug, name]
+          additionalProperties: false
+        return_to: {type: string, maxLength: 500, description: The console path to open next}
+      required: [organization, return_to]
+      additionalProperties: false
+    SignInOrganizations:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              slug: {type: string}
+              name: {type: string}
+            required: [slug, name]
+            additionalProperties: false
+          description: By name, then slug
+      required: [items]
       additionalProperties: false
     Source:
       type: object
@@ -16355,6 +19289,20 @@ components:
     Step:
       type: object
       properties:
+        accountable:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: One person (R28.11); null only on a read of a run started before plans held their work
+        consulted:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeRef'}
+          maxItems: 20
+        informed:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeRef'}
+          maxItems: 50
+        take_requests_open: {type: integer, minimum: 0}
         id:
           type: string
           pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
@@ -16371,6 +19319,14 @@ components:
         assignee:
           type: [object, 'null']
           properties:
+            kind:
+              type: string
+              enum: [person, team, agent, lane]
+            team:
+              anyOf:
+              - {$ref: '#/components/schemas/TeamRef'}
+              - {type: 'null'}
+              description: A team until one of its members, or their agent, takes the step (R28.10)
             member:
               anyOf:
               - {$ref: '#/components/schemas/MemberRef'}
@@ -16503,6 +19459,15 @@ components:
     StepCreate:
       type: object
       properties:
+        assignee_team:
+          type: string
+          pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        accountable:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'By default the plan''s default accountable, else the run''s owner (R28.11)'
         name: {type: string, minLength: 1, maxLength: 200}
         kind_of_work: {type: string, minLength: 1, maxLength: 60}
         estimate_minutes: {type: integer, minimum: 1, maximum: 100000}
@@ -16527,6 +19492,10 @@ components:
     StepReassign:
       type: object
       properties:
+        assignee_team:
+          type: string
+          pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
         assignee_member:
           type: string
           pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
@@ -16539,7 +19508,7 @@ components:
         reason: {type: string, minLength: 10, maxLength: 500}
       required: [reason]
       additionalProperties: false
-      description: Exactly one of assignee_member and assignee_agent; an agent without the step's capability answers 422
+      description: Exactly one of assignee_member, assignee_team and assignee_agent; an agent without the step's capability answers 422
         capability-missing
     StepResume:
       type: object
@@ -16584,14 +19553,17 @@ components:
         name: {type: string, minLength: 1, maxLength: 200}
         estimate_minutes: {type: integer, minimum: 1, maximum: 100000}
         assignee_member:
+          deprecated: true
           type: [string, 'null']
           pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
           examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
         assignee_agent:
+          deprecated: true
           type: [string, 'null']
           pattern: ^agt_[0-9a-hjkmnp-tv-z]{26}$
           examples: [agt_01jfb0q4z6x8n2m4k6h8g0f2d4]
         assignee_lane:
+          deprecated: true
           type: [string, 'null']
           pattern: ^lan_[0-9a-hjkmnp-tv-z]{26}$
           examples: [lan_01jfb0q4z6x8n2m4k6h8g0f2d4]
@@ -16601,7 +19573,12 @@ components:
               a segment, ''**'' across segments; no ''?'', ''[]'', ''{}'' or backslash'}
           maxItems: 100
         base_version: {type: integer, minimum: 1}
-        why: {type: string, minLength: 0, maxLength: 500}
+        why:
+          type: string
+          minLength: 0
+          maxLength: 500
+          description: 'Required, 10 to 500 characters, when the change replaces a responsible (422 reason-required,
+            R54.4). The assignee fields are deprecated: assignStep changes every role under the same rule (ADR 0044)'
       additionalProperties: false
     StepsAdd:
       type: object
@@ -16622,6 +19599,58 @@ components:
       required: [claude_connectors, chatgpt_app, api_tokens]
       additionalProperties: false
       description: Surface families, each off by default (R38.13, D31)
+    TakeInboxItem:
+      type: object
+      properties:
+        for:
+          type: string
+          enum: [self, person]
+          description: 'For an agent: itself (the default) or its person (R37.1, D151); a person takes for themself'
+      additionalProperties: false
+    TakeRequestCreate:
+      type: object
+      properties:
+        for:
+          type: string
+          enum: [self, person]
+          description: 'For an agent: itself (the default) or its person (R56.3)'
+        note: {type: string, minLength: 1, maxLength: 500}
+        base_version: {type: integer, minimum: 1}
+      additionalProperties: false
+    TakeResult:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum: [taken, requested]
+          description: taken when R56.1 allows taking at once, requested when a take request opened (R56.3)
+        unit: {$ref: '#/components/schemas/WorkUnit'}
+        request:
+          anyOf:
+          - {$ref: '#/components/schemas/Request'}
+          - {type: 'null'}
+        decider:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+        passed_over:
+          type: array
+          items:
+            type: object
+            properties:
+              member: {$ref: '#/components/schemas/MemberRef'}
+              reason:
+                type: string
+                enum: [away, no_role]
+              until: {type: [string, 'null'], format: date}
+            required: [member, reason]
+            additionalProperties: false
+          description: 'Deciders skipped, as "Cara Diaz has your request. Lea Park is away until Jan 5." says'
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/ChangeWarning'}
+      required: [outcome, unit, request, decider, passed_over, warnings]
+      additionalProperties: false
     Team:
       type: object
       properties:
@@ -16640,6 +19669,16 @@ components:
     TeamCreate:
       type: object
       properties:
+        leads:
+          type: array
+          items:
+            type: string
+            pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+            examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          minItems: 1
+          maxItems: 20
+          uniqueItems: true
+          description: At least one lead (R59.1); the creating admin by default
         name: {type: string, minLength: 1, maxLength: 100}
       required: [name]
       additionalProperties: false
@@ -16660,6 +19699,18 @@ components:
           type: string
           enum: [lead, member]
       required: [role]
+      additionalProperties: false
+    TeamMemberRemove:
+      type: object
+      properties:
+        reason: {type: string, minLength: 10, maxLength: 500}
+        work_to:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: Who takes the member's open work in the team's projects where they will hold no role, as one
+            handoff (D146); defaults to the caller
+      required: [reason]
       additionalProperties: false
     TeamPage:
       type: object
@@ -16688,6 +19739,61 @@ components:
       properties:
         name: {type: string, minLength: 1, maxLength: 100}
         archived: {type: boolean}
+      additionalProperties: false
+    TeamView:
+      type: object
+      properties:
+        team: {$ref: '#/components/schemas/TeamRef'}
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              member: {$ref: '#/components/schemas/MemberRef'}
+              role:
+                type: string
+                enum: [lead, member]
+              capabilities:
+                type: array
+                items: {type: string}
+              agents:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    agent: {$ref: '#/components/schemas/Agent'}
+                    live_sessions:
+                      type: array
+                      items: {$ref: '#/components/schemas/SessionRef'}
+                  required: [agent, live_sessions]
+                  additionalProperties: false
+              availability:
+                anyOf:
+                - {$ref: '#/components/schemas/Availability'}
+                - {type: 'null'}
+              load: {$ref: '#/components/schemas/Load'}
+              now:
+                type: object
+                properties:
+                  items_in_progress:
+                    type: array
+                    items:
+                      type: string
+                      pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+                      examples: [T-ihu5cyodam75]
+                  steps_running:
+                    type: array
+                    items:
+                      type: string
+                      pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
+                      examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+                  claims_held: {type: integer}
+                required: [items_in_progress, steps_running, claims_held]
+                additionalProperties: false
+            required: [member, role, capabilities, agents, availability, load, now]
+            additionalProperties: false
+          description: In name order, never by load (R31.6, R36.2); no measured time
+      required: [team, rows]
       additionalProperties: false
     TextQuoteSelector:
       type: object
@@ -16819,6 +19925,11 @@ components:
     TraceNode:
       type: object
       properties:
+        entry:
+          type: [string, 'null']
+          pattern: ^jre_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [jre_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The journal entry that recorded the fact, when the reader may read it
         ref:
           type: string
           examples: ['commit:3cff6374', 'item:T-ihu5cyodam75', 'plan:P-ii8hy6i0cnzb#R4.3', 'session:ses_01jfb0q4z6x8n2m4k6h8g0f2d4']
@@ -16997,9 +20108,50 @@ components:
         reason: {type: string, minLength: 10, maxLength: 2000}
       required: [reason]
       additionalProperties: false
+    WithdrawNote:
+      type: object
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 500, description: Shown to the other party; kept in texts}
+      additionalProperties: false
     WorkItem:
       type: object
       properties:
+        plan:
+          type: [object, 'null']
+          properties:
+            id:
+              type: string
+              pattern: ^P-[0-9a-z]{11,13}$
+              examples: [P-ii8hy6i0cnzb]
+            title: {type: string}
+          required: [id, title]
+          additionalProperties: false
+          description: The one plan that holds it (R26.9, ADR 0044)
+        milestone:
+          anyOf:
+          - {$ref: '#/components/schemas/MilestoneRef'}
+          - {type: 'null'}
+        accountable:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: One person or nobody (R54.2)
+        consulted:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeRef'}
+          maxItems: 20
+        informed:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeRef'}
+          maxItems: 50
+          description: Its watchers are its informed people (R54.2)
+        capability:
+          type: [string, 'null']
+          pattern: ^[a-z][a-z0-9_]{0,39}$
+          description: The capability the work names (R46.2); an agent without it is never its responsible
+        rank: {type: string, description: 'The shared order of the board''s column (D150)'}
+        overdue: {type: boolean, description: 'Past 00:00 of the day after due_date in the project''s time zone (R58.7)'}
+        take_requests_open: {type: integer, minimum: 0}
         id:
           type: string
           pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
@@ -17048,6 +20200,10 @@ components:
         assignee:
           type: [object, 'null']
           properties:
+            kind:
+              type: string
+              enum: [person, team, agent]
+              description: Which holder this is; an agent always comes with its person in agent.member
             member:
               anyOf:
               - {$ref: '#/components/schemas/MemberRef'}
@@ -17070,6 +20226,11 @@ components:
         lock:
           type: [object, 'null']
           properties:
+            last_renewed_at: {type: [string, 'null'], format: date-time}
+            renewed_by:
+              type: [string, 'null']
+              enum: [activity, step, claim, branch, action, watch, null]
+              description: What renewed it last (R24.2, D149)
             claim:
               type: string
               pattern: ^clm_[0-9a-hjkmnp-tv-z]{26}$
@@ -17156,6 +20317,23 @@ components:
     WorkItemCreate:
       type: object
       properties:
+        plan:
+          type: string
+          pattern: ^P-[0-9a-z]{11,13}$
+          examples: [P-ii8hy6i0cnzb]
+          description: Create it in this plan; needs the plan's owner, a maintainer or an admin (R26.9)
+        milestone:
+          type: string
+          pattern: ^mst_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        accountable:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: By default the plan's default accountable, none for an item in no plan (R54.2)
+        capability:
+          type: string
+          pattern: ^[a-z][a-z0-9_]{0,39}$
         type:
           type: string
           pattern: ^[a-z][a-z0-9-]{0,39}$
@@ -17244,6 +20422,13 @@ components:
     WorkItemUpdate:
       type: object
       properties:
+        milestone:
+          type: [string, 'null']
+          pattern: ^mst_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mst_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        capability:
+          type: [string, 'null']
+          pattern: ^[a-z][a-z0-9_]{0,39}$
         title: {type: string, minLength: 1, maxLength: 200}
         bucket:
           type: string
@@ -17252,14 +20437,17 @@ components:
           type: string
           enum: [high, normal, low]
         assignee_member:
+          deprecated: true
           type: [string, 'null']
           pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
           examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
         assignee_team:
+          deprecated: true
           type: [string, 'null']
           pattern: ^team_[0-9a-hjkmnp-tv-z]{26}$
           examples: [team_01jfb0q4z6x8n2m4k6h8g0f2d4]
         assignee_agent:
+          deprecated: true
           type: [string, 'null']
           pattern: ^agt_[0-9a-hjkmnp-tv-z]{26}$
           examples: [agt_01jfb0q4z6x8n2m4k6h8g0f2d4]
@@ -17302,7 +20490,176 @@ components:
           additionalProperties: true
           description: Changed field values, validated against the item's template version
       additionalProperties: false
-      description: A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3)
+      description: 'A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3).
+        The assignee fields are deprecated: assignItem changes every role, and these follow the same rule (ADR 0044)'
+    WorkLimits:
+      type: object
+      properties:
+        take_requests_per_person: {type: integer, minimum: 1, maximum: 100, default: 10}
+        take_requests_per_agent: {type: integer, minimum: 1, maximum: 50, default: 3}
+        distribution_units: {type: integer, minimum: 10, maximum: 2000, default: 500}
+      additionalProperties: false
+      description: Open take requests per requester in a project (R56.7), and the units one distribution covers (ADR
+        0044); organization settings, admins only
+    WorkPlace:
+      type: object
+      properties:
+        source:
+          type: [object, 'null']
+          properties:
+            id:
+              type: string
+              pattern: ^src_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [src_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            kind:
+              type: string
+              enum: [git, documents, folder, dataset, corpus, uri]
+            name: {type: string}
+          required: [id, kind, name]
+          additionalProperties: false
+        part:
+          type: [object, 'null']
+          properties:
+            kind:
+              type: string
+              enum: [folder, document, section, dataset, partition, path, branch, other]
+            label: {type: string, maxLength: 300, description: 'As people read it: "Market sizing/Germany",
+                "sales.orders", "reports/2026/", "main"'}
+          required: [kind, label]
+          additionalProperties: false
+      required: [source, part]
+      additionalProperties: false
+      description: 'Where a session works (ADR 0044): a source and a part of it, either null; a git branch is one kind
+        of part'
+    WorkPlaceWrite:
+      type: object
+      properties:
+        source:
+          type: string
+          pattern: ^src_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [src_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        part:
+          type: object
+          properties:
+            kind:
+              type: string
+              enum: [folder, document, section, dataset, partition, path, branch, other]
+            label: {type: string, minLength: 1, maxLength: 300}
+          required: [kind, label]
+          additionalProperties: false
+      additionalProperties: false
+    WorkToHandOver:
+      type: object
+      properties:
+        people:
+          type: array
+          items:
+            type: object
+            properties:
+              member: {$ref: '#/components/schemas/MemberRef'}
+              items:
+                type: array
+                items:
+                  type: string
+                  pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+                  examples: [DOC-ihu5cyodam75]
+              locks:
+                type: array
+                items:
+                  type: string
+                  pattern: ^[A-Z]{1,3}-[0-9a-z]{11,13}$
+                  examples: [DOC-ihu5cyodam75]
+              claims:
+                type: array
+                items:
+                  type: string
+                  pattern: ^clm_[0-9a-hjkmnp-tv-z]{26}$
+                  examples: [clm_01jfb0q4z6x8n2m4k6h8g0f2d4]
+              parked_claims:
+                type: array
+                items:
+                  type: string
+                  pattern: ^clm_[0-9a-hjkmnp-tv-z]{26}$
+                  examples: [clm_01jfb0q4z6x8n2m4k6h8g0f2d4]
+              running_steps:
+                type: array
+                items:
+                  type: string
+                  pattern: ^stp_[0-9a-hjkmnp-tv-z]{26}$
+                  examples: [stp_01jfb0q4z6x8n2m4k6h8g0f2d4]
+              take_requests:
+                type: array
+                items:
+                  type: string
+                  pattern: ^req_[0-9a-hjkmnp-tv-z]{26}$
+                  examples: [req_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            required: [member, items, locks, claims, parked_claims, running_steps, take_requests]
+            additionalProperties: false
+          description: Each person who will hold no role, in name order, with their open work in the projects concerned
+            (R58.3, R59.4); their take requests are withdrawn, the rest moves as one handoff
+      required: [people]
+      additionalProperties: false
+    WorkUnit:
+      type: object
+      properties:
+        unit: {type: string, description: 'item:<id> or step:<stp_ id>'}
+        kind:
+          type: string
+          enum: [item, step]
+        id: {type: string, description: The item's id or the step's stp_ id}
+        title: {type: string, description: 'The item''s title, or the step''s name'}
+        run:
+          type: [string, 'null']
+          pattern: ^run_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [run_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        project:
+          type: [string, 'null']
+          pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        plan:
+          type: [string, 'null']
+          pattern: ^P-[0-9a-z]{11,13}$
+          examples: [P-ii8hy6i0cnzb]
+        state: {type: string, description: 'The item''s or the step''s state'}
+        responsible:
+          anyOf:
+          - {$ref: '#/components/schemas/AssigneeRef'}
+          - {type: 'null'}
+        accountable:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+        consulted:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeRef'}
+        informed:
+          type: array
+          items: {$ref: '#/components/schemas/AssigneeRef'}
+        due_date: {type: [string, 'null'], format: date}
+        overdue: {type: boolean}
+        milestone:
+          anyOf:
+          - {$ref: '#/components/schemas/MilestoneRef'}
+          - {type: 'null'}
+        capability: {type: [string, 'null']}
+        estimate_minutes: {type: [integer, 'null']}
+        take_requests_open: {type: integer, minimum: 0}
+        version: {type: integer, minimum: 1}
+      required: [unit, kind, id, title, state, responsible, accountable, consulted, informed, overdue,
+        take_requests_open, version]
+      additionalProperties: false
+      description: One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5)
+    WorkUnitPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/WorkUnit'}
+        next_cursor:
+          type: [string, 'null']
+          description: Opaque cursor of the next page; null on the last page
+      required: [items, next_cursor]
+      additionalProperties: false
     Workstream:
       type: object
       properties:

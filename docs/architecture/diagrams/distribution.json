@@ -1,0 +1,20 @@
+{
+ "kind": "sequence",
+ "name": "distribution",
+ "title": "Plan · distribution previewed, then applied as previewed",
+ "desc": "A plan's owner previews a distribution, which reads stored data at one journal position and answers proposals with a digest of their inputs; the apply sends that basis back, and baton applies the changes as one change set only when the inputs it reads now have the same digest, else it answers 412 with a fresh preview and the differences.",
+ "participants": [
+  {"id": "owner", "label": "Plan's owner", "sub": "console, CLI or confirmed chat"},
+  {"id": "baton", "label": "baton", "family": "firefly"},
+  {"id": "people", "label": "People and agents", "sub": "inbox, next briefing"}
+ ],
+ "messages": [
+  {"from": "owner", "to": "baton", "label": "preview by capability, load"},
+  {"from": "baton", "to": "baton", "label": "read at position P"},
+  {"from": "baton", "to": "owner", "label": "proposals, why, inputs digest", "style": "return"},
+  {"from": "owner", "to": "baton", "label": "apply: basis, changes, reason", "style": "primary"},
+  {"from": "baton", "to": "baton", "label": "inputs now: same digest?"},
+  {"from": "baton", "to": "owner", "label": "changed: 412, fresh preview", "style": "dashed"},
+  {"from": "baton", "to": "people", "label": "one change set, one inbox entry each"}
+ ]
+}

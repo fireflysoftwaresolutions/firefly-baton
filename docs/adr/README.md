@@ -49,3 +49,6 @@ its options and mark the old one superseded.
 | [0041](0041-runner-identity-leaves-v1.md) | The cloud runner identity leaves v1 | Accepted |
 | [0042](0042-role-scoped-writes-self-service-and-version-usage.md) | Writes non-admin roles may make, self-service profiles, reads by definition version, step approvals in the inbox | Accepted, amended by 0043 |
 | [0043](0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md) | Step approvals from a chat through a confirmed tool, maintainer writes in the console, view marks, the build's schema | Accepted |
+| [0044](0044-plans-decide-who-does-what.md) | Plans hold their work; one assignment rule with RACI roles; previewed distribution; take requests; agents and `person-required`; a session's place | Accepted |
+| [0045](0045-work-board-projects-and-teams.md) | The work board as one read and one move; WIP limits that warn; milestones, a project's time zone and archiving; teams with leads, capacity and availability | Accepted |
+| [0046](0046-fields-the-console-reads-and-connector-cleanup.md) | Fields the console reads, parking any claim on accept, the connector cleanup's roles, choosing an organization at sign-in | Accepted |

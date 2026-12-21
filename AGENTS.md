@@ -35,6 +35,7 @@ names, contract fields, defaults, examples, demo and fixture data, copy, CLI hel
 | journal entries, live events | [contracts/events.md](contracts/events.md) |
 | item types, playbooks, result, check and evidence kinds | [contracts/schemas/](contracts/schemas/), [contracts/playbooks/](contracts/playbooks/), ADR 0033 and 0034 |
 | past moments (`as_of`), positions, history tables | ADR 0036, [data-model.md](docs/architecture/data-model.md#journal-positions-and-history-tables) |
+| who does what (assignments, RACI roles, distribution, take requests), the work board, projects and teams | ADR 0044, ADR 0045, [data-model.md](docs/architecture/data-model.md#plans-assignment-the-board-projects-and-teams) |
 | a decision | [docs/adr/](docs/adr/) |
 | words | [docs/architecture/glossary.md](docs/architecture/glossary.md) |
 
@@ -80,6 +81,9 @@ Each server context (`identity`, `portfolio`, `registry`, `work`, `execution`, `
   transcripts or command lines.
 - **Personal data stays out of hashed content**: ids in entries, text through `TextStore` commitments; no email,
   hash of an email or `user@machine` string in any payload.
+- **One rule for who does what** (ADR 0044): every path that changes a responsible, an accountable, the consulted
+  or the informed (the API, a board move, a take, a distribution, the deprecated assignee fields) calls
+  `shared.kernel.assignment`; an agent changing another person's work gets 403 `person-required`.
 - **No token an agent holds carries `admin`**: privileged operations need the console's fresh sign-in or an admin
   token ([ADR 0024](docs/adr/0024-agent-held-tokens-and-step-up.md)).
 - **Every mutating endpoint is idempotent by key; every versioned write checks its version.**

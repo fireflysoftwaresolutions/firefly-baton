@@ -212,14 +212,18 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `journal.state_verified` | org | `agree: bool`, `position: int`, `families: [str]`, `checked: {…}`, `difference?: {family, subject, field, journal_position}` (values omitted) | `verifyState` |
 | `retention.state_removed` | org | `table: str`, `rows: int`, `cutoff: time` | `system` (state cleanups that history must see, ADR 0036) |
 | `org.legal_hold_set`, `org.legal_hold_released` | org | — (reason in `texts`) | `updateOrganization` |
-| `team.created`, `team.renamed`, `team.archived` | team | `name?: str` | `createTeam`, `updateTeam` |
-| `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member` | `addTeamMember`, `removeTeamMember` |
+| `team.created`, `team.renamed`, `team.archived` | team | `name?: str`, `leads?: [uuid]` (on `team.created`) | `createTeam`, `updateTeam` |
+| `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member`, `handoff?: uuid` (the handoff that moved the removed member's open work, D146; the reason in `texts`) | `addTeamMember`, `removeTeamMember` |
 | `member.invited` | invitation | `org_role: str`, `team?: uuid` (no email) | `createInvitation` |
 | `member.joined` | member | `via: invitation\|group\|bootstrap\|import` (`import`: a placeholder member for an imported identity, trust `imported`; the `user@machine` string never in a payload, G-2) | `/auth/callback`, the devkit importer |
 | `member.role_changed` | member | `org_role: admin\|auditor\|member` | `updateMember` |
 | `member.profile_changed` | member | `changed: [display_name\|time_zone]` (field names; the values are personal data and stay out) | `updateMember`, `updateMe` |
 | `member.deactivated` | member | `successor: uuid`, `handoff: uuid` | `deactivateMember` |
 | `member.reactivated` | member | — | `reactivateMember` |
+| `member.capacity_changed` | member | `capacity: int`, `by_lead: bool` (a lead of a team the person belongs to set it, R59.5) | `setMemberWork` |
+| `member.capabilities_changed` | member | `capabilities: [str]` (sorted, D158) | `setMemberWork` |
+| `member.away_added`, `member.away_removed` | member | `period: uuid`, `starts_on: date`, `ends_on: date` (the note is personal data: in `texts`, never in a payload) | `addAwayPeriod`, `removeAwayPeriod` |
+| `agent.capacity_changed` | agent | `capacity: int` | `updateAgent` (its person only, F11) |
 | `member.erased` | member | `pseudonym_no: int`, `texts_erased: int` | `system` (data request) |
 | `member.merged` | member | `into: uuid` (placeholder merged) | `mergeMember` |
 | `service_account.created`, `service_account.disabled` | service_account | — | `createServiceAccount`, `updateServiceAccount` |
@@ -237,7 +241,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `policy.defaults_changed` | org | `policy_version: int`, `changed: [str]` | `putPolicyDefaults` |
 | `import.started`, `import.completed` | import | `source_system: devkit`, `dry_run: bool`, `counts?: {kind: int}`; `import.started` also `identity_map_sha256: str`, the lowercase hex of `SHA-256("baton-identity-map-v1\n" \|\| JCS(identity_map))` over the map as received (RFC 8785), computed by the server, never taken from the client: the journaled approval of the map (C-MG-02, D125). It verifies only until erasure scrubs the map; a journal export carries it out of the organization, and for a map of one entry it can confirm a guessed `user@machine` | `createImport`, `completeImport` |
 | `imported.audit_record` | import | `original_id: str`, `original_hash: str`, `original_prev: str`, `action: str`, `original_time: time`, `original_member: uuid` (the mapped member or the import placeholder; never the `user@machine` string, G-2) | `importBatch` |
-| `operation.reported` | org | `kind: str` (worktree_removed, cleanup, adoption, import, settings_restored, …), `target?: str` | `reportOperation` |
+| `operation.reported` | org | `kind: str` (worktree_removed, cleanup, adoption, import, settings_restored, …; `connector_sessions_revoked`, `connector_sessions_not_revoked` and `registered_client_deleted` from the connector cleanup, D154), `target?: str` (the OAuth client id for those three) | `reportOperation`; `system` for the connector cleanup (D154) |
 | `data_request.created`, `data_request.approved`, `data_request.completed`, `data_request.refused` | data_request | `kind: export\|erasure`, `member: uuid` | `createDataRequest`, `approveDataRequest`, `system` |
 | `data_request.downloaded` | data_request | `member: uuid` | `downloadDataRequestArtifact` (the one download, D55) |
 | `data_request.expired` | data_request | `member: uuid` | `system` (an export not downloaded within 24 hours; the artifact is deleted) |
@@ -251,8 +255,11 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
 | `project.registered` | project | `key: str`, `team: uuid`, `visibility: str` | `createProject` |
-| `project.changed` | project | `changed: [str]`, plus the new values of `status`, `priority`, `milestone`, `due_date`, `tags`, `stack`, `commands`, `default_branch`, `team`, `visibility` that changed | `updateProject` |
-| `project.archived`, `project.unarchived` | project | — | `archiveProject`, `unarchiveProject` |
+| `project.changed` | project | `changed: [str]`, plus the new and previous values of `status`, `priority`, `milestone`, `due_date`, `tags`, `stack`, `commands`, `default_branch`, `team`, `visibility`, `time_zone`, `default_item_type`, `open_to_take_default` that changed (`previous: {…}`, R58.2), `handoff?: uuid` (a change of team: the handoff of orphaned work, R58.3) | `updateProject` |
+| `project.archived`, `project.unarchived` | project | `from_status?: str` (archived: the status it had; unarchived: the status it returns to), `withdrawn_requests?: int`, `withdrawn_handoffs?: int` (the reason in `texts`) | `archiveProject`, `unarchiveProject` |
+| `milestone.created`, `milestone.changed` | milestone | `name: str`, `due_date?: date`, `changed?: [str]` (the description in `texts`) | `createMilestone`, `updateMilestone`, `updateProject` (a deprecated `milestone` name), the devkit importer |
+| `milestone.transitioned` | milestone | `event: close\|cancel\|reopen`, `from: str`, `to: str`, `open_items: int` (the reason in `texts`) | `transitionMilestone` |
+| `board.limits_changed` | project, plan or team | `scope_kind: project\|plan\|team`, `scope: uuid`, `limits: [{state: str, limit: int, lane_limit?: int}]` (a team's board goes to the organization chain) | `putBoardLimits` |
 | `project.grant_set`, `project.grant_removed` | project | `member: uuid`, `role?: contributor\|maintainer` | `putProjectGrant`, `deleteProjectGrant` |
 | `source.bound`, `source.unbound` | binding | `source: uuid`, `normalized_url: str`, `path_prefix: str` | `bindSource`, `unbindSource` |
 | `note.section_changed` | note | `section: str` (one of the four kinds or `other-<slug>`), `version: int`, `title?: str` (a section of kind other, on its first write and on a rename) | `updateNoteSection` |
@@ -280,9 +287,11 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
 | `item.created` | item | `human_id: str`, `type: str`, `state: str`, `bucket: str`, `priority: str`, `parent?: uuid`, `version: 1`, `original_time?: time`, `original_member?: uuid` (import: the mapped member or placeholder, G-2) | `createItem` |
-| `item.changed` | item | `version: int`, `changed: [str]`, plus new values of non-text fields (`priority`, `bucket`, `due_date`, `estimate_minutes`, `external_refs`, `links`, `labels`) | `updateItem` |
-| `item.transitioned` | item | `version: int`, `event: str` (a state machine event, or one of the system's: `lock_expired` (R24.3), `merged` (R24.7), `reconcile` (R24.6, lock missing), `delegate` (R24.5, the release returned it to ready)), `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]`, `lock_holder?: uuid` (the member whose lock expired; set with `lock_expired`) | `transitionItem`, `delegateItem`, `applyReconcile`, `reportMerge`, `system` (lock expiry) |
-| `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` | `updateItem`, `delegateItem` |
+| `item.changed` | item | `version: int`, `changed: [str]`, plus new values of non-text fields (`priority`, `bucket`, `due_date`, `estimate_minutes`, `external_refs`, `links`, `labels`, `milestone`, `capability`) | `updateItem` |
+| `item.transitioned` | item | `version: int`, `event: str` (a state machine event, or one of the system's: `lock_expired` (R24.3), `merged` (R24.7), `reconcile` (R24.6, lock missing), `delegate` (R24.5, the release returned it to ready)), `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]`, `lock_holder?: uuid` (the member whose lock expired; set with `lock_expired`), `via?: board` (a card move, R57.7), `wip?: {limit: int, count: int}` (the move went over the column's WIP limit, D140) | `transitionItem`, `delegateItem`, `applyReconcile`, `reportMerge`, `system` (lock expiry) |
+| `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` (an agent's person in `to_member`), `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `via?: assign\|update\|delegate\|take\|team_take\|board\|distribution\|hand_back` (`null` reads as update), `distribution?: uuid`, `request?: uuid` (the accepted take request), `over_capacity?: {open: int, capacity: int}` (the reason in `texts`, R54.5) | `assignItem`, `updateItem`, `delegateItem`, `takeItem`, `takeInboxItem`, `moveItem`, `applyDistribution`, `answerRequest` |
+| `item.roles_changed` | item | `version: int`, `accountable?: {from?: uuid, to?: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` (the reason in `texts` when an accountable is replaced) | `assignItem`, `applyDistribution` |
+| `item.reranked` | item | `after?: uuid`, `before?: uuid` (no version change and no reason, D150) | `moveItem` |
 | `item.dependency_added`, `item.dependency_removed` | item | `blocker: uuid`, `blocked: uuid` | `addDependency`, `removeDependency` |
 | `item.parent_set` | item | `parent?: uuid`, `depth: int` | `updateItem` |
 | `item.linked_initiative` | item | `initiative: uuid` | `updateItem` |
@@ -295,17 +304,22 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `plan.created` | plan | `human_id: str`, `kind: str`, `version: 1`, `sha256: str` | `createPlan` |
 | `plan.revised` | plan | `version: int`, `sha256: str`, `body_changed: bool`, `approval_reset_from?: int`, `anchors_added: [str]`, `anchors_removed: [str]` | `revisePlan` |
 | `plan.approved` | plan | `version: int` (the revision the approval wrote: same body, `body_changed: false`, its own number; no `plan.revised` entry for it), `approval: uuid` | `approvePlan` |
-| `plan.superseded` | plan | `by: uuid` | `supersedePlan` |
+| `plan.superseded` | plan | `by: uuid`, `moved_items: [uuid]`, `moved_runs: [uuid]` (R26.9) | `supersedePlan` |
+| `plan.owner_changed` | plan | `from: uuid`, `to: uuid` (the reason in `texts`, R26.8) | `updatePlanSettings` |
+| `plan.settings_changed` | plan | `settings_version: int`, `changed: [str]`, `open_to_take?: bool`, `default_accountable?: uuid`, `milestone?: uuid` | `updatePlanSettings` |
+| `plan.work_added`, `plan.work_removed` | plan | `items: [uuid]`, `runs: [uuid]`, `moved_from?: [{item: uuid, plan: uuid}]` (the reason in `texts`; the body, version and approval do not change) | `addPlanWork`, `removePlanWork` |
+| `distribution.applied` | plan | `distribution: uuid`, `by: [hand\|capability\|load]`, `reassign_not_started: bool`, `units: int`, `basis_position: int`, `inputs_sha256: str` (each change has its own `item.assigned` or `step.assigned` entry naming the distribution; the reason in `texts`) | `applyDistribution` |
 | `plan.body_drift_detected` | plan | `recorded_sha256: str`, `received_sha256: str` | `verifyPlanBody` (R26.6) |
 
 ### Execution
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `session.started` | session | `host_kind: str`, `host_detected: str`, `host_version?: str`, `branch?: str`, `liveness: heartbeat\|calls`, `hooks_state: str`, `resumed_from?: uuid`, `forked_from?: uuid` | `startSession`, `baton_session` |
+| `session.started` | session | `host_kind: str`, `host_detected: str`, `host_version?: str`, `branch?: str`, `place?: {source?: uuid, part_kind?: str, part?: str}`, `surface?: str`, `liveness: heartbeat\|calls`, `hooks_state: str`, `resumed_from?: uuid`, `forked_from?: uuid` | `startSession`, `baton_session` |
 | `session.resumed` | session | `source: resume\|clear\|compact` | `startSession` |
 | `session.state_changed` | session | `from: str`, `to: active\|idle\|stale`, `reason: heartbeat\|activity\|timeout` | `system`, `heartbeatSession` |
-| `session.branch_changed` | session | `from?: str`, `to: str` | session events |
+| `session.branch_changed` | session | `from?: str`, `to: str` (a git session; its place changes too) | session events |
+| `session.place_changed` | session | `source?: uuid`, `part_kind?: str`, `part?: str` (the label, sanitized), `from_source?: uuid`, `from_part?: str` | session events, `heartbeatSession`, `startSession` |
 | `session.hooks_state_changed` | session | `hooks_state: active\|inactive\|unknown` | `system`, `baton doctor` report |
 | `session.ended` | session | `reason: str`, `claims_released: int`, `waiting_removed: int`, `activities_abandoned: int`, `run_orphaned?: uuid` | `endSession`, `system` |
 | `session.log_written` | session_log_line | `project: uuid`, `branch?: str`, `commits: [str]` | `writeSessionLogLine`, `endSession` |
@@ -318,18 +332,20 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `outage.gap_recorded` | session | `dropped_events: int`, `from_seq: int`, `to_seq: int` | `replaySession` |
 | `hook.unknown_payload` | session | `host_kind: str`, `event: str`, `keys: [str]` (field names only, the event's `unknown_keys`: at most 200, each at most 100 characters) | session events with `host.kind` `unknown` |
 | `usage.reported` | session | `model?: str`, `input_tokens?: int`, `output_tokens?: int` (raw; reports next release) | hook `turn.end` |
-| `run.started` | run | `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int`, `playbook?: str` (registry ref), `playbook_digest?: str`, `item?: uuid`, `unassigned_steps?: [str]`, `after` | `startRun`, `startPlaybookRun` |
+| `run.started` | run | `plan?: uuid`, `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int`, `playbook?: str` (registry ref), `playbook_digest?: str`, `item?: uuid`, `unassigned_steps?: [str]`, `after` | `startRun`, `startPlaybookRun` |
 | `run.state_changed` | run | `from: str`, `to: str`, `reason?: str` | `system`, `endRun`, `carryRun` |
 | `run.ended` | run | `outcome: done`, `forced: bool`, `active_minutes_x10: int`, `estimate_minutes?: int` | `endRun` |
 | `run.carried` | run | `to_session: uuid\|null`, `via: session\|handoff` (`null` only with `handoff`: the accept gave no session, as when every claim parked; the receiver's next session carries the run with `carryRun`, `via: session`) | `carryRun`, `acceptHandoff` |
 | `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
 | `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
+| `step.assigned` | step | `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid`, `to_lane?: uuid`, `from_member?: uuid`, `from_team?: uuid`, `from_agent?: uuid`, `from_lane?: uuid`, `via: assign\|update\|take\|team_take\|distribution\|hand_back\|crew`, `distribution?: uuid`, `request?: uuid`, `over_capacity?: {open: int, capacity: int}` (the reason in `texts`) | `assignStep`, `updateStep`, `takeStep`, `takeInboxItem`, `applyDistribution`, `answerRequest` |
+| `step.roles_changed` | step | `accountable?: {from?: uuid, to: uuid}`, `consulted_added: [{kind, id}]`, `consulted_removed: [{kind, id}]`, `informed_added: [{kind, id}]`, `informed_removed: [{kind, id}]`, `distribution?: uuid` | `assignStep`, `applyDistribution` |
 | `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `outcome?: str`, `transition_to?: str` (the step key it led to, or `end`), `results: [uuid]`, `flagged_for_recheck: [uuid]`, `after` | `transitionStep`, `system` |
 | `step.checkpointed` | step or activity | `cause: note\|result\|claim\|resume_note\|session_ended`, `results: [uuid]`, `claims: [uuid]` (the note in `texts`) | `postCheckpoint`, `postActivityCheckpoint`, `system` |
 | `step.unverified` | step | `session: uuid` (the session that ended), `checkpoint: uuid`, `after` | `system` (session end, ADR 0037) |
 | `step.resumed` | step | `session: uuid`, `checkpoint: uuid`, `after` | `resumeStep` |
-| `step.reassigned` | step | `from_member?: uuid`, `from_agent?: uuid`, `to_member?: uuid`, `to_agent?: uuid`, `checkpoint?: uuid`, `after` (the reason in `texts`) | `reassignStep` |
+| `step.reassigned` | step | `from_member?: uuid`, `from_agent?: uuid`, `to_member?: uuid`, `to_agent?: uuid`, `to_team?: uuid`, `checkpoint?: uuid`, `after` (the reason in `texts`) | `reassignStep` |
 | `decision.opened` | decision | `run?: uuid`, `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid` | `createDecision` |
 | `decision.taken` | decision | `chosen: A-D`, `automatic: bool`, `by?: uuid` | `createDecision` (auto), `decide` |
 | `decision.changed` | decision | `from: A-D`, `to: A-D` | `decide` |
@@ -345,7 +361,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `claim.queued` | claim | `position: int`, `blocked_by: [uuid]`, `wait_until: time` | `createClaim` |
 | `claim.conflict_observed` | claim | `path: path` (a watched save), `device: uuid`, `signal: str`, `observer_member: uuid` | `postWatchEvents` (ADR 0039) |
 | `claim.denied` | claim | `reason: conflict\|queue_full\|policy`, `conflicts: [uuid]` | `createClaim`, hook `edit.intent` |
-| `claim.renewed` | claim | `lease_end: time`, `via: request\|lock_work\|connector_call` (explicit renewals, lock renewals, and connector claims renewed by a call at half-life, ADR 0040), `after` | `renewClaim`, `system`, any call of a connector session |
+| `claim.renewed` | claim | `lease_end: time`, `via: request\|lock_work\|connector_call` (explicit renewals, lock renewals, and connector claims renewed by a call at half-life, ADR 0040), `lock_cause?: activity\|step\|claim\|branch\|action\|watch` (with `lock_work`: what renewed a work item lock, D149 as changed), `after` | `renewClaim`, `renewItemLock`, `system`, any call of a connector session |
 | `claim.upgraded` | claim | `from: shared`, `to: exclusive`, `fencing_token: int` | `createClaim` |
 | `claim.extended` | claim | `added_pattern: pattern`, `from: path` | hook `edit.done` with moves |
 | `claim.released` | claim | `reason: released\|session_end\|item_closed\|returned` | `releaseClaim`, `system` |
@@ -378,8 +394,9 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `handoff.accepted` | handoff | `by: uuid`, `session?: uuid` (the session that got the session-bound claims; `null` when every claim parked, set with `parked_claims` when a split accept parked the git path claims), `new_claims: [uuid]`, `parked_claims?: [uuid]`, `parked_until?: time` | `acceptHandoff` |
 | `handoff.claims_adopted` | handoff | `session: uuid`, `claims: [uuid]` (the parked claims), `new_claims: [uuid]` | session start and return from stale (P16) |
 | `handoff.declined`, `handoff.withdrawn`, `handoff.expired` | handoff | `returned_claims: [uuid]`, `released_claims: [uuid]` | `declineHandoff`, `withdrawHandoff`, `system` |
-| `request.sent` | request | `kind: question\|review\|approval\|handoff`, `to_kind: member\|team\|agent`, `to: uuid`, `subject_ref?: str`, `due_at: time` | `createRequest`, `baton_ask`, `system` (step approval requests, D115) |
-| `request.answered`, `request.declined`, `request.withdrawn`, `request.expired` | request | `by?: uuid`, `reason?: step_approved\|step_left_running\|approver_ineligible` (set only when `system` withdraws a step approval request: the step has its approvals or left running, or the approver no longer holds the role; step approval requests never expire while the step runs, D123) | `answerRequest`, `declineRequest`, `withdrawRequest`, `system` |
+| `request.sent` | request | `kind: question\|review\|approval\|handoff\|take`, `unit?: str` (a take: `item:<id>` or `step:<stp_ id>`), `for?: person\|agent`, `decider_basis?: accountable\|plan_owner\|maintainer`, `to_kind: member\|team\|agent`, `to: uuid`, `subject_ref?: str`, `due_at: time` | `createRequest`, `baton_ask`, `system` (step approval requests, D115) |
+| `request.answered`, `request.declined`, `request.withdrawn`, `request.expired` | request | `by?: uuid`, `accepted?: bool` (a take request), `reason?: step_approved\|step_left_running\|approver_ineligible\|taken_by_other\|unit_closed\|project_archived\|plan_superseded\|requester_ineligible` (the last five: `system` withdraws a take request, R56.5, R56.8) (set only when `system` withdraws a step approval request: the step has its approvals or left running, or the approver no longer holds the role; step approval requests never expire while the step runs, D123) | `answerRequest`, `declineRequest`, `withdrawRequest`, `system` |
+| `request.passed` | request | `from: uuid`, `to: uuid`, `reason: away\|no_role` (a take request's decider is away or holds no role, R56.3) | `system` |
 
 ### View marks
 
@@ -400,6 +417,14 @@ like other volatile columns. Listed here so nobody adds an entry type for them.
 | `lesson.status_changed` | lesson | `from: str`, `to: open\|dormant\|prevented\|retired` | `updateLesson`, `retireLesson` |
 | `lesson.superseded`, `lesson.merged` | lesson | `by: uuid` | `supersedeLesson`, `mergeLessons` |
 | `lesson.recalled` | lesson | `session: uuid`, `anchor_kind: file\|command\|error\|activity\|stack`, `anchor: str` (the matched file pattern, command word or the index of the error anchor), `surface: briefing\|hook\|mcp` (OQ-25 answer) | briefing, hook answers, `recallLessons` |
+
+### Personal data in these entries
+
+Capacity is a number in `member.capacity_changed` and `agent.capacity_changed`; away periods appear only as their id
+and dates in `member.away_added` and `member.away_removed`, and their notes, like every reason of an assignment, a
+take request, a distribution or a removal, live in `texts`, so erasure scrubs them (ADR 0016). A person's load is
+never journaled: it is computed when read (ADR 0045). Away periods are kept while the membership lasts; payloads hold
+dates and ids only, and none of this reaches a vendor's tool results beyond what the reader may see.
 
 ## Live stream
 
@@ -447,8 +472,10 @@ offered first: `claim.granted`, `claim.denied`, `claim.expired`, `claim.broken`,
 
 ## Versioning the catalog
 
-Each type's payload schema is published in the registry as `baton:journal-payload/<type>@<type_version>` (and each
-live event as `baton:live-event/<type>@1`), built by the server from this catalog; the CloudEvent's `dataschema` names
+Each type's payload schema is published in the registry as `baton:journal-payload/<name>@<type_version>` (and each
+live event as `baton:live-event/<name>@1`), where `<name>` is the type with each dot replaced by a hyphen
+(`claim.granted` is `claim-granted`, `item_type.created` is `item_type-created`), since registry names take no dot and
+no type has a hyphen, so the mapping is one to one; the entry's `type` and the CloudEvent `type` keep the dots, built by the server from this catalog; the CloudEvent's `dataschema` names
 it, and a contract test checks every entry the suite writes against it (R48.5). A type's payload may gain optional
 fields in place (`null` until set) without a version change; removing or
 retyping a field, or changing its meaning, makes `type_version` 2 and a new `dataschema` URL, and both versions stay
@@ -456,6 +483,23 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: plans decide who does what, the board, projects and teams
+
+From [ADR 0044](../docs/adr/0044-plans-decide-who-does-what.md), [ADR 0045](../docs/adr/0045-work-board-projects-and-teams.md)
+and [ADR 0046](../docs/adr/0046-fields-the-console-reads-and-connector-cleanup.md), before any entry exists:
+
+- **Added:** `plan.owner_changed`, `plan.settings_changed`, `plan.work_added`, `plan.work_removed`,
+  `distribution.applied`, `item.roles_changed`, `item.reranked`, `step.assigned`, `step.roles_changed`,
+  `session.place_changed`, `request.passed`, `milestone.created`, `milestone.changed`, `milestone.transitioned`,
+  `board.limits_changed`, `member.capacity_changed`, `member.capabilities_changed`, `member.away_added`,
+  `member.away_removed`, `agent.capacity_changed`.
+- **Added (optional fields):** `item.assigned` names the previous holder, the path and the distribution or request;
+  `item.transitioned.via` and `wip`; `claim.renewed.lock_cause`; `request.sent` and `request.*` for take requests;
+  `session.started.place` and `surface`; `run.started.plan`; `plan.superseded.moved_items` and `moved_runs`;
+  `project.changed.previous`, `project.archived.from_status`; `team.created.leads`, `team.member_removed.handoff`;
+  `step.reassigned.to_team`; three `operation.reported` kinds of the connector cleanup (D154).
+- **Changed:** registry names of payloads map the type's dots to hyphens (`claim-granted`).
 
 ### 2026-12-21: contract gaps, third pass
 

@@ -3393,6 +3393,840 @@
      "why": "Fetches the record as it is now; baton_run, baton_plan_get and the other reads take as_of"
     }
    }
+  },
+  {
+   "name": "baton_plan_work",
+   "title": "Who does what in a plan",
+   "description": "Lists every item and step of a plan with its responsible (the person first, then the agent), accountable, consulted and informed, state, due date and capability, and the totals: unassigned, overdue, blocked, take requests waiting and each person's load (R26.10).",
+   "annotations": {
+    "title": "Who does what in a plan",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{11,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ]
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "plan"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/PlanWork"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getPlanWork"
+    ],
+    "requirements": [
+     "R26.10",
+     "R31.8"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_assignments",
+   "title": "Your assignments",
+   "description": "Lists the open items and steps you (or your person and their agents, holder me) are responsible for, or hold another role on (role accountable, consulted, informed), by due date.",
+   "annotations": {
+    "title": "Your assignments",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "holder": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "me (default), or a mbr_, agt_ or team_ id"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "responsible",
+       "accountable",
+       "consulted",
+       "informed"
+      ]
+     },
+     "project": {
+      "type": "string",
+      "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{11,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ]
+     },
+     "open": {
+      "type": "boolean"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/WorkUnitPage"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listAssignments"
+    ],
+    "requirements": [
+     "R26.10",
+     "R57.1",
+     "R46.7"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_take",
+   "title": "Take work, or ask to take it",
+   "description": "Takes an item or a step for yourself or your person when it is free to take (unassigned and in no plan, a team's work, or a plan open to take); otherwise asks its accountable, the plan's owner or a maintainer, and says who has the request. Work someone is doing answers work-in-progress: ask them for a handoff instead.",
+   "annotations": {
+    "title": "Take work, or ask to take it",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "unit": {
+      "type": "string",
+      "pattern": "^(item:[A-Z]{1,3}-[0-9a-z]{11,13}|step:stp_[0-9a-hjkmnp-tv-z]{26})$",
+      "examples": [
+       "item:DOC-ihu5cyodam75",
+       "step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ],
+      "description": "The work: item:<id> or step:<stp_ id>"
+     },
+     "for": {
+      "type": "string",
+      "enum": [
+       "self",
+       "person"
+      ],
+      "description": "Yourself (default) or your person"
+     },
+     "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "unit"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/TakeResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "takeItem",
+     "takeStep"
+    ],
+    "requirements": [
+     "R56",
+     "R46.7"
+    ],
+    "scopes": [
+     "inbox"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_take_answer",
+   "title": "Accept or decline a take request",
+   "description": "Accepts or declines a take request addressed to your person (from baton_inbox, kind request, subject item: or step:); declining needs a reason of 10 to 500 characters, which the requester sees. Destructive, so the host asks the person; counts as the person's own only from their chat or Cowork session, a coding session answers session-not-eligible (H6, ADR 0044).",
+   "annotations": {
+    "title": "Accept or decline a take request",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "request": {
+      "type": "string",
+      "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "accept": {
+      "type": "boolean"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 500
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "request",
+     "accept"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Request"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "answerRequest",
+     "declineRequest"
+    ],
+    "requirements": [
+     "R56.4",
+     "R56.9",
+     "R46.7"
+    ],
+    "scopes": [
+     "inbox"
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
+   }
+  },
+  {
+   "name": "baton_assign",
+   "title": "Change who does a piece of work",
+   "description": "Changes the responsible, accountable, consulted or informed of an item or a step. Your own work, your run's steps and unassigned work need no confirmation path; another person's work is your person's change. Destructive, so the host asks the person; counts as the person's own only from their chat or Cowork session, a coding session answers session-not-eligible (H6, ADR 0044).",
+   "annotations": {
+    "title": "Change who does a piece of work",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "unit": {
+      "type": "string",
+      "pattern": "^(item:[A-Z]{1,3}-[0-9a-z]{11,13}|step:stp_[0-9a-hjkmnp-tv-z]{26})$",
+      "examples": [
+       "item:DOC-ihu5cyodam75",
+       "step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ],
+      "description": "The work: item:<id> or step:<stp_ id>"
+     },
+     "change": {
+      "$ref": "#/$defs/AssignmentChange"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "unit",
+     "change"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/AssignmentResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "assignItem",
+     "assignStep"
+    ],
+    "requirements": [
+     "R54.4",
+     "R46.7"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
+   }
+  },
+  {
+   "name": "baton_distribute",
+   "title": "Preview a distribution of a plan's work",
+   "description": "Proposes who takes each unassigned unit of a plan, by capability, by availability and load, or both, with why in words; changes nothing. Apply it as previewed with baton_distribute_apply.",
+   "annotations": {
+    "title": "Preview a distribution of a plan's work",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{11,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ]
+     },
+     "by": {
+      "type": "string",
+      "pattern": "^(hand|capability|load|capability,load|load,capability)$"
+     },
+     "reassign_not_started": {
+      "type": "boolean"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "plan",
+     "by"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/DistributionPreview"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "previewDistribution"
+    ],
+    "requirements": [
+     "R55.1",
+     "R55.2",
+     "R55.3"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_distribute_apply",
+   "title": "Apply a previewed distribution",
+   "description": "Applies exactly the preview's basis and the changes the person keeps, with a reason of 10 to 500 characters; a changed input answers stale-version with a fresh preview and nothing changes. Destructive, so the host asks the person; counts as the person's own only from their chat or Cowork session, a coding session answers session-not-eligible (H6, ADR 0044).",
+   "annotations": {
+    "title": "Apply a previewed distribution",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{11,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ]
+     },
+     "basis": {
+      "$ref": "#/$defs/DistributionBasis"
+     },
+     "changes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+       "type": "object",
+       "properties": {
+        "unit": {
+         "type": "string",
+         "pattern": "^(item:[A-Z]{1,3}-[0-9a-z]{11,13}|step:stp_[0-9a-hjkmnp-tv-z]{26})$",
+         "examples": [
+          "item:DOC-ihu5cyodam75",
+          "step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+         ],
+         "description": "The work: item:<id> or step:<stp_ id>"
+        },
+        "responsible": {
+         "$ref": "#/$defs/AssigneeWrite"
+        }
+       },
+       "required": [
+        "unit",
+        "responsible"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 500
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "plan",
+     "basis",
+     "changes",
+     "reason"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/DistributionResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "applyDistribution"
+    ],
+    "requirements": [
+     "R55.4",
+     "R55.6",
+     "R46.7"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
+   }
+  },
+  {
+   "name": "baton_work_board",
+   "title": "The work board",
+   "description": "Reads a work board (not the live board of sessions): columns by state, lanes by person, agent, team, plan, milestone or priority, each card with its responsible person first. Scope: project, plan, team or mine.",
+   "annotations": {
+    "title": "The work board",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{11,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ]
+     },
+     "team": {
+      "type": "string",
+      "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "mine": {
+      "type": "boolean"
+     },
+     "by": {
+      "type": "string",
+      "enum": [
+       "none",
+       "person",
+       "agent",
+       "team",
+       "plan",
+       "milestone",
+       "priority"
+      ]
+     },
+     "responsible": {
+      "type": "string",
+      "maxLength": 40
+     },
+     "milestone": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "overdue": {
+      "type": "boolean"
+     },
+     "blocked": {
+      "type": "boolean"
+     },
+     "per_cell": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Board"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getBoard",
+     "listBoardCards"
+    ],
+    "requirements": [
+     "R57.11",
+     "R57.4"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_board_move",
+   "title": "Move a card on the work board",
+   "description": "Moves a work item's card: a state event (as baton_task_update), a new responsible, or its place in the column. Only cards of your own work, your person's, their agents', their team's or nobody's; others answer person-required.",
+   "annotations": {
+    "title": "Move a card on the work board",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+      "examples": [
+       "DOC-ihu5cyodam75"
+      ]
+     },
+     "event": {
+      "type": "string",
+      "enum": [
+       "refine",
+       "defer",
+       "start",
+       "release",
+       "block",
+       "unblock",
+       "submit",
+       "request_changes",
+       "done",
+       "cancel",
+       "reopen"
+      ]
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "responsible": {
+      "anyOf": [
+       {
+        "$ref": "#/$defs/AssigneeWrite"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "assignment_reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 500
+     },
+     "after": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+      "examples": [
+       "DOC-ihu5cyodam75"
+      ]
+     },
+     "before": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+      "examples": [
+       "DOC-ihu5cyodam75"
+      ]
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "item"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/MoveResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "moveItem"
+    ],
+    "requirements": [
+     "R57.7",
+     "R57.11",
+     "R46.7"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
+   }
+  },
+  {
+   "name": "baton_task_renew",
+   "title": "Renew your lock of a work item",
+   "description": "Renews your lock of an item you are working on, as any action of yours on it does; use it when baton says the lock expires within the hour.",
+   "annotations": {
+    "title": "Renew your lock of a work item",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+      "examples": [
+       "DOC-ihu5cyodam75"
+      ]
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "item"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/WorkItem"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "renewItemLock"
+    ],
+    "requirements": [
+     "R24.2"
+    ],
+    "scopes": [
+     "work"
+    ],
+    "budget": {
+     "text_chars": 2000
+    }
+   }
+  },
+  {
+   "name": "baton_team_view",
+   "title": "A team's people, agents and load",
+   "description": "Reads a team: each person with their agents, availability, capacity and load as 3 of 5, and what they work on now; in name order, never ranked, no time spent.",
+   "annotations": {
+    "title": "A team's people, agents and load",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "team": {
+      "type": "string",
+      "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "team"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/TeamView"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "reportTeam"
+    ],
+    "requirements": [
+     "R31.6",
+     "R59.9"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_project_overview",
+   "title": "A project's overview",
+   "description": "Reads what a lead needs about one project: milestones, open work by state and person, unassigned, overdue, blocked, columns over their limit, take requests and approvals waiting, and work whose responsible is away.",
+   "annotations": {
+    "title": "A project's overview",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$"
+     },
+     "as_of": {
+      "type": "string",
+      "pattern": "^([1-9][0-9]{0,18}|[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2}))$",
+      "description": "Read as of a past moment: a journal position or an RFC 3339 time (R51). The answer's _meta carries io.firefly.baton/journal_position; others' sessions ended over 24 hours before need an admin or auditor (D81)."
+     }
+    },
+    "additionalProperties": false,
+    "required": [
+     "project"
+    ]
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/ProjectOverview"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "reportProjectOverview"
+    ],
+    "requirements": [
+     "R31.7",
+     "R58.9"
+    ],
+    "scopes": [
+     "read"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
   }
  ],
  "resourceTemplates": [
@@ -3579,6 +4413,41 @@
   "AgentRef": {
    "type": "object",
    "properties": {
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The agent's person, named first wherever the agent is (R46.5); null for an integrating system's agent"
+    },
+    "service_account": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^sva_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "sva_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "additionalProperties": false,
+     "description": "The integrating system of a service account's agent, which names the member it acts for (R46.6)"
+    },
     "id": {
      "type": "string",
      "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
@@ -3681,6 +4550,14 @@
   "Attribution": {
    "type": "object",
    "properties": {
+    "surface": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 60,
+     "description": "The surface of the write: the session's, or console or cli for a sessionless write (R46.5)"
+    },
     "member": {
      "anyOf": [
       {
@@ -4119,6 +4996,14 @@
   "Claim": {
    "type": "object",
    "properties": {
+    "requested_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "When it was asked for (granted_at for a claim granted at once)"
+    },
     "id": {
      "type": "string",
      "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
@@ -5154,7 +6039,11 @@
       "break",
       "session_ended",
       "change_not_applied",
-      "notice"
+      "notice",
+      "assignment",
+      "consulted",
+      "informed",
+      "lock_expiring"
      ]
     },
     "ref": {
@@ -5224,7 +6113,8 @@
        "approve",
        "reject",
        "take",
-       "done"
+       "done",
+       "renew"
       ]
      }
     }
@@ -5439,6 +6329,31 @@
   "Lesson": {
    "type": "object",
    "properties": {
+    "recorded": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Attribution"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Who recorded it, with agent, device, session and surface"
+    },
+    "recorded_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "imported_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
     "id": {
      "type": "string",
      "pattern": "^L-[0-9a-z]{11,13}$",
@@ -5992,7 +6907,12 @@
       "lesson",
       "conflict_after_outage",
       "policy_changed",
-      "message"
+      "message",
+      "assignment",
+      "take_request",
+      "consulted",
+      "informed",
+      "lock_expiring"
      ]
     },
     "summary": {
@@ -6021,6 +6941,94 @@
   "Plan": {
    "type": "object",
    "properties": {
+    "owner": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "One member for kinds plan, spec, spike and bugfix (R26.8); null for adr and doc"
+    },
+    "owner_active": {
+     "type": "boolean",
+     "description": "False shows \"owner no longer active\" (R26.8)"
+    },
+    "settings": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "open_to_take": {
+       "type": "boolean"
+      },
+      "default_accountable": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MemberRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "milestone": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MilestoneRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "version": {
+       "type": "integer",
+       "minimum": 1,
+       "description": "The settings' own version, apart from the body's (R26.9)"
+      }
+     },
+     "required": [
+      "open_to_take",
+      "default_accountable",
+      "milestone",
+      "version"
+     ],
+     "additionalProperties": false,
+     "description": "null for adr and doc, which hold no work"
+    },
+    "approved_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "body_drift": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "detected_at": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "received_sha256": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{64}$"
+      }
+     },
+     "required": [
+      "detected_at",
+      "received_sha256"
+     ],
+     "additionalProperties": false,
+     "description": "Set while the last verifyPlanBody found a body changed without a revision (R26.6); the next revision clears it"
+    },
     "id": {
      "type": "string",
      "pattern": "^P-[0-9a-z]{11,13}$",
@@ -6238,6 +7246,82 @@
   "Request": {
    "type": "object",
    "properties": {
+    "take": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "unit": {
+       "type": "string",
+       "description": "item:<id> or step:<stp_ id>"
+      },
+      "for": {
+       "type": "string",
+       "enum": [
+        "person",
+        "agent"
+       ]
+      },
+      "requester_load": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/Load"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Computed for the reader, over projects they may see (R56.9)"
+      },
+      "decider_basis": {
+       "type": "string",
+       "enum": [
+        "accountable",
+        "plan_owner",
+        "maintainer"
+       ]
+      },
+      "passed_over": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "member": {
+          "$ref": "#/$defs/MemberRef"
+         },
+         "reason": {
+          "type": "string",
+          "enum": [
+           "away",
+           "no_role"
+          ]
+         },
+         "until": {
+          "type": [
+           "string",
+           "null"
+          ],
+          "format": "date"
+         }
+        },
+        "required": [
+         "member",
+         "reason"
+        ],
+        "additionalProperties": false
+       }
+      }
+     },
+     "required": [
+      "unit",
+      "for",
+      "decider_basis",
+      "passed_over"
+     ],
+     "additionalProperties": false,
+     "description": "For kind take (R56); text holds the note, to the decider"
+    },
     "id": {
      "type": "string",
      "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$",
@@ -6251,7 +7335,8 @@
       "question",
       "review",
       "approval",
-      "handoff"
+      "handoff",
+      "take"
      ]
     },
     "project": {
@@ -7088,6 +8173,17 @@
   "Session": {
    "type": "object",
    "properties": {
+    "place": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/WorkPlace"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Where it works, a source and a part of it (ADR 0044)"
+    },
     "id": {
      "type": "string",
      "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
@@ -7191,6 +8287,8 @@
      "$ref": "#/$defs/Trust"
     },
     "branch": {
+     "deprecated": true,
+     "description": "The place's part when it is a git branch; read place",
      "type": [
       "string",
       "null"
@@ -7343,6 +8441,14 @@
   "SessionRef": {
    "type": "object",
    "properties": {
+    "surface": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "maxLength": 60,
+     "description": "The surface the session runs on (R38, R12.1 names), shown beside the agent (R46.5)"
+    },
     "id": {
      "type": "string",
      "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
@@ -7542,6 +8648,17 @@
   "TraceNode": {
    "type": "object",
    "properties": {
+    "entry": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^jre_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "jre_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The journal entry that recorded the fact, when the reader may read it"
+    },
     "ref": {
      "type": "string",
      "examples": [
@@ -7713,6 +8830,86 @@
   "WorkItem": {
    "type": "object",
    "properties": {
+    "plan": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^P-[0-9a-z]{11,13}$",
+       "examples": [
+        "P-ii8hy6i0cnzb"
+       ]
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "title"
+     ],
+     "additionalProperties": false,
+     "description": "The one plan that holds it (R26.9, ADR 0044)"
+    },
+    "milestone": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MilestoneRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "accountable": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "One person or nobody (R54.2)"
+    },
+    "consulted": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeRef"
+     },
+     "maxItems": 20
+    },
+    "informed": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeRef"
+     },
+     "maxItems": 50,
+     "description": "Its watchers are its informed people (R54.2)"
+    },
+    "capability": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[a-z][a-z0-9_]{0,39}$",
+     "description": "The capability the work names (R46.2); an agent without it is never its responsible"
+    },
+    "rank": {
+     "type": "string",
+     "description": "The shared order of the board's column (D150)"
+    },
+    "overdue": {
+     "type": "boolean",
+     "description": "Past 00:00 of the day after due_date in the project's time zone (R58.7)"
+    },
+    "take_requests_open": {
+     "type": "integer",
+     "minimum": 0
+    },
     "id": {
      "type": "string",
      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
@@ -7819,6 +9016,15 @@
       "null"
      ],
      "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "person",
+        "team",
+        "agent"
+       ],
+       "description": "Which holder this is; an agent always comes with its person in agent.member"
+      },
       "member": {
        "anyOf": [
         {
@@ -7871,6 +9077,29 @@
       "null"
      ],
      "properties": {
+      "last_renewed_at": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "format": "date-time"
+      },
+      "renewed_by": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "enum": [
+        "activity",
+        "step",
+        "claim",
+        "branch",
+        "action",
+        "watch",
+        null
+       ],
+       "description": "What renewed it last (R24.2, D149)"
+      },
       "claim": {
        "type": "string",
        "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
@@ -8088,6 +9317,23 @@
   "WorkItemUpdate": {
    "type": "object",
    "properties": {
+    "milestone": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mst_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mst_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "capability": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
     "title": {
      "type": "string",
      "minLength": 1,
@@ -8110,6 +9356,7 @@
      ]
     },
     "assignee_member": {
+     "deprecated": true,
      "type": [
       "string",
       "null"
@@ -8120,6 +9367,7 @@
      ]
     },
     "assignee_team": {
+     "deprecated": true,
      "type": [
       "string",
       "null"
@@ -8130,6 +9378,7 @@
      ]
     },
     "assignee_agent": {
+     "deprecated": true,
      "type": [
       "string",
       "null"
@@ -8224,7 +9473,7 @@
     }
    },
    "additionalProperties": false,
-   "description": "A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3)"
+   "description": "A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3). The assignee fields are deprecated: assignItem changes every role, and these follow the same rule (ADR 0044)"
   },
   "PartSelector": {
    "type": "object",
@@ -8802,6 +10051,17 @@
   "Run": {
    "type": "object",
    "properties": {
+    "plan": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^P-[0-9a-z]{11,13}$",
+     "examples": [
+      "P-ii8hy6i0cnzb"
+     ],
+     "description": "The plan it belongs to, that of its item or the one named at its start (R26.9)"
+    },
     "id": {
      "type": "string",
      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
@@ -8998,6 +10258,35 @@
   "Step": {
    "type": "object",
    "properties": {
+    "accountable": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "One person (R28.11); null only on a read of a run started before plans held their work"
+    },
+    "consulted": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeRef"
+     },
+     "maxItems": 20
+    },
+    "informed": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeRef"
+     },
+     "maxItems": 50
+    },
+    "take_requests_open": {
+     "type": "integer",
+     "minimum": 0
+    },
     "id": {
      "type": "string",
      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
@@ -9040,6 +10329,26 @@
       "null"
      ],
      "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "person",
+        "team",
+        "agent",
+        "lane"
+       ]
+      },
+      "team": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/TeamRef"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "A team until one of its members, or their agent, takes the step (R28.10)"
+      },
       "member": {
        "anyOf": [
         {
@@ -9431,6 +10740,12 @@
   "Agent": {
    "type": "object",
    "properties": {
+    "capacity": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 20,
+     "description": "Its own, counted inside its person's (R46.8, H4)"
+    },
     "id": {
      "type": "string",
      "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
@@ -9496,6 +10811,2034 @@
     "version"
    ],
    "additionalProperties": false
+  },
+  "DistributionPreview": {
+   "type": "object",
+   "properties": {
+    "plan": {
+     "type": "string",
+     "pattern": "^P-[0-9a-z]{11,13}$",
+     "examples": [
+      "P-ii8hy6i0cnzb"
+     ]
+    },
+    "basis": {
+     "$ref": "#/$defs/DistributionBasis"
+    },
+    "units": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/DistributionUnit"
+     },
+     "description": "In the plan's rank order, then by id (R55.3)"
+    },
+    "remaining": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Units past the organization's distribution limit (default 500), left for the next preview"
+    },
+    "message": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "\"This plan has no work to assign.\" when there is none; then no apply is offered (R55.2)"
+    },
+    "can_apply": {
+     "type": "boolean",
+     "description": "False for a reader who may not apply it (R55.1, R46.7)"
+    }
+   },
+   "required": [
+    "plan",
+    "basis",
+    "units",
+    "remaining",
+    "message",
+    "can_apply"
+   ],
+   "additionalProperties": false
+  },
+  "TeamRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "archived": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "name"
+   ],
+   "additionalProperties": false
+  },
+  "DistributionBasis": {
+   "type": "object",
+   "properties": {
+    "position": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "The journal position the preview read"
+    },
+    "by": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "hand",
+       "capability",
+       "load"
+      ]
+     },
+     "minItems": 1,
+     "maxItems": 2,
+     "uniqueItems": true,
+     "description": "hand alone, or capability, load, or both (R55.1)"
+    },
+    "reassign_not_started": {
+     "type": "boolean"
+    },
+    "inputs_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$",
+     "description": "SHA-256 of the RFC 8785 form of every input the preview read (units with state, responsible and version; candidates with capacity, load and away periods)"
+    }
+   },
+   "required": [
+    "position",
+    "by",
+    "reassign_not_started",
+    "inputs_sha256"
+   ],
+   "additionalProperties": false
+  },
+  "TeamView": {
+   "type": "object",
+   "properties": {
+    "team": {
+     "$ref": "#/$defs/TeamRef"
+    },
+    "rows": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "member": {
+        "$ref": "#/$defs/MemberRef"
+       },
+       "role": {
+        "type": "string",
+        "enum": [
+         "lead",
+         "member"
+        ]
+       },
+       "capabilities": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "agents": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "agent": {
+           "$ref": "#/$defs/Agent"
+          },
+          "live_sessions": {
+           "type": "array",
+           "items": {
+            "$ref": "#/$defs/SessionRef"
+           }
+          }
+         },
+         "required": [
+          "agent",
+          "live_sessions"
+         ],
+         "additionalProperties": false
+        }
+       },
+       "availability": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/Availability"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "load": {
+        "$ref": "#/$defs/Load"
+       },
+       "now": {
+        "type": "object",
+        "properties": {
+         "items_in_progress": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+           "examples": [
+            "T-ihu5cyodam75"
+           ]
+          }
+         },
+         "steps_running": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+           "examples": [
+            "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+           ]
+          }
+         },
+         "claims_held": {
+          "type": "integer"
+         }
+        },
+        "required": [
+         "items_in_progress",
+         "steps_running",
+         "claims_held"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "member",
+       "role",
+       "capabilities",
+       "agents",
+       "availability",
+       "load",
+       "now"
+      ],
+      "additionalProperties": false
+     },
+     "description": "In name order, never by load (R31.6, R36.2); no measured time"
+    }
+   },
+   "required": [
+    "team",
+    "rows"
+   ],
+   "additionalProperties": false
+  },
+  "AssignmentResult": {
+   "type": "object",
+   "properties": {
+    "item": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/WorkItem"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "step": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Step"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ChangeWarning"
+     }
+    }
+   },
+   "required": [
+    "item",
+    "step",
+    "warnings"
+   ],
+   "additionalProperties": false,
+   "description": "The unit after the change (exactly one of item and step) and the warnings that never refuse it"
+  },
+  "AssigneeWrite": {
+   "type": "object",
+   "properties": {
+    "member": {
+     "type": "string",
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "team": {
+     "type": "string",
+     "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "agent": {
+     "type": "string",
+     "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "agt_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "lane": {
+     "type": "string",
+     "pattern": "^lan_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "lan_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    }
+   },
+   "minProperties": 1,
+   "maxProperties": 1,
+   "additionalProperties": false,
+   "description": "Exactly one holder; lane only for a step's responsible. An agent whose person may not work in the project answers 422 validation naming the person; an agent without the capability the unit names 422 capability-missing (R54.1, R46.2)"
+  },
+  "AssignmentChange": {
+   "type": "object",
+   "properties": {
+    "responsible": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AssigneeWrite"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The new responsible; null hands the work back to unassigned (D159), with a reason"
+    },
+    "accountable": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "One person; a team or an agent answers 422 validation \"The accountable is one person.\" (R54.2). A step always has one, so null is refused for a step"
+    },
+    "consulted_add": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeWrite"
+     },
+     "maxItems": 20
+    },
+    "consulted_remove": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeWrite"
+     },
+     "maxItems": 20
+    },
+    "informed_add": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeWrite"
+     },
+     "maxItems": 50
+    },
+    "informed_remove": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeWrite"
+     },
+     "maxItems": 50
+    },
+    "reason": {
+     "type": "string",
+     "minLength": 10,
+     "maxLength": 500,
+     "description": "Required when the change replaces a responsible or an accountable, or hands work back (422 reason-required); not needed to set one where there was none or to change consulted and informed (R54.4)"
+    },
+    "base_version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "minProperties": 1,
+   "additionalProperties": false,
+   "description": "A change of the RACI roles of one item or step (R54.2 to R54.6). Lanes are never consulted or informed; at most 20 consulted and 50 informed after the change (422 validation)"
+  },
+  "MoveResult": {
+   "type": "object",
+   "properties": {
+    "item": {
+     "$ref": "#/$defs/WorkItem"
+    },
+    "card": {
+     "$ref": "#/$defs/BoardCard"
+    },
+    "take_request": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Request"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The take request a move into the mover's own lane opened instead of an assignment (R57.7)"
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ChangeWarning"
+     }
+    }
+   },
+   "required": [
+    "item",
+    "card",
+    "take_request",
+    "warnings"
+   ],
+   "additionalProperties": false
+  },
+  "ProjectOverview": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "key": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string",
+       "enum": [
+        "active",
+        "paused",
+        "blocked",
+        "done",
+        "archived"
+       ]
+      },
+      "priority": {
+       "type": "string",
+       "enum": [
+        "high",
+        "normal",
+        "low"
+       ]
+      },
+      "health": {
+       "type": "string",
+       "enum": [
+        "on_track",
+        "at_risk",
+        "off_track"
+       ]
+      },
+      "health_reason": {
+       "type": "string"
+      },
+      "time_zone": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "key",
+      "name",
+      "status",
+      "priority",
+      "health",
+      "health_reason",
+      "time_zone"
+     ],
+     "additionalProperties": false
+    },
+    "milestones": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Milestone"
+     },
+     "description": "The open milestones by due date, then name"
+    },
+    "open_by_state": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "integer"
+     }
+    },
+    "open_by_person": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "person": {
+        "$ref": "#/$defs/MemberRef"
+       },
+       "items": {
+        "type": "integer"
+       },
+       "agents": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "agent": {
+           "$ref": "#/$defs/AgentRef"
+          },
+          "items": {
+           "type": "integer"
+          }
+         },
+         "required": [
+          "agent",
+          "items"
+         ],
+         "additionalProperties": false
+        }
+       }
+      },
+      "required": [
+       "person",
+       "items",
+       "agents"
+      ],
+      "additionalProperties": false
+     },
+     "description": "In name order"
+    },
+    "unassigned_items": {
+     "type": "integer"
+    },
+    "unassigned_steps": {
+     "type": "integer"
+    },
+    "overdue_items": {
+     "type": "integer"
+    },
+    "blocked_items": {
+     "type": "integer"
+    },
+    "over_limit_columns": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/BoardColumn"
+     }
+    },
+    "take_requests_waiting": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "request": {
+        "type": "string",
+        "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$",
+        "examples": [
+         "req_01jfb0q4z6x8n2m4k6h8g0f2d4"
+        ]
+       },
+       "age_hours": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "request",
+       "age_hours"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "step_approvals_waiting": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "request": {
+        "type": "string",
+        "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$",
+        "examples": [
+         "req_01jfb0q4z6x8n2m4k6h8g0f2d4"
+        ]
+       },
+       "age_hours": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "request",
+       "age_hours"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "runs_active": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "needs_new_responsible": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkUnit"
+     },
+     "description": "Work whose responsible is deactivated or away (R31.7, EC-112)"
+    },
+    "live_sessions": {
+     "type": "integer"
+    },
+    "latest_status": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/StatusBlock"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "project",
+    "milestones",
+    "open_by_state",
+    "open_by_person",
+    "unassigned_items",
+    "unassigned_steps",
+    "overdue_items",
+    "blocked_items",
+    "over_limit_columns",
+    "take_requests_waiting",
+    "step_approvals_waiting",
+    "runs_active",
+    "needs_new_responsible",
+    "live_sessions",
+    "latest_status"
+   ],
+   "additionalProperties": false,
+   "description": "The overview a lead reads (R31.7, R58.9); counts cover what the reader may see"
+  },
+  "ChangeWarning": {
+   "type": "object",
+   "properties": {
+    "code": {
+     "type": "string",
+     "enum": [
+      "over_capacity",
+      "over_wip_limit",
+      "due_after_milestone",
+      "person_away"
+     ]
+    },
+    "text": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "Fixed words, such as \"Ben Ortiz has 6 of 5.\" or \"In progress is over its limit of 3.\""
+    }
+   },
+   "required": [
+    "code",
+    "text"
+   ],
+   "additionalProperties": false,
+   "description": "A warning that never refuses the change (R57.6, R59.5)"
+  },
+  "MilestoneRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^mst_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mst_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "due_date": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "open",
+      "done",
+      "canceled"
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "name",
+    "state"
+   ],
+   "additionalProperties": false
+  },
+  "DistributionUnit": {
+   "type": "object",
+   "properties": {
+    "unit": {
+     "$ref": "#/$defs/WorkUnit"
+    },
+    "current": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AssigneeRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "proposed": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AssigneeRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "null when the unit stays as it is"
+    },
+    "why": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "Fixed words: \"has research; free capacity 3\", \"No available agent has code: Raj Mehta is away until Jan 6.\", \"Ben Ortiz is working on it.\""
+    },
+    "offered": {
+     "type": "boolean",
+     "description": "False for work the preview never changes (started, in review, under a lock)"
+    },
+    "candidates": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "holder": {
+        "$ref": "#/$defs/AssigneeRef"
+       },
+       "free_capacity": {
+        "type": "integer",
+        "description": "Capacity minus load; for an agent the lower of its own and its person's (H4)"
+       },
+       "load": {
+        "$ref": "#/$defs/Load"
+       }
+      },
+      "required": [
+       "holder",
+       "free_capacity",
+       "load"
+      ],
+      "additionalProperties": false
+     },
+     "maxItems": 20,
+     "description": "Who may take it, in the order R55.3 gives; for by hand the eligible people and agents"
+    }
+   },
+   "required": [
+    "unit",
+    "current",
+    "proposed",
+    "why",
+    "offered",
+    "candidates"
+   ],
+   "additionalProperties": false
+  },
+  "PlanWork": {
+   "type": "object",
+   "properties": {
+    "plan": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^P-[0-9a-z]{11,13}$",
+       "examples": [
+        "P-ii8hy6i0cnzb"
+       ]
+      },
+      "title": {
+       "type": "string"
+      },
+      "owner": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MemberRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "owner_active": {
+       "type": "boolean"
+      },
+      "open_to_take": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "id",
+      "title",
+      "owner",
+      "owner_active",
+      "open_to_take"
+     ],
+     "additionalProperties": false
+    },
+    "units": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkUnit"
+     },
+     "description": "Every item and step of the plan in rank order (items by their rank, each item's run steps after it by number), then by id"
+    },
+    "runs": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "totals": {
+     "type": "object",
+     "properties": {
+      "by_state": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer"
+       }
+      },
+      "unassigned": {
+       "type": "integer"
+      },
+      "overdue": {
+       "type": "integer"
+      },
+      "blocked": {
+       "type": "integer"
+      },
+      "take_requests_waiting": {
+       "type": "integer"
+      },
+      "load": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "person": {
+          "$ref": "#/$defs/MemberRef"
+         },
+         "load": {
+          "$ref": "#/$defs/Load"
+         }
+        },
+        "required": [
+         "person",
+         "load"
+        ],
+        "additionalProperties": false
+       },
+       "description": "Each responsible person, in name order (never by load, R36.2)"
+      }
+     },
+     "required": [
+      "by_state",
+      "unassigned",
+      "overdue",
+      "blocked",
+      "take_requests_waiting",
+      "load"
+     ],
+     "additionalProperties": false
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Opaque cursor of the next page; null on the last page"
+    }
+   },
+   "required": [
+    "plan",
+    "units",
+    "runs",
+    "totals",
+    "next_cursor"
+   ],
+   "additionalProperties": false,
+   "description": "A plan's Who does what (R26.10); totals cover the whole plan, units the page"
+  },
+  "AssigneeRef": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "person",
+      "team",
+      "agent",
+      "lane"
+     ]
+    },
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The person: for kind person the person, for an agent or a lane the agent's person, named first in every answer (R46.5); null for a team"
+    },
+    "team": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/TeamRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "agent": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AgentRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The agent, with its person in agent.member; for a lane, the agent of the lane's session"
+    },
+    "lane": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^lan_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "lan_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "label": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "label"
+     ],
+     "additionalProperties": false
+    },
+    "away_until": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date",
+     "description": "The last day of the person's current away period, only to readers who share a team or a project with them (R59.7, D152)"
+    }
+   },
+   "required": [
+    "kind",
+    "member",
+    "team",
+    "agent"
+   ],
+   "additionalProperties": false,
+   "description": "Who holds a role on a work item or a step (ADR 0044): one person, one team, one agent with its person, or a lane of a session (responsible of a step only)"
+  },
+  "Board": {
+   "type": "object",
+   "properties": {
+    "scope": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "project",
+        "initiative",
+        "plan",
+        "team",
+        "mine"
+       ]
+      },
+      "id": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "description": "The prj_, ini_, team_ id or plan P- id; null for mine"
+      },
+      "label": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "id",
+      "label"
+     ],
+     "additionalProperties": false
+    },
+    "by": {
+     "type": "string",
+     "enum": [
+      "none",
+      "person",
+      "agent",
+      "team",
+      "plan",
+      "milestone",
+      "priority"
+     ]
+    },
+    "columns": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/BoardColumn"
+     },
+     "description": "In state order backlog, ready, in_progress, blocked, in_review, done, canceled, without the hidden ones (R57.2)"
+    },
+    "lanes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/BoardLane"
+     },
+     "description": "Unassigned first, then a lane per team for work assigned to a team, then the rest by name (R57.3); one lane with key all when by is none"
+    },
+    "read_only": {
+     "type": "boolean"
+    },
+    "read_only_reason": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "archived_project",
+      "as_of",
+      "viewer",
+      null
+     ]
+    },
+    "lane_moves": {
+     "type": "boolean",
+     "description": "True when cards move between lanes (by person, agent or team); lanes by plan, milestone or priority only group in v1 (H5)"
+    },
+    "generated_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "scope",
+    "by",
+    "columns",
+    "lanes",
+    "read_only",
+    "lane_moves",
+    "generated_at"
+   ],
+   "additionalProperties": false,
+   "description": "A work board (R57, ADR 0045); every count and card covers only items the reader may see"
+  },
+  "DistributionResult": {
+   "type": "object",
+   "properties": {
+    "distribution": {
+     "type": "string",
+     "pattern": "^dst_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "dst_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "applied": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "units": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkUnit"
+     }
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ChangeWarning"
+     }
+    }
+   },
+   "required": [
+    "distribution",
+    "applied",
+    "units",
+    "warnings"
+   ],
+   "additionalProperties": false
+  },
+  "WorkPlace": {
+   "type": "object",
+   "properties": {
+    "source": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "git",
+        "documents",
+        "folder",
+        "dataset",
+        "corpus",
+        "uri"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "kind",
+      "name"
+     ],
+     "additionalProperties": false
+    },
+    "part": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "folder",
+        "document",
+        "section",
+        "dataset",
+        "partition",
+        "path",
+        "branch",
+        "other"
+       ]
+      },
+      "label": {
+       "type": "string",
+       "maxLength": 300,
+       "description": "As people read it: \"Market sizing/Germany\", \"sales.orders\", \"reports/2026/\", \"main\""
+      }
+     },
+     "required": [
+      "kind",
+      "label"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "source",
+    "part"
+   ],
+   "additionalProperties": false,
+   "description": "Where a session works (ADR 0044): a source and a part of it, either null; a git branch is one kind of part"
+  },
+  "Load": {
+   "type": "object",
+   "properties": {
+    "open": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Open items (ready, in progress, blocked, in review) and steps (pending, running, blocked, unverified) they or their agents are responsible for"
+    },
+    "capacity": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 50
+    },
+    "remaining_estimate_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    }
+   },
+   "required": [
+    "open",
+    "capacity"
+   ],
+   "additionalProperties": false,
+   "description": "Shown as \"3 of 5\" (R59.6): counts only projects the reader may see, never measured time, never a ranking (D21, D152)"
+  },
+  "BoardLane": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "description": "unassigned, all, or the lane's id (mbr_, agt_, team_, P-, mst_ or a priority)"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "all",
+      "unassigned",
+      "person",
+      "agent",
+      "team",
+      "plan",
+      "milestone",
+      "priority"
+     ]
+    },
+    "label": {
+     "type": "string"
+    },
+    "holder": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AssigneeRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "load": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Load"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "A person's or an agent's lane only"
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/BoardCell"
+     }
+    }
+   },
+   "required": [
+    "key",
+    "kind",
+    "label",
+    "cells"
+   ],
+   "additionalProperties": false
+  },
+  "WorkUnitPage": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkUnit"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Opaque cursor of the next page; null on the last page"
+    }
+   },
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "TakeResult": {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "type": "string",
+     "enum": [
+      "taken",
+      "requested"
+     ],
+     "description": "taken when R56.1 allows taking at once, requested when a take request opened (R56.3)"
+    },
+    "unit": {
+     "$ref": "#/$defs/WorkUnit"
+    },
+    "request": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Request"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "decider": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "passed_over": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "member": {
+        "$ref": "#/$defs/MemberRef"
+       },
+       "reason": {
+        "type": "string",
+        "enum": [
+         "away",
+         "no_role"
+        ]
+       },
+       "until": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "format": "date"
+       }
+      },
+      "required": [
+       "member",
+       "reason"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Deciders skipped, as \"Cara Diaz has your request. Lea Park is away until Jan 5.\" says"
+    },
+    "warnings": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ChangeWarning"
+     }
+    }
+   },
+   "required": [
+    "outcome",
+    "unit",
+    "request",
+    "decider",
+    "passed_over",
+    "warnings"
+   ],
+   "additionalProperties": false
+  },
+  "BoardColumn": {
+   "type": "object",
+   "properties": {
+    "state": {
+     "type": "string",
+     "enum": [
+      "backlog",
+      "ready",
+      "in_progress",
+      "blocked",
+      "in_review",
+      "done",
+      "canceled"
+     ]
+    },
+    "label": {
+     "type": "string"
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "limit": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "maximum": 999
+    },
+    "over_limit": {
+     "type": "boolean",
+     "description": "Shown as \"4 of 3\" with a warning in text and an icon (R57.6)"
+    }
+   },
+   "required": [
+    "state",
+    "label",
+    "count",
+    "limit",
+    "over_limit"
+   ],
+   "additionalProperties": false
+  },
+  "BoardCard": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+     "examples": [
+      "DOC-ihu5cyodam75"
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "backlog",
+      "ready",
+      "in_progress",
+      "blocked",
+      "in_review",
+      "done",
+      "canceled"
+     ]
+    },
+    "responsible": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AssigneeRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "lock_holder": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The lock holder when it is not the responsible's person"
+    },
+    "priority": {
+     "type": "string",
+     "enum": [
+      "high",
+      "normal",
+      "low"
+     ]
+    },
+    "due_date": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date"
+    },
+    "overdue": {
+     "type": "boolean",
+     "description": "Past 00:00 of the day after the due date in the project's time zone (R58.7)"
+    },
+    "due_after_milestone": {
+     "type": "boolean"
+    },
+    "blocked_by": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,3}-[0-9a-z]{11,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     }
+    },
+    "milestone": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MilestoneRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "plan": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^P-[0-9a-z]{11,13}$",
+       "examples": [
+        "P-ii8hy6i0cnzb"
+       ]
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "title"
+     ],
+     "additionalProperties": false
+    },
+    "labels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 3
+    },
+    "more_labels": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "steps": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "done": {
+       "type": "integer"
+      },
+      "counted": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "done",
+      "counted"
+     ],
+     "additionalProperties": false,
+     "description": "For an item with a run, its steps done of counted"
+    },
+    "marks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ResultMark"
+     }
+    },
+    "take_requested": {
+     "type": "boolean",
+     "description": "The reader has an open take request for it"
+    },
+    "rank": {
+     "type": "string",
+     "description": "The shared order within its column (D150)"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "moves": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "event": {
+        "type": "string",
+        "enum": [
+         "refine",
+         "defer",
+         "start",
+         "release",
+         "block",
+         "unblock",
+         "submit",
+         "request_changes",
+         "done",
+         "cancel",
+         "reopen"
+        ]
+       },
+       "to": {
+        "type": "string",
+        "enum": [
+         "backlog",
+         "ready",
+         "in_progress",
+         "blocked",
+         "in_review",
+         "done",
+         "canceled"
+        ]
+       },
+       "needs_reason": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "event",
+       "to",
+       "needs_reason"
+      ],
+      "additionalProperties": false
+     },
+     "description": "The column moves the reader may make now (R57.7, R57.9); empty on a read-only board"
+    }
+   },
+   "required": [
+    "id",
+    "title",
+    "type",
+    "state",
+    "responsible",
+    "priority",
+    "overdue",
+    "labels",
+    "more_labels",
+    "marks",
+    "take_requested",
+    "rank",
+    "version",
+    "moves"
+   ],
+   "additionalProperties": false
+  },
+  "Availability": {
+   "type": "object",
+   "properties": {
+    "away": {
+     "type": "boolean"
+    },
+    "until": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date",
+     "description": "The last day of the current away period"
+    },
+    "next": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "starts_on": {
+       "type": "string",
+       "format": "date"
+      },
+      "ends_on": {
+       "type": "string",
+       "format": "date"
+      }
+     },
+     "required": [
+      "starts_on",
+      "ends_on"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "away",
+    "until",
+    "next"
+   ],
+   "additionalProperties": false,
+   "description": "Only to readers who share a team or a project with the person (R59.7, D152); notes never here"
+  },
+  "WorkUnit": {
+   "type": "object",
+   "properties": {
+    "unit": {
+     "type": "string",
+     "description": "item:<id> or step:<stp_ id>"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "item",
+      "step"
+     ]
+    },
+    "id": {
+     "type": "string",
+     "description": "The item's id or the step's stp_ id"
+    },
+    "title": {
+     "type": "string",
+     "description": "The item's title, or the step's name"
+    },
+    "run": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "plan": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^P-[0-9a-z]{11,13}$",
+     "examples": [
+      "P-ii8hy6i0cnzb"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "description": "The item's or the step's state"
+    },
+    "responsible": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AssigneeRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "accountable": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "consulted": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeRef"
+     }
+    },
+    "informed": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AssigneeRef"
+     }
+    },
+    "due_date": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date"
+    },
+    "overdue": {
+     "type": "boolean"
+    },
+    "milestone": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MilestoneRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "capability": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "estimate_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "take_requests_open": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "unit",
+    "kind",
+    "id",
+    "title",
+    "state",
+    "responsible",
+    "accountable",
+    "consulted",
+    "informed",
+    "overdue",
+    "take_requests_open",
+    "version"
+   ],
+   "additionalProperties": false,
+   "description": "One item or step with its roles (R26.10, R54.2); the person first on every agent (R46.5)"
+  },
+  "BoardCell": {
+   "type": "object",
+   "properties": {
+    "state": {
+     "type": "string",
+     "enum": [
+      "backlog",
+      "ready",
+      "in_progress",
+      "blocked",
+      "in_review",
+      "done",
+      "canceled"
+     ]
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "lane_limit": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "maximum": 999
+    },
+    "over_limit": {
+     "type": "boolean"
+    },
+    "cards": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/BoardCard"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "For listBoardCards with the same filters, lane and state"
+    }
+   },
+   "required": [
+    "state",
+    "count",
+    "over_limit",
+    "cards",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "Milestone": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^mst_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mst_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
+       "examples": [
+        "acme/market-study-eu"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "key"
+     ],
+     "additionalProperties": false
+    },
+    "name": {
+     "type": "string"
+    },
+    "description": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "due_date": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "open",
+      "done",
+      "canceled"
+     ]
+    },
+    "items_done": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "items_total": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "open_by_state": {
+     "type": "object",
+     "properties": {
+      "backlog": {
+       "type": "integer"
+      },
+      "ready": {
+       "type": "integer"
+      },
+      "in_progress": {
+       "type": "integer"
+      },
+      "blocked": {
+       "type": "integer"
+      },
+      "in_review": {
+       "type": "integer"
+      }
+     },
+     "additionalProperties": false
+    },
+    "overdue_items": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "closed_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "project",
+    "name",
+    "state",
+    "items_done",
+    "items_total",
+    "open_by_state",
+    "overdue_items",
+    "created_at",
+    "version"
+   ],
+   "additionalProperties": false,
+   "description": "A project's milestone (R58.5, D142); counts cover the items the reader may see"
   }
  }
 }

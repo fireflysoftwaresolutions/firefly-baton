@@ -226,6 +226,88 @@ unreachable.
 
 **Watched edit**: A save, creation, rename or deletion `baton watch` observed, with the evidence that attributed it.
 
+## Who does what
+
+**Plan's work**: The **Work items** a plan holds and the **Progress runs** started for it; an item belongs to at most
+one plan. The plan's body stays narrative.
+_Avoid_: plan items, linked items (a link is a reference, not membership)
+
+**Plan owner**: The one member who answers for a plan and changes its work and settings.
+_Avoid_: author (who wrote a revision)
+
+**Responsible**: Who does a work item or a step: one person, one team until someone takes it, one agent with its
+person, or a lane of a session; or nobody. The API's `assignee`.
+_Avoid_: owner, doer
+
+**Accountable**: The one person who answers for a work item or a step, is told when it moves, and decides take
+requests. Never a team or an agent, and never the right to approve.
+_Avoid_: approver (an approval follows the step's definition), owner
+
+**Consulted**, **Informed**: People, teams or agents asked for input, or told of changes; neither ever blocks a
+change. An item's informed people are its watchers.
+
+**Assignment change**: Any change of the responsible, accountable, consulted or informed of one unit, by any path,
+under one rule.
+_Avoid_: reassignment (only a replacement), delegation (one kind of assignment change)
+
+**Hand back**: The responsible setting their own work back to unassigned, with a reason.
+_Avoid_: decline, unassign (too vague about who did it)
+
+**Distribution**: Proposing, then applying as one change set, who takes each unassigned unit of a plan, by hand, by
+capability, by availability and load.
+_Avoid_: auto-assign, allocation
+
+**Distribution preview**: A distribution's proposals at one journal position, with the digest of what they read;
+it changes nothing.
+
+**Take request**: A request of kind take: someone asks to become responsible for one unit, and its decider accepts or
+declines.
+_Avoid_: claim (a claim is on a part of the work), pick-up request
+
+**Decider**: Who answers a take request: the unit's accountable, else the plan's owner, else a maintainer.
+
+**Open to take**: A plan setting under which its unassigned work is taken at once, with no request.
+
+**Person required**: The refusal an agent gets for a change to another person's work that only the person may make.
+
+**Capacity**: How many open items and steps a person, or an agent within its person's, takes on at once.
+
+**Load**: The open items and steps a person or their agents are responsible for, counted in the projects the reader
+may see; never measured time.
+_Avoid_: utilization, workload score
+
+**Away period**: Calendar days in a person's time zone when no work is proposed to them or their agents.
+_Avoid_: leave, vacation (the reason is the person's)
+
+## The board, projects and teams
+
+**Work board**: A view of work items as cards, in columns that are the item states, for one scope.
+_Avoid_: kanban, the board (that is the live board of sessions and claims)
+
+**Live board**: The view of live sessions, claims and handoffs, in the console and the MCP App.
+
+**Card**: One work item on a work board.
+
+**Swimlane**: A row of a work board: per person, agent, team, plan, milestone or priority. Lanes by person, agent or
+team move work; the others only group it in v1.
+_Avoid_: lane (a **Lane** is a sub-agent)
+
+**Rank**: The shared order of cards within a column.
+_Avoid_: priority (a field), position
+
+**WIP limit**: The number of cards a column, or a lane in it, should hold; going over warns and never refuses.
+
+**Milestone**: A named, dated goal of one project that items and plans count toward.
+_Avoid_: release, sprint, iteration
+
+**Project time zone**: The zone in which a project's due dates fall due.
+
+**Team lead**: A member who manages a team's membership and settings and is a maintainer of its projects.
+
+**Place**: Where a session works: a source and a part of it (a folder, a document's section, a dataset, a repository
+path or branch).
+_Avoid_: branch, repository, working directory (each is only one kind of place)
+
 ## Time
 
 **Journal position**: The place of a committed change in the order of all changes of the deployment; every answer
@@ -241,6 +323,11 @@ _Avoid_: snapshot, history view
 so the state can be checked against it.
 
 ## Changelog
+
+### 2026-12-21: who does what, the board, projects and teams
+
+- **Added:** [Who does what](#who-does-what) and [The board, projects and teams](#the-board-projects-and-teams)
+  (ADR 0044, ADR 0045), and **Place**, a source and a part of it, replacing the branch as where a session works.
 
 ### 2026-12-21: approvals and view marks
 
