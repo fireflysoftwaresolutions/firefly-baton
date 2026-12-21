@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Design system · baton console</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+<style>
+/* The gallery page only: a reading column of sections, each with its specimens on a stage. */
+.gal{max-width:calc(var(--layout-content-max) + 2 * var(--margin));margin:0 auto;padding:var(--space-8) var(--margin) var(--space-16)}
+.gal-head{display:flex;align-items:center;gap:var(--space-4);flex-wrap:wrap;margin-bottom:var(--space-8)}
+.gal-head img{height:28px}
+.gal-head .dark{display:none}
+:root[data-theme="dark"] .gal-head .light{display:none}
+:root[data-theme="dark"] .gal-head .dark{display:block}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .gal-head .light{display:none}:root:not([data-theme="light"]) .gal-head .dark{display:block}}
+.toc{display:flex;flex-wrap:wrap;gap:var(--space-1) var(--space-4);margin-bottom:var(--space-12);font:var(--type-body)}
+.sec{display:grid;gap:var(--space-4);margin-top:var(--space-12)}
+.sec > h2{font:var(--type-page);letter-spacing:var(--tracking-title)}
+.sec > p{color:var(--muted);max-width:60ch}
+.stage{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-6);padding:var(--space-6) 0 0;border-top:1px solid var(--line);min-width:0}
+.stage h3.lbl{font:var(--type-label);color:var(--muted)}
+.ex{display:grid;gap:var(--space-2);min-width:0}
+.ex-row{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:center;min-width:0}
+.types li{display:grid;grid-template-columns:7rem minmax(0,1fr);gap:var(--space-4);align-items:baseline;padding:var(--space-2) 0;border-top:1px solid var(--line)}
+.types li:first-child{border-top:0}
+.types .role{font:var(--type-label);color:var(--muted)}
+.spaces li{display:grid;grid-template-columns:5rem 3rem minmax(0,1fr);gap:var(--space-4);align-items:center;padding:var(--space-1) 0}
+.spaces .bar{height:12px;background:var(--accent-edge);border-radius:var(--radius-xs)}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:var(--space-3)}
+.sw{display:grid;gap:var(--space-1)}
+.sw .chipcolor{height:48px;border-radius:var(--radius-sm);border:1px solid var(--line)}
+.sw b{font:var(--type-label)}
+.sw span{font:var(--type-caption);color:var(--muted)}
+.demo-grid{display:grid;grid-template-columns:repeat(var(--layout-columns),minmax(0,1fr));gap:var(--gutter)}
+.demo-grid span{height:48px;border-radius:var(--radius-xs);background:color-mix(in oklab,var(--accent) 22%,transparent);display:grid;place-items:center;font:var(--type-label);color:var(--text)}
+@media (max-width:1099px){.demo-grid{grid-template-columns:repeat(var(--layout-columns-tablet),minmax(0,1fr))}.demo-grid span:nth-child(n+9){display:none}}
+@media (max-width:759px){.demo-grid{grid-template-columns:repeat(var(--layout-columns-phone),minmax(0,1fr))}.demo-grid span:nth-child(n+5){display:none}}
+.mini-side{position:static;height:auto;width:var(--layout-sidebar);border:1px solid var(--line);border-radius:var(--radius-md)}
+.mini-side[data-rail]{width:var(--layout-sidebar-collapsed)}
+.navs{display:flex;gap:var(--space-6);align-items:flex-start;flex-wrap:wrap}
+.elev{display:grid;grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:var(--space-6)}
+.elev div{height:80px;border-radius:var(--radius-md);background:var(--raised);border:1px solid var(--line);display:grid;place-items:center;font:var(--type-label)}
+.spec-table{width:100%;border-collapse:collapse;font:var(--type-body)}
+.spec-table th{font:var(--type-label);color:var(--muted);text-align:left;padding:var(--space-2) var(--space-3);border-bottom:1px solid var(--border)}
+.spec-table td{padding:var(--space-2) var(--space-3);border-bottom:1px solid var(--line)}
+.stage .toast{max-width:28rem}
+.stage .sheet-static{width:min(var(--layout-sheet),100%);border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--raised);overflow:hidden;box-shadow:var(--shadow-3)}
+.stage .dlg-static{max-width:34rem;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--raised);box-shadow:var(--shadow-3)}
+.stage .pal-static{position:static;display:grid;width:min(40rem,100%);margin:0;max-height:none}
+.cols-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-6);align-items:start}
+@media (max-width:1099px){.cols-2{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:759px){.gal{padding:var(--space-6) var(--margin) var(--space-16)}.stage{padding:var(--space-4)}.mini-side{width:100%}}
+</style>
+</head>
+<body data-project="eu-fee-launch">
+<script src="icons.js"></script>
+<main class="gal" id="main">
+  <header class="gal-head">
+    <img class="light" src="../../../brand/logos/firefly-baton-compact-color.svg" alt="firefly baton"><img class="dark" src="../../../brand/logos/firefly-baton-compact-reversed.svg" alt="firefly baton">
+    <div class="titles" style="flex:1;min-width:16rem"><h1 style="font:var(--type-page)">Design system</h1><p class="context">Every part of the console in its states. The rules are in DESIGN.md.</p></div>
+    <a class="btn" href="board.html">See it on the board</a>
+  </header>
+  <nav class="toc" aria-label="Sections">
+    <a href="#type">Type</a><a href="#space">Spacing</a><a href="#color">Color</a><a href="#layout">Layout</a><a href="#nav">Navigation</a><a href="#head">Page header</a><a href="#buttons">Buttons and fields</a><a href="#people">People and agents</a><a href="#chips">Chips and claims</a><a href="#cards">Cards</a><a href="#rows">Rows</a><a href="#overlays">Overlays</a><a href="#board">Work board</a><a href="#planning">Planning</a><a href="#pages">Team and project pages</a><a href="#states">States</a>
+  </nav>
+
+  <!-- ===================================================== foundations -->
+  <section class="sec" id="type" aria-labelledby="type-t">
+    <h2 id="type-t">Type</h2>
+    <p>Manrope in two weights, five sizes. Each style has one job; mono is only for keys people type or copy.</p>
+    <div class="stage">
+      <ul class="types">
+        <li><span class="role">page 20/28</span><span style="font:var(--type-page);letter-spacing:var(--tracking-title)">EU fee launch</span></li>
+        <li><span class="role">title 16/24</span><span style="font:var(--type-title)">Ben waits for 3 Fees by country</span></li>
+        <li><span class="role">reading 16/26</span><span style="font:var(--type-reading)">Card-not-present payments in Germany cost small merchants 1.4% plus €0.25 per transaction.</span></li>
+        <li><span class="role">strong 14/20</span><span style="font:var(--type-strong)">Claude Cowork for Lea Park</span></li>
+        <li><span class="role">body 14/20</span><span style="font:var(--type-body)">Drafting the section on fees by country</span></li>
+        <li><span class="role">label 12/16</span><span style="font:var(--type-label)">Working in</span></li>
+        <li><span class="role">caption 12/16</span><span style="font:var(--type-caption);color:var(--muted)">Ana Ruiz, EU fee benchmarks, due 17:00</span></li>
+        <li><span class="role">code 13/20</span><span class="key">sales.orders</span></li>
+        <li><span class="role">display 28/36</span><span style="font:var(--type-display);letter-spacing:var(--tracking-display)">Sign in to Acme</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec" id="space" aria-labelledby="space-t">
+    <h2 id="space-t">Spacing</h2>
+    <p>One scale. Small inside a group, larger between groups; nothing off the scale.</p>
+    <div class="stage">
+      <ul class="spaces">
+        <li><span class="key">space-1</span><span>4</span><span class="bar" style="width:4px"></span></li>
+        <li><span class="key">space-2</span><span>8</span><span class="bar" style="width:8px"></span></li>
+        <li><span class="key">space-3</span><span>12</span><span class="bar" style="width:12px"></span></li>
+        <li><span class="key">space-4</span><span>16</span><span class="bar" style="width:16px"></span></li>
+        <li><span class="key">space-6</span><span>24</span><span class="bar" style="width:24px"></span></li>
+        <li><span class="key">space-8</span><span>32</span><span class="bar" style="width:32px"></span></li>
+        <li><span class="key">space-12</span><span>48</span><span class="bar" style="width:48px"></span></li>
+        <li><span class="key">space-16</span><span>64</span><span class="bar" style="width:64px"></span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec" id="color" aria-labelledby="color-t">
+    <h2 id="color-t">Color</h2>
+    <p>Neutrals carry the page. Amber is the one accent: the holder of a claim and the page’s one primary action. State hues come with a label, an icon and a border.</p>
+    <div class="stage">
+      <div class="swatches">
+        <div class="sw"><span class="chipcolor" style="background:var(--canvas)"></span><b>canvas</b><span>The page behind cards</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--surface)"></span><b>surface</b><span>Cards, rows, the header</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--sunken)"></span><b>sunken</b><span>Sidebar, board columns, stages</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--selected)"></span><b>selected</b><span>The current item, a chosen row</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--text)"></span><b>text</b><span>Everything you read</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--muted)"></span><b>muted</b><span>Meta lines, column heads</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--line)"></span><b>line</b><span>Card edges, dividers</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--field-border)"></span><b>fieldBorder</b><span>Buttons and fields, 3:1</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--accent);border-color:var(--accent-edge)"></span><b>accent</b><span>Holder and primary action only</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--focus)"></span><b>focus</b><span>The focus ring</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--request-open-bg);border:1px dashed var(--request-open-edge)"></span><b>violet</b><span>Waits on a person</span></div>
+        <div class="sw"><span class="chipcolor" style="background:var(--warning-bg);border:1px solid var(--session-stale-edge)"></span><b>ochre</b><span>Needs attention</span></div>
+      </div>
+      <div class="elev"><div style="box-shadow:none">0 · pages and cards</div><div style="box-shadow:var(--shadow-1)">1 · a dragged card</div><div style="box-shadow:var(--shadow-2)">2 · popovers, toasts</div><div style="box-shadow:var(--shadow-3)">3 · sheets, dialogs</div></div>
+    </div>
+  </section>
+
+  <section class="sec" id="layout" aria-labelledby="layout-t">
+    <h2 id="layout-t">Layout</h2>
+    <p>Twelve columns with 24 px gutters from 1100 px, eight below, four on a phone. Page margins 32, 24 and 16 px.</p>
+    <div class="stage">
+      <div class="demo-grid" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>
+      <table class="spec-table">
+        <caption class="vh">Breakpoints</caption>
+        <thead><tr><th scope="col">Width</th><th scope="col">Sidebar</th><th scope="col">Columns</th><th scope="col">Details</th></tr></thead>
+        <tbody>
+          <tr><td>1440 to 1920 and up</td><td>240 px, open</td><td>12, content to 1600 px</td><td>Side sheet beside the list</td></tr>
+          <tr><td>1100 to 1439</td><td>240 px, open</td><td>12</td><td>Side sheet beside the list</td></tr>
+          <tr><td>760 to 1099</td><td>64 px rail</td><td>8</td><td>Side sheet over the list</td></tr>
+          <tr><td>390 to 759</td><td>Menu button</td><td>4</td><td>Full screen sheet</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ===================================================== navigation and page header -->
+  <section class="sec" id="nav" aria-labelledby="nav-t">
+    <h2 id="nav-t">Navigation</h2>
+    <p>Three groups in the order of a working day. Project and organization groups collapse; the rail keeps every item as an icon with its name.</p>
+    <div class="stage navs">
+      <nav class="side mini-side" aria-label="Sidebar, open">
+        <section class="nav-group"><h2 class="nav-head"><span class="nav-label">Now</span></h2><ul class="nav-list"><li><a href="#nav" aria-current="page"><svg class="i i-20" aria-hidden="true"><use href="#i-radio"/></svg><span class="nav-label">Board</span></a></li><li><a href="#nav"><svg class="i i-20" aria-hidden="true"><use href="#i-inbox"/></svg><span class="nav-label">Inbox</span><span class="count">5</span></a></li></ul></section>
+        <section class="nav-group"><h2><button class="nav-head" type="button" aria-expanded="true"><span class="nav-label">EU fee launch</span><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button></h2><ul class="nav-list"><li><a href="#nav"><svg class="i i-20" aria-hidden="true"><use href="#i-folder-kanban"/></svg><span class="nav-label">Overview</span></a></li><li><a href="#nav"><svg class="i i-20" aria-hidden="true"><use href="#i-folder-tree"/></svg><span class="nav-label">Claims map</span></a></li><li><a href="#nav"><svg class="i i-20" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="nav-label">Work</span></a></li><li><a href="#nav"><svg class="i i-20" aria-hidden="true"><use href="#i-file-text"/></svg><span class="nav-label">Plans</span></a></li></ul></section>
+        <section class="nav-group"><h2><button class="nav-head" type="button" aria-expanded="false"><span class="nav-label">Acme</span><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg></button></h2></section>
+      </nav>
+      <nav class="side mini-side" data-rail aria-label="Sidebar as a rail">
+        <section class="nav-group"><h2 class="nav-head"><span class="nav-label">Now</span></h2><ul class="nav-list"><li><a href="#nav" aria-current="page" data-tip="Board"><svg class="i i-20" aria-hidden="true"><use href="#i-radio"/></svg><span class="nav-label">Board</span></a></li><li><a href="#nav" data-tip="Inbox"><svg class="i i-20" aria-hidden="true"><use href="#i-inbox"/></svg><span class="nav-label">Inbox</span><span class="count">5</span></a></li></ul></section>
+        <section class="nav-group"><h2 class="nav-head"><span class="nav-label">EU fee launch</span></h2><ul class="nav-list"><li><a href="#nav" data-tip="Overview"><svg class="i i-20" aria-hidden="true"><use href="#i-folder-kanban"/></svg><span class="nav-label">Overview</span></a></li><li><a href="#nav" data-tip="Claims map"><svg class="i i-20" aria-hidden="true"><use href="#i-folder-tree"/></svg><span class="nav-label">Claims map</span></a></li><li><a href="#nav" data-tip="Work"><svg class="i i-20" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="nav-label">Work</span></a></li></ul></section>
+      </nav>
+      <div class="ex" style="max-width:24rem">
+        <h3 class="lbl">Each view answers one question</h3>
+        <dl class="facts">
+          <dt>Board</dt><dd>Who and which agents work on what now?</dd>
+          <dt>Inbox</dt><dd>What waits for me?</dd>
+          <dt>Claims map</dt><dd>Who holds which part, and who waits?</dd>
+          <dt>Work</dt><dd>What is open, and who has it?</dd>
+          <dt>Plans</dt><dd>Who does which step?</dd>
+          <dt>Trace</dt><dd>Who and what made this result?</dd>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="head" aria-labelledby="head-t">
+    <h2 id="head-t">Page header</h2>
+    <p>A short title, one line of context, and at most one amber button. Controls that change the view come before it.</p>
+    <div class="stage">
+      <header class="page-head" style="margin:0">
+        <div class="titles"><p style="font:var(--type-page)">Projects</p><p class="context">12 projects in Acme, 9 active</p></div>
+        <div class="page-actions"><button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg>Filter</button><button class="btn primary" type="button"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg>New project</button></div>
+      </header>
+      <header class="page-head" style="margin:0">
+        <div class="titles"><p style="font:var(--type-page)">EU fee report</p><p class="context">Deliverable for Lea Park, due Jan 8</p></div>
+        <div class="page-actions"><button class="btn" type="button">Trace</button><button class="btn primary" type="button">Approve</button></div>
+      </header>
+    </div>
+  </section>
+
+  <!-- ===================================================== controls -->
+  <section class="sec" id="buttons" aria-labelledby="buttons-t">
+    <h2 id="buttons-t">Buttons and fields</h2>
+    <p>Named by their result. 32 px high, 44 px on touch. Amber fills at most one button per view.</p>
+    <div class="stage">
+      <div class="ex"><h3 class="lbl">Default, hover, focus, pressed, busy, disabled</h3>
+        <div class="ex-row"><button class="btn" type="button">Hand it over</button><button class="btn is-hover" type="button">Hand it over</button><button class="btn is-focus" type="button">Hand it over</button><button class="btn is-active" type="button">Hand it over</button><button class="btn" type="button" aria-busy="true" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh-cw"/></svg>Handing over…</button><button class="btn" type="button" disabled>Hand it over</button></div></div>
+      <div class="ex"><h3 class="lbl">Primary, the page’s one action</h3>
+        <div class="ex-row"><button class="btn primary" type="button">Approve the step</button><button class="btn primary is-hover" type="button">Approve the step</button><button class="btn primary is-focus" type="button">Approve the step</button><button class="btn primary" type="button" disabled>Approve the step</button></div></div>
+      <div class="ex"><h3 class="lbl">Danger, in a dialog after the consequences</h3>
+        <div class="ex-row"><button class="btn danger" type="button">Break claim</button><button class="btn danger is-hover" type="button">Break claim</button><button class="btn danger" type="button" disabled>Break claim</button></div></div>
+      <div class="ex"><h3 class="lbl">Quiet and icon only (with a name)</h3>
+        <div class="ex-row"><button class="btn quiet" type="button">Trace this session</button><button class="btn quiet is-hover" type="button">Trace this session</button><button class="btn icon" type="button" aria-label="Copy the section name" data-tip="Copy the section name"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg></button><button class="btn quiet icon" type="button" aria-label="More for Ana Ruiz" data-tip="More for Ana Ruiz"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></div></div>
+      <div class="cols-2">
+        <label class="field">Reason, shown to Ana<input type="text" value="Ben needs the fees section for the volumes table"><span class="hint">10 to 500 characters</span></label>
+        <label class="field">Reason, shown to Ana<input type="text" value="Ben" aria-invalid="true" aria-describedby="err1"><span class="error" id="err1"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg>Write at least 10 characters, so Ana knows why.</span></label>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== identity -->
+  <section class="sec" id="people" aria-labelledby="people-t">
+    <h2 id="people-t">People, agents and teams</h2>
+    <p>A person is a circle. An agent is the circle of the person it works for with a square agent badge, so every agent names its person. A team is a square.</p>
+    <div class="stage">
+      <div class="ex"><h3 class="lbl">A person, with one status mark: active, idle, stale, no live session</h3>
+        <div class="ex-row"><span class="avatar" data-status="active" role="img" aria-label="Ana Ruiz, active">AR</span><span class="avatar" data-status="idle" role="img" aria-label="Lea Park, idle">LP</span><span class="avatar" data-status="stale" role="img" aria-label="Cara Lind, stale">CL</span><span class="avatar" role="img" aria-label="Ben Okafor, no live session">BO</span><span class="avatar sm" role="img" aria-label="Ana Ruiz">AR</span></div></div>
+      <div class="ex"><h3 class="lbl">An agent: its person first, then the agent and where it runs</h3>
+        <div class="ex-row">
+          <span class="who"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="name">Ana Ruiz</span><span class="for">Claude Cowork (connector)</span></span>
+          <span class="who"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="name">Ben Okafor</span><span class="for">Codex on ben-xps</span></span>
+          <span class="who"><span class="agent-mark lg" aria-hidden="true"><span class="avatar">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="name">Lea Park</span><span class="for">Claude (connector)</span></span>
+        </div></div>
+      <div class="ex"><h3 class="lbl">A team, and a stack of who holds something</h3>
+        <div class="ex-row"><span class="who"><span class="team-mark" aria-hidden="true">PA</span><span class="name">Payments</span><span class="for">4 members</span></span><span class="who"><span class="team-mark lg" aria-hidden="true">LE</span><span class="name">Ledger</span></span><span class="marks" role="img" aria-label="Ana Ruiz, Ben Okafor and Lea Park"><span class="avatar sm">AR</span><span class="avatar sm">BO</span><span class="avatar sm">LP</span></span></div></div>
+      <div class="ex"><h3 class="lbl">A session’s state, never by color alone</h3>
+        <div class="ex-row"><span class="who"><span class="mark active" aria-hidden="true"></span>Active</span><span class="who"><span class="mark idle" aria-hidden="true"></span>Idle</span><span class="who"><span class="mark stale" aria-hidden="true"></span>Stale</span><span class="who"><span class="mark ended" aria-hidden="true"></span>Ended</span></div></div>
+    </div>
+  </section>
+
+  <section class="sec" id="chips" aria-labelledby="chips-t">
+    <h2 id="chips-t">Chips and claim pills</h2>
+    <p>A chip carries a label and an icon, nothing more. The details are one click away, in a popover. The claim pill is the baton: its fill is the mode, amber for the holder.</p>
+    <div class="stage">
+      <div class="ex"><h3 class="lbl">Claims of every kind, in every mode</h3>
+        <div class="chips">
+          <button class="pill m-exclusive" type="button" popovertarget="g-pop-claim" aria-label="3 Fees by country, section of EU fee report.docx, exclusive, held by Lea Park"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></button>
+          <button class="pill m-shared" type="button"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span class="lbl">Summary!B2:D40</span></button>
+          <button class="pill m-intent" type="button"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl">EU summary slide</span></button>
+          <button class="pill m-waiting" type="button"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl key">sales.orders</span></button>
+          <button class="pill m-parked" type="button"><svg class="i" aria-hidden="true"><use href="#i-handshake"/></svg><span class="lbl key">question:eu-fees-de</span></button>
+          <button class="pill m-conflict" type="button"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span class="lbl">drafts/de-interviews.md</span></button>
+          <button class="pill m-expired" type="button"><svg class="i" aria-hidden="true"><use href="#i-timer-off"/></svg><span class="lbl key">src/fees/caps/**</span></button>
+          <button class="pill more" type="button" aria-label="2 more claims"><span class="lbl">+2</span></button>
+        </div></div>
+      <div class="ex"><h3 class="lbl">A long name is cut; hover or focus shows it whole</h3>
+        <div class="ex-row"><button class="pill m-exclusive" type="button" style="max-width:14rem"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Market sizing/Europe/Spain and Portugal</span></button><span class="tip static" role="tooltip">EU fee study.docx › Market sizing/Europe/Spain and Portugal</span></div></div>
+      <div class="ex"><h3 class="lbl">State chips: work, results and marks</h3>
+        <div class="chips"><span class="chip t-ready"><svg class="i" aria-hidden="true"><use href="#i-circle"/></svg><span>Ready</span></span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>In progress</span></span><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg><span>In review</span></span><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Done</span></span><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span>Passed</span></span><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg><span>Source changed</span></span><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg><span>Input changed</span></span><span class="chip q-open"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span>Requested</span></span></div></div>
+      <div class="ex"><h3 class="lbl">The popover a pill opens</h3>
+        <div class="pop static" role="group" aria-label="Claim details, example">
+          <header><svg class="i i-20" aria-hidden="true"><use href="#i-file-type"/></svg><div class="t"><h3>3 Fees by country</h3><p class="meta">Section of EU fee report.docx, in the library Pricing</p></div></header>
+          <dl class="facts"><dt>Claim</dt><dd><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Exclusive</span></span> advisory</dd><dt>Held by</dt><dd>Lea Park, with Claude Cowork</dd><dt>Until</dt><dd>11:41 (in 59 min)</dd><dt>Waiting</dt><dd>Ben Okafor, 1st, since 10:31</dd></dl>
+          <footer><button class="btn" type="button">Open in the claims map</button></footer>
+        </div></div>
+    </div>
+  </section>
+  <div id="g-pop-claim" class="pop" popover role="dialog" aria-labelledby="g-pop-claim-t">
+    <header><svg class="i i-20" aria-hidden="true"><use href="#i-file-type"/></svg><div class="t"><h3 id="g-pop-claim-t">3 Fees by country</h3><p class="meta">Section of EU fee report.docx</p></div></header>
+    <dl class="facts"><dt>Held by</dt><dd>Lea Park, with Claude Cowork</dd><dt>Waiting</dt><dd>Ben Okafor, 1st</dd></dl>
+  </div>
+
+  <!-- ===================================================== cards -->
+  <section class="sec" id="cards" aria-labelledby="cards-t">
+    <h2 id="cards-t">Cards</h2>
+    <p>Header with a title and one meta line, a body, one footer row of actions. Never a card inside a card: inside, use space and a line.</p>
+    <div class="stage">
+      <h3 class="lbl">Action cards in a queue: titles, bodies and actions line up</h3>
+      <div class="grid queue">
+        <article class="card span-4" aria-labelledby="gc1"><header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg></span><div class="t"><h3 id="gc1">Ben waits for 3 Fees by country</h3><p class="meta">Ben Okafor, 1st in line since 10:31</p></div></header><div class="chips"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></span></div><footer><button class="btn" type="button">Hand it over</button></footer></article>
+        <article class="card span-4" aria-labelledby="gc2"><header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-hand"/></svg></span><div class="t"><h3 id="gc2">Ben asks to take step 4, volumes</h3><p class="meta">Plan EU fee launch, you own it</p></div></header><p class="clamp-2">“I have the v13 numbers ready and Ana is out until Thursday.”</p><footer><button class="btn" type="button">Accept</button><button class="btn quiet" type="button">Decline…</button></footer></article>
+        <article class="card span-4" aria-labelledby="gc3"><header><span class="kind"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg></span><div class="t"><h3 id="gc3">EU fee report</h3><p class="meta">Deliverable for Lea Park, due Jan 8</p></div></header><div class="chips"><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg><span>Source changed</span></span></div><footer><a class="btn" href="item-research.html?state=deliverable">Open</a></footer></article>
+      </div>
+      <h3 class="lbl">A person card: one row per agent session</h3>
+      <div class="sessions">
+        <article class="card list person" aria-labelledby="gp1">
+          <header><span class="avatar" data-status="active" aria-hidden="true">LP</span><div class="t"><h3 id="gp1">Lea Park</h3><p class="meta">Payments lead, writing</p></div><button class="btn quiet icon reveal" type="button" aria-label="More for Lea Park" data-tip="More for Lea Park"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button></header>
+          <div class="row-list"><div class="row-item"><span class="cell c-mark"><span class="mark active" role="img" aria-label="Active"></span></span><span class="cell c-agent"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Cowork <span class="muted">connector</span></button></span><span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><span class="trunc">Pricing › EU fee report.docx</span></span><span class="cell c-doing"><span class="trunc">Drafting 3 Fees by country</span></span><span class="cell c-last">1 min</span><div class="under chips"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">2 Market size</span></span><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></span></div></div></div>
+        </article>
+      </div>
+      <div class="cols-2">
+        <div class="ex"><h3 class="lbl">Do: groups inside a card are space and a line</h3>
+          <article class="card" aria-labelledby="gd1"><header><div class="t"><h3 id="gd1">Handoff from Ana Ruiz</h3><p class="meta">To you, today at 10:00, expires 02:00</p></div></header><div class="stack"><p><b>Ana Ruiz</b> wrote at 10:00</p><p style="font:var(--type-reading)" dir="auto">“The DE and FR findings need a recheck before the fees section uses them.”</p></div><footer><button class="btn primary" type="button">Accept handoff</button></footer></article></div>
+        <div class="ex"><h3 class="lbl">Don’t: a grey box inside the card</h3>
+          <article class="card" aria-labelledby="gd2"><header><div class="t"><h3 id="gd2">Handoff from Ana Ruiz</h3><p class="meta">To you, today at 10:00, expires 02:00</p></div></header><div style="background:var(--sunken);border-radius:var(--radius-sm);padding:var(--space-3)"><p>Current state · Ana Ruiz wrote at 10:00</p></div><footer></footer></article></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== rows -->
+  <section class="sec" id="rows" aria-labelledby="rows-t">
+    <h2 id="rows-t">Rows</h2>
+    <p>Lists and tables share fixed columns: text to the left, times and counts to the right, one line each, the full value on hover or focus. Secondary actions appear on hover and focus.</p>
+    <div class="stage">
+      <article class="card list" aria-labelledby="gr-t" style="--cols:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) 6rem 2rem">
+        <header><div class="t"><h3 id="gr-t">Sources</h3><p class="meta">4 sources in EU fee launch</p></div></header>
+        <div class="row-head" aria-hidden="true"><span>Source</span><span>Kind</span><span>Held now</span><span class="end">Last change</span><span></span></div>
+        <div class="row-list lined" data-rows>
+          <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><a class="row-link" href="#rows">Pricing</a></span><span class="cell"><span class="trunc">SharePoint library</span></span><span class="cell"><span class="trunc">2 sections, 1 range</span></span><span class="cell end">10:41</span><span class="cell end"><button class="btn quiet icon reveal" type="button" aria-label="Copy the address of Pricing" data-tip="Copy the address"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg></button></span></div>
+          <div class="row-item is-hover"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><a class="row-link" href="#rows"><span class="key">acme-analytics.sales.orders</span></a></span><span class="cell"><span class="trunc">BigQuery dataset, v13</span></span><span class="cell"><span class="trunc">The table, by Ben Okafor</span></span><span class="cell end">10:40</span><span class="cell end"><button class="btn quiet icon reveal" type="button" aria-label="Copy the address of sales.orders" data-tip="Copy the address"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg></button></span></div>
+          <div class="row-item is-selected"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><a class="row-link" href="#rows" aria-current="true">EU fee benchmarks</a></span><span class="cell"><span class="trunc">Corpus, version 3, 14 entries</span></span><span class="cell"><span class="trunc">1 question, 1 topic</span></span><span class="cell end">09:20</span><span class="cell end"></span></div>
+          <div class="row-item is-focus"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><a class="row-link" href="#rows"><span class="key">acme/fee-engine</span></a></span><span class="cell"><span class="trunc">Git repository, default branch main and the review branches of the team</span></span><span class="cell"><span class="trunc">1 path</span></span><span class="cell end">10:33</span><span class="cell end"></span></div>
+        </div>
+      </article>
+      <div class="ex-row"><span class="muted">Rows above: default, hover, selected, focus with a cut value.</span><span class="tip static" role="tooltip">Git repository, default branch main and the review branches of the team</span></div>
+      <article class="card list" aria-labelledby="go-t" style="--cols:minmax(0,1fr) 6rem auto">
+        <header><div class="t"><h3 id="go-t">For your information</h3><p class="meta">Marking one read is instant, and Undo puts it back</p></div></header>
+        <div class="row-list lined" data-rows>
+          <div class="row-item"><a class="row-link" href="#rows">Ana Ruiz mentioned you in EU fee benchmarks</a><span class="cell end">09:12</span><button class="btn quiet reveal" type="button" data-optimistic="read" data-done="Marked as read." data-undone="Marked as unread.">Mark as read</button></div>
+          <div class="row-item is-read"><a class="row-link" href="#rows">Lessons wait for confirmation in EU fee launch</a><span class="cell end">yesterday</span><span></span></div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================================================== overlays -->
+  <section class="sec" id="overlays" aria-labelledby="ov-t">
+    <h2 id="ov-t">Overlays</h2>
+    <p>Details open in a side sheet beside the list; popovers for a chip or a menu; a dialog only when an action affects someone; the command palette on Cmd or Ctrl and K; toasts with Undo.</p>
+    <div class="stage">
+      <div class="ex-row"><button class="btn" type="button" data-open="g-sheet">Open a side sheet</button><button class="btn" type="button" data-palette>Open the command palette</button><button class="btn" type="button" data-open="g-dlg">Open a dialog</button><button class="btn" type="button" data-optimistic="read" data-done="Released 2 Market size. Nobody was waiting." data-undone="2 Market size is yours again.">Release a claim, with Undo</button></div>
+      <div class="cols-2">
+        <div class="ex"><h3 class="lbl">Side sheet</h3>
+          <div class="sheet-static" role="group" aria-label="Side sheet, example">
+            <div class="sheet-head"><span class="agent-mark lg" aria-hidden="true"><span class="avatar">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><div style="flex:1;min-width:0"><h2>Codex on ben-xps</h2><p class="context">Ben Okafor</p></div><button class="btn quiet icon" type="button" aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+            <div class="sheet-body"><section><h3>Now</h3><dl class="facts"><dt>Working in</dt><dd><span class="key">acme-analytics › sales.orders</span></dd><dt>Doing</dt><dd>Recompute EU volumes on v13</dd></dl></section><section><h3>Holds</h3><div class="chips"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">sales.orders</span></span></div></section></div>
+            <div class="sheet-foot" style="position:static"><button class="btn quiet" type="button">Trace this session</button><button class="btn" type="button">End session…</button></div>
+          </div></div>
+        <div class="ex"><h3 class="lbl">Command palette</h3>
+          <div class="palette pal-static" role="group" aria-label="Command palette, example" style="border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--raised);box-shadow:var(--shadow-3)">
+            <div class="pal-field"><svg class="i i-20" aria-hidden="true"><use href="#i-search"/></svg><input type="text" value="fee" aria-label="Search or jump to, example" readonly></div>
+            <div class="pal-results" role="listbox" aria-label="Results, example"><p class="pal-group">Work</p><div role="option" aria-selected="true"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="trunc">EU fee benchmarks · research item, Ana Ruiz</span><span class="hint">RS-ii8vx2k4m9pq</span></div><div role="option" aria-selected="false"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="trunc">EU fee report · deliverable, Lea Park</span></div><p class="pal-group">Documents and data</p><div role="option" aria-selected="false"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg><span class="trunc">EU fee report.docx · Pricing library</span></div></div>
+            <p class="pal-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to open</span></p>
+          </div></div>
+      </div>
+      <div class="cols-2">
+        <div class="ex"><h3 class="lbl">Dialog: the question, who it affects, the reason, the action by its result</h3>
+          <div class="dlg-static" role="group" aria-label="Dialog, example"><div class="dlg"><p class="title" style="font:var(--type-title)">Hand over 3 Fees by country to Ben Okafor?</p><ul class="consequences"><li>Ben’s Codex session gets the section with a new token, now.</li><li>Your Cowork session keeps 2 Market size.</li></ul><label class="field">Note for Ben<input type="text" value="The DE figure still needs its recheck."></label><div class="actions"><button class="btn" type="button">Keep it</button><button class="btn primary" type="button">Hand it over</button></div></div></div></div>
+        <div class="ex"><h3 class="lbl">Toast with Undo, tooltip, menu</h3>
+          <div class="toast" role="group" aria-label="Toast, example"><span class="msg">Moved “Desk research” to In review.</span><button class="btn undo" type="button">Undo</button><button class="btn icon" type="button" aria-label="Dismiss"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+          <span class="tip static" role="tooltip">Copy the section name</span>
+          <div class="pop static menu" role="group" aria-label="Menu, example" style="width:16rem"><button type="button"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg>Show only this person</button><button type="button"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg>Trace today’s sessions</button></div></div>
+      </div>
+    </div>
+  </section>
+  <dialog class="sheet" id="g-sheet" aria-labelledby="g-sheet-t">
+    <div class="sheet-head"><div style="flex:1"><h2 id="g-sheet-t">EU fee benchmarks</h2><p class="context">Research item, Ana Ruiz, due Dec 23</p></div><button class="btn quiet icon" type="button" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="sheet-body"><section><h3>Where it stands</h3><dl class="facts"><dt>Run</dt><dd>Step 6 of 8, fact check, running</dd><dt>Findings</dt><dd>3, 2 need a recheck</dd></dl></section></div>
+    <div class="sheet-foot"><a class="btn" href="item-research.html">Open the item</a></div>
+  </dialog>
+  <dialog id="g-dlg" aria-labelledby="g-dlg-t">
+    <form class="dlg" method="dialog"><h1 id="g-dlg-t">Hand over 3 Fees by country to Ben Okafor?</h1><ul class="consequences"><li>Ben’s Codex session gets the section with a new token, now.</li><li>Your Cowork session keeps 2 Market size.</li></ul><label class="field">Note for Ben<input type="text" autofocus></label><div class="actions"><button class="btn" value="keep">Keep it</button><button class="btn primary" value="go" data-toast="Handed over. Ben Okafor holds 3 Fees by country now.">Hand it over</button></div></form>
+  </dialog>
+
+  <!-- ===================================================== work board -->
+  <section class="sec" id="board" aria-labelledby="wb-t">
+    <h2 id="wb-t">Work board</h2>
+    <p>Columns by state, swimlanes by person, agent, team or plan. Drag a card, or focus it and press Space, then the arrows. A limit warns and never blocks. A move the rules refuse springs back and says why.</p>
+    <div class="stage">
+      <div class="wb" data-workboard style="--wb-cols:repeat(4,minmax(15rem,1fr))">
+        <div class="wb-heads">
+          <div class="wb-head" id="h-ready"><h3>Ready</h3><span class="wip"></span></div>
+          <div class="wb-head" id="h-doing" data-limit="2"><h3>In progress</h3><span class="wip"></span></div>
+          <div class="wb-head" id="h-review"><h3>In review</h3><span class="wip"></span></div>
+          <div class="wb-head" id="h-done"><h3>Done</h3><span class="wip"></span></div>
+        </div>
+        <div class="wb-lane">
+          <button class="wb-lane-head" type="button" aria-expanded="true" aria-controls="lane-ana"><svg class="i tw" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="avatar sm" aria-hidden="true">AR</span>Ana Ruiz <span class="muted">3 cards</span></button>
+          <div class="wb-lane-cols" id="lane-ana">
+            <div class="wb-col" role="group" data-head="h-ready" data-key="ana-ready" data-lane="ana" data-lane-name="Ana Ruiz" aria-label="Ready, Ana Ruiz">
+              <article class="wcard" id="wc1" tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wb-help" data-lane="ana">
+                <p class="wtitle">Interview two DE acquirers</p>
+                <p class="meta"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Research, EU fee benchmarks</span></p>
+                <footer><span class="marks"><span class="avatar sm" aria-hidden="true">AR</span></span><span class="chips"><span class="raci" data-role="A"><b>A</b><span>Lea</span></span></span></footer>
+                <div class="grab" data-card="wc1"><button class="btn quiet icon reveal" type="button" popovertarget="mv-wc1" aria-label="Move Interview two DE acquirers to…" data-tip="Move to…"><svg class="i" aria-hidden="true"><use href="#i-arrow-right-left"/></svg></button></div>
+              </article>
+            </div>
+            <div class="wb-col" role="group" data-head="h-doing" data-key="ana-doing" data-lane="ana" data-lane-name="Ana Ruiz" aria-label="In progress, Ana Ruiz">
+              <article class="wcard" id="wc2" tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wb-help" data-lane="ana" data-locked-by="Ana’s Claude">
+                <p class="wtitle">Fact check the DE and FR findings</p>
+                <p class="meta"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span class="trunc">Step 6 of 8, Market and desk research</span></p>
+                <footer><span class="agent-mark" role="img" aria-label="Claude, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="chips"><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg><span>Source changed</span></span></span></footer>
+              </article>
+            </div>
+            <div class="wb-col" role="group" data-head="h-review" data-key="ana-review" data-lane="ana" data-lane-name="Ana Ruiz" aria-label="In review, Ana Ruiz">
+              <article class="wcard" id="wc3" tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wb-help" data-lane="ana">
+                <p class="wtitle">Desk research</p>
+                <p class="meta"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span class="trunc">Step 5 of 8, waits for Lea’s approval</span></p>
+                <footer><span class="marks"><span class="avatar sm" aria-hidden="true">AR</span></span><span class="chips"><span class="raci" data-role="A"><b>A</b><span>Lea</span></span></span></footer>
+              </article>
+            </div>
+            <div class="wb-col" role="group" data-head="h-done" data-key="ana-done" data-lane="ana" data-lane-name="Ana Ruiz" data-needs="evidence" aria-label="Done, Ana Ruiz"></div>
+          </div>
+        </div>
+        <div class="wb-lane">
+          <button class="wb-lane-head" type="button" aria-expanded="true" aria-controls="lane-ben"><svg class="i tw" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="avatar sm" aria-hidden="true">BO</span>Ben Okafor <span class="muted">2 cards</span></button>
+          <div class="wb-lane-cols" id="lane-ben">
+            <div class="wb-col" role="group" data-head="h-ready" data-key="ben-ready" data-lane="ben" data-lane-name="Ben Okafor" aria-label="Ready, Ben Okafor"></div>
+            <div class="wb-col" role="group" data-head="h-doing" data-key="ben-doing" data-lane="ben" data-lane-name="Ben Okafor" aria-label="In progress, Ben Okafor">
+              <article class="wcard" id="wc4" tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wb-help" data-lane="ben">
+                <p class="wtitle">EU fee volumes on v13</p>
+                <p class="meta"><svg class="i" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="trunc">Analysis, <span class="key">sales.orders</span></span></p>
+                <footer><span class="agent-mark" role="img" aria-label="Codex, working for Ben Okafor"><span class="avatar sm" aria-hidden="true">BO</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><span class="chips"><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg><span>Input changed</span></span></span></footer>
+              </article>
+              <article class="wcard" id="wc5" tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wb-help" data-lane="ben">
+                <p class="wtitle">Fee caps in the pricing engine</p>
+                <p class="meta"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc">Software, <span class="key">acme/fee-engine</span></span></p>
+                <footer><span class="marks"><span class="avatar sm" aria-hidden="true">BO</span></span><span class="chips"><span class="raci" data-role="C"><b>C</b><span>Cara</span></span></span></footer>
+              </article>
+            </div>
+            <div class="wb-col" role="group" data-head="h-review" data-key="ben-review" data-lane="ben" data-lane-name="Ben Okafor" aria-label="In review, Ben Okafor"></div>
+            <div class="wb-col" role="group" data-head="h-done" data-key="ben-done" data-lane="ben" data-lane-name="Ben Okafor" data-needs="evidence" aria-label="Done, Ben Okafor">
+              <article class="wcard" id="wc6" tabindex="0" draggable="true" aria-roledescription="draggable card" aria-describedby="wb-help" data-lane="ben" data-evidence="yes">
+                <p class="wtitle">Market size for the EU</p>
+                <p class="meta"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg><span class="trunc">Writing, EU fee report.docx</span></p>
+                <footer><span class="marks"><span class="avatar sm" aria-hidden="true">LP</span></span><span class="chips"><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span></footer>
+              </article>
+            </div>
+          </div>
+        </div>
+        <p id="wb-help" class="vh">Press Space to pick the card up, the arrow keys to move it, Space to drop it, Escape to put it back. Or use Move to.</p>
+      </div>
+      <div id="mv-wc1" class="pop menu" popover data-card="wc1">
+        <button type="button" data-move-to="ana-doing">In progress, Ana Ruiz</button><button type="button" data-move-to="ana-review">In review, Ana Ruiz</button><button type="button" data-move-to="ana-done">Done, Ana Ruiz</button><button type="button" data-move-to="ben-ready">Ready, Ben Okafor</button>
+      </div>
+      <div class="ex"><h3 class="lbl">The card states: default, hover, focus, picked up, refused</h3>
+        <div class="grid">
+          <article class="wcard span-3"><p class="wtitle">Interview two DE acquirers</p><p class="meta"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Research</span></p></article>
+          <article class="wcard span-3 is-hover" style="border-color:var(--field-border)"><p class="wtitle">Interview two DE acquirers</p><p class="meta"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Research</span></p></article>
+          <article class="wcard span-3" style="outline:3px solid var(--focus);outline-offset:2px"><p class="wtitle">Interview two DE acquirers</p><p class="meta"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span class="trunc">Research</span></p></article>
+          <article class="wcard span-3" data-held><p class="wtitle">Fact check the DE and FR findings</p><p class="refused"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg><span>Ana’s Claude is working on it: ask for a handoff instead.</span></p></article>
+        </div></div>
+    </div>
+  </section>
+
+  <!-- ===================================================== planning -->
+  <section class="sec" id="planning" aria-labelledby="pl-t">
+    <h2 id="pl-t">Planning: who does what</h2>
+    <p>Every step has one responsible (a person, a team, or an agent with its person) and one accountable person. Reassigning asks for a reason; distributing shows the result before it applies; anyone can ask to take a step.</p>
+    <div class="stage">
+      <div class="ex"><h3 class="lbl">RACI chips: solid does it, double approves, dashed is asked, dotted is told</h3>
+        <div class="chips"><span class="raci" data-role="R"><b>R</b><span>Ana Ruiz’s Claude</span></span><span class="raci" data-role="A"><b>A</b><span>Lea Park</span></span><span class="raci" data-role="C"><b>C</b><span>Payments team</span></span><span class="raci" data-role="I"><b>I</b><span>Cara Lind</span></span></div></div>
+      <div class="cols-2">
+        <div class="ex"><h3 class="lbl">Assignee picker: people, teams, agents</h3>
+          <div class="pop static picker" role="group" aria-label="Assignee picker, example">
+            <div class="pick-field"><input type="search" placeholder="Find a person, a team or an agent" aria-label="Find a person, a team or an agent" data-filter-list="pick-ex"></div>
+            <div id="pick-ex">
+              <div data-pick-group><p class="pick-group">People</p><div class="pick-list">
+                <button class="opt-row" type="button" aria-pressed="true"><span class="avatar sm" aria-hidden="true">AR</span><span class="t"><span>Ana Ruiz</span><span class="sub">Research, 3 of 5 days this week</span></span><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></button>
+                <button class="opt-row" type="button" aria-pressed="false"><span class="avatar sm" aria-hidden="true">BO</span><span class="t"><span>Ben Okafor</span><span class="sub">Data analysis, 5 of 5 days</span></span><span></span></button>
+                <button class="opt-row" type="button" aria-pressed="false"><span class="avatar sm" aria-hidden="true">CL</span><span class="t"><span>Cara Lind</span><span class="away"><svg class="i" aria-hidden="true"><use href="#i-plane"/></svg>Away until Jan 4</span></span><span></span></button>
+              </div></div>
+              <div data-pick-group><p class="pick-group">Teams</p><div class="pick-list">
+                <button class="opt-row" type="button" aria-pressed="false"><span class="team-mark" aria-hidden="true">PA</span><span class="t"><span>Payments</span><span class="sub">4 members; the first to take it holds it</span></span><span></span></button>
+              </div></div>
+              <div data-pick-group><p class="pick-group">Agents</p><div class="pick-list">
+                <button class="opt-row" type="button" aria-pressed="false"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="t"><span>Ana Ruiz’s Claude</span><span class="sub">Can do research, writing and review</span></span><span></span></button>
+                <button class="opt-row" type="button" aria-pressed="false"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="t"><span>Ben Okafor’s Codex</span><span class="sub">Can do data, code and review</span></span><span></span></button>
+              </div></div>
+            </div>
+          </div></div>
+        <div class="ex"><h3 class="lbl">Ask to take a step, and the answer</h3>
+          <div class="stack">
+            <div class="ex-row"><button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-hand"/></svg>Ask to take it</button><span class="chip q-open"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span>Requested</span></span><span class="muted">Lea Park decides, she owns the plan</span></div>
+            <article class="card" aria-labelledby="gt1"><header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-hand"/></svg></span><div class="t"><h3 id="gt1">Ben asks to take step 4, volumes</h3><p class="meta">Plan EU fee launch, today at 10:12</p></div></header><p class="clamp-2">“I have the v13 numbers ready and Ana is out until Thursday.”</p><footer><button class="btn" type="button">Accept</button><button class="btn quiet" type="button">Decline…</button></footer></article>
+            <p class="muted">Work someone is doing now (a held claim, a running step) cannot be taken: the button reads “Ask for a handoff” instead.</p>
+          </div></div>
+      </div>
+      <div class="ex"><h3 class="lbl">Distribute a plan: the result before it applies</h3>
+        <div class="dlg-static" role="group" aria-label="Distribute preview, example" style="max-width:none">
+          <div class="dlg"><p class="title" style="font:var(--type-title)">Distribute 4 open steps of EU fee launch?</p>
+            <div class="row-list lined" style="--cols:minmax(0,1.2fr) minmax(0,1.4fr) minmax(0,1.4fr)">
+              <div class="row-head" aria-hidden="true"><span>Step</span><span>Now</span><span>After</span></div>
+              <div class="row-item"><span class="cell"><span class="trunc">4 Volumes by country</span></span><span class="cell quiet"><span class="trunc">Nobody</span></span><span class="cell"><span class="change"><span class="avatar sm" aria-hidden="true">BO</span><span class="trunc">Ben Okafor, data</span></span></span></div>
+              <div class="row-item"><span class="cell"><span class="trunc">7 Draft the summary</span></span><span class="cell quiet"><span class="trunc">Payments team</span></span><span class="cell"><span class="change"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><span class="trunc">Lea Park’s Claude Cowork</span></span></span></div>
+              <div class="row-item"><span class="cell"><span class="trunc">8 Approve the report</span></span><span class="cell"><span class="trunc">Lea Park</span></span><span class="cell quiet"><span class="trunc">Stays with Lea Park, accountable</span></span></div>
+              <div class="row-item"><span class="cell"><span class="trunc">9 Fee caps in the engine</span></span><span class="cell quiet"><span class="trunc">Nobody</span></span><span class="cell warn-text"><span class="trunc">Cara Lind is away until Jan 4: pick someone</span></span></div>
+            </div>
+            <label class="field">Why, shown to the people it changes<input type="text" value="Ana is out until Thursday; spreading her steps."></label>
+            <div class="actions"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Apply to 2 steps</button></div>
+          </div></div></div>
+    </div>
+  </section>
+
+  <!-- ===================================================== pages -->
+  <section class="sec" id="pages" aria-labelledby="pg-t">
+    <h2 id="pg-t">Team and project pages</h2>
+    <p>The same parts, arranged on the grid: a header, cards for each concern, rows inside them.</p>
+    <div class="stage">
+      <header class="page-head" style="margin:0"><div class="titles"><p style="font:var(--type-page)">Payments team</p><p class="context">Lead Lea Park, 4 members, 7 agents</p></div><div class="page-actions"><button class="btn primary" type="button"><svg class="i" aria-hidden="true"><use href="#i-user-plus"/></svg>Add a member</button></div></header>
+      <article class="card list" aria-labelledby="tm-t" style="--cols:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.2fr) 8rem minmax(0,1fr);--cols-phone:minmax(0,1fr)">
+        <header><div class="t"><h3 id="tm-t">Members</h3><p class="meta">Capacity counts days this week; nobody is ranked</p></div></header>
+        <div class="row-head" aria-hidden="true"><span>Person</span><span>Agents</span><span>Can do</span><span>Capacity</span><span>Availability</span></div>
+        <div class="row-list lined" data-rows>
+          <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">LP</span><a class="row-link" href="#pages">Lea Park</a></span><span class="cell" data-label="Agents"><span class="marks"><span class="agent-mark" role="img" aria-label="Claude Cowork for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span></span><span class="trunc">1 agent</span></span><span class="cell" data-label="Can do"><span class="trunc">Writing, review</span></span><span class="cell" data-label="Capacity"><span class="capacity">5 of 5 days</span></span><span class="cell" data-label="Availability"><span class="trunc">Here</span></span></div>
+          <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">AR</span><a class="row-link" href="#pages">Ana Ruiz</a></span><span class="cell" data-label="Agents"><span class="trunc">2 agents</span></span><span class="cell" data-label="Can do"><span class="trunc">Research, writing</span></span><span class="cell" data-label="Capacity"><span class="capacity">3 of 5 days</span></span><span class="cell warn-text" data-label="Availability"><svg class="i" aria-hidden="true" style="color:inherit"><use href="#i-plane"/></svg><span class="trunc">Out Dec 22 to 24</span></span></div>
+          <div class="row-item"><span class="cell"><span class="avatar sm" aria-hidden="true">BO</span><a class="row-link" href="#pages">Ben Okafor</a></span><span class="cell" data-label="Agents"><span class="trunc">2 agents</span></span><span class="cell" data-label="Can do"><span class="trunc">Data analysis, software</span></span><span class="cell" data-label="Capacity"><span class="capacity"><span class="over">6 of 5 days</span></span></span><span class="cell" data-label="Availability"><span class="trunc">Here</span></span></div>
+        </div>
+      </article>
+      <div class="grid">
+        <article class="card list span-8" aria-labelledby="ps-t" style="--cols:minmax(0,1.4fr) minmax(0,1fr) 6rem">
+          <header><div class="t"><h3 id="ps-t">Sources</h3><p class="meta">Where the work of EU fee launch lives</p></div><button class="btn" type="button">Add a source</button></header>
+          <div class="row-list lined"><div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><a class="row-link" href="#pages">Pricing</a></span><span class="cell"><span class="trunc">SharePoint library</span></span><span class="cell end">3 files</span></div><div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><a class="row-link" href="#pages"><span class="key">sales.orders</span></a></span><span class="cell"><span class="trunc">BigQuery dataset</span></span><span class="cell end">v13</span></div><div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><a class="row-link" href="#pages"><span class="key">acme/fee-engine</span></a></span><span class="cell"><span class="trunc">Git repository</span></span><span class="cell end">main</span></div></div>
+        </article>
+        <article class="card list span-4" aria-labelledby="pm-t" style="--cols:minmax(0,1fr) auto">
+          <header><div class="t"><h3 id="pm-t">Milestones</h3><p class="meta">Next: report draft, Jan 8</p></div></header>
+          <div class="row-list lined"><div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg><span class="trunc">Benchmarks checked</span></span><span class="cell end">Dec 23</span></div><div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg><span class="trunc">Report draft</span></span><span class="cell end">Jan 8</span></div></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================== states -->
+  <section class="sec" id="states" aria-labelledby="st-t">
+    <h2 id="st-t">Loading, empty, error</h2>
+    <p>Loading shows the real parts in their skeleton look at their real size. Empty says the next step. Errors say what failed, what still works and what to do.</p>
+    <div class="stage">
+      <div class="sessions skeleton" aria-busy="true" inert aria-hidden="true"><article class="card list person"><header><span class="avatar"></span><div class="t"><h3>A person’s name</h3><p class="meta">Team and work</p></div></header><div class="row-list"><div class="row-item"><span class="cell c-mark"><span class="mark"></span></span><span class="cell c-agent"><span class="trunc">An agent on a device</span></span><span class="cell c-place"><span class="trunc">A source and its part</span></span><span class="cell c-doing"><span class="trunc">What it is doing now</span></span><span class="cell c-last"><span class="trunc">now</span></span></div></div></article></div>
+      <section class="empty" aria-labelledby="ge-t" style="padding:0"><h2 id="ge-t">How sessions get here</h2><p>A session appears when an agent works in a source of EU fee launch: a document in Pricing, the dataset sales.orders, or the corpus EU fee benchmarks.</p><div class="page-actions"><button class="btn primary" type="button">Connect Claude</button><button class="btn" type="button">See the sources</button></div></section>
+      <div class="banner danger" role="group" aria-label="Error, example" style="margin:0"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the board</b><span>Your agents keep working. The board tries again in 10 seconds.</span></div><button class="btn" type="button">Retry now</button></div>
+      <div class="banner warning" role="group" aria-label="Reconnecting, example" style="margin:0"><svg class="i i-20" aria-hidden="true"><use href="#i-refresh-cw"/></svg><div class="grow"><b>Live updates paused</b><span>The board shows what baton knew at 10:41:52 and catches up when the connection is back.</span></div></div>
+    </div>
+  </section>
+</main>
+<script>
+// ?only=<section id,…> shows only those sections, so a phone capture of a long gallery stays under the picture's height bound.
+const only = new URLSearchParams(location.search).get('only');
+if (only) for (const sec of document.querySelectorAll('.sec')) sec.hidden = !only.split(',').includes(sec.id);
+</script>
+<script src="proto.js"></script>
+</body>
+</html>

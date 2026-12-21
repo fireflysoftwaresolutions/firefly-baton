@@ -8,6 +8,10 @@ screen in its states; open [`prototypes/index.html`](prototypes/index.html).
 
 The board inside Claude and ChatGPT has its own document: [mcp-app.md](mcp-app.md).
 
+Layout, type, spacing, components and interaction follow the design system in [DESIGN.md](../../DESIGN.md), with every
+part in its states in [`prototypes/components.html`](prototypes/components.html) and the team board rebuilt on it as the
+reference screen. Where a sketch below differs from DESIGN.md, DESIGN.md wins; console-redesign brings each screen onto it.
+
 Sources: the requirements v3 (R16 narrowed to the v1 screens, R25, R37, R38, R40, NFR-11, NFR-12, NFR-13) and v7
 (R41 to R53, D74, D84), the Product owner's reviews (C1 to C32, F1 to F8, D93, D94),
 [ADR 0018](../adr/0018-console-and-mcp-app-build.md), ADRs 0031 to 0040,
@@ -93,10 +97,11 @@ in five seconds, its design is wrong.
 
 ## Principles
 
-1. **The answer comes first.** Every screen opens with one sentence that answers its question, written by the
-   console from the data: "4 people and 6 agent sessions work in Payments. Ben's agent waits for a path Ana holds."
-   Every count in an answer is the count of what the screen lists under it.
-   Details follow, and open in a sheet on the right instead of a new page.
+1. **The answer comes first, in the layout.** Every screen answers its one question with what the reader sees first
+   under a short page header: a title and at most one line of context ("4 people and 5 agent sessions in EU fee
+   launch"), never a sentence that reads like a report ([DESIGN.md](../../DESIGN.md#page-header)). On the board the
+   answer is Needs you, then the people with their amber pills. Every count in the context line is the count of what
+   the screen lists under it. Details follow: a row or card, then the page, then a side sheet that keeps the list.
    **A claim count counts claimed resources:** one per resource with all its holders, so a shared claim with two
    holders counts once. The API returns one claim per holder (Payments' 7 claims arrive as 8 rows, because Ben and
    Lea share `docs/architecture.md`); group them by resource before counting. A person's own tally ("2 sessions · 2
@@ -204,7 +209,7 @@ error copy below, because rights can change while a page is open.
   | Offline | `offline` icon, "Offline", with a banner: "You are offline. The page shows what baton knew at 10:41:52 and updates when you are back." | "You are offline." |
   | Read-only | Banner: "baton is read-only right now. You can look around; claims, handoffs and breaks wait until it is back." (503 `unavailable` on a write) | Announced with the banner |
 
-- **Sidebar (248 px, 64 px collapsed):** three groups with headings ("Now", the project's name, the organization's
+- **Sidebar (240 px, a 64 px rail; [DESIGN.md](../../DESIGN.md#navigation)):** three groups with headings ("Now", the project's name, the organization's
   name). The current item has `aria-current="page"`, the `--selected` background and a semibold label; no side bar
   or amber (amber stays for holders). Collapsing keeps icons with tooltips and accessible names.
 - **Phone (below 760 px):** the sidebar becomes a menu button in the header that opens it as a sheet from the left;
@@ -354,7 +359,9 @@ label. The chip is text: a screen reader reads "Exclusive", never a color. Where
 
 ### Claim bar, the baton
 
-The one memorable element of the console. A claim shows as a pill (`--radius-pill`, 24 px tall, 20 px dense)
+The one memorable element of the console. In the design system the pill carries only the mode icon and the resource;
+the mode, holder, lease and queue written after it below move into the pill's popover
+([DESIGN.md](../../DESIGN.md#chips-and-claim-pills)), and console-redesign updates every screen. A claim shows as a pill (`--radius-pill`, 24 px tall, 20 px dense)
 that holds the mode icon and the pattern in the monospace face: the baton itself. Its fill is the mode's `solid`
 token (amber for exclusive, with its gold `edge` always drawn in the light theme), its outline the mode's border
 style (dashed and unfilled for intent), and its text the mode's `on-solid` color. After the pill, in `--muted`

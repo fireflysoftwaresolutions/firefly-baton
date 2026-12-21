@@ -15,7 +15,32 @@ import {Resvg} from '@resvg/resvg-js';
 const here = dirname(fileURLToPath(import.meta.url));
 const brand = resolve(here, '..');
 const font = openSync(resolve(here, 'node_modules/@fontsource/manrope/files/manrope-latin-500-normal.woff'));
-const tokens = JSON.parse(readFileSync(resolve(brand, 'tokens.json'), 'utf8'));
+const tokensText = readFileSync(resolve(brand, 'tokens.json'), 'utf8');
+// JSON.parse keeps the last of two equal keys without a word, so a new icon role named like an old one would
+// silently replace it. Walk the text once and stop on any key repeated in one object.
+function duplicateKeys(text) {
+  const found = [];
+  const stack = [];
+  const re = /"((?:[^"\\]|\\.)*)"(\s*:)?|[{}\[\]]/g;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m[0] === '{') stack.push(new Set());
+    else if (m[0] === '[') stack.push(null);
+    else if (m[0] === '}' || m[0] === ']') stack.pop();
+    else if (m[2] && stack.at(-1)) {
+      const keys = stack.at(-1);
+      if (keys.has(m[1])) found.push(m[1]);
+      keys.add(m[1]);
+    }
+  }
+  return found;
+}
+const dupes = duplicateKeys(tokensText);
+if (dupes.length) {
+  console.error(`tokens.json repeats a key in one object: ${dupes.join(', ')}`);
+  process.exit(1);
+}
+const tokens = JSON.parse(tokensText);
 const P = tokens.palette;
 const HEADER = '<!-- Copyright 2026 Firefly Software Foundation SPDX-License-Identifier: Apache-2.0 -->\n';
 const written = [];
@@ -361,11 +386,22 @@ const ty = tokens.typography;
 const shared = [
   `--font-sans: ${ty.stack};`, `--font-mono: ${ty.mono};`,
   ...Object.entries(ty.scale).map(([k, s]) => `--type-${kebab(k)}: ${s.weight} ${s.size}px/${s.lineHeight}px var(--font-${s.family === 'mono' ? 'mono' : 'sans'});`),
+  ...Object.entries(ty.tracking).map(([k, v]) => `--tracking-${k}: ${v};`),
   ...Object.entries(tokens.spacing.scale).map(([k, v]) => `--space-${k}: ${v}px;`),
-  ...Object.entries(tokens.radius).filter(([k]) => k !== 'use').map(([k, v]) => `--radius-${k}: ${v}px;`),
-  `--motion-fast: ${tokens.motion.fast};`, `--motion-base: ${tokens.motion.base};`, `--motion-slow: ${tokens.motion.slow};`, `--motion-easing: ${tokens.motion.easing};`,
-  ...['sidebar', 'header', 'readingMax', 'contentMax', 'rowDense', 'rowDefault', 'targetMin', 'targetTouch'].map(k => `--layout-${kebab(k)}: ${tokens.layout[k]}px;`),
+  ...Object.entries(tokens.radius).filter(([, v]) => typeof v === 'number').map(([k, v]) => `--radius-${k}: ${v}px;`),
+  `--motion-fast: ${tokens.motion.fast};`, `--motion-base: ${tokens.motion.base};`, `--motion-slow: ${tokens.motion.slow};`, `--motion-easing: ${tokens.motion.easing};`, `--motion-exit: ${tokens.motion.exit};`,
+  // Breakpoints and column counts are numbers for media queries and grids; every other layout value is a length.
+  ...Object.entries(tokens.layout).filter(([k]) => !/^(breakpoint|columns)/.test(k)).map(([k, v]) => `--layout-${kebab(k)}: ${v}px;`),
+  ...Object.entries(tokens.layout).filter(([k]) => /^columns/.test(k)).map(([k, v]) => `--layout-${kebab(k)}: ${v};`),
+  // Names from before the design system point at the role that replaced them (tokens.json "legacy").
+  ...Object.entries(ty.legacy).filter(([k]) => k !== 'note').map(([k, v]) => `--type-${kebab(k)}: var(--type-${kebab(v)});`),
+  ...Object.entries(tokens.spacing.legacy).filter(([k]) => k !== 'note').map(([k, v]) => `--space-${k}: var(--space-${v});`),
+  ...Object.entries(tokens.radius.legacy).map(([k, v]) => `--radius-${k}: var(--radius-${v});`),
 ];
+// Every legacy name must point at a token that exists, or a screen would silently lose its style.
+for (const [k, v] of Object.entries(ty.legacy)) if (k !== 'note' && !ty.scale[v]) throw new Error(`typography.legacy.${k} points at a missing role ${v}`);
+for (const [k, v] of Object.entries(tokens.spacing.legacy)) if (k !== 'note' && !tokens.spacing.scale[v]) throw new Error(`spacing.legacy.${k} points at a missing step ${v}`);
+for (const [k, v] of Object.entries(tokens.radius.legacy)) if (typeof tokens.radius[v] !== 'number') throw new Error(`radius.legacy.${k} points at a missing radius ${v}`);
 const css = `/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
    firefly baton console tokens ${tokens.version}, generated from brand/tokens.json by brand/tools/build.mjs.
    Light by default, dark from the system setting, and data-theme on <html> wins over both. */

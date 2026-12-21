@@ -1,0 +1,517 @@
+---
+name: firefly baton console
+description: The live ledger for people and their AI agents, for any kind of shared work.
+colors:
+  canvas: "#f3f1eb"
+  surface: "#ffffff"
+  sunken: "#ebe8e0"
+  selected: "#e3dfd4"
+  text: "#272820"
+  muted: "#62645b"
+  line: "#d8d4ca"
+  field-border: "#7a7b74"
+  accent: "#ffb34a"
+  accent-edge: "#9d671f"
+  on-accent: "#10110f"
+  focus: "#855414"
+  link: "#855414"
+  danger-solid: "#b93a2b"
+typography:
+  page:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "20px"
+    fontWeight: 600
+    lineHeight: "28px"
+    letterSpacing: "-0.01em"
+  title:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 600
+    lineHeight: "24px"
+  reading:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
+    lineHeight: "26px"
+  strong:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 600
+    lineHeight: "20px"
+  body:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: "20px"
+  label:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 600
+    lineHeight: "16px"
+  caption:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: "16px"
+  code:
+    fontFamily: "ui-monospace, SF Mono, Menlo, Consolas, monospace"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: "20px"
+  display:
+    fontFamily: "Manrope, system-ui, sans-serif"
+    fontSize: "28px"
+    fontWeight: 600
+    lineHeight: "36px"
+    letterSpacing: "-0.02em"
+rounded:
+  xs: "4px"
+  sm: "6px"
+  md: "8px"
+  lg: "12px"
+  pill: "999px"
+spacing:
+  space-1: 4px
+  space-2: 8px
+  space-3: 12px
+  space-4: 16px
+  space-6: 24px
+  space-8: 32px
+  space-12: 48px
+  space-16: 64px
+components:
+  button:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    typography: "{typography.strong}"
+    rounded: "{rounded.sm}"
+    padding: "0 12px"
+    height: "32px"
+  button-primary:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    typography: "{typography.strong}"
+    rounded: "{rounded.sm}"
+    padding: "0 12px"
+    height: "32px"
+  card:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.md}"
+    padding: "16px"
+  chip:
+    typography: "{typography.label}"
+    rounded: "{rounded.xs}"
+    padding: "0 8px"
+    height: "24px"
+  claim-pill:
+    backgroundColor: "{colors.accent}"
+    textColor: "{colors.on-accent}"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    padding: "0 8px"
+    height: "24px"
+  row:
+    typography: "{typography.body}"
+    padding: "8px 16px"
+    height: "40px"
+---
+# Design System: firefly baton console
+
+The rules every console screen and the MCP App chat board follow. The tokens live in
+[`brand/tokens.json`](brand/tokens.json) (built into `brand/tokens.css`); this file says how to use them. The
+gallery [`docs/design/prototypes/components.html`](docs/design/prototypes/components.html) shows every part in its
+states, and the [board prototype](docs/design/prototypes/board.html) is the reference screen built on it. Screens and
+their copy are in [`docs/design/console.md`](docs/design/console.md); where the two differ on layout, type, spacing or
+components, this file wins.
+
+## Overview
+
+The creative north star is the race log you read at a glance.
+
+baton is the live record of who holds which part of the work: a section of a document, a table of a dataset, a
+question, a path in a repository. A person opens the console to see that picture and to do the few things only a
+person should do. The design gets out of the way: quiet neutrals, one grid, few type sizes, and one amber mark, the
+baton, on whoever holds something. Everything else is a detail one click away.
+
+The console is an operate surface. Familiar patterns win (a sidebar, cards, rows, side sheets, a command palette);
+the one memorable element is the amber claim pill, and nothing competes with it.
+
+baton serves any kind of shared work: market research, document writing, data analysis and software. No component,
+column, label, icon or default assumes code. A session's place is a source and a part of it; a result is a finding,
+a document, a dataset version, an analysis, a report, a deck or a commit. Examples, fixtures and empty states show a
+non-code case first and a mixed team.
+
+**Key characteristics:**
+
+- One question per view; the answer is in the layout, not in a sentence above it.
+- Progressive disclosure in three steps: a summary (a row, a card), the page, then a side sheet for a detail that
+  keeps the list in view.
+- Five type sizes, two weights, one spacing scale, one 12-column grid.
+- Amber means the holder of a claim and the page's one primary action. Nothing else.
+- No card inside a card. Inside a card, groups are space and a line.
+- Few numbers, each with its context ("3 of 2," "6 of 5 days," "first in line").
+
+## Colors
+
+Paper and charcoal neutrals carry the page; state hues come only with a label, an icon and a border.
+
+### Neutral
+
+- **Canvas** (#f3f1eb light, #10110f dark): the page behind cards. The brand's paper.
+- **Surface** (#ffffff, #1a1b17): cards, rows, the header.
+- **Sunken** (#ebe8e0, #131412): the sidebar, work board lanes, inline key blocks.
+- **Selected** (#e3dfd4, #2f302b): the current navigation item and a chosen row, with a semibold label. Neutral, so
+  amber keeps one meaning.
+- **Text** (#272820, #f3f1eb) and **Muted** (#62645b, #bfb8ab): the only two text colors. `--subtle` is kept for
+  old screens and equals `--muted` in the light theme.
+- **Line** (#d8d4ca, #2e2f2a): card edges and dividers. **Field border** (#7a7b74, #767672): buttons and fields, 3:1.
+
+### Primary
+
+- **Amber** (#ffb34a): the exclusive claim pill (with its gold edge #9d671f in the light theme) and the one primary
+  button of a view. Text on it is #10110f.
+
+### States
+
+Each state group in `tokens.states` has `ink`, `bg`, `edge` and, for pills and dots, `solid`. The hue says the kind of
+outcome: violet waits on a person, slate is in motion, green went well, ochre needs attention, red failed, gray has no
+outcome yet, muted gray has ended. The border says the point in its life: dashed not acted on, solid live, double a
+person's verdict, dotted closed.
+
+**The One Amber Rule.** Amber fills at most one button per view, and every other amber on the screen is a holder. A
+person scanning a board finds who holds what by finding amber.
+
+**The Three Cues Rule.** No state is color alone: a state chip shows its label, its icon and its border style; a
+session's state is a filled dot, a ring or a dashed ring.
+
+State colors are not repeated in the front matter: use them by role name from `tokens.states` (`--claim-exclusive-solid`,
+`--request-open-edge`, `--mark-source-changed-ink`). The brand build checks 1,020 color pairs against WCAG 2.2 AA (4.5:1 text, 3:1 borders and focus) and stops on a
+failure. The lowest pair is muted text on the selected background, 4.51:1.
+
+## Typography
+
+**Manrope** in two weights (400, 600) for everything; **ui-monospace** only for keys people type or copy: paths,
+globs, branches, dataset and table keys, question and topic keys, fencing tokens and hashes. Titles, headings,
+document and section names are people's words and stay in Manrope.
+
+### Hierarchy
+
+- **Page** (600, 20/28, -0.01em): the page title, once per page.
+- **Title** (600, 16/24): card, section, sheet and dialog titles.
+- **Reading** (400, 16/26): long text people wrote: handoff notes, findings, plans. Measure 65 to 75 characters.
+- **Strong** (600, 14/20): row titles, buttons, tabs, the current navigation item.
+- **Body** (400, 14/20): interface text and row values.
+- **Label** (600, 12/16): chips, column heads, field labels, counts.
+- **Caption** (400, 12/16): the meta line of a card or row, times, help under a field.
+- **Code** (400, 13/20 in rows and text; 12/16 inside chips and pills).
+- **Display** (600, 28/36, -0.02em): sign-in and first-run screens only.
+
+Times, counts and fencing tokens use tabular numbers. The old names (`--type-small`, `--type-button`,
+`--type-title-sm`, `--type-title-md`, `--type-title-lg`) point at these roles until console-redesign removes them.
+
+**The Five Sizes Rule.** A screen uses 12, 14, 16 and 20 px, and 28 px only on sign-in. A new size means a hierarchy
+problem; fix the hierarchy.
+
+## Layout
+
+### The grid
+
+| Width | Sidebar | Columns | Gutter | Page margin | Details |
+| --- | --- | --- | --- | --- | --- |
+| 1920 and up | 240 px, open | 12 | 24 px | 32 px | Content up to 1600 px, left aligned; side sheet beside the list |
+| 1440 to 1919 | 240 px, open | 12 | 24 px | 32 px | Side sheet beside the list |
+| 1100 to 1439 | 240 px, open | 12 | 24 px | 32 px | Side sheet beside the list |
+| 760 to 1099 | 64 px rail | 8 | 24 px | 24 px | Side sheet over the list, modal |
+| 390 to 759 | menu button | 4 | 16 px | 16 px | Full-screen sheets; popovers become bottom sheets |
+
+- The header is 56 px and sticky. The content area starts after the sidebar; regions sit on the grid with `span-3`,
+  `span-4`, `span-6`, `span-8` and `span-12`, which fold to fewer columns on tablets and phones.
+- Reading width is 640 px (`--layout-reading-max`). Lists and tables use the full content width.
+- **The side sheet** is 440 px (`--layout-sheet`). From 1100 px it opens with `show()` and the content gives up its
+  width (`margin-right: var(--layout-sheet)` on `main`), so nothing focusable sits under it. Below 1100 px it opens
+  with `showModal()`.
+- A grid item that holds a horizontal scroller (the work board, a wide table) needs a `minmax(0, 1fr)` track; the
+  board itself has `contain: inline-size` and `position: relative`, so its columns and the visually hidden text in
+  them never widen the page.
+
+### Spacing
+
+One scale, 4 px based: 4, 8, 12, 16, 24, 32, 48, 64 (`--space-1` to `--space-16`). Nothing else as margin, padding
+or gap; `dev visual` checks every capture against it.
+
+- 4 and 8 inside a row, a chip or a header (icon to label, chip to chip).
+- 12 and 16 between rows and inside cards (card padding 16, row padding 8 by 16).
+- 24 between cards and between a region head and its content.
+- 32 between regions and as the page margin; 48 and 64 before a new part of a long page.
+
+Old steps (`--space-5`, `--space-10`, `--space-24`) point at 24, 48 and 64 until console-redesign removes them.
+
+**The Inside Is Smaller Rule.** The gap inside a group is always smaller than the gap between groups.
+
+## Elevation & Depth
+
+Flat by default. Pages, cards, rows and board lanes have no shadow; a card is a surface with a 1 px `--line` edge on
+the canvas.
+
+| Level | Shadow (light) | Use |
+| --- | --- | --- |
+| 0 | none | Pages, cards, rows, tables, lanes |
+| 1 | `0 1px 2px rgb(16 17 15 / 0.08)` | A card while it is dragged; sticky column heads |
+| 2 | `0 8px 24px rgb(16 17 15 / 0.12)` | Popovers, menus, tooltips, toasts |
+| 3 | `0 24px 64px rgb(16 17 15 / 0.18)` | Dialogs, side sheets, the command palette |
+
+Overlays add a 1 px `--border`. The dark theme uses the same levels on black.
+
+## Shapes
+
+Radius follows the size and the layer: 4 px for state chips and inline keys, 6 px for buttons, fields and agent and
+team marks, 8 px for cards and banners, 12 px for every overlay, and a full pill for claim pills, avatars and status
+marks. The 16 px radius is gone (`--radius-xl` points at 12).
+
+Borders: 1 px everywhere; 3 px double for a person's verdict (approved, rejected, accountable in RACI) and for shared
+claims; dashed for not acted on; dotted for closed. No side stripes on boxes.
+
+## Components
+
+### Page header
+
+A short title (page type), at most one line of context in muted body text, and the page's controls on the right:
+first the controls that change the view (time, filter, group by), then at most one primary button. No sentence that
+reads like a report: the answer is the layout under the header.
+
+```text
+Board                                                       [⟲ Now ▾] [Filter]
+4 people and 5 agent sessions in EU fee launch
+```
+
+The context line names counts with what they count, never a total without its subject. It truncates rather than
+wraps.
+
+### Navigation
+
+Three groups in the order of a working day: **Now** (Board, Inbox), the **project** (Overview, Claims map, Work,
+Plans, Trace, Lessons, Policy) and the **organization** (Members and teams, Devices and connectors, Data requests,
+Types and playbooks). Project and organization headings are disclosure buttons; the organization group starts
+collapsed for members; the group of the current page always opens. The state is remembered per browser.
+
+- The current item: `--selected` background, semibold label, `aria-current="page"`. No side bar, no amber.
+- **The rail** (64 px, default from 760 to 1099 px, and wherever the reader collapses the sidebar): icons only, a
+  line between groups, each item named for screen readers and in a tooltip on hover and focus, counts as a small
+  badge. The toggle sits at the bottom of the sidebar: "Collapse sidebar" or "Expand sidebar."
+- **Phone**: a menu button opens the sidebar as a modal sheet from the left; the header keeps the mark, the project
+  switcher, a search button, the inbox and the person menu.
+
+Each view answers one question:
+
+| View | Its one question |
+| --- | --- |
+| Board | Who and which agents work on what right now, and what waits for me? |
+| Inbox | What waits for me, and what do I do about it? |
+| Overview | What is this project, where does its work live, and where does it stand? |
+| Claims map | Who holds which part, and who waits for it? |
+| Work | What is open, who has it, and what is in the way? |
+| Plans | Who does which step, and is it covered? |
+| Trace | Who and what made this result? |
+| Lessons | Which lessons should the whole project learn? |
+| Policy | What are this project's rules? |
+| Members and teams | Who is in Acme, in which team, with which agents? |
+| Devices and connectors | Which machines and chats act for me? |
+| Data requests | What happens to my data? |
+| Types and playbooks | Which kinds of work and steps does Acme define? |
+
+### Progressive disclosure
+
+1. **Summary**: a row or a card shows the few facts that answer the view's question, one line each.
+2. **Page**: the record itself (a work item, a plan, a person) with its sections.
+3. **Side sheet**: a detail of something on the current page (a session, a claim, a run) beside the list it came
+   from, with the URL updated (`?session=…`) so it can be shared and Back closes it.
+
+Popovers sit between steps 1 and 3: the details of one chip, closed by Escape, a click outside or their Close button.
+
+### Cards
+
+**Anatomy:** a header (an optional 32 px mark, a title in title type, one meta line in caption type, and at most one
+quiet control revealed on hover and focus), a body (one short block: chips, a quote of two lines at most, or a row
+list), and a footer with one row of actions, the first of which is the card's action. That is all.
+
+**Variants:**
+
+- **Action card** (Needs you, a take request): a violet dashed mark tile names the kind of ask; the title is the ask
+  ("Ben waits for 3 Fees by country"); one action ("Hand it over," "Review the step," "Answer," "Accept"). Cards of a
+  queue sit on the grid (`span-4`) and share their header, body and footer tracks through subgrid, so titles and
+  actions line up across the row.
+- **Person card**: the person's avatar with one status mark, their name, a meta line (team and kind of work), and a
+  row list of their agent sessions.
+- **List card**: a titled card whose body is a row list running edge to edge (sources, members, milestones).
+- **Work card** (on the work board): see below.
+
+**The No Nested Cards Rule.** A card never holds a card, a bordered box or a grey panel. Inside a card, separate
+groups with space and a 1 px line; quote someone's words as an author line and the text, no box.
+
+The card's action uses the default button. The page's one primary button is amber; a card is not a page.
+
+### Rows: lists and tables
+
+Every list declares one column template (`--cols`) used by its column heads and every row, so values line up from
+row to row and from card to card. Text is left aligned, times and counts right aligned with tabular numbers.
+
+- One line per value. A value that does not fit is cut with an ellipsis and shown whole in a tooltip on hover and
+  focus and in the accessible name; mono keys keep their end visible when it matters.
+- A row's main link (`.row-link`) stretches over the whole row, so the row is one target; other controls in it sit
+  above that layer. Hover fills the row with `--hover`; focus draws the 3 px focus ring on the row; a chosen row is
+  `--selected`.
+- Secondary actions (Copy, More, Move to) appear on hover and focus, and always on touch.
+- Arrow keys move between rows of a list (`data-rows`); Enter opens the row; Escape closes what it opened.
+- Below 760 px a row uses `--cols-phone` (by default the title and one value); the other values take full lines with
+  their column name as a caption (`data-label`). Inside a narrow card, a container query does the same.
+- Missing values are words ("holds nothing," "Nobody"), never a dash.
+
+**Sessions** are the board's rows: state mark, agent (with its mark), working in (the source and its part, with the
+source's icon), doing, last seen. The claims and result marks of the session follow under it as pills and chips.
+Never a branch column by default: a branch is the part of a repository source, shown only for that source.
+
+### Chips and claim pills
+
+**State chips** carry a label and an icon, nothing more: `[icon] Exclusive`. Their border and colors come from the
+state's tokens. Details live in a popover on the chip, never in a sentence after it.
+
+**The claim pill is the baton**: 24 px, the mode's fill and border (amber with its gold edge for exclusive, slate for
+shared, violet for waiting, dashed and unfilled for intent and parked, dotted and struck through for expired), the
+mode icon, and the resource as a person names it: the section's heading ("3 Fees by country"), the dataset table
+(`sales.orders`), the question (`question:eu-fees-de`), the path (`src/fees/caps/**`). The shortest name that is
+unique where it is shown; the document, its library and the full name are in the popover and the accessible name
+("3 Fees by country, section of EU fee report.docx, exclusive, advisory, held by you, 1 waiting"). A `+2` pill
+opens the rest.
+
+The pill's popover: the resource with its kind and source, the claim as a chip, who holds it with which agent,
+until when, who waits, and one link ("Open in the claims map").
+
+### People, agents and teams
+
+- **A person** is a circle with initials (32 px in headers, 24 px in rows) and at most one status mark: a filled
+  green dot (active), a ring (idle), a dashed ochre ring (stale), nothing (no live session).
+- **An agent** is the circle of the person it works for with a square agent badge (the `bot` icon on `--text`). The
+  mark always names the person. In text the person comes first: "Ana Ruiz · Claude Cowork (connector)," and for a
+  record from a session also the device ("Ben Okafor · Codex on ben-xps"). Inside a person's own card the agent row
+  names only the agent, because the card already names the person. An erased member shows as "Former member 7."
+- **A team** is a rounded square with its initials.
+- A stack of who holds something overlaps 24 px avatars by 4 px, at most four, then "+3."
+
+### Numbers
+
+Few, and each with its context: a count says what it counts ("4 people and 5 agent sessions"), a limit says its
+limit ("3 of 2," with the warning icon when over), a capacity says its unit ("6 of 5 days this week"), a place in a
+queue says its order ("first in line since 10:31"). No hero numbers, no totals without a subject, no sorting of people
+by output, no time per person shown to anyone but that person.
+
+### Work board
+
+For any kind of work: research items, document sections, analyses and software, side by side.
+
+- **Columns** are states (Ready, In progress, In review, Done), each with its head: the state's name and its count.
+  A WIP limit shows as "3 of 2" in warning ink with the warning icon when over. It warns and never blocks; the move's
+  journal entry records that it went over.
+- **Swimlanes** group the board by person, agent, team or plan. A lane head is a disclosure button with the lane's
+  mark, name and count. A lane of an agent shows under its person.
+- **Work cards**: the title (strong), one meta line (kind icon, kind and source: "Research, EU fee benchmarks";
+  "Analysis, sales.orders"; "Software, acme/fee-engine"), and a footer with the assignee's mark on the left and at most
+  two chips on the right (a mark, an approval, a RACI chip). A card is a focusable `article`.
+- **Moving a card**: drag it (the lane fills with a dashed focus outline where it can drop, a red one where it
+  cannot), or focus it and press Space, then the arrows (left and right for columns, up and down for lanes), Space to
+  drop and Escape to put it back, or use its "Move to…" menu, revealed on hover and focus. Every drag has the menu as
+  its one-pointer alternative (WCAG 2.5.7). A move to another lane is a reassignment and asks for a reason when it
+  replaces an assignee.
+- **A refused move** springs back and says why in the card, in danger ink: "Ana's Claude is working on it: ask for
+  a handoff instead." A moved card settles in 250 ms and offers Undo in a toast.
+
+### Planning: who does what
+
+- **RACI chips** reuse the border grammar, no new colors: R solid (does it), A double (approves; exactly one person,
+  never a team or an agent), C dashed (asked before), I dotted (told after). R is exactly one: a person, a team until
+  someone takes it, or an agent shown with its person.
+- **Assignee picker**: a popover with a search field and three groups, People (with their week's capacity, or
+  "Away until Jan 4" in warning ink), Teams ("4 members; the first to take it holds it") and Agents ("Ana Ruiz's
+  Claude, can do research, writing and review"). The chosen option has a check and `aria-pressed`.
+- **Reassigning** asks for a reason of 10 to 500 characters, shown to the people it changes.
+- **Distributing a plan** opens a dialog with the result before it applies: a row per open step with Now and After,
+  steps that stay ("Stays with Lea Park, accountable") and steps that cannot be placed ("Cara Lind is away until
+  Jan 4: pick someone") in warning ink, a reason field, and the action counts what it changes: "Apply to 2 steps."
+- **Asking to take** an item or a step: the button "Ask to take it" becomes a violet "Requested" chip with who
+  decides ("Lea Park decides, she owns the plan"). The decider gets an action card with "Accept" and "Decline…"
+  (a reason is required). Work someone is doing now offers "Ask for a handoff" instead. Loose items, team assignments
+  and plans open to take are taken at once, with Undo.
+
+### Team and project pages
+
+Built from the same parts on the grid: the page header with one primary action ("Add a member," "New project"),
+then list cards per concern. A team page lists members with their agents, what they can do, their capacity and
+their availability; a project page shows its sources (with the source's icon and kind), milestones (with their
+dates), members and roles, and settings. Capacity is shown to count days, never to rank people.
+
+### Overlays
+
+- **Popover** (`popover="auto"`, anchored with `position-area` and `position-try-fallbacks`, a fixed bottom sheet when
+  anchor positioning is missing and always below 760 px): chip details, filters, menus, the assignee picker. A
+  popover that is a dialog has a title and a visible Close button.
+- **Tooltip**: the full value of a cut text and the name of an icon-only control, on hover and focus, dismissed by
+  Escape, hoverable (WCAG 1.4.13). The console uses `interestfor` with `popover="hint"`; the prototypes position one
+  shared tip.
+- **Side sheet**: see Layout. Its head holds the record's mark, title and person; its foot holds its actions.
+- **Dialog** (`showModal()`, `aria-labelledby` its question): only for actions that affect someone. The question as
+  its h1, the consequences as a short list, the reason field the API needs, then "Keep …" or "Cancel" and the action
+  named by its result. Danger actions use the danger button.
+- **Command palette** (Cmd or Ctrl and K, or /, or the header's "Search or jump to"): one place to search work,
+  documents, people and places and to run a few actions. A combobox over a listbox, grouped (Go to, Work, Documents
+  and data, People, Actions), arrows to move, Enter to open, Escape to close and return focus. 32rem at most; its key
+  hints stay visible.
+- **Toast**: one at a time, bottom right (bottom, full width on phones), 6 seconds, paused on hover and focus, in a
+  named region. It confirms what the page already shows; an optimistic change offers Undo.
+
+### Interaction patterns
+
+- **Hover and focus reveal** secondary actions; touch shows them always.
+- **Optimistic updates with Undo** for changes that are safe to reverse: mark as read, release your own claim, move a
+  card, take a loose item. The page changes at once; the toast offers Undo; a refusal puts the row back and says why
+  in place. Changes that affect someone else (break, end, revoke, remove) use a dialog and wait for the server.
+- **Keyboard**: every control is native; `/` and Cmd or Ctrl and K open the palette; `g b`, `g i`, `g c`, `g w`, `g t`
+  go to Board, Inbox, Claims map, Work and Trace; arrows move in lists and on the board; Escape closes the top
+  overlay; focus returns to what opened it.
+- **Skeleton loading**: the real parts at their real size in a skeleton tone (`aria-busy`, `inert`, one polite status
+  "Loading the board…"), so nothing moves when data arrives.
+- **Motion**: 150 ms for hover, press, chips and tooltips, 200 ms for popovers, toasts and sheets, 250 ms for a claim
+  pill moving to its new holder or a card settling. Nothing longer, nothing decorative. Under
+  `prefers-reduced-motion` everything changes in place.
+- **Live, but calm**: changes arrive in place without moving focus or scroll; one polite summary at most every
+  10 seconds.
+
+### States
+
+Every view designs its empty, loading, error, partial, stale and permission states.
+
+- **Empty**: a title that names the next step ("How sessions get here"), one sentence on when the view fills, and
+  the next step as a button or a command to copy. No illustration.
+- **Loading**: skeletons of the real parts.
+- **Error**: a danger banner in place of the content: what failed, what still works, what to do, and Retry.
+- **Reconnecting**: a warning banner and the context line "Showing what baton knew at 10:41:52."
+
+## Do's and Don'ts
+
+### Do
+
+- **Do** start from the view's one question, and let the layout answer it.
+- **Do** put people first and name every agent with its person.
+- **Do** show a non-code example first; name the work (a section, a table, a finding) before the code.
+- **Do** keep one column template per list and let rows share it.
+- **Do** cut a value to one line and show it whole on hover and focus.
+- **Do** use only role tokens and the spacing scale; check with `dev visual` at 1440 and 390 px, light and dark.
+- **Do** give every drag a keyboard path and a "Move to…" menu.
+
+### Don't
+
+- **Don't** open a page with a sentence that reads like a report.
+- **Don't** put a card, a box or a grey panel inside a card.
+- **Don't** write sentences after chips; put the details in their popover.
+- **Don't** use amber for anything but holders and the one primary action.
+- **Don't** add a type size, a weight or a spacing value outside the scales.
+- **Don't** assume code: no branch column by default, no repository-only empty state, no code icon for a document.
+- **Don't** show time per person to anyone else or sort people by output.

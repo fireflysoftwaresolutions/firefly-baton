@@ -96,7 +96,7 @@ Keep both in English.
 
 ## Console tokens
 
-`tokens.json` is the source; `tokens.css` sets every value as a CSS custom property, light by default, dark from
+`tokens.json` is the source; [`DESIGN.md`](../DESIGN.md) says how to use it. `tokens.css` sets every value as a CSS custom property, light by default, dark from
 the system setting, and `data-theme="light|dark"` on `<html>` wins over both. Components use role tokens only
 (`--surface`, `--text`, `--claim-exclusive-ink`), never palette values.
 
@@ -108,8 +108,9 @@ the system setting, and `data-theme="light|dark"` on `<html>` wins over both. Co
 | Lines | line (decorative), border (cards), fieldBorder (inputs, 3:1) |
 | Status | success, info, warning, and danger, each with ink and bg |
 | States | claims, sessions, handoffs, results, sources, items, buckets, requests, trust, plans, projects, and data requests, each with ink, bg, and edge (following) |
-| Type | Manrope 400 to 700: caption 12, small 13, body 14, reading 16, titles 16, 20, 24, display 32; monospace 12 for paths only |
-| Space, radius, elevation, motion | a 4 px scale; radius 4 to 16 and pill; three shadow levels per theme; 120, 200, and 320 ms |
+| Type | Manrope 400 and 600 in five sizes: caption and label 12, body and strong 14, title and reading 16, page 20, display 28 (sign-in only); monospace 13 (12 in chips) for keys people type or copy |
+| Space, radius, elevation, motion | one scale: 4, 8, 12, 16, 24, 32, 48, 64; radius 4, 6, 8, 12 and pill; flat cards and three shadow levels for overlays; 150, 200 and 250 ms |
+| Layout | header 56, sidebar 240 and rail 64, side sheet 440, content to 1600, reading 640; 12, 8 and 4 columns; gutters 24 and 16; margins 32, 24 and 16; breakpoints 760, 1100, 1440 and 1920; avatars 32 and 24; chips 24; controls 32, 44 on touch |
 
 ### Claim and session states
 
@@ -279,11 +280,14 @@ one is missing. `tokens.icons.ui` names the interface icons by role, for example
 
 ### Contrast
 
-The build checks 852 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
+The build checks 1,020 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
 if one fails. It also stops when a state has no label, no border or shape, or an icon another state of its group
 uses, or a bucket icon that an item or project state uses (a bucket is a place, not a state). `contrast.json`
-lists every pair. The lowest is the light theme's subtle text on sunken surfaces,
-4.67:1.
+lists every pair. The lowest is the light theme's muted text on the selected background, 4.51:1.
+
+The build also stops when `tokens.json` repeats a key in one object (JSON would keep the last one silently), and when a legacy name in `tokens.json` (`typography.legacy`, `spacing.legacy`, `radius.legacy`)
+points at a role or step that does not exist. Those names keep the screens built before the design system working
+on the new scale until console-redesign moves them onto the roles.
 
 ## Rebuild
 

@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "ce739f3310dbc2f4620117283af655ec4da2ef87dcfa6397b71773c6cc5deadc",
-      "bytes": 19138
+      "sha256": "d55b9a594ba70a8578c49c7aa5eba3afc08e948cca6d680d2326333fc856c0c2",
+      "bytes": 19950
     },
     {
       "path": "contrast.json",
-      "sha256": "06023e16596f959f62d5cdc7c465a1fc9bba36e976ba1954bdffe5a47329d645",
-      "bytes": 171245
+      "sha256": "38abd629733e19903b18cfedb0f8198105f0036f04f775eb96bab1dce1a5f286",
+      "bytes": 171214
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -299,6 +299,11 @@
       "bytes": 355
     },
     {
+      "path": "icons/arrow-right-left.svg",
+      "sha256": "bdd8de58da329ad2a31388229d437a771ecf86073fbb672a158c158a493aed81",
+      "bytes": 400
+    },
+    {
       "path": "icons/arrow-right.svg",
       "sha256": "c8f0f8992b8e95999fbecc07836f42324108b160efe5db0eb2ecab38d891a898",
       "bytes": 354
@@ -347,6 +352,11 @@
       "path": "icons/calendar-clock.svg",
       "sha256": "a50bd114c15f794102a0633034eee5bd6d954c20e577b82d07e76133e02cca87",
       "bytes": 503
+    },
+    {
+      "path": "icons/chart-column.svg",
+      "sha256": "6b847fe277334231f8041c9f2aa32aa0505750b4dd3af5081aaea135ac98612a",
+      "bytes": 407
     },
     {
       "path": "icons/check.svg",
@@ -414,6 +424,11 @@
       "bytes": 371
     },
     {
+      "path": "icons/command.svg",
+      "sha256": "dfcf5ea5682607a317d6ea1effd7402c06abf258aa5c8c6c190e4f234d2afb91",
+      "bytes": 391
+    },
+    {
       "path": "icons/copy.svg",
       "sha256": "191c3e38d29ab3eb3ad5050dadafab42e5434ce6d5699742b20478bd02ef7e9c",
       "bytes": 432
@@ -437,6 +452,11 @@
       "path": "icons/download.svg",
       "sha256": "96d29e8f216302b51ab303e2199ac66676aa1b98f00d60a348162329c10a2c82",
       "bytes": 408
+    },
+    {
+      "path": "icons/ellipsis.svg",
+      "sha256": "69e26856f4a2b9661408012f972ad0f6bdc9102e6e421918282e9c96be7e3ffc",
+      "bytes": 402
     },
     {
       "path": "icons/external-link.svg",
@@ -494,6 +514,11 @@
       "bytes": 504
     },
     {
+      "path": "icons/folder-plus.svg",
+      "sha256": "14682043ea06251148bbda387dab003c5bd4887d76d742bc16f701fb3e31fdfc",
+      "bytes": 479
+    },
+    {
       "path": "icons/folder-sync.svg",
       "sha256": "a4b06bc7affca4c2fee8e46bce2db6436ce81e588c61f0e3ae7e4c46371d4f1d",
       "bytes": 565
@@ -502,6 +527,11 @@
       "path": "icons/folder-tree.svg",
       "sha256": "95065bd286aca9f0095d714ad8602285b1708a53b76de27eff1189c507d8a03b",
       "bytes": 636
+    },
+    {
+      "path": "icons/gauge.svg",
+      "sha256": "a1c7906cbd543abc46ea20e2430bb0795e5a7b782f134516a170946d820a930d",
+      "bytes": 371
     },
     {
       "path": "icons/git-branch.svg",
@@ -517,6 +547,16 @@
       "path": "icons/git-pull-request.svg",
       "sha256": "661182462475c05d0bcfe1d4146429d1ff8fec9111fd80dd8068268f9db75560",
       "bytes": 442
+    },
+    {
+      "path": "icons/grip-vertical.svg",
+      "sha256": "caffc1e4c3a94f6f7a28d2512de50cd1572ec3eb4fdd1643d0a1a3d07816d95b",
+      "bytes": 494
+    },
+    {
+      "path": "icons/hand.svg",
+      "sha256": "664cb5aa612fea7d4a2bb53f4fe95413d83364b4686fd71c3eb39318764826cb",
+      "bytes": 570
     },
     {
       "path": "icons/handshake.svg",
@@ -557,6 +597,11 @@
       "path": "icons/key-round.svg",
       "sha256": "78098508695e78ed122733df931716d29edf8dfb3182b53c0f42dfab44476273",
       "bytes": 546
+    },
+    {
+      "path": "icons/keyboard.svg",
+      "sha256": "2bbe04aa3d75bab3638d125cdf48cbd9dcd9212f6af240e816fe4b5f5f0da04b",
+      "bytes": 533
     },
     {
       "path": "icons/laptop.svg",
@@ -629,6 +674,11 @@
       "bytes": 435
     },
     {
+      "path": "icons/milestone.svg",
+      "sha256": "0735d531308fefbde085a75b09c496f2fdf09305ac7249da99c48dd1b9419f00",
+      "bytes": 490
+    },
+    {
       "path": "icons/moon.svg",
       "sha256": "4ec5fe05a2e91298918d7e7fae333078f374d0ec8e650cf8491829d8ab3b0b50",
       "bytes": 430
@@ -644,6 +694,16 @@
       "bytes": 533
     },
     {
+      "path": "icons/panel-left-close.svg",
+      "sha256": "b448687270f235ea202699f037bf8702c6bbed6356d418f43e62fef3d1e350d5",
+      "bytes": 404
+    },
+    {
+      "path": "icons/panel-left-open.svg",
+      "sha256": "52852f81896a5f8c804676c7b7a6394e66319c0333c4622fdb6b8440e198c8fe",
+      "bytes": 403
+    },
+    {
       "path": "icons/panel-right-open.svg",
       "sha256": "200beeccb14bbb3942f401fddb2664b3898b78439be80d690a63d4477f418b1d",
       "bytes": 405
@@ -657,6 +717,11 @@
       "path": "icons/pencil-line.svg",
       "sha256": "452179ab045dd50c944aa8851c11df9a5b4daf0b9351418f21fed6e0f3832db5",
       "bytes": 491
+    },
+    {
+      "path": "icons/plane.svg",
+      "sha256": "143b4b4b414212e7bf8f56a16ea7751f0b28c771d8620ede6e5bbf293b995264",
+      "bytes": 517
     },
     {
       "path": "icons/plug.svg",
@@ -739,9 +804,19 @@
       "bytes": 494
     },
     {
+      "path": "icons/split.svg",
+      "sha256": "f2b6c79c96c68dbcca87b8caf231f00e9f1545f2f9df42c3b1d55939791f908e",
+      "bytes": 422
+    },
+    {
       "path": "icons/sprite.svg",
-      "sha256": "a54d70aca68a1b316f9883d58addafff2705290259de533631535e6421daa325",
-      "bytes": 33630
+      "sha256": "9d896fe1b2523a991998c1059acf8c3205454874747dd9fab24ba39b1a83e4e4",
+      "bytes": 38621
+    },
+    {
+      "path": "icons/square-kanban.svg",
+      "sha256": "a2031283b4f87d83bcd04448a674657fdf5ee0155ac21d63bd96515ee58aa4d6",
+      "bytes": 416
     },
     {
       "path": "icons/square-terminal.svg",
@@ -799,6 +874,11 @@
       "bytes": 408
     },
     {
+      "path": "icons/user-plus.svg",
+      "sha256": "6b3c902895ae6c0aa1a9b3e457cafdc9b978e5f3500354fb48b5cc2c09264fc3",
+      "bytes": 470
+    },
+    {
       "path": "icons/user-x.svg",
       "sha256": "6ba8f728607bb569f8e5d12d206de276284224497c617840caad73de3b5efed1",
       "bytes": 469
@@ -807,6 +887,11 @@
       "path": "icons/user.svg",
       "sha256": "8820931c18fc9c85211aaa9b429c3a5eb779250b3efe430aa13e7e7f9fbaeef4",
       "bytes": 392
+    },
+    {
+      "path": "icons/users-round.svg",
+      "sha256": "751a9f33a8f0f3d340171bca719be1905cdf1568bad93548d4552732bbb6cc95",
+      "bytes": 426
     },
     {
       "path": "icons/users.svg",
@@ -830,8 +915,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "d88e6a89e9479a3060d6f5809b493087296e324ea01d4200ee4697a214f160cf",
-      "bytes": 158373
+      "sha256": "66d5f947a7152c890f76eb92e242cd9dac50644624bc53180ca99448f86096f7",
+      "bytes": 165017
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -950,13 +1035,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "1b28d3c0f664d1e4a087d7f9bfd8270a02a80443e17fab221acae7f07d0ce034",
-      "bytes": 28146
+      "sha256": "58c6e2a5cfd095785e77e5d589c1231241d4f84dd127920a3942c00d68c20a04",
+      "bytes": 28835
     },
     {
       "path": "tokens.json",
-      "sha256": "9031a96e2fea124332ebbd3f51d939f1766c91a1f41c2cc2a00cbd362cf05833",
-      "bytes": 38272
+      "sha256": "5e8f6710453a27c7aadfdf3d43d3bcdb2c72e1ce2387a3f2d50795bcbadf54b0",
+      "bytes": 40282
     },
     {
       "path": "tools/.gitignore",
@@ -965,8 +1050,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "1402ff4a3e03573a30bbffd6452ab96ec48c0b762dba6edb23c7614d830d2f0b",
-      "bytes": 40578
+      "sha256": "e25acf45980dc22b40fa76105b413a396451b34ee7dac7bc72b8f4073cf23b52",
+      "bytes": 42827
     },
     {
       "path": "tools/package-lock.json",

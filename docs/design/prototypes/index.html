@@ -21,9 +21,13 @@
 <main class="wrap" id="main">
   <h1>Console prototypes</h1>
   <p class="answer" style="margin-bottom:var(--space-6)">Static, clickable stand-ins for the v1 console and the board inside Claude and ChatGPT, built on <code>brand/tokens.css</code> and the Lucide icons in <code>brand/icons</code>. Fixture people only. Each screen has a prototype bar at the bottom left to switch its designed states and the theme. The design is in <a href="../console.md">console.md</a> and <a href="../mcp-app.md">mcp-app.md</a>.</p>
+  <h2 class="section-title">Design system</h2>
+  <ul class="screens">
+    <li><a href="components.html">Components</a><span>Every part of the console in its states, both themes, from 390 to 1920 px: type, spacing, color, grid, navigation, page header, buttons, people and agents, chips and claim pills, cards, rows, overlays, the work board and planning parts.</span><span class="states">The rules are in DESIGN.md at the repository root.</span></li>
+  </ul>
   <h2 class="section-title">Console</h2>
   <ul class="screens">
-    <li><a href="board.html">Live board</a><span>Who and which agents work on what right now. Opens the session sheet, End session, the claim sheet.</span><span class="states">Full, loading, empty, filters match nothing, partial, reconnecting, error, permission denied. Header search: <a href="board.html?search=refund">results</a>, <a href="board.html?search=refnd">no results</a>, <a href="board.html?search=loading">loading</a></span></li>
+    <li><a href="board.html">Live board</a><span>The reference screen on the design system: a mixed team on EU fee launch (research, writing, data, software). Needs you, people cards with one row per agent session, claim popovers, the session sheet.</span><span class="states">Full, nothing waits for you, loading, empty, filters match nothing, partial, reconnecting, error, a past moment. Header search: <a href="board.html?search=refund">results</a>, <a href="board.html?search=refnd">no results</a>, <a href="board.html?search=loading">loading</a></span></li>
     <li><a href="claims.html">Claims map</a><span>Who holds what in the repository, and who waits. The tree, the claim panel, Break a claim, Ask for a handoff.</span><span class="states">Full, parked after a handoff, loading, empty, error, archived project</span></li>
     <li><a href="trace.html">Trace explorer</a><span>From a commit back to the work, people, agents and devices.</span><span class="states">Traced, older session (auditor, with the reason), older session (lead), start, loading, not found, unattributed</span></li>
     <li><a href="lessons.html">Lessons to confirm</a><span>Lessons from agents and imports that reach only their author until someone in the project confirms them.</span><span class="states">Waiting lessons, one import as a set, read-only, nothing waiting, loading, error</span></li>
