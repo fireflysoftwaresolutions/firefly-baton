@@ -29,12 +29,15 @@ LEGAL_TREE = {
     "baton_server/__init__.py": "",
     "baton_server/app.py": "import pyfly\nfrom baton_server.identity.adapters.web import routes\n",
     "baton_server/shared/__init__.py": "",
-    "baton_server/shared/kernel/__init__.py": "import dataclasses\nfrom baton_protocol import ids\n",
+    "baton_server/shared/kernel/__init__.py": (
+        "import dataclasses\nfrom baton_protocol import ids\nfrom pyfly.kernel import ConflictException\n"
+    ),
     "baton_server/shared/persistence/__init__.py": "import sqlalchemy\nimport asyncpg\n",
     "baton_server/identity/__init__.py": "",
     "baton_server/identity/domain/__init__.py": "",
     "baton_server/identity/domain/model.py": (
         "import enum\nfrom baton_server.shared.kernel import ids\nfrom baton_protocol import paths\n"
+        "from pyfly.domain import AggregateRoot\nimport pyfly.kernel.exceptions\n"
     ),
     "baton_server/identity/domain/events.py": "from baton_server.identity.domain import model\n",
     "baton_server/identity/application/__init__.py": "",
@@ -96,7 +99,16 @@ VIOLATIONS = [
         "from baton_server.work.application import handlers",
         id="3-context-imports-another-contexts-internals",
     ),
+    pytest.param(
+        2,
+        "baton_server/identity/domain/model.py",
+        "from pyfly.web import rest_controller",
+        id="2-domain-imports-pyfly-web",
+    ),
     pytest.param(4, "baton_server/shared/kernel/__init__.py", "import pyfly", id="4-kernel-imports-pyfly"),
+    pytest.param(
+        4, "baton_server/shared/kernel/__init__.py", "from pyfly.data import Page", id="4-kernel-imports-pyfly-data"
+    ),
     pytest.param(5, "baton_protocol/paths.py", "import httpx", id="5-protocol-imports-a-third-party-package"),
     pytest.param(6, "baton_cli/hook/answers.py", "import baton_sdk", id="6-hook-loads-the-sdk-at-start"),
     pytest.param(

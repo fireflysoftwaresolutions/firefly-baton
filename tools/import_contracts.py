@@ -112,6 +112,28 @@ def _line_numbers(graph: ImportGraph, importer: str, imported: str) -> tuple[int
     return tuple(sorted({detail["line_number"] for detail in details}))
 
 
+def _named_module(line_contents: str) -> str | None:
+    """The dotted module an import statement names: ``from a.b import c`` -> ``a.b``; ``import a.b as c`` -> ``a.b``."""
+    words = line_contents.strip().split()
+    if len(words) >= 2 and words[0] in {"from", "import"}:
+        return words[1].rstrip(",")
+    return None
+
+
+def _squashed_lines(
+    graph: ImportGraph, importer: str, imported: str, allowed: list[str]
+) -> tuple[tuple[int, ...], bool]:
+    """For an external package that grimp squashed to its top-level name, the lines whose named submodule is not
+    within an allowed module; the flag says whether every line was allowed."""
+    details = graph.get_import_details(importer=importer, imported=imported)
+    refused: set[int] = set()
+    for detail in details:
+        named = _named_module(str(detail["line_contents"]))
+        if named is None or not any(_within(named, module) for module in allowed):
+            refused.add(int(detail["line_number"]))
+    return tuple(sorted(refused)), not refused
+
+
 def _render_violations(violations: list[dict[str, Any]], guidance: str) -> None:
     for violation in violations:
         lines = ", ".join(f"l.{number}" for number in violation["line_numbers"]) or "line unknown"
@@ -153,7 +175,14 @@ class AllowedImportsContract(Contract):
                 for imported in sorted(graph.find_modules_directly_imported_by(module)):
                     if self._is_allowed(imported, root, allowed):
                         continue
-                    lines = _line_numbers(graph, module, imported)
+                    if graph.is_module_squashed(imported):
+                        # grimp keeps an external package as its top-level name only, so an allowed submodule
+                        # (pyfly.kernel) is checked against the import statement itself.
+                        lines, all_allowed = _squashed_lines(graph, module, imported, allowed)
+                        if all_allowed:
+                            continue
+                    else:
+                        lines = _line_numbers(graph, module, imported)
                     if module_level_only and lines and all(line in deferred for line in lines):
                         continue
                     eager = tuple(line for line in lines if line not in deferred)
