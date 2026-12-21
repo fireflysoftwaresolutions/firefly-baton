@@ -95,10 +95,10 @@ Each context's layers:
 
 | Layer | Holds | May import |
 | --- | --- | --- |
-| `domain/` | Aggregates (plain classes and frozen dataclasses), value objects, domain events, state machines, pure policies (overlap, compatibility, calibration) | standard library, `baton_server.shared.kernel`, `baton_protocol` |
-| `application/` | Commands and queries with their handlers, ports (`typing.Protocol`), the context's published `api.py`, event handlers reacting to other contexts, scheduled jobs (`jobs.py`) | its own `domain`, `shared.kernel`, other contexts' `application.api` and `domain.events` only |
-| `adapters/persistence/` | SQLAlchemy tables and repository implementations of the ports | its `application` ports, `shared.persistence`, SQLAlchemy, pyfly data |
-| `adapters/web/` | pyfly `@rest_controller` classes mapping HTTP to `api.py` calls; request and response models (pydantic) matching `contracts/openapi.yaml` | its `application`, `shared.web`, pyfly web |
+| `domain/` | Aggregates (`pyfly.domain.AggregateRoot`), entities, value objects, domain events, specifications, state machines, pure policies (overlap, compatibility, calibration); errors as `pyfly.kernel` exceptions | standard library, `pyfly.domain`, `pyfly.kernel`, `baton_server.shared.kernel`, `baton_protocol` |
+| `application/` | `@service` beans; pyfly CQRS commands, queries and their `@command_handler` / `@query_handler` classes with `@transactional`; ports (`typing.Protocol`); the context's published `api.py`; event listeners reacting to other contexts; `@scheduled` jobs (`jobs.py`) | its own `domain`, `shared.kernel`, pyfly (not web), other contexts' `application.api` and `domain.events` only |
+| `adapters/persistence/` | pyfly entity models (`Base`) and `@repository` classes extending `Repository[Model, ID]`, with the `Mapper` projections to and from aggregates | its `application` ports, `shared.persistence`, SQLAlchemy, pyfly data |
+| `adapters/web/` | pyfly `@rest_controller` classes sending commands and queries on the buses; request and response models (pydantic) matching `contracts/openapi.yaml` | its `application`, `shared.web`, pyfly web |
 
 ## Ports per aggregate
 
@@ -123,11 +123,15 @@ the seam both sides build against.
 Enforced by import-linter contracts in the root `pyproject.toml` and run in CI:
 
 1. **Layers** inside each context: `adapters` → `application` → `domain`.
-2. **The domain imports no framework:** `baton_server.*.domain` may not import `pyfly`, `sqlalchemy`, `fastapi`,
-   `starlette`, `pydantic`, `httpx`, `asyncpg` or any `adapters` module.
+2. **The domain imports only pyfly's domain and kernel:** `baton_server.*.domain` may import the standard library,
+   `pyfly.domain`, `pyfly.kernel` (both import only the standard library), `baton_server.shared.kernel` and
+   `baton_protocol`; never the rest of `pyfly`, `sqlalchemy`, `fastapi`, `starlette`, `pydantic`, `httpx`,
+   `asyncpg` or any `adapters` module ([ADR 0028](../adr/0028-pyfly-native-implementation.md),
+   [the pyfly design](pyfly-native.md#the-import-rule)).
 3. **Context independence:** `baton_server.<a>` may import `baton_server.<b>` only through `<b>.application.api`
    and `<b>.domain.events`; never `<b>.domain` internals, `<b>.application` handlers or `<b>.adapters`.
-4. **Shared kernel** `baton_server.shared.kernel` imports only the standard library and `baton_protocol`.
+4. **Shared kernel** `baton_server.shared.kernel` imports only the standard library, `pyfly.domain`, `pyfly.kernel`
+   and `baton_protocol`.
 5. **Protocol** `baton_protocol` imports only the standard library and stays Python 3.11 compatible.
 6. **Hook start path:** `baton_cli.hook` imports only the standard library, `baton_protocol` and
    `baton_cli.hook.*` at module level (start under 100 ms); everything else is imported lazily.
@@ -216,3 +220,11 @@ uv run baton-server                       # the server from source (development 
 (cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
 cd console && npm ci && npx ng test && npx ng build
 ```
+
+## Changelog
+
+### 2026-12-21: pyfly natively
+
+- **Changed:** dependency rule 2 lets the domain import `pyfly.domain` and `pyfly.kernel` (rule 4 the same for the
+  shared kernel), and the layer table names the pyfly stereotypes of each layer (D85,
+  [ADR 0028](../adr/0028-pyfly-native-implementation.md)).

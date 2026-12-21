@@ -613,7 +613,7 @@
   {
    "name": "baton_handoff_respond",
    "title": "Answer a handoff",
-   "description": "Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens.",
+   "description": "Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens: to claims_session when named, else to your latest coding session in the project, else they wait for your next one there (reserved for you) and lapse after the maximum hold.",
    "annotations": {
     "title": "Answer a handoff",
     "readOnlyHint": false,
@@ -642,6 +642,14 @@
        "decline",
        "withdraw"
       ]
+     },
+     "claims_session": {
+      "type": "string",
+      "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ],
+      "description": "accept only: which of your live sessions in the handoff's project gets the claims (HandoffAccept.session); omitted, your latest active coding session there, or none: the claims are reserved for your next one (D63, D65, D66)"
      },
      "reason": {
       "type": "string",
@@ -2764,6 +2772,13 @@
       "$ref": "#/$defs/Handoff"
      }
     },
+    "adopted_claims": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Claim"
+     },
+     "description": "Claims parked for this member that this session adopted at its start, with their new tokens (D65); the text names them on its first line, and counts.adopted_claims_pending gives those still being adopted"
+    },
     "counts": {
      "type": "object",
      "properties": {},
@@ -2922,11 +2937,24 @@
      "type": "string",
      "enum": [
       "session",
-      "member"
-     ]
+      "member",
+      "parked"
+     ],
+     "description": "parked: reserved for the holder member's next coding session in the project after an accepted handoff; the holder has no session, and lease_end is when it lapses (D65)"
     },
     "holder": {
      "$ref": "#/$defs/HolderSummary"
+    },
+    "parked_from_handoff": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^hof_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "hof_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The accepted handoff a parked claim came from; null for other claims and for readers who may not see that handoff"
     },
     "reason": {
      "anyOf": [
@@ -3698,6 +3726,25 @@
       }
      ]
     },
+    "accepting_session": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "The session that got the session-bound claims; null before acceptance and when they parked"
+    },
+    "claims_parked_until": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "Set when the acceptance parked claims for the receiver's next coding session in the project, which adopts them; they lapse at this time unadopted (D65)"
+    },
     "decline_reason": {
      "anyOf": [
       {
@@ -4344,7 +4391,7 @@
      "examples": [
       "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
      ],
-     "description": "The member who recorded the lesson, in person or through an agent; null for imported lessons"
+     "description": "The member who recorded the lesson, in person or through an agent; for an imported lesson, the member or import placeholder its author maps to (null when unmapped). Lessons of the importing member's own author are imported confirmed by that member (D67)"
     },
     "recorded_trust": {
      "type": "string",
@@ -5545,7 +5592,9 @@
      "type": "string"
     },
     "snippet": {
-     "type": "string"
+     "type": "string",
+     "maxLength": 200,
+     "description": "The first 200 characters of the matched body, unhighlighted"
     },
     "project": {
      "type": [
@@ -6124,6 +6173,11 @@
     },
     "unattributed": {
      "type": "boolean"
+    },
+    "restricted": {
+     "type": "boolean",
+     "default": false,
+     "description": "A session node of another member that ended more than 24 hours ago, shown to a reader who may not read it: its label is generic and its attribution and state are null; the walk still passes through it to the records the reader may see (commits, items, results). Admins and auditors open it with getSession and a reason (D51)"
     }
    },
    "required": [
@@ -6541,6 +6595,24 @@
     },
     "imported": {
      "type": "boolean"
+    },
+    "closed_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "closed_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "The member whose call moved it to done or canceled; null while open and after a reopen (only that member, a maintainer or an admin may reopen it)"
     },
     "created_at": {
      "type": "string",

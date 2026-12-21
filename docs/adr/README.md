@@ -33,3 +33,6 @@ its options and mark the old one superseded.
 | [0025](0025-others-history-and-personal-data-in-shared-records.md) | Others' activity history, personal data out of hashed records, the member's export | Accepted |
 | [0026](0026-text-that-reaches-agents-and-vendors.md) | One frame and one inline sanitizer for agent text; lesson provenance; what vendors receive | Accepted |
 | [0027](0027-pull-request-check.md) | A pull request check outside the member's machine | Accepted |
+| [0028](0028-pyfly-native-implementation.md) | pyfly natively in every layer; the domain on pyfly.domain and pyfly.kernel only | Accepted |
+| [0029](0029-parked-claims-after-an-accepted-handoff.md) | Parked claims after an accepted handoff, and which session receives them | Accepted |
+| [0030](0030-console-only-flows-and-imported-lesson-confirmation.md) | The operations of the console-only flows; imported lessons of the importing member | Accepted |

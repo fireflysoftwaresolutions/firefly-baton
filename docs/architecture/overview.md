@@ -293,7 +293,8 @@ machine forbids raises `TransitionNotAllowed(allowed=[...])`, answered as 409 wi
 ## Cross-cutting rules
 
 - **Transactions and lock order.** One transaction per command, READ COMMITTED. Locks are always taken in this
-  order: claim-scope advisory locks (sorted by key), then aggregate rows (`FOR UPDATE`, sorted by id), then journal
+  order: the park key of a handoff accept or a coding session start (one per member and project,
+  [claims.md](claims.md#p10-handoff)), then claim-scope advisory locks (sorted by key), then aggregate rows (`FOR UPDATE`, sorted by id), then journal
   chain heads (sorted by chain id), then the live-event lock last. Nothing calls the network while a transaction is
   open. `lock_timeout` 2 s and `statement_timeout` 5 s per transaction; a timeout answers 503 with `Retry-After`.
 - **Time.** `now()` of the database is the only clock for leases, expiry, ordering and journal time. Client times
@@ -516,6 +517,11 @@ tokens), D46 (the pull request check, [ADR 0027](../adr/0027-pull-request-check.
 | [`contracts/packaging.md`](../../contracts/packaging.md) | Host packages: plugins, skill, app definition, SDK helpers |
 
 ## Changelog
+
+### 2026-12-21: parked claims
+
+- **Changed:** the lock order starts with the park key of a handoff accept or a coding session start, one per member
+  and project, before the claim-scope locks ([ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md)).
 
 ### 2026-12-21: threat model, compliance and data design review
 

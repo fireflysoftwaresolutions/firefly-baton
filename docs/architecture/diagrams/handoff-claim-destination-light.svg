@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1728" height="680" viewBox="0 0 1728 680" role="img" aria-labelledby="dk-title dk-desc">
+<title id="dk-title">Handoff · where accepted claims go</title>
+<desc id="dk-desc">A claim carried by a handoff goes, on acceptance, to a live session of the receiver with a new token; when the receiver has no active or idle coding session in the project it parks, reserved for the receiver, until their next coding session there adopts it with a new token, or it lapses after the maximum hold and the next waiter is granted. Decline, withdrawal and expiry return it to the sender (not drawn).</desc>
+<rect width="1728" height="680" fill="#F3F1EB"/>
+<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
+<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">HANDOFF · WHERE ACCEPTED CLAIMS GO</text>
+<g transform="translate(12.0,104.0)">
+<path d="M76.0,192.0 L308.5,192.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="316.0,192.0 308.0,196.0 308.0,188.0" fill="#62645B"/>
+<rect x="135.0" y="180.0" width="121.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="196.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">handoff proposed</text>
+<path d="M452.0,180.0 L660.0,180.0 Q672.0,180.0 672.0,168.0 L672.0,52.0 Q672.0,40.0 684.0,40.0 L884.5,40.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="892.0,40.0 884.0,44.0 884.0,36.0" fill="#62645B"/>
+<rect x="709.4" y="28.0" width="145.2" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="782.0" y="44.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">accept: a live session</text>
+<path d="M452.0,204.0 L660.0,204.0 Q672.0,204.0 672.0,216.0 L672.0,332.0 Q672.0,344.0 684.0,344.0 L884.5,344.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="892.0,344.0 884.0,348.0 884.0,340.0" fill="#62645B"/>
+<rect x="695.8" y="332.0" width="172.4" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="782.0" y="348.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">accept: no coding session</text>
+<path d="M976.0,304.0 L976.0,87.5" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="976.0,80.0 980.0,88.0 972.0,88.0" fill="#62645B"/>
+<rect x="886.0" y="180.0" width="180.0" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="976.0" y="196.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">next coding session adopts</text>
+<path d="M1060.0,344.0 L1448.5,344.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1456.0,344.0 1448.0,348.0 1448.0,340.0" fill="#62645B"/>
+<rect x="1199.0" y="332.0" width="117.9" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1258.0" y="348.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">max hold passes</text>
+<path d="M1060.0,356.0 L1244.0,356.0 Q1256.0,356.0 1256.0,368.0 L1256.0,468.0 Q1256.0,480.0 1268.0,480.0 L1448.5,480.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1456.0,480.0 1448.0,484.0 1448.0,476.0" fill="#62645B"/>
+<rect x="1301.1" y="468.0" width="109.8" height="24.0" rx="11.0" fill="#F3F1EB"/>
+<text x="1356.0" y="484.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">receiver or lead</text>
+<circle cx="64.0" cy="192.0" r="10" fill="#272820"/>
+<rect x="316.0" y="152.0" width="136.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="384.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">carried</text>
+<text x="384.0" y="208.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">sender's token</text>
+<rect x="892.0" y="0.0" width="168.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="976.0" y="34.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">in a session</text>
+<text x="976.0" y="56.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">new token</text>
+<rect x="892.0" y="304.0" width="168.0" height="80.0" rx="40.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2"/>
+<text x="976.0" y="338.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">parked</text>
+<text x="976.0" y="360.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">reserved, new token</text>
+<rect x="1456.0" y="304.0" width="192.0" height="80.0" rx="40.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="1552.0" y="338.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">expired</text>
+<text x="1552.0" y="360.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">next waiter granted</text>
+<rect x="1456.0" y="452.0" width="192.0" height="56.0" rx="28.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
+<text x="1552.0" y="485.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">released or broken</text>
+</g>
+</g>
+</svg>

@@ -206,7 +206,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `journal.retention_applied` | chain | `chain: uuid`, `through_seq: int`, `removed: int`, `checkpoint: uuid` | `system` |
 | `journal.checkpoint_written` | chain | `checkpoint: uuid`, `last_seq: int`, `reason: str` | `system` (only for the organization chain's own checkpoints; others are rows, not entries) |
 | `access.refused` | the target | `operation: str`, `reason: forbidden\|surface_disabled`, `target_type: str` | separate transaction after a refused break, replay or privileged call (UC-9 1x) |
-| `access.member_history_read` | the member read about | `operation: listSessions\|listJournalEntries`, `filters: [str]` (the filter names, such as `member`, `device`, `from`), `reader_role: admin\|auditor` (the reason in `texts`) | separate transaction before the answer of a history query that names another member (D51, [ADR 0025](../docs/adr/0025-others-history-and-personal-data-in-shared-records.md)) |
+| `access.member_history_read` | the member read about | `operation: listSessions\|listJournalEntries\|getSession`, `filters: [str]` (the filter names, such as `member`, `device`, `from`), `reader_role: admin\|auditor` (the reason in `texts`) | separate transaction before the answer of a history query that names another member (D51, [ADR 0025](../docs/adr/0025-others-history-and-personal-data-in-shared-records.md)) |
 
 ### Project chain: portfolio and policy
 
@@ -239,7 +239,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | --- | --- | --- | --- |
 | `item.created` | item | `human_id: str`, `type: str`, `state: str`, `bucket: str`, `priority: str`, `parent?: uuid`, `version: 1`, `original_time?: time`, `original_member?: uuid` (import: the mapped member or placeholder, G-2) | `createItem` |
 | `item.changed` | item | `version: int`, `changed: [str]`, plus new values of non-text fields (`priority`, `bucket`, `due_date`, `estimate_minutes`, `external_refs`, `links`, `labels`) | `updateItem` |
-| `item.transitioned` | item | `version: int`, `event: str`, `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]` | `transitionItem`, `system` (lock expiry, merge) |
+| `item.transitioned` | item | `version: int`, `event: str` (a state machine event, or one of the system's: `lock_expired` (R24.3), `merged` (R24.7), `reconcile` (R24.6, lock missing), `delegate` (R24.5, the release returned it to ready)), `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]`, `lock_holder?: uuid` (the member whose lock expired; set with `lock_expired`) | `transitionItem`, `delegateItem`, `applyReconcile`, `reportMerge`, `system` (lock expiry) |
 | `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` | `updateItem`, `delegateItem` |
 | `item.dependency_added`, `item.dependency_removed` | item | `blocker: uuid`, `blocked: uuid` | `addDependency`, `removeDependency` |
 | `item.parent_set` | item | `parent?: uuid`, `depth: int` | `updateItem` |
@@ -252,7 +252,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `merge.reported` | project | `branch: str`, `merge_commit: str`, `pull_request?: str`, `items_closed: [uuid]` | `reportMerge` |
 | `plan.created` | plan | `human_id: str`, `kind: str`, `version: 1`, `sha256: str` | `createPlan` |
 | `plan.revised` | plan | `version: int`, `sha256: str`, `body_changed: bool`, `approval_reset_from?: int`, `anchors_added: [str]`, `anchors_removed: [str]` | `revisePlan` |
-| `plan.approved` | plan | `version: int`, `approval: uuid` | `approvePlan` |
+| `plan.approved` | plan | `version: int` (the revision the approval wrote: same body, `body_changed: false`, its own number; no `plan.revised` entry for it), `approval: uuid` | `approvePlan` |
 | `plan.superseded` | plan | `by: uuid` | `supersedePlan` |
 | `plan.body_drift_detected` | plan | `recorded_sha256: str`, `received_sha256: str` | `verifyPlanBody` (R26.6) |
 
@@ -294,7 +294,8 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
-| `claim.granted` | claim | `resource_key: str` (first pattern's key, [claims.md](../docs/architecture/claims.md#resource-kinds-and-the-key-grammar)), `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `lease_class: session\|member`, `hold_until?: time`, `lease_end?: time`, `via: request\|queue\|handoff\|return\|advise_intent`, `auto: bool`, `listed: [uuid]` (compatible others shown) | `createClaim`, hook `edit.intent`, `system` (P8), handoff acceptance |
+| `claim.granted` | claim | `resource_key: str` (first pattern's key, [claims.md](../docs/architecture/claims.md#resource-kinds-and-the-key-grammar)), `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `lease_class: session\|member`, `hold_until?: time`, `lease_end?: time`, `via: request\|queue\|handoff\|return\|advise_intent\|adoption` (`adoption`: a session took a parked claim, [claims.md](../docs/architecture/claims.md#p16-adopt-parked-claims-d65)), `auto: bool`, `listed: [uuid]` (compatible others shown) | `createClaim`, hook `edit.intent`, `system` (P8), handoff acceptance |
+| `claim.parked` | claim | `resource_key: str`, `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `for_member: uuid` (the receiver), `handoff: uuid`, `lease_end: time` (the lapse) | `acceptHandoff` when the receiver has no eligible session (claims.md P10, D65) |
 | `claim.queued` | claim | `position: int`, `blocked_by: [uuid]`, `wait_until: time` | `createClaim` |
 | `claim.denied` | claim | `reason: conflict\|queue_full\|policy`, `conflicts: [uuid]` | `createClaim`, hook `edit.intent` |
 | `claim.renewed` | claim | `lease_end: time` (explicit renewals and lock renewals only) | `renewClaim`, `system` |
@@ -302,8 +303,8 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `claim.extended` | claim | `added_pattern: pattern`, `from: path` | hook `edit.done` with moves |
 | `claim.released` | claim | `reason: released\|session_end\|item_closed\|returned` | `releaseClaim`, `system` |
 | `claim.withdrawn` | claim | — | `withdrawClaim` |
-| `claim.expired` | claim | `reason: lease\|max_hold\|handoff_window\|wait_time\|session_stale` | `system` |
-| `claim.transferred` | claim | `to_claim: uuid`, `handoff: uuid` | `acceptHandoff`, `deactivateMember` |
+| `claim.expired` | claim | `reason: lease\|max_hold\|handoff_window\|wait_time\|session_stale` (`handoff_window` also ends a parked claim that lapsed unadopted) | `system` |
+| `claim.transferred` | claim | `to_claim: uuid`, `handoff: uuid`, `reason?: accepted\|adopted\|member_removed` (`null` reads as accepted) | `acceptHandoff`, `deactivateMember`, session start and return from stale (adoption, P16) |
 | `claim.broken` | claim | `by: uuid`, `holder_was_active: bool` (reason in `texts`) | `breakClaim` |
 | `claim.token_rejected` | claim | `presented_token: int`, `current_state: str`, `operation: str` | any claim-scoped call (R4.8) |
 | `claim.met` | claim | `by_session: uuid`, `path?: path`, `option?: wait\|request_handoff\|pick_other_work` (contention; next release notifies, R6.5) | checks |
@@ -326,7 +327,8 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | --- | --- | --- | --- |
 | `handoff.proposed` | handoff | `receiver_kind: str`, `receiver: uuid`, `claims: [uuid]`, `items: [uuid]`, `runs: [uuid]`, `expires_at: time` (context in `texts`) | `createHandoff` |
 | `handoff.acknowledged` | handoff | `by: uuid` | `acknowledgeHandoff`, briefing shown |
-| `handoff.accepted` | handoff | `by: uuid`, `session?: uuid`, `new_claims: [uuid]` | `acceptHandoff` |
+| `handoff.accepted` | handoff | `by: uuid`, `session?: uuid` (the session that got the claims; `null` when they parked), `new_claims: [uuid]`, `parked_claims?: [uuid]`, `parked_until?: time` | `acceptHandoff` |
+| `handoff.claims_adopted` | handoff | `session: uuid`, `claims: [uuid]` (the parked claims), `new_claims: [uuid]` | session start and return from stale (P16) |
 | `handoff.declined`, `handoff.withdrawn`, `handoff.expired` | handoff | `returned_claims: [uuid]`, `released_claims: [uuid]` | `declineHandoff`, `withdrawHandoff`, `system` |
 | `request.sent` | request | `kind: question\|review\|approval\|handoff`, `to_kind: member\|team\|agent`, `to: uuid`, `subject_ref?: str`, `due_at: time` | `createRequest`, `baton_ask` |
 | `request.answered`, `request.declined`, `request.withdrawn`, `request.expired` | request | `by?: uuid` | `answerRequest`, `declineRequest`, `withdrawRequest`, `system` |
@@ -336,7 +338,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
 | `lesson.recorded` | lesson | `human_id: str`, `kind: str`, `severity: str`, `anchors: {files: [pattern], commands: [str], errors_count: int, activities: [str], stack: [str]}`, `shared?: bool` (true when recorded with trust `console` or `device_cli`, D47) | `createLesson` |
-| `lesson.confirmed` | lesson | — (the confirming person is the attribution; trust `console`) | `confirmLesson` (D47) |
+| `lesson.confirmed` | lesson | `via?: console\|import` (`null` reads as console; the confirming person is the attribution: trust `console`, or trust `imported` for the importing member's own lessons, D67) | `confirmLesson`, `confirmLessons` (D47), the devkit importer |
 | `lesson.changed` | lesson | `version: int`, `changed: [str]` | `updateLesson` |
 | `lesson.recurred` | lesson | `occurrences: int`, `session?: uuid` | `recurLesson` |
 | `lesson.status_changed` | lesson | `from: str`, `to: open\|dormant\|prevented\|retired` | `updateLesson`, `retireLesson` |
@@ -369,6 +371,9 @@ data: {"specversion":"1.0","id":"jre_01jfb0…","source":"/orgs/acme/projects/ac
   (to its member only), `io.firefly.baton.stream.reload`.
 - Visibility: an event is sent to a reader who may see its project (or, for organization chain events, admins and
   auditors, and the member concerned); inbox events only to their member. Filtering is done per event at fan-out.
+  `claim.parked` and `handoff.claims_adopted` go to the project's readers, with the `handoff` member removed for a
+  reader who may not see that handoff (only its sender, receiver and admins may), so others read a reserved claim
+  without its context.
 - A comment line (`: keep-alive`) every 15 seconds.
 
 Agents do not hold the stream: their notices arrive once in the next hook answer or MCP tool answer
@@ -391,6 +396,18 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: parked claims, console flows and implementers' points
+
+- **Added:** `claim.parked` and `handoff.claims_adopted` (D65, [ADR 0029](../docs/adr/0029-parked-claims-after-an-accepted-handoff.md));
+  `claim.granted.via` value `adoption`; `claim.transferred.reason`; `handoff.accepted.parked_claims` and
+  `parked_until`, and its `session` is `null` when the claims parked.
+- **Added:** `item.transitioned.lock_holder` and the system event values `lock_expired`, `merged`, `reconcile` and
+  `delegate` (R24.3 to R24.7).
+- **Changed:** `plan.approved.version` names the revision the approval writes; no `plan.revised` entry for it.
+- **Added:** `lesson.confirmed.via` (`import` for the importing member's own lessons, D67, and the bulk
+  `confirmLessons`); `access.member_history_read.operation` value `getSession` (D62,
+  [ADR 0030](../docs/adr/0030-console-only-flows-and-imported-lesson-confirmation.md)).
 
 ### 2026-12-21: threat model, compliance and data design review
 

@@ -88,3 +88,9 @@ sweep in parallel without double work; NFR-2's 5-second bound holds with one rep
   90 seconds; waiters wait at most that long.
 - Session end hooks are an early release only; the lease is the real release path.
 - The heartbeat process is a new moving part on the device; `baton doctor` reports whether it runs.
+
+> **Amended by [ADR 0029](0029-parked-claims-after-an-accepted-handoff.md)** (2026-12-21): a fourth lease class,
+> **parked**: the claims of a handoff accepted while the receiver has no active or idle coding session in the
+> project are held by the receiver member with no session (`lease_end` = accept time + maximum hold) until their
+> next coding session adopts them with new tokens, or they lapse (`handoff_window`). Accepts and coding session
+> starts take a park key per member and project before the scope locks (D65).

@@ -44,7 +44,7 @@ app ──▶ host: tools/call baton_handoff_respond | baton_release | baton_req
 
 | Action | Tool | Confirmation |
 | --- | --- | --- |
-| Accept or decline a handoff (decline asks for a reason of 10+ characters) | `baton_handoff_respond` | host confirmation (write) |
+| Accept or decline a handoff (decline asks for a reason of 10+ characters); accept offers "Give the claims to" with the reader's live sessions in the project, the latest coding session first, and says when none is live that the claims wait for the next one and when they lapse | `baton_handoff_respond` (`claims_session`) | host confirmation (write) |
 | Release one's own claim | `baton_release` | host confirmation |
 | Ask a holder for a handoff | `baton_request_handoff` | host confirmation |
 
@@ -73,3 +73,11 @@ render the app loses nothing but the interactivity.
 Component tests in the Angular workspace; a bridge test harness that plays the host side (initialize, tool calls,
 visibility changes); an axe scan of the rendered states; a size check; and the real-surface release check in Claude
 and ChatGPT (R38.16).
+
+## Changelog
+
+### 2026-12-21: where accepted claims go
+
+- **Changed:** accepting a handoff on the board names the session that gets the claims (`claims_session`) and says
+  when they would wait for the reader's next session and lapse (D63, D65, D66,
+  [ADR 0029](../docs/adr/0029-parked-claims-after-an-accepted-handoff.md)).

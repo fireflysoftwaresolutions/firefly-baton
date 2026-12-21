@@ -48,3 +48,8 @@ Python 3.13. PyPI's `pyfly` is an unrelated load-testing package.
 - **2026-12-21:** the commit named for `v26.11.08` was the annotated tag object (`3cff637`); the tag points to commit
   `24b1cfe82a534c49ee03bd3a03396c5557f0d5eb`, which `uv.lock` pins (Release engineer). Migrations run with
   `uv run alembic upgrade head`; the server takes no `cli` extra of pyfly, so there is no `pyfly db` command (D57).
+
+> **Amended by [ADR 0028](0028-pyfly-native-implementation.md)** (2026-12-21): pyfly is used natively in every layer
+> (D85): the domain on `pyfly.domain` and `pyfly.kernel`, CQRS handlers on the command and query buses,
+> `@repository` with `Repository` and `Mapper`, `@rest_controller` in web
+> ([the pyfly design](../architecture/pyfly-native.md)).

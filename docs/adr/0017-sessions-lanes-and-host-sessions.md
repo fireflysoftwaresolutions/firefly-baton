@@ -56,3 +56,8 @@ no hooks. Every record carries a session (R1.2).
 > **Amended by [ADR 0025](0025-others-history-and-personal-data-in-shared-records.md)** (2026-12-21): other
 > members' sessions are listed while live and for 24 hours after they end; their history needs an admin or auditor
 > with a reason, journaled (D51).
+>
+> **Amended by [ADR 0029](0029-parked-claims-after-an-accepted-handoff.md)** (2026-12-21): a coding session's start
+> (and its return from stale) adopts the claims parked for its member in its project, inside the start transaction,
+> with new tokens; `HandoffAccept.session` may name any live session of the accepting member in the project (D63,
+> D65, D66).

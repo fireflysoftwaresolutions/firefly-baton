@@ -365,6 +365,7 @@ CREATE TABLE runner_environments (          -- R38.8: cloud environments an admi
   PRIMARY KEY (org_id, id)
 );
 CREATE UNIQUE INDEX runner_environments_uq ON runner_environments (org_id, issuer, environment_claim, environment_value);
+CREATE INDEX runner_environments_issuer_ix ON runner_environments (issuer) WHERE enabled;   -- baton_runner_environments_for_issuer
 
 CREATE TABLE runner_member_subjects (       -- member_claim = 'sub': an explicit subject per member (C-BE-10)
   org_id         uuid NOT NULL REFERENCES organizations (id),
@@ -430,8 +431,8 @@ CREATE TABLE connector_revocations (        -- the revocation watermark per memb
   PRIMARY KEY (org_id, member_id, mcp_client_id),
   FOREIGN KEY (org_id, member_id) REFERENCES members (org_id, id)
 );
-CREATE UNIQUE INDEX devices_cloud_uq ON devices (org_id, member_id, runner_environment_id)
-  WHERE kind = 'cloud' AND status = 'active';
+CREATE UNIQUE INDEX devices_cloud_uq ON devices (org_id, coalesce(member_id, service_account_id), runner_environment_id)
+  WHERE kind = 'cloud' AND status = 'active';   -- coalesce: a service account's runner device has no member
 
 CREATE INDEX devices_member_ix ON devices (org_id, member_id) WHERE status = 'active';
 
@@ -771,6 +772,14 @@ CREATE TABLE delivery_policies (             -- versioned JSON documents (R30.1 
 CREATE UNIQUE INDEX delivery_policies_version_uq ON delivery_policies (org_id, coalesce(project_id, initiative_id), version);
 ```
 
+**Policy versions.** An organization with no `policies` row of its own has the R8.1 defaults as its version 1, and a
+project with no row has "no overrides" as its version 1; neither is stored. The first stored row of either is
+therefore version 2, written with `If-Match: "1"`, so a client of a fresh deployment needs no special case, and
+`listPolicyVersions` lists the implicit version 1 last. Delivery policies have no implicit version: `getDeliveryPolicy`
+answers 404 until the first `putDeliveryPolicy`, which stores version 1 and needs no `If-Match`; once a version exists,
+a write without `If-Match` answers 428 `precondition-required`, and of two concurrent first writes the
+second hits `delivery_policies_version_uq` and answers 412 `stale-version` with the first as `current`.
+
 `texts` is defined at the end of [Identity and access](#identity-and-access), before every table that references it, so
 the DDL of this page applies top to bottom.
 
@@ -802,6 +811,7 @@ CREATE TABLE work_items (
   links               jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{"kind": "branch|pr|url|plan|requirement", "ref": "..."}]
   blocked_reason_text_id uuid,
   closed_at           timestamptz,
+  closed_by_member_id uuid,                   -- the member whose call moved it to done or canceled; cleared on reopen
   created_at          timestamptz NOT NULL DEFAULT now(),
   created_by_member_id uuid,
   updated_at          timestamptz NOT NULL DEFAULT now(),
@@ -814,8 +824,10 @@ CREATE TABLE work_items (
   FOREIGN KEY (org_id, assignee_member_id) REFERENCES members (org_id, id),
   FOREIGN KEY (org_id, assignee_team_id) REFERENCES teams (org_id, id),
   FOREIGN KEY (org_id, assignee_agent_id) REFERENCES agents (org_id, id),
+  FOREIGN KEY (org_id, closed_by_member_id) REFERENCES members (org_id, id),
   CHECK (project_id IS NOT NULL OR initiative_id IS NOT NULL),
   CHECK ((state IN ('done', 'canceled')) = (closed_at IS NOT NULL)),
+  CHECK (closed_by_member_id IS NULL OR state IN ('done', 'canceled')),
   CHECK (parent_id IS NULL OR parent_id <> id),
   CHECK (jsonb_array_length(criteria) <= 50)
 );
@@ -947,12 +959,13 @@ CREATE TABLE plan_revisions (
   body_text_id   uuid NOT NULL,
   body_sha256    bytea NOT NULL CHECK (octet_length(body_sha256) = 32),
   body_changed   boolean NOT NULL,
-  reason_text_id uuid NOT NULL,
+  reason_text_id uuid,                       -- null only for the revision approvePlan writes (same body) without a reason
   approval_covered_version integer,          -- set when this revision reset an approval (R26.4)
   created_at     timestamptz NOT NULL DEFAULT now(),
   member_id      uuid, agent_id uuid, device_id uuid, session_id uuid,
   PRIMARY KEY (org_id, plan_id, version),
-  FOREIGN KEY (org_id, plan_id) REFERENCES plans (org_id, id)
+  FOREIGN KEY (org_id, plan_id) REFERENCES plans (org_id, id),
+  CHECK (reason_text_id IS NOT NULL OR NOT body_changed)   -- a changed body always has its reason
 );
 
 CREATE TABLE plan_anchors (
@@ -1223,8 +1236,9 @@ CREATE TABLE claims (
   scope              text NOT NULL,                       -- claims.md "Scopes and lock keys"
   scope_key          bigint NOT NULL,                     -- hashtextextended('baton:claim-scope:'||org||':'||scope, 0)
   project_id         uuid,                                -- the project whose policy and visibility apply
-  lease_class        text NOT NULL CHECK (lease_class IN ('session', 'member')),
-  holder_session_id  uuid,                                -- session-bound holder; for locks, the starting session
+  lease_class        text NOT NULL CHECK (lease_class IN ('session', 'member', 'parked')),
+      -- parked: a session-bound claim of an accepted handoff whose receiver had no eligible session (claims.md P10)
+  holder_session_id  uuid,                                -- session-bound holder; for locks, the starting session; null when parked
   holder_member_id   uuid,                                -- the member (always set except service-account sessions)
   holder_service_account_id uuid,
   holder_lane_id     uuid,
@@ -1246,9 +1260,10 @@ CREATE TABLE claims (
   wait_until         timestamptz,
   granted_at         timestamptz,
   hold_until         timestamptz,                         -- session-bound: granted_at + max hold
-  lease_end          timestamptz,                         -- member-bound only
+  lease_end          timestamptz,                         -- member-bound and parked only (parked: accept time + max hold)
   linked_branch      text,                                -- member-bound locks
   carried_by_handoff_id uuid,
+  parked_from_handoff_id uuid,                            -- parked: the accepted handoff (FK in Handoffs and inbox)
   ended_at           timestamptz,
   ended_reason       text CHECK (ended_reason IN ('released', 'session_end', 'lease', 'max_hold', 'handoff_window', 'wait_time', 'withdrawn', 'broken', 'transferred', 'returned', 'denied', 'queue_full', 'member_removed', 'device_lost', 'token_revoked', 'item_closed')),
   predecessor_claim_id uuid,
@@ -1267,6 +1282,11 @@ CREATE TABLE claims (
   CHECK (lease_class <> 'member' OR (kind = 'item' AND holder_member_id IS NOT NULL)),
   CHECK (state <> 'granted' OR lease_class <> 'session' OR hold_until IS NOT NULL),
   CHECK (state <> 'granted' OR lease_class <> 'member' OR lease_end IS NOT NULL),
+  CHECK (state <> 'granted' OR lease_class <> 'parked' OR lease_end IS NOT NULL),
+  CHECK (lease_class <> 'parked' OR (holder_session_id IS NULL AND holder_lane_id IS NULL AND holder_member_id IS NOT NULL
+         AND project_id IS NOT NULL AND kind <> 'item' AND parked_from_handoff_id IS NOT NULL
+         AND carried_by_handoff_id IS NULL AND hold_until IS NULL AND state NOT IN ('waiting', 'denied'))),
+  CHECK (parked_from_handoff_id IS NULL OR lease_class = 'parked'),
   CHECK (kind <> 'path' OR source_id IS NOT NULL),
   CHECK (kind <> 'doc' OR doc_uri IS NOT NULL),
   CHECK (kind <> 'named' OR named_key IS NOT NULL),
@@ -1281,6 +1301,9 @@ CREATE INDEX claims_member_live_ix ON claims (org_id, holder_member_id) WHERE st
 CREATE INDEX claims_project_live_ix ON claims (org_id, project_id, kind) WHERE state = 'granted';
 CREATE INDEX claims_hold_due_ix ON claims (hold_until) WHERE state = 'granted' AND lease_class = 'session';
 CREATE INDEX claims_lock_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'member';
+CREATE INDEX claims_parked_due_ix ON claims (lease_end) WHERE state = 'granted' AND lease_class = 'parked';       -- sweeper: lapse
+CREATE INDEX claims_parked_member_ix ON claims (org_id, holder_member_id, project_id)
+  WHERE state = 'granted' AND lease_class = 'parked';                                                            -- adoption (P16)
 CREATE INDEX claims_wait_due_ix ON claims (wait_until) WHERE state = 'waiting';
 CREATE INDEX claims_carried_ix ON claims (org_id, carried_by_handoff_id) WHERE carried_by_handoff_id IS NOT NULL;
 CREATE INDEX claims_doc_ix ON claims (org_id, doc_uri text_pattern_ops) WHERE kind = 'doc' AND state IN ('granted', 'waiting');
@@ -1303,6 +1326,12 @@ CREATE TABLE claim_patterns (
 );
 CREATE INDEX claim_patterns_candidates_ix ON claim_patterns (org_id, source_id, prefix_key) WHERE live;
 ```
+
+A parked claim keeps `state = 'granted'`, so `claims_scope_live_ix`, `claims_project_live_ix`, the candidate index
+and every `live(…)` test see it unchanged; only its holder (a member, no session) and its end (`lease_end`) differ.
+`claims_parked_due_ix` is kept apart from `claims_lock_due_ix` so each sweep reads only its own class, ordered by its
+due column like the other sweeps. `claims_parked_member_ix` serves the adoption read of every coding session start
+(one probe, usually no row); `claims_member_live_ix` would also serve it but walks every live claim of the member.
 
 `claim_patterns.live` exists because a partial index cannot test another table's column. Two triggers keep it true,
 so no code path can forget it: `claim_patterns_live_on_insert` (`BEFORE INSERT` on `claim_patterns`) sets it from
@@ -1452,7 +1481,8 @@ CREATE TABLE handoffs (
   acknowledged_at     timestamptz,
   decided_at          timestamptz,
   decided_by_member_id uuid,
-  accepting_session_id uuid,
+  accepting_session_id uuid,                  -- the session that got the session-bound claims; null when they parked
+  claims_parked_until timestamptz,            -- set when the accept parked claims: the latest lapse (claims.md P10)
   decline_reason_text_id uuid,
   dismissed_at        timestamptz,            -- receiver dismissed it from the briefing (R35.8)
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -1460,8 +1490,11 @@ CREATE TABLE handoffs (
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, sender_member_id) REFERENCES members (org_id, id),
   CHECK ((state IN ('accepted', 'declined', 'expired', 'withdrawn')) = (decided_at IS NOT NULL)),
-  CHECK (state <> 'declined' OR decline_reason_text_id IS NOT NULL)
+  CHECK (state <> 'declined' OR decline_reason_text_id IS NOT NULL),
+  CHECK (claims_parked_until IS NULL OR (state = 'accepted' AND accepting_session_id IS NULL))
 );
+ALTER TABLE claims ADD CONSTRAINT claims_parked_handoff_fk
+  FOREIGN KEY (org_id, parked_from_handoff_id) REFERENCES handoffs (org_id, id);   -- handoffs is defined after claims
 CREATE INDEX handoffs_pending_member_ix ON handoffs (org_id, receiver_member_id) WHERE state IN ('proposed', 'acknowledged');
 CREATE INDEX handoffs_pending_team_ix ON handoffs (org_id, receiver_team_id) WHERE state IN ('proposed', 'acknowledged');
 CREATE INDEX handoffs_expiry_ix ON handoffs (expires_at) WHERE state IN ('proposed', 'acknowledged');
@@ -1554,10 +1587,10 @@ CREATE TABLE lessons (
   merged_into_lesson_id   uuid,
   author_label      text CHECK (char_length(author_label) <= 200),
   imported          boolean NOT NULL DEFAULT false,
-  recorded_by_member_id  uuid,                    -- null for imported lessons
+  recorded_by_member_id  uuid,                    -- imported: the member or placeholder the author maps to; null if unmapped
   recorded_trust    text NOT NULL CHECK (recorded_trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console',
                       'mcp_device', 'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
-  confirmed_by_member_id uuid,                    -- a person in the console (D47)
+  confirmed_by_member_id uuid,                    -- a person in the console (D47), or the importing member for their own lessons (D67)
   confirmed_at      timestamptz,
   shared            boolean GENERATED ALWAYS AS (recorded_trust IN ('console', 'device_cli') OR confirmed_at IS NOT NULL) STORED,
   created_at        timestamptz NOT NULL DEFAULT now(),
@@ -1583,6 +1616,13 @@ CREATE TABLE lesson_recall_marks (          -- at most once per session per hour
   PRIMARY KEY (org_id, session_id, lesson_id)
 );
 ```
+
+**Imported lessons (D67).** The importer sets `recorded_by_member_id` through the import's identity map (the mapped
+member or the import placeholder). A lesson whose author maps to the member who runs the import
+(`imports.started_by_member_id`) is stored confirmed by that member (`confirmed_by_member_id`, `confirmed_at` = the
+batch's time), so it is shared at once: those are that member's own lessons. Every other imported lesson stays
+unconfirmed and reaches only its author's sessions until a person confirms it in the console (D47); merging a
+placeholder into a member (`mergeMember`) re-points `recorded_by_member_id` and confirms nothing.
 
 Recall matches in the application: the active lessons of the organization and project (about 2,400 today) are
 cached per replica for 60 seconds, invalidated by `NOTIFY baton_lessons_changed`; file anchors are tested with
@@ -1836,15 +1876,22 @@ returns nothing when `baton.org_id` is unset:
 ```text
 -- owned by baton_search; SECURITY DEFINER; SET search_path = pg_catalog, baton, extensions, pg_temp
 baton_search_documents(p_query text, p_projects uuid[], p_kinds text[], p_limit int)
+  RETURNS TABLE (kind text, record_id uuid, project_id uuid, initiative_id uuid, title text,
+                 snippet text, updated_at timestamptz, rank real)
   -- WHERE d.org_id = nullif(current_setting('baton.org_id', true), '')::uuid
   --   AND d.tsv @@ websearch_to_tsquery('simple', baton_immutable_unaccent(p_query))
   --   AND (d.project_id = ANY (p_projects) OR d.project_id IS NULL) AND d.kind = ANY (p_kinds)
   -- ORDER BY ts_rank_cd(...) DESC LIMIT least(p_limit, 100)
+  -- snippet = left(d.body, 200), computed in an outer query over the limited rows only
 baton_search_titles(p_fragment text, p_projects uuid[], p_kinds text[], p_limit int)
   -- lower(d.title) LIKE '%' || <p_fragment with \, % and _ escaped> || '%', at least 3 characters
 baton_journal_paths_containing(p_source uuid, p_fragment text, p_from timestamptz, p_limit int)
   -- p.path_key LIKE '%' || <escaped fragment> || '%' AND p.recorded_at >= p_from, newest first
 ```
+
+`SearchHit.snippet` is the function's `snippet`: the first 200 characters of the body, taken after the `LIMIT` so it
+costs nothing per match. `ts_headline` would highlight the matched words, but it parses every returned body again
+and costs more than the ranking; the console highlights the query words in the snippet itself.
 
 `p_projects` is the reader's visible project set from the application's helper
 ([ADR 0011](../adr/0011-multi-tenancy-and-row-level-security.md)); the functions never widen it. Measured through
@@ -1919,9 +1966,10 @@ validates its arguments, returns the minimum, and is granted only as the table s
 | --- | --- | --- | --- | --- |
 | `baton_resolve_token(p_hash bytea)` | `baton_resolver`, definer | `(org_id, token_id, kind, expires_at, revoked_at, grace_until)` or no row | The organization is unknown until the token is found | `baton_app` |
 | `baton_resolve_console_session(p_hash bytea)` | `baton_resolver`, definer | `(org_id, console_session_id, member_id, expires_at, idle_expires_at, ended_at)` | Same, for the cookie | `baton_app` |
-| `baton_due_organizations()` | `baton_resolver`, definer | `setof uuid`: organizations with a due session lease, stale heartbeat, maximum hold, lock lease, waiter, handoff, or request | System jobs iterate organizations | `baton_app` |
+| `baton_due_organizations()` | `baton_resolver`, definer | `setof uuid`: organizations with a due session lease, stale heartbeat, maximum hold, lock lease, parked claim lapse, waiter, handoff, or request | System jobs iterate organizations | `baton_app` |
 | `baton_organizations()` | `baton_resolver`, definer | `setof uuid`, every organization in id order | Daily jobs (retention, checkpoints) and data migrations run once per organization | `baton_app`, `baton_owner` |
 | `baton_organization_by_slug(p_slug text)` | `baton_resolver`, definer | `uuid` | The device approval page and the bootstrap name an organization | `baton_app` |
+| `baton_runner_environments_for_issuer(p_issuer text)` | `baton_resolver`, definer | `setof (org_id uuid, id uuid)`: the enabled runner environments whose `issuer` equals `p_issuer` exactly; nothing for an issuer that is not `https://…` | The runner token exchange (`exchangeToken`) must find the environments of a workload token's issuer before it knows the organization; it then sets `baton.org_id` and reads the full rows under the tenant policy | `baton_app` |
 | `baton_search_documents(…)`, `baton_search_titles(…)`, `baton_journal_paths_containing(…)` | `baton_search`, definer | Matches of the caller's organization only | GIN indexes are usable only without the tenant policy ([Search](#search)) | `baton_app` |
 | `baton_journal_lock_head(p_chain uuid)` | `baton_owner`, definer | `(seq, hash)` of the locked head of the caller's organization | `FOR UPDATE` needs `UPDATE`, which `baton_app` must not have | `baton_app` |
 | `baton_journal_record_sink(p_checkpoint uuid, p_sink_ref text)` | `baton_owner`, definer | `void`; sets `sink_ref` and `sink_written_at` once | Checkpoint rows are immutable for `baton_app` | `baton_app` |
@@ -1949,6 +1997,8 @@ documents, 438,000 active intervals and 50,000 live events. The performance suit
 | Waiters of a scope (P8) | `claims WHERE org_id = $o AND scope_key = $k AND state = 'waiting' ORDER BY queued_at, id` | `claims_scope_live_ix` | Index Scan, Incremental Sort, 0.02 ms |
 | Sweeper: due sessions | `sessions s JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id WHERE s.state <> 'ended' AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by_handoff_id IS NULL … FOR UPDATE OF c SKIP LOCKED LIMIT 500` | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scan, 0.012 ms. Without `s.state <> 'ended'` the partial index cannot serve it: Merge Join over all 120,000 sessions, 21 ms every second on every replica, growing with history |
 | Sweeper: maximum hold, lock leases, waiters, handoffs | `claims WHERE … AND hold_until <= now() ORDER BY hold_until` / `lease_end <= now() ORDER BY lease_end` / `wait_until <= now() ORDER BY wait_until`; `handoffs WHERE … AND expires_at <= now() ORDER BY expires_at`; each `FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_hold_due_ix`, `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix` | Index Scans, 0.006 to 0.1 ms. The `ORDER BY` on the due column is required: terminal claims keep their `hold_until`, the planner misjudges the partial index, and without it chose a Seq Scan of `claims`, 60 ms |
+| Sweeper: parked claim lapse | `claims WHERE org_id = $o AND state = 'granted' AND lease_class = 'parked' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_parked_due_ix` | Same shape as the lock-lease sweep; not yet measured: the performance suite adds it with 1,000 parked claims |
+| Adoption read (P16, every coding session start) | `claims WHERE org_id = $o AND holder_member_id = $m AND project_id = $p AND state = 'granted' AND lease_class = 'parked'` | `claims_parked_member_ix` | One index probe that usually finds no row; not yet measured |
 | Stale detection | `sessions WHERE state IN ('active','idle') AND liveness = 'heartbeat' AND last_heartbeat_at < now() - '90 s'` | `sessions_heartbeat_ix`, `sessions_lease_due_ix` | BitmapAnd of both, 0.016 ms |
 | Briefing | pending handoffs (`handoffs_pending_member_ix`), note digest (`note_sections` PK), Now items (`work_items_assignee_ix`), locks by others (`claims_item_ix`), live sessions (`sessions_live_project_ix`), claims by others (`claims_project_live_ix`, limit 5), decisions of 7 days (`decisions_project_ix`), lessons (replica cache) | as named | Seven reads, each `LIMIT 6`, 0.33 ms in total |
 | Live board | `sessions WHERE org_id = $o AND state <> 'ended'` (≤ 300) plus claims per session | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scans, 0.06 ms and 0.06 ms (167 claims of one session, top 50 by id) |
@@ -1969,7 +2019,8 @@ documents, 438,000 active intervals and 50,000 live events. The performance suit
 
 Every command runs in one transaction, READ COMMITTED, with `baton.org_id` set by `set_config(…, true)`, the role's
 default `statement_timeout` 5 s and `lock_timeout` 2 s, and the lock order of the
-[overview](overview.md#cross-cutting-rules): claim-scope advisory locks (ascending), aggregate rows (ascending id),
+[overview](overview.md#cross-cutting-rules): the park key of a handoff accept or a coding session start, claim-scope
+advisory locks (ascending), aggregate rows (ascending id),
 journal heads (ascending chain id), the live lock last. Two rules make that order hold in practice:
 
 - **Scope locks before any row lock, in every command.** A session end takes every scope lock of its batch before it
@@ -1979,6 +2030,10 @@ journal heads (ascending chain id), the live lock last. Two rules make that orde
 - **No claim row changes outside its scope lock.** The heartbeat changes only the session row; renewing a member's
   work item locks happens after it, under each lock's `item:` scope (claims.md P4), so a heartbeat never holds a
   session row while it waits for a claim row that a grant holds.
+- **The park key before the scope locks.** An accept and a coding session start of the same member in the same
+  project each take `hashtextextended('baton:park:' || org || ':' || member || ':' || project, 0)` first, so one
+  sees the other's commit: without it, an accept that found no session and a start that read no parked claims
+  could commit side by side and leave the claims parked until the next start.
 - **Scope locks sorted by key, always.** With two scopes per request, 1,000 requests from 20 clients deadlocked 593
   times when each took its scopes in the order the request named them, and never when sorted.
 
@@ -1995,8 +2050,8 @@ for the transaction, and the chain's order is its sequence.
 | Check (P2), briefing, board, reads | READ COMMITTED, `READ ONLY` | none | `SET TRANSACTION READ ONLY` lets a replica pool route it later |
 | Heartbeat | READ COMMITTED | session row (`UPDATE … WHERE id`) | No journal entry unless the session state changes; the member's work item locks are renewed after it, each in its own transaction under its `item:` scope lock (claims.md P4) |
 | Hook event (`edit.intent` with auto claim) | READ COMMITTED | per scope, one transaction per scope of the event's paths | The answer combines them |
-| Session start, end, stale, ended by timeout | READ COMMITTED | for end: the scopes of the batch (ascending), then the session row, then claim rows | End may touch many scopes: batches of 50 scopes per transaction, the session marked ended (`lease_end` capped) in the first, after that batch's scope locks; later batches find the remaining claims through `claims_session_live_ix` |
-| Handoff create, accept, decline, withdraw, expire | READ COMMITTED | every carried claim's scope (ascending); handoff row; item and run rows; heads | One transaction per handoff |
+| Session start, end, stale, ended by timeout | READ COMMITTED | for a coding session's start: the park key of (member, project), the scopes of the parked claims it adopts (ascending, at most 50), then the session row, then claim rows (claims.md P16); for end: the scopes of the batch (ascending), then the session row, then claim rows | End may touch many scopes: batches of 50 scopes per transaction, the session marked ended (`lease_end` capped) in the first, after that batch's scope locks; later batches find the remaining claims through `claims_session_live_ix` |
+| Handoff create, accept, decline, withdraw, expire | READ COMMITTED | for accept, the park key of (receiver member, project) first; every carried claim's scope (ascending); the target session row `FOR SHARE`; handoff row; item and run rows; heads | One transaction per handoff (claims.md P10) |
 | Work item change, transition | READ COMMITTED | item row `FOR UPDATE` (version check); for start, the item's scope lock first | Dependency edges take the dependency advisory lock first |
 | Note section, plan revision, policy change | READ COMMITTED | the record row (version check) | — |
 | Journal verification, export | REPEATABLE READ, `READ ONLY` | none | One snapshot for the whole range; `statement_timeout` raised to 120 s with `SET LOCAL` |
@@ -2125,6 +2180,28 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: parked claims, the console flows and implementers' points
+
+Changes for D63, D65, D66 and D67 ([ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md),
+[ADR 0030](../adr/0030-console-only-flows-and-imported-lesson-confirmation.md)) and the Senior, Database and Backend
+engineers' points during the build.
+
+- **Added:** lease class `parked` and `claims.parked_from_handoff_id` (with its foreign key after `handoffs`), the
+  checks that a parked claim has a member, a project and a lapse but no session, lane, hold or carrying handoff, and
+  the partial indexes `claims_parked_due_ix` (sweeper) and `claims_parked_member_ix` (adoption);
+  `handoffs.claims_parked_until`; the park key in the lock order; the sweep and adoption read in the hot queries.
+- **Added:** `work_items.closed_by_member_id`, set by done or cancel and cleared by reopen.
+- **Changed:** `plan_revisions.reason_text_id` is nullable for a revision whose body did not change, which is the
+  revision `approvePlan` writes when the approver gives no reason.
+- **Changed:** policy versions: the R8.1 defaults and "no overrides" are an implicit version 1, so the first stored
+  row is version 2; a delivery policy has no implicit version (404 until the first write, which needs no `If-Match`).
+- **Added:** `snippet` (the body's first 200 characters, on the limited rows) to `baton_search_documents`.
+- **Added:** `baton_runner_environments_for_issuer` and `runner_environments_issuer_ix` for the runner token exchange.
+- **Fixed:** `devices_cloud_uq` keys on `coalesce(member_id, service_account_id)`, as the other device indexes do;
+  on `member_id` alone, two active cloud devices of one service account in one environment were allowed.
+- **Changed:** imported lessons record the member or placeholder their author maps to; those of the importing member
+  are stored confirmed by that member (D67).
 
 ### 2026-12-21: threat model, compliance and implementers' review
 

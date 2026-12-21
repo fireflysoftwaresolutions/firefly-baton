@@ -89,7 +89,7 @@ that one use:
 | --- | --- |
 | Issue | The member in the console (`createConnectorToken`), for themself only; shown once |
 | Kind and form | `connector`, `btn_con_<43 base62>_<6 check>` |
-| Lifetime | 30 days, no sliding, no rotation; the console warns 7 days before the end and the member issues a new one |
+| Lifetime | 30 days, no sliding, no rotation; 7 days before the end the member gets an inbox item (kind `notice`) and the console marks the connector's row; the member issues a new one |
 | Device | Bound to one `connector` device created with it (`connector_host` `claude-ai`), whose name the member chooses; revoking the device revokes the token |
 | Scopes | Chosen at issue from `read`, `claims`, `work`, `plans`, `ledger`, `handoffs`, `inbox`, `journal:read`; never `admin`, `import` or `journal:export` |
 | Surface | Accepted only while the organization's Claude connectors surface is on, at issue and at every call (403 `surface-disabled`) |
@@ -161,6 +161,10 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-21: console flows
+
+- **Changed:** the connector token's end is announced by an inbox item 7 days before, not only in the console (D62).
 
 ### 2026-12-21: threat model review
 

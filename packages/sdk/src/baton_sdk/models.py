@@ -55,6 +55,9 @@ ProblemType = Literal[
     "expired-token",
     "access-denied",
     "insufficient-scope",
+    "session-not-eligible",
+    "recent-sign-in-required",
+    "selection-changed",
 ]
 
 
@@ -226,6 +229,7 @@ class Briefing(TypedDict):
     lessons: list[LessonRecall]
     recent_decisions: NotRequired[list[Decision]]
     accepted_handoffs: NotRequired[list[Handoff]]
+    adopted_claims: NotRequired[list[Claim]]
     counts: dict[str, object]
     ttl_ms: NotRequired[Literal[30000]]
 
@@ -341,8 +345,9 @@ class Claim(TypedDict):
     resource_key: str
     mode: Literal["exclusive", "shared", "intent"]
     state: Literal["waiting", "granted", "released", "expired", "transferred", "broken", "denied"]
-    lease_class: Literal["session", "member"]
+    lease_class: Literal["session", "member", "parked"]
     holder: HolderSummary
+    parked_from_handoff: NotRequired[str | None]
     reason: NotRequired[AuthoredText | None]
     fencing_token: NotRequired[int | None]
     granted_at: NotRequired[str | None]
@@ -837,13 +842,15 @@ class Handoff(TypedDict):
     acknowledged_at: NotRequired[str | None]
     decided_at: NotRequired[str | None]
     decided_by: NotRequired[MemberRef | None]
+    accepting_session: NotRequired[str | None]
+    claims_parked_until: NotRequired[str | None]
     decline_reason: NotRequired[AuthoredText | None]
     created_at: str
     version: int
 
 
 class HandoffAccept(TypedDict):
-    """The accepting session (receives session-bound claims with new tokens)"""
+    """Where the claims go. Without session: the calling session when it is an active or idle coding session (Claude..."""
 
     session: NotRequired[str]
 
@@ -1446,6 +1453,7 @@ class LessonMerge(TypedDict):
 class LessonPage(TypedDict):
     items: list[Lesson]
     next_cursor: str | None
+    total: NotRequired[int | None]
 
 
 class LessonRecall(TypedDict):
@@ -1503,6 +1511,33 @@ class LessonUpdate(TypedDict):
     why: NotRequired[str]
 
 
+class LessonsConfirm(TypedDict):
+    project: str
+    recorded_by: NotRequired[str]
+    recorded_trust: NotRequired[
+        Literal[
+            "system",
+            "device_hook",
+            "git_hook",
+            "device_cli",
+            "console",
+            "mcp_device",
+            "mcp_connector",
+            "cloud_runner",
+            "cloud_reported",
+            "service",
+            "replayed",
+            "imported",
+        ]
+    ]
+    lessons: NotRequired[list[str]]
+    expected_count: int
+
+
+class LessonsConfirmed(TypedDict):
+    confirmed: int
+
+
 class LostClaim(TypedDict):
     claim: str
     reason: Literal["expired", "broken", "transferred", "released"]
@@ -1532,6 +1567,10 @@ class MePrincipal(TypedDict):
     device: NotRequired[DeviceRef | None]
     session: NotRequired[SessionRef | None]
     agent: NotRequired[AgentRef | None]
+    signed_in_at: NotRequired[str | None]
+    session_expires_at: NotRequired[str | None]
+    session_idle_expires_at: NotRequired[str | None]
+    admin_until: NotRequired[str | None]
 
 
 class Me(TypedDict):
@@ -1608,6 +1647,21 @@ class MemberMerge(TypedDict):
     reason: str
 
 
+class MemberMergePreviewCounts(TypedDict):
+    imported_records: int
+    items: int
+    plans: int
+    lessons: int
+    comments: int
+    session_lines: int
+
+
+class MemberMergePreview(TypedDict):
+    placeholder: MemberRef
+    into: MemberRef
+    counts: MemberMergePreviewCounts
+
+
 class MemberPage(TypedDict):
     items: list[Member]
     next_cursor: str | None
@@ -1641,10 +1695,18 @@ class MergeResult(TypedDict):
     results: list[str]
 
 
+class MetaOrganization(TypedDict):
+    """The deployment's organization (one per deployment in v1), for the signed-out sign-in page; null before the bo..."""
+
+    name: str
+    slug: str
+
+
 class MetaAuth(TypedDict):
     oidc_issuer: NotRequired[str]
     device_authorization_endpoint: str
     console_login: NotRequired[str]
+    identity_provider_name: NotRequired[str | None]
     mcp_resource: NotRequired[str]
     protected_resource_metadata: NotRequired[str]
 
@@ -1661,6 +1723,7 @@ class Meta(TypedDict):
     version: str
     api_versions: list[str]
     time: str
+    organization: NotRequired[MetaOrganization | None]
     auth: MetaAuth
     limits: MetaLimits
 
@@ -1985,6 +2048,8 @@ class Problem(TypedDict):
     errors: NotRequired[list[ProblemErrorsItem]]
     retry_after: NotRequired[int]
     surface: NotRequired[str]
+    children: NotRequired[list[str]]
+    current_count: NotRequired[int]
     slug: NotRequired[ProblemType]
 
 
@@ -2919,6 +2984,7 @@ class TraceNode(TypedDict):
     state: NotRequired[str | None]
     attribution: NotRequired[Attribution | None]
     unattributed: bool
+    restricted: NotRequired[bool]
 
 
 class TracePage(TypedDict):
@@ -3057,6 +3123,8 @@ class WorkItem(TypedDict):
         ]
     ]
     imported: NotRequired[bool]
+    closed_at: NotRequired[str | None]
+    closed_by: NotRequired[MemberRef | None]
     created_at: str
     updated_at: str
     version: int

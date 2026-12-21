@@ -65,7 +65,7 @@ _Avoid_: plan (a document), job
 **Claim**: A request for a **Resource** in a **Mode** and, once granted, the right it gives.
 _Avoid_: lock (except **Work item lock**), reservation, lease (the lease is the claim's time limit)
 
-**Lease**: The time limit of a granted **Claim**: session-bound, member-bound or handoff-carried.
+**Lease**: The time limit of a granted **Claim**: session-bound, member-bound, handoff-carried or parked.
 _Avoid_: TTL in prose
 
 **Mode**: exclusive, shared or intent.
@@ -81,6 +81,19 @@ _Avoid_: glob (it suggests `?` and classes, which are refused)
 _Avoid_: lock version, generation
 
 **Work item lock**: The member-bound exclusive **Claim** on a **Work item**, linked to a branch.
+
+**Parked claim**: A **Claim** of an accepted **Handoff** whose receiver had no live **Coding session** in the
+project: held for that **Member** with no **Session**, shown to others as reserved, until their next coding session
+there adopts it or the maximum hold passes.
+_Avoid_: pending claim, orphan claim, held claim
+
+**Coding session**: A **Session** that can edit files: Claude Code, Codex or an SDK runner, not a chat, the console
+or the CLI outside an agent.
+_Avoid_: work session, IDE session
+
+**Adoption**: The step in which a receiver's **Coding session** takes their **Parked claims** with new
+**Fencing tokens**.
+_Avoid_: resume, claim transfer (a transfer is between holders)
 
 **Conflict answer**: The holder, agent, device, session, reason, since, lease end and options returned on a
 conflict.
@@ -135,3 +148,9 @@ person's agent receives from another person; `frame()` builds it.
 **Inline value**: A name, title, label, key, branch or path an **Agent** receives inside baton's own text, cleaned
 by `sanitize_inline()` and placed only in a fixed slot.
 _Avoid_: unframed text
+
+## Changelog
+
+### 2026-12-21: parked claims
+
+- **Added:** **Parked claim**, **Coding session** and **Adoption** (D63, D65, D66); **Lease** names the parked class.

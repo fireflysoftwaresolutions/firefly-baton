@@ -101,3 +101,7 @@ them on its first run (PO-2).
 > **Amended by [ADR 0025](0025-others-history-and-personal-data-in-shared-records.md)** (2026-12-21): imported
 > entries carry the mapped member or placeholder id (`original_member`), never the `user@machine` string, which
 > stays in the identity map that erasure scrubs (G-2).
+>
+> **Amended by [ADR 0030](0030-console-only-flows-and-imported-lesson-confirmation.md)** (2026-12-21): the importer
+> records each lesson's author as the member or placeholder it maps to, and confirms the importing member's own
+> lessons (D67).

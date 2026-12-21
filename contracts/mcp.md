@@ -59,7 +59,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_release` | no | yes | `releaseClaim` | Needs the fencing token; the next waiter gets the claim (C-AI-04) |
 | `baton_who` | yes | no | `reportWho`, `checkPaths` | — |
 | `baton_handoff` | no | yes | `createHandoff` | `accept_now` for one's own next session (R35.10); claims move to someone else (C-AI-04) |
-| `baton_handoff_respond` | no | yes | `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff` | Board action (R38.11); accepting moves claims and tokens (C-AI-04) |
+| `baton_handoff_respond` | no | yes | `acknowledgeHandoff`, `acceptHandoff`, `declineHandoff`, `withdrawHandoff` | Board action (R38.11); accepting moves claims and tokens (C-AI-04) to `claims_session`, else the latest coding session, else reserves them for the next one (D63, D65, D66) |
 | `baton_request_handoff` | no | no | `createRequest` (kind handoff) | Board action (R38.11) |
 | `baton_tasks` | yes | no | `listItems` | Default: the caller's Now items |
 | `baton_task_add` | no | no | `createItem` | — |
@@ -152,6 +152,13 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-21: where accepted claims go
+
+- **Added:** `baton_handoff_respond.claims_session`, the session that receives the claims of an accepted handoff
+  (D63, D66); without it they go to the latest coding session in the project or park for the next one (D65,
+  [ADR 0029](../docs/adr/0029-parked-claims-after-an-accepted-handoff.md)). `$defs` follow the OpenAPI changes to
+  `Claim`, `Handoff`, `Briefing`, `Lesson`, `SearchHit`, `TraceNode` and `WorkItem`.
 
 ### 2026-12-21: threat model review
 

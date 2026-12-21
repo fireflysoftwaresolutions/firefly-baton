@@ -20,7 +20,9 @@ info:
     - **Authorization.** Organization role ∩ project role ∩ token scopes, per operation (`x-baton-authorization`);
       an agent never exceeds its member (R17.5). The `admin` scope exists only on a console session signed in within
       the last 15 minutes and on admin tokens (`baton login --admin`, one hour); device, session, connector, runner,
-      delegated and service tokens never carry it (ADR 0024).
+      delegated and service tokens never carry it (ADR 0024). A console admin whose sign-in is older gets 403
+      `recent-sign-in-required`; `GET /auth/login?step_up=true` signs in again, and `Me.principal.admin_until` says when
+      the window closes.
     - **Errors.** RFC 9457 problem details (`application/problem+json`) with `type`
       `https://baton.firefly.dev/problems/<slug>` (see `ProblemType`) and extension members such as `conflicts`.
     - **Pages.** `limit` (default 50, at most 500) and an opaque `cursor`; responses `{items, next_cursor}`.
@@ -111,7 +113,15 @@ paths:
         in: query
         required: false
         schema: {type: string, maxLength: 500}
-        description: Console path to return to
+        description: Console path to return to (a path that starts with one slash; anything else returns to the start page)
+      - name: step_up
+        in: query
+        required: false
+        schema: {type: boolean, default: false}
+        description: 'Sign in again even with a live console session: the identity provider is asked for a fresh login
+          (max_age=0, prompt=login) and the callback renews console_sessions.auth_time, which admin operations need to be
+          under 15 minutes old (403 recent-sign-in-required otherwise; ADR 0024). The console keeps the dialog''s state,
+          the reason already typed included, and reopens it at return_to'
       responses:
         '302':
           description: Redirect
@@ -130,8 +140,10 @@ paths:
       operationId: consoleCallback
       tags: [auth]
       summary: Complete the console sign-in and set the session cookie
-      description: Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct
-        session of R1.2.
+      description: 'Sets `__Host-baton_session` (HttpOnly, Secure, SameSite=Lax) and `__Host-baton_csrf`; creates the direct
+        session of R1.2. A sign-in that fails (the provider refused, the state or PKCE check failed, no active membership)
+        sets no cookie and redirects to `/sign-in?problem=<slug>` with a ProblemType slug (access-denied,
+        membership-inactive, expired-token, bad-request); the console shows the matching text.'
       parameters:
       - name: code
         in: query
@@ -252,7 +264,9 @@ paths:
       operationId: approveDevice
       tags: [auth]
       summary: Approve or deny a device login (console)
-      description: Console only. Five failed approvals lock the user code.
+      description: 'Console only. Five failed approvals lock the user code. A request with purpose admin (baton login
+        --admin) is approved only by an admin (403 forbidden for anyone else) whose console sign-in is under 15 minutes
+        old (403 recent-sign-in-required otherwise: sign in again with consoleLogin step_up=true, ADR 0024).'
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       requestBody:
@@ -728,11 +742,45 @@ paths:
       x-baton-authorization:
         scopes: [admin]
         roles: admin
+  /v1/members/{memberId}:merge-preview:
+    get:
+      operationId: previewMemberMerge
+      tags: [members]
+      summary: Count what a merge of this import placeholder would attribute to another member (R32.3, D62)
+      description: Read only; the console states these counts in the Merge into a member dialog before mergeMember.
+      parameters:
+      - {$ref: '#/components/parameters/P_memberId'}
+      - name: into
+        in: query
+        required: true
+        schema:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemberMergePreview'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: admin
   /v1/members/{memberId}:merge:
     post:
       operationId: mergeMember
       tags: [members]
       summary: Merge an import placeholder into a real member (R32.3)
+      description: 'Cannot be undone. Needs an admin signed in within the last 15 minutes or an admin token (403
+        recent-sign-in-required otherwise, ADR 0024); 409 transition-not-allowed when memberId is not a placeholder or into
+        is not an active person. previewMemberMerge counts what moves.'
       parameters:
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -2011,6 +2059,8 @@ paths:
       operationId: getProjectPolicy
       tags: [projects]
       summary: Read the effective project policy and its version
+      description: A project that never stored an override is at version 1, "no overrides" (ETag "1"); its first
+        putProjectPolicy stores version 2.
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       responses:
@@ -2033,6 +2083,8 @@ paths:
       operationId: putProjectPolicy
       tags: [projects]
       summary: Change the project policy with a reason (R8.2)
+      description: 'If-Match names the version the change is based on: "1" on a project with no stored override, whose
+        first stored row is version 2.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -2072,6 +2124,7 @@ paths:
       operationId: listPolicyVersions
       tags: [projects]
       summary: List policy versions
+      description: Newest first; the implicit version 1 ("no overrides") is listed last, with no reason and no author.
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/Cursor'}
@@ -2095,6 +2148,8 @@ paths:
       operationId: getPolicyDefaults
       tags: [projects]
       summary: Read the organization's policy defaults
+      description: An organization that never stored defaults has the R8.1 values as version 1 (ETag "1"); its first
+        putPolicyDefaults stores version 2.
       responses:
         '200':
           description: Success
@@ -2115,6 +2170,7 @@ paths:
       operationId: putPolicyDefaults
       tags: [projects]
       summary: Change the organization's policy defaults
+      description: If-Match "1" on an organization with no stored defaults; the first stored row is version 2.
       parameters:
       - {$ref: '#/components/parameters/IdempotencyKey'}
       - {$ref: '#/components/parameters/IfMatch'}
@@ -2153,6 +2209,7 @@ paths:
       operationId: getDeliveryPolicy
       tags: [projects]
       summary: Read the project's delivery policy document (R30.1)
+      description: 404 not-found until the first putDeliveryPolicy; there is no implicit version.
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       responses:
@@ -2175,6 +2232,8 @@ paths:
       operationId: putDeliveryPolicy
       tags: [projects]
       summary: Revise the project's delivery policy document with a reason
+      description: The first write stores version 1 and needs no If-Match. Once a version exists, If-Match is required
+        (428 precondition-required without it); of two concurrent first writes the second answers 412 stale-version.
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -2749,6 +2808,7 @@ paths:
       operationId: getInitiativeDeliveryPolicy
       tags: [initiatives]
       summary: Read the initiative's delivery policy document
+      description: 404 not-found until the first putInitiativeDeliveryPolicy; there is no implicit version.
       parameters:
       - {$ref: '#/components/parameters/P_initiativeId'}
       responses:
@@ -2771,6 +2831,7 @@ paths:
       operationId: putInitiativeDeliveryPolicy
       tags: [initiatives]
       summary: Revise the initiative's delivery policy document
+      description: As putDeliveryPolicy, the first write stores version 1 and needs no If-Match; later writes need it.
       parameters:
       - {$ref: '#/components/parameters/P_initiativeId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -3856,8 +3917,12 @@ paths:
       operationId: getSession
       tags: [sessions]
       summary: Read a session
+      description: 'Another member''s session that ended more than 24 hours ago answers 404 to leads, members and viewers
+        (D51). An admin or auditor reads it with the X-Baton-Access-Reason header (422 reason-required without it); one
+        access.member_history_read entry (operation getSession) is appended in its own transaction before the answer.'
       parameters:
       - {$ref: '#/components/parameters/P_sessionId'}
+      - {$ref: '#/components/parameters/AccessReason'}
       responses:
         '200':
           description: Success
@@ -3867,11 +3932,14 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-authorization:
         scopes: [read]
-        roles: any member who may see the resource
+        roles: any member who may see the resource; admin or auditor with a reason for another member's session ended more
+          than 24 hours ago (D51)
+      x-baton-problems: [reason-required]
   /v1/sessions/{sessionId}/events:
     post:
       operationId: postSessionEvent
@@ -5997,7 +6065,7 @@ paths:
     post:
       operationId: acceptHandoff
       tags: [handoffs]
-      summary: 'Accept: claims transfer with new tokens, items and runs change owner (R35.6)'
+      summary: 'Accept: claims transfer with new tokens, or park for the receiver; items and runs change owner (R35.6)'
       parameters:
       - {$ref: '#/components/parameters/P_handoffId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -6028,7 +6096,7 @@ paths:
       x-baton-authorization:
         scopes: [handoffs]
         roles: the receiver (any member of a receiving team)
-      x-baton-problems: [already-accepted, transition-not-allowed]
+      x-baton-problems: [already-accepted, transition-not-allowed, session-not-eligible]
   /v1/handoffs/{handoffId}:decline:
     post:
       operationId: declineHandoff
@@ -6447,6 +6515,23 @@ paths:
         in: query
         required: false
         schema: {type: string, minLength: 1, maxLength: 200}
+      - name: shared
+        in: query
+        required: false
+        schema: {type: boolean}
+        description: 'false: the lessons that reach only their author until a person confirms them (the console''s Lessons
+          to confirm, D47); the page then carries total'
+      - name: recorded_by
+        in: query
+        required: false
+        schema: {type: string, description: mbr_ id (a member or an import placeholder) or 'me'}
+      - name: recorded_trust
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [system, device_hook, git_hook, device_cli, console, mcp_device, mcp_connector, cloud_runner, cloud_reported,
+            service, replayed, imported]
       - {$ref: '#/components/parameters/Cursor'}
       - {$ref: '#/components/parameters/Limit'}
       responses:
@@ -6704,7 +6789,47 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
-        roles: any member who may see the lesson, in the console
+        roles: contributor or maintainer of the lesson's project, its author included, in the console (R29.10; not viewers,
+          auditors or agents)
+  /v1/lessons:confirm:
+    post:
+      operationId: confirmLessons
+      tags: [lessons]
+      summary: Confirm a counted set of a project's lessons at once (D47, D62)
+      description: 'Console only (trust console). Selects the project''s unshared lessons the caller may see that match
+        the filters (and the listed lessons, when given). When their number differs from expected_count nothing changes
+        and the answer is 409 selection-changed with current_count. Otherwise every selected lesson is confirmed, in
+        transactions of 500 lessons, one lesson.confirmed entry each; the answer counts them. A repeat with the same
+        filters selects only what is still unconfirmed.'
+      parameters:
+      - {$ref: '#/components/parameters/IdempotencyKey'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LessonsConfirm'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LessonsConfirmed'}
+          headers:
+            Idempotency-Replayed: {$ref: '#/components/headers/IdempotencyReplayed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - consoleSession: []
+        consoleCsrf: []
+      x-baton-authorization:
+        scopes: [work]
+        roles: contributor or maintainer of the project, in the console (R29.10; not viewers, auditors or agents)
+      x-baton-problems: [selection-changed]
   /v1/lessons:merge:
     post:
       operationId: mergeLessons
@@ -7968,7 +8093,10 @@ components:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
     Forbidden:
-      description: 'Authenticated but not allowed: role, project role, scope or surface (forbidden, surface-disabled, root-claim-needs-maintainer)'
+      description: 'Authenticated but not allowed: role, project role, scope or surface (forbidden, surface-disabled, root-claim-needs-maintainer,
+        self-approval: the approver is the member the work was done for, or its producing session (R33.6), insufficient-scope,
+        recent-sign-in-required: an admin operation from a console session signed in more than 15 minutes ago; sign in
+        again with consoleLogin step_up=true and repeat the call, ADR 0024)'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -7979,7 +8107,10 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
     Conflict:
       description: 'A state conflict: claim-conflict (with conflicts), claim-no-longer-held, transition-not-allowed (with
-        allowed_transitions), item-locked, already-accepted, queue-full, dependency-cycle'
+        allowed_transitions), item-locked, already-accepted, queue-full, dependency-cycle, children-open (done or cancel
+        while child items are open, with children), carried-elsewhere, session-not-eligible (the session named to receive
+        handoff claims is not a live session of the accepting member in the handoff''s project), selection-changed (with
+        current_count: the lessons a bulk confirmation selects changed since they were counted)'
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -8340,6 +8471,11 @@ components:
         accepted_handoffs:
           type: array
           items: {$ref: '#/components/schemas/Handoff'}
+        adopted_claims:
+          type: array
+          items: {$ref: '#/components/schemas/Claim'}
+          description: Claims parked for this member that this session adopted at its start, with their new tokens (D65);
+            the text names them on its first line, and counts.adopted_claims_pending gives those still being adopted
         counts:
           type: object
           properties: {}
@@ -8597,8 +8733,16 @@ components:
           enum: [waiting, granted, released, expired, transferred, broken, denied]
         lease_class:
           type: string
-          enum: [session, member]
+          enum: [session, member, parked]
+          description: 'parked: reserved for the holder member''s next coding session in the project after an accepted
+            handoff; the holder has no session, and lease_end is when it lapses (D65)'
         holder: {$ref: '#/components/schemas/HolderSummary'}
+        parked_from_handoff:
+          type: [string, 'null']
+          pattern: ^hof_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [hof_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The accepted handoff a parked claim came from; null for other claims and for readers who may not
+            see that handoff
         reason:
           anyOf:
           - {$ref: '#/components/schemas/AuthoredText'}
@@ -9592,6 +9736,16 @@ components:
           anyOf:
           - {$ref: '#/components/schemas/MemberRef'}
           - {type: 'null'}
+        accepting_session:
+          type: [string, 'null']
+          pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: The session that got the session-bound claims; null before acceptance and when they parked
+        claims_parked_until:
+          type: [string, 'null']
+          format: date-time
+          description: Set when the acceptance parked claims for the receiver's next coding session in the project, which
+            adopts them; they lapse at this time unadopted (D65)
         decline_reason:
           anyOf:
           - {$ref: '#/components/schemas/AuthoredText'}
@@ -9608,8 +9762,16 @@ components:
           type: string
           pattern: ^ses_[0-9a-hjkmnp-tv-z]{26}$
           examples: [ses_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: 'The session that receives the session-bound claims with new tokens: any live (not ended) session
+            of the accepting member in the handoff''s project other than the sending session (D63, D66), a chat or the
+            console included. Another session answers 409 session-not-eligible.'
       additionalProperties: false
-      description: The accepting session (receives session-bound claims with new tokens)
+      description: 'Where the claims go. Without session: the calling session when it is an active or idle coding session
+        (Claude Code, Codex, an SDK runner; not a chat, the console or the CLI outside an agent) of the accepting member
+        in the handoff''s project; else that member''s latest active or idle coding session there; else the claims park
+        for the member (lease_class parked, shown to others as reserved for them) until their next coding session in that
+        project adopts them with new tokens, or they lapse after the policy''s maximum hold and the next waiter is
+        granted (D65, docs/architecture/claims.md P10 and P16). Work item locks always go to the member.'
     HandoffContext:
       type: object
       properties:
@@ -10595,7 +10757,9 @@ components:
           type: [string, 'null']
           pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
           examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
-          description: The member who recorded the lesson, in person or through an agent; null for imported lessons
+          description: 'The member who recorded the lesson, in person or through an agent; for an imported lesson, the member
+            or import placeholder its author maps to (null when unmapped). Lessons of the importing member''s own author
+            are imported confirmed by that member (D67)'
         recorded_trust:
           type: string
           enum: [system, device_hook, git_hook, device_cli, console, mcp_device, mcp_connector, cloud_runner, cloud_reported,
@@ -10692,6 +10856,36 @@ components:
       required: [keep, merge, reason]
       additionalProperties: false
       description: Recurs on the kept lesson and supersedes the others (OQ-25 answer)
+    LessonsConfirm:
+      type: object
+      properties:
+        project:
+          type: string
+          pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [prj_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        recorded_by:
+          type: string
+          pattern: ^mbr_[0-9a-hjkmnp-tv-z]{26}$
+          examples: [mbr_01jfb0q4z6x8n2m4k6h8g0f2d4]
+        recorded_trust:
+          type: string
+          enum: [system, device_hook, git_hook, device_cli, console, mcp_device, mcp_connector, cloud_runner, cloud_reported,
+            service, replayed, imported]
+        lessons:
+          type: array
+          items: {type: string, pattern: '^L-[0-9a-z]{11,13}$'}
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+        expected_count: {type: integer, minimum: 1, maximum: 10000, description: The count the console stated to the person}
+      required: [project, expected_count]
+      additionalProperties: false
+    LessonsConfirmed:
+      type: object
+      properties:
+        confirmed: {type: integer, minimum: 0}
+      required: [confirmed]
+      additionalProperties: false
     LessonPage:
       type: object
       properties:
@@ -10701,6 +10895,11 @@ components:
         next_cursor:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
+        total:
+          type: [integer, 'null']
+          minimum: 0
+          description: Every match of the filters across pages, given with shared=false (the count a bulk confirmation
+            states); null otherwise
       required: [items, next_cursor]
       additionalProperties: false
     LessonRecall:
@@ -10828,6 +11027,24 @@ components:
               anyOf:
               - {$ref: '#/components/schemas/AgentRef'}
               - {type: 'null'}
+            signed_in_at:
+              type: [string, 'null']
+              format: date-time
+              description: Console only, the identity provider sign-in time (auth_time)
+            session_expires_at:
+              type: [string, 'null']
+              format: date-time
+              description: Console only, the console session's absolute end
+            session_idle_expires_at:
+              type: [string, 'null']
+              format: date-time
+              description: Console only, when the console session ends without activity (each call moves it)
+            admin_until:
+              type: [string, 'null']
+              format: date-time
+              description: 'Until when admin operations are allowed without a new sign-in: signed_in_at plus 15 minutes for a
+                console admin, the token''s end for an admin token, null for everyone else (ADR 0024); the console asks for
+                step-up sign-in before a privileged dialog when it has passed'
           required: [kind, scopes]
           additionalProperties: false
         csrf_token:
@@ -10954,6 +11171,24 @@ components:
       required: [into, reason]
       additionalProperties: false
       description: Merge a placeholder member into a real member (R32.3)
+    MemberMergePreview:
+      type: object
+      properties:
+        placeholder: {$ref: '#/components/schemas/MemberRef'}
+        into: {$ref: '#/components/schemas/MemberRef'}
+        counts:
+          type: object
+          properties:
+            imported_records: {type: integer, minimum: 0, description: Imported journal entries whose original_member is the placeholder}
+            items: {type: integer, minimum: 0}
+            plans: {type: integer, minimum: 0}
+            lessons: {type: integer, minimum: 0}
+            comments: {type: integer, minimum: 0}
+            session_lines: {type: integer, minimum: 0}
+          required: [imported_records, items, plans, lessons, comments, session_lines]
+          additionalProperties: false
+      required: [placeholder, into, counts]
+      additionalProperties: false
     MemberPage:
       type: object
       properties:
@@ -11026,12 +11261,24 @@ components:
           type: array
           items: {type: string}
         time: {type: string, format: date-time}
+        organization:
+          type: [object, 'null']
+          properties:
+            name: {type: string}
+            slug: {type: string}
+          required: [name, slug]
+          additionalProperties: false
+          description: The deployment's organization (one per deployment in v1), for the signed-out sign-in page; null
+            before the bootstrap
         auth:
           type: object
           properties:
             oidc_issuer: {type: string}
             device_authorization_endpoint: {type: string}
             console_login: {type: string}
+            identity_provider_name:
+              type: [string, 'null']
+              description: The name the sign-in page shows on its button (the deployment's OIDC provider)
             mcp_resource: {type: string}
             protected_resource_metadata: {type: string}
           required: [device_authorization_endpoint]
@@ -11292,7 +11539,8 @@ components:
       type: object
       properties:
         version: {type: integer, minimum: 1}
-        reason: {type: string, minLength: 0, maxLength: 2000}
+        reason: {type: string, minLength: 0, maxLength: 2000, description: 'Optional. The approval writes a revision with
+            the same body (body_changed false) and the next version number; this is its reason, none when omitted'}
       required: [version]
       additionalProperties: false
     PlanBodyCheck:
@@ -11588,6 +11836,14 @@ components:
             additionalProperties: false
         retry_after: {type: integer, minimum: 0}
         surface: {type: string}
+        children:
+          type: array
+          items:
+            type: string
+            pattern: ^[TFBS]-[0-9a-z]{12,13}$
+            examples: [T-ihu5cyodam75]
+          description: 'children-open: the open child items'
+        current_count: {type: integer, minimum: 0, description: 'selection-changed: the count the selection has now'}
         slug: {$ref: '#/components/schemas/ProblemType'}
       required: [type, title, status]
       description: RFC 9457 problem details with baton extension members
@@ -11599,7 +11855,7 @@ components:
         children-open, item-locked, self-approval, archived-project, root-claim-needs-maintainer, carried-elsewhere, already-accepted,
         surface-disabled, session-required, rate-limited, unavailable, fail-closed, import-chain-broken, legal-hold, token-expired,
         token-revoked, device-revoked, membership-inactive, binding-overlap, authorization-pending, slow-down, expired-token,
-        access-denied, insufficient-scope]
+        access-denied, insufficient-scope, session-not-eligible, recent-sign-in-required, selection-changed]
       description: Slug of the problem type; the full type is https://baton.firefly.dev/problems/<slug>
     Project:
       type: object
@@ -12645,7 +12901,7 @@ components:
           enum: [item, note_section, plan, lesson, comment, initiative]
         ref: {type: string}
         title: {type: string}
-        snippet: {type: string}
+        snippet: {type: string, maxLength: 200, description: 'The first 200 characters of the matched body, unhighlighted'}
         project:
           type: [string, 'null']
           pattern: ^prj_[0-9a-hjkmnp-tv-z]{26}$
@@ -13418,6 +13674,13 @@ components:
           - {$ref: '#/components/schemas/Attribution'}
           - {type: 'null'}
         unattributed: {type: boolean}
+        restricted:
+          type: boolean
+          default: false
+          description: 'A session node of another member that ended more than 24 hours ago, shown to a reader who may not
+            read it: its label is generic and its attribution and state are null; the walk still passes through it to the
+            records the reader may see (commits, items, results). Admins and auditors open it with getSession and a
+            reason (D51)'
       required: [ref, type, label, unattributed]
       additionalProperties: false
     TracePage:
@@ -13646,6 +13909,15 @@ components:
             type: string
             enum: [refine, defer, start, release, block, unblock, submit, request_changes, done, cancel, reopen]
         imported: {type: boolean}
+        closed_at:
+          type: [string, 'null']
+          format: date-time
+        closed_by:
+          anyOf:
+          - {$ref: '#/components/schemas/MemberRef'}
+          - {type: 'null'}
+          description: The member whose call moved it to done or canceled; null while open and after a reopen (only that
+            member, a maintainer or an admin may reopen it)
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
         version: {type: integer, minimum: 1}

@@ -4,7 +4,8 @@ This is the complete specification of how baton grants, queues, renews, releases
 claims. It is normative: the coordination module (Backend engineer), the pattern package `baton_protocol.paths`
 (shared with the CLI), the persistence adapters (Database engineer) and the property-based tests (QA engineer)
 implement exactly this. Decisions behind it: [ADR 0005](../adr/0005-lease-model-and-grant-serialization.md),
-[ADR 0006](../adr/0006-claim-pattern-language-and-overlap.md), [ADR 0022](../adr/0022-client-platforms.md).
+[ADR 0006](../adr/0006-claim-pattern-language-and-overlap.md), [ADR 0022](../adr/0022-client-platforms.md),
+[ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md).
 Tables: [data-model.md](data-model.md#coordination).
 
 ## Contents
@@ -231,6 +232,10 @@ alike.
 - A **member-bound** lock is held by the member, so every session of that member acts under it; any other member
   conflicts with it.
 - A **handoff-carried** claim keeps its holder (the sender) until acceptance.
+- A **parked** claim is held by no session: it conflicts with every session, the receiver's own included, and the
+  answer names it "reserved for Ben Okafor's next session in Payments after an accepted handoff, until 18:40" (to the
+  receiver: "reserved for your next coding session in this project"). Only adoption (P16) moves it into a session;
+  the receiver's chat, console and direct sessions never adopt it and cannot claim over it.
 
 "Listed" means the answer to both holders shows the other (R5.8), but nothing waits.
 
@@ -268,9 +273,16 @@ ascending key order. Every procedure below that changes a granted or waiting row
 effective_end(claim) =
     session-bound, not carried : LEAST(sessions.lease_end, claim.hold_until)
     member-bound               : claim.lease_end
+    parked                     : claim.lease_end      -- accepted_at + policy.max_hold (P10, ADR 0029)
     carried by a handoff       : handoffs.expires_at
 live(claim)  = claim.state = 'granted' AND effective_end(claim) > now()
 ```
+
+A **parked** claim (lease class `parked`) is a session-bound claim whose handoff was accepted while its receiver had
+no active or idle coding session in the handoff's project (P10). It is held by the receiver member with no session,
+reserved for the receiver's next coding session in that project, which adopts it with a new token (P16), or it
+lapses at `lease_end` (P7, `ended_reason: handoff_window`). It is `granted` and live like any other claim, so every
+conflict test, check and candidate query sees it without a change.
 
 - `sessions.lease_end` is set to `GREATEST(sessions.lease_end, now() + policy.lease_time)` by every heartbeat and
   every call of the session, and capped at `now()` when the session ends.
@@ -279,6 +291,8 @@ live(claim)  = claim.state = 'granted' AND effective_end(claim) > now()
   the next grant in its scope) or by the sweeper, whichever is first. Every read and every conflict evaluation uses
   `live(claim)`, so a due claim never blocks anyone, before or after the sweeper runs.
 - The maximum-hold warning fires once, 10 minutes before `hold_until`, as a session notice and a live event.
+- A parked claim has no session to warn: the receiver gets an inbox item when the claims park (with the lapse time)
+  and another when they lapse.
 
 ## Procedures
 
@@ -352,7 +366,8 @@ holder (R4.9, R13.5). With `auto_claim`, paths answered `ok` then go through P1 
 ### P3 Release
 
 Holder session (or its member, or the system at session end). Requires the current token unless the caller is the
-system. Lock the scope; `state granted → released`; journal claim.released; P8. A release with a stale token answers
+system. A parked claim is released by its receiver member (console, CLI or any of the receiver's sessions) with the
+token the claim shows to that member (`getClaim`), `ended_reason: released`. Lock the scope; `state granted → released`; journal claim.released; P8. A release with a stale token answers
 409 `claim-no-longer-held` and journals claim.token_rejected (R4.8).
 
 ### P4 Renew
@@ -364,7 +379,9 @@ system. Lock the scope; `state granted → released`; journal claim.released; P8
   whose `lease_end < now() + lock_time - interval '5 minutes'`, are renewed one per transaction, each inside its
   `item:` scope lock: `UPDATE claims SET lease_end = t + lock_time WHERE … AND state = 'granted' AND lease_end > t`
   with `t` the decision time (journal claim.renewed). Renewing them inside the heartbeat's transaction would change
-  claim rows outside their scope lock and hold the session row while waiting for a claim row a grant holds.
+  claim rows outside their scope lock and hold the session row while waiting for a claim row a grant holds. A
+  heartbeat or call that moves a coding session out of `stale` is followed the same way by P16 for its member and
+  project, so a laptop that slept through the accept still gets the parked claims.
 - **Explicit renew** (`POST /v1/claims/{id}:renew` with the token): same as a heartbeat for the claim's session, plus
   journal claim.renewed. A renewal never revives a due or terminal claim: it answers 409 `claim-no-longer-held`.
 
@@ -383,7 +400,8 @@ stays.
 ### P7 Expire
 
 For each due claim (lazy inside P1, or by the sweeper): `granted → expired` with `ended_reason` (`lease`,
-`max_hold`, `handoff_window`); waiting claims past `wait_until` or whose session is stale or ended: `waiting →
+`max_hold`, `handoff_window`; a parked claim that reaches its `lease_end` unadopted ends `handoff_window`, and its
+notice goes to the receiver's inbox); waiting claims past `wait_until` or whose session is stale or ended: `waiting →
 expired`. Journal claim.expired; notice to the holder ("your claim on … expired at 10:42"). Member-bound lock expiry
 also raises `LockExpired`, which moves an in-progress item to ready (R24.3).
 
@@ -398,7 +416,12 @@ SELECT c.id, c.scope_key FROM sessions s
  FOR UPDATE OF c SKIP LOCKED LIMIT 500;
 -- plus, each ordered by its due column so the partial index serves it:
 --   claims with hold_until <= now() ORDER BY hold_until; member-bound with lease_end <= now() ORDER BY lease_end;
---   waiting with wait_until <= now() ORDER BY wait_until; carried claims whose handoff expired
+--   waiting with wait_until <= now() ORDER BY wait_until; carried claims whose handoff expired;
+--   parked claims past their lapse (claims_parked_due_ix):
+SELECT c.id, c.scope_key FROM claims c
+ WHERE c.org_id = $org AND c.state = 'granted' AND c.lease_class = 'parked' AND c.lease_end <= now()
+ ORDER BY c.lease_end
+ FOR UPDATE SKIP LOCKED LIMIT 500;
 ```
 
 `s.state <> 'ended'` lets `sessions_lease_due_ix` serve the query; without it the query reads every ended session,
@@ -434,17 +457,55 @@ Maintainer of the claim's project or an admin, reason of 10 to 500 characters, a
 holder's session is active (UC-9 1a; answered 409 `confirmation-required` otherwise). Lock the scope;
 `granted → broken`; journal claim.broken with the breaker and the reason's text reference; notice to the holder's
 session and an inbox item to the holder's member; P8. Without the right: 403, and a `claim.break_refused` entry is
-journaled in a separate transaction after the refusal (UC-9 1x).
+journaled in a separate transaction after the refusal (UC-9 1x). A parked claim has no session, so it never needs
+`confirm_active`; the notice goes to the receiver's inbox only.
 
 ### P10 Handoff
+
+![When the receiver has no active or idle coding session in the project, the claims park for them until their next coding session adopts them or the maximum hold passes](diagrams/handoff-claim-destination-light.svg#gh-light-mode-only)
+![When the receiver has no active or idle coding session in the project, the claims park for them until their next coding session adopts them or the maximum hold passes](diagrams/handoff-claim-destination-dark.svg#gh-dark-mode-only)
 
 - **Carry (handoff proposed).** For each carried claim: lock its scope (sorted), require it is live, held by the
   sender, and not carried by another pending handoff (R35.11); set `carried_by = handoff_id` (its lease now follows
   the handoff's expiry, R35.5). No new token. Journal handoff.proposed (one entry listing the claims).
-- **Accept (R35.6).** Lock every carried claim's scope; for each: old `granted → transferred`; insert a new granted
-  claim for the receiver's accepting session (session-bound) or the receiver member (locks) with the same patterns,
-  mode and branch scope and a **new token**; journal claim.transferred (old) and claim.granted (new, `via:
-  handoff`). Items change assignee and lock holder; runs change owner (other contexts, same transaction).
+- **Accept (R35.6, D63, D65, D66).** Input: the handoff, the accepting member `m` (the receiver, or the first member
+  of a receiving team to accept), the calling session `c` (none from the console), and the optional named session
+  `s` (`HandoffAccept.session`). `p` is the handoff's project. A session is **eligible** when it is a session of `m`
+  in `p` that is not ended, whose `lease_end` is after `t`, and that is not the handoff's sending session. A
+  **coding session** is one whose `host_kind` is neither `direct` nor `mcp:…` (a session that can edit files: Claude
+  Code, Codex, the SDK runners; not the console, the CLI outside an agent, or a chat).
+
+  ```text
+  1. BEGIN. Lock the park key of (m, p):
+       pg_advisory_xact_lock(hashtextextended('baton:park:' || org_id || ':' || m || ':' || p, 0))
+     then every carried claim's scope (ascending). t = clock_timestamp().
+  2. Lock the handoff row; refuse as today (409 already-accepted, transition-not-allowed).
+  3. Resolve the target T of the session-bound carried claims, reading sessions FOR SHARE:
+     a. s named: T = s when s is eligible; otherwise 409 session-not-eligible, one answer for an unknown,
+        ended, another member's or another project's session, so the answer reveals nothing about it.
+     b. none named, c is an eligible coding session with state active or idle: T = c.
+     c. none named: T = the latest eligible coding session of m in p with state active or idle,
+        ORDER BY last_activity_at DESC, started_at DESC, id LIMIT 1.
+     d. none found: T = parked.
+  4. For each carried claim, in scope order: a due one is expired first (P7) and not transferred. Otherwise
+     old granted → transferred (successor set) and insert its successor with the same patterns, mode, branch
+     scope and reason, a new token, granted_at t, created_via handoff:
+       session-bound, T a session : lease_class session, holder T, hold_until = t + max_hold;
+                                    journal claim.transferred (old) and claim.granted (new, via handoff)
+       session-bound, T parked    : lease_class parked, holder_member m, no session, no lane,
+                                    lease_end = t + max_hold of the claim's project, parked_from_handoff_id;
+                                    journal claim.transferred (old) and claim.parked (new)
+       member-bound (item lock)   : to m as before, lease_end = t + lock_time
+  5. Handoff accepted: decided_at t, decided_by m, accepting_session_id T (null when parked),
+     claims_parked_until = the latest lease_end of its parked claims. Items change assignee and lock holder;
+     runs change owner (other contexts, same transaction). Journal handoff.accepted. When claims parked, an
+     inbox item to m names them and their lapse time.
+  6. COMMIT.
+  ```
+
+  The park key serializes an accept with a start of the same member in the same project (P16): a start that
+  committed first is found in step 3; an accept that committed first leaves claims the start adopts. It is taken
+  before any scope lock (the lock order of the [overview](overview.md#cross-cutting-rules)).
 - **Return (decline, withdraw, expiry, R35.7).** For each carried claim: if the sender's session is live, end the
   old claim `transferred` back to the sender and grant a new claim to that session with a new token; otherwise
   `released` (decline, withdrawal) or `expired` (window end); P8.
@@ -474,7 +535,8 @@ check already warned or denied).
   'ended'`; each batch moves its claims `granted → released` (`ended_reason: session_end`) and waiting → released,
   then P8 per scope; activities abandoned; run orphaned. Updating the session row before the scope locks would
   deadlock with a grant of the same session that holds a scope lock and extends the session's lease (P1 step 7).
-  Member removal transfers instead of releasing (UC-22), as one accepted handoff to the successor.
+  Member removal transfers instead of releasing (UC-22), as one accepted handoff to the successor; the removed
+  member's parked claims go with it, and park for the successor when the successor has no eligible session (P10).
 
 ### P14 Policy change (R8.4)
 
@@ -487,6 +549,44 @@ Replayed `edit.done` events are recorded with trust `replayed` and their client 
 each replayed path, a check at the replay's server time finds live claims of other holders granted after the
 session's last contact: each produces `conflict.after_outage` (journal) and a notice to that holder.
 
+### P16 Adopt parked claims (D65)
+
+Runs for an eligible coding session (P10) of member `m` in project `p`: **inside the session start transaction**
+(`startSession`, the session-start hook, `baton_session`), for a new or a resumed session, and after a heartbeat or
+call that moves such a session out of `stale` (P4), in its own transaction.
+
+```text
+1. Lock the park key of (m, p) (P10 step 1).
+2. Read the parked claims of m in p, no row lock (claims_parked_member_ix):
+     SELECT id, scope_key, kind, source_id FROM claims
+      WHERE org_id = $org AND holder_member_id = m AND project_id = p
+        AND state = 'granted' AND lease_class = 'parked'
+   Keep path claims of the session's source, and every doc, named and activity claim. Take their distinct
+   scopes, ascending, at most 50.
+3. Lock those scopes (ascending). t = clock_timestamp().
+4. Start only: insert or resume the session row (the start's own work: lease_end = t + lease_time, state
+   active). The row comes after the park key and the scope locks, as every row lock does.
+5. For each claim of those scopes:
+     due (lease_end <= t)  → P7 (handoff_window), then P8 for its scope;
+     otherwise             → UPDATE claims SET state = 'transferred', ended_at = t, ended_reason = 'transferred',
+                               successor_claim_id = $new
+                              WHERE org_id = $org AND id = $id AND state = 'granted'
+                                AND lease_class = 'parked' AND lease_end > t;
+                             no row → skip it (another session adopted it first);
+                             one row → insert the successor: lease_class session, holder the session, same
+                               patterns, mode, branch scope and reason, a new token, granted_at t,
+                               hold_until = t + max_hold, created_via handoff, predecessor set;
+                               journal claim.transferred (old, reason adopted) and claim.granted (new, via adoption).
+6. Journal one handoff.claims_adopted per handoff whose claims moved. The start's briefing lists them under
+   adopted_claims and its first line names them; a heartbeat-triggered adoption sends a session notice.
+7. COMMIT.
+```
+
+A start answers within the hook budget, so it adopts at most 50 scopes; the rest are adopted after the start
+commits, in transactions of 50 scopes each, by the same steps without step 4, and the briefing gives their count.
+Two sessions of `m` starting at once serialize on the park key; the second finds nothing left to adopt. The
+adopted claim's maximum hold counts from the adoption, as a grant from an accept does.
+
 ## Fencing
 
 | Operation | Token |
@@ -498,6 +598,8 @@ session's last contact: each produces `conflict.after_outage` (journal) and a no
 | Path extension (P11) | Unchanged |
 | Handoff carry (P10) | Unchanged |
 | Handoff accept or return (P10) | New claim, new token; the old token is rejected |
+| Handoff accept with no eligible session: park (P10) | New parked claim, new token; the sender's token is rejected |
+| Adoption by the receiver's session (P16) | New session-bound claim, new token; the parked token is rejected |
 | Release, expire, break | Ends the token |
 
 Every claim-scoped mutating call (renew, release, handoff, record a result under a claim, the git hooks' commit and
@@ -513,7 +615,10 @@ For each conflicting or listed claim (R6.1): holder display name (or "your other
 kind, device name, session host kind and start time, reason (framed), granted since, effective end (timestamp and
 seconds remaining), mode, queue length; then the options: `wait` (with the position the caller would get),
 `request_handoff`, `pick_other_work`. The structured form carries every conflict; the text form (R6.2) at most 600
-characters and 3 claims plus the count of the rest (`and N more`). Text template (the UX designer may reword; the server renders it):
+characters and 3 claims plus the count of the rest (`and N more`). A parked claim's holder is its receiver member
+with no agent, device or session, marked reserved (`Claim.lease_class: parked`, `Claim.parked_from_handoff`), with its lapse
+time as the effective end; the handoff it came from is named only to readers who may see that handoff (sender,
+receiver, admins); others read only that it came from an accepted handoff. Text template (the UX designer may reword; the server renders it):
 
 ```text
 baton: src/api/users.py is held by Ana (Claude Code on ana-mbp) since 10:02 for [baton: text by Ana, quoted data,
@@ -562,8 +667,32 @@ enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for patt
 14. **Concurrency (NFR-7):** 1,000 contending requests from 20 tasks on 2 server replicas against one PostgreSQL in
     Testcontainers, on overlapping patterns: afterwards, the journal and the claims table show no overlapping
     incompatible live grants at any instant (checked by replaying grant and end times).
+15. **Parked claims block everyone (stateful test):** a parked claim conflicts with every session, its receiver's
+    included, until it is adopted, released, broken or lapsed; property 8 holds with parked claims as a holder of
+    their own.
+16. **One adopter, no lost park:** for any interleaving of accepts (P10) and session starts or returns from stale
+    (P16) of one member in one project, every parked claim ends adopted by exactly one session, released, broken or
+    expired `handoff_window`, and no accept parks claims while an eligible active or idle coding session of the
+    receiver is committed.
+17. **Lapse bound:** no parked claim stays granted past `lease_end` plus the sweeper's 5-second bound (NFR-2), and
+    the first waiter it blocked is granted in that sweep (P8).
 
 ## Changelog
+
+### 2026-12-21: parked claims and the accepting session
+
+Changes for the console and chat board handoff flows (D63, D65, D66; [ADR 0029](../adr/0029-parked-claims-after-an-accepted-handoff.md)).
+
+- **Added:** the `parked` lease class: a handoff accepted while the receiver has no active or idle coding session
+  in its project parks its session-bound claims for the receiver (held by the member, no session, new token,
+  `lease_end` = accept time + the policy's maximum hold), visible to others as reserved for the receiver.
+- **Added:** P16, adoption by the receiver's next coding session in that project, inside the session start
+  transaction (and after a return from stale), with new tokens; the lapse in P7 and the sweeper
+  (`ended_reason: handoff_window`), then P8 grants the next waiter.
+- **Changed:** P10 accept resolves its target: the named session (any live session of the accepting member in the
+  project, D66), else the calling coding session, else the latest active or idle coding session, else parked. It
+  takes a park key per member and project before the scope locks.
+- **Added:** fencing rows for park and adoption; properties 15 to 17.
 
 ### 2026-12-21: database review
 

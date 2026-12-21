@@ -56,3 +56,7 @@ running them (TM-23).
   read-only.
 - Framing lowers the chance that a model obeys quoted text; it does not remove it. Host permissions and baton's rule
   of never asking an agent to run anything but its own fixed commands remain the other defenses.
+
+> **Amended by [ADR 0030](0030-console-only-flows-and-imported-lesson-confirmation.md)** (2026-12-21): imported
+> lessons whose author maps to the importing member are stored confirmed by that member (D67); a contributor or
+> maintainer can confirm a counted set at once with `confirmLessons` (D62, R29.10).

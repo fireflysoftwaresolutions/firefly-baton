@@ -39,3 +39,8 @@ orphans runs. Ten implementers build in parallel, so the seams must be explicit.
 - In-process events mean a slow reaction slows the command; reactions must stay small and never call the network.
 - pyfly's `CommandBus` and `QueryBus` are optional: application services may be called directly. Controllers stay
   thin: parse, authorize through the principal, call the service, map the result.
+
+> **Amended by [ADR 0028](0028-pyfly-native-implementation.md)** (2026-12-21): pyfly is used natively in every layer
+> (D85): the domain on `pyfly.domain` and `pyfly.kernel`, CQRS handlers on the command and query buses,
+> `@repository` with `Repository` and `Mapper`, `@rest_controller` in web
+> ([the pyfly design](../architecture/pyfly-native.md)).
