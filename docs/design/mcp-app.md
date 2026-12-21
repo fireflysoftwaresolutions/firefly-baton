@@ -7,8 +7,9 @@ document decides what the board shows, in what order, in which states, with whic
 chat. The prototype is [`prototypes/mcp-board.html`](prototypes/mcp-board.html), shown inside a mock host in
 [`prototypes/mcp-app.html`](prototypes/mcp-app.html).
 
-Sources: R38.9 to R38.15, R40 (individual plans: the board as a Claude custom connector on Free, Pro, Max and Ultra,
-each member adding it to their own account; ChatGPT best effort), D28 and D29, ADR 0010, ADR 0018, the console
+Sources: R38.9 to R38.15, R38.24 (the connector lease), R40 (individual plans: the board as a Claude custom connector
+on Free, Pro, Max and Ultra, each member adding it to their own account; ChatGPT best effort), R43 and R46.3 (work on
+documents, datasets and questions from a chat), D28, D29, D93 and D96, ADR 0010, ADR 0018, ADR 0040, the console
 design ([console.md](console.md)), whose shared parts the board reuses from `baton-ui`.
 
 ## Contents
@@ -66,6 +67,56 @@ Ordered by what the reader must act on, then by what they came to see (R38.9):
 
 Sections 3 and 4 are not shown when empty; the answer sentence says "Nothing needs you."
 
+**Documents, datasets and questions** (R43, R46.3). A chat or Cowork session claims document sections, cell ranges,
+slides, dataset partitions, questions and topics through baton, so the board shows them as the console does
+([Claims of every kind](console.md#claims-of-every-kind)): the pill names the document and the part ("EU fee
+study.docx › Market sizing/Europe"), and the text after it gives the mode, the kind and "advisory". Conflict lines name
+the part and the document: "Lea Park holds Market sizing/Europe in EU fee study.docx, which covers the Market
+sizing/Europe/Spain you asked for." The lapse time of each claim comes from its own `lease_end` (ADR 0040), never from
+the session:
+
+| Claim held by a chat or Cowork session | Text after the pill |
+| --- | --- |
+| A document part, a dataset, a question, a topic, a folder path | "until 11:41, 60 min after this chat's last call; renews while you use it" |
+| A git path | "until 10:52, 10 min after this chat's last call" |
+| Less than 10 minutes left | "lapses in 6 min unless you use this chat" in `--warning-ink` with the `warning` icon |
+
+Ben's board in Cowork, in Fee pricing study (a project with no repository, so no branches):
+
+```text
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ [b] baton board · acme/fee-pricing                           Updated 10:42:05 │
+│ 1 thing needs you: a handoff from Lea Park.                                    │
+│ ── Handoff for you ─────────────────────────────────────────────────────────── │
+│ ✉ From Lea Park · Europe section · 2 claims · expires 01:50 (in 15 h)          │
+│   (🔒 EU fee study.docx › Market sizing/Europe · section · advisory) (🔒 question:eu-fees-de) │
+│   Current state: The Europe section has DE and NL drafted; FR waits for…  [Show all] │
+│   Give the claims to                                                            │
+│    (•) This Cowork session · active now                                         │
+│        Your latest session in Fee pricing study, and it can work on documents. │
+│    ( ) Your next session in Fee pricing study                                   │
+│        baton parks them for you until 18:42.                                    │
+│   Accepting gives Market sizing/Europe in EU fee study.docx and                 │
+│   question:eu-fees-de to this Cowork session with new tokens. They last 60      │
+│   minutes after its last call to baton: at 11:42 unless you use it again.      │
+│                                               [Decline…]  [Accept handoff]     │
+│ ── Who works in Fee pricing study · 1 person, 1 session ───────────────────── │
+│ You  ● This Cowork session · research, data, review · Fact check (step 6 of 8) │
+│      (🔒 fee-model.xlsx › Summary!B2:D40 · until 11:41) (👥 sales.orders › region=eu) │
+│      (✎ Pricing review.pptx › EU summary) (🔒 Pricing share › drafts/de-interviews.md) │
+│      ⚠ Ana Ruiz saved fee-model.xlsx at 10:36 outside baton, while you held a range of it. │
+│ Lea Park  no live session · 2 claims in her handoff to you                      │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Give the claims to** follows the console's rules for claims that are not git paths
+  ([console.md](console.md#claims-that-are-not-git-paths-d93-d96-r3512)): the latest coding session is preselected
+  when one is live, otherwise this chat or Cowork session; a mixed handoff splits by default, and the line says
+  where each claim goes ("src/api/users.py parks for your next coding session in Payments, until 18:42. Rollout/Plan
+  in rollout.docx goes to this chat now.").
+- **A save outside baton** that ran into the reader's claim (R47.3) shows one line under that bar, with the
+  watched attribution, until the reader opens it or the claim ends; the console's inbox holds the full notice.
+
 ## Layout
 
 Inline at 480 to 760 px (the prototype's default):
@@ -89,7 +140,8 @@ Inline at 480 to 760 px (the prototype's default):
 │    (•) Claude Code on lea-mbp · active now                                      │
 │        Your latest coding session in Payments.                                  │
 │    ( ) This chat                                                                │
-│        A chat cannot edit files; its claims end 10 minutes after its last call. │
+│        A chat does not work in your checkout. Its claims end 10 minutes after  │
+│        its last call to baton.                                                  │
 │   Accepting gives src/api/** and docs/refunds.md to Claude Code on lea-mbp with │
 │   new tokens and makes you the assignee of Refunds API. Ben Okafor keeps        │
 │   waiting for src/api/users.py, now behind you.                                 │
@@ -124,7 +176,7 @@ member presses, and the host's prompt is the confirmation.
 
 | Action | Where | Tool | Before | After (in place, `role="status"`) |
 | --- | --- | --- | --- | --- |
-| Accept handoff | Handoff | `baton_handoff_respond` `accept` with `session`, the session picked (D63, D66, R35.12) | "Give the claims to" and the outcome line, as the console's [Where accepted claims go](console.md#where-accepted-claims-go): the reader's live sessions in the project, coding sessions first, the latest active coding session preselected; "This chat" can be picked, never preselected (D71), with "They end 10 minutes after this chat's last call to baton, at 10:52 unless you use it again, and then Ben Okafor gets `src/api/users.py`."; with no coding session live, "Your next coding session in Payments" is preselected and the claims park (R35.13) | "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now." (parked: "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments.") The handoff leaves; the claims appear under the session that got them, or as parked under You |
+| Accept handoff | Handoff | `baton_handoff_respond` `accept` with `session`, the session picked (D63, D66, R35.12) | "Give the claims to" and the outcome line, as the console's [Where accepted claims go](console.md#where-accepted-claims-go): the reader's live sessions in the project, coding sessions first, the latest active coding session preselected; "This chat" can be picked, never preselected for git paths (D71; for claims that are not git paths it is preselected when no coding session is live, D93), with "They end 10 minutes after this chat's last call to baton, at 10:52 unless you use it again, and then Ben Okafor gets `src/api/users.py`."; with no coding session live, "Your next coding session in Payments" is preselected and the claims park (R35.13) | "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now." (parked: "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments.") The handoff leaves; the claims appear under the session that got them, or as parked under You |
 | Decline… | Handoff | `baton_handoff_respond` `decline` with `reason` | Opens a reason field in place (10 to 2,000 characters), labeled "Why are you declining? Ana sees this.", the computed consequence ("Ana's session is live, so the claims go back to it. Ben Okafor keeps waiting behind her.") and "Decline handoff" | "Declined. The claims went back to Ana Ruiz's session." |
 | Release | Your own claim | `baton_release` with the claim's fencing token | — (the host's prompt is enough for a release of one's own) | "Released docs/architecture.md. Ben Okafor still shares it." and the bar leaves; if someone waited: "Released src/ledger/export.py. Cara Lind holds it now." |
 | Ask … to hand it over | Your conflict; another person's claim (its row menu) | `baton_request_handoff` with `text` | Opens a message field prefilled "Could you hand src/ledger/0043_export_cursor.sql to me when you reach a stopping point?" (1 to 2,000 characters) and "Send request". A claim already in a handoff cannot be asked for, so the button is absent there | "Asked Ben Okafor. You hear back in this chat and in your baton inbox." |
@@ -145,7 +197,7 @@ next handoff's Accept button, or on the section heading when the section emptied
 | `transition-not-allowed` (it expired or was withdrawn) | "This handoff expired at 02:00. Its claims went back to Ana Ruiz." |
 | `claim-no-longer-held` | "This claim already ended: Ana released it at 10:44." |
 | `reason-required` | Under the field: "Write at least 10 characters, so Ana knows why." |
-| `unauthorized` | "baton needs you to sign in again. Reconnect baton in Claude's connector settings." (a connector token past its end: the token ended state below) |
+| `unauthorized` | "Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept." (the 401's `error_description`, OQ-48; a connector token past its end: the token ended state below) |
 | `surface-disabled` | "Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors." |
 | The session picked ended before the accept | "Claude Code on lea-mbp ended before you accepted. Nothing changed; choose where the claims go again." The choices reload |
 | `rate-limited`, `unavailable` | "baton did not answer. Nothing changed; try again in a moment." |
@@ -163,9 +215,12 @@ next handoff's Accept button, or on the section heading when the section emptied
 | Empty project | No live session | **No one is working in Payments right now.** Under it: "Nothing needs you." and, when the reader has no session either: "Ask Claude to claim a file for you, like 'claim docs/guide.md'." |
 | Nothing needs you | No conflict, no handoff | The answer: "Nothing needs you. 4 people and 6 sessions work in Payments." |
 | Handoff, no coding session live | The reader's only live session in the project is this chat | The answer: "1 thing needs you: a handoff from Ana Ruiz." "Give the claims to" preselects "Your next coding session in Payments" ("You have no coding session live. baton parks the claims for you until 18:42."); "This chat" is the other choice |
+| Handoff of documents and questions (D93) | A handoff that carries no git path, the reader's latest live session is this Cowork session | "This Cowork session" is preselected; the line says the claims last 60 minutes after its last call (Ben's board above) |
+| Mixed handoff, only this chat live (D96, AC-260) | A handoff with a git path and a document part | "Split them" is preselected: the git path parks for the next coding session, the part goes to this chat; "This chat" (all of them) is the other choice |
+| A project without a repository | Fee pricing study | Session lines have no branch slot; the empty state: **No one is working in Fee pricing study right now.** "Ask Claude to claim a section for you, like 'claim Market sizing/Europe in EU fee study.docx'." |
 | No project | The session has no project and none was given | **Which project?** "Ask Claude for a project's board, for example 'show the baton board for acme/payments'." |
 | Not allowed | 403 on the project | "You cannot see acme/ledger. Ask its team lead for access." |
-| Signed out | 401 on `baton_board` | "baton needs you to sign in again. Reconnect baton in Claude's connector settings." |
+| Signed out | 401 on `baton_board` | "Your baton sign-in ended. Open baton in your chat app's connector settings and connect again. Your records in baton are kept." |
 | Surface off | 403 `surface-disabled` | **Claude connectors are off for Acme.** "Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your Claude Code and Codex sessions keep working." (ChatGPT: "ChatGPT is turned off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn it on.") |
 | Connector token ended | 401 with a connector token past its end | **Your baton connector token ended on Jan 19.** "Make a new one in baton's Devices page and paste it into Claude's connector settings. Your Claude Code and Codex sessions keep working." |
 | Many people | More than 4 people inline | 4 shown, then "Show all 7 people" (a button that expands in place); never shown when every person is already listed |

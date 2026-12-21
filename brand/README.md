@@ -125,6 +125,7 @@ Color never carries a state alone. Each state has its label, a border style or s
 | Waiting | In the queue; granted when the holder releases | Solid border, violet | `hourglass` |
 | Parked | Held for the person who accepted a handoff, with no token, until their next coding session in the project adopts it | Dashed outline, violet, no fill | `handshake` |
 | Expired | The lease ran out; kept in the journal, holds nothing | Dotted border, struck-through label | `timer-off` |
+| Possible overlap | Two claims name parts of one document in different ways; listed to both holders, never a conflict | Dashed outline, ochre, no fill | `blend` |
 | Active session | Heartbeats arrive; claims renew | Filled dot, green | `activity` |
 | Idle session | Connected, no recent activity | Hollow ring | `moon` |
 | Stale session | Heartbeats stopped; claims expire with the lease | Dashed ring, ochre | `unplug` |
@@ -226,6 +227,30 @@ for double), and its icon in `ink` before the label.
 | Running | baton is preparing the export or erasing the data | Solid border, slate | `refresh-cw` |
 | Completed | Done. An export can be downloaded once, within 24 hours | Solid border, green | `circle-check` |
 | Refused | An admin refused it, with a reason | Solid border, gray | `x` |
+
+| Runs | Means | Cue | Icon |
+| --- | --- | --- | --- |
+| Running | At least one step runs or can start | Solid border, slate | `circle-play` |
+| Blocked | A step waits on a decision, an approval or something outside the run | Solid border, ochre | `octagon-alert` |
+| Done | Every step closed with its evidence | Solid border, green | `circle-check` |
+| Orphaned | Its session ended; it waits for its owner to carry it into a new session | Dotted border, muted gray | `unlink` |
+
+| Run steps | Means | Cue | Icon |
+| --- | --- | --- | --- |
+| Pending | Not started; its entry criteria may not hold yet | Dashed border, gray | `circle-dashed` |
+| Running | Someone or an agent works on it now | Solid border, slate | `circle-play` |
+| Blocked | Waits on a decision, an approval or something outside the run | Solid border, ochre | `octagon-alert` |
+| Done | Closed with the evidence its definition requires | Solid border, green | `circle-check` |
+| Skipped | An optional step the run did not need, with a reason | Dotted border, muted gray | `skip-forward` |
+| Unverified | Its session ended before it closed; resume or reassign it | Dashed border, ochre | `shield-question` |
+
+| Result marks | Means | Cue | Icon |
+| --- | --- | --- | --- |
+| Source changed | A fact check found the cited passage changed | Dashed border, ochre | `file-diff` |
+| Source missing | A fact check found the cited source gone or not answering | Dashed border, red | `link-2-off` |
+| Input changed since the analysis | A newer version of a dataset the analysis read was recorded | Dashed border, ochre | `database-zap` |
+
+Marks are computed when read, never stored, and repeat on every deliverable built on the marked record.
 
 State names follow the requirements' state machines. The console labels a handoff in `acknowledged` as Seen, the
 word its sender sees.

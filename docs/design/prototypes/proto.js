@@ -2,7 +2,9 @@
 // Query parameters: state=<name> shows a designed state, theme=light|dark, open=<dialog or sheet id> opens it,
 // capture=1 hides the prototype bar (for dev visual capture), as=ana|ben|omar|ida signs the shell in as that fixture
 // person, auth=old makes the console sign-in older than 15 minutes (step-up), stepup=1 shows the step-up panel of
-// the dialog that open= opens, search=<text> opens the header search with that text (search=loading shows loading).
+// the dialog that open= opens, search=<text> opens the header search with that text (search=loading shows loading),
+// as_of=<RFC 3339 time or journal position> shows the past moment with the time control's banner (R51.7), and
+// tc=open|future|old opens the time control's popover, with a refusal when given.
 // Fixture data only.
 (() => {
   const params = new URLSearchParams(location.search);
@@ -13,16 +15,17 @@
 
   const icon = (name, cls = 'i') => `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`;
   const nav = [
-    ['Now', [['board', 'Board', 'radio', 'board.html'], ['inbox', 'Inbox', 'inbox', 'inbox.html', 5]]],
+    ['Now', [['board', 'Board', 'radio', 'board.html'], ['inbox', 'Inbox', 'inbox', 'inbox.html', {ben: 1}[params.get('as') || body.dataset.reader] ?? 5]]],
     ['Payments', [['project', 'Overview', 'folder-kanban', 'project.html'], ['claims', 'Claims map', 'folder-tree', 'claims.html'],
       ['items', 'Work items', 'list-checks', 'items.html'], ['plans', 'Plans', 'file-text', 'plans.html'],
       ['trace', 'Trace', 'waypoints', 'trace.html'], ['lessons', 'Lessons', 'lightbulb', 'lessons.html'], ['policy', 'Policy', 'sliders-horizontal', 'policy.html']]],
     ['Acme', [['members', 'Members', 'users', 'members.html'], ['devices', 'Devices and connectors', 'laptop', 'devices.html'],
-      ['data', 'Data requests', 'file-lock', 'data-requests.html']]],
+      ['data', 'Data requests', 'file-lock', 'data-requests.html'], ['definitions', 'Types and playbooks', 'layers', 'definitions.html']]],
   ];
   const here = body.dataset.nav;
   const readers = {lea: ['LP', 'Lea Park'], ana: ['AR', 'Ana Ruiz'], ben: ['BO', 'Ben Okafor'], omar: ['OH', 'Omar Haddad'], ida: ['IN', 'Ida Novak']};
   const [initials, readerName] = readers[params.get('as') || body.dataset.reader || 'lea'] || readers.lea;
+  const inboxCount = {ben: 1}[params.get('as') || body.dataset.reader] ?? 5;
   if (params.get('auth') === 'old') root.dataset.auth = 'old';
   const sideHtml = nav.map(([group, items]) => `<h2>${group}</h2><ul>${items.map(([id, label, ic, href, count]) =>
     `<li><a href="${href}"${id === here ? ' aria-current="page"' : ''}>${icon(ic, 'i i-20')}<span>${label}</span>${count ? `<span class="count" aria-label="${count} waiting">${count}</span>` : ''}</a></li>`).join('')}</ul>`).join('');
@@ -37,7 +40,7 @@
       <label class="search">${icon('search')}<span class="vh">Search</span><input type="search" placeholder="Search items, plans, notes" data-search><kbd aria-hidden="true">/</kbd></label>
       <span class="spacer"></span>
       <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Live</span></span>
-      <a class="iconbtn" href="inbox.html" aria-label="Inbox, 5 waiting">${icon('inbox', 'i i-20')}<span class="count" aria-hidden="true">5</span></a>
+      <a class="iconbtn" href="inbox.html" aria-label="Inbox, ${inboxCount} waiting">${icon('inbox', 'i i-20')}<span class="count" aria-hidden="true">${inboxCount}</span></a>
       <button class="iconbtn" type="button" aria-haspopup="menu"><span class="avatar" role="img" aria-label="${readerName}">${initials}</span><span class="vh">, person menu</span></button>`;
     setupSearch(top);
   }
@@ -63,21 +66,86 @@
     const found = states.find(x => x[0] === s);
     if (found) found[1] = label;
   }
-  const initial = params.get('state') || (states[0] && states[0][0]);
+  const asOf = params.get('as_of');
+  if (asOf) root.dataset.asOf = asOf;
+  const pastState = states.find(x => x[0] === 'past' || x[0].endsWith('-past'));
+  const initial = params.get('state') || (asOf && pastState ? pastState[0] : (states[0] && states[0][0]));
   function showState(name) {
     for (const el of stateEls) el.hidden = !el.dataset.state.split(' ').includes(name);
     body.dataset.current = name;
+    const study = /^study/.test(name) || params.get('project') === 'fee-pricing' || body.dataset.project === 'fee-pricing';
+    for (const c of document.querySelectorAll('.switcher code')) c.textContent = study ? 'acme/fee-pricing' : 'acme/payments';
+    for (const b of document.querySelectorAll('.switcher')) b.setAttribute('aria-label', `Project: ${study ? 'acme/fee-pricing' : 'acme/payments'}. Change project`);
+    for (const nav of document.querySelectorAll('.side')) { const h = nav.querySelectorAll('h2')[1]; if (h) h.textContent = study ? 'Fee pricing study' : 'Payments'; }
     for (const el of document.querySelectorAll('[data-current-in]')) { if (el.dataset.currentIn.split(' ').includes(name)) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current'); }
     for (const f of document.querySelectorAll('[data-readonly-in]')) for (const fs of f.querySelectorAll('fieldset')) fs.disabled = f.dataset.readonlyIn.split(' ').includes(name);
     const live = document.querySelector('[data-live]');
     if (live) {
       const map = {reconnecting: ['reconnecting', 'Reconnecting…'], offline: ['offline', 'Offline'], stale: ['reconnecting', 'Reconnecting…']};
-      const [mode, text] = map[name] || ['live', 'Live'];
+      const [mode, text] = root.dataset.asOf ? ['paused', 'Paused'] : (map[name] || ['live', 'Live']);
+      if (root.dataset.asOf) live.title = `Showing ${moment().label}, not live`;
       live.dataset.live = mode;
       live.querySelector('[data-live-text]').textContent = text;
     }
   }
+  // ------------------------------------------------------------ time control (R51.7): fixture moments only
+  function moment() {
+    const known = {
+      '2026-12-20T17:00:00+01:00': ['Dec 20, 17:00', '1,204,330'], '1204330': ['Dec 20, 17:00', '1,204,330'],
+      '2026-12-21T10:05:00+01:00': ['Dec 21, 10:05', '1,204,912'], '1204912': ['Dec 21, 10:05', '1,204,912'],
+      '2026-12-18T17:00:00+01:00': ['Dec 18, 17:00', '1,198,044'],
+      '2026-12-15T17:00:00+01:00': ['Dec 15, 17:00', '1,180,207'],
+      '2026-12-16T09:12:00+01:00': ['Dec 16, 09:12', '1,181,560'],
+    };
+    const [label, position] = known[root.dataset.asOf] || ['Dec 20, 17:00', '1,204,330'];
+    return {label, position};
+  }
+  const nowHref = () => { const u = new URL(location); u.searchParams.delete('as_of'); u.searchParams.delete('tc'); u.searchParams.delete('state'); return u.pathname.split('/').pop() + u.search; };
+  if (asOf) {
+    const {label, position} = moment();
+    const noun = body.dataset.asofNoun || 'Payments';
+    const banner = document.createElement('section');
+    banner.className = 'asof';
+    banner.setAttribute('aria-label', 'Past moment');
+    banner.innerHTML = `${icon('history', 'i i-20')}<p class="grow"><b>As of ${label} (journal position ${position}).</b> This is ${noun} as it was then; nothing here can be changed.</p><button class="btn" type="button" popovertarget="tc-pop">Pick another moment</button><a class="btn" href="${nowHref()}">Back to now</a>`;
+    top?.after(banner);
+    const measure = () => root.style.setProperty('--layout-as-of', `${banner.offsetHeight}px`);
+    measure();
+    new ResizeObserver(measure).observe(banner);
+    for (const el of document.querySelectorAll('[data-past-moment]')) el.textContent = label;
+  }
+  for (const slot of document.querySelectorAll('[data-time-control]')) {
+    const label = asOf ? moment().label : 'Now';
+    slot.outerHTML = `<button class="btn tc" type="button" popovertarget="tc-pop" aria-label="Show a past moment, now showing ${asOf ? label : 'the present'}">${icon('history')}<span class="tc-label">${label}</span>${icon('chevron-down')}</button>`;
+  }
+  if (document.querySelector('.tc') || asOf) {
+    const tc = params.get('tc');
+    const pop = document.createElement('div');
+    pop.id = 'tc-pop';
+    pop.className = 'tc-pop';
+    pop.setAttribute('popover', 'auto');
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-labelledby', 'tc-title');
+    const err = tc === 'future' ? `<p class="err" role="alert">${icon('circle-x')}<span>Pick a moment before now. baton cannot show what has not happened yet.</span></p>`
+      : tc === 'old' ? `<p class="err" role="alert">${icon('circle-x')}<span>baton keeps 13 months, so the oldest moment it can show is Nov 21, 2025, 10:42. Pick a later moment.</span></p><p><a href="#">Show Nov 21, 2025, 10:42</a></p>` : '';
+    const dateVal = tc === 'future' ? '2026-12-22' : tc === 'old' ? '2024-12-20' : '2026-12-20';
+    const here = new URL(location); here.searchParams.delete('tc'); here.searchParams.delete('state'); here.searchParams.set('as_of', '2026-12-20T17:00:00+01:00');
+    pop.innerHTML = `<h2 id="tc-title">Show a past moment</h2><div class="stack">
+      <div class="row2"><label class="field">Date<input type="date" id="tc-date" value="${dateVal}" autofocus></label><label class="field">Time<input type="time" id="tc-time" value="17:00"></label></div>
+      <p class="zone">Times are in your time zone, CET.</p>
+      <label class="field">Or a journal position<input type="text" inputmode="numeric" id="tc-pos" placeholder="1204330"></label>
+      <div class="quick" role="group" aria-label="Quick picks"><span class="muted">Quick picks</span><a href="#">1 hour ago</a><a href="#">Today at 00:00</a><a href="${here.pathname.split('/').pop() + here.search}">Yesterday at 17:00</a></div>
+      ${err}
+      ${tc === 'old' ? '' : '<p class="sub">baton keeps 13 months: from Nov 21, 2025, 10:42.</p>'}
+      <div class="actions">${asOf ? `<a class="btn" href="${nowHref()}">Back to now</a>` : ''}<a class="btn primary" href="${here.pathname.split('/').pop() + here.search}">Show this moment</a></div></div>`;
+    body.append(pop);
+    for (const b of document.querySelectorAll('[popovertarget="tc-pop"]')) b.setAttribute('aria-expanded', 'false');
+    pop.addEventListener('toggle', e => { for (const b of document.querySelectorAll('[popovertarget="tc-pop"]')) b.setAttribute('aria-expanded', String(e.newState === 'open')); });
+    if (tc) requestAnimationFrame(() => { const opener = document.querySelector('.tc') || document.querySelector('[popovertarget="tc-pop"]'); try { pop.showPopover({source: opener}); } catch { pop.showPopover(); } });
+  }
+
   if (states.length) showState(initial);
+  if (asOf) setTimeout(() => announce(`Showing ${body.dataset.asofNoun || 'Payments'} as of ${moment().label}. Actions are off.`), 0);
 
   // ------------------------------------------------------------ prototype bar
   if (params.get('capture') !== '1') {

@@ -17,13 +17,16 @@
 <main id="main">
   <div class="page-head">
     <div class="titles">
-      <p class="crumbs"><b>Payments</b> · <code>acme/payments</code></p>
+      <p class="crumbs" data-state="full empty archived"><b>Payments</b> · <code>acme/payments</code></p>
+      <p class="crumbs" data-state="study"><b>Fee pricing study</b> · <code>acme/fee-pricing</code></p>
       <h1>Overview</h1>
       <p class="answer" data-state="full" data-label="Full">Owned by the Payments team. Milestone Relay, due Jan 30 (in 40 days). 6 sessions are live now.</p>
       <p class="answer" data-state="empty" data-label="New project, no note">Owned by the Payments team. Nothing recorded yet.</p>
       <p class="answer" data-state="archived" data-label="Archived">Archived on Dec 1 by Lea Park.</p>
-      <p class="row"><span class="chip j-active" data-state="full empty"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Active</span><span class="chip j-archived" data-state="archived"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Archived</span><span class="chip neutral">High priority</span><span class="tag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>python</span><span class="tag"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>pyfly</span></p>
+      <p class="answer" data-state="study" data-label="Fee pricing study (no repository)">Owned by the Payments team. Deliverable EU fee report, due Jan 8 (in 18 days). 1 session is live now · 6 claims · 1 handoff waiting · 1 run.</p>
+      <p class="row"><span class="chip j-active" data-state="full empty study"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Active</span><span class="chip j-archived" data-state="archived"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Archived</span><span class="chip neutral" data-state="full empty archived">High priority</span><span class="tag" data-state="full empty archived"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>python</span><span class="tag" data-state="full empty archived"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>pyfly</span></p>
     </div>
+    <div class="page-actions" data-state="study"><a class="btn" href="board.html?state=study">Open the board</a><a class="btn" href="claims.html?state=study">Open the claims map</a></div>
     <div class="page-actions" data-state="full"><a class="btn" href="board.html">Open the board</a><a class="btn" href="claims.html">Open the claims map</a></div>
   </div>
 
@@ -81,6 +84,43 @@
     </div>
   </div>
 
+  <div class="split with-aside" data-state="study">
+    <div class="stack">
+      <section class="panel" aria-labelledby="src-title">
+        <div class="panel-head"><h2 id="src-title">Sources (4)</h2></div>
+        <ul class="panel-body sources">
+          <li><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><span class="sname">Pricing</span><span>SharePoint library</span><span class="what addr"><code>acme.sharepoint.com/sites/pricing/Shared Documents</code></span><span class="what">3 documents with claims or edits</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg><span class="sname">Pricing share</span><span>Folder that syncs Pricing</span><span class="what addr"><code>relative paths, mapped on each device</code></span><span class="what">Watched on ana-mbp and ben-xps</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="sname">sales.orders</span><span>BigQuery dataset</span><span class="what addr"><code>bigquery://acme-analytics/sales.orders</code></span><span class="what">Latest v13, today 10:40, by forge, for Ana Ruiz</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><span class="sname">EU fee benchmarks</span><span>Research corpus</span><span class="what addr"><code>version 3</code></span><span class="what">14 entries; Ana Ruiz added 2 on Dec 19</span></li>
+        </ul>
+      </section>
+      <section class="panel" aria-labelledby="st2-title">
+        <div class="panel-head"><h2 id="st2-title">Latest status</h2><span class="aside"><b>Ben Okafor</b> · Claude Cowork (connector) · 10:21</span></div>
+        <div class="panel-body"><p class="text" dir="auto">Done: fact checked 3 findings. Check: ⚠ DE source changed, FR source gone. Next: Ana rechecks DE and FR.</p></div>
+      </section>
+      <section class="panel" aria-labelledby="now2-title">
+        <div class="panel-head"><h2 id="now2-title">Now (2)</h2><a class="aside" href="items.html">All work items</a></div>
+        <ul class="panel-body stack-sm">
+          <li class="row"><a href="item-research.html"><code>RS-ii8vx2k4m9pq</code></a><span>EU fee benchmarks</span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><span class="muted">Done needs a fact check of 2 findings</span></li>
+          <li class="row"><a href="item-research.html?state=deliverable"><code>DLV-ii8vx3n5p7rs</code></a><span>EU fee report</span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><span class="muted">Done needs 1 approval</span></li>
+        </ul>
+      </section>
+    </div>
+    <aside class="stack" aria-label="From the records">
+      <section class="panel" aria-labelledby="gen2-title">
+        <div class="panel-head"><h2 id="gen2-title">From the records</h2></div>
+        <dl class="panel-body facts">
+          <dt>Sources</dt><dd>4: a library, a folder, a dataset, a corpus</dd>
+          <dt>Open items</dt><dd>2</dd>
+          <dt>Runs</dt><dd>1 running, step 6 of 8</dd>
+          <dt>Findings</dt><dd>3</dd>
+          <dt>Handoffs</dt><dd>1 waiting</dd>
+        </dl>
+        <p class="sub" style="padding:0 16px 16px">No repository, so no branches, pull requests or worktrees.</p>
+      </section>
+    </aside>
+  </div>
   <section class="panel" data-state="empty"><div class="empty">
     <h2>Payments has no handoff note yet</h2>
     <p>Ask your agent to write its purpose and current state, or import it from devkit:</p>

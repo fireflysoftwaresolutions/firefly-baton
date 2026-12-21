@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Types and playbooks · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="definitions" data-reader="omar">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head">
+    <div class="titles">
+      <h1 data-state="types playbooks registry readonly empty loading error type type-org playbook">Types and playbooks</h1>
+      <h1 data-state="publish publish-invalid publish-stale">Publish version 2 of Research</h1>
+      <p class="answer" data-state="types" data-label="Work item types">Acme has 12 work item types: 11 built in and 1 of its own, Market brief. Nothing is hidden.</p>
+      <p class="answer" data-state="readonly" data-label="Not an admin (Ben)">Acme has 12 work item types: 11 built in and 1 of its own, Market brief.</p>
+      <p class="answer" data-state="empty" data-label="No types of Acme’s own">Acme uses the 11 built-in work item types.</p>
+      <p class="answer" data-state="playbooks" data-label="Playbooks">7 playbooks: 6 built in and 1 of Acme’s, Vendor due diligence. Start one from your agent, or with <code>baton playbook start</code>.</p>
+      <p class="answer" data-state="registry" data-label="Registry">The registry holds 56 definitions: 53 built in and 3 of Acme’s. baton’s payload schemas follow under their own kinds.</p>
+      <p class="answer" data-state="type" data-label="A type: Research">Research items need a passed fact check of every finding before done.</p>
+      <p class="answer" data-state="type-org" data-label="Acme’s type with a withdrawn version">Market brief items need a peer review before done. Version 2 is withdrawn; writes go to version 3.</p>
+      <p class="answer" data-state="playbook" data-label="A playbook: Market and desk research">Market and desk research has 8 steps, 2 of them optional, and serves research items.</p>
+      <p class="answer" data-state="publish" data-label="Publish: valid, with its changes">Valid. New research items would need Countries and 1 approval by a maintainer.</p>
+      <p class="answer" data-state="publish-invalid" data-label="Publish: 2 problems">2 problems. Fix them to publish.</p>
+      <p class="answer" data-state="publish-stale" data-label="Publish: someone published meanwhile">Omar Haddad published version 2 at 10:31 while you were editing. Your edits are kept below; check them against version 2, then publish them as version 3.</p>
+      <p class="answer" data-state="loading" data-label="Loading">Loading types and playbooks…</p>
+    </div>
+    <div class="page-actions" data-state="types empty"><button class="btn primary" type="button" data-open="dlg-newtype">Add a type…</button></div>
+  </div>
+
+  <nav class="tabs" aria-label="Types and playbooks" data-state="types playbooks registry readonly empty type type-org playbook"><a href="?state=types" data-current-in="types readonly empty type type-org">Work item types <span class="muted">12</span></a><a href="?state=playbooks" data-current-in="playbooks playbook">Playbooks <span class="muted">7</span></a><a href="?state=registry" data-current-in="registry">Registry</a></nav>
+
+  <div class="banner info" data-state="readonly"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>You can read every type and playbook.</b><span>Only Acme admins add types and publish templates and kinds. Maintainers publish playbooks for their projects.</span></div></div>
+
+  <section class="panel" data-state="types readonly">
+    <table class="table responsive"><caption class="vh">Work item types of Acme</caption>
+      <thead><tr><th scope="col">Type</th><th scope="col">Prefix</th><th scope="col">Template</th><th scope="col">Done needs</th><th scope="col">From</th></tr></thead>
+      <tbody><tr><td data-wide><a href="?state=type"><b>Task</b></a><div class="under"><code>baton:item-type/task@1</code></div></td><td data-label="Prefix"><code>T</code></td><td data-label="Template">version 1</td><td data-label="Done needs">its done-when criteria</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Feature</b></a><div class="under"><code>baton:item-type/feature@1</code></div></td><td data-label="Prefix"><code>F</code></td><td data-label="Template">version 1</td><td data-label="Done needs">its done-when criteria</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Bug</b></a><div class="under"><code>baton:item-type/bug@1</code></div></td><td data-label="Prefix"><code>B</code></td><td data-label="Template">version 1</td><td data-label="Done needs">its done-when criteria and a passing test</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Spike</b></a><div class="under"><code>baton:item-type/spike@1</code></div></td><td data-label="Prefix"><code>S</code></td><td data-label="Template">version 1</td><td data-label="Done needs">its done-when criteria</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Research</b></a><div class="under"><code>baton:item-type/research@1</code></div></td><td data-label="Prefix"><code>RS</code></td><td data-label="Template">version 1</td><td data-label="Done needs">a fact check of each finding</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Analysis</b></a><div class="under"><code>baton:item-type/analysis@1</code></div></td><td data-label="Prefix"><code>AN</code></td><td data-label="Template">version 1</td><td data-label="Done needs">a peer review</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Document</b></a><div class="under"><code>baton:item-type/document@1</code></div></td><td data-label="Prefix"><code>DOC</code></td><td data-label="Template">version 1</td><td data-label="Done needs">a peer review and 1 approval</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Data</b></a><div class="under"><code>baton:item-type/data@1</code></div></td><td data-label="Prefix"><code>DAT</code></td><td data-label="Template">version 1</td><td data-label="Done needs">a data validation</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Review</b></a><div class="under"><code>baton:item-type/review@1</code></div></td><td data-label="Prefix"><code>RV</code></td><td data-label="Template">version 1</td><td data-label="Done needs">its done-when criteria</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Decision</b></a><div class="under"><code>baton:item-type/decision@1</code></div></td><td data-label="Prefix"><code>DEC</code></td><td data-label="Template">version 1</td><td data-label="Done needs">its done-when criteria</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type"><b>Deliverable</b></a><div class="under"><code>baton:item-type/deliverable@1</code></div></td><td data-label="Prefix"><code>DLV</code></td><td data-label="Template">version 1</td><td data-label="Done needs">1 approval by a maintainer</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=type-org"><b>Market brief</b></a><div class="under"><code>org:item-type/market-brief@3</code></div></td><td data-label="Prefix"><code>MB</code></td><td data-label="Template">version 3</td><td data-label="Done needs">a peer review</td><td data-label="From">Acme · version 2 withdrawn</td></tr></tbody></table>
+  </section>
+
+  <section class="panel" data-state="empty"><div class="empty"><h2>When to add one</h2><p>Add a type when your work needs other fields or other checks before done. Built-in types can be renamed or hidden; their prefixes never change.</p><button class="btn primary" type="button" data-open="dlg-newtype">Add a type…</button></div></section>
+
+  <section class="panel" data-state="playbooks">
+    <table class="table responsive"><caption class="vh">Playbooks of Acme</caption>
+      <thead><tr><th scope="col">Playbook</th><th scope="col">Serves</th><th scope="col">Steps</th><th scope="col">Capabilities</th><th scope="col">From</th></tr></thead>
+      <tbody><tr><td data-wide><a href="?state=playbook"><b>Market and desk research</b></a><div class="under"><code>baton:playbook/market-research@1</code></div></td><td data-label="Serves">Research</td><td data-label="Steps">8</td><td data-label="Capabilities">research, review, writing</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=playbook"><b>Document generation</b></a><div class="under"><code>baton:playbook/document-generation@1</code></div></td><td data-label="Serves">Document</td><td data-label="Steps">9</td><td data-label="Capabilities">writing, review</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=playbook"><b>Document analysis</b></a><div class="under"><code>baton:playbook/document-analysis@1</code></div></td><td data-label="Serves">Analysis</td><td data-label="Steps">6</td><td data-label="Capabilities">research, review</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=playbook"><b>Data analysis</b></a><div class="under"><code>baton:playbook/data-analysis@1</code></div></td><td data-label="Serves">Analysis</td><td data-label="Steps">7</td><td data-label="Capabilities">data, review, writing</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=playbook"><b>Code change</b></a><div class="under"><code>baton:playbook/code-change@1</code></div></td><td data-label="Serves">Task</td><td data-label="Steps">5</td><td data-label="Capabilities">code, review</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=playbook"><b>Single step</b></a><div class="under"><code>baton:playbook/single-step@1</code></div></td><td data-label="Serves">any type</td><td data-label="Steps">1</td><td data-label="Capabilities">none</td><td data-label="From">built in</td></tr><tr><td data-wide><a href="?state=playbook"><b>Vendor due diligence</b></a><div class="under"><code>org:playbook/vendor-due-diligence@2</code></div></td><td data-label="Serves">Research</td><td data-label="Steps">6</td><td data-label="Capabilities">research, review</td><td data-label="From">Acme</td></tr></tbody></table>
+  </section>
+
+  <div class="filters" data-state="registry"><label class="field" style="grid-auto-flow:column;align-items:center;gap:8px">Kind <select style="width:auto"><option>All kinds</option><option>Item types</option><option>Playbooks</option><option>Result kinds</option><option>Check kinds</option><option>Capabilities</option><option>Payload schemas</option></select></label><label class="field" style="grid-auto-flow:column;align-items:center;gap:8px">Namespace <select style="width:auto"><option>All</option><option>Built in</option><option>Acme</option></select></label><label class="check"><input type="checkbox" checked> Only the latest version</label></div>
+  <section class="panel" data-state="registry">
+    <table class="table responsive"><caption class="vh">Registry documents, first 10 of 56</caption>
+      <thead><tr><th scope="col">Name</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Latest</th><th scope="col">Published</th><th scope="col">Notes</th></tr></thead>
+      <tbody><tr><td data-wide><b>research</b><div class="under"><code>baton:item-type/research@1</code></div></td><td data-label="Kind">item-type</td><td data-label="Namespace">built in</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>market-brief</b><div class="under"><code>org:item-type/market-brief@3</code></div></td><td data-label="Kind">item-type</td><td data-label="Namespace">Acme</td><td data-label="Latest">version 3</td><td data-label="Published">Dec 20 · Omar Haddad</td><td data-label="Notes">version 2 withdrawn</td></tr><tr><td data-wide><b>market-research</b><div class="under"><code>baton:playbook/market-research@1</code></div></td><td data-label="Kind">playbook</td><td data-label="Namespace">built in</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>vendor-due-diligence</b><div class="under"><code>org:playbook/vendor-due-diligence@2</code></div></td><td data-label="Kind">playbook</td><td data-label="Namespace">Acme</td><td data-label="Latest">version 2</td><td data-label="Published">Dec 19 · Omar Haddad</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>finding</b><div class="under"><code>baton:result-kind/finding@1</code></div></td><td data-label="Kind">result-kind</td><td data-label="Namespace">built in</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>fact_check</b><div class="under"><code>baton:check-kind/fact_check@1</code></div></td><td data-label="Kind">check-kind</td><td data-label="Namespace">built in</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>legal-review</b><div class="under"><code>org:check-kind/legal-review@1</code></div></td><td data-label="Kind">check-kind</td><td data-label="Namespace">Acme</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 12 · Omar Haddad</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>research</b><div class="under"><code>baton:capability/research@1</code></div></td><td data-label="Kind">capability</td><td data-label="Namespace">built in</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">current</td></tr><tr><td data-wide><b>handoff-package</b><div class="under"><code>baton:handoff-package/handoff-package@1</code></div></td><td data-label="Kind">handoff-package</td><td data-label="Namespace">built by baton</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">read-only</td></tr><tr><td data-wide><b>briefing</b><div class="under"><code>baton:briefing/briefing@1</code></div></td><td data-label="Kind">briefing</td><td data-label="Namespace">built by baton</td><td data-label="Latest">version 1</td><td data-label="Published">Dec 21 (release)</td><td data-label="Notes">read-only</td></tr></tbody></table>
+    <p class="sub" style="padding:12px 16px">Showing 10 of 56 definitions. <button class="btn quiet" type="button">Show 50 more</button></p>
+  </section>
+
+  <div class="split with-aside" data-state="type type-org">
+    <div class="stack">
+      <section class="panel" aria-labelledby="ty-title">
+        <div class="panel-head"><h2 id="ty-title"><span data-state="type">Research · <code>RS</code> · template version 1</span><span data-state="type-org">Market brief · <code>MB</code> · template version 3</span></h2><span class="aside" data-state="type">built in</span><span class="aside" data-state="type-org">Acme</span></div>
+        <div class="panel-body stack">
+          <p data-state="type">Answer a question from sources, with findings that cite them.</p>
+          <p data-state="type-org">A one-page brief on one market for the sales team.</p>
+          <dl class="facts" data-state="type">
+            <dt>Reference</dt><dd><code>baton:item-type/research@1</code></dd>
+            <dt>Done needs</dt><dd>A passed fact check of every finding (fact check on finding, at least 1)</dd>
+            <dt>Fields</dt><dd>Due (date, optional)</dd>
+            <dt>Sections</dt><dd>Question (required) · Scope · Sources to use</dd>
+            <dt>Done when</dt><dd>Every finding has at least one citation, and every citation passed a fact check.</dd>
+            <dt>Results</dt><dd>finding, report</dd>
+            <dt>Procedure</dt><dd>The single-step procedure, or a playbook that serves research: <a href="?state=playbook">Market and desk research</a></dd>
+          </dl>
+          <dl class="facts" data-state="type-org">
+            <dt>Reference</dt><dd><code>org:item-type/market-brief@3</code></dd>
+            <dt>Done needs</dt><dd>A peer review</dd>
+            <dt>Fields</dt><dd>Region (choice, required) · Due (date)</dd>
+            <dt>Sections</dt><dd>Market · Competitors · Recommendation</dd>
+            <dt>Results</dt><dd>report</dd>
+          </dl>
+          <p class="sub" data-state="type">The prefix RS is fixed: item ids keep it forever.</p>
+          <div class="actions" style="justify-content:flex-start"><button class="btn" type="button" data-toast="Rename or hide opens its dialog.">Rename or hide…</button><a class="btn primary" href="?state=publish"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Publish a new version…</a></div>
+        </div>
+      </section>
+    </div>
+    <aside class="stack" aria-label="Versions">
+      <section class="panel"><div class="panel-head"><h2>Versions <span data-state="type">(1)</span><span data-state="type-org">(3)</span></h2></div>
+        <ul class="panel-body stack" data-state="type"><li class="stack-sm"><p class="row"><b>Version 1</b><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Current</span></p><p class="sub">baton, shipped with v1 on Dec 21 · digest <code>3e91…c0b4</code></p></li></ul>
+        <ul class="panel-body stack" data-state="type-org">
+          <li class="stack-sm"><p class="row"><b>Version 3</b><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Current</span></p><p class="sub">Omar Haddad, Dec 20 · digest <code>a81f…7d02</code></p><div class="quote"><span class="by"><b>Omar Haddad</b> wrote</span><p class="text" dir="auto">Fix the field name: region.</p></div></li>
+          <li class="stack-sm"><p class="row"><b>Version 2</b><span class="chip r-superseded"><svg class="i" aria-hidden="true"><use href="#i-replace"/></svg>Withdrawn</span></p><p class="sub">Withdrawn on Dec 20 by Omar Haddad, fixed by version 3. MB-ii8w2k4m9pqa and MB-ii8w2k4m9pqb, written under it, stay valid.</p><div class="quote"><span class="by"><b>Omar Haddad</b> wrote</span><p class="text" dir="auto">Version 2 named the field regoin by mistake.</p></div><p><a href="#">Show version 2</a></p></li>
+          <li class="stack-sm"><p class="row"><b>Version 1</b></p><p class="sub">Omar Haddad, Dec 12 · digest <code>05cc…b19e</code></p><p><button class="btn quiet" type="button" data-open="dlg-withdraw">Withdraw…</button></p></li>
+        </ul>
+      </section>
+    </aside>
+  </div>
+
+  <div class="stack" data-state="playbook">
+    <section class="panel" aria-labelledby="pb-title">
+      <div class="panel-head"><h2 id="pb-title">Market and desk research · version 1</h2><span class="aside">built in · <code>baton:playbook/market-research@1</code></span></div>
+      <div class="panel-body stack">
+        <p>Frame the question, plan and collect sources, screen them, extract findings with citations, fact check, write the report, review and approve.</p>
+        <dl class="facts"><dt>Serves</dt><dd>Research items</dd><dt>Inputs</dt><dd>Research question (required) · Scope · Research corpus</dd><dt>Capabilities</dt><dd>research, review, writing</dd><dt>Digest</dt><dd><code>b7d2…44a1</code></dd></dl>
+        <ol class="steps"><li><div class="stephead"><span class="n">1</span><span class="sname">Frame the question</span><span></span><span class="sfact">the requester</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when the question is written</dd><dt>To close</dt><dd>1 approval by a maintainer; the questions and scope are written</dd><dt>Closes as</dt><dd>Done, then 2</dd></dl></div></li><li><div class="stephead"><span class="n">2</span><span class="sname">Plan the sources</span><span></span><span class="sfact">an agent with research · optional</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 1 is closed</dd><dt>To close</dt><dd>The source plan names the corpus, the search strings and the inclusion rules</dd><dt>Closes as</dt><dd>Done, then 3</dd></dl></div></li><li><div class="stephead"><span class="n">3</span><span class="sname">Collect sources</span><span></span><span class="sfact">an agent with research</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 1 is closed</dd><dt>To close</dt><dd>Every collected source has its retrieval time</dd><dt>Closes as</dt><dd>Done, then 4</dd></dl></div></li><li><div class="stephead"><span class="n">4</span><span class="sname">Screen sources</span><span></span><span class="sfact">an agent with research · optional</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 3 is closed</dd><dt>To close</dt><dd>Each source is included or excluded, with a reason</dd><dt>Closes as</dt><dd>Done, then 5</dd></dl></div></li><li><div class="stephead"><span class="n">5</span><span class="sname">Extract findings with citations</span><span></span><span class="sfact">an agent with research</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 3 is closed</dd><dt>To close</dt><dd>At least 1 finding, valid against finding version 1</dd><dt>Closes as</dt><dd>Done, then 6</dd></dl></div></li><li><div class="stephead"><span class="n">6</span><span class="sname">Fact check</span><span></span><span class="sfact">an agent with review</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 5 is closed</dd><dt>To close</dt><dd>A passed fact check of every finding by someone other than its author</dd><dt>Closes as</dt><dd>Done, then 7 · Changes requested, back to 5</dd></dl></div></li><li><div class="stephead"><span class="n">7</span><span class="sname">Write the report</span><span></span><span class="sfact">an agent with writing</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 6 is closed</dd><dt>To close</dt><dd>A report; every finding it uses passed its fact check</dd><dt>Closes as</dt><dd>Done, then 8</dd></dl></div></li><li><div class="stephead"><span class="n">8</span><span class="sname">Review and approve</span><span></span><span class="sfact">the requester</span></div><div class="sbody" style="padding-bottom:12px"><dl class="kv"><dt>To start</dt><dd>Starts when 7 is closed</dd><dt>To close</dt><dd>A peer review of the report and 1 approval by the requester</dd><dt>Closes as</dt><dd>Approved, the run ends · Changes requested, back to 7</dd></dl></div></li></ol>
+        <p class="sub">Start it from your agent, or run:</p>
+        <div class="cmd"><code>baton playbook start market-research</code><button class="btn quiet" type="button" data-copy='baton playbook start market-research'><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="split with-aside editor-split" data-state="publish publish-invalid publish-stale">
+    <section class="panel" aria-labelledby="ed-title">
+      <div class="panel-head"><h2 id="ed-title">Document</h2><span class="aside">starts from version 1 · <code>baton:meta/item-type@1</code></span></div>
+      <div class="panel-body stack">
+        <label class="field" for="doc">The template document <span class="hint">JSON. The check runs as you type.</span>
+          <textarea id="doc" spellcheck="false" rows="24" style="font:var(--type-code);min-height:28rem" data-state="publish publish-stale" aria-describedby="check-panel">{
+  "ref": "baton:item-type/research@2",
+  "kind": "item-type",
+  "name": "research",
+  "version": 2,
+  "title": "Research",
+  "prefix": "RS",
+  "fields": [
+    {"name": "due", "label": "Due", "value_kind": "date", "required": false},
+    {"name": "countries", "label": "Countries", "value_kind": "choice",
+     "choices": ["DE", "FR", "NL", "IT", "ES"], "required": true}
+  ],
+  "sections": [
+    {"name": "question", "label": "Question", "required": true},
+    {"name": "scope", "label": "Scope", "required": false},
+    {"name": "sources_to_use", "label": "Sources to use", "required": false}
+  ],
+  "required_checks": [{"kind": "fact_check", "on": "finding", "min": 1}],
+  "required_approvals": [{"count": 1, "role": "maintainer"}],
+  "result_kinds": ["finding", "report"],
+  "procedure": "baton:playbook/single-step@1"
+}</textarea>
+          <textarea id="doc-bad" spellcheck="false" rows="24" style="font:var(--type-code);min-height:28rem" data-state="publish-invalid" aria-describedby="check-panel">{
+  "ref": "baton:item-type/research@2",
+  "kind": "item-type",
+  "name": "research",
+  "version": 2,
+  "title": "Research",
+  "prefix": "RS",
+  "fields": [
+    {"name": "due", "label": "Due", "value_kind": "date", "required": false},
+    {"name": "countries", "label": "Countries", "value_kind": "pick",
+     "choices": ["DE", "FR", "NL", "IT", "ES"], "required": true}
+  ],
+  "sections": [
+    {"name": "question", "label": "Question", "required": true},
+    {"name": "scope", "label": "Scope", "required": false},
+    {"name": "sources_to_use", "label": "Sources to use", "required": false}
+  ],
+  "required_checks": [{"kind": "fact_check", "on": "finding", "min": 0}],
+  "required_approvals": [{"count": 1, "role": "maintainer"}],
+  "result_kinds": ["finding", "report"],
+  "procedure": "baton:playbook/single-step@1"
+}</textarea>
+        </label>
+        <label class="field" for="pub-reason">Reason (kept with the version)<textarea id="pub-reason" data-min="10" data-max="500" maxlength="500" aria-describedby="pub-count">Leads asked to see the countries a study covers</textarea></label>
+        <span class="counter" id="pub-count" data-counter-for="pub-reason">453 left</span>
+        <div class="actions"><a class="btn" href="?state=type">Discard</a><button class="btn primary" type="button" data-open="dlg-publish" data-state="publish publish-stale">Review version 2…</button><button class="btn primary" type="button" disabled data-state="publish-invalid">Review version 2…</button></div>
+        <p class="sub" data-state="publish-invalid">Fix 2 problems to publish.</p>
+      </div>
+    </section>
+    <aside class="stack" aria-label="Check" id="check-panel">
+      <section class="panel" aria-live="polite"><div class="panel-head"><h2>Check</h2></div>
+        <div class="panel-body stack">
+          <p class="row" data-state="publish publish-stale" style="color:var(--item-done-ink)"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Valid against <code>baton:meta/item-type@1</code>.</p>
+          <ul class="needs-list" data-state="publish-invalid">
+            <li class="missing"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg><span><button class="btn quiet" type="button" style="min-height:24px;padding:0 4px">Line 11, fields › 2 › value_kind</button>: use one of text, number, date, choice, member or uri.</span></li>
+            <li class="missing"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg><span><button class="btn quiet" type="button" style="min-height:24px;padding:0 4px">Line 20, required_checks › 1 › min</button>: use 1 or more.</span></li>
+          </ul>
+          <h3 class="sub strong" data-state="publish publish-stale">What changes from version 1</h3>
+          <ul class="stack-sm" data-state="publish publish-stale" style="list-style:disc;padding-left:20px">
+            <li>Adds the field Countries (choice of 5, required): new research items must fill it.</li>
+            <li>Done also needs 1 approval by a maintainer.</li>
+          </ul>
+          <h3 class="sub strong" data-state="publish publish-stale">Who it affects</h3>
+          <p data-state="publish publish-stale">New research items use version 2. The 1 research item in Acme stays on version 1 until someone moves it with a reason.</p>
+          <p class="sub" data-state="publish-stale"><a href="#">Compare with version 2</a></p>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading"><div class="skel-row"><span class="skel w40"></span><span class="skel w60"></span></div><div class="skel-row"><span class="skel w25"></span><span class="skel w80"></span></div></section>
+  <div class="banner danger" role="alert" data-state="error" data-label="Error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load types and playbooks.</b><span>Types and playbooks in use keep working. Try again in a moment.</span></div><button class="btn" type="button">Retry now</button></div>
+</main>
+</div>
+
+<dialog id="dlg-publish" aria-labelledby="pub-title">
+  <form class="dlg" method="dialog">
+    <h1 id="pub-title">Publish version 2 of Research?</h1>
+    <ul class="consequences">
+      <li>New research items use version 2 from now on: they need Countries, and done needs 1 approval by a maintainer.</li>
+      <li>The 1 research item in Acme stays on version 1 until someone moves it with a reason (<code>baton task move-template RS-ii8vx2k4m9pq --version 2 --reason "…"</code>).</li>
+      <li>Version 1 never changes and stays readable. A published version cannot be edited; a wrong one is withdrawn by a fixed one.</li>
+    </ul>
+    <div class="actions"><button class="btn" type="button" data-close autofocus>Keep editing</button><button class="btn primary" type="button" data-toast="Published version 2 of Research. New research items use it.">Publish version 2</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-withdraw" aria-labelledby="wd-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="wd-title">Withdraw version 1 of Market brief?</h1>
+    <label class="field" for="wd-fix">Fixed by <select id="wd-fix"><option>version 3</option></select><span class="hint">Only newer versions that are not withdrawn.</span></label>
+    <ul class="consequences">
+      <li>New items and writes that name version 1 are refused and told to use version 3.</li>
+      <li>The 3 market briefs written under version 1 stay valid and readable under it.</li>
+      <li>Nothing is deleted, and a withdrawal cannot be undone.</li>
+    </ul>
+    <label class="field" for="wd-reason">Reason (kept with the version)<textarea id="wd-reason" data-min="10" data-max="500" maxlength="500" required autofocus aria-describedby="wd-count"></textarea></label>
+    <span class="counter" id="wd-count" data-counter-for="wd-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep version 1</button><button class="btn danger" type="button" data-requires="wd-reason" data-toast="Withdrew version 1 of Market brief. Writes are sent to version 3.">Withdraw version 1</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-newtype" aria-labelledby="nt-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="nt-title">Add a work item type</h1>
+    <label class="field" for="nt-name">Name<input type="text" id="nt-name" value="Vendor review" data-min="1" autofocus></label>
+    <label class="field" for="nt-key">Key <span class="hint">Lowercase letters, digits and hyphens. Agents and the CLI use it.</span><input type="text" id="nt-key" value="vendor-review"></label>
+    <label class="field" for="nt-prefix">Prefix <span class="hint">1 to 3 capital letters. Item ids start with it, and it never changes once items exist.</span><input type="text" id="nt-prefix" value="VR" maxlength="3" aria-describedby="nt-prefix-ok"></label>
+    <p class="row sub" id="nt-prefix-ok" style="color:var(--item-done-ink)"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>VR is free. Items get ids like VR-ii8w2k4m9pqa.</p>
+    <label class="field" for="nt-from">Start from <select id="nt-from"><option>Review, version 1</option><option>Research, version 1</option><option>Task, version 1</option></select></label>
+    <label class="field" for="nt-reason">Reason (kept with the type)<textarea id="nt-reason" data-min="10" data-max="500" maxlength="500">Procurement reviews vendors before each contract</textarea></label>
+    <div class="actions"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" data-requires="nt-reason" data-toast="Next: edit the template, then add Vendor review.">Continue to the template</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

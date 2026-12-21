@@ -23,7 +23,7 @@
     <p class="answer" data-state="token-ended" data-label="Token ended">You have 2 devices. Your connector token ended on Jan 19.</p>
     <p class="answer" data-state="off" data-label="Claude connectors off (admin)">You have 2 devices. Claude connectors are off for Acme.</p>
     <p class="answer" data-state="off-member" data-label="Claude connectors off (member)">You have 2 devices. Claude connectors are off for Acme.</p>
-    <p class="answer" data-state="everyone" data-label="Everyone’s devices (admin)">Acme has 7 devices and 2 connectors. 6 sessions run on them now.</p>
+    <p class="answer" data-state="everyone" data-label="Everyone’s devices (admin)">Acme has 7 devices and 3 connectors. 7 sessions run on them now.</p>
     <p class="answer" data-state="none" data-label="No devices yet">No devices yet.</p>
   </div>
   <nav class="seg" aria-label="Whose devices" style="align-self:end"><a href="?state=full" data-current-in="full connect token-form token-shown token-soon token-ended off off-member none">Yours</a><a href="?state=everyone" data-current-in="everyone">Everyone’s</a></nav></div>
@@ -119,6 +119,7 @@
         <tr><td data-wide><b>lea-studio</b><div class="under">Mac Studio · last session Dec 18</div></td><td data-label="Member">Lea Park (you)</td><td data-label="Kind">Machine</td><td data-label="Live sessions">none</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
         <tr><td data-wide><b>Claude (connector)</b><div class="under">signed in through Claude, Dec 20</div></td><td data-label="Member">Lea Park (you)</td><td data-label="Kind">Connector</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
         <tr><td data-wide><b>Claude (connector)</b><div class="under">signed in through Claude, Dec 12</div></td><td data-label="Member">Omar Haddad</td><td data-label="Kind">Connector</td><td data-label="Live sessions">none</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
+        <tr><td data-wide><b>Claude (connector)</b><div class="under">signed in through Claude, Dec 21</div></td><td data-label="Member">Ben Okafor</td><td data-label="Kind">Connector</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
         <tr><td data-wide><b>cara-cloud</b><div class="under">Claude Code on the web · Dec 21</div></td><td data-label="Member">Cara Lind</td><td data-label="Kind">Cloud</td><td data-label="Live sessions">1 live</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
         <tr><td data-wide><b>omar-thinkpad</b><div class="under">ThinkPad · last session Dec 19</div></td><td data-label="Member">Omar Haddad</td><td data-label="Kind">Machine</td><td data-label="Live sessions">none</td><td data-wide><button class="btn quiet" type="button">Manage</button></td></tr>
       </tbody>
@@ -150,7 +151,7 @@
     </fieldset>
     <ul class="consequences">
       <li>Every token of lea-studio stops working within 5 seconds.</li>
-      <li>Its live sessions end and their claims are released.</li>
+      <li>No session runs on it now, so no claim is released.</li>
       <li>To use it again, sign in again with <code>baton login</code>.</li>
     </ul>
     <label class="field" for="rd-reason">Reason

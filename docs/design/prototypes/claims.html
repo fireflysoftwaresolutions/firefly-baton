@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="claims">
+<body data-asof-noun="Payments" data-nav="claims">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
@@ -24,11 +24,19 @@
       <p class="answer" data-state="empty" data-label="Empty">No claims and no recent edits in Payments.</p>
       <p class="answer" data-state="error" data-label="Error">The claims map could not load.</p>
       <p class="answer" data-state="archived" data-label="Archived project">Payments is archived: it keeps its history and takes no new claims.</p>
+      <p class="answer" data-state="past" data-label="A past moment (Dec 20, 17:00)">At Dec 20, 17:00, Payments had 5 claims. Nobody waited.</p>
+      <p class="answer" data-state="study" data-label="Fee pricing study (sources that are not git)">6 claims in Fee pricing study. Nobody waits; 2 are in your handoff to Ben Okafor.</p>
+      <p class="answer" data-state="study-empty" data-label="Fee pricing study, empty">No claims and no recent edits in Fee pricing study.</p>
+      <p class="sub" data-state="study">Built from claims and edits of the last 30 days, grouped by source. Claims on documents, data and folders are advisory: baton keeps agents that ask from colliding, but it cannot stop an edit made in another app.</p>
       <p class="sub" data-state="full archived parked">Built from claims and paths touched in the last 30 days. baton never reads your file tree.</p>
     </div>
     <div class="page-actions">
-      <label class="field" style="grid-auto-flow:column;align-items:center;gap:8px">Source
+      <span data-time-control></span>
+      <label class="field" style="grid-auto-flow:column;align-items:center;gap:8px" data-state="full archived parked past empty loading error">Source
         <select style="width:auto"><option>github.com/acme/payments</option><option>github.com/acme/payments-docs</option></select>
+      </label>
+      <label class="field" style="grid-auto-flow:column;align-items:center;gap:8px" data-state="study study-empty">Source
+        <select style="width:auto"><option>All sources</option><option>Pricing</option><option>Pricing share</option><option>sales.orders</option><option>EU fee benchmarks</option></select>
       </label>
     </div>
   </div>
@@ -108,7 +116,7 @@
         <section><h3 class="sub strong" style="margin-bottom:8px">Waiting (1)</h3>
           <ol class="queue"><li><span class="pos">1.</span><span><b>Ben Okafor</b> · Codex on ben-xps<br><span class="muted">Exclusive on <code>src/api/users.py</code>, waiting 22 min</span></span></li></ol>
         </section>
-        <div class="actions"><button class="btn" type="button" data-open="dlg-break-parked">Break claim…</button></div>
+        <div class="actions" data-action><button class="btn" type="button" data-open="dlg-break-parked">Break claim…</button></div>
       </div>
       <div class="panel-body stack" data-state="full archived">
         <p class="who">Held by <b>Ana Ruiz</b> · Claude Code on ana-mbp · session started 09:58</p>
@@ -122,7 +130,7 @@
         <section><h3 class="sub strong" style="margin-bottom:8px">Waiting (1)</h3>
           <ol class="queue"><li><span class="pos">1.</span><span><b>Ben Okafor</b> · Codex on ben-xps<br><span class="muted">Exclusive on <code>src/api/users.py</code>, waiting 22 min</span></span></li></ol>
         </section>
-        <div class="actions" data-state="full"><a class="btn" href="inbox.html">Open the handoff in your inbox</a><button class="btn" type="button" data-open="dlg-break">Break claim…</button></div>
+        <div class="actions" data-state="full" data-action><a class="btn" href="inbox.html">Open the handoff in your inbox</a><button class="btn" type="button" data-open="dlg-break">Break claim…</button></div>
         <p class="sub" data-state="archived">Payments is archived, so claims cannot be broken or asked for.</p>
       </div>
     </section>
@@ -139,6 +147,89 @@
     </section>
   </div>
 
+  <div class="split" data-state="past">
+    <section class="panel" aria-labelledby="pt-title">
+      <div class="panel-head"><h2 id="pt-title">github.com/acme/payments</h2><span class="aside">5 claims at Dec 20, 17:00</span></div>
+      <ul class="tree" role="tree" aria-labelledby="pt-title">
+        <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">src/</span><span class="touched">4 claims below</span></div>
+          <ul role="group">
+            <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">api/</span></div>
+              <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">refunds.py</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Ana</span></span><span class="meta">Exclusive · held since 16:20</span></span></span></div></li></ul></li>
+            <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">billing/</span><span class="claims"><span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>Ben</span></span><span class="meta">Intent · since 14:10</span></span></span></div></li>
+            <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">ledger/</span></div>
+              <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">export.py</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Lea</span></span><span class="meta">Exclusive · held since 16:05</span></span></span></div></li></ul></li>
+            <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">**/*.sql</span><span class="tag">pattern</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Ben</span></span><span class="meta">Exclusive · held since 15:40</span></span></span></div></li>
+          </ul></li>
+        <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">docs/</span></div>
+          <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">architecture.md</span><span class="claims"><span class="claim m-shared"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>Lea</span></span><span class="meta">Shared · 1 holder · since 16:30</span></span></span></div></li></ul></li>
+      </ul>
+    </section>
+    <section class="panel sticky" aria-labelledby="pp-title">
+      <div class="panel-head"><h2 id="pp-title"><code>src/api/refunds.py</code></h2><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Exclusive</span></div>
+      <div class="panel-body stack">
+        <p class="who">Held by <b>Ana Ruiz</b> · Claude Code on ana-mbp at Dec 20, 17:00</p>
+        <dl class="facts"><dt>Since</dt><dd>Dec 20, 16:20</dd><dt>At the latest</dt><dd>Dec 21, 00:20 (Payments’ maximum hold)</dd><dt>Fencing token</dt><dd class="mono">64</dd></dl>
+        <p class="muted">Lease times and heartbeats are not kept for past moments; who held it and since when are.</p>
+        <p class="past-line"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>No actions while you look at <span data-past-moment>Dec 20, 17:00</span>.</span> <a href="claims.html">Back to now</a></p>
+      </div>
+    </section>
+  </div>
+  <div class="split" data-state="study">
+    <section class="panel" aria-label="Claims by source">
+      <section class="srcgroup" aria-labelledby="g1">
+        <h2 id="g1"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg>Pricing <span class="aside">SharePoint library · 3 claims</span></h2>
+        <ul class="tree" role="tree" aria-labelledby="g1">
+          <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">EU fee study.docx</span><span class="touched">edited 09:48 · Lea</span></div>
+            <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name part">Market sizing/Europe</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Lea</span></span><span class="meta">section · advisory · in a handoff to Ben until 01:50</span></span></span></div></li></ul></li>
+          <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">fee-model.xlsx</span><span class="touched saved-note"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>saved 10:36 · ana-mbp</span></div>
+            <ul role="group"><li role="treeitem" aria-selected="true"><div class="node"><span class="leaf"></span><span class="name">Summary!B2:D40</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Ben</span></span><span class="meta">cell range · advisory · until 11:41</span></span></span></div></li></ul></li>
+          <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">Pricing review.pptx</span></div>
+            <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name part">EU summary</span><span class="claims"><span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>Ben</span></span><span class="meta">slide · advisory · until 11:41</span></span></span></div></li></ul></li>
+        </ul>
+      </section>
+      <section class="srcgroup" aria-labelledby="g2">
+        <h2 id="g2"><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg>Pricing share <span class="aside">folder, syncs Pricing · 1 claim</span></h2>
+        <ul class="tree" role="tree" aria-labelledby="g2">
+          <li role="treeitem" aria-expanded="true" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">drafts/</span></div>
+            <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">de-interviews.md</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Ben</span></span><span class="meta">advisory · until 11:41</span></span></span><span class="touched">saved 10:31 · ben-xps</span></div></li></ul></li>
+        </ul>
+      </section>
+      <section class="srcgroup" aria-labelledby="g3">
+        <h2 id="g3"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg>sales.orders <span class="aside">BigQuery dataset · 1 claim</span></h2>
+        <ul class="tree" role="tree" aria-labelledby="g3">
+          <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">region=eu</span><span class="claims"><span class="claim m-shared"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>Ben</span></span><span class="meta">partition · advisory · 1 holder · until 11:41</span></span></span><span class="touched">v13 recorded 10:40 by forge · v12 Dec 20</span></div></li>
+        </ul>
+      </section>
+      <section class="srcgroup" aria-labelledby="g4">
+        <h2 id="g4"><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg>Questions, topics and deliverables <span class="aside">1 claim</span></h2>
+        <ul class="tree" role="tree" aria-labelledby="g4">
+          <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">question:eu-fees-de</span><span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Lea</span></span><span class="meta">in a handoff to Ben until 01:50</span></span></span></div></li>
+        </ul>
+      </section>
+      <section class="srcgroup" aria-labelledby="g5">
+        <h2 id="g5"><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg>EU fee benchmarks <span class="aside">research corpus, version 3 · no claims</span></h2>
+        <p class="sub" style="padding:4px 16px 16px">14 entries. Corpus entries are not claimed; <a href="trace.html">see its history</a>.</p>
+      </section>
+    </section>
+    <section class="panel sticky" aria-labelledby="sr-title">
+      <div class="panel-head"><h2 id="sr-title"><code>fee-model.xlsx</code> › <code>Summary!B2:D40</code></h2><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Exclusive</span></div>
+      <div class="panel-body stack">
+        <p class="who">Cell range, advisory · held by <b>Ben Okafor</b> · Claude Cowork (connector)</p>
+        <dl class="facts">
+          <dt>Address</dt><dd>In the library Pricing (SharePoint), <code>fee-model.xlsx</code>, sheet Summary, cells B2 to D40</dd>
+          <dt>Since</dt><dd><time datetime="2026-12-21T10:12:00+01:00">10:12</time> (30 min ago)</dd>
+          <dt>Until</dt><dd><time datetime="2026-12-21T11:41:00+01:00">11:41</time>, 60 min after its session’s last call; it renews while Ben uses the chat. At the latest 18:12</dd>
+          <dt>Fencing token</dt><dd class="mono">12</dd>
+          <dt>Waiting</dt><dd>Nobody</dd>
+        </dl>
+        <div class="banner warning" role="note"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="grow"><b>Saved outside baton while Ben held it</b><span>10:36 · <b>Ana Ruiz</b> · person or unattributed process on ana-mbp, watched folder <span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span></span><span>A watched save is an edit of the whole file. baton recorded it and did not stop it. Ben was told at 10:36 and in his inbox.</span><a href="trace.html?state=watched">Trace the save</a></div></div>
+        <p class="muted">Advisory: baton keeps agents that ask from colliding, but it cannot stop an edit made in Excel or another app. <code>baton watch</code> reports such saves.</p>
+        <div class="actions" data-action><button class="btn" type="button" data-toast="Asked Ben Okafor. You hear back in your inbox.">Ask Ben to hand it over</button></div>
+        <p class="past-line" data-past><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>No actions while you look at <span data-past-moment>Dec 20, 17:00</span>.</span> <a href="claims.html">Back to now</a></p>
+      </div>
+    </section>
+  </div>
+  <section class="panel" data-state="study-empty"><div class="empty"><h2>How claims get here</h2><p>Documents, folders, datasets and questions appear here when an agent claims them through baton, or when <code>baton watch</code> sees a save in a watched folder.</p><a class="btn" href="devices.html?state=connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect Claude</a></div></section>
   <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading the claims map">
     <div class="skel-row"><span class="skel w25"></span><span class="skel w60"></span></div>
     <div class="skel-row"><span class="skel w40"></span><span class="skel w80"></span></div>

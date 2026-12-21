@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="trace">
+<body data-nav="trace" data-asof-noun="the trace">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
@@ -23,11 +23,15 @@
     <p class="answer" data-state="error">The trace could not load.</p>
     <p class="answer" data-state="history" data-label="Older session (auditor)">Item <code>T-ihu5c2p8wq3n</code> “Currency table migration” was done by Ana Ruiz with Claude Code on ana-mbp on Dec 18 and approved by Ben Okafor.</p>
     <p class="answer" data-state="history-lead" data-label="Older session (lead)">Item <code>T-ihu5c2p8wq3n</code> “Currency table migration” was done by Ana Ruiz on Dec 18 and approved by Ben Okafor.</p>
+    <p class="answer" data-state="study-source" data-label="From a source URI (Fee pricing study)"><code>https://example.org/eu-fees/de</code> is cited by 1 finding, DE fees by Ana Ruiz, which the deliverable EU fee report uses. Its latest fact check, at 10:20, found the passage changed.</p>
+    <p class="answer" data-state="study-deliverable" data-label="Down from a deliverable">EU fee report uses 3 findings by Ana Ruiz and 1 analysis by Ben Okafor. 1 finding’s source changed and 1 finding’s source is missing; the analysis’s input changed.</p>
+    <p class="answer" data-state="study-dataset" data-label="From a dataset version"><code>sales.orders</code> v12 was read by 1 analysis, EU fee volumes by Ben Okafor, which the deliverable EU fee report uses. v13 was recorded at 10:40, so the analysis shows input changed.</p>
+    <p class="answer" data-state="study-watched" data-label="A watched save">Ana Ruiz’s save of <code>fee-model.xlsx</code> at 10:36 was seen by the watched folder on ana-mbp. No session made it, and it ran into Ben Okafor’s claim on Summary!B2:D40.</p>
     <p class="answer" data-state="unattributed" data-label="Unattributed commit">Commit <code>9b1e07a</code> on <code>main</code> has no session behind it: it was made outside baton.</p>
   </div></div>
 
   <form class="filters" role="search" aria-label="Trace" onsubmit="return false">
-    <label class="search" style="margin:0;max-width:440px;flex:1"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg><span class="vh">Start from</span><input type="search" value="c3d4e5f" placeholder="A commit, a path, an item, a requirement, a session" data-state="full start loading notfound error unattributed"><input type="search" value="T-ihu5c2p8wq3n" data-state="history history-lead" aria-label="Start from"></label>
+    <label class="search" style="margin:0;max-width:440px;flex:1"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg><span class="vh">Start from</span><input type="search" value="c3d4e5f" placeholder="A commit, a path, an item, a requirement, a session" data-state="full start loading notfound error unattributed"><input type="search" value="T-ihu5c2p8wq3n" data-state="history history-lead" aria-label="Start from"><input type="search" value="https://example.org/eu-fees/de" data-state="study-source" aria-label="Start from"><input type="search" value="DLV-ii8vx3n5p7rs" data-state="study-deliverable" aria-label="Start from"><input type="search" value="sales.orders v12" data-state="study-dataset" aria-label="Start from"><input type="search" value="fee-model.xlsx, saved 10:36" data-state="study-watched" aria-label="Start from"></label>
     <fieldset class="seg" style="border:1px solid var(--field-border);padding:0;margin:0"><legend class="vh">Direction</legend>
       <label class="check" style="padding:0 12px;min-height:32px;align-items:center"><input type="radio" name="dir" checked> Back to the cause</label>
       <label class="check" style="padding:0 12px;min-height:32px;align-items:center;border-left:1px solid var(--line)"><input type="radio" name="dir"> Forward to results</label>
@@ -35,13 +39,14 @@
     </fieldset>
     <label class="row" style="gap:8px">Links to follow <select style="width:auto"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
     <button class="btn primary" type="submit">Trace</button>
+    <span data-time-control></span>
   </form>
 
   <section class="panel" data-state="full" aria-label="Trace of commit c3d4e5f">
     <div class="panel-body outline">
       <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="grow"><code>c3d4e5f</code> on <code>feat/refunds</code></span><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span><button class="btn" type="button" data-open="sheet-entry">Details</button><a class="btn quiet" href="#">Trace from here</a></div>
       <ul>
-        <li><div class="tnode" id="n-session"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Claude Code on ana-mbp, Dec 21, 09:58</span><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span><a class="btn quiet" href="#">Trace from here</a></div>
+        <li><div class="tnode" id="n-session"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Claude Code on ana-mbp, Dec 21, 09:58<span class="agentline" style="display:block">Can do code, review and writing · runs on Claude Code and Claude Code on the web</span></span><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span><a class="btn quiet" href="#">Trace from here</a></div>
           <ul><li><div class="tnode"><span class="rel">on behalf of</span><span class="type">Member</span><span class="grow"><b>Ana Ruiz</b></span><a class="btn quiet" href="#">Trace from here</a></div></li></ul>
         </li>
         <li><div class="tnode"><span class="rel">produced by</span><span class="type">Activity</span><span class="grow">Split the refund handler</span><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Succeeded</span><a class="btn quiet" href="#">Trace from here</a></div>
@@ -56,7 +61,7 @@
         <li><div class="tnode"><span class="rel">approved by</span><span class="type">Approval</span><span class="grow"><b>Lea Park</b>, 10:38, against 2 checks</span><a class="btn quiet" href="#">Trace from here</a></div></li>
         <li><div class="tnode"><span class="rel">linked</span><span class="grow muted">1 linked record in a project you cannot see</span></div></li>
       </ul>
-      <p class="sub" style="margin-top:16px">3 more links lie beyond the 3 followed. <button class="btn quiet" type="button">Follow 2 more links</button></p>
+      <p class="sub" style="margin-top:16px">3 more records lie more than 3 links away. <button class="btn quiet" type="button">Follow 5 links</button></p>
     </div>
   </section>
 
@@ -82,6 +87,52 @@
           <ul><li><div class="tnode"><span class="rel">approved by</span><span class="type">Approval</span><span class="grow"><b>Ben Okafor</b>, Dec 18, 18:02, against 1 check</span></div></li></ul>
         </li>
       </ul>
+    </div>
+  </section>
+  <section class="panel" data-state="study-source" aria-label="Trace up from https://example.org/eu-fees/de">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg><span class="type">Source</span><span class="grow"><code>https://example.org/eu-fees/de</code> · web</span></div>
+      <ul>
+        <li><div class="tnode"><span class="rel">quoted in</span><span class="type">Citation</span><span class="grow">retrieved Dec 19, 16:02, as Ana’s agent reported · passage <code>4be1…09c2</code></span><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><a class="btn quiet" href="#">Trace from here</a></div>
+          <ul><li><div class="tnode"><span class="rel">cited by</span><span class="type">Finding</span><span class="grow"><a href="item-research.html#f-de">DE fees</a> · <b>Ana Ruiz</b> · Claude Code on ana-mbp</span><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><a class="btn quiet" href="#">Trace from here</a></div>
+            <ul>
+              <li><div class="tnode"><span class="rel">checked by</span><span class="type">Fact check</span><span class="grow">today 10:20 · <b>Ben Okafor</b> · Claude Cowork (connector): the passage changed<span class="agentline" style="display:block">Can do research, data and review · runs on Cowork and claude.ai</span></span><span class="chip r-failed"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg>Failed</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+              <li><div class="tnode"><span class="rel">part of</span><span class="type">Work item</span><span class="grow"><a href="item-research.html"><code>RS-ii8vx2k4m9pq</code> EU fee benchmarks</a></span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+              <li><div class="tnode"><span class="rel">used by</span><span class="type">Deliverable</span><span class="grow"><a href="item-research.html?state=deliverable"><code>DLV-ii8vx3n5p7rs</code> EU fee report</a></span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+            </ul></li></ul>
+        </li>
+      </ul>
+    </div>
+  </section>
+  <section class="panel" data-state="study-deliverable" aria-label="Trace down from DLV-ii8vx3n5p7rs">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-package"/></svg><span class="type">Deliverable</span><span class="grow"><code>DLV-ii8vx3n5p7rs</code> EU fee report</span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span></div>
+      <ul>
+        <li><div class="tnode"><span class="rel">built on</span><span class="type">Finding</span><span class="grow">DE fees · <b>Ana Ruiz</b></span><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><a class="btn quiet" href="#">Trace from here</a></div><ul><li><div class="tnode"><span class="rel">cites</span><span class="type">Citation</span><span class="grow">quoted from <code>https://example.org/eu-fees/de</code></span><a class="btn quiet" href="#">Trace from here</a></div></li></ul></li>
+        <li><div class="tnode"><span class="rel">built on</span><span class="type">Finding</span><span class="grow">FR fees · <b>Ana Ruiz</b></span><span class="chip mk-source-missing"><svg class="i" aria-hidden="true"><use href="#i-link-2-off"/></svg>Source missing</span><a class="btn quiet" href="#">Trace from here</a></div><ul><li><div class="tnode"><span class="rel">cites</span><span class="type">Citation</span><span class="grow">quoted from <code>https://example.org/gone/fr-fees</code> · gone (404) at 10:20</span><a class="btn quiet" href="#">Trace from here</a></div></li></ul></li>
+        <li><div class="tnode"><span class="rel">built on</span><span class="type">Finding</span><span class="grow">NL fees · <b>Ana Ruiz</b></span><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span><a class="btn quiet" href="#">Trace from here</a></div><ul><li><div class="tnode"><span class="rel">cites</span><span class="type">Citation</span><span class="grow">quoted from <code>https://example.org/eu-fees/nl</code></span><a class="btn quiet" href="#">Trace from here</a></div></li></ul></li>
+        <li><div class="tnode"><span class="rel">built on</span><span class="type">Analysis</span><span class="grow">EU fee volumes · <b>Ben Okafor</b> · Claude Cowork (connector)</span><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg>Input changed since the analysis</span><a class="btn quiet" href="#">Trace from here</a></div><ul><li><div class="tnode"><span class="rel">built on</span><span class="type">Dataset version</span><span class="grow"><code>sales.orders</code> v12 · 1,180,442 rows · Dec 20</span><a class="btn quiet" href="#">Trace from here</a></div></li><li><div class="tnode"><span class="rel">replaced by</span><span class="type">Dataset version</span><span class="grow"><code>sales.orders</code> v13 · 1,184,019 rows · today 10:40 · forge, for Ana Ruiz</span><a class="btn quiet" href="#">Trace from here</a></div></li></ul></li>
+      </ul>
+    </div>
+  </section>
+  <section class="panel" data-state="study-dataset" aria-label="Trace up from sales.orders v12">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="type">Dataset version</span><span class="grow"><code>sales.orders</code> v12 · 1,180,442 rows · schema <code>9d1f…07be</code> · Dec 20</span></div>
+      <ul>
+        <li><div class="tnode"><span class="rel">used by</span><span class="type">Analysis</span><span class="grow">EU fee volumes · <b>Ben Okafor</b> · Claude Cowork (connector) · today 10:31</span><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg>Input changed since the analysis</span><a class="btn quiet" href="#">Trace from here</a></div><ul><li><div class="tnode"><span class="rel">used by</span><span class="type">Deliverable</span><span class="grow"><code>DLV-ii8vx3n5p7rs</code> EU fee report</span><span class="chip mk-input-changed"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg>Input changed since the analysis</span><a class="btn quiet" href="#">Trace from here</a></div></li></ul></li>
+        <li><div class="tnode"><span class="rel">replaced by</span><span class="type">Dataset version</span><span class="grow"><code>sales.orders</code> v13 · today 10:40 · forge, for Ana Ruiz</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+      </ul>
+    </div>
+  </section>
+  <section class="panel" data-state="study-watched" aria-label="Trace of a watched save">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg><span class="type">Edit</span><span class="grow"><code>fee-model.xlsx</code> in Pricing share, 10:36 · content hash <code>81d0…3f2a</code></span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span></div>
+      <p class="agentline" style="padding:4px 0 8px 0"><b>Ana Ruiz</b> · person or unattributed process on ana-mbp, watched folder</p>
+      <ul>
+        <li><div class="tnode"><span class="rel">ran on</span><span class="type">Device</span><span class="grow">ana-mbp, Ana Ruiz’s MacBook</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+        
+      </ul>
+      <p class="sub" style="margin-top:12px">Ran into <b>Ben Okafor</b>’s claim on Summary!B2:D40 in <code>fee-model.xlsx</code>; Ben was told at 10:36. No session reported this save or held a claim covering it, so baton names no session. The folder syncs the library Pricing, so the save is an edit of the document <code>fee-model.xlsx</code> there.</p>
     </div>
   </section>
   <section class="panel" data-state="unattributed">

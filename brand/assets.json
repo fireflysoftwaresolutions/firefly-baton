@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "f9eb7058abdb4d8a81d1f6e088579b35b52f60d2f14e6b27c58585129668163b",
-      "bytes": 17268
+      "sha256": "ce739f3310dbc2f4620117283af655ec4da2ef87dcfa6397b71773c6cc5deadc",
+      "bytes": 19138
     },
     {
       "path": "contrast.json",
-      "sha256": "b1eefd0992d8f898ae05a6bd897cf01ead6463d51e8312091cf88efb07867d8b",
-      "bytes": 143277
+      "sha256": "06023e16596f959f62d5cdc7c465a1fc9bba36e976ba1954bdffe5a47329d645",
+      "bytes": 171245
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -324,6 +324,21 @@
       "bytes": 486
     },
     {
+      "path": "icons/blend.svg",
+      "sha256": "be21d97edd30cb0e5f2c07a78acb9ed814674d5536b48acd43c2833a12fe9fef",
+      "bytes": 369
+    },
+    {
+      "path": "icons/book-marked.svg",
+      "sha256": "70139ce0ad489d3a41bed0315aa54e02c6431d64ced9e9d7cfa1cc925e3baae1",
+      "bytes": 503
+    },
+    {
+      "path": "icons/bookmark.svg",
+      "sha256": "f55532397e6a54787028091b49efe5412c2362fc732212a91c168c60810c0704",
+      "bytes": 438
+    },
+    {
       "path": "icons/bot.svg",
       "sha256": "5cb024f708d68def5dff8ceb41938a9271413ecf013681f5a872d5ae7f4b8903",
       "bytes": 461
@@ -409,6 +424,16 @@
       "bytes": 370
     },
     {
+      "path": "icons/database-zap.svg",
+      "sha256": "ae88b053e36806ffbcd1d6815a391ed76174f800ee3099d842f8b7ef616962d8",
+      "bytes": 480
+    },
+    {
+      "path": "icons/database.svg",
+      "sha256": "c305db2343126b70e2141e2484345d0554caaacb14c8b69e68916187c49f4089",
+      "bytes": 419
+    },
+    {
       "path": "icons/download.svg",
       "sha256": "96d29e8f216302b51ab303e2199ac66676aa1b98f00d60a348162329c10a2c82",
       "bytes": 408
@@ -434,6 +459,11 @@
       "bytes": 492
     },
     {
+      "path": "icons/file-diff.svg",
+      "sha256": "db5cf54263083e378062faa9622e7a4d7616994217842f11348e7bc5cc3b7789",
+      "bytes": 491
+    },
+    {
       "path": "icons/file-lock.svg",
       "sha256": "3550878393bb68daea48238699e72887eb1d277f536172ce1054105fd5f5197c",
       "bytes": 541
@@ -449,9 +479,24 @@
       "bytes": 528
     },
     {
+      "path": "icons/file-type.svg",
+      "sha256": "b80c862cffb2980c1891f43b66c460e5f18d559fe706d9831b729998220782ee",
+      "bytes": 568
+    },
+    {
+      "path": "icons/folder-git-2.svg",
+      "sha256": "513d8f2a8a6a05007064d88a30c63e0516e393e892a2f5a19e44366d7b3bee59",
+      "bytes": 521
+    },
+    {
       "path": "icons/folder-kanban.svg",
       "sha256": "ff417755135dfd6d3639430f4644c1c0e285870abb1e3a5906055b207484e1c5",
       "bytes": 504
+    },
+    {
+      "path": "icons/folder-sync.svg",
+      "sha256": "a4b06bc7affca4c2fee8e46bce2db6436ce81e588c61f0e3ae7e4c46371d4f1d",
+      "bytes": 565
     },
     {
       "path": "icons/folder-tree.svg",
@@ -477,6 +522,11 @@
       "path": "icons/handshake.svg",
       "sha256": "01e7719a0e84b25e6c7b0bfbcf00e942cc0b679cc3fcec0c3a8b26da470c1ca5",
       "bytes": 589
+    },
+    {
+      "path": "icons/hash.svg",
+      "sha256": "9725244faa2d8a8d435eccd05fcfbac3c4f79057831c532b276f6244d72bb519",
+      "bytes": 460
     },
     {
       "path": "icons/history.svg",
@@ -514,9 +564,24 @@
       "bytes": 498
     },
     {
+      "path": "icons/layers.svg",
+      "sha256": "9276c46cc3948028cf2d0a653b7fed7e687e160e5ed637645520fa54f35373b4",
+      "bytes": 600
+    },
+    {
+      "path": "icons/library-big.svg",
+      "sha256": "03abdb0bcf2a1f296a84b0fc604126912cd83c42dd730cac4f662018e9e4835e",
+      "bytes": 499
+    },
+    {
       "path": "icons/lightbulb.svg",
       "sha256": "1e5f3b0a3efa9c3872d166a9da8a3cc58b2710ca665df67ababec5c83deffd19",
       "bytes": 461
+    },
+    {
+      "path": "icons/link-2-off.svg",
+      "sha256": "f07ba553dd7a6029f586fa9d74115d5c3585130b953543a86f94ed1756067a03",
+      "bytes": 452
     },
     {
       "path": "icons/link.svg",
@@ -574,6 +639,11 @@
       "bytes": 600
     },
     {
+      "path": "icons/package.svg",
+      "sha256": "1d9ceab9ce67989278730d73ac03904f0f84e0f7bc082b915d8de04b5bb3c568",
+      "bytes": 533
+    },
+    {
       "path": "icons/panel-right-open.svg",
       "sha256": "200beeccb14bbb3942f401fddb2664b3898b78439be80d690a63d4477f418b1d",
       "bytes": 405
@@ -592,6 +662,16 @@
       "path": "icons/plug.svg",
       "sha256": "7ee4d7cdc380e8b0132508090a6dacd19329ad36a9757953c4d24407bca063b6",
       "bytes": 450
+    },
+    {
+      "path": "icons/presentation.svg",
+      "sha256": "76df98fed8f2d2815721ee696e05c97bbd38c2002ba7033cf75530452125d8ac",
+      "bytes": 406
+    },
+    {
+      "path": "icons/quote.svg",
+      "sha256": "861f9ea16b8501ae387958d18fe143497ff4beca056bcc89433547a59ee46989",
+      "bytes": 584
     },
     {
       "path": "icons/radio.svg",
@@ -614,6 +694,11 @@
       "bytes": 616
     },
     {
+      "path": "icons/route.svg",
+      "sha256": "12a396c63463a195b23625a72ee1c2510d010fedc4b51e01b6b41a9abe8f3f8b",
+      "bytes": 434
+    },
+    {
       "path": "icons/scan-eye.svg",
       "sha256": "823d2234d4ed6773922d0b06147b2fa5fc15080b33b0539d03b3e804e01a8bd2",
       "bytes": 589
@@ -629,9 +714,24 @@
       "bytes": 486
     },
     {
+      "path": "icons/sheet.svg",
+      "sha256": "7d759698c8f56357721c56da962751328c4941793e8fab5e990b015e7a2afd44",
+      "bytes": 516
+    },
+    {
       "path": "icons/shield-check.svg",
       "sha256": "e1114f3519cf81d5f4e8a7149e2b23ae2b0a36b9b657c7313217b09da1d31dbe",
       "bytes": 508
+    },
+    {
+      "path": "icons/shield-question.svg",
+      "sha256": "df6726c27d1dc3454544b091a56c15f9b0f11858ba7efc510dc965c7e91f44d4",
+      "bytes": 553
+    },
+    {
+      "path": "icons/skip-forward.svg",
+      "sha256": "56aa69ec4127bac151e6635a21ac793844368d634e6652639c807ac60fb35f2d",
+      "bytes": 426
     },
     {
       "path": "icons/sliders-horizontal.svg",
@@ -640,8 +740,8 @@
     },
     {
       "path": "icons/sprite.svg",
-      "sha256": "0077d465b9a87391990c472c351279b4c40595b84427b94b0a69558be94bbde8",
-      "bytes": 25908
+      "sha256": "a54d70aca68a1b316f9883d58addafff2705290259de533631535e6421daa325",
+      "bytes": 33630
     },
     {
       "path": "icons/square-terminal.svg",
@@ -664,6 +764,11 @@
       "bytes": 404
     },
     {
+      "path": "icons/text-quote.svg",
+      "sha256": "41a187d1eeb213e764f1c57fe7120621c887c64b3643a7697ede1c32e5147d2c",
+      "bytes": 389
+    },
+    {
       "path": "icons/timer-off.svg",
       "sha256": "e6f5d54e0be2dcf7aa80f1c0c845d7b2b3e519affc9b89e2f259c21b91aecdd2",
       "bytes": 484
@@ -679,9 +784,19 @@
       "bytes": 402
     },
     {
+      "path": "icons/unlink.svg",
+      "sha256": "4621429ad4731040db93f7f8bcfc826012e06ff27efdef704610aecacae8f6e0",
+      "bytes": 658
+    },
+    {
       "path": "icons/unplug.svg",
       "sha256": "c9c69de85217c4dc7e8dba9ecd149e2e167f8e34e18fe8e3c434df4b469557a5",
       "bytes": 570
+    },
+    {
+      "path": "icons/upload.svg",
+      "sha256": "e2bf67b240c01c018ce7b51067b385f4a35477bff54d72c2222206f8ae4cb326",
+      "bytes": 408
     },
     {
       "path": "icons/user-x.svg",
@@ -715,8 +830,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "d4b529264c855692ffeae4299c5e67daeee2163f9df1582dfb13be2e6f97ef6e",
-      "bytes": 128400
+      "sha256": "d88e6a89e9479a3060d6f5809b493087296e324ea01d4200ee4697a214f160cf",
+      "bytes": 158373
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -835,13 +950,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "5436b6eb07909d7262390682729538058403e6ff89c670a0ada826ddbb8ab896",
-      "bytes": 24096
+      "sha256": "1b28d3c0f664d1e4a087d7f9bfd8270a02a80443e17fab221acae7f07d0ce034",
+      "bytes": 28146
     },
     {
       "path": "tokens.json",
-      "sha256": "052f84471b3f3876f88e39d8bac01d906efa800248cf76b97d3bd70354da3c71",
-      "bytes": 32181
+      "sha256": "9031a96e2fea124332ebbd3f51d939f1766c91a1f41c2cc2a00cbd362cf05833",
+      "bytes": 38272
     },
     {
       "path": "tools/.gitignore",
@@ -850,8 +965,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "b3b5aa70c5ef02e1c59ea1a9db128ba9c5e5a9f316cd855c7560035cbc576b90",
-      "bytes": 40282
+      "sha256": "1402ff4a3e03573a30bbffd6452ab96ec48c0b762dba6edb23c7614d830d2f0b",
+      "bytes": 40578
     },
     {
       "path": "tools/package-lock.json",

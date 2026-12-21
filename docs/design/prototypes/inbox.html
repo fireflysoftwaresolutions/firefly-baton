@@ -20,11 +20,39 @@
     <p class="answer" data-state="empty" data-label="Nothing waiting">Nothing waits for you.</p>
     <p class="answer" data-state="loading" data-label="Loading">Loading your inbox…</p>
     <p class="answer" data-state="error" data-label="Error">Your inbox could not load.</p>
+    <p class="answer" data-state="study-ben" data-label="Ben: handoff of a section (Fee pricing study)">1 thing waits for you: Lea Park’s handoff of the Europe section, which expires at 01:50.</p>
   </div></div>
   <span data-state-label="handoff-none|Handoff, no live session"></span><span data-state-label="request|Handoff request (Hand it over)"></span><span data-state-label="decision|Decision open"></span><span data-state-label="approval|Approval open"></span><span data-state-label="plan|Plan approval request"></span>
 
-  <nav class="tabs" aria-label="Inbox views"><a href="#" aria-current="page">To you <span class="muted">5</span></a><a href="#">Sent by you <span class="muted">2</span></a><a href="#">Done</a></nav>
+  <nav class="tabs" aria-label="Inbox views" data-state="handoff handoff-none request decision approval plan empty loading error"><a href="#" aria-current="page">To you <span class="muted">5</span></a><a href="#">Sent by you <span class="muted">2</span></a><a href="#">Done</a></nav>
+  <nav class="tabs" aria-label="Inbox views" data-state="study-ben"><a href="#" aria-current="page">To you <span class="muted">1</span></a><a href="#">Sent by you <span class="muted">0</span></a><a href="#">Done</a></nav>
 
+  <div class="split list-first" data-state="study-ben">
+    <section class="panel" aria-label="Inbox items">
+      <div class="ilist">
+        <h2>Waiting for you</h2>
+        <ul><li><a href="#" aria-current="true"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span class="kind">Handoff from Lea Park</span><span class="due">expires 01:50</span><span class="sum">Europe section, 2 claims · Fee pricing study</span></a></li></ul>
+        <h2>For your information</h2>
+        <ul><li><a href="claims.html?state=study"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span class="kind">Saved outside baton · Ana Ruiz</span><span class="due">10:36</span><span class="sum">fee-model.xlsx, while you hold Summary!B2:D40</span></a></li></ul>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="hb-title">
+      <div class="panel-head"><h2 id="hb-title">Handoff from Lea Park</h2><span class="chip h-acknowledged"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Seen</span></div>
+      <div class="panel-body stack">
+        <p class="sub">To you · sent today at 09:50 from Claude Cowork (connector) · expires at <time datetime="2026-12-22T01:50:00+01:00">01:50</time> (in 15 h) · Fee pricing study</p>
+        <section><h3 class="sub strong" style="margin-bottom:8px">It carries</h3>
+          <ul class="stack-sm"><li class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">EU fee study.docx</span><span class="sep">›</span><span class="part">Market sizing/Europe</span></span><span class="meta">Exclusive · section · advisory</span></span><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">question:eu-fees-de</span></span><span class="meta">Exclusive · question</span></span></li></ul>
+        </section>
+        <div class="quote reading"><span class="by">Current state · <b>Lea Park</b> wrote at 09:50</span><p class="text" dir="auto">The Europe section has DE and NL drafted; FR waits for a current source. The question eu-fees-de holds the German interviews.</p></div>
+        <fieldset class="pick" id="pick-ben"><legend>Give the claims to</legend>
+          <label class="opt"><input type="radio" name="to-ben" value="cowork" checked><span><b>Claude Cowork (connector)</b> · active now<span class="explain" style="display:block">Your latest session in Fee pricing study, and it can work on documents and questions.</span></span></label>
+          <label class="opt"><input type="radio" name="to-ben" value="park"><span><b>Your next session in Fee pricing study</b><span class="explain" style="display:block">baton parks them for you until 18:42 (Fee pricing study’s maximum hold of 8 hours).</span></span></label>
+        </fieldset>
+        <p class="outcome" aria-live="polite">When you accept, your Cowork session holds Market sizing/Europe in <code>EU fee study.docx</code> and <code>question:eu-fees-de</code> with new tokens. They last 60 minutes after its last call to baton and renew while you use it: at 11:42 unless you use it again. Nobody waits for them.</p>
+        <div class="actions"><button class="btn" type="button" data-toast="Decline opens its reason dialog.">Decline…</button><button class="btn primary" type="button" data-toast="Accepted. Your Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now.">Accept handoff</button></div>
+      </div>
+    </section>
+  </div>
   <div class="split list-first" data-state="handoff handoff-none request decision approval plan">
     <section class="panel" aria-label="Inbox items">
       <div class="ilist">
@@ -38,9 +66,9 @@
         </ul>
         <h2>For your information</h2>
         <ul>
-          <li><a href="lessons.html"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg><span class="kind">Lessons wait for confirmation</span><span class="due">today</span><span class="sum">2,403 lessons in Payments reach only their authors until someone in Payments confirms them</span></a></li>
+          <li><a href="lessons.html"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg><span class="kind">Lessons wait for confirmation</span><span class="due">today</span><span class="sum">2,403 lessons in Payments wait for someone in Payments to confirm them.</span></a></li>
           <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-at-sign"/></svg><span class="kind">Ben Okafor mentioned you</span><span class="due">yesterday</span><span class="sum">in T-ihu5cyodam75: “@Lea Park can you review the split?”</span></a></li>
-          <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span class="kind">Omar Haddad broke your claim</span><span class="due">Dec 20</span><span class="sum">src/b.py: “You were away and Cara needed it for the hotfix.”</span></a></li>
+          <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span class="kind">Omar Haddad broke your claim</span><span class="due">Dec 20</span><span class="sum">src/ledger/fees.py: “You were away and Cara needed it for the hotfix.”</span></a></li>
         </ul>
       </div>
     </section>
@@ -63,7 +91,7 @@
 
         <fieldset class="pick" data-state="handoff" id="pick-session"><legend>Give the claims to</legend>
           <label class="opt"><input type="radio" name="to" value="code" checked data-outcome="When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md with new tokens, you become the assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for src/api/users.py, now behind you." data-toast="Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now."><span><b>Claude Code on lea-mbp</b> · active now<span class="explain" style="display:block">Your latest coding session in Payments, on <code>feat/export-paging</code>.</span></span></label>
-          <label class="opt"><input type="radio" name="to" value="chat" data-outcome="When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it. They end 10 minutes after the chat’s last call to baton, at 10:50 unless you use it again, and then Ben Okafor gets src/api/users.py. You become the assignee of Refunds API and own its run." data-toast="Accepted. Your Claude chat holds src/api/** and docs/refunds.md now."><span><b>Claude (connector)</b> · a chat, active 2 min ago<span class="explain" style="display:block">A chat cannot edit files. Its claims end 10 minutes after its last call to baton.</span></span></label>
+          <label class="opt"><input type="radio" name="to" value="chat" data-outcome="When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it. They end 10 minutes after the chat’s last call to baton, at 10:50 unless you use it again, and then Ben Okafor gets src/api/users.py. You become the assignee of Refunds API and own its run." data-toast="Accepted. Your Claude chat holds src/api/** and docs/refunds.md now."><span><b>Claude (connector)</b> · a chat, active 2 min ago<span class="explain" style="display:block">A chat does not work in your checkout. Its claims end 10 minutes after its last call to baton.</span></span></label>
         </fieldset>
         <div class="stepup" data-state="handoff-none" style="background:var(--surface)">
           <h3 class="strong">Where the claims go</h3>

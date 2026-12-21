@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="../../../brand/tokens.css">
 <link rel="stylesheet" href="proto.css">
 </head>
-<body data-nav="board">
+<body data-nav="board" data-asof-noun="Payments">
 <script src="icons.js"></script>
 <a class="skip" href="#main">Skip to content</a>
 <div class="app">
@@ -24,10 +24,14 @@
       <p class="answer" data-state="filtered" data-label="Empty: filters">No sessions match these filters.</p>
       <p class="answer" data-state="error" data-label="Error">The board could not load.</p>
       <p class="answer" data-state="denied" data-label="Permission denied">You cannot see this project.</p>
-      <p class="sub" data-state="full partial filtered">Updated <time datetime="2026-12-21T10:42:05+01:00">10:42:05</time></p>
+      <p class="answer" data-state="past" data-label="A past moment (Dec 20, 17:00)">At Dec 20, 17:00, 3 people and 4 agent sessions worked in Payments. Nobody waited.</p>
+      <p class="answer" data-state="study" data-label="Fee pricing study (no repository)">1 person and 1 agent session work in Fee pricing study. Your handoff to Ben Okafor waits: 2 claims, until 01:50.</p>
+      <p class="answer" data-state="study-empty" data-label="Fee pricing study, empty">No one is working in Fee pricing study right now.</p>
+      <p class="sub" data-state="full partial filtered study">Updated <time datetime="2026-12-21T10:42:05+01:00">10:42:05</time></p>
       <p class="sub" data-state="reconnecting" data-label="Reconnecting (stale)">Showing what baton knew at <time datetime="2026-12-21T10:41:52+01:00">10:41:52</time>. Reconnecting…</p>
     </div>
     <div class="page-actions">
+      <span data-time-control></span>
       <div class="seg" role="group" aria-label="Group by">
         <button type="button" aria-pressed="true">Person</button>
         <button type="button" aria-pressed="false">Device</button>
@@ -41,14 +45,14 @@
     <span class="tag">Team: Payments</span>
   </div>
 
-  <section class="needs" aria-labelledby="needs-title" data-state="full partial reconnecting">
+  <section class="needs" aria-labelledby="needs-title" data-state="full partial reconnecting" data-action>
     <h2 id="needs-title"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Needs you</h2>
     <ul class="stack-sm">
       <li><span class="grow">Your Claude Code session on lea-mbp asked for <code>src/ledger/0043_export_cursor.sql</code>. <b>Ben Okafor</b> holds it, as part of <code>src/**/*.sql</code>, until <time datetime="2026-12-21T11:10:00+01:00">11:10</time>.</span><a class="btn" href="claims.html">Open the claims map</a></li>
       <li><span class="grow"><b>Ana Ruiz</b> handed you “Refunds API” with 2 claims. It expires at <time datetime="2026-12-22T02:00:00+01:00">02:00</time> (in 15 h).</span><a class="btn" href="inbox.html">Open in inbox</a></li>
       <li><span class="grow"><b>Cara Lind</b> asks you to hand over <code>src/ledger/export.py</code>. Due <time datetime="2026-12-21T12:00:00+01:00">12:00</time>.</span><a class="btn" href="inbox.html?state=request">Answer</a></li>
     </ul>
-    <p class="sub"><a href="inbox.html?state=decision">1 more waits in your inbox</a>: Ben Okafor’s decision, due 17:00.</p>
+    <p class="sub"><a href="inbox.html">3 more wait in your inbox.</a> The first is Ben Okafor’s decision, due 17:00.</p>
   </section>
 
   <div class="banner warning" role="status" data-state="reconnecting">
@@ -61,7 +65,7 @@
       <div class="person-head"><h3 id="p-ana">Ana Ruiz</h3><span class="team">Payments</span><span class="tally">2 sessions · 2 claims</span></div>
       <button class="session" type="button" data-open="sheet-session">
         <span class="state active"><span class="dot" aria-hidden="true"></span>Active</span>
-        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Claude Code on ana-mbp</span></span>
+        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Claude Code on ana-mbp</span><span class="caps">code, review, writing</span></span>
         <span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/refunds</code></span>
         <span class="doing">Write tests (step 3 of 5) <span class="done">· Done: split the refund handler into three services</span></span>
       </button>
@@ -74,7 +78,7 @@
       </div>
       <button class="session" type="button" data-open="sheet-session">
         <span class="state idle"><span class="dot" aria-hidden="true"></span>Idle</span>
-        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Codex on ana-mbp</span></span>
+        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Codex on ana-mbp</span><span class="caps">code, review</span></span>
         <span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/refunds</code></span>
         <span class="doing muted">No activity for 18 min · no claims</span>
       </button>
@@ -84,7 +88,7 @@
       <div class="person-head"><h3 id="p-ben">Ben Okafor</h3><span class="team">Payments</span><span class="tally">1 session · 3 claims · waiting</span></div>
       <button class="session" type="button" data-open="sheet-session">
         <span class="state active"><span class="dot" aria-hidden="true"></span>Active</span>
-        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Codex on ben-xps</span></span>
+        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Codex on ben-xps</span><span class="caps">code, data</span></span>
         <span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/fees</code></span>
         <span class="doing">Waiting for <code>src/api/users.py</code> <span class="done">· Done: fee table migration</span></span>
       </button>
@@ -102,7 +106,7 @@
       <div class="person-head"><h3 id="p-lea">Lea Park (you)</h3><span class="team">Payments lead</span><span class="tally">2 sessions · 2 claims</span></div>
       <button class="session" type="button" data-open="sheet-session">
         <span class="state active"><span class="dot" aria-hidden="true"></span>Active</span>
-        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Claude Code on lea-mbp</span></span>
+        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Claude Code on lea-mbp</span><span class="caps">code, review</span></span>
         <span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/export-paging</code></span>
         <span class="doing">Page the ledger export (step 2 of 4) <span class="done">· Done: cursor tests for the export</span></span>
       </button>
@@ -113,7 +117,7 @@
       </div>
       <button class="session" type="button" data-open="sheet-session">
         <span class="state active"><span class="dot" aria-hidden="true"></span>Active</span>
-        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Claude (connector)</span></span>
+        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Claude (connector)</span><span class="caps">research, review, writing</span></span>
         <span class="branch muted">no branch</span>
         <span class="doing">Reviewing refunds plan</span>
       </button>
@@ -128,7 +132,7 @@
       <div class="person-head"><h3 id="p-cara">Cara Lind</h3><span class="team">Ledger</span><span class="tally">1 session · 1 claim</span></div>
       <button class="session" type="button" data-open="sheet-session">
         <span class="state stale"><span class="dot" aria-hidden="true"></span>Stale</span>
-        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Claude Code on the web (cloud)</span></span>
+        <span class="agent"><svg class="i" aria-hidden="true"><use href="#i-cloud"/></svg><span>Claude Code on the web (cloud)</span><span class="caps">code</span></span>
         <span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>fix/ledger-rounding</code></span>
         <span class="doing muted">No heartbeat for 9 min</span>
         <span class="note warn"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Warnings only: no runner identity. Its claim lapses at 10:43.</span>
@@ -139,6 +143,58 @@
         </div>
       </div>
     </article>
+  </section>
+
+  <section class="panel" aria-label="People and their sessions at Dec 20, 17:00" data-state="past">
+    <article class="person" aria-labelledby="pp-ana">
+      <div class="person-head"><h3 id="pp-ana">Ana Ruiz</h3><span class="team">Payments</span><span class="tally">1 session · 1 claim</span></div>
+      <button class="session" type="button" data-open="sheet-session"><span class="state active"><span class="dot" aria-hidden="true"></span>Active at 17:00</span><span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Claude Code on ana-mbp</span><span class="caps">code, review, writing</span></span><span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/refunds</code></span><span class="doing">Split the refund handler (step 2 of 5)</span></button>
+      <div class="session-claims"><div class="claims"><button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/api/refunds.py</span></span><span class="meta">Exclusive · held since 16:20</span><span class="vh">, held by Ana Ruiz</span></button></div></div>
+    </article>
+    <article class="person" aria-labelledby="pp-ben">
+      <div class="person-head"><h3 id="pp-ben">Ben Okafor</h3><span class="team">Payments</span><span class="tally">1 session · 2 claims</span></div>
+      <button class="session" type="button" data-open="sheet-session"><span class="state active"><span class="dot" aria-hidden="true"></span>Active at 17:00</span><span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Codex on ben-xps</span><span class="caps">code, data</span></span><span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/fees</code></span><span class="doing">Fee table migration</span></button>
+      <div class="session-claims"><div class="claims"><button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/**/*.sql</span></span><span class="meta">Exclusive · held since 15:40</span><span class="vh">, held by Ben Okafor</span></button><button class="claim m-intent" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>src/billing/</span></span><span class="meta">Intent · since 14:10</span><span class="vh">, held by Ben Okafor</span></button></div></div>
+    </article>
+    <article class="person" aria-labelledby="pp-lea">
+      <div class="person-head"><h3 id="pp-lea">Lea Park (you)</h3><span class="team">Payments lead</span><span class="tally">2 sessions · 2 claims</span></div>
+      <button class="session" type="button" data-open="sheet-session"><span class="state active"><span class="dot" aria-hidden="true"></span>Active at 17:00</span><span class="agent"><svg class="i" aria-hidden="true"><use href="#i-laptop"/></svg><span>Claude Code on lea-mbp</span><span class="caps">code, review</span></span><span class="branch"><svg class="i" aria-hidden="true"><use href="#i-git-branch"/></svg><code>feat/export-paging</code></span><span class="doing">Page the ledger export (step 1 of 4)</span></button>
+      <div class="session-claims"><div class="claims"><button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/ledger/export.py</span></span><span class="meta">Exclusive · held since 16:05</span><span class="vh">, held by Lea Park</span></button></div></div>
+      <button class="session" type="button" data-open="sheet-session"><span class="state active"><span class="dot" aria-hidden="true"></span>Active at 17:00</span><span class="agent"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Claude (connector)</span><span class="caps">research, review, writing</span></span><span class="branch muted">no branch</span><span class="doing">Reading the architecture notes</span></button>
+      <div class="session-claims"><div class="claims"><button class="claim m-shared" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>docs/architecture.md</span></span><span class="meta">Shared · 1 holder · since 16:30</span><span class="vh">, shared by Lea Park</span></button></div></div>
+    </article>
+  </section>
+  <section class="panel" aria-label="People and their sessions in Fee pricing study" data-state="study">
+    <article class="person" aria-labelledby="ps-ben">
+      <div class="person-head"><h3 id="ps-ben">Ben Okafor</h3><span class="team">Payments</span><span class="tally">1 session · 4 claims</span></div>
+      <button class="session nobranch" type="button" data-open="sheet-session"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span class="agent"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg><span>Claude Cowork (connector)</span><span class="caps">research, data, review</span></span><span class="doing">Fact check (step 6 of 8) <span class="done">· Done: checked 3 findings</span></span></button>
+      <div class="session-claims"><div class="claims">
+        <button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">fee-model.xlsx</span><span class="sep">›</span><span class="doc">Summary!B2:D40</span></span><span class="meta">Exclusive · cell range · advisory · until <time datetime="2026-12-21T11:41:00+01:00">11:41</time></span><span class="vh">, cell range B2 to D40 on sheet Summary of fee-model.xlsx, held by Ben Okafor, advisory, until 11:41</span></button>
+        <button class="claim m-shared" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span class="doc">sales.orders</span><span class="sep">›</span><span class="doc">region=eu</span></span><span class="meta">Shared · partition · advisory · 1 holder · until 11:41</span><span class="vh">, partition region equals eu of dataset sales.orders, shared, held by Ben Okafor, advisory</span></button>
+        <button class="claim m-intent" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="doc">Pricing review.pptx</span><span class="sep">›</span><span class="part">EU summary</span></span><span class="meta">Intent · slide · advisory · until 11:41</span><span class="vh">, slide EU summary of Pricing review.pptx, intent, Ben Okafor</span></button>
+        <button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">Pricing share</span><span class="sep">›</span><span class="doc">drafts/de-interviews.md</span></span><span class="meta">Exclusive · advisory · until 11:41</span><span class="vh">, drafts/de-interviews.md in the folder Pricing share, held by Ben Okafor, advisory</span></button>
+      </div>
+      <p class="saved-note"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span>Ana Ruiz saved <code>fee-model.xlsx</code> at 10:36 outside baton (person or unattributed process on ana-mbp, watched folder) while Ben held a range of it.</span></p></div>
+    </article>
+    <article class="person" aria-labelledby="ps-lea">
+      <div class="person-head"><h3 id="ps-lea">Lea Park (you)</h3><span class="team">Payments lead</span><span class="tally">2 claims</span></div>
+      <p class="sub noses">No live session · 2 claims in your handoff to Ben Okafor, until <time datetime="2026-12-22T01:50:00+01:00">01:50</time></p>
+      <div class="session-claims"><div class="claims">
+        <button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">EU fee study.docx</span><span class="sep">›</span><span class="part">Market sizing/Europe</span></span><span class="meta">Exclusive · section · advisory · in a handoff to Ben until <time datetime="2026-12-22T01:50:00+01:00">01:50</time></span><span class="vh">, section Market sizing, Europe of EU fee study.docx, held by Lea Park, advisory, in a handoff to Ben Okafor until 01:50</span></button>
+        <button class="claim m-exclusive" type="button"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">question:eu-fees-de</span></span><span class="meta">Exclusive · question · in a handoff to Ben until 01:50</span><span class="vh">, question eu-fees-de, held by Lea Park, in a handoff to Ben Okafor until 01:50</span></button>
+      </div></div>
+    </article>
+  </section>
+
+  <section class="panel" data-state="study-empty">
+    <div class="empty">
+      <h2>How sessions get here</h2>
+      <p>Sessions appear here when an agent works in a source of Fee pricing study: a document in Pricing, a file in Pricing share, or the dataset sales.orders.</p>
+      <p>Work on its documents from Claude chats and Cowork.</p>
+      <a class="btn" href="devices.html?state=connect"><svg class="i" aria-hidden="true"><use href="#i-plug"/></svg>Connect Claude</a>
+      <p>To see saves in Pricing share on this computer, run:</p>
+      <div class="cmd"><code>baton watch add "Pricing share" ~/Pricing</code><button class="btn quiet" type="button" data-copy='baton watch add "Pricing share" ~/Pricing'><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    </div>
   </section>
 
   <section class="panel" data-state="loading" aria-label="Loading the board" aria-busy="true">
@@ -184,6 +240,7 @@
   <div class="sheet-head"><h2 id="ss-title">Claude Code on ana-mbp</h2><span class="chip s-active"><svg class="i" aria-hidden="true"><use href="#i-activity"/></svg>Active</span><button class="iconbtn" type="button" aria-label="Close" data-close><svg class="i i-20" aria-hidden="true"><use href="#i-x"/></svg></button></div>
   <div class="sheet-body">
     <p class="who"><b>Ana Ruiz</b> · Claude Code on ana-mbp · session started <time datetime="2026-12-21T09:58:00+01:00">09:58</time></p>
+    <p class="agentline">Can do code, review and writing · runs on Claude Code and Claude Code on the web</p>
     <section><h3>Now</h3>
       <dl class="facts"><dt>Project</dt><dd>acme/payments</dd><dt>Branch</dt><dd><code>feat/refunds</code></dd><dt>Activity</dt><dd>Split the refund handler</dd><dt>Run</dt><dd>Refunds split · step 3 of 5, Write tests</dd><dt>Lanes</dt><dd>QA engineer on “Write tests”</dd></dl>
     </section>
@@ -199,7 +256,8 @@
     <section><h3>Times and trust</h3>
       <dl class="facts"><dt>Last seen</dt><dd>4 s ago</dd><dt>Lease</dt><dd>renews with heartbeats; its 2 claims follow the handoff instead, until 02:00</dd><dt>Trust</dt><dd><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span></dd></dl>
     </section>
-    <div class="actions"><a class="btn quiet" href="trace.html?state=session"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg>Trace this session</a><button class="btn" type="button" data-open="dlg-end">End session…</button></div>
+        <div class="actions"><a class="btn quiet" href="trace.html?state=session"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg>Trace this session</a><button class="btn" type="button" data-open="dlg-end" data-action>End session…</button></div>
+    <p class="past-line" data-past><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>No actions while you look at <span data-past-moment>Dec 20, 17:00</span>.</span> <a href="board.html">Back to now</a></p>
   </div>
 </dialog>
 
@@ -228,7 +286,8 @@
     <div class="quote"><span class="by">Reason · <b>Ana Ruiz</b> wrote at 10:02</span><p class="text" dir="auto">refund refactor</p></div>
     <dl class="facts"><dt>Since</dt><dd>10:02 (40 min ago)</dd><dt>Until</dt><dd>02:00 (in 15 h) at the latest: it is in Ana’s handoff to you, so it follows the handoff, not her heartbeats</dd><dt>Fencing token</dt><dd>70</dd></dl>
     <section><h3>Waiting (1)</h3><ol class="queue"><li><span class="pos">1.</span><span><b>Ben Okafor</b> · Codex on ben-xps<br><span class="muted">Exclusive on <code>src/api/users.py</code>, waiting 22 min</span></span></li></ol></section>
-    <div class="actions"><a class="btn quiet" href="claims.html">Open on the claims map</a><a class="btn" href="claims.html?open=dlg-break">Break claim…</a></div>
+    <div class="actions"><a class="btn quiet" href="claims.html">Open on the claims map</a><a class="btn" href="claims.html?open=dlg-break" data-action>Break claim…</a></div>
+    <p class="past-line" data-past><svg class="i" aria-hidden="true"><use href="#i-history"/></svg><span>No actions while you look at <span data-past-moment>Dec 20, 17:00</span>.</span> <a href="board.html">Back to now</a></p>
   </div>
 </dialog>
 <script src="proto.js"></script>

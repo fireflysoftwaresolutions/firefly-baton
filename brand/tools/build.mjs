@@ -44,7 +44,7 @@ function ratio(a, b) {
 // Every state group in tokens.states, and the CSS prefix of its tokens. A
 // state never relies on color alone: it needs a label, a border or a shape,
 // and an icon no other state of its group uses.
-const PREFIX = {claims: 'claim', sessions: 'session', handoffs: 'handoff', results: 'result', sources: 'source', items: 'item', buckets: 'bucket', requests: 'request', trust: 'trust', plans: 'plan', projects: 'project', dataRequests: 'data-request'};
+const PREFIX = {claims: 'claim', sessions: 'session', handoffs: 'handoff', results: 'result', sources: 'source', items: 'item', buckets: 'bucket', requests: 'request', trust: 'trust', plans: 'plan', projects: 'project', dataRequests: 'data-request', runs: 'run', steps: 'step', marks: 'mark'};
 const BORDERS = ['solid', 'dashed', 'dotted', 'double'];
 const stateGroups = Object.entries(tokens.states).filter(([, v]) => v && typeof v === 'object' && Object.values(v).every(d => d && typeof d === 'object' && d.light && d.dark));
 const cueErrors = [];
@@ -400,6 +400,7 @@ const claimRows = [
   ['waiting', 'release/26.12', 'Ben Okafor, second in the queue', 'Granted when the holder releases'],
   ['parked', 'src/api/**', 'Parked for Ben Okafor after an accepted handoff', 'Until his next coding session in the project, at most 8 hours'],
   ['expired', 'migrations/0042_leases.py', 'Lin Park’s session on lin-desktop', 'Lease ran out at 09:12'],
+  ['possible', 'EU fee study.docx › slide 4', 'Ben Okafor holds the section that may hold this slide', 'Listed to both holders, never a conflict'],
 ];
 const sessionRows = [
   ['active', 'Ana Ruiz', 'Claude Code on ana-mbp', 'Last heartbeat 4 s ago'],
@@ -408,7 +409,7 @@ const sessionRows = [
 ];
 const statePanel = name => `<section class="theme theme-${name}" aria-labelledby="t-${name}"><h3 id="t-${name}">${name === 'light' ? 'Light theme' : 'Dark theme'}</h3>
 <h4>Claims</h4><ul class="rows">${claimRows.map(([s, path, who, when]) => `<li><span class="chip claim-${s}">${icon(tokens.states.claims[s].icon)}${tokens.states.claims[s].label}</span><code>${esc(path)}</code><span class="who">${esc(who)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
-<h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent and parked have a dashed outline, expired a dotted outline">${Object.keys(tokens.states.claims).map((s, i) => `<span class="bar bar-${s}" style="--at:${[4, 22, 40, 10, 56, 48, 30][i]}%;--len:${[44, 30, 24, 36, 28, 30, 22][i]}%"></span>`).join('')}</div>
+<h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent, parked and a possible overlap have a dashed outline, expired a dotted outline">${Object.keys(tokens.states.claims).map((s, i) => `<span class="bar bar-${s}" style="--at:${[4, 22, 40, 10, 56, 48, 30, 62][i]}%;--len:${[44, 30, 24, 36, 28, 30, 22, 26][i]}%"></span>`).join('')}</div>
 <h4>Sessions</h4><ul class="rows">${sessionRows.map(([s, who, where, when]) => `<li><span class="session session-${s}"><span class="dot" aria-hidden="true"></span>${icon(tokens.states.sessions[s].icon)}${tokens.states.sessions[s].label}</span><span class="who strong">${esc(who)}</span><span class="who">${esc(where)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
 <div class="actions"><button type="button" class="primary">Claim src/api/**</button><button type="button" class="secondary">Ask for a handoff</button><a href="#t-${name}">View journal</a></div></section>`;
 const claimCss = Object.entries(tokens.states.claims).map(([s, d]) => `.chip.claim-${s}{color:var(--claim-${s}-ink);background:var(--claim-${s}-bg);border:${d.border === 'double' ? '3px double' : `1px ${d.border}`} var(--claim-${s}-edge)}` +
@@ -427,6 +428,9 @@ const LEDGER = [
   ['plans', 'Plans'],
   ['projects', 'Project status'],
   ['dataRequests', 'Data requests'],
+  ['runs', 'Runs'],
+  ['steps', 'Run steps'],
+  ['marks', 'Result marks'],
 ];
 const chipBorder = (d, edge) => `${d.border === 'double' ? '3px double' : `1px ${d.border}`} ${edge}`;
 const ledgerPanel = name => `<section class="theme theme-${name}" aria-labelledby="l-${name}"><h3 id="l-${name}">${name === 'light' ? 'Light theme' : 'Dark theme'}</h3>
