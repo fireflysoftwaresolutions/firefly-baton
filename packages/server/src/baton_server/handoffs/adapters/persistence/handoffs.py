@@ -17,7 +17,7 @@ from typing import Any
 
 from pyfly.container import repository
 from pyfly.data.relational.sqlalchemy import Repository, Specification
-from sqlalchemy import Select, insert, literal_column, or_, select, text
+from sqlalchemy import Select, func, insert, literal_column, or_, select, text
 
 from baton_server.handoffs.adapters.persistence.models import HandoffItemModel, HandoffModel
 from baton_server.handoffs.application.ports import HandoffQuery, HandoffRepository
@@ -243,6 +243,32 @@ class SqlHandoffs(Repository[HandoffModel, tuple[uuid.UUID, uuid.UUID]], Handoff
             text("SELECT id FROM baton.baton_due_organizations() AS due (id) ORDER BY id")
         )
         return list(rows)
+
+    async def since(
+        self,
+        org_id: uuid.UUID,
+        since: dt.datetime,
+        project_ids: Collection[uuid.UUID],
+        member_id: uuid.UUID | None = None,
+    ) -> list[Handoff]:
+        """Handoffs created or decided at or after ``since`` in ``project_ids``, the member's as sender, receiving
+        member or decider when ``member_id`` is given; newest first by the later of the two times, then id."""
+        if not project_ids:
+            return []
+        latest = func.greatest(HandoffModel.created_at, func.coalesce(HandoffModel.decided_at, HandoffModel.created_at))
+        criteria: list[Any] = [
+            HandoffModel.project_id.in_(list(project_ids)),
+            or_(HandoffModel.created_at >= since, HandoffModel.decided_at >= since),
+        ]
+        if member_id is not None:
+            criteria.append(
+                or_(
+                    HandoffModel.sender_member_id == member_id,
+                    HandoffModel.receiver_member_id == member_id,
+                    HandoffModel.decided_by_member_id == member_id,
+                )
+            )
+        return await self._where(org_id, *criteria, order=(latest.desc(), HandoffModel.id.desc()))
 
     async def pending_for(
         self,

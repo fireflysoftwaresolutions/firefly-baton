@@ -12,6 +12,7 @@ from baton_server.journal.domain.entries import ChainHead, Entry
 from baton_server.journal.domain.verification import Checkpoint, StoredEntryForVerification
 from baton_server.shared.kernel.events import ChainRef
 from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.kernel.principal import Principal
 
 
 class JournalPort(Protocol):
@@ -32,7 +33,11 @@ class JournalPort(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class EntryQuery:
-    """Filters of ``listJournalEntries`` (R9.6)."""
+    """Filters of ``listJournalEntries`` (R9.6).
+
+    ``readable_projects`` limits a reader who is neither admin nor auditor: when it is not None, only entries of
+    those projects, or entries attributed to ``readable_member`` (the reader's own), are answered. None reads the
+    whole organization."""
 
     chain_id: uuid.UUID | None = None
     project_id: uuid.UUID | None = None
@@ -48,6 +53,9 @@ class EntryQuery:
     source_id: uuid.UUID | None = None
     since: dt.datetime | None = None
     until: dt.datetime | None = None
+    trust: str | None = None
+    readable_projects: frozenset[uuid.UUID] | None = None
+    readable_member: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,3 +142,74 @@ class RetentionGateway(Protocol):
         ...
 
     async def legal_hold(self, org_id: uuid.UUID) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSubject:
+    """Whose history a session is, and whether the reader may list it without a reason (live, or ended within the
+    last 24 hours, in a project the reader may see: D51)."""
+
+    member_id: uuid.UUID | None
+    listable: bool
+
+
+class HistorySubjects(Protocol):
+    """Who a history filter names, and the D51 gate that records a permitted read (identity and execution)."""
+
+    async def agent_member(self, org_id: uuid.UUID, agent_id: uuid.UUID) -> uuid.UUID | None:
+        """The member an agent acts for; None for a service account's agent or an unknown agent."""
+        ...
+
+    async def device_member(self, org_id: uuid.UUID, device_id: uuid.UUID) -> uuid.UUID | None:
+        """The member a device belongs to; None for a service account's device or an unknown device."""
+        ...
+
+    async def session_subject(self, principal: Principal, session_id: uuid.UUID) -> SessionSubject | None:
+        """The session's member and whether the caller may list it anyway; None for an unknown session."""
+        ...
+
+    async def permit_history_read(
+        self, principal: Principal, *, subject_member_id: uuid.UUID, filters: Sequence[str], reason_header: str | None
+    ) -> None:
+        """Refuse (403 ``forbidden``, 422 ``reason-required``) or record ``access.member_history_read`` in a unit of
+        its own, committed before the read answers."""
+        ...
+
+
+class Readers(Protocol):
+    """What the journal's readers may see beyond their own entries (portfolio and work)."""
+
+    async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]: ...
+
+    async def item_id(self, org_id: uuid.UUID, human_id: str) -> uuid.UUID | None:
+        """The work item a human id (``T-…``) names, or None."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class AsOf:
+    """A past moment resolved to a journal position (ADR 0036): reads answer ``position`` (with
+    ``Baton-As-Of: committed_at``), and ``head`` is the organization's head position the read saw
+    (``Baton-Journal-Position``)."""
+
+    position: int
+    committed_at: dt.datetime
+    head: int
+
+
+class PositionPort(Protocol):
+    """The journal's positions (data-model.md, "Journal positions and history tables")."""
+
+    async def commit_position(self) -> int:
+        """``baton_commit_position()``: the open writing unit's position, allocated under the live lock as its last
+        statement; a repeat answers the same position. Refused (BT003) when the unit appended no journal entry."""
+        ...
+
+    async def resolve(self, org_id: uuid.UUID, as_of: int | dt.datetime) -> AsOf:
+        """In the open ``REPEATABLE READ READ ONLY`` unit: a position or a time resolved to the position the read is
+        answered at; past the head ``as-of-in-future``, before the oldest kept position ``as-of-before-retention``."""
+        ...
+
+    async def head(self, org_id: uuid.UUID) -> int:
+        """The organization's head position: what a current read answers as its journal position."""
+        ...

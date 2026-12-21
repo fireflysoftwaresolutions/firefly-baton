@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from typing import Any
 
 from pyfly.data.relational.sqlalchemy import Base, UtcDateTime
 from sqlalchemy import BigInteger, Boolean, FetchedValue, Integer, PrimaryKeyConstraint, SmallInteger, Text, Uuid
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -57,6 +59,15 @@ class ClaimModel(Base):
     successor_claim_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     parked_from_handoff_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    enforcement: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    part_scheme: Mapped[str | None] = mapped_column(Text, nullable=True)
+    part_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    part_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dataset_namespace: Mapped[str | None] = mapped_column(Text, nullable=True)
+    dataset_name: Mapped[str | None] = mapped_column(Text(collation="C"), nullable=True)
+    partition: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ClaimPatternModel(Base):
@@ -73,3 +84,5 @@ class ClaimPatternModel(Base):
     is_literal: Mapped[bool] = mapped_column(Boolean)
     exempt_exact: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     live: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

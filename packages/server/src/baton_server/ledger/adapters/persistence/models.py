@@ -21,6 +21,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     PrimaryKeyConstraint,
+    SmallInteger,
     Text,
     Uuid,
 )
@@ -73,6 +74,9 @@ class ResultModel(Base):
         Computed("CASE WHEN kind = 'file' THEN details ->> 'content_hash' END", persisted=True),
         nullable=True,
     )
+    kind_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class CheckModel(Base):
@@ -96,6 +100,12 @@ class CheckModel(Base):
     ran_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     ran_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     ran_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kind: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    kind_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
+    independent: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ApprovalModel(Base):
@@ -121,6 +131,9 @@ class ApprovalModel(Base):
     approver_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     approver_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     approver_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_result_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class TraceEdgeModel(Base):
@@ -138,6 +151,8 @@ class TraceEdgeModel(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     entry_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ActiveIntervalModel(Base):
@@ -155,3 +170,60 @@ class ActiveIntervalModel(Base):
     step_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     period: Mapped[Range[dt.datetime]] = mapped_column(TSTZRANGE)
     last_event_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+
+
+class FindingModel(Base):
+    __tablename__ = "findings"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "result_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    result_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    statement_text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    confidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic: Mapped[str | None] = mapped_column(Text, nullable=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class CitationModel(Base):
+    __tablename__ = "citations"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    finding_result_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    ordinal: Mapped[int] = mapped_column(SmallInteger)
+    target_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_key: Mapped[str] = mapped_column(Text(collation="C"))
+    doi: Mapped[str | None] = mapped_column(Text, nullable=True)
+    target_result_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    part: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    client_retrieved_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    etag: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_modified: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exact_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    prefix_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    suffix_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    quote_sha256: Mapped[bytes] = mapped_column(LargeBinary)
+    archive_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_archive_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    latest_outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latest_check_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    latest_checked_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class CheckCitationOutcomeModel(Base):
+    __tablename__ = "check_citation_outcomes"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "check_id", "citation_id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    check_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    citation_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    outcome: Mapped[str] = mapped_column(Text)
+    observed_sha256: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    http_status: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

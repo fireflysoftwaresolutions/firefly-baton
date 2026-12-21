@@ -101,7 +101,30 @@ REFERENCE_EXCEPTIONS = {
     ("checks", "ran_by_on_behalf_member_id"),
     ("results", "service_account_id"),
     ("results", "on_behalf_member_id"),
+    ("initiative_sections", "updated_by_agent_id"),
+    ("initiative_sections", "updated_by_device_id"),
+    ("initiative_sections", "updated_by_session_id"),
+    ("initiative_sections", "updated_by_lane_id"),
+    ("initiative_sections", "updated_by_service_account_id"),
+    ("initiative_sections", "updated_by_on_behalf_member_id"),
+    ("document_aliases", "reported_by_agent_id"),
+    ("document_aliases", "reported_by_device_id"),
+    ("document_aliases", "reported_by_session_id"),
+    ("document_aliases", "reported_by_lane_id"),
+    ("document_aliases", "reported_by_service_account_id"),
+    ("document_aliases", "reported_by_on_behalf_member_id"),
+    ("corpus_entries", "added_by_agent_id"),
+    ("corpus_entries", "added_by_device_id"),
+    ("corpus_entries", "added_by_session_id"),
+    ("corpus_entries", "added_by_lane_id"),
+    ("corpus_entries", "added_by_service_account_id"),
+    ("corpus_entries", "added_by_on_behalf_member_id"),
+    # transactions, not rows: an entry names its transaction, whose position row retention prunes (ADR 0036)
+    ("journal_entries", "txn_id"),
+    ("journal_transactions", "txn_id"),
 }
+"""History tables (``<table>_history``) copy their table's columns without its constraints: an old version keeps
+the ids it had, even of rows retention removed since (ADR 0036), so their references are not listed here."""
 
 DEFINER_FUNCTIONS = {
     ("baton_resolve_token", "baton_resolver"),
@@ -119,6 +142,9 @@ DEFINER_FUNCTIONS = {
     ("baton_journal_ensure_partitions", "baton_owner"),
     ("baton_journal_apply_retention", "baton_owner"),
     ("baton_journal_drop_empty_partitions", "baton_owner"),
+    ("baton_commit_position", "baton_owner"),
+    ("baton_history_copy", "baton_owner"),
+    ("baton_erase_member_history", "baton_owner"),
 }
 
 JOURNAL_TABLES = ("journal_chains", "journal_heads", "journal_entries", "journal_paths", "journal_checkpoints")
@@ -158,9 +184,10 @@ async def test_every_tenant_table_has_the_forced_tenant_policy(baton: Any) -> No
             assert row["relforcerowsecurity"], f"{row['relname']}: RLS is not forced, so the owner skips it"
             found = await policy(connection, row["oid"], "tenant_isolation")
             assert found is not None, f"{row['relname']} has no tenant_isolation policy"
-            expected = ORGANIZATION_PREDICATE if row["relname"] == "organizations" else TENANT_PREDICATE
+            keyed_by_id = row["relname"] in ("organizations", "organizations_history")
+            expected = ORGANIZATION_PREDICATE if keyed_by_id else TENANT_PREDICATE
             assert (found["using_expr"], found["check_expr"]) == (expected, expected), row["relname"]
-            assert row["has_org"] or row["relname"] == "organizations"
+            assert row["has_org"] or keyed_by_id
 
 
 async def test_lookup_roles_read_through_select_only_policies(baton: Any) -> None:
@@ -294,7 +321,7 @@ async def test_every_reference_has_a_foreign_key_unless_listed(baton: Any) -> No
               JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname = 'baton' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
                AND a.attnum > 0 AND NOT a.attisdropped AND a.atttypid = 'uuid'::regtype
-               AND a.attname LIKE '%\\_id' AND a.attname <> 'org_id'
+               AND a.attname LIKE '%\\_id' AND a.attname <> 'org_id' AND c.relname NOT LIKE '%\\_history'
                AND NOT EXISTS (SELECT 1 FROM pg_constraint k
                                 WHERE k.conrelid = c.oid AND k.contype = 'f' AND a.attnum = ANY (k.conkey))
             """

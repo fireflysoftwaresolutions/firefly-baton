@@ -56,6 +56,8 @@ class RequestModel(Base):
         Uuid, Computed("coalesce(to_member_id, to_team_id, to_agent_id)", persisted=True)
     )
     """The one addressee (a member, team or agent id), which requests_addressee_ix lists."""
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class InboxItemModel(Base):

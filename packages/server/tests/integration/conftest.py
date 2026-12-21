@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import os
 import secrets
 import subprocess
@@ -126,9 +127,18 @@ class BatonDatabase:
 
     @contextlib.asynccontextmanager
     async def transaction(
-        self, role: str, org_id: uuid.UUID | None = None, *, member_id: uuid.UUID | None = None
+        self,
+        role: str,
+        org_id: uuid.UUID | None = None,
+        *,
+        member_id: uuid.UUID | None = None,
+        journaled: bool = True,
     ) -> AsyncIterator[asyncpg.Connection]:
-        """A transaction as ``role`` with ``baton.org_id`` set as the unit of work sets it (or left unset)."""
+        """A transaction as ``role`` with ``baton.org_id`` set as the unit of work sets it (or left unset).
+
+        A transaction of an organization that wrote state ends as a command does: with its journal entry and its
+        journal position (:func:`journal_unit`), unless it has them already or ``journaled`` is false.
+        """
         async with self.connect(role) as connection, connection.transaction():
             if org_id is not None:
                 await connection.execute(
@@ -137,9 +147,62 @@ class BatonDatabase:
                     "" if member_id is None else str(member_id),
                 )
             yield connection
+            if org_id is not None and journaled:
+                await journal_unit(connection, org_id)
 
     def run(self, coroutine: Any) -> Any:
         return asyncio.run(coroutine)
+
+
+UNPOSITIONED_WRITE = (
+    "SELECT txid_current_if_assigned() IS NOT NULL AND nullif(current_setting('baton.position', true), '') IS NULL"
+)
+UNIT_JOURNALED = (
+    "SELECT EXISTS (SELECT 1 FROM baton.journal_entries e WHERE e.org_id = $1 AND e.txn_id = baton.baton_txn() "
+    "AND e.recorded_at = now())"
+)
+FIXTURE_CHAIN = (
+    "INSERT INTO baton.journal_chains (org_id, id, kind) VALUES ($1, $2, 'organization') "
+    "ON CONFLICT (org_id) WHERE kind = 'organization' DO NOTHING"
+)
+FIXTURE_ENTRY = (
+    "INSERT INTO baton.journal_entries (org_id, chain_id, seq, recorded_at, id, type, subject_type, subject_id, "
+    "trust, payload, prev_hash, hash) VALUES ($1, $2, $3, now(), $4, 'fixture.state_written', 'organization', "
+    "$7, 'system', '{}'::jsonb, $5, $6)"
+)
+
+
+async def fixture_entry(connection: Any, org_id: uuid.UUID) -> bool:
+    """Give a transaction that wrote state without a journal entry the entry a command would have appended: one
+    fixture entry in the organization's chain. True when the transaction now needs its position (it wrote state);
+    False when it wrote nothing, has its position already, or failed inside the block (as a test expected)."""
+    try:
+        if not await connection.fetchval(UNPOSITIONED_WRITE):
+            return False
+    except asyncpg.InFailedSQLTransactionError:
+        return False
+    await connection.execute("SELECT set_config('baton.org_id', $1, true)", str(org_id))
+    if await connection.fetchval(UNIT_JOURNALED, org_id):  # the test appended its own entries
+        return True
+    await connection.execute(FIXTURE_CHAIN, org_id, uuid.uuid4())
+    chain_id = await connection.fetchval(
+        "SELECT id FROM baton.journal_chains WHERE org_id = $1 AND kind = 'organization'", org_id
+    )
+    head = await connection.fetchrow("SELECT seq, hash FROM baton.baton_journal_lock_head($1)", chain_id)
+    assert head is not None, "the organization's chain has a head"
+    seq = int(head["seq"]) + 1
+    entry_hash = hashlib.sha256(f"fixture:{org_id}:{seq}".encode()).digest()
+    await connection.execute(FIXTURE_ENTRY, org_id, chain_id, seq, uuid.uuid4(), head["hash"], entry_hash, str(org_id))
+    return True
+
+
+async def journal_unit(connection: asyncpg.Connection, org_id: uuid.UUID) -> int | None:
+    """End a transaction that wrote state as a command ends: its journal entry (:func:`fixture_entry`), then
+    ``baton_commit_position()`` (ADR 0036). Fixtures write rows directly, where the server's commands append their
+    own entries; without this every such commit fails with BT004. The position, or None when none was needed."""
+    if not await fixture_entry(connection, org_id):
+        return None
+    return int(await connection.fetchval("SELECT baton.baton_commit_position()") or 0)
 
 
 def prepare_database(cluster: Cluster, prefix: str) -> BatonDatabase:

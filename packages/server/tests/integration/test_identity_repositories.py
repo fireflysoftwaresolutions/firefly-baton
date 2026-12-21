@@ -121,12 +121,15 @@ def test_the_context_binds_every_identity_port_to_its_repository(identity: Appli
 
 async def test_an_organization_maps_its_surfaces_and_checks_its_version(identity: Any, organization: Any) -> None:
     organizations = SqlOrganizations()
-    org = await in_unit(settings(organization), lambda: organizations.get(organization.id))
+    found = await in_unit(settings(organization), lambda: organizations.get(organization.id))
+    assert found is not None
+    org = found
     assert org.surfaces == {Surface.CLAUDE_CONNECTORS: False, Surface.CHATGPT_APP: False, Surface.API_TOKENS: False}
     org.surfaces[Surface.CHATGPT_APP] = True
     org.version = 2
     await in_unit(settings(organization), lambda: organizations.save(org, 1))
     reread = await in_unit(settings(organization), lambda: organizations.get(organization.id))
+    assert reread is not None
     assert (reread.surfaces[Surface.CHATGPT_APP], reread.version) == (True, 2)
     with pytest.raises(StaleVersion):
         await in_unit(settings(organization), lambda: organizations.save(org, 1))
@@ -406,6 +409,7 @@ async def test_a_token_resolves_before_the_organization_is_known_and_a_family_is
         settings(organization),
         lambda: tokens.revoke_family(organization.id, first.id, T0, RevocationReason.COMPROMISED),
     )
+    assert resolved is not None
     assert (resolved.org_id, resolved.token_id, resolved.kind) == (organization.id, second.id, TokenKind.DEVICE)
     assert sorted(token.id for token in revoked) == sorted([first.id, second.id])
     assert all(token.revoked_reason is RevocationReason.COMPROMISED for token in revoked)
@@ -423,6 +427,7 @@ async def test_a_token_use_is_recorded_at_most_once_a_minute(identity: Any, orga
             lambda at=at: tokens.record_use(organization.id, token.id, at, at + dt.timedelta(days=30)),
         )
     found = await in_unit(settings(organization), lambda: tokens.get(organization.id, token.id))
+    assert found is not None
     assert found.last_used_at == T0 + dt.timedelta(seconds=90)
     assert found.expires_at == T0 + dt.timedelta(seconds=90, days=30)
 
@@ -437,6 +442,7 @@ async def test_a_recorded_use_never_moves_a_device_token_past_ninety_days_from_i
     capped = T0 + dt.timedelta(hours=2160)  # what Token.touch writes: the slide stops at the kind's lifetime
     await in_unit(settings(organization), lambda: tokens.record_use(organization.id, token.id, used, capped))
     found = await in_unit(settings(organization), lambda: tokens.get(organization.id, token.id))
+    assert found is not None
     assert (found.last_used_at, found.expires_at) == (used, capped)
     later = used + dt.timedelta(minutes=5)
     with pytest.raises(DataIntegrityException, match="tokens_check6"):  # sliding goes on only by rotation
@@ -522,6 +528,7 @@ async def test_a_console_session_resolves_from_its_cookie_and_ends_with_its_memb
     found = await in_unit(settings(organization), lambda: store.get(organization.id, console.id))
     assert resolved == (organization.id, console.id)
     assert ended == [console.id]
+    assert found is not None
     assert found.ended_at == T0
 
 

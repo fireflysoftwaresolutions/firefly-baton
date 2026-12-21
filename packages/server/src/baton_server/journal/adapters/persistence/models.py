@@ -95,6 +95,7 @@ class JournalEntryModel(Base):
     outage: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     prev_hash: Mapped[bytes] = mapped_column(LargeBinary)
     hash: Mapped[bytes] = mapped_column(LargeBinary)
+    txn_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, server_default=FetchedValue())
 
 
 class JournalPathModel(Base):
@@ -135,3 +136,15 @@ class JournalCheckpointModel(Base):
     signature: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     sink_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     sink_written_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class JournalTransactionModel(Base):
+    """One row per writing transaction (ADR 0036): written only by ``baton_commit_position()``."""
+
+    __tablename__ = "journal_transactions"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "position"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    position: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    txn_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    committed_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())

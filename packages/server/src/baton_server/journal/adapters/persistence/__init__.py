@@ -13,5 +13,13 @@ from baton_server.journal.adapters.persistence.journal import (
     RetentionRepository,
     TextRepository,
 )
+from baton_server.journal.adapters.persistence.positions import SqlPositions
 
-__all__ = ["ChainRepository", "CheckpointRepository", "JournalRepository", "RetentionRepository", "TextRepository"]
+__all__ = [
+    "ChainRepository",
+    "CheckpointRepository",
+    "JournalRepository",
+    "RetentionRepository",
+    "SqlPositions",
+    "TextRepository",
+]

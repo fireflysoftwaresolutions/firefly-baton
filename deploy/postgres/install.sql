@@ -69,4 +69,7 @@ ALTER ROLE baton_readonly SET search_path = baton, extensions, pg_catalog, pg_te
 ALTER ROLE baton_app SET statement_timeout = '5s';
 ALTER ROLE baton_app SET lock_timeout = '2s';
 ALTER ROLE baton_app SET idle_in_transaction_session_timeout = '10s';
+-- A writing transaction gets its journal position within 30 seconds of its start (ADR 0036): PostgreSQL 17 ends any
+-- transaction of the runtime role that runs longer. Read-only jobs that need more lift it with SET LOCAL.
+ALTER ROLE baton_app SET transaction_timeout = '30s';
 ALTER ROLE baton_readonly SET default_transaction_read_only = on;

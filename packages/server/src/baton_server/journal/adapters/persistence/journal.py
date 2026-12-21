@@ -7,7 +7,8 @@ functions (``baton_journal_lock_head``, ``baton_journal_record_sink``), and rete
 
 One write path per table: entries, their texts and paths are inserted by :meth:`JournalRepository.append` only, in
 sequence order, so the chain guard (a trigger) moves each head; texts written on their own go through
-:meth:`TextRepository.add`.
+:meth:`TextRepository.add`. An append also makes ``baton_commit_position()`` the unit's last statement but its live
+events (shared.persistence.positions.journaled), so every unit that journals gets its journal position (ADR 0036).
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ from baton_server.shared.kernel.events import ChainKind, ChainRef
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import journaled
 
 WALK_PAGE = 1000
 """Entries read per round trip when a verification or an export walks a chain."""
@@ -261,6 +263,8 @@ class JournalRepository(Repository[JournalChainModel, tuple[uuid.UUID, uuid.UUID
 
     async def append(self, entries: Sequence[Entry]) -> None:
         session = self._require_session()
+        if entries:
+            journaled(session)
         for entry in sorted(entries, key=lambda item: (str(item.chain_id), item.seq)):
             for stored in entry.texts:
                 await session.execute(insert(TextModel).values(_text_row(entry.org_id, stored)))
@@ -498,8 +502,13 @@ class RetentionRepository(Repository[JournalHeadModel, tuple[uuid.UUID, uuid.UUI
         """Remove the longest prefix whose entries are all older than ``before`` (time is not monotonic in
         sequence across concurrent appends, so the prefix ends before the first newer entry)."""
         session = self._require_session()
+        # A prefix of a long chain may take longer than the 30 seconds a writing transaction may run; retention
+        # changes no tracked state and takes no position, so it lifts the transaction cap for its own transaction.
         await session.execute(
-            text("SELECT set_config('statement_timeout', :timeout, true)"), {"timeout": RETENTION_STATEMENT_TIMEOUT}
+            text(
+                "SELECT set_config('statement_timeout', :timeout, true), set_config('transaction_timeout', '0', true)"
+            ),
+            {"timeout": RETENTION_STATEMENT_TIMEOUT},
         )
         first_newer = (
             select(func.min(JournalEntryModel.seq))

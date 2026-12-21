@@ -186,6 +186,8 @@ def _item(row: WorkItemModel, labels: frozenset[uuid.UUID], texts: Mapping[uuid.
         created_by_member_id=row.created_by_member_id,
         imported=row.imported,
         version=row.version,
+        template_ref=row.template_ref,
+        fields=dict(row.fields or {}),
     )
 
 
@@ -226,7 +228,62 @@ def _item_values(item: WorkItem) -> dict[str, Any]:
         "created_by_member_id": item.created_by_member_id,
         "updated_at": item.updated_at,
         "imported": item.imported,
+        "template_ref": item.template_ref,
+        "fields": dict(item.fields),
     }
+
+
+def _item_criteria(root: Any, org_id: uuid.UUID, query: ItemQuery) -> list[Any]:
+    """The filters of ``listItems``: items of the visible projects, and items of the visible initiatives that have
+    no project, narrowed by every filter the query names."""
+    projects, initiatives = list(query.visible_projects), list(query.visible_initiatives)
+    visible: list[Any] = []
+    if projects:
+        visible.append(root.project_id.in_(projects))
+    if initiatives:
+        visible.append(and_(root.project_id.is_(None), root.initiative_id.in_(initiatives)))
+    criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
+    for name in ("project_id", "initiative_id", "assignee_member_id", "parent_id", "linked_branch"):
+        value = getattr(query, name)
+        if value is not None:
+            criteria.append(getattr(root, name) == value)
+    for name in ("state", "bucket", "type"):
+        value = getattr(query, name)
+        if value is not None:
+            criteria.append(getattr(root, name) == value.value)
+    if query.open is not None:
+        criteria.append(is_open(root.state) if query.open else ~is_open(root.state))
+    if query.label_id is not None:
+        criteria.append(
+            exists().where(
+                WorkItemLabelModel.org_id == root.org_id,
+                WorkItemLabelModel.item_id == root.id,
+                WorkItemLabelModel.label_id == query.label_id,
+            )
+        )
+    if query.blocked is not None:
+        blocker = aliased(WorkItemModel, name="blocker")
+        open_blocker = exists().where(
+            WorkItemDependencyModel.org_id == root.org_id,
+            WorkItemDependencyModel.blocked_id == root.id,
+            blocker.org_id == WorkItemDependencyModel.org_id,
+            blocker.id == WorkItemDependencyModel.blocker_id,
+            is_open(blocker.state),
+        )
+        criteria.append(open_blocker if query.blocked else ~open_blocker)
+    if query.overdue_before is not None:
+        criteria += [root.due_date < query.overdue_before, is_open(root.state)]
+    if query.text:
+        pattern = _contains(query.text)
+        criteria.append(
+            or_(
+                func.lower(root.title).like(pattern, escape="\\"),
+                func.lower(root.human_id).like(pattern, escape="\\"),
+            )
+        )
+    if query.template_ref is not None:
+        criteria.append(root.template_ref == query.template_ref)
+    return criteria
 
 
 ITEM_ORDERS = {
@@ -337,65 +394,29 @@ class SqlWorkItems(Repository[WorkItemModel, tuple[uuid.UUID, uuid.UUID]], WorkI
         await self._replace_labels(item)
 
     async def list(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest) -> Page[WorkItem]:
-        """``listItems`` in the order ``query.sort`` names: items of the visible projects, and items of the
-        visible initiatives that have no project."""
+        """``listItems`` in the order ``query.sort`` names (the filters of :func:`_item_criteria`)."""
         order = ITEM_ORDERS[query.sort]
         keys = properties_of(order)
         after = position(page, WorkItemModel, org_id=org_id, sort_property=keys)
-        projects, initiatives = list(query.visible_projects), list(query.visible_initiatives)
-        if not projects and not initiatives:
+        if not query.visible_projects and not query.visible_initiatives:
             return Page([], None)
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            visible: list[Any] = []
-            if projects:
-                visible.append(root.project_id.in_(projects))
-            if initiatives:
-                visible.append(and_(root.project_id.is_(None), root.initiative_id.in_(initiatives)))
-            criteria: list[Any] = [root.org_id == org_id, or_(*visible)]
-            for name in ("project_id", "initiative_id", "assignee_member_id", "parent_id", "linked_branch"):
-                value = getattr(query, name)
-                if value is not None:
-                    criteria.append(getattr(root, name) == value)
-            for name in ("state", "bucket", "type"):
-                value = getattr(query, name)
-                if value is not None:
-                    criteria.append(getattr(root, name) == value.value)
-            if query.open is not None:
-                criteria.append(is_open(root.state) if query.open else ~is_open(root.state))
-            if query.label_id is not None:
-                criteria.append(
-                    exists().where(
-                        WorkItemLabelModel.org_id == root.org_id,
-                        WorkItemLabelModel.item_id == root.id,
-                        WorkItemLabelModel.label_id == query.label_id,
-                    )
-                )
-            if query.blocked is not None:
-                blocker = aliased(WorkItemModel, name="blocker")
-                open_blocker = exists().where(
-                    WorkItemDependencyModel.org_id == root.org_id,
-                    WorkItemDependencyModel.blocked_id == root.id,
-                    blocker.org_id == WorkItemDependencyModel.org_id,
-                    blocker.id == WorkItemDependencyModel.blocker_id,
-                    is_open(blocker.state),
-                )
-                criteria.append(open_blocker if query.blocked else ~open_blocker)
-            if query.overdue_before is not None:
-                criteria += [root.due_date < query.overdue_before, is_open(root.state)]
-            if query.text:
-                pattern = _contains(query.text)
-                criteria.append(
-                    or_(
-                        func.lower(root.title).like(pattern, escape="\\"),
-                        func.lower(root.human_id).like(pattern, escape="\\"),
-                    )
-                )
-            return statement.where(*criteria)
+            return statement.where(*_item_criteria(root, org_id, query))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         items = {item.id: item for item in await self._items(org_id, window.items)}
         return page_of(window, lambda row: items[row.id], sort_property=keys)
+
+    async def count_matching(self, org_id: uuid.UUID, query: ItemQuery) -> int:
+        """Every item the query matches across pages (``listItems``' total with a template or type filter, read on
+        ``work_items_template_ix`` or ``work_items_type_ix``)."""
+        if not query.visible_projects and not query.visible_initiatives:
+            return 0
+        counted = await self._require_session().scalar(
+            select(func.count()).select_from(WorkItemModel).where(*_item_criteria(WorkItemModel, org_id, query))
+        )
+        return int(counted or 0)
 
     async def children(self, org_id: uuid.UUID, parent_id: uuid.UUID, page: PageRequest) -> Page[WorkItem]:
         """Direct children by ``(created_at, id)`` (``listChildren``; ``work_items_parent_ix``)."""
@@ -785,6 +806,12 @@ class SqlPlans(Repository[PlanModel, tuple[uuid.UUID, uuid.UUID]], PlanRepositor
     async def get_by_human_id(self, org_id: uuid.UUID, human_id: str) -> Plan | None:
         found = await self._where(org_id, PlanModel.human_id == human_id)
         return found[0] if found else None
+
+    async def get_imported_by_path(self, org_id: uuid.UUID, path: str) -> Plan | None:
+        """The imported plan or doc whose ``path_hint`` is ``path`` (``plans_imported_path_ix``); the oldest when
+        more than one was imported from the same path."""
+        found = await self._where(org_id, PlanModel.imported.is_(True), PlanModel.path_hint == path)
+        return min(found, key=lambda plan: (plan.created_at, plan.id)) if found else None
 
     async def many_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, Plan]:
         """The plans of these human ids that exist, with their current body (``plans_human_uq``)."""

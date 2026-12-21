@@ -72,6 +72,10 @@ class WorkItemModel(Base):
 
     # A sort key the due order uses (x-baton-sort), never stored: items without a due date last.
     due_key: Mapped[dt.date] = column_property(func.coalesce(due_date, dt.date(9999, 12, 31)))
+    template_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fields: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class WorkItemDependencyModel(Base):
@@ -83,6 +87,8 @@ class WorkItemDependencyModel(Base):
     blocked_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     created_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class LabelModel(Base):
@@ -97,6 +103,8 @@ class LabelModel(Base):
 
     # The key the list orders by and the unique index compares (labels_name_uq on lower(name)), never stored.
     name_key: Mapped[str] = column_property(func.lower(name))
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class WorkItemLabelModel(Base):
@@ -106,6 +114,8 @@ class WorkItemLabelModel(Base):
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     item_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     label_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class CommentModel(Base):
@@ -129,6 +139,8 @@ class CommentModel(Base):
     service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class WatcherModel(Base):
@@ -139,6 +151,8 @@ class WatcherModel(Base):
     item_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     member_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class PlanModel(Base):
@@ -163,6 +177,8 @@ class PlanModel(Base):
     imported: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     updated_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class PlanRevisionModel(Base):
@@ -187,6 +203,8 @@ class PlanRevisionModel(Base):
     service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class PlanAnchorModel(Base):
@@ -199,3 +217,5 @@ class PlanAnchorModel(Base):
     heading: Mapped[str | None] = mapped_column(Text, nullable=True)
     first_version: Mapped[int] = mapped_column(Integer)
     last_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

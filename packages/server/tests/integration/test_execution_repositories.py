@@ -192,6 +192,8 @@ async def test_a_session_save_checks_its_version(execution: Any, organization: A
     await in_unit(settings(organization), lambda: sessions.add(session))
     first = await in_unit(settings(organization), lambda: sessions.get(organization.id, session.id))
     second = await in_unit(settings(organization), lambda: sessions.get(organization.id, session.id))
+    assert first is not None
+    assert second is not None
     first.branch = "feat/x"
     await in_unit(settings(organization), lambda: sessions.save(first))
     second.branch = "feat/y"
@@ -199,6 +201,7 @@ async def test_a_session_save_checks_its_version(execution: Any, organization: A
         await in_unit(settings(organization), lambda: sessions.save(second))
     assert raised.value.current_version == 2
     reloaded = await in_unit(settings(organization), lambda: sessions.get(organization.id, session.id))
+    assert reloaded is not None
     assert (reloaded.branch, reloaded.version) == ("feat/x", 2)
 
 
@@ -216,6 +219,7 @@ async def test_a_heartbeat_and_a_lease_extension_never_shorten_the_lease(executi
     )
     reloaded = await in_unit(settings(organization), lambda: sessions.get(organization.id, session.id))
     assert extended == kept == T0 + dt.timedelta(minutes=30)
+    assert reloaded is not None
     assert reloaded.last_heartbeat_at == T0 + dt.timedelta(minutes=1)
     assert reloaded.lease_end == T0 + dt.timedelta(minutes=30)
 
@@ -227,6 +231,7 @@ async def test_ending_a_session_caps_its_lease_and_ends_it(execution: Any, organ
     end = T0 + dt.timedelta(minutes=3)
     await in_unit(settings(organization), lambda: sessions.end(organization.id, session.id, end))
     reloaded = await in_unit(settings(organization), lambda: sessions.get(organization.id, session.id))
+    assert reloaded is not None
     assert (reloaded.state, reloaded.lease_end, reloaded.ended_at) == (SessionState.ENDED, end, end)
     assert await in_unit(settings(organization), lambda: sessions.active(organization.id, session.id)) is False
     live = await in_unit(
@@ -424,6 +429,8 @@ async def test_a_step_needs_approval_when_a_decision_names_it_and_is_approved_wh
     await in_unit(settings(organization), lambda: decisions.save(decision, 1))
     approved = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
     reread = await in_unit(settings(organization), lambda: decisions.get(organization.id, decision.id))
+    assert pending is not None
+    assert approved is not None
     assert [(s.needs_approval, s.approved) for s in pending.steps] == [(False, False), (False, False), (True, False)]
     assert waiting == 1
     assert [(s.needs_approval, s.approved) for s in approved.steps][2] == (True, True)

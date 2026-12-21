@@ -86,6 +86,7 @@ async def test_a_job_is_locked_reported_and_listed_newest_first(store: Any, orga
 
     locked = await in_unit(settings(organization), report_under_lock)
     reread = await in_unit(settings(organization), lambda: imports.get(organization.id, second.id))
+    assert reread is not None
     assert (locked.identity_map, reread.report) == (
         {"ana@mbp": {"member": str(organization.member_id)}},
         {"created": 3},

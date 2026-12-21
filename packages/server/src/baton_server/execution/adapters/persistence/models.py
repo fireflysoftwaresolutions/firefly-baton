@@ -20,6 +20,7 @@ from sqlalchemy import (
     Boolean,
     FetchedValue,
     Integer,
+    LargeBinary,
     Numeric,
     PrimaryKeyConstraint,
     Text,
@@ -63,6 +64,8 @@ class SessionModel(Base):
     forked_from_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     client_seq_high: Mapped[int] = mapped_column(BigInteger, server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class LaneModel(Base):
@@ -80,6 +83,8 @@ class LaneModel(Base):
     started_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class StatusBlockModel(Base):
@@ -92,6 +97,8 @@ class StatusBlockModel(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     posted_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class SessionLogLineModel(Base):
@@ -110,6 +117,8 @@ class SessionLogLineModel(Base):
     commits: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=FetchedValue())
     at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
     imported: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ActivityModel(Base):
@@ -127,6 +136,8 @@ class ActivityModel(Base):
     started_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     paused_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     ended_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ProgressRunModel(Base):
@@ -148,6 +159,12 @@ class ProgressRunModel(Base):
     end_reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     actual_active_minutes: Mapped[Decimal | None] = mapped_column(Numeric(10, 1), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    playbook_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    playbook_digest: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    item_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    inputs: Mapped[Any] = mapped_column(JSONB, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class RunStepModel(Base):
@@ -173,6 +190,14 @@ class RunStepModel(Base):
     closed_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     active_minutes: Mapped[Decimal | None] = mapped_column(Numeric(10, 1), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    definition_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    instance: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    performer: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    optional: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
+    outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class StepDependencyModel(Base):
@@ -182,6 +207,8 @@ class StepDependencyModel(Base):
     org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     step_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     depends_on: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class DecisionModel(Base):
@@ -207,6 +234,8 @@ class DecisionModel(Base):
     asked_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class RunMessageModel(Base):
@@ -226,6 +255,8 @@ class RunMessageModel(Base):
     text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     acknowledged_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ClientEventModel(Base):
@@ -236,4 +267,35 @@ class ClientEventModel(Base):
     session_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     client_seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class RunStepCheckpointModel(Base):
+    __tablename__ = "run_step_checkpoints"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    step_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    activity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    cause: Mapped[str] = mapped_column(Text)
+    note_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    result_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), server_default=FetchedValue())
+    claim_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(Uuid), server_default=FetchedValue())
+    session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    recorded_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class WatchClientEventModel(Base):
+    """baton watch idempotency by device and client_seq (ADR 0039)."""
+
+    __tablename__ = "watch_client_events"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "device_id", "client_seq"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    client_seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     received_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

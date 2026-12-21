@@ -29,6 +29,13 @@ class SourceModel(Base):
     normalized_url: Mapped[str] = mapped_column(Text)
     display_url: Mapped[str] = mapped_column(Text)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    provider: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    path_case: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
+    base_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    base_source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    corpus_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ProjectModel(Base):
@@ -54,6 +61,8 @@ class ProjectModel(Base):
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     archived_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class SourceBindingModel(Base):
@@ -68,6 +77,8 @@ class SourceBindingModel(Base):
     prefix_range: Mapped[Any] = mapped_column(TextRange())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     unbound_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ProjectGrantModel(Base):
@@ -80,6 +91,8 @@ class ProjectGrantModel(Base):
     role: Mapped[str] = mapped_column(Text)
     granted_by: Mapped[uuid.UUID] = mapped_column(Uuid)
     granted_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class NoteSectionModel(Base):
@@ -101,6 +114,10 @@ class NoteSectionModel(Base):
     updated_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     updated_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     updated_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class InitiativeModel(Base):
@@ -119,6 +136,8 @@ class InitiativeModel(Base):
     imported: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class InitiativeProjectModel(Base):
@@ -134,6 +153,8 @@ class InitiativeProjectModel(Base):
     joined_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     left_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class InitiativeContractModel(Base):
@@ -150,6 +171,8 @@ class InitiativeContractModel(Base):
     description_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class InitiativeRiskModel(Base):
@@ -166,6 +189,8 @@ class InitiativeRiskModel(Base):
     mitigation_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class PolicyModel(Base):
@@ -188,6 +213,8 @@ class PolicyModel(Base):
     created_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class DeliveryPolicyModel(Base):
@@ -203,3 +230,80 @@ class DeliveryPolicyModel(Base):
     reason_text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     imported: Mapped[bool] = mapped_column(Boolean, server_default=FetchedValue())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class InitiativeSectionModel(Base):
+    __tablename__ = "initiative_sections"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "initiative_id", "section"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    initiative_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    section: Mapped[str] = mapped_column(Text, primary_key=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    updated_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    updated_by_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    updated_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class DocumentAliasModel(Base):
+    __tablename__ = "document_aliases"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    uri_key: Mapped[str] = mapped_column(Text(collation="C"))
+    provider_id: Mapped[str] = mapped_column(Text)
+    reported_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    reported_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reported_by_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reported_by_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reported_by_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reported_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reported_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reported_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reported_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class CorpusEntryModel(Base):
+    __tablename__ = "corpus_entries"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "id"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    source_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    title: Mapped[str] = mapped_column(Text)
+    client_retrieved_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    added_in_version: Mapped[int] = mapped_column(Integer)
+    removed_in_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    added_by_member_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    added_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    added_by_agent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    added_by_device_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    added_by_device_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    added_by_session_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    added_by_lane_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    added_by_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    added_by_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    added_by_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

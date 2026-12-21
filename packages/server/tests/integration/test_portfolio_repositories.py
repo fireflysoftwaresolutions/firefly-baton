@@ -290,12 +290,16 @@ async def test_policy_versions_list_newest_first_and_a_taken_version_is_stale(
         lambda: policies.versions(organization.id, organization.project_id, PageRequest.of(2, first.next_cursor)),
     )
     defaults = await in_unit(settings(organization), lambda: policies.current(organization.id, None))
-    assert (current.version, current.created_by) == (4, creator)
+    assert current is not None
+    stored_current = current
+    assert (stored_current.version, stored_current.created_by) == (4, creator)
     assert [v.version for v in [*first.items, *rest.items]] == [4, 3, 2]
     assert defaults is None
     with pytest.raises(StaleVersion):
         # another writer's version 4, under its own id: the version is taken
-        await in_unit(settings(organization), lambda: policies.add(dataclasses.replace(current, id=uuid.uuid4())))
+        await in_unit(
+            settings(organization), lambda: policies.add(dataclasses.replace(stored_current, id=uuid.uuid4()))
+        )
 
 
 async def test_a_delivery_policy_reads_back_with_the_digest_of_its_document(portfolio: Any, organization: Any) -> None:
@@ -364,15 +368,19 @@ async def test_initiatives_follow_their_live_member_projects_and_list_by_name(
         settings(organization),
         lambda: initiatives.list(organization.id, InitiativeQuery(frozenset({uuid.uuid4()})), PageRequest(limit=10)),
     )
-    stream = await in_unit(
+    found_stream = await in_unit(
         settings(organization), lambda: initiatives.workstream(organization.id, made[1].id, organization.project_id)
     )
+    assert found_stream is not None
+    stream = found_stream
     stream.left_at, stream.version = T0 + dt.timedelta(days=2), 2
     await in_unit(settings(organization), lambda: initiatives.save_workstream(stream, based_on=1))
     of_project = await in_unit(
         settings(organization), lambda: initiatives.initiatives_of_project(organization.id, organization.project_id)
     )
     assert [i.name for i in listed.items] == ["Atlas", "Billing"]
-    assert listed.items[1].goal.text == "g0"
+    goal = listed.items[1].goal
+    assert goal is not None
+    assert goal.text == "g0"
     assert list(invisible.items) == []
     assert of_project == [made[0].id]

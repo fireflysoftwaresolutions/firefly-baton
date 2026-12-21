@@ -48,6 +48,8 @@ class OrganizationModel(Base):
     pseudonym_counter: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class TeamModel(Base):
@@ -60,6 +62,8 @@ class TeamModel(Base):
     archived_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class MemberModel(Base):
@@ -84,6 +88,8 @@ class MemberModel(Base):
     deactivated_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     erased_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class TeamMemberModel(Base):
@@ -95,6 +101,8 @@ class TeamMemberModel(Base):
     member_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     role: Mapped[str] = mapped_column(Text)
     added_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class InvitationModel(Base):
@@ -109,7 +117,7 @@ class InvitationModel(Base):
     org_role: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     team_role: Mapped[str | None] = mapped_column(Text, nullable=True)
-    invited_by: Mapped[uuid.UUID] = mapped_column(Uuid)
+    invited_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
     accepted_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
@@ -127,6 +135,8 @@ class ServiceAccountModel(Base):
     created_by: Mapped[uuid.UUID] = mapped_column(Uuid)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class AgentModel(Base):
@@ -141,6 +151,9 @@ class AgentModel(Base):
     label: Mapped[str] = mapped_column(Text, server_default=FetchedValue())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    surfaces: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class RunnerEnvironmentModel(Base):
@@ -208,6 +221,8 @@ class DeviceModel(Base):
     revoked_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     revoked_reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class ConnectorRevocationModel(Base):
@@ -233,6 +248,8 @@ class DelegationModel(Base):
     expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     revoked_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class TokenModel(Base):
@@ -265,6 +282,8 @@ class TokenModel(Base):
     revoked_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     compromised_from: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     cnf_jkt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class DeviceAuthorizationModel(Base):
@@ -343,3 +362,14 @@ class DataRequestModel(Base):
     downloaded_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     refusal_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+
+
+class AgentCapabilityModel(Base):
+    __tablename__ = "agent_capabilities"
+    __table_args__ = (PrimaryKeyConstraint("org_id", "agent_id", "capability"), {"schema": "baton"})
+
+    org_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    agent_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    capability: Mapped[str] = mapped_column(Text, primary_key=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

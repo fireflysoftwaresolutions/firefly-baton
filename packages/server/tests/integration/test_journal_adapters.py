@@ -124,14 +124,18 @@ async def test_appended_entries_read_back_with_the_content_their_hash_was_comput
     async def read() -> tuple[Any, Any, list[Any]]:
         stored = await reader.entry(organization.id, written[0].id)
         head = await reader.head(organization.id, written[0].chain_id)
-        walked = [item async for item in reader.walk(organization.id, written[0].chain_id, 1, 2)]
+        walked = [
+            item async for item in reader.walk(organization.id, written[0].chain_id, written[0].seq, written[1].seq)
+        ]
         return stored, head, walked
 
     stored, head, walked = await in_unit(settings(organization), read, read_only=True, snapshot=True)
     assert stored is not None
     assert stored.content() == written[0].content()
-    assert (head.seq, head.hash) == (2, written[1].hash)
-    assert [item.seq for item in walked] == [1, 2]
+    # the organization's chain already holds the entry its creation was journaled with
+    assert written[1].seq == written[0].seq + 1
+    assert (head.seq, head.hash) == (written[1].seq, written[1].hash)
+    assert [item.seq for item in walked] == [written[0].seq, written[1].seq]
     for item in walked:
         assert recompute_hash(item.content, item.prev_hash) == item.hash
     assert walked[1].prev_hash == walked[0].hash

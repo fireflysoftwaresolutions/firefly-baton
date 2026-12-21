@@ -54,6 +54,8 @@ class HandoffModel(Base):
     sender_service_account_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     sender_on_behalf_member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     sender_trust: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class HandoffItemModel(Base):
@@ -64,3 +66,5 @@ class HandoffItemModel(Base):
     handoff_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     kind: Mapped[str] = mapped_column(Text, primary_key=True)
     ref_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())

@@ -6,6 +6,10 @@ batch of at most ``batch_size`` rows in its own short transaction, through the i
 intervals follow the organization's journal retention and are kept under a legal hold, as the journal is. The rows
 that exist before an organization is known (device authorizations, console sign-in attempts) are cleaned globally.
 
+Only rows no ``as_of`` read needs are removed here. Ended claims are tracked state: removing them is a journaled
+change (``retention.state_removed``, one entry per batch, ADR 0036), so ``as_of`` before the cleanup still finds them
+in ``claims_history``; the coordination context runs that cleanup with its journal entry.
+
 Journal partitions are created three months ahead and dropped once retention left them empty, through the
 security-definer functions; the journal's own retention (a checkpoint, then ``baton_journal_apply_retention`` per
 chain) is the journal context's job, through its ``RetentionGateway``.
@@ -44,11 +48,11 @@ class Cleanup:
 
 
 CLEANUPS: tuple[Cleanup, ...] = (
-    Cleanup("claims", "ended_at", timedelta(days=30)),  # claim_patterns cascade
     Cleanup("live_events", "created_at", timedelta(hours=2)),
     Cleanup("session_notices", "created_at", timedelta(days=7)),
     Cleanup("idempotency_keys", "created_at", timedelta(hours=24)),
     Cleanup("client_events", "received_at", timedelta(days=30)),
+    Cleanup("watch_client_events", "received_at", timedelta(days=30)),
     Cleanup("runner_token_uses", "used_until", timedelta(0)),
     Cleanup("active_intervals", "last_event_at", JOURNAL_RETENTION),
     Cleanup("device_authorizations", "expires_at", timedelta(days=1), per_organization=False),

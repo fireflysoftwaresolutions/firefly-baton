@@ -81,6 +81,8 @@ class MentionModel(Base):
     member_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     team_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
+    sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
 
 
 class SearchDocumentModel(Base):

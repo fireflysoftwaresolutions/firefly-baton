@@ -1,6 +1,7 @@
 """The pyfly entity models match the migrated schema: one model per table, and every column with its name, type,
 nullability, primary key position and generated flag. A migration that adds a column, or a model that drifts from
-it, fails here, not in the first repository call that reads the row.
+it, fails here, not in the first repository call that reads the row. History tables have no models: the as_of
+reader reads them with their table's model columns (test_time_travel checks that they keep the same columns).
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ MODEL_MODULES = [
             "handoffs",
             "inbox",
             "knowledge",
+            "registry",
         )
     ),
     "baton_server.shared.persistence.models",
@@ -57,6 +59,7 @@ SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) AS type, NOT a
   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
   LEFT JOIN pg_index i ON i.indrelid = c.oid AND i.indisprimary
  WHERE n.nspname = 'baton' AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname <> 'alembic_version'
+   AND c.relname NOT LIKE '%\\_history'
  ORDER BY c.relname, a.attnum
 """
 

@@ -34,6 +34,8 @@ DECLARE
   step2 uuid := gen_random_uuid(); clm uuid := gen_random_uuid(); res uuid := gen_random_uuid();
   h uuid := gen_random_uuid(); req uuid := gen_random_uuid(); les uuid := gen_random_uuid();
   imp uuid := gen_random_uuid(); entry_hash bytea := sha256(convert_to(o::text || 'entry', 'UTF8'));
+  chk uuid := gen_random_uuid(); cit uuid := gen_random_uuid(); fnd uuid := gen_random_uuid();
+  corpus uuid := gen_random_uuid();
 BEGIN
   INSERT INTO organizations (id, slug, name, default_team_id) VALUES (o, 'seed-' || tag, 'Seed', team);
   INSERT INTO teams (org_id, id, name) VALUES (o, team, 'Core');
@@ -111,7 +113,24 @@ BEGIN
   INSERT INTO claim_patterns (org_id, claim_id, ord, source_id, pattern, pattern_key, prefix_key, is_literal) VALUES (o, clm, 0, src, 'src/**', 'src/**', 'src', false);
 
   INSERT INTO results (org_id, id, kind, natural_key, source, project_id, details) VALUES (o, res, 'commit', 'commit:' || src || ':abc', 'observed', prj, '{}');
-  INSERT INTO checks (org_id, id, result_id, command_safe, outcome) VALUES (o, gen_random_uuid(), res, 'pytest', 'passed');
+  INSERT INTO checks (org_id, id, result_id, command_safe, outcome) VALUES (o, chk, res, 'pytest', 'passed');
+  INSERT INTO results (org_id, id, kind, natural_key, source, project_id, details) VALUES (o, fnd, 'finding', 'finding:' || fnd, 'reported', prj, '{}');
+  INSERT INTO findings (org_id, result_id, statement_text_id, confidence, project_id) VALUES (o, fnd, t1, 'high', prj);
+  INSERT INTO citations (org_id, id, finding_result_id, ordinal, target_uri, target_key, client_retrieved_at, quote_sha256)
+    VALUES (o, cit, fnd, 1, 'https://example.org/report', 'example.org/report', now(), sha256('quote'::bytea));
+  INSERT INTO check_citation_outcomes (org_id, check_id, citation_id, outcome) VALUES (o, chk, cit, 'unchanged');
+  INSERT INTO run_step_checkpoints (org_id, id, run_id, step_id, cause, note_text_id, session_id) VALUES (o, gen_random_uuid(), run, step, 'resume_note', t1, sess);
+  INSERT INTO schema_documents (org_id, ref, namespace, kind, name, version, title, document, digest)
+    VALUES (o, 'baton:item-type/research@1', 'baton', 'item-type', 'research', 1, 'Research', '{}', sha256('{}'::bytea));
+  INSERT INTO item_types (org_id, key, name, prefix, built_in, template_ref) VALUES (o, 'research', 'Research', 'RS', true, 'baton:item-type/research@1');
+  INSERT INTO sources (org_id, id, kind, normalized_url, display_url, corpus_version) VALUES (o, corpus, 'corpus', 'urn:baton:corpus:' || tag, 'Corpus', 1);
+  INSERT INTO corpus_entries (org_id, id, source_id, uri, title, client_retrieved_at, added_in_version, added_by_member_id)
+    VALUES (o, gen_random_uuid(), corpus, 'https://example.org/paper', 'Paper', now(), 1, m1);
+  INSERT INTO document_aliases (org_id, id, source_id, uri_key, provider_id, reported_by_member_id)
+    VALUES (o, gen_random_uuid(), src, 'sharepoint.example/report.docx', 'sharepoint:01ABC', m1);
+  INSERT INTO agent_capabilities (org_id, agent_id, capability) VALUES (o, agent, 'research');
+  INSERT INTO watch_client_events (org_id, device_id, client_seq) VALUES (o, device, 1);
+  INSERT INTO initiative_sections (org_id, initiative_id, section, text_id) VALUES (o, ini, 'links', t1);
   INSERT INTO approvals (org_id, id, target_kind, target_id, verdict, approver_member_id) VALUES (o, gen_random_uuid(), 'result', res, 'approved', m1);
   INSERT INTO trace_edges (org_id, id, from_type, from_id, relation, to_type, to_id, entry_id)
     VALUES (o, gen_random_uuid(), 'result', res::text, 'wasGeneratedBy', 'activity', act::text, gen_random_uuid());
@@ -153,12 +172,14 @@ async def seed(baton: Any) -> uuid.UUID:
 
 
 async def seed_two(baton: Any) -> tuple[uuid.UUID, uuid.UUID, list[str]]:
+    """Two seeded organizations and every tenant table but the history tables, which only triggers write
+    (test_time_travel proves their isolation with versions of each organization's rows)."""
     first, second = await seed(baton), await seed(baton)
     async with baton.connect() as connection:
         rows = await connection.fetch(
             "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
             "WHERE n.nspname = 'baton' AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relrowsecurity "
-            "ORDER BY 1"
+            "AND c.relname NOT LIKE '%\\_history' ORDER BY 1"
         )
     return first, second, [row["relname"] for row in rows]
 

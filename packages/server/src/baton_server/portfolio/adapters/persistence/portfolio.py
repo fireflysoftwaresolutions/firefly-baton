@@ -21,7 +21,9 @@ from sqlalchemy import Select, Table, and_, any_, delete, exists, func, insert, 
 from sqlalchemy.exc import IntegrityError
 
 from baton_server.portfolio.adapters.persistence.models import (
+    CorpusEntryModel,
     DeliveryPolicyModel,
+    DocumentAliasModel,
     InitiativeContractModel,
     InitiativeModel,
     InitiativeProjectModel,
@@ -36,7 +38,9 @@ from baton_server.portfolio.adapters.persistence.models import (
 from baton_server.portfolio.application.ports import (
     BindingRepository,
     BoundSource,
+    CorpusRepository,
     DeliveryPolicyRepository,
+    DocumentAliasRepository,
     DuplicateRecord,
     GrantRepository,
     InitiativeQuery,
@@ -49,6 +53,7 @@ from baton_server.portfolio.application.ports import (
     SourceRepository,
 )
 from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.corpus import AliasConflict, CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
 from baton_server.portfolio.domain.initiatives import (
     ContractKind,
@@ -61,10 +66,10 @@ from baton_server.portfolio.domain.initiatives import (
     Workstream,
     WorkstreamState,
 )
-from baton_server.portfolio.domain.notes import NoteSection, SectionName
+from baton_server.portfolio.domain.notes import NoteSection, SectionKey, SectionName, section_key
 from baton_server.portfolio.domain.policies import PolicyVersion
 from baton_server.portfolio.domain.projects import Priority, Project, ProjectStatus, Visibility
-from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind
+from baton_server.portfolio.domain.sources import Binding, BindingOverlap, PathCase, Provider, Source, SourceKind
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -234,6 +239,11 @@ def _source(row: SourceModel) -> Source:
         normalized_url=row.normalized_url,
         display_url=row.display_url,
         created_at=row.created_at,
+        provider=Provider(row.provider),
+        path_case=PathCase(row.path_case),
+        base_uri=row.base_uri,
+        corpus_version=row.corpus_version,
+        base_source_id=row.base_source_id,
     )
 
 
@@ -266,6 +276,11 @@ class SqlSources(Repository[SourceModel, tuple[uuid.UUID, uuid.UUID]], SourceRep
                 "normalized_url": source.normalized_url,
                 "display_url": source.display_url,
                 "created_at": source.created_at,
+                "provider": source.provider.value,
+                "path_case": source.path_case.value,
+                "base_uri": source.base_uri,
+                "base_source_id": source.base_source_id,
+                "corpus_version": source.corpus_version,
             },
             key=("org_id", "kind", "normalized_url"),
         )
@@ -273,6 +288,157 @@ class SqlSources(Repository[SourceModel, tuple[uuid.UUID, uuid.UUID]], SourceRep
         if stored is None:
             raise LookupError("the source row was not stored")
         return stored
+
+
+# -- corpora and document aliases ----------------------------------------------------------------------------------
+ADDED_BY = "added_by_"
+REPORTED_BY = "reported_by_"
+
+
+def _corpus_entry(row: CorpusEntryModel) -> CorpusEntry:
+    added_by = attribution_of(row.org_id, row, prefix=ADDED_BY)
+    if added_by is None:
+        raise LookupError(f"corpus entry {row.id} has no attribution")
+    return CorpusEntry(
+        id=row.id,
+        org_id=row.org_id,
+        source_id=row.source_id,
+        title=row.title,
+        retrieved_at=row.client_retrieved_at,
+        added_in_version=row.added_in_version,
+        added_by=added_by,
+        added_at=row.added_at,
+        uri=row.uri,
+        result_id=row.result_id,
+        removed_in_version=row.removed_in_version,
+    )
+
+
+@repository
+class SqlCorpus(Repository[CorpusEntryModel, tuple[uuid.UUID, uuid.UUID]], CorpusRepository):
+    """``corpus_entries`` and the corpus version on ``sources``: an entry is never deleted, only ended."""
+
+    async def advance_version(self, org_id: uuid.UUID, source_id: uuid.UUID) -> int:
+        """The corpus's next version, in one statement that locks the source row, so two writers never take the
+        same version."""
+        advanced = await self._require_session().scalar(
+            update(SourceModel)
+            .where(SourceModel.org_id == org_id, SourceModel.id == source_id, SourceModel.kind == "corpus")
+            .values(corpus_version=SourceModel.corpus_version + 1)
+            .returning(SourceModel.corpus_version)
+            .execution_options(synchronize_session=False)
+        )
+        if advanced is None:
+            raise LookupError(f"source {source_id} is not a corpus of this organization")
+        return int(advanced)
+
+    async def get(self, org_id: uuid.UUID, entry_id: uuid.UUID) -> CorpusEntry | None:
+        row = await self._require_session().get(CorpusEntryModel, (org_id, entry_id), populate_existing=True)
+        return _corpus_entry(row) if row is not None else None
+
+    async def add(self, entry: CorpusEntry) -> None:
+        await self._require_session().execute(
+            insert(CorpusEntryModel).values(
+                org_id=entry.org_id,
+                id=entry.id,
+                source_id=entry.source_id,
+                uri=entry.uri,
+                result_id=entry.result_id,
+                title=entry.title,
+                client_retrieved_at=entry.retrieved_at,
+                added_in_version=entry.added_in_version,
+                removed_in_version=entry.removed_in_version,
+                added_at=entry.added_at,
+                **attribution_columns(entry.added_by, prefix=ADDED_BY),
+            )
+        )
+
+    async def save(self, entry: CorpusEntry) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] - the port's save
+        """Stores ``removed_in_version``, the only column that changes."""
+        await self._require_session().execute(
+            update(CorpusEntryModel)
+            .where(CorpusEntryModel.org_id == entry.org_id, CorpusEntryModel.id == entry.id)
+            .values(removed_in_version=entry.removed_in_version)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def entries(
+        self, org_id: uuid.UUID, source_id: uuid.UUID, version: int, page: PageRequest
+    ) -> Page[CorpusEntry]:
+        """The entries of corpus ``version`` by ``added_at``, then ``id`` (``corpus_entries_version_ix``)."""
+        order = sort("added_at", descending=False)
+        after = position(page, CorpusEntryModel, org_id=org_id, sort_property="added_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            return statement.where(
+                root.org_id == org_id,
+                root.source_id == source_id,
+                root.added_in_version <= version,
+                or_(root.removed_in_version.is_(None), root.removed_in_version > version),
+            )
+
+        window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
+        return page_of(window, _corpus_entry, sort_property="added_at")
+
+
+def _alias(row: DocumentAliasModel) -> DocumentAlias:
+    reported_by = attribution_of(row.org_id, row, prefix=REPORTED_BY)
+    if reported_by is None:
+        raise LookupError(f"document alias {row.id} has no attribution")
+    return DocumentAlias(
+        id=row.id,
+        org_id=row.org_id,
+        source_id=row.source_id,
+        uri_key=row.uri_key,
+        provider_id=row.provider_id,
+        reported_by=reported_by,
+        created_at=row.created_at,
+    )
+
+
+@repository
+class SqlDocumentAliases(Repository[DocumentAliasModel, tuple[uuid.UUID, uuid.UUID]], DocumentAliasRepository):
+    """``document_aliases``: one provider id per URI key of a source (``document_aliases_uri_uq``)."""
+
+    async def by_uri(self, org_id: uuid.UUID, source_id: uuid.UUID, uri_key: str) -> DocumentAlias | None:
+        row = await self._require_session().scalar(
+            select(DocumentAliasModel).where(
+                DocumentAliasModel.org_id == org_id,
+                DocumentAliasModel.source_id == source_id,
+                DocumentAliasModel.uri_key == uri_key,
+            )
+        )
+        return _alias(row) if row is not None else None
+
+    async def add(self, alias: DocumentAlias) -> None:
+        """Insert; ``AliasConflict`` when another request paired the URI first."""
+        try:
+            async with self._require_session().begin_nested():
+                await self._require_session().execute(
+                    insert(DocumentAliasModel).values(
+                        org_id=alias.org_id,
+                        id=alias.id,
+                        source_id=alias.source_id,
+                        uri_key=alias.uri_key,
+                        provider_id=alias.provider_id,
+                        created_at=alias.created_at,
+                        **attribution_columns(alias.reported_by, prefix=REPORTED_BY),
+                    )
+                )
+        except IntegrityError as error:
+            if _unique(error, "document_aliases_uri_uq"):
+                raise AliasConflict from error
+            raise
+
+    async def list(self, org_id: uuid.UUID, source_id: uuid.UUID, page: PageRequest) -> Page[DocumentAlias]:
+        """By ``created_at``, then ``id`` (listDocumentAliases' ``x-baton-sort``)."""
+        order = sort("created_at", descending=False)
+        after = position(page, DocumentAliasModel, org_id=org_id, sort_property="created_at")
+        spec: Specification[DocumentAliasModel] = Specification(
+            lambda root, statement: statement.where(root.org_id == org_id, root.source_id == source_id)
+        )
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        return page_of(window, _alias, sort_property="created_at")
 
 
 def _prefix_range(prefix: str) -> Any:
@@ -451,17 +617,19 @@ class SqlNotes(Repository[NoteSectionModel, tuple[uuid.UUID, uuid.UUID, str]], N
             NoteSection(
                 org_id=row.org_id,
                 project_id=row.project_id,
-                section=SectionName(row.section),
+                section=section_key(row.section),
                 text=texts[row.text_id],
                 version=row.version,
                 updated_at=row.updated_at,
                 updated_by=attribution_of(org_id, row, prefix=UPDATED_BY),
+                title=row.title,
             )
             for row in rows
         ]
 
     async def sections(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[NoteSection]:
-        """The sections written so far, in the order purpose, current state, decisions and gotchas, links."""
+        """The sections written so far: purpose, current state, decisions and gotchas, links, then the sections of
+        kind other by their first write (``created_at``, then the key)."""
         rows = list(
             await self._require_session().scalars(
                 select(NoteSectionModel).where(
@@ -469,10 +637,18 @@ class SqlNotes(Repository[NoteSectionModel, tuple[uuid.UUID, uuid.UUID, str]], N
                 )
             )
         )
+        order = {row.section: (row.created_at, row.section) for row in rows}
         found = await self._sections(org_id, rows)
-        return sorted(found, key=lambda section: SECTION_ORDER.index(section.section))
 
-    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionName) -> NoteSection | None:
+        def rank(section: NoteSection) -> tuple[int, Any]:
+            named = section.section
+            if isinstance(named, SectionName):
+                return SECTION_ORDER.index(named), ()
+            return len(SECTION_ORDER), order[named.value]
+
+        return sorted(found, key=rank)
+
+    async def section(self, org_id: uuid.UUID, project_id: uuid.UUID, section: SectionKey) -> NoteSection | None:
         row = await self._require_session().get(
             NoteSectionModel, (org_id, project_id, section.value), populate_existing=True
         )
@@ -492,6 +668,7 @@ class SqlNotes(Repository[NoteSectionModel, tuple[uuid.UUID, uuid.UUID, str]], N
                 "text_id": required_text_id(section.text, "note_sections.text_id"),
                 "version": section.version,
                 "updated_at": section.updated_at,
+                "title": section.title,
                 **_writer_columns(section),
             },
             key=("org_id", "project_id", "section"),
@@ -515,6 +692,7 @@ class SqlNotes(Repository[NoteSectionModel, tuple[uuid.UUID, uuid.UUID, str]], N
                 "text_id": required_text_id(section.text, "note_sections.text_id"),
                 "version": section.version,
                 "updated_at": section.updated_at,
+                "title": section.title,
                 **_writer_columns(section),
             },
             based_on=based_on,
@@ -617,6 +795,16 @@ class SqlInitiatives(Repository[InitiativeModel, tuple[uuid.UUID, uuid.UUID]], I
 
     async def get(self, org_id: uuid.UUID, initiative_id: uuid.UUID) -> Initiative | None:
         row = await self._require_session().get(InitiativeModel, (org_id, initiative_id), populate_existing=True)
+        found = await self._initiatives(org_id, [row] if row is not None else [])
+        return found[0] if found else None
+
+    async def get_by_slug(self, org_id: uuid.UUID, slug: str) -> Initiative | None:
+        """The initiative of this slug (``initiatives_slug_uq``): the devkit importer's key."""
+        row = await self._require_session().scalar(
+            select(InitiativeModel)
+            .where(InitiativeModel.org_id == org_id, InitiativeModel.slug == slug)
+            .execution_options(populate_existing=True)
+        )
         found = await self._initiatives(org_id, [row] if row is not None else [])
         return found[0] if found else None
 

@@ -85,6 +85,13 @@ async def short_lived_rows(baton: Any, org: Any, age: str) -> uuid.UUID:
             session,
         )
         await connection.execute(
+            "INSERT INTO baton.watch_client_events (org_id, device_id, client_seq) "
+            "VALUES ($1, $2, (SELECT coalesce(max(client_seq), 0) + 1 FROM baton.watch_client_events "
+            "WHERE org_id = $1 AND device_id = $2))",
+            org.id,
+            org.device_id,
+        )
+        await connection.execute(
             "INSERT INTO baton.runner_environments (org_id, id, platform, name, issuer, audience, jwks_uri, "
             "environment_claim, environment_value, created_by_member_id) VALUES ($1, $2, 'codex-cloud', 'env', "
             "'https://i.test', 'baton', 'https://i.test/jwks', 'env', $3, $4)",
@@ -118,6 +125,7 @@ async def short_lived_rows(baton: Any, org: Any, age: str) -> uuid.UUID:
             ("session_notices", "created_at"),
             ("idempotency_keys", "created_at"),
             ("client_events", "received_at"),
+            ("watch_client_events", "received_at"),
             ("runner_token_uses", "used_until"),
             ("active_intervals", "last_event_at"),
         ):
@@ -135,6 +143,7 @@ async def counts(baton: Any, org: Any) -> dict[str, int]:
         "session_notices",
         "idempotency_keys",
         "client_events",
+        "watch_client_events",
         "runner_token_uses",
         "active_intervals",
     ]
@@ -152,19 +161,23 @@ async def test_rows_past_their_retention_are_removed_in_every_organization(
         await short_lived_rows(baton, org, "400 days")
     await jobs.remove_expired_rows()
     for org in (organization, other_organization):
-        assert await counts(baton, org) == dict.fromkeys(
-            [
-                "claims",
-                "claim_patterns",
-                "live_events",
-                "session_notices",
-                "idempotency_keys",
-                "client_events",
-                "runner_token_uses",
-                "active_intervals",
-            ],
-            0,
-        )
+        assert await counts(baton, org) == {
+            # ended claims are tracked state: their cleanup is journaled by the coordination context (ADR 0036)
+            "claims": 3,
+            "claim_patterns": 3,
+            **dict.fromkeys(
+                [
+                    "live_events",
+                    "session_notices",
+                    "idempotency_keys",
+                    "client_events",
+                    "watch_client_events",
+                    "runner_token_uses",
+                    "active_intervals",
+                ],
+                0,
+            ),
+        }
 
 
 async def test_rows_inside_their_retention_are_kept(baton: Any, jobs: MaintenanceJobs, organization: Any) -> None:
@@ -178,6 +191,7 @@ async def test_rows_inside_their_retention_are_kept(baton: Any, jobs: Maintenanc
         "session_notices": 1,
         "idempotency_keys": 1,
         "client_events": 1,
+        "watch_client_events": 1,
         "runner_token_uses": 0,
         "active_intervals": 1,
     }  # a runner token use is kept only until its token expires

@@ -14,9 +14,10 @@ import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from pyfly.container import Provider
 from pyfly.context import ApplicationContext
 
 from baton_server.coordination.adapters.persistence.claims import ClaimRepository
@@ -178,7 +179,7 @@ def flow_for(org: Any, ben: Ben) -> Flow:
     references.person(org.member_id, "Ana")
     references.person(ben.member_id, "Ben")
     views = ClaimViews(references, ClaimRepository(), MemoryItems(), clock)
-    coordination = CoordinationApi(claims, ClaimRepository(), clock, views=Views(views))
+    coordination = CoordinationApi(claims, ClaimRepository(), clock, views=cast("Provider[ClaimViews]", Views(views)))
     people = MemoryPeople()
     people.member_ids |= {org.member_id, ben.member_id}
     executions = MemorySessions()

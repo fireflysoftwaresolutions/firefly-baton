@@ -14,6 +14,8 @@ from typing import Any
 import asyncpg
 import pytest
 
+from baton_server.shared.persistence.positions import TRACKED
+
 ZERO = bytes(32)
 
 
@@ -114,7 +116,10 @@ async def chain_with_entries(baton: Any, org_id: uuid.UUID, count: int) -> tuple
     hashes: list[bytes] = []
     async with baton.transaction("baton_app", org_id) as connection:
         await connection.execute(
-            "INSERT INTO baton.journal_chains (org_id, id, kind) VALUES ($1, $2, 'organization')", org_id, chain
+            "INSERT INTO baton.journal_chains (org_id, id, kind, project_id) VALUES ($1, $2, 'project', "
+            "(SELECT id FROM baton.projects WHERE org_id = $1 ORDER BY key LIMIT 1))",
+            org_id,
+            chain,
         )
         previous = ZERO
         for seq in range(1, count + 1):
@@ -272,7 +277,10 @@ async def old_chain(baton: Any, org_id: uuid.UUID, recorded_at: dt.datetime, old
     hashes: list[bytes] = []
     async with baton.transaction("baton_app", org_id) as connection:
         await connection.execute(
-            "INSERT INTO baton.journal_chains (org_id, id, kind) VALUES ($1, $2, 'organization')", org_id, chain
+            "INSERT INTO baton.journal_chains (org_id, id, kind, project_id) VALUES ($1, $2, 'project', "
+            "(SELECT id FROM baton.projects WHERE org_id = $1 ORDER BY key LIMIT 1))",
+            org_id,
+            chain,
         )
     async with baton.connect() as connection, connection.transaction():
         await connection.execute("SET LOCAL session_replication_role = replica")
@@ -384,7 +392,15 @@ async def test_partitions_are_created_ahead_once(baton: Any) -> None:
     async with baton.connect("baton_app") as connection:
         first = await connection.fetchval("SELECT baton.baton_journal_ensure_partitions(5)")
         again = await connection.fetchval("SELECT baton.baton_journal_ensure_partitions(5)")
-    assert (first, again) == (4, 0)  # months four and five ahead, entries and paths; the migration made 0 to 3
+        parents = await connection.fetchval(
+            "SELECT count(*) FROM pg_class c WHERE c.relnamespace = 'baton'::regnamespace AND c.relkind = 'p' "
+            "AND NOT c.relispartition "
+            "AND (c.relname IN ('journal_entries', 'journal_paths') OR c.relname LIKE '%\\_history')"
+        )
+    # months four and five ahead, for the journal's entries and paths and every history table (the migrations made
+    # months 0 to 3)
+    assert parents == 2 + len(TRACKED)
+    assert (first, again) == (2 * parents, 0)
 
 
 async def search_documents(baton: Any, org: Any, *titles: str) -> None:
@@ -444,7 +460,8 @@ async def test_path_substring_search_runs_through_its_function(baton: Any, organ
     chain = uuid.uuid4()
     async with baton.transaction("baton_app", organization.id) as connection:
         await connection.execute(
-            "INSERT INTO baton.journal_chains (org_id, id, kind) VALUES ($1, $2, 'organization')",
+            "INSERT INTO baton.journal_chains (org_id, id, kind, project_id) VALUES ($1, $2, 'project', "
+            "(SELECT id FROM baton.projects WHERE org_id = $1 ORDER BY key LIMIT 1))",
             organization.id,
             chain,
         )

@@ -1,6 +1,8 @@
 """The transaction settings every row-level security policy trusts, set right after ``BEGIN`` of every unit.
 
-``baton.org_id``, ``baton.member_id`` and ``baton.request_id`` are set with ``set_config(name, value, true)``:
+``baton.org_id``, ``baton.member_id``, ``baton.request_id`` and ``baton.txn`` (the unit's UUIDv7, which its journal
+entries and history stamps name and its journal position maps, ADR 0036) are set with ``set_config(name, value,
+true)``:
 transaction-local, so a pooled connection keeps nothing, and with bound values, because ``SET LOCAL`` takes no
 parameters and building it from strings would make the one value every policy trusts an injection point
 (data-model.md, "Session settings and row-level security"; C-DB-06).
@@ -31,6 +33,7 @@ from pyfly.context.request_context import RequestContext
 from pyfly.security import SecurityContextHolder
 from sqlalchemy import text
 
+from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.transactions import TransactionSettings, current_transaction_settings
 
 ORG_ATTRIBUTE = "baton.org_id"
@@ -41,7 +44,7 @@ _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 SET_SETTINGS = text(
     "SELECT set_config('baton.org_id', :org_id, true), set_config('baton.member_id', :member_id, true), "
-    "set_config('baton.request_id', :request_id, true)"
+    "set_config('baton.request_id', :request_id, true), set_config('baton.txn', :txn, true)"
 )
 
 
@@ -95,4 +98,4 @@ class TransactionSettingsCustomizer:
             return
         if datasource.capabilities.dialect != "postgresql":
             raise RuntimeError("baton's transaction settings need PostgreSQL")
-        await connection.execute(SET_SETTINGS, setting_values(settings))
+        await connection.execute(SET_SETTINGS, {**setting_values(settings), "txn": str(uuid7())})

@@ -49,6 +49,7 @@ from baton_server.coordination.adapters.persistence.models import ClaimModel, Cl
 from baton_server.coordination.application.ports import ClaimFilter, ClaimReader, ClaimScope, ClaimScopes
 from baton_server.coordination.domain.claims import (
     Claim,
+    ClaimEnforcement,
     ClaimPattern,
     ClaimState,
     Holder,
@@ -108,6 +109,8 @@ _mapper.register_projection(
         ),
         "mode": lambda row: Mode(row.mode),
         "state": lambda row: ClaimState(row.state),
+        "enforcement": lambda row: ClaimEnforcement(row.enforcement),
+        "partition": lambda row: tuple((str(key), str(value)) for key, value in row.partition or ()),
         "branch_scope": _branch,
         "patterns": lambda row: (),
         "reason": lambda row: None,
@@ -139,6 +142,13 @@ def _row_values(claim: Claim) -> dict[str, Any]:
         "branch_scope": claim.branch_scope.pattern if claim.branch_scope is not None else "**",
         "branch_key": claim.branch_scope.pattern_key if claim.branch_scope is not None else "**",
         "doc_uri": claim.doc_uri,
+        "part_scheme": claim.part_scheme,
+        "part_value": claim.part_value,
+        "part_label": claim.part_label,
+        "dataset_namespace": claim.dataset_namespace,
+        "dataset_name": claim.dataset_name,
+        "partition": [list(pair) for pair in claim.partition] if claim.partition else None,
+        "enforcement": claim.enforcement.value,
         "named_key": claim.named_key,
         "item_id": claim.item_id,
         "activity_id": claim.activity_id,
@@ -551,6 +561,27 @@ class ClaimRepository(Repository[ClaimModel, tuple[uuid.UUID, uuid.UUID]], Claim
         """What ``ClaimScope.candidates`` reads for ``scope``, without taking its lock (a read-only check)."""
         key = (await self._require_session().execute(select(_scope_key(org_id, scope)))).scalar_one()
         return await self.find_scope_candidates(org_id, int(key), request)
+
+    async def waiting_in_scopes(self, org_id: uuid.UUID, scopes: Sequence[str]) -> list[Claim]:
+        """Waiting claims of every scope in ``scopes``, in queue order (``queued_at``, then id): the scope keys computed
+        by PostgreSQL, then one read on ``claims_scope_live_ix``."""
+        wanted = sorted(set(scopes))
+        if not wanted:
+            return []
+        named = func.unnest(literal(wanted, ARRAY(Text))).table_valued("scope").render_derived(name="named")
+        keys = list(
+            await self._require_session().scalars(
+                select(func.hashtextextended(literal(f"baton:claim-scope:{org_id}:") + named.c.scope, 0))
+            )
+        )  # the keys first, as values, so the read below is an index scan of each scope's waiters
+        statement = _loaded().where(
+            ClaimModel.org_id == org_id,
+            ClaimModel.scope_key.in_(keys),
+            ClaimModel.scope.in_(wanted),
+            ClaimModel.state == literal_column(f"'{ClaimState.WAITING.value}'"),
+        )
+        rows = (await self._require_session().execute(statement.order_by(ClaimModel.queued_at, ClaimModel.id))).all()
+        return await self._claims(rows)
 
     async def due_organizations(self) -> list[uuid.UUID]:
         """Organizations with something due for the sweeper (``baton_due_organizations()``, a definer function read

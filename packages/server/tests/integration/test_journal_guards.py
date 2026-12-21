@@ -23,9 +23,14 @@ def digest(*parts: object) -> bytes:
 
 
 async def new_chain(connection: asyncpg.Connection, org_id: uuid.UUID) -> uuid.UUID:
+    """A new chain: the project chain of the organization's project (the organization's own chain holds the
+    entries the fixtures journal their writes with)."""
     chain = uuid.uuid4()
     await connection.execute(
-        "INSERT INTO baton.journal_chains (org_id, id, kind) VALUES ($1, $2, 'organization')", org_id, chain
+        "INSERT INTO baton.journal_chains (org_id, id, kind, project_id) "
+        "VALUES ($1, $2, 'project', (SELECT id FROM baton.projects WHERE org_id = $1 ORDER BY key LIMIT 1))",
+        org_id,
+        chain,
     )
     return chain
 
@@ -216,6 +221,8 @@ async def test_a_partition_obeys_its_own_policy_even_when_granted(
     async with baton.connect() as connection:
         now = await connection.fetchval("SELECT now()")
         partition = partition.format(now, now)
+        own = await connection.fetchval(f"SELECT count(*) FROM baton.{partition} WHERE org_id = $1", organization.id)
+        assert own >= 1  # the chain's entry, and the entries the organization's fixtures were journaled with
         await connection.execute(f"CREATE ROLE {role} NOLOGIN NOBYPASSRLS")
         await connection.execute(f"GRANT USAGE ON SCHEMA baton TO {role}")
         await connection.execute(f"GRANT SELECT ON baton.{partition} TO {role}")
@@ -224,7 +231,7 @@ async def test_a_partition_obeys_its_own_policy_even_when_granted(
                 await connection.execute(f"SET LOCAL ROLE {role}")
                 assert await connection.fetchval(f"SELECT count(*) FROM baton.{partition}") == 0
                 await connection.execute("SELECT set_config('baton.org_id', $1, true)", str(organization.id))
-                assert await connection.fetchval(f"SELECT count(*) FROM baton.{partition}") == 1
+                assert await connection.fetchval(f"SELECT count(*) FROM baton.{partition}") == own
         finally:
             await connection.execute(f"REVOKE ALL ON baton.{partition} FROM {role}")
             await connection.execute(f"REVOKE ALL ON SCHEMA baton FROM {role}")
