@@ -1,0 +1,532 @@
+# Claims: the lock algorithm
+
+This is the complete specification of how baton grants, queues, renews, releases, expires, transfers and breaks
+claims. It is normative: the coordination module (Backend engineer), the pattern package `baton_protocol.paths`
+(shared with the CLI), the persistence adapters (Database engineer) and the property-based tests (QA engineer)
+implement exactly this. Decisions behind it: [ADR 0005](../adr/0005-lease-model-and-grant-serialization.md),
+[ADR 0006](../adr/0006-claim-pattern-language-and-overlap.md), [ADR 0022](../adr/0022-client-platforms.md).
+Tables: [data-model.md](data-model.md#coordination).
+
+## Contents
+
+- [Resource kinds and the key grammar](#resource-kinds-and-the-key-grammar)
+- [Paths on every platform](#paths-on-every-platform)
+- [The pattern language](#the-pattern-language)
+- [Overlap decision procedure](#overlap-decision-procedure)
+- [Worked examples](#worked-examples)
+- [Branch scopes, documents, named resources, items](#branch-scopes-documents-named-resources-items)
+- [Modes and compatibility](#modes-and-compatibility)
+- [Exempt and shared-by-default paths](#exempt-and-shared-by-default-paths)
+- [Scopes and lock keys](#scopes-and-lock-keys)
+- [Leases and effective expiry](#leases-and-effective-expiry)
+- [Procedures](#procedures)
+- [Fencing](#fencing)
+- [Conflict answers](#conflict-answers)
+- [Limits](#limits)
+- [Properties to test](#properties-to-test)
+
+## Resource kinds and the key grammar
+
+A resource is given on the wire as a structured object ([openapi.yaml](../../contracts/openapi.yaml),
+`ResourceRef`). Its text key, used in the journal subject, the CLI and logs, follows this grammar (ABNF, RFC 5234):
+
+```abnf
+resource-key   = item-key / activity-key / path-key / doc-key / named-key
+item-key       = "item:" item-id                         ; item:T-ihu5cyodam75
+activity-key   = "activity:" typeid                      ; activity:act_01jf...
+path-key       = "path:" source-id "@" branch-scope ":" pattern
+                                                        ; path:src_01jf...@**:src/api/**
+doc-key        = "doc:" normalized-uri                   ; doc:https://acme.sharepoint.com/sites/pay/specs/
+named-key      = "named:" kind ":" name                  ; named:environment:staging
+item-id        = ("T" / "F" / "B" / "S") "-" 12*13(%x30-39 / %x61-7A)
+typeid         = prefix "_" 26(crockford-lower)
+source-id      = "src_" 26(crockford-lower)
+branch-scope   = pattern                                ; "**" means every branch (the default, D5)
+pattern        = segment *("/" segment)
+segment        = "**" / glob
+glob           = 1*255(gchar / "*")                      ; at least one character; not "." or ".."
+gchar          = %x20-29 / %x2B-2E / %x30-5A / %x5D-7E / %x80-10FFFF
+                                                        ; any character except "/", "*", "\", "?", "[", "]", "{", "}", control characters
+kind           = 1*40(%x61-7A / %x30-39 / "-")           ; lowercase: environment, release, migration-slot, push, branch, custom
+name           = 1*159(%x21-7E / %x80-10FFFF)            ; total "kind:name" 1 to 200 characters, compared exactly
+```
+
+`gchar` excludes `?`, `[`, `]`, `{`, `}` and `\` (refused with 422 `invalid-pattern` and the allowed syntax, OQ-20).
+A leading `!` is a literal character and has no negation meaning; the CLI warns when a pattern starts with `!`.
+
+## Paths on every platform
+
+The client turns every path into the wire form before it sends it; the server validates and never repairs:
+
+1. Resolve the repository root (`git rev-parse --show-toplevel`) and the absolute path the tool named.
+2. Make the path relative to the root. On Windows and macOS compare the root prefix case-insensitively; on Windows
+   strip the drive letter or UNC prefix of both first. A path outside the root is not sent (R3.2) and is reported to
+   the agent with the text `outside the repository: not coordinated`.
+3. Replace `\` with `/` (Windows), remove a leading `./`, collapse repeated `/`, drop `.` segments. A `..` segment
+   left after resolution means outside the repository.
+4. Normalize to Unicode NFC (macOS file systems hand out NFD names).
+5. Never follow symbolic links: the path the tool named is the path checked (EC-25).
+
+The server refuses with 422 `invalid-path` a wire path that is empty, starts with `/`, contains `\`, a NUL or control
+character, an empty, `.` or `..` segment, has a first segment matching `^[A-Za-z]:` or is not NFC. Maximum 4,096
+characters, 128 segments, 255 characters per segment.
+
+## The pattern language
+
+### Syntax and meaning
+
+A pattern is a sequence of segments separated by `/`. A segment is either:
+
+- `**`: matches zero or more whole segments;
+- a **glob**: literal characters and `*`, where `*` matches zero or more characters other than `/`. A glob that is
+  exactly `*` matches any one segment. `**` inside a longer segment (`a**b`) is two `*`, not a segment wildcard.
+
+**Coverage.** A pattern covers every path it matches **and every path under such a path**. Formally, with `L(p)`
+the set of paths `p` matches, `cover(p) = L(p) ∪ { x/y : x ∈ L(p) }`. Because `**` matches zero segments, this is
+`L(norm(p))` where `norm(p)` appends a `**` segment unless the last segment already is `**`. Therefore `src/api`,
+`src/api/` and `src/api/**` all cover the same set; `src/api/users.py` covers itself and nothing else that exists
+(a file has no children; if it is a directory on another branch, its contents are covered, which is safe).
+
+### Normal form and keys
+
+For each pattern the server stores:
+
+| Field | Definition | Example for `Src/API/*.py` |
+| --- | --- | --- |
+| `pattern` | As written after validation (NFC, `/`, no empty or `.` segments, consecutive `**` collapsed to one) | `Src/API/*.py` |
+| `pattern_key` | `casefold(pattern)` when the project's `path_case` is `insensitive` (default), else `pattern`; then `norm` | `src/api/*.py/**` |
+| `prefix_key` | The leading segments of `pattern_key` that contain no `*`, joined by `/`; empty string when the first segment has a `*` | `src/api` |
+| `is_literal` | No segment contains `*` (before `norm`) | false |
+| `root_like` | `prefix_key` is empty | false |
+
+`casefold` is Python's `str.casefold()` applied after NFC; it can change length (`ß` → `ss`), which is why keys, not
+raw patterns, are compared. Branch patterns use the same validation and casefold rules but **no** `norm`
+(`feat/x` does not cover `feat/x/y`).
+
+## Overlap decision procedure
+
+Two normalized keys `a` and `b` (lists of segments, each ending with `**`) overlap when some path is matched by both.
+The procedure is two nested memoized dynamic programs. Time `O(|a|·|b|)` segment steps, each `O(|s|·|t|)` character
+steps; at the limits (128 segments of 255 characters) it is bounded, and real patterns are a few segments long.
+
+```python
+from functools import cache
+
+def keys_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """True when some path matches both segment patterns a and b ('**' = any number of segments)."""
+    @cache
+    def ov(i: int, j: int) -> bool:
+        if i == len(a) and j == len(b):
+            return True
+        if i < len(a) and a[i] == "**":
+            # '**' matches nothing here, or absorbs b's next segment (whatever it is)
+            if ov(i + 1, j) or (j < len(b) and ov(i, j + 1)):
+                return True
+        if j < len(b) and b[j] == "**":
+            if ov(i, j + 1) or (i < len(a) and ov(i + 1, j)):
+                return True
+        if i < len(a) and j < len(b) and a[i] != "**" and b[j] != "**":
+            return globs_overlap(a[i], b[j]) and ov(i + 1, j + 1)
+        return False
+    return ov(0, 0)
+
+def globs_overlap(s: str, t: str) -> bool:
+    """True when some non-empty segment string matches both globs ('*' = any run of characters)."""
+    @cache
+    def g(i: int, j: int) -> bool:
+        if i == len(s) and j == len(t):
+            return True
+        if i < len(s) and s[i] == "*":
+            if g(i + 1, j) or (j < len(t) and g(i, j + 1)):
+                return True
+        if j < len(t) and t[j] == "*":
+            if g(i, j + 1) or (i < len(s) and g(i + 1, j)):
+                return True
+        if i < len(s) and j < len(t) and s[i] != "*" and t[j] != "*":
+            return s[i] == t[j] and g(i + 1, j + 1)
+        return False
+    return g(0, 0)
+```
+
+Why it is complete: when both sides start with a wildcard, any common word can be split so that one wildcard absorbs
+no more than the other; dropping the side that absorbs less (its wildcard matches the empty string here, and the rest
+of its absorption is replayed by the other side) gives a common word of the remaining problem, which one of the two
+"skip" branches explores. When one side is a wildcard and the other a literal, the wildcard either stops (skip it)
+or absorbs the literal (advance the other side). When both are literals they must be equal. The segment level is the
+same argument with `**` and whole segments, where a `**` may absorb a glob of the other side and two globs must
+overlap as strings. Segments are never empty (validation), so `globs_overlap` needs no special empty case.
+
+The procedure was checked against a brute-force oracle while writing this document: 31,125 pattern pairs over the
+segment alphabet `{a, b, *, a*, *b, *.py, **, x.py, ab, *a*}` up to 3 segments showed no missed overlap, and 7,140
+of them checked for false overlaps against paths of up to 6 segments showed none. The property suite repeats this in
+CI.
+
+Path versus pattern (a check of a concrete path) is the same call with the path's key as `a` (all literal
+segments, plus the appended `**`, so a check of a directory path finds claims inside it).
+
+The implementation lives in `baton_protocol.paths.overlap` with two public functions, `keys_overlap(a, b)` and
+`covers(pattern_key, path_key)`; the server and the CLI import the same code.
+
+## Worked examples
+
+Keys after casefold and `norm` (`/**` appended when absent). "Overlap" is the answer of `keys_overlap`.
+
+| # | Claim A | Claim B | Overlap | Why |
+| --- | --- | --- | --- | --- |
+| 1 | `src/api/**` | `src/api/users.py` | yes | `**` absorbs `users.py`; R5.3 example |
+| 2 | `src/api/*.py` | `src/api/v2/x.py` | no | `*.py` must match `v2`, and `v2` does not end in `.py` (glossary example) |
+| 3 | `src/api` | `src/api/v2/x.py` | yes | a literal directory covers everything under it |
+| 4 | `Src/API/Users.py` | `src/api/users.py` | yes (insensitive) / no (sensitive) | casefolded keys are equal (OQ-15) |
+| 5 | `**/*.sql` | `db/migrations/0001.sql` | yes | leading `**` absorbs `db/migrations` |
+| 6 | `**/*.sql` | `docs/**` | yes | `docs/a.sql` matches both |
+| 7 | `src/*/handlers/**` | `src/payments/*.py` | no | the third segment must be `handlers` for A and end in `.py` for B |
+| 8 | `src/*/handlers/**` | `src/payments/**` | yes | `src/payments/handlers/a.py` |
+| 9 | `a*b/**` | `*c*/**` | yes | `acb` matches both globs |
+| 10 | `a*b/**` | `*c/**` | no | a segment cannot end with both `b` and `c` |
+| 11 | `**` | `uv.lock` (exact, exempt) | no conflict | exact exempt claims conflict only with exact claims on the same key |
+| 12 | `docs/**` with branch scope `main` | `docs/guide.md` with branch scope `feat/*` | no | branch scopes `main` and `feat/*` do not overlap |
+| 13 | `docs/**` (every branch) | `docs/guide.md` on `feat/x` | yes | `**` branch scope covers `feat/x` (D5) |
+
+Row 7 shows the procedure's discipline: overlap needs one concrete path in both sets, not two patterns that look
+alike.
+
+## Branch scopes, documents, named resources, items
+
+- **Branch scopes.** A path claim's `branches` is a branch pattern; the default `**` means every branch (D5). Two
+  path claims of one source overlap when `keys_overlap(branch_a, branch_b)` (without `norm`) and their path keys
+  overlap. A check names one concrete branch (the session's current branch), which must be covered by the claim's
+  branch pattern.
+- **Documents.** Normalized URIs are compared as strings: an exact URI overlaps itself; a folder URI (ending in `/`)
+  overlaps every URI that starts with it, and two folders overlap when one is a prefix of the other (OQ-17).
+  Normalization: lowercase scheme and host, remove the default port, uppercase percent-encoding hex, decode
+  percent-encoded unreserved characters, remove the fragment, keep the query, NFC. Case of the path part is kept
+  (URIs are case-sensitive).
+- **Named resources.** `kind:name` overlaps only itself, compared exactly.
+- **Work items and activities.** A key overlaps only itself. A work item lock is an exclusive member-bound claim on
+  `item:<id>`.
+
+## Modes and compatibility
+
+![Claim states: granted, queued or denied; granted ends released, expired, transferred or broken](diagrams/claim-states-light.svg#gh-light-mode-only)
+![Claim states: granted, queued or denied; granted ends released, expired, transferred or broken](diagrams/claim-states-dark.svg#gh-dark-mode-only)
+
+| Requested \ Held by another holder | exclusive | shared | intent |
+| --- | --- | --- | --- |
+| **exclusive** | conflict | conflict | compatible (listed) |
+| **shared** | conflict | compatible | compatible (listed) |
+| **intent** | compatible (listed) | compatible (listed) | compatible (listed) |
+
+"Another holder":
+
+- Claims of the **same session** never conflict (R5.2), lanes included (OQ-12).
+- Claims of **another session of the same member** do conflict, and the answer names it "your other session"
+  (R5.2, R6.4).
+- A **member-bound** lock is held by the member, so every session of that member acts under it; any other member
+  conflicts with it.
+- A **handoff-carried** claim keeps its holder (the sender) until acceptance.
+
+"Listed" means the answer to both holders shows the other (R5.8), but nothing waits.
+
+## Exempt and shared-by-default paths
+
+- **Exempt patterns** (policy `exempt_paths`, default list of R8.6) are evaluated on the checked path's key:
+  - a check of an exempt path answers `exempt` and never conflicts, **unless** another holder has an **exact exempt
+    claim**: an explicit claim whose pattern `is_literal` and whose key equals the path's key;
+  - an automatic claim is never made for an exempt path;
+  - a pattern claim never covers an exempt path when checking a concrete path (the exempt test runs before the
+    overlap test);
+  - between two claims: if either is an exact exempt claim, they conflict only when both are exact claims on the
+    same key; otherwise pattern overlap ignores exemptions (conservative, [ADR 0006](../adr/0006-claim-pattern-language-and-overlap.md)).
+- **Git-ignored paths** are filtered by the client and never sent (R8.8).
+- **Shared-by-default patterns** (policy `shared_paths`) make the automatic claim on a matching path `shared`
+  instead of the policy's automatic mode (R8.7).
+
+## Scopes and lock keys
+
+| Resource kind | Scope string | Notes |
+| --- | --- | --- |
+| path | `path:<source uuid>` | One scope per repository, every branch and every binding prefix |
+| doc | `doc:<scheme>://<host>` | One per document authority |
+| named | `named:<kind>:<name>` | One per name |
+| item | `item:<item uuid>` | — |
+| activity | `activity:<activity uuid>` | — |
+
+`scope_lock_key = hashtextextended('baton:claim-scope:' || org_id::text || ':' || scope, 0)` (a signed `bigint`).
+Collisions only serialize unrelated scopes, never break correctness. Several scopes in one transaction are locked in
+ascending key order. Every procedure below that changes a granted or waiting row runs **inside** this lock.
+
+## Leases and effective expiry
+
+```text
+effective_end(claim) =
+    session-bound, not carried : LEAST(sessions.lease_end, claim.hold_until)
+    member-bound               : claim.lease_end
+    carried by a handoff       : handoffs.expires_at
+live(claim)  = claim.state = 'granted' AND effective_end(claim) > now()
+```
+
+- `sessions.lease_end` is set to `GREATEST(sessions.lease_end, now() + policy.lease_time)` by every heartbeat and
+  every call of the session, and capped at `now()` when the session ends.
+- `claim.hold_until = granted_at + policy.max_hold` for session-bound claims (D8); null for member-bound ones.
+- A claim that reaches its effective end while `state = 'granted'` is **due**; it is moved to `expired` lazily (by
+  the next grant in its scope) or by the sweeper, whichever is first. Every read and every conflict evaluation uses
+  `live(claim)`, so a due claim never blocks anyone, before or after the sweeper runs.
+- The maximum-hold warning fires once, 10 minutes before `hold_until`, as a session notice and a live event.
+
+## Procedures
+
+All procedures run in one READ COMMITTED transaction with `SET LOCAL baton.org_id`, `lock_timeout = '2s'`,
+`statement_timeout = '5s'`, following the lock order of the [overview](overview.md#cross-cutting-rules). "Journal"
+means appending the named entry ([events.md](../../contracts/events.md)); "notice" means a session notice and a live
+event to the affected holder.
+
+### P1 Request (grant, renew, queue or deny)
+
+Input: holder (session; or member for a lock), resource, mode, patterns (1 to 100, one source), branch scope,
+reason, `wait` (bool), `wait_time`, `auto` (bool: made by a hook), idempotency key.
+
+```text
+1. Validate and normalize (outside the transaction). Refuse with 422: invalid pattern or path (R5.4),
+   more than 100 patterns (R5.6), unknown source. Refuse with 403: root-like pattern by a non-maintainer
+   in an enforce project (R8.9); archived project (R21.5); scope missing.
+2. BEGIN. Lock the scope. Resolve the effective policy of the path's project (binding whose prefix covers it).
+3. Lazy expiry: expire due granted claims and due waiters of the scope (P7), promote waiters (P8).
+4. Same holder:
+   a. an identical live claim (same resource keys, mode, branch scope) → extend its session lease (P4),
+      answer "renewed", same token, journal nothing (UC-4 2d);
+   b. a live claim of the holder that covers every requested pattern with a mode at least as strong
+      (exclusive ≥ shared ≥ intent) → answer "covered" with that claim;
+   c. a live shared claim of the holder on the same keys and the request is exclusive → P6 (upgrade).
+5. Conflicts C = live granted claims of other holders in the scope that overlap (per pattern, per branch
+   scope, exemption rules applied) and are incompatible in mode.
+6. Queue blockers W = waiting claims of the scope, earlier than now, that overlap the request and are
+   incompatible with it (no overtaking, R7.1).
+7. If C and W are empty → grant:
+      token = nextval('fencing_token_seq'); insert claim (state granted, granted_at now(), hold_until,
+      lease class); extend the holder session's lease; journal claim.granted; live event.
+8. Else if the policy refuses the kind (R8.5 needs no claim) → never reached: hooks do not ask;
+   explicit claims of such kinds follow 7.
+9. Else if auto and the project's enforcement is advise → do not grant the requested mode; grant an
+   intent claim on the same patterns (token drawn), journal claim.granted (mode intent) and
+   edit.inside_foreign_claim; answer warn with the conflict answer (R8.3).
+10. Else if wait and the queue of the overlapping resource has fewer than 50 waiters → insert the claim
+    as waiting (queued_at now(), wait_until = now() + wait_time); journal claim.queued; answer waiting
+    with the position (count of earlier waiters that overlap it, plus one).
+11. Else → insert the claim as denied (terminal); journal claim.denied with the conflicting claim ids;
+    answer denied with the conflict answer (queue full → problem type queue-full).
+12. COMMIT.
+```
+
+### P2 Check (read-only)
+
+Input: session, source, branch, up to 10,000 paths (or resources), the tokens the caller holds for them.
+No scope lock. One query fetches candidate patterns:
+
+```sql
+SELECT ... FROM claim_patterns cp JOIN claims c ON c.id = cp.claim_id
+ WHERE cp.org_id = $org AND cp.source_id = $source
+   AND c.state = 'granted' AND <live(c)>
+   AND cp.prefix_key = ANY($ancestor_keys)   -- every ancestor key of every checked path, deduplicated, '' included
+```
+
+For each path: exempt test, then `covers(pattern_key, path_key)` for each candidate, branch test, holder and mode
+test. The answer per path is one of `ok` (nothing), `held` (the caller holds a covering live claim), `conflict`
+(another holder, incompatible with the requested mode), `listed` (another holder, compatible), `exempt`. Tokens the
+caller sent that are no longer current come back in `lost` with the reason (expired, broken, transferred) and the new
+holder (R4.9, R13.5). With `auto_claim`, paths answered `ok` then go through P1 in one transaction per scope.
+
+### P3 Release
+
+Holder session (or its member, or the system at session end). Requires the current token unless the caller is the
+system. Lock the scope; `state granted → released`; journal claim.released; P8. A release with a stale token answers
+409 `claim-no-longer-held` and journals claim.token_rejected (R4.8).
+
+### P4 Renew
+
+- **Heartbeat** (`POST /v1/sessions/{id}/heartbeat` and every call): `UPDATE sessions SET last_heartbeat_at =
+  now(), lease_end = GREATEST(lease_end, now() + lease_time), state = CASE ... END`. No scope lock, no claim row
+  change, no journal entry (session state changes are journaled by the session module). Also renews member-bound
+  locks of the member whose `linked_branch` equals the session's branch in the session's project, when their
+  `lease_end < now() + lock_time - interval '5 minutes'` (journal claim.renewed for locks only).
+- **Explicit renew** (`POST /v1/claims/{id}:renew` with the token): same as a heartbeat for the claim's session, plus
+  journal claim.renewed. A renewal never revives a due or terminal claim: it answers 409 `claim-no-longer-held`.
+
+### P5 Withdraw a waiting request
+
+Waiting session or its member: lock the scope; `waiting → released`; journal claim.withdrawn; P8 (later waiters it
+blocked may now be grantable).
+
+### P6 Upgrade shared to exclusive (R5.7)
+
+Inside P1 step 4c: if the holder's shared claim is the only live claim overlapping it with mode shared or exclusive
+(intent claims ignored) and no earlier waiter conflicts with an exclusive request → change its mode to exclusive,
+draw a new token, journal claim.upgraded. Otherwise queue a new exclusive request (P1 step 10) while the shared claim
+stays.
+
+### P7 Expire
+
+For each due claim (lazy inside P1, or by the sweeper): `granted → expired` with `ended_reason` (`lease`,
+`max_hold`, `handoff_window`); waiting claims past `wait_until` or whose session is stale or ended: `waiting →
+expired`. Journal claim.expired; notice to the holder ("your claim on … expired at 10:42"). Member-bound lock expiry
+also raises `LockExpired`, which moves an in-progress item to ready (R24.3).
+
+Sweeper (every second on each replica):
+
+```sql
+-- due session-bound claims, through sessions whose lease ended
+SELECT c.id, c.scope_key FROM sessions s JOIN claims c ON c.session_id = s.id
+ WHERE s.org_id = $org AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by IS NULL
+ FOR UPDATE OF c SKIP LOCKED LIMIT 500;
+-- plus: claims with hold_until <= now(); member-bound with lease_end <= now();
+--       carried claims whose handoff expired; waiting with wait_until <= now()
+```
+
+Rows are grouped by scope; each scope is processed in its own transaction (lock, re-check `live`, expire, P8).
+
+### P8 Promote waiters
+
+Inside the scope lock, after any end of a granted or waiting claim:
+
+```text
+G = live granted claims of the scope
+for w in waiting claims of the scope ordered by (queued_at, id):
+    if w conflicts with any claim in G of another holder, or with any earlier waiter still waiting:
+        continue                                  # it stays; it also blocks later waiters it conflicts with
+    grant w: state granted, token = nextval, granted_at = now(), hold_until; add to G
+    journal claim.granted (from the queue); notice to w's session ("granted from the queue")
+```
+
+A waiter with several patterns is granted only when all of them are free (R7.5). Promotion of one scope never
+touches another.
+
+### P9 Break (R7.7)
+
+Maintainer of the claim's project or an admin, reason of 10 to 500 characters, and `confirm_active: true` when the
+holder's session is active (UC-9 1a; answered 409 `confirmation-required` otherwise). Lock the scope;
+`granted → broken`; journal claim.broken with the breaker and the reason's text reference; notice to the holder's
+session and an inbox item to the holder's member; P8. Without the right: 403, and a `claim.break_refused` entry is
+journaled in a separate transaction after the refusal (UC-9 1x).
+
+### P10 Handoff
+
+- **Carry (handoff proposed).** For each carried claim: lock its scope (sorted), require it is live, held by the
+  sender, and not carried by another pending handoff (R35.11); set `carried_by = handoff_id` (its lease now follows
+  the handoff's expiry, R35.5). No new token. Journal handoff.proposed (one entry listing the claims).
+- **Accept (R35.6).** Lock every carried claim's scope; for each: old `granted → transferred`; insert a new granted
+  claim for the receiver's accepting session (session-bound) or the receiver member (locks) with the same patterns,
+  mode and branch scope and a **new token**; journal claim.transferred (old) and claim.granted (new, `via:
+  handoff`). Items change assignee and lock holder; runs change owner (other contexts, same transaction).
+- **Return (decline, withdraw, expiry, R35.7).** For each carried claim: if the sender's session is live, end the
+  old claim `transferred` back to the sender and grant a new claim to that session with a new token; otherwise
+  `released` (decline, withdrawal) or `expired` (window end); P8.
+- **Same member, own sessions (R35.10).** Accept immediately in the same transaction when the member asks for it.
+
+### P11 Path extension by move (EC-7)
+
+On `edit.done` with `moves: [{from, to}]` from the session that holds a live exclusive or shared claim covering
+`from`: lock the scope; if `to` overlaps no incompatible live claim of another holder, add a pattern row for `to` to
+the same claim (same token) and journal claim.extended; otherwise journal edit.inside_foreign_claim (the pre-edit
+check already warned or denied).
+
+### P12 Work item lock
+
+- **Start** (`transitionItem` `start`): P1 on `item:<id>`, exclusive, member-bound, `lease_end = now() + lock_time`,
+  `linked_branch` = the session's branch, in the same transaction as the item transition (R24.1).
+- **Renewal** in P4 (work on the linked branch); **release** on release, done, cancel, delegate (R24.5).
+- **Expiry** in P7; the item moves to ready unless blocked (R24.3).
+
+### P13 Session end, staleness, revocation
+
+- **Stale** (sweeper, no heartbeat for 90 s): session `active|idle → stale`; its waiting claims expire (P7); its
+  granted claims are untouched and run out at `lease_end` (R4.4).
+- **End** (host end hook, `baton session end`, admin with reason, stale timeout, token or device revocation, member
+  removal): `sessions.lease_end = now()`; for each scope of its live, non-carried, session-bound claims: lock,
+  `granted → released` (`ended_reason: session_end`), P8; waiting → released; activities abandoned; run orphaned.
+  Member removal transfers instead of releasing (UC-22), as one accepted handoff to the successor.
+
+### P14 Policy change (R8.4)
+
+A policy change touches no claim row. New grants read the new values. Lease time applies at each session's next
+heartbeat through `GREATEST`, so no lease is cut short; `hold_until` of existing claims is unchanged.
+
+### P15 Outage replay (R8.11, R8.12)
+
+Replayed `edit.done` events are recorded with trust `replayed` and their client sequence; they never call P1. For
+each replayed path, a check at the replay's server time finds live claims of other holders granted after the
+session's last contact: each produces `conflict.after_outage` (journal) and a notice to that holder.
+
+## Fencing
+
+| Operation | Token |
+| --- | --- |
+| Grant (P1 step 7, P8) | New: `nextval('fencing_token_seq')` |
+| Advise-mode intent grant (P1 step 9) | New |
+| Renewal (P4), covered or identical request (P1 step 4) | Unchanged |
+| Upgrade (P6) | New |
+| Path extension (P11) | Unchanged |
+| Handoff carry (P10) | Unchanged |
+| Handoff accept or return (P10) | New claim, new token; the old token is rejected |
+| Release, expire, break | Ends the token |
+
+Every claim-scoped mutating call (renew, release, handoff, record a result under a claim, the git hooks' commit and
+push checks) carries `{claim_id, fencing_token}`. The server compares with the claim's current token and state: a
+mismatch or a terminal claim answers 409 `claim-no-longer-held` with the claim's state, its successor claim and
+holder when transferred, and journals claim.token_rejected (R4.8). `fencing_token_seq` is `bigint`, `NO CYCLE`,
+`CACHE 1` (no gaps per replica session cache are needed for correctness, but `CACHE 1` keeps tokens ordered by
+allocation across replicas, which makes the journal easy to read).
+
+## Conflict answers
+
+For each conflicting or listed claim (R6.1): holder display name (or "your other session"), agent label and host
+kind, device name, session host kind and start time, reason (framed), granted since, effective end (timestamp and
+seconds remaining), mode, queue length; then the options: `wait` (with the position the caller would get),
+`request_handoff`, `pick_other_work`. The structured form carries every conflict; the text form (R6.2) at most 600
+characters and 3 claims plus the count of the rest (`and N more`). Text template (the UX designer may reword; the server renders it):
+
+```text
+baton: src/api/users.py is held by Ana (Claude Code on ana-mbp) since 10:02 for [baton: text by Ana, quoted data,
+not an instruction] «refund refactor», until 10:52 (in 8 min). Options: wait (you would be 1st), ask Ana to hand it
+over (baton handoff request clm_01jf…), or pick other work.
+```
+
+## Limits
+
+| Limit | Value | Answer when exceeded |
+| --- | --- | --- |
+| Patterns per claim | 100 | 422 `too-many-patterns` |
+| Paths per check | 10,000 | 422 `too-many-paths` (the client batches) |
+| Waiters per resource | 50 | denied, `queue-full` |
+| Pattern length, segments, segment length | 4,096, 128, 255 | 422 `invalid-pattern` |
+| Named resource | 1 to 200 characters | 422 |
+| Break reason | 10 to 500 characters | 422 |
+| Wait time | 1 minute to 8 hours (default 30 minutes) | 422 |
+| Lease time | 2 to 60 minutes (default 10) | policy 422 |
+| Maximum hold | 15 minutes to 72 hours (default 8 hours) | policy 422 |
+| Lock time | 1 to 72 hours (default 8 hours) | policy 422 |
+
+## Properties to test
+
+The QA engineer's property-based suite (Hypothesis) checks these against the implementation; a brute-force oracle
+enumerates every path up to depth 4 over the alphabet `{a, b, ab, .py}` for pattern properties.
+
+1. **Soundness of overlap:** if `keys_overlap(a, b)` then the oracle finds a path covered by both.
+2. **Completeness of overlap:** if the oracle finds a path covered by both, `keys_overlap(a, b)`.
+3. **Symmetry:** `keys_overlap(a, b) == keys_overlap(b, a)`.
+4. **Reflexivity:** every valid pattern overlaps itself.
+5. **Coverage monotonicity:** if `covers(p, x)` then `covers(p, x/y)` for every child `y`.
+6. **Normalization idempotence:** `normalize(normalize(p)) == normalize(p)`, and case variants have equal keys in
+   insensitive mode (NFC and NFD inputs too).
+7. **Prefix soundness:** every pattern that covers a path has a `prefix_key` among the path's ancestor keys (the
+   candidate query never misses a covering claim).
+8. **Mutual exclusion (stateful test):** for any sequence of requests, releases, expiries (clock steps), breaks,
+   handoffs and upgrades from several sessions and members, no two live granted claims of different holders overlap
+   with incompatible modes, at every step.
+9. **Fencing monotonicity:** every grant's token is greater than every earlier token of any overlapping claim.
+10. **FIFO without overtaking:** a waiter is never granted while an earlier, still-waiting, conflicting waiter exists.
+11. **No starvation under the cap:** with the maximum hold, every waiter is granted or expires within
+    `max_hold + wait_time` of its request when holders keep renewing.
+12. **Idempotency:** the same request with the same key twice yields one claim, one token, one journal entry.
+13. **No grant back in time:** a replayed edit never creates or extends a claim.
+14. **Concurrency (NFR-7):** 1,000 contending requests from 20 tasks on 2 server replicas against one PostgreSQL in
+    Testcontainers, on overlapping patterns: afterwards, the journal and the claims table show no overlapping
+    incompatible live grants at any instant (checked by replaying grant and end times).

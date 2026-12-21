@@ -1,0 +1,58 @@
+# ADR 0012: The trace graph as typed edges in W3C PROV terms; requirement anchors in plans
+
+- **Status:** Accepted
+- **Date:** 2026-12-21
+- **Deciders:** Software architect (The Architect); approved by the tech lead (Morpheus)
+- **Settles:** OQ-22; applies the OQ-24 answer (kind `doc` is not parsed)
+
+## Context
+
+The trace graph links initiatives, plans, requirements, work items, activities, steps, sessions, agents, devices,
+members, results, checks, approvals, decisions, handoffs and claims (R34.1), walkable down from a requirement and up
+from a commit, release, deployment, document version or file hash, one to five hops per call, paged (R34.2 to
+R34.4). Requirements live inside plan bodies (OQ-22). A standard vocabulary keeps a later PROV-JSON, PROV-O or
+in-toto export a mapping, not a remodel.
+
+## Decision
+
+1. **Nodes** are typed references `<type>:<id>` (`commit:<sha>`, `item:T-…`, `plan:P-…#R4.3`, `session:ses_…`).
+2. **Edges** are rows of `trace_edges` written by the context that owns the fact, in the transaction of the fact:
+
+   | Relation | From → to | PROV term |
+   | --- | --- | --- |
+   | `wasGeneratedBy` | result → activity, step, session | PROV |
+   | `used` | activity or step → plan, requirement, result, item | PROV |
+   | `wasAssociatedWith` | activity or session → agent (with the item or plan as `plan`) | PROV |
+   | `actedOnBehalfOf` | agent or service account → member | PROV |
+   | `wasAttributedTo` | result → member | PROV |
+   | `wasDerivedFrom` | result → result (rewrite, supersede) | PROV |
+   | `wasInformedBy` | activity or session → handoff | PROV |
+   | `baton:implements` | item → requirement, plan | baton |
+   | `baton:partOf` | item → initiative, parent item; activity → item; step → run | baton |
+   | `baton:checks` | check → result | baton |
+   | `baton:approves` | approval → result, step, plan, item | baton |
+   | `baton:decides` | decision → run, item, project | baton |
+   | `baton:carries` | handoff → claim, item, run | baton |
+   | `baton:ranOn` | session → device | baton |
+
+3. **Walk.** A recursive CTE bounded to 5 hops over `trace_edges` in both directions, paged by `(depth, created_at,
+   edge id)`, filtered by the reader's visible projects; nodes are expanded with their attribution and verification
+   state. A result with no `wasGeneratedBy` edge is "unattributed" (R34.5).
+4. **Anchors (OQ-22).** Each revision of a plan of kind plan, spec, spike, bugfix or adr is scanned for requirement
+   ids `R<n>`, `R<n>.<m>` and criterion ids `AC-<n>` at the start of a heading or of a bullet's bold lead
+   (`**R4.3**`); each becomes a row of `plan_anchors` with its first and last version, addressable as `P-…#R4.3`.
+   A revision that removes an anchor ends it (`last_version`) and keeps its links. Kind `doc` is never parsed.
+
+## Options considered
+
+| Option | Trade-off | Verdict |
+| --- | --- | --- |
+| A. Typed edge table in PROV terms (chosen) | One walk for every question; standard names | **Chosen** |
+| B. Foreign keys only, walked by bespoke joins | No extra table, but every new question is a new query | Rejected |
+| C. A graph database | Native traversal, but a second store outside the journal transaction | Rejected |
+| D. Requirements as their own records | Exact, but devkit writes requirements in plan bodies | Rejected; anchors are derived |
+
+## Consequences
+
+- PROV-JSON, PROV-O and in-toto Statement exports are mappings of this table (later).
+- Edges are immutable; a correction is a retracting edge type `baton:retracts` pointing at the edge id.

@@ -1,0 +1,218 @@
+# Repository layout, packages, dependency rules and file scopes
+
+How the repository is organized so ten implementers can build in parallel without touching each other's files.
+Decisions: [ADR 0002](../adr/0002-pyfly-postgresql-uv-workspace.md) (workspace),
+[ADR 0003](../adr/0003-modular-monolith-of-bounded-contexts.md) (contexts and layers),
+[ADR 0018](../adr/0018-console-and-mcp-app-build.md) (console), [ADR 0019](../adr/0019-packaging-for-agent-hosts.md)
+(packaging), [ADR 0022](../adr/0022-client-platforms.md) (platforms).
+
+## Contents
+
+- [Tree](#tree)
+- [Python distributions](#python-distributions)
+- [The server package](#the-server-package)
+- [Ports per aggregate](#ports-per-aggregate)
+- [Dependency rules](#dependency-rules)
+- [File scope of each implementer](#file-scope-of-each-implementer)
+- [Plan of work](#plan-of-work)
+- [Commands](#commands)
+
+## Tree
+
+```text
+firefly-baton/
+├── AGENTS.md, CLAUDE.md, README.md, LICENSE, NOTICE
+├── pyproject.toml            uv workspace root (virtual); ruff, pyright, pytest, import-linter configuration
+├── uv.lock                   one lockfile for every Python package
+├── .python-version           3.13
+├── packages/
+│   ├── protocol/             firefly-baton-protocol      → src/baton_protocol/   (Python 3.11+, standard library only)
+│   ├── server/               firefly-baton-server        → src/baton_server/, migrations/, tests/   (Python 3.13)
+│   ├── sdk/                  firefly-baton-sdk           → src/baton_sdk/        (Python 3.11+)
+│   ├── cli/                  firefly-baton-cli           → src/baton_cli/        (Python 3.11+; the `baton` command)
+│   └── devkit-import/        firefly-baton-devkit-import → src/baton_import/     (Python 3.11+)
+├── console/                  Angular 22 workspace: projects/console, projects/live-board, projects/baton-ui
+├── integrations/             host packages: Claude Code and Codex plugins, marketplaces, skill, ChatGPT app, managed snippets
+├── e2e/                      end-to-end suite (pytest): harness/, scenarios/, contract/devkit/, perf/
+├── contracts/                openapi.yaml, mcp-tools.json and the contract documents
+├── deploy/                   docker/ (server image), compose/ (local stack), keycloak/ (realm), postgres/ (settings, roles)
+├── docs/                     MkDocs Material site; docs/architecture/ and docs/adr/ belong to the architect
+├── brand/                    identity assets (UX designer)
+├── tools/                    scripts CI and developers run (contract checks, fixture capture)
+└── .github/                  workflows, CODEOWNERS, dependabot
+```
+
+## Python distributions
+
+| Distribution | Import package | Python | Depends on | Purpose |
+| --- | --- | --- | --- | --- |
+| `firefly-baton-protocol` | `baton_protocol` | 3.11+ | standard library only | Shared by every client and the server: path normalization and the pattern language (`paths`), the canonical hook event (`hooks`), TypeID codec (`ids`), canonical JSON and journal hashing (`canonical`), problem type slugs (`problems`) |
+| `firefly-baton-server` | `baton_server` | 3.13 | `pyfly[fastapi,security,data-relational,postgresql,observability,client,mcp,cache]` from git tag `v26.11.08`, `asyncpg`, `alembic`, `baton_protocol` | The server |
+| `firefly-baton-sdk` | `baton_sdk` | 3.11+ | `httpx`, `baton_protocol`; extras `claude-agent-sdk`, `openai-agents` | Typed client for every operation; host SDK helpers |
+| `firefly-baton-cli` | `baton_cli` | 3.11+ | `baton_sdk`, `baton_protocol`, `keyring`, `platformdirs` | The `baton` command, hook adapters, git hooks, heartbeat, outage buffer |
+| `firefly-baton-devkit-import` | `baton_import` | 3.11+ | `baton_sdk`, `baton_protocol` | Parses a devkit handoff repository into import records |
+
+pyfly is declared once, in the server's `pyproject.toml`:
+`pyfly = { git = "https://github.com/fireflyframework/fireflyframework-pyfly.git", tag = "v26.11.08" }` under
+`[tool.uv.sources]`. PyPI's `pyfly` is a different project; CI fails if it resolves from PyPI.
+
+## The server package
+
+```text
+packages/server/src/baton_server/
+├── app.py                  @pyfly_application, create_app(), lifespan (MCP transport, listeners, scheduler)
+├── main.py                 launch("baton_server.main:app", …): `baton-server`
+├── configuration.py        typed settings (pyfly Config), profiles dev, test, prod
+├── shared/
+│   ├── kernel/             ids (uuid7, TypeID), clock (DatabaseClock port), attribution, principal, errors (DomainError, TransitionNotAllowed),
+│   │                       domain events base, pagination (Cursor), authored text and the framing function, versions
+│   ├── persistence/        unit of work (@transactional with SET LOCAL baton.*), advisory lock helper, retry policy, idempotency store,
+│   │                       live event writer, NOTIFY helper, base SQLAlchemy metadata and table conventions
+│   └── web/                problem details handlers, idempotency filter, ETag and If-Match helpers, cursor helpers, CSRF check,
+│                           authentication filter (baton tokens, console cookie), surface switch check, rate limits
+├── identity/               domain/ application/ adapters/{persistence, web, oidc}
+├── portfolio/              domain/ application/ adapters/{persistence, web}
+├── work/                   domain/ application/ adapters/{persistence, web}            (items, plans, comments, labels, search)
+├── execution/              domain/ application/ adapters/{persistence, web}            (sessions, presence, lanes, activities, runs, decisions)
+├── coordination/           domain/ application/ adapters/{persistence, web}            (claims, scopes, sweeper)
+├── ledger/                 domain/ application/ adapters/{persistence, web}            (results, checks, approvals, trace, accounting)
+├── handoffs/               domain/ application/ adapters/{persistence, web}
+├── inbox/                  domain/ application/ adapters/{persistence, web}            (requests, notifications, inbox)
+├── knowledge/              domain/ application/ adapters/{persistence, web}            (lessons, recall, briefing composer)
+├── journal/                domain/ application/ adapters/{persistence, web, sink}      (append, verify, export, checkpoints, retention, erasure)
+└── integration/
+    ├── rest/               router assembly, OpenAPI document serving, contract test helpers
+    ├── hooks/              POST /v1/sessions, /events, /heartbeat, /replay, /git-events orchestration (answers built here)
+    ├── live/               LISTEN connection, fan-out, SSE endpoint, presence digest
+    ├── mcp/                tools, resources, prompts, session resolution, text renderer, ui resource
+    │   └── oauth/          protected resource metadata, challenges, JWT validation for /mcp
+    └── devkit/             import API endpoints and the record appliers
+packages/server/migrations/ alembic env.py, versions/
+packages/server/tests/      unit/ (per context), integration/ (Testcontainers), contract/ (openapi), mcp/, property/
+```
+
+Each context's layers:
+
+| Layer | Holds | May import |
+| --- | --- | --- |
+| `domain/` | Aggregates (plain classes and frozen dataclasses), value objects, domain events, state machines, pure policies (overlap, compatibility, calibration) | standard library, `baton_server.shared.kernel`, `baton_protocol` |
+| `application/` | Commands and queries with their handlers, ports (`typing.Protocol`), the context's published `api.py`, event handlers reacting to other contexts, scheduled jobs (`jobs.py`) | its own `domain`, `shared.kernel`, other contexts' `application.api` and `domain.events` only |
+| `adapters/persistence/` | SQLAlchemy tables and repository implementations of the ports | its `application` ports, `shared.persistence`, SQLAlchemy, pyfly data |
+| `adapters/web/` | pyfly `@rest_controller` classes mapping HTTP to `api.py` calls; request and response models (pydantic) matching `contracts/openapi.yaml` | its `application`, `shared.web`, pyfly web |
+
+## Ports per aggregate
+
+The persistence adapters implement these ports (Database engineer); the context owners write the ports first, as
+the seam both sides build against.
+
+| Context | Port | Main operations |
+| --- | --- | --- |
+| identity | `OrganizationRepository`, `TeamRepository`, `MemberRepository`, `AgentRepository`, `DeviceRepository`, `TokenStore`, `DelegationRepository`, `RunnerEnvironmentRepository`, `DeviceAuthorizationStore`, `ConsoleSessionStore` | get, add, save with version; `TokenStore.resolve(hash)` through `baton_resolve_token` |
+| portfolio | `ProjectRepository`, `SourceRepository`, `BindingRepository` (exclusion constraint violations raise `BindingOverlap`), `GrantRepository`, `NoteRepository`, `InitiativeRepository`, `PolicyRepository`, `DeliveryPolicyRepository` | get, add, save with version, `resolve_by_remote(url, path)` |
+| work | `WorkItemRepository`, `DependencyGraph` (cycle check under the dependency lock), `PlanRepository` (revisions, anchors), `LabelRepository`, `CommentRepository`, `WatchRepository`, `SearchIndex` | get by human id or uuid, save with version, list with filters and cursor |
+| execution | `SessionRepository` (heartbeat as one update), `LaneRepository`, `ActivityRepository`, `RunRepository` (steps inside), `DecisionRepository`, `MessageRepository`, `StatusRepository`, `SessionLogRepository`, `NoticeQueue`, `ClientEventLog` | get, save, due queries for the sweeper |
+| coordination | `ClaimScope` (opened by `ScopeLocks.lock(scope_keys)`: candidates, granted set, waiters, insert, end, promote), `ClaimRepository` (reads), `FencingSequence` | everything that changes a claim runs on an open `ClaimScope` |
+| ledger | `ResultRepository`, `CheckRepository`, `ApprovalRepository`, `TraceGraph` (add edge, walk), `IntervalStore` | — |
+| handoffs | `HandoffRepository` | — |
+| inbox | `RequestRepository`, `InboxRepository` | — |
+| knowledge | `LessonRepository`, `RecallMarks`, `LessonCache` | — |
+| journal | `JournalPort.append(chain, entry)`, `TextStore` (commitments), `ChainReader`, `CheckpointStore`, `CheckpointSink` (external), `RetentionGateway` (definer functions) | `append` only inside an open unit of work |
+
+## Dependency rules
+
+Enforced by import-linter contracts in the root `pyproject.toml` and run in CI:
+
+1. **Layers** inside each context: `adapters` → `application` → `domain`.
+2. **The domain imports no framework:** `baton_server.*.domain` may not import `pyfly`, `sqlalchemy`, `fastapi`,
+   `starlette`, `pydantic`, `httpx`, `asyncpg` or any `adapters` module.
+3. **Context independence:** `baton_server.<a>` may import `baton_server.<b>` only through `<b>.application.api`
+   and `<b>.domain.events`; never `<b>.domain` internals, `<b>.application` handlers or `<b>.adapters`.
+4. **Shared kernel** `baton_server.shared.kernel` imports only the standard library and `baton_protocol`.
+5. **Protocol** `baton_protocol` imports only the standard library and stays Python 3.11 compatible.
+6. **Hook start path:** `baton_cli.hook` imports only the standard library, `baton_protocol` and
+   `baton_cli.hook.*` at module level (start under 100 ms); everything else is imported lazily.
+7. **SDK** imports `httpx`, the standard library and `baton_protocol`; the integrations import their host SDKs
+   lazily inside functions.
+8. **Portability of the server code:** no hard dependency on uvloop or Linux-only system calls, so CI can run it on
+   macOS and Windows runners ([ADR 0022](../adr/0022-client-platforms.md)).
+9. **Persistence only in adapters:** no SQL text outside `adapters/persistence/`, `shared/persistence/` and
+   `migrations/`.
+
+## File scope of each implementer
+
+Each step owns exactly these paths; anything else needs the owner's or the tech lead's agreement. Shared files
+(the root `pyproject.toml`, `uv.lock`) change through their owner on request.
+
+| Implementer (step) | Owns | Reads |
+| --- | --- | --- |
+| Software architect (The Architect) | `docs/architecture/**`, `docs/adr/**`, `contracts/**`, `AGENTS.md`, `CLAUDE.md` | everything |
+| Backend engineer (Tank): identity and access, sessions and presence, coordination, journal, live stream, then the execution ledger | `packages/server/src/baton_server/shared/kernel/**`, `shared/web/**`, `identity/{domain,application,adapters/web,adapters/oidc}/**`, `execution/{domain,application,adapters/web}/**`, `coordination/{domain,application,adapters/web}/**`, `journal/{domain,application,adapters/web,adapters/sink}/**`, `ledger/{domain,application,adapters/web}/**`, `handoffs/{domain,application,adapters/web}/**`, `integration/{rest,hooks,live}/**`, `packages/protocol/src/baton_protocol/{paths,ids,canonical,problems}/**` and its tests, `app.py`, `main.py`, `configuration.py`, `packages/server/tests/unit/{identity,execution,coordination,journal,ledger,handoffs}/**`, `packages/server/tests/property/**` | contracts, data model |
+| Senior engineer (Neo): portfolio, work items, plans and specs, notes, search, reports, inbox, knowledge | `packages/server/src/baton_server/{portfolio,work,inbox,knowledge}/{domain,application,adapters/web}/**`, `packages/server/tests/unit/{portfolio,work,inbox,knowledge}/**` | contracts, data model |
+| Database engineer (Dozer): persistence adapters and migrations | `packages/server/src/baton_server/*/adapters/persistence/**`, `shared/persistence/**`, `packages/server/migrations/**`, `packages/server/tests/integration/**`, `deploy/postgres/**` | ports, data model |
+| AI engineer (Rama-Kandra): the MCP adapter | `packages/server/src/baton_server/integration/mcp/**` except `oauth/`, `packages/server/tests/mcp/**` | contracts/mcp*, application APIs |
+| Security engineer (The Keymaker): `mcp-oauth`, then the threat model | `packages/server/src/baton_server/integration/mcp/oauth/**`, `deploy/keycloak/**`, `docs/security/**` | everything |
+| DevEx engineer (Kid): CLI, SDK, hooks, git hooks, `packaging` | `packages/cli/**`, `packages/sdk/**`, `packages/protocol/src/baton_protocol/hooks/**` and its tests, `integrations/**` | contracts/hooks.md, packaging.md, openapi.yaml |
+| Frontend engineer (Trinity): the console and `mcp-app` | `console/**` | openapi.yaml, mcp-app.md, `brand/tokens.*` |
+| QA engineer (Mouse): the end-to-end suite | `e2e/**` except `e2e/contract/devkit/` | everything |
+| Migration engineer (The Trainman): the devkit importer and its contract tests | `packages/devkit-import/**`, `packages/server/src/baton_server/integration/devkit/**`, `e2e/contract/devkit/**` | ADR 0015, openapi `imports` tag |
+| Release engineer (Link): CI, images, compose | root `pyproject.toml`, `uv.lock` (on request), `.python-version`, `.github/**`, `deploy/{docker,compose}/**`, `tools/**`, `.pre-commit-config.yaml`, `.gitignore` | everything |
+| Technical writer (Ghost): docs site and README | `docs/**` except `docs/architecture/**`, `docs/adr/**`, `docs/security/**`; `mkdocs.yml`, `README.md` | everything |
+| UX designer (Sati) | `brand/**` | — |
+
+Overlaps resolved by these rules: the persistence adapter directory of every context belongs to the Database
+engineer, everything else of a context to its owner; `integration/hooks` composes coordination, execution and
+knowledge through their `api.py` (Backend engineer), and the Senior engineer exposes `knowledge.application.api`
+for lessons recall and the briefing; the server's `pyproject.toml` belongs to the Backend engineer, the root one to
+the Release engineer.
+
+## Plan of work
+
+Steps with their dependencies; each starts when the contracts here and the steps before it allow. Kinds of work in
+brackets follow devkit's catalog.
+
+| # | Step | Owner | Depends on | Delivers |
+| --- | --- | --- | --- | --- |
+| 1 | `scaffold` [ci] | Release engineer | contracts | uv workspace with the five package skeletons, root tool configuration with the import-linter contracts, CI running lint, type check, unit tests, contract lint, compose with PostgreSQL 17 and Keycloak |
+| 2 | `kernel-and-protocol` [backend] | Backend engineer | 1 | `shared.kernel`, `baton_protocol.paths` (with the property suite), `ids`, `canonical` |
+| 3 | `persistence-base` [database] | Database engineer | 1 | roles, extensions, `shared.persistence` (unit of work with `SET LOCAL`, advisory locks, idempotency store, live writer), first migrations for identity, portfolio and journal tables, RLS test harness |
+| 4 | `identity` [backend] | Backend engineer | 2, 3 | tokens, device flow, console BFF, roles, surface switches, runner exchange |
+| 5 | `journal` [backend] | Backend engineer | 2, 3 | append with the chain guard, texts, verify, export, checkpoints, retention and erasure functions |
+| 6 | `portfolio` [backend] | Senior engineer | 4, 5 | projects, sources and bindings, grants, notes, policies, initiatives |
+| 7 | `coordination` [backend] | Backend engineer | 5, 6 | claims, scopes, sweeper, checks, fencing, the 1,000-request concurrency test |
+| 8 | `execution` [backend] | Backend engineer | 5, 6, 7 | sessions, heartbeats, lanes, presence, activities, runs, decisions, messages, notices |
+| 9 | `hooks-endpoint-and-live` [backend] | Backend engineer | 7, 8 | session events, replay, git events, SSE and LISTEN fan-out |
+| 10 | `work` [backend] | Senior engineer | 6, 7 | items, locks through coordination, dependencies, hierarchy, labels, comments, watchers, plans, anchors, search |
+| 11 | `inbox-knowledge-reports` [backend] | Senior engineer | 8, 10 | requests, inbox, lessons and recall, briefing composer, team views |
+| 12 | `ledger-handoffs` [backend] | Backend engineer | 8, 10 | results, checks, approvals, trace, accounting, handoffs |
+| 13 | `persistence-rest` [database] | Database engineer | 3, then in step with 6 to 12 | the remaining tables, indexes, plans checked with `EXPLAIN`, partition jobs |
+| 14 | `cli-sdk-hooks` [devex] | DevEx engineer | 2 (protocol), contracts; integrates with 9 | SDK, CLI, Claude Code and Codex parsers and renderers with fixtures, git hooks, outage buffer, heartbeat, credentials on three platforms |
+| 15 | `mcp` [ai] | AI engineer | 4, then 7 to 12 as they land | the MCP server on both protocol versions, every tool, resources, prompts |
+| 16 | `mcp-oauth` [security] | Security engineer | 4, 15 | resource metadata, challenges, Keycloak realm, the ChatGPT and Claude spike |
+| 17 | `packaging` [devex] | DevEx engineer | 14, 15 | plugins, marketplaces, skill, ChatGPT app definition, managed snippets, SDK helpers |
+| 18 | `console` [frontend] | Frontend engineer | 4, then the read APIs | board, claims map, trace explorer, project and note, items and plans, inbox actions, administration |
+| 19 | `mcp-app` [frontend] | Frontend engineer | 15, 18's `baton-ui` | the live board app |
+| 20 | `devkit-import` [migration] | Migration engineer | 6, 10, 11, 12 | importer, import API appliers, devkit contract tests |
+| 21 | `e2e` [qa] | QA engineer | starts with 1 (harness), grows with each slice | every `[e2e]` criterion, on three client platforms |
+| 22 | `threat-model` [security] | Security engineer | the design; refreshed after 16 | STRIDE model, abuse cases for the suite |
+| 23 | `docs` [docs] | Technical writer | grows with each slice | MkDocs site, README, deployment guide (public endpoint, allowlists, plans per surface) |
+| 24 | `review` [review] | Code reviewer and the architect | each slice | contract conformance of each merged slice |
+
+Steps 2 and 3, steps 6 and 14, and steps 10 and 12 run in parallel; their files do not overlap.
+
+## Commands
+
+The Release engineer's scaffold makes these work (AGENTS.md repeats them):
+
+```bash
+uv sync                                   # every Python package and tool
+uv run ruff check . && uv run ruff format --check .
+uv run pyright                            # strict for protocol, sdk, cli and every domain package
+uv run lint-imports                       # the dependency rules above
+uv run pytest packages/protocol packages/sdk packages/cli packages/devkit-import   # client suites
+uv run pytest packages/server/tests/unit packages/server/tests/property
+uv run pytest packages/server/tests/integration packages/server/tests/mcp          # Testcontainers PostgreSQL 17 (dev docker up)
+uv run pytest e2e                         # the end-to-end suite against a real server and PostgreSQL
+uv run baton-server                       # the server from source (development and the macOS and Windows CI harness)
+(cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
+cd console && npm ci && npx ng test && npx ng build
+```

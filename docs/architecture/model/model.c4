@@ -1,0 +1,146 @@
+// firefly baton v1: system context, containers and backend components (docs/architecture/overview.md)
+model {
+  member = person 'Member' {
+    description 'Builds or writes with or without agents; claims work, hands it off, reads the board'
+  }
+  lead = person 'Team lead or admin' {
+    description 'Breaks stale claims, approves, manages members, devices and policy'
+  }
+  auditor = person 'Auditor' {
+    description 'Reads and verifies the journal; changes nothing'
+  }
+
+  localHost = external 'Local agent host' {
+    description 'Claude Code (CLI, IDEs, Desktop Code tab), Codex (CLI, IDE, app) on macOS, Windows, Linux'
+  }
+  chatHost = external 'Chat surface' {
+    description 'claude.ai, Claude Desktop chat and Cowork, ChatGPT apps'
+  }
+  cloudHost = external 'Cloud agent' {
+    description 'Claude Code on the web, Codex cloud'
+  }
+  integrator = external 'Integrating system' {
+    description 'devkit, firefly forge, firefly agent bridge, CI'
+  }
+  gitRepo = external 'Git clone' {
+    description 'Any editor or agent; git hooks are the backstop'
+  }
+  idp = external 'Keycloak' {
+    description 'OIDC for people; OAuth 2.1 authorization server for MCP connectors'
+    technology 'Keycloak 26.8.2+'
+  }
+  checkpointSink = external 'Checkpoint sink' {
+    description 'Object storage with object lock, outside the database operator’s reach'
+  }
+
+  baton = system 'firefly baton' {
+    description 'The live ledger for people and their AI agents'
+
+    cli = client 'baton CLI and hooks' {
+      technology 'Python 3.11+'
+      description 'Login, commands, host hook adapters, git hooks, heartbeat, outage buffer'
+    }
+    sdk = client 'Python SDK' {
+      technology 'Python 3.11+, httpx'
+      description 'Typed client; Claude Agent SDK and OpenAI Agents SDK helpers'
+    }
+    importer = client 'devkit importer' {
+      technology 'Python 3.11+'
+      description 'Parses a handoff repository into import batches'
+    }
+    console = container 'Console' {
+      technology 'Angular 22'
+      description 'Read-mostly board, claims map, trace explorer, inbox actions, administration'
+    }
+    board = container 'MCP App board' {
+      technology 'Angular 22, single HTML file'
+      description 'ui://baton/board inside Claude and ChatGPT'
+    }
+    server = container 'baton server' {
+      technology 'pyfly 26.11.8, Python 3.13'
+      description 'REST /v1, MCP /mcp, SSE /v1/stream, console BFF, scheduler; stateless replicas'
+
+      rest = component 'REST adapter' {
+        description 'Controllers, problem details, idempotency, ETags, authentication'
+      }
+      hooks = component 'Hook endpoint' {
+        description 'Session events, replay and git events; builds the hook answers'
+      }
+      mcp = component 'MCP adapter' {
+        description 'Tools, resources, prompts, OAuth resource server, ui resource'
+      }
+      live = component 'Live stream' {
+        description 'LISTEN fan-out and SSE'
+      }
+      identity = component 'Identity and access'
+      portfolio = component 'Portfolio'
+      work = component 'Work'
+      execution = component 'Execution'
+      coordination = component 'Coordination' {
+        description 'Claims, scopes, leases, fencing, sweeper'
+      }
+      ledger = component 'Ledger'
+      handoffs = component 'Handoffs'
+      inbox = component 'Inbox'
+      knowledge = component 'Knowledge'
+      journal = component 'Journal and audit' {
+        description 'Append, verify, export, checkpoints, retention, erasure'
+      }
+    }
+    db = database 'PostgreSQL 17' {
+      description 'State tables, the journal, live events; RLS on every tenant table'
+    }
+  }
+
+  // context
+  member -> baton.console 'uses' 'HTTPS'
+  member -> baton.cli 'runs' 'baton login, claim, handoff'
+  lead -> baton.console 'administers'
+  auditor -> baton.console 'verifies the journal'
+  localHost -> baton.cli 'runs hooks' 'stdin and stdout JSON'
+  localHost -> baton.server.mcp 'calls tools' 'MCP, header helper'
+  cloudHost -> baton.cli 'runs repository hooks'
+  chatHost -> baton.server.mcp 'calls tools' 'MCP, OAuth 2.1'
+  chatHost -> baton.board 'renders'
+  gitRepo -> baton.cli 'runs git hooks'
+  integrator -> baton.sdk 'embeds'
+  integrator -> baton.importer 'runs'
+  chatHost -> idp 'signs in' 'OAuth 2.1, PKCE'
+
+  // containers
+  baton.cli -> baton.server.hooks 'hook events' 'JSON/HTTPS'
+  baton.cli -> baton.server.rest 'commands' 'JSON/HTTPS'
+  baton.sdk -> baton.server.rest 'calls' 'JSON/HTTPS'
+  baton.importer -> baton.server.rest 'import batches' 'JSON/HTTPS'
+  baton.console -> baton.server.rest 'reads and acts' 'JSON/HTTPS, cookie'
+  baton.console -> baton.server.live 'subscribes' 'SSE'
+  baton.board -> baton.server.mcp 'tool calls through the host'
+  baton.server.identity -> idp 'validates sign-in' 'OIDC'
+  baton.server.mcp -> idp 'validates tokens' 'JWKS'
+  baton.server.journal -> checkpointSink 'writes checkpoints'
+  baton.server -> baton.db 'reads and writes' 'SQL, asyncpg'
+
+  // components
+  baton.server.rest -> baton.server.coordination 'calls api'
+  baton.server.rest -> baton.server.work 'calls api'
+  baton.server.rest -> baton.server.ledger 'calls api'
+  baton.server.hooks -> baton.server.coordination 'check, claim'
+  baton.server.hooks -> baton.server.execution 'record events'
+  baton.server.hooks -> baton.server.knowledge 'lessons, briefing'
+  baton.server.mcp -> baton.server.coordination 'calls api'
+  baton.server.mcp -> baton.server.knowledge 'briefing'
+  baton.server.work -> baton.server.coordination 'work item locks'
+  baton.server.handoffs -> baton.server.coordination 'transfer claims'
+  baton.server.execution -> baton.server.coordination 'session ended' {
+    style {
+      line dashed
+    }
+  }
+  baton.server.coordination -> baton.server.portfolio 'effective policy'
+  baton.server.coordination -> baton.server.journal 'append'
+  baton.server.work -> baton.server.journal 'append'
+  baton.server.ledger -> baton.server.journal 'append'
+  baton.server.execution -> baton.server.ledger 'trace edges, intervals'
+  baton.server.inbox -> baton.server.identity 'members'
+  baton.server.journal -> baton.server.live 'live events'
+}

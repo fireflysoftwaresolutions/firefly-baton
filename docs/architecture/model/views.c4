@@ -1,0 +1,24 @@
+views {
+  view index {
+    title 'System context'
+    description 'People and agent surfaces around firefly baton'
+    include member, lead, auditor, localHost, chatHost, cloudHost, gitRepo, integrator, idp, checkpointSink, baton
+    autoLayout LeftRight
+  }
+
+  view containers of baton {
+    title 'Containers'
+    description 'The server, its clients, the console, the MCP App board and PostgreSQL'
+    include *
+    include member, localHost, chatHost, cloudHost, gitRepo, integrator, idp, checkpointSink
+    autoLayout LeftRight
+  }
+
+  view components of baton.server {
+    title 'Backend components'
+    description 'Adapters and bounded contexts of the baton server'
+    include *
+    include baton.db, baton.cli, baton.console, baton.board, idp
+    autoLayout TopBottom
+  }
+}

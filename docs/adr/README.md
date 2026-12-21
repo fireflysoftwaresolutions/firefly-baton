@@ -1,0 +1,30 @@
+# Architecture decision records
+
+One record per decision that is hard to reverse, surprising without context, and the result of a real trade-off.
+Each names the options it rejected and why. When a decision changes, write a new record that names the old one in
+its options and mark the old one superseded.
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-central-coordination-service.md) | One server-authoritative coordination service | Accepted |
+| [0002](0002-pyfly-postgresql-uv-workspace.md) | pyfly 26.11.8 on PostgreSQL 17, in a uv workspace monorepo | Accepted |
+| [0003](0003-modular-monolith-of-bounded-contexts.md) | One deployable built from bounded-context modules with hexagonal layers | Accepted |
+| [0004](0004-state-tables-and-hash-chained-journal.md) | State tables plus a hash-chained journal in the same transaction, checkpoints, outbox | Accepted |
+| [0005](0005-lease-model-and-grant-serialization.md) | Lease classes, heartbeats, database clock, global fencing, per-scope advisory locks | Accepted |
+| [0006](0006-claim-pattern-language-and-overlap.md) | The claim pattern language, its overlap procedure, exempt paths, the claims map | Accepted |
+| [0007](0007-live-fan-out-listen-notify-sse.md) | Live fan-out with an ordered live-event table, LISTEN/NOTIFY and SSE | Accepted |
+| [0008](0008-integration-surfaces-and-fail-open.md) | Hooks as guardrails behind one canonical event; enforcement at git and the server; fail open; trust levels | Accepted |
+| [0009](0009-identity-tokens-and-authentication.md) | OIDC through a BFF for people, baton-hosted device login, baton-issued tokens, runner and delegated tokens | Accepted |
+| [0010](0010-mcp-server-sessions-and-mcp-app.md) | MCP server on both protocol versions, session handles as arguments, briefing tool and resource, MCP App board | Accepted |
+| [0011](0011-multi-tenancy-and-row-level-security.md) | One organization per deployment on a multi-tenant schema with row-level security; project roles | Accepted |
+| [0012](0012-traceability-in-prov-terms.md) | The trace graph as typed edges in W3C PROV terms; requirement anchors in plans | Accepted |
+| [0013](0013-cloudevents-envelope.md) | CloudEvents 1.0 as the envelope of live events and, later, webhooks | Accepted |
+| [0014](0014-api-versioning-concurrency-idempotency.md) | Path versioning, ETag and If-Match, persisted idempotency keys, cursor pages, problem details | Accepted |
+| [0015](0015-devkit-importer-and-backend-contract.md) | A client-side devkit importer over an import API; the devkit backend contract | Accepted |
+| [0016](0016-personal-data-erasure-and-retention.md) | Salted text commitments, pseudonymization, retention by partition and per organization | Accepted |
+| [0017](0017-sessions-lanes-and-host-sessions.md) | Sessions, lanes and host session ids; what a session is in each surface | Accepted |
+| [0018](0018-console-and-mcp-app-build.md) | Angular workspace with a shared library; console BFF; the MCP App as a self-contained build | Accepted |
+| [0019](0019-packaging-for-agent-hosts.md) | v1 host packages: Claude Code and Codex plugins, one skill, the ChatGPT app, SDK helpers; no Desktop extension | Accepted |
+| [0020](0020-identifiers.md) | TypeID-style ids for platform records, devkit short ids for items, plans and lessons | Accepted |
+| [0021](0021-search-on-postgresql.md) | Search on PostgreSQL full-text and trigram indexes | Accepted |
+| [0022](0022-client-platforms.md) | Client platforms macOS, Windows and Linux | Accepted |

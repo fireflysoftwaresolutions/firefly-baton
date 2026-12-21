@@ -1,0 +1,161 @@
+{
+ "kind": "flow",
+ "name": "context-map",
+ "title": "firefly baton \u00b7 context map",
+ "desc": "Host payloads, MCP clients and devkit files enter through anticorruption layers and an open host service; contexts call each other only through their published interfaces or in-transaction events, and every context appends to the journal.",
+ "legend": [
+  {
+   "label": "external format",
+   "family": "steel"
+  },
+  {
+   "label": "translation layer",
+   "family": "olive"
+  },
+  {
+   "label": "in-transaction event",
+   "style": "dashed"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "hostfmt",
+   "label": "Host hook payloads",
+   "sub": "Claude Code, Codex, git",
+   "family": "steel",
+   "col": 0,
+   "row": 0
+  },
+  {
+   "id": "mcpc",
+   "label": "MCP clients",
+   "sub": "two protocol versions",
+   "family": "steel",
+   "col": 0,
+   "row": 1
+  },
+  {
+   "id": "devkit",
+   "label": "devkit handoff files",
+   "sub": "items, plans, audit",
+   "family": "steel",
+   "col": 0,
+   "row": 2
+  },
+  {
+   "id": "acl",
+   "label": "Hook parsers",
+   "sub": "anticorruption layer",
+   "family": "olive",
+   "col": 1,
+   "row": 0
+  },
+  {
+   "id": "ohs",
+   "label": "MCP adapter",
+   "sub": "open host service",
+   "family": "olive",
+   "col": 1,
+   "row": 1
+  },
+  {
+   "id": "imp",
+   "label": "devkit importer",
+   "sub": "anticorruption layer",
+   "family": "olive",
+   "col": 1,
+   "row": 2
+  },
+  {
+   "id": "execution",
+   "label": "Execution",
+   "sub": "sessions, runs",
+   "col": 2,
+   "row": 0
+  },
+  {
+   "id": "coordination",
+   "label": "Coordination",
+   "sub": "claims",
+   "col": 2,
+   "row": 1,
+   "emphasis": true
+  },
+  {
+   "id": "work",
+   "label": "Work",
+   "sub": "items, plans",
+   "col": 2,
+   "row": 2
+  },
+  {
+   "id": "journal",
+   "label": "Journal",
+   "sub": "published interface",
+   "shape": "store",
+   "family": "slate",
+   "col": 3.4,
+   "row": 1
+  }
+ ],
+ "groups": [
+  {
+   "id": "core",
+   "title": "Contexts (shared kernel: ids, attribution)",
+   "nodes": [
+    "execution",
+    "coordination",
+    "work"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "hostfmt",
+   "to": "acl",
+   "label": "raw JSON"
+  },
+  {
+   "from": "mcpc",
+   "to": "ohs",
+   "label": "tool calls"
+  },
+  {
+   "from": "devkit",
+   "to": "imp",
+   "label": "files"
+  },
+  {
+   "from": "acl",
+   "to": "execution",
+   "label": "canonical events"
+  },
+  {
+   "from": "ohs",
+   "to": "coordination",
+   "label": "api.py"
+  },
+  {
+   "from": "imp",
+   "to": "work",
+   "label": "import records"
+  },
+  {
+   "from": "execution",
+   "to": "coordination",
+   "label": "session ended",
+   "style": "dashed"
+  },
+  {
+   "from": "work",
+   "to": "coordination",
+   "label": "item locks"
+  },
+  {
+   "from": "core",
+   "to": "journal",
+   "label": "append",
+   "label_at": "source"
+  }
+ ]
+}

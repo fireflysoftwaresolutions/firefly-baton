@@ -1,0 +1,204 @@
+{
+ "kind": "c4",
+ "name": "containers",
+ "title": "firefly baton \u00b7 containers",
+ "desc": "The baton server serves REST, MCP and server-sent events over PostgreSQL 17; the CLI and hooks, the SDK, the devkit importer, the console and the MCP App board are its clients; Keycloak signs people in and a checkpoint sink keeps journal checkpoints outside the database.",
+ "nodes": [
+  {
+   "id": "member",
+   "type": "person",
+   "label": "Member",
+   "col": 0,
+   "row": 0
+  },
+  {
+   "id": "local",
+   "type": "external",
+   "label": "Local agent host",
+   "sub": "Claude Code, Codex",
+   "col": 0,
+   "row": 1.5
+  },
+  {
+   "id": "git",
+   "type": "external",
+   "label": "Git clone",
+   "col": 0,
+   "row": 2.5
+  },
+  {
+   "id": "chat",
+   "type": "external",
+   "label": "Chat surface",
+   "sub": "claude.ai, ChatGPT",
+   "col": 0,
+   "row": 3.5
+  },
+  {
+   "id": "integ",
+   "type": "external",
+   "label": "Integrating system",
+   "sub": "devkit, forge, CI",
+   "col": 0,
+   "row": 4.5
+  },
+  {
+   "id": "console",
+   "type": "container",
+   "label": "Console",
+   "tech": "Angular 22",
+   "col": 1,
+   "row": 0
+  },
+  {
+   "id": "cli",
+   "type": "container",
+   "label": "baton CLI and hooks",
+   "tech": "Python 3.11+",
+   "col": 1,
+   "row": 2
+  },
+  {
+   "id": "board",
+   "type": "container",
+   "label": "MCP App board",
+   "tech": "Angular, one HTML file",
+   "col": 1,
+   "row": 3.5
+  },
+  {
+   "id": "sdk",
+   "type": "container",
+   "label": "SDK and importer",
+   "tech": "Python 3.11+",
+   "col": 1,
+   "row": 4.5
+  },
+  {
+   "id": "server",
+   "type": "container",
+   "label": "baton server",
+   "tech": "pyfly, Python 3.13",
+   "sub": "REST, MCP, SSE, scheduler",
+   "col": 2,
+   "row": 2,
+   "emphasis": true
+  },
+  {
+   "id": "db",
+   "type": "database",
+   "label": "PostgreSQL 17",
+   "sub": "state, journal, live events",
+   "col": 3,
+   "row": 2
+  },
+  {
+   "id": "idp",
+   "type": "external",
+   "label": "Keycloak",
+   "col": 4,
+   "row": 0.5
+  },
+  {
+   "id": "sink",
+   "type": "external",
+   "label": "Checkpoint sink",
+   "col": 4,
+   "row": 3.5
+  }
+ ],
+ "groups": [
+  {
+   "id": "sys",
+   "title": "firefly baton",
+   "nodes": [
+    "console",
+    "cli",
+    "board",
+    "sdk",
+    "server",
+    "db"
+   ],
+   "dashed": true
+  }
+ ],
+ "edges": [
+  {
+   "from": "member",
+   "to": "console",
+   "label": "uses"
+  },
+  {
+   "from": "local",
+   "to": "cli",
+   "label": "runs hooks",
+   "to_side": "top",
+   "route": "hv"
+  },
+  {
+   "from": "git",
+   "to": "cli",
+   "label": "git hooks",
+   "to_side": "bottom",
+   "route": "hv"
+  },
+  {
+   "from": "chat",
+   "to": "board",
+   "label": "renders"
+  },
+  {
+   "from": "integ",
+   "to": "sdk",
+   "label": "embeds"
+  },
+  {
+   "from": "console",
+   "to": "server",
+   "label": "REST, SSE",
+   "label_at": "source",
+   "to_side": "top",
+   "route": "hv"
+  },
+  {
+   "from": "cli",
+   "to": "server",
+   "label": "hook events"
+  },
+  {
+   "from": "board",
+   "to": "server",
+   "label": "MCP via host",
+   "label_at": "source",
+   "to_side": "bottom",
+   "route": "hv"
+  },
+  {
+   "from": "sdk",
+   "to": "server",
+   "label": "REST",
+   "label_at": "source",
+   "to_side": "bottom",
+   "route": "hv"
+  },
+  {
+   "from": "server",
+   "to": "db",
+   "label": "SQL"
+  },
+  {
+   "from": "server",
+   "to": "idp",
+   "label": "OIDC, JWKS",
+   "from_side": "top",
+   "route": "vh"
+  },
+  {
+   "from": "server",
+   "to": "sink",
+   "label": "checkpoints",
+   "from_side": "bottom",
+   "route": "vh"
+  }
+ ]
+}

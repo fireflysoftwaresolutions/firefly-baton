@@ -1,0 +1,100 @@
+# AGENTS.md
+
+Instructions for every agent (and person) working on this repository. Read this first; it is short on purpose.
+
+## What this is
+
+firefly baton is the live ledger for people and their AI agents: claims on files and tasks before anyone collides,
+sessions and presence, work items and plans, handoffs, and a hash-chained journal of every change. Server on pyfly
+(Python 3.13, PostgreSQL 17); clients (CLI, hooks, SDK) on Python 3.11+ for macOS, Windows and Linux; console and
+MCP App in Angular 22.
+
+## Read before you change anything
+
+| If you touch | Read first |
+| --- | --- |
+| anything | [docs/architecture/overview.md](docs/architecture/overview.md), [docs/architecture/layout.md](docs/architecture/layout.md) (your file scope) |
+| claims, leases, patterns | [docs/architecture/claims.md](docs/architecture/claims.md) |
+| tables, migrations, queries | [docs/architecture/data-model.md](docs/architecture/data-model.md) |
+| an endpoint | [contracts/openapi.yaml](contracts/openapi.yaml) |
+| hooks, the CLI | [contracts/hooks.md](contracts/hooks.md) |
+| MCP | [contracts/mcp.md](contracts/mcp.md), [contracts/mcp-tools.json](contracts/mcp-tools.json), [contracts/mcp-auth.md](contracts/mcp-auth.md), [contracts/mcp-app.md](contracts/mcp-app.md) |
+| journal entries, live events | [contracts/events.md](contracts/events.md) |
+| a decision | [docs/adr/](docs/adr/) |
+| words | [docs/architecture/glossary.md](docs/architecture/glossary.md) |
+
+Contracts come first. If the code needs a contract change, ask the Software architect; do not change
+`contracts/**`, `docs/architecture/**` or `docs/adr/**` yourself.
+
+## Layout
+
+```text
+packages/protocol       baton_protocol: paths and patterns, canonical hook event, ids, canonical JSON (stdlib only, 3.11+)
+packages/server         baton_server: one pyfly app of bounded contexts; migrations/; tests/
+packages/sdk            baton_sdk: typed client; Claude Agent SDK and OpenAI Agents SDK helpers
+packages/cli            baton_cli: the `baton` command, hook adapters, git hooks, heartbeat, outage buffer
+packages/devkit-import  baton_import: devkit handoff repository importer
+console/                Angular workspace: console, live-board (MCP App), baton-ui
+integrations/           Claude Code and Codex plugins, skill, ChatGPT app, managed snippets
+e2e/                    end-to-end suite against a real server and PostgreSQL
+contracts/              REST, MCP, hooks, events contracts
+```
+
+Each server context (`identity`, `portfolio`, `work`, `execution`, `coordination`, `ledger`, `handoffs`, `inbox`,
+`knowledge`, `journal`) has `domain/`, `application/` and `adapters/{persistence,web}/`.
+
+## Rules that are checked
+
+- **The domain imports no framework.** `*/domain/` imports only the standard library, `baton_server.shared.kernel`
+  and `baton_protocol`. Contexts talk through `<context>/application/api.py` and domain events only.
+  `uv run lint-imports` fails otherwise.
+- **SQL lives in `adapters/persistence/`, `shared/persistence/` and `migrations/` only.**
+- **Every state change appends its journal entry in the same transaction** through `JournalPort.append`. No
+  `UPDATE` or `DELETE` of journal rows, ever.
+- **Claims change only inside an open claim scope** (`ScopeLocks.lock`), which takes the advisory lock first.
+- **Database time only** for leases and expiry (`now()`); never the client's clock, never `datetime.now()` for a
+  lease decision.
+- **Free text reaches agents framed** (`shared.kernel.text.frame`), cut to its limit, control characters removed.
+- **No contents in the journal**: paths, hashes, ids, tool names, outcomes; never file contents, diffs, prompts,
+  transcripts or command lines.
+- **Personal data stays out of hashed content**: ids in entries, text through `TextStore` commitments.
+- **Every mutating endpoint is idempotent by key; every versioned write checks its version.**
+- **The hook start path stays light**: `baton_cli.hook` imports only the standard library and `baton_protocol` at
+  module level; a test measures start time.
+- **Wire paths are POSIX, repository-relative, NFC**; Windows conversion happens in the client.
+- **pyfly comes from the git tag `v26.11.08`**, never from PyPI (an unrelated package has that name).
+
+## Commands
+
+```bash
+uv sync
+uv run ruff check . && uv run ruff format --check .
+uv run pyright
+uv run lint-imports
+uv run pytest packages/protocol packages/sdk packages/cli packages/devkit-import
+uv run pytest packages/server/tests/unit packages/server/tests/property
+dev docker up && uv run pytest packages/server/tests/integration packages/server/tests/mcp   # Testcontainers PostgreSQL 17
+uv run pytest e2e
+(cd contracts && npx --yes @redocly/cli@2.97.0 lint openapi.yaml)
+cd console && npm ci && npx ng test && npx ng build
+```
+
+Run the narrowest tests for what you changed first; the full suite once before a push.
+
+## Tests
+
+- Unit tests for domain rules (no database, no framework); property-based tests (Hypothesis) for the pattern
+  language and the claim state machine (claims.md, "Properties to test").
+- Integration tests against PostgreSQL 17 in Testcontainers, with RLS on; never SQLite or an in-memory stand-in.
+- Contract tests: server answers validate against `contracts/openapi.yaml`; MCP structured content equals the REST
+  answer; hook parsers match the recorded fixtures in `packages/cli/tests/fixtures/hosts/`.
+- Deterministic: fixed clocks in unit tests (the database clock port), no sleeps, no order dependence.
+- Every test must be able to fail for a real bug.
+
+## Conventions
+
+- American English in code, comments, docs, commits. Conventional Commits.
+- Ids: TypeID-style `prefix_…` for platform records; devkit ids for items (`T-…`), plans (`P-…`), lessons (`L-…`).
+- Errors: RFC 9457 problem details with a `type` slug from `contracts/openapi.yaml` (`ProblemType`).
+- No plan or step labels in code, comments, commits or docs.
+- Stay inside your file scope ([layout.md](docs/architecture/layout.md#file-scope-of-each-implementer)).

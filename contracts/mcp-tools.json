@@ -1,0 +1,6588 @@
+{
+ "description": "MCP tools, resources and prompts of firefly baton v1 (contracts/mcp.md). Tool input and output schemas reference the shared $defs below; the server inlines the referenced definitions into each tool's schema when it registers the tool, so every schema it sends is self-contained. The $defs are the OpenAPI components of contracts/openapi.yaml.",
+ "version": "1.0.0",
+ "protocol_versions": [
+  "2025-11-25",
+  "2026-07-28"
+ ],
+ "server_name": "baton",
+ "tools": [
+  {
+   "name": "baton_session",
+   "title": "Start or resume a baton session",
+   "description": "Opens (or resumes) the baton session for this conversation and returns its handle and the briefing. Call it first in hosts without baton hooks; pass the handle as `session` to every later call (R38.5).",
+   "annotations": {
+    "title": "Start or resume a baton session",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string",
+      "description": "prj_ id or project key such as acme/payments"
+     },
+     "repo": {
+      "type": "object",
+      "properties": {
+       "remote": {
+        "type": "string"
+       },
+       "branch": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": false
+     },
+     "host_session_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "agent_label": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 80
+     },
+     "resume": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/SessionOpened"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "startSession"
+    ],
+    "requirements": [
+     "R38.5",
+     "R11.7",
+     "UC-2"
+    ],
+    "scopes": [
+     "claims"
+    ]
+   }
+  },
+  {
+   "name": "baton_briefing",
+   "title": "Read the briefing",
+   "description": "The session-start briefing: pending handoffs, the note's current state, your Now items, items locked by others, other live sessions, claims by others, relevant lessons (R29.4).",
+   "annotations": {
+    "title": "Read the briefing",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Briefing"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getBriefing"
+    ],
+    "requirements": [
+     "R11.2",
+     "R29.4"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_status",
+   "title": "baton status",
+   "description": "Your session, the claims you hold, notices for you, conflicts that concern you, handoffs waiting for you. Renders the live board where the host supports MCP Apps (R38.9).",
+   "annotations": {
+    "title": "baton status",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "project": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/StatusResult"
+   },
+   "_meta": {
+    "ui": {
+     "resourceUri": "ui://baton/board"
+    },
+    "openai/outputTemplate": "ui://baton/board"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getSession",
+     "listClaims",
+     "listHandoffs",
+     "listInbox"
+    ],
+    "requirements": [
+     "R11.1",
+     "R38.9",
+     "R38.12"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_board",
+   "title": "Live board data",
+   "description": "Data for the live board app: sessions, claims, your conflicts and pending handoffs, changed since a cursor. Called by the board every 10 seconds while visible (D29).",
+   "annotations": {
+    "title": "Live board data",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "since": {
+      "type": "string"
+     },
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/BoardSnapshot"
+   },
+   "_meta": {
+    "ui": {
+     "resourceUri": "ui://baton/board",
+     "visibility": [
+      "app"
+     ]
+    }
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listSessions",
+     "listClaims",
+     "listHandoffs"
+    ],
+    "requirements": [
+     "R38.9",
+     "R38.10"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_check",
+   "title": "Check paths before editing",
+   "description": "Asks whether anyone else holds the files you are about to change. Call it before editing in hosts without baton hooks (R11.5). Claims nothing.",
+   "annotations": {
+    "title": "Check paths before editing",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 4096,
+       "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+      },
+      "minItems": 1,
+      "maxItems": 10000
+     },
+     "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "exclusive",
+       "shared",
+       "intent"
+      ]
+     },
+     "project": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "paths"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/CheckResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "checkPaths"
+    ],
+    "requirements": [
+     "R11.1",
+     "R5",
+     "R6"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_claim",
+   "title": "Claim a resource",
+   "description": "Claims files (patterns), a document, a named resource or a work item, exclusive, shared or intent; optionally waits in the queue. Answers granted, waiting or denied with who holds it and your options.",
+   "annotations": {
+    "title": "Claim a resource",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "resource": {
+      "$ref": "#/$defs/ResourceRef"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "exclusive",
+       "shared",
+       "intent"
+      ]
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+     },
+     "wait": {
+      "type": "boolean"
+     },
+     "wait_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 480
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "resource",
+     "mode"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/ClaimOutcome"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createClaim"
+    ],
+    "requirements": [
+     "R11.1",
+     "R3",
+     "R4",
+     "R5",
+     "R7"
+    ],
+    "scopes": [
+     "claims"
+    ]
+   }
+  },
+  {
+   "name": "baton_renew",
+   "title": "Renew a claim",
+   "description": "Renews a claim you hold, with its fencing token. A token that is no longer current answers 'claim no longer held'.",
+   "annotations": {
+    "title": "Renew a claim",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "claim": {
+      "type": "string",
+      "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "fencing_token": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "claim",
+     "fencing_token"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Claim"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "renewClaim"
+    ],
+    "requirements": [
+     "R4.8"
+    ],
+    "scopes": [
+     "claims"
+    ]
+   }
+  },
+  {
+   "name": "baton_release",
+   "title": "Release a claim",
+   "description": "Releases a claim you hold so the next waiter gets it.",
+   "annotations": {
+    "title": "Release a claim",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "claim": {
+      "type": "string",
+      "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "fencing_token": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "claim",
+     "fencing_token"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Claim"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "releaseClaim"
+    ],
+    "requirements": [
+     "R11.1",
+     "R7"
+    ],
+    "scopes": [
+     "claims"
+    ]
+   }
+  },
+  {
+   "name": "baton_who",
+   "title": "Who works on what",
+   "description": "Who works on what now in a project, and who holds a path.",
+   "annotations": {
+    "title": "Who works on what",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+     },
+     "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/WhoResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "reportWho",
+     "checkPaths"
+    ],
+    "requirements": [
+     "R11.1",
+     "R31.1"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_handoff",
+   "title": "Hand off work",
+   "description": "Passes your claims, work items and runs with their context to a person, a team or your own next session. Claims keep their holder until the receiver accepts.",
+   "annotations": {
+    "title": "Hand off work",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "receiver": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string",
+        "enum": [
+         "member",
+         "next_session",
+         "team",
+         "session"
+        ]
+       },
+       "member": {
+        "type": "string"
+       },
+       "team": {
+        "type": "string"
+       },
+       "session": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "claims": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/HeldToken"
+      },
+      "maxItems": 500
+     },
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+       "examples": [
+        "T-ihu5cyodam75"
+       ]
+      },
+      "maxItems": 200
+     },
+     "context": {
+      "$ref": "#/$defs/HandoffContext"
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/ItemLink"
+      },
+      "maxItems": 100
+     },
+     "accept_now": {
+      "type": "boolean"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "receiver",
+     "context"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Handoff"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createHandoff"
+    ],
+    "requirements": [
+     "R11.1",
+     "R35"
+    ],
+    "scopes": [
+     "handoffs"
+    ]
+   }
+  },
+  {
+   "name": "baton_handoff_respond",
+   "title": "Answer a handoff",
+   "description": "Acknowledge, accept, decline (with a reason) or withdraw a handoff. Accepting moves the claims to you with new tokens.",
+   "annotations": {
+    "title": "Answer a handoff",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "handoff": {
+      "type": "string",
+      "pattern": "^hof_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "hof_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "acknowledge",
+       "accept",
+       "decline",
+       "withdraw"
+      ]
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 2000
+     }
+    },
+    "required": [
+     "handoff",
+     "action"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Handoff"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "acknowledgeHandoff",
+     "acceptHandoff",
+     "declineHandoff",
+     "withdrawHandoff"
+    ],
+    "requirements": [
+     "R35",
+     "R38.11"
+    ],
+    "scopes": [
+     "handoffs"
+    ]
+   }
+  },
+  {
+   "name": "baton_request_handoff",
+   "title": "Ask for a handoff",
+   "description": "Asks the holder of a claim to hand it over. Changes nothing until they answer; expires after its due time.",
+   "annotations": {
+    "title": "Ask for a handoff",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "claim": {
+      "type": "string",
+      "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "claim",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Request"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createRequest"
+    ],
+    "requirements": [
+     "R11.1",
+     "UC-5"
+    ],
+    "scopes": [
+     "inbox"
+    ]
+   }
+  },
+  {
+   "name": "baton_tasks",
+   "title": "List work items",
+   "description": "Lists work items: your Now items by default, or by project, state, bucket, assignee, label.",
+   "annotations": {
+    "title": "List work items",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "backlog",
+       "ready",
+       "in_progress",
+       "blocked",
+       "in_review",
+       "done",
+       "canceled"
+      ]
+     },
+     "bucket": {
+      "type": "string",
+      "enum": [
+       "now",
+       "next",
+       "later"
+      ]
+     },
+     "assignee": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/ItemList"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listItems"
+    ],
+    "requirements": [
+     "R11.1",
+     "R23"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_task_add",
+   "title": "Add a work item",
+   "description": "Adds a task, feature, bug or spike with its context and done-when criteria.",
+   "annotations": {
+    "title": "Add a work item",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "task",
+       "feature",
+       "bug",
+       "spike"
+      ]
+     },
+     "project": {
+      "type": "string",
+      "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "initiative": {
+      "type": "string",
+      "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "backlog",
+       "ready"
+      ]
+     },
+     "bucket": {
+      "type": "string",
+      "enum": [
+       "now",
+       "next",
+       "later"
+      ]
+     },
+     "priority": {
+      "type": "string",
+      "enum": [
+       "high",
+       "normal",
+       "low"
+      ]
+     },
+     "assignee_member": {
+      "type": "string",
+      "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "assignee_team": {
+      "type": "string",
+      "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "assignee_agent": {
+      "type": "string",
+      "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "agt_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "due_date": {
+      "type": "string",
+      "format": "date"
+     },
+     "description": {
+      "$ref": "#/$defs/ItemDescription"
+     },
+     "criteria": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/CriterionWrite"
+      },
+      "maxItems": 50
+     },
+     "estimate_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000
+     },
+     "parent": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     },
+     "labels": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 50
+      },
+      "maxItems": 20
+     },
+     "external_refs": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "format": "uri"
+      },
+      "maxItems": 20
+     },
+     "links": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/ItemLink"
+      },
+      "maxItems": 50
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "type",
+     "title"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/WorkItem"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createItem"
+    ],
+    "requirements": [
+     "R11.1",
+     "R23"
+    ],
+    "scopes": [
+     "work"
+    ]
+   }
+  },
+  {
+   "name": "baton_task_start",
+   "title": "Start a work item",
+   "description": "Starts a work item: takes its lock linked to your branch and moves it to in progress and Now (R24.1).",
+   "annotations": {
+    "title": "Start a work item",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     },
+     "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "item"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/WorkItem"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "transitionItem"
+    ],
+    "requirements": [
+     "R11.1",
+     "R24.1"
+    ],
+    "scopes": [
+     "work"
+    ]
+   }
+  },
+  {
+   "name": "baton_task_update",
+   "title": "Move or change a work item",
+   "description": "Applies a state change (block, unblock, submit, done, cancel, reopen, release) or edits fields; changes of scope need a reason.",
+   "annotations": {
+    "title": "Move or change a work item",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     },
+     "event": {
+      "type": "string",
+      "enum": [
+       "refine",
+       "defer",
+       "start",
+       "release",
+       "block",
+       "unblock",
+       "submit",
+       "request_changes",
+       "done",
+       "cancel",
+       "reopen"
+      ]
+     },
+     "changes": {
+      "$ref": "#/$defs/WorkItemUpdate"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 2000
+     },
+     "evidence": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      }
+     },
+     "base_version": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "item"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/WorkItem"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "transitionItem",
+     "updateItem"
+    ],
+    "requirements": [
+     "R11.1",
+     "R23"
+    ],
+    "scopes": [
+     "work"
+    ]
+   }
+  },
+  {
+   "name": "baton_activity_start",
+   "title": "Start an activity",
+   "description": "Starts an activity in a work item for this session (R2.7).",
+   "annotations": {
+    "title": "Start an activity",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "step": {
+      "type": "string",
+      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "required": [
+     "item",
+     "title"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Activity"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "startActivity"
+    ],
+    "requirements": [
+     "R11.1",
+     "R2.7"
+    ],
+    "scopes": [
+     "ledger"
+    ]
+   }
+  },
+  {
+   "name": "baton_activity_record",
+   "title": "Record a result of an activity",
+   "description": "Records what an activity produced (commit, pull request, CI run, file hash, test report) without contents.",
+   "annotations": {
+    "title": "Record a result of an activity",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "activity": {
+      "type": "string",
+      "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "commit",
+       "pull_request",
+       "ci_run",
+       "release_tag",
+       "deployment",
+       "document_version",
+       "file",
+       "test_report"
+      ]
+     },
+     "details": {
+      "$ref": "#/$defs/ResultDetails"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "activity",
+     "kind",
+     "details"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Result"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "recordResult"
+    ],
+    "requirements": [
+     "R11.1",
+     "R33"
+    ],
+    "scopes": [
+     "ledger"
+    ]
+   }
+  },
+  {
+   "name": "baton_activity_end",
+   "title": "End an activity",
+   "description": "Ends an activity as succeeded or failed (or pauses and resumes it).",
+   "annotations": {
+    "title": "End an activity",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "activity": {
+      "type": "string",
+      "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "event": {
+      "type": "string",
+      "enum": [
+       "pause",
+       "resume",
+       "succeed",
+       "fail"
+      ]
+     }
+    },
+    "required": [
+     "activity",
+     "event"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Activity"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "transitionActivity"
+    ],
+    "requirements": [
+     "R11.1"
+    ],
+    "scopes": [
+     "ledger"
+    ]
+   }
+  },
+  {
+   "name": "baton_result_record",
+   "title": "Record a result",
+   "description": "Records a result for a work item or step: commit, pull request, CI run, release tag, deployment, document version, file, test report.",
+   "annotations": {
+    "title": "Record a result",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "commit",
+       "pull_request",
+       "ci_run",
+       "release_tag",
+       "deployment",
+       "document_version",
+       "file",
+       "test_report"
+      ]
+     },
+     "details": {
+      "$ref": "#/$defs/ResultDetails"
+     },
+     "item": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     },
+     "step": {
+      "type": "string",
+      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "activity": {
+      "type": "string",
+      "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "kind",
+     "details"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Result"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "recordResult"
+    ],
+    "requirements": [
+     "R11.1",
+     "R33"
+    ],
+    "scopes": [
+     "ledger"
+    ]
+   }
+  },
+  {
+   "name": "baton_result_check",
+   "title": "Attach a check to a result",
+   "description": "Attaches the check behind a result: the command's safe words, the outcome and the digest of its output.",
+   "annotations": {
+    "title": "Attach a check to a result",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "result": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "passed",
+       "partial",
+       "failed"
+      ]
+     },
+     "output_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     }
+    },
+    "required": [
+     "result",
+     "command",
+     "outcome"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/ResultCheck"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "recordCheck"
+    ],
+    "requirements": [
+     "R11.1",
+     "R33.3"
+    ],
+    "scopes": [
+     "ledger"
+    ]
+   }
+  },
+  {
+   "name": "baton_trace",
+   "title": "Trace",
+   "description": "Walks the trace graph from a commit, file, work item, plan requirement (P-…#R4), session or person, up or down, 1 to 5 hops.",
+   "annotations": {
+    "title": "Trace",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 600
+     },
+     "direction": {
+      "type": "string",
+      "enum": [
+       "up",
+       "down",
+       "both"
+      ]
+     },
+     "hops": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+     },
+     "cursor": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "node"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/TracePage"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "walkTrace"
+    ],
+    "requirements": [
+     "R11.1",
+     "R34"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_ask",
+   "title": "Ask someone",
+   "description": "Asks a member, a team or an agent a question, a review, an approval or a decision with options and a recommendation.",
+   "annotations": {
+    "title": "Ask someone",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "question",
+       "review",
+       "approval",
+       "decision"
+      ]
+     },
+     "to_member": {
+      "type": "string"
+     },
+     "to_team": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+     },
+     "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "letter": {
+         "type": "string",
+         "enum": [
+          "A",
+          "B",
+          "C",
+          "D"
+         ]
+        },
+        "text": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 500
+        }
+       },
+       "required": [
+        "letter",
+        "text"
+       ],
+       "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 4
+     },
+     "recommended": {
+      "type": "string",
+      "enum": [
+       "A",
+       "B",
+       "C",
+       "D"
+      ]
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "auto",
+       "guided"
+      ]
+     },
+     "run": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "kind",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Request"
+     },
+     {
+      "$ref": "#/$defs/Decision"
+     }
+    ]
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createRequest",
+     "createDecision"
+    ],
+    "requirements": [
+     "R11.1",
+     "R37"
+    ],
+    "scopes": [
+     "inbox"
+    ]
+   }
+  },
+  {
+   "name": "baton_answer",
+   "title": "Answer a request or decision",
+   "description": "Answers a request addressed to you or takes a decision; an approval or a guided decision addressed to a person can be answered only by that person (R37.7).",
+   "annotations": {
+    "title": "Answer a request or decision",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "request": {
+      "type": "string",
+      "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "req_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "decision": {
+      "type": "string",
+      "pattern": "^dec_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "dec_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+     },
+     "approve": {
+      "type": "boolean"
+     },
+     "chosen": {
+      "type": "string",
+      "enum": [
+       "A",
+       "B",
+       "C",
+       "D"
+      ]
+     },
+     "decline": {
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "anyOf": [
+     {
+      "$ref": "#/$defs/Request"
+     },
+     {
+      "$ref": "#/$defs/Decision"
+     }
+    ]
+   },
+   "x-baton": {
+    "rest_operations": [
+     "answerRequest",
+     "declineRequest",
+     "decide"
+    ],
+    "requirements": [
+     "R37"
+    ],
+    "scopes": [
+     "inbox"
+    ]
+   }
+  },
+  {
+   "name": "baton_inbox",
+   "title": "Your inbox",
+   "description": "Requests, decisions, mentions, pending handoffs, delegated items and notices addressed to you, across projects.",
+   "annotations": {
+    "title": "Your inbox",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "done": {
+      "type": "boolean"
+     },
+     "cursor": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/InboxList"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listInbox"
+    ],
+    "requirements": [
+     "R11.1",
+     "R37.5"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_plans",
+   "title": "List plans",
+   "description": "Lists plans and specs of a project or initiative.",
+   "annotations": {
+    "title": "List plans",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "plan",
+       "spec",
+       "spike",
+       "bugfix",
+       "adr",
+       "doc"
+      ]
+     },
+     "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "cursor": {
+      "type": "string"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/PlanList"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "listPlans"
+    ],
+    "requirements": [
+     "R26"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_plan_get",
+   "title": "Read a plan",
+   "description": "Reads a plan's body (current or a past version) and its requirement anchors.",
+   "annotations": {
+    "title": "Read a plan",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "plan": {
+      "type": "string",
+      "pattern": "^P-[0-9a-z]{12,13}$",
+      "examples": [
+       "P-ii8hy6i0cnzb"
+      ]
+     },
+     "version": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "plan"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Plan"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getPlan"
+    ],
+    "requirements": [
+     "R26"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_lessons_recall",
+   "title": "Recall lessons",
+   "description": "Lessons whose anchors match the files you touch, commands you run, errors you hit or your kind of work; each recall is recorded (OQ-25).",
+   "annotations": {
+    "title": "Recall lessons",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 4096,
+       "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+      },
+      "maxItems": 1000
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 300
+      },
+      "maxItems": 50
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 2000
+      },
+      "maxItems": 20
+     },
+     "kind_of_work": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/RecallResult"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "recallLessons"
+    ],
+    "requirements": [
+     "R29.3"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_lesson_record",
+   "title": "Record a lesson",
+   "description": "Records a blameless lesson with its prevention and anchors, or counts a repeat of an existing one.",
+   "annotations": {
+    "title": "Record a lesson",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "lesson": {
+      "$ref": "#/$defs/LessonCreate"
+     },
+     "recur": {
+      "type": "string",
+      "pattern": "^L-[0-9a-z]{11,13}$",
+      "examples": [
+       "L-gckzepqn7kw"
+      ]
+     },
+     "evidence": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/Lesson"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createLesson",
+     "recurLesson"
+    ],
+    "requirements": [
+     "R29.1",
+     "R29.2"
+    ],
+    "scopes": [
+     "work"
+    ]
+   }
+  },
+  {
+   "name": "baton_status_post",
+   "title": "Post a status block",
+   "description": "Posts your latest status block (Done, Check, Next) for the board and the overview (R27.3).",
+   "annotations": {
+    "title": "Post a status block",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/StatusBlock"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "postStatusBlock"
+    ],
+    "requirements": [
+     "R27.3"
+    ],
+    "scopes": [
+     "work"
+    ]
+   }
+  },
+  {
+   "name": "baton_session_end",
+   "title": "End the session",
+   "description": "Ends this baton session and releases its session-bound claims.",
+   "annotations": {
+    "title": "End the session",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "outcome": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 500
+     }
+    },
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "properties": {
+     "ended": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "ended"
+    ],
+    "additionalProperties": false
+   },
+   "x-baton": {
+    "rest_operations": [
+     "endSession"
+    ],
+    "requirements": [
+     "UC-7"
+    ],
+    "scopes": [
+     "claims"
+    ]
+   }
+  },
+  {
+   "name": "baton_delivery_policy",
+   "title": "Read the delivery policy",
+   "description": "The project's delivery policy document: versioning, tag format, test gate, release flow (R30).",
+   "annotations": {
+    "title": "Read the delivery policy",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "project": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "project"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/DeliveryPolicy"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "getDeliveryPolicy"
+    ],
+    "requirements": [
+     "R30"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  },
+  {
+   "name": "baton_search",
+   "title": "Search",
+   "description": "Searches item titles and descriptions, notes, plans, lessons and comments you may see.",
+   "annotations": {
+    "title": "Search",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "q": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "kinds": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "q"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "$ref": "#/$defs/SearchList"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "search"
+    ],
+    "requirements": [
+     "R25.7"
+    ],
+    "scopes": [
+     "read"
+    ]
+   }
+  }
+ ],
+ "resourceTemplates": [
+  {
+   "uriTemplate": "baton://sessions/{session}/briefing",
+   "name": "briefing",
+   "title": "Session briefing",
+   "mimeType": "text/markdown",
+   "description": "The briefing of R29.4 as Markdown (at most 2,000 characters); the JSON form is baton_briefing. ttlMs 30000, cacheScope session."
+  },
+  {
+   "uriTemplate": "baton://projects/{project}/note",
+   "name": "project_note",
+   "title": "Project handoff note",
+   "mimeType": "text/markdown",
+   "description": "The project's handoff note: sections and the generated part. ttlMs 60000, cacheScope user."
+  },
+  {
+   "uriTemplate": "baton://projects/{project}/policy",
+   "name": "project_policy",
+   "title": "Project policy",
+   "mimeType": "application/json",
+   "description": "The effective project policy (PolicyDocument). ttlMs 300000, cacheScope user."
+  }
+ ],
+ "resources": [
+  {
+   "uri": "ui://baton/board",
+   "name": "board",
+   "title": "baton live board",
+   "mimeType": "text/html;profile=mcp-app",
+   "description": "MCP App (2026-01-26) board: live sessions and claims, your conflicts, handoffs to accept (contracts/mcp-app.md).",
+   "_meta": {
+    "ui": {
+     "csp": {
+      "connectDomains": [],
+      "resourceDomains": []
+     },
+     "prefersBorder": true
+    }
+   }
+  }
+ ],
+ "prompts": [
+  {
+   "name": "baton_start_work",
+   "title": "Start work with baton",
+   "description": "Opens a session, reads the briefing and states what is claimed by others before you start.",
+   "arguments": [
+    {
+     "name": "project",
+     "description": "Project key or id",
+     "required": false
+    }
+   ]
+  },
+  {
+   "name": "baton_handoff_draft",
+   "title": "Draft a handoff",
+   "description": "Drafts the handoff context (current state, next steps, decisions, open questions, gotchas) from the session's records for the member to edit.",
+   "arguments": [
+    {
+     "name": "session",
+     "description": "Session handle",
+     "required": true
+    },
+    {
+     "name": "receiver",
+     "description": "Member, team or next_session",
+     "required": false
+    }
+   ]
+  },
+  {
+   "name": "baton_resolve_conflict",
+   "title": "Resolve a claim conflict",
+   "description": "Explains a conflict answer and the three options (wait, request a handoff, pick other work).",
+   "arguments": [
+    {
+     "name": "claim",
+     "description": "The conflicting claim id",
+     "required": true
+    }
+   ]
+  }
+ ],
+ "$defs": {
+  "Activity": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "session": {
+     "type": "string",
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "lane": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^lan_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "lan_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "item": {
+     "type": "string",
+     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "step": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "running",
+      "paused",
+      "succeeded",
+      "failed",
+      "abandoned"
+     ]
+    },
+    "started_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "ended_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "active_minutes": {
+     "type": [
+      "number",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "results": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    }
+   },
+   "required": [
+    "id",
+    "session",
+    "item",
+    "title",
+    "state",
+    "started_at"
+   ],
+   "additionalProperties": false
+  },
+  "AgentRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "agt_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "host_kind": {
+     "type": "string"
+    },
+    "label": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "host_kind"
+   ],
+   "additionalProperties": false
+  },
+  "Approval": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^apr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "apr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "target_kind": {
+     "type": "string",
+     "enum": [
+      "result",
+      "step",
+      "plan",
+      "item"
+     ]
+    },
+    "target": {
+     "type": "string"
+    },
+    "verdict": {
+     "type": "string",
+     "enum": [
+      "approved",
+      "rejected"
+     ]
+    },
+    "covers_version": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "evidence": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^chk_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "chk_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "approver": {
+     "$ref": "#/$defs/Attribution"
+    },
+    "self_approved_single_member": {
+     "type": "boolean"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "target_kind",
+    "target",
+    "verdict",
+    "evidence",
+    "approver",
+    "self_approved_single_member",
+    "created_at"
+   ],
+   "additionalProperties": false
+  },
+  "Attribution": {
+   "type": "object",
+   "properties": {
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "agent": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AgentRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "device": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/DeviceRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "session": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SessionRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "lane": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^lan_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "lan_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "label": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "label"
+     ],
+     "additionalProperties": false
+    },
+    "service_account": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^sva_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "sva_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "additionalProperties": false
+    },
+    "on_behalf_of": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "trust": {
+     "$ref": "#/$defs/Trust"
+    },
+    "at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "member",
+    "agent",
+    "device",
+    "session",
+    "trust",
+    "at"
+   ],
+   "additionalProperties": false,
+   "description": "member → agent → device → session (R1.2)"
+  },
+  "AuthoredText": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string"
+    },
+    "author": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "framed": {
+     "type": "string",
+     "description": "The authored-data frame as agents receive it"
+    }
+   },
+   "required": [
+    "text",
+    "author"
+   ],
+   "additionalProperties": false,
+   "description": "Free text written by a person or agent, with its author (R6.3)"
+  },
+  "BoardSnapshot": {
+   "type": "object",
+   "properties": {
+    "project": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
+       "examples": [
+        "acme/payments"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "key"
+     ],
+     "additionalProperties": false
+    },
+    "generated_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "cursor": {
+     "type": "string"
+    },
+    "changed": {
+     "type": "boolean"
+    },
+    "sessions": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Session"
+     }
+    },
+    "claims": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Claim"
+     }
+    },
+    "my_conflicts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Conflict"
+     }
+    },
+    "my_pending_handoffs": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Handoff"
+     }
+    },
+    "refresh_seconds": {
+     "type": "integer",
+     "const": 10
+    }
+   },
+   "required": [
+    "generated_at",
+    "cursor",
+    "changed",
+    "sessions",
+    "claims",
+    "my_conflicts",
+    "my_pending_handoffs",
+    "refresh_seconds"
+   ],
+   "additionalProperties": false
+  },
+  "Briefing": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "type": "string",
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "coordinated": {
+     "type": "boolean"
+    },
+    "text": {
+     "type": "string",
+     "maxLength": 2000,
+     "description": "R29.4 order and limits"
+    },
+    "pending_handoffs": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Handoff"
+     }
+    },
+    "note_current_state": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "now_items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkItem"
+     }
+    },
+    "locked_by_others": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkItem"
+     }
+    },
+    "live_sessions": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Session"
+     }
+    },
+    "claims_by_others": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Conflict"
+     }
+    },
+    "lessons": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/LessonRecall"
+     }
+    },
+    "recent_decisions": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Decision"
+     }
+    },
+    "accepted_handoffs": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Handoff"
+     }
+    },
+    "counts": {
+     "type": "object",
+     "properties": {},
+     "description": "Entries beyond the 5 shown, per list"
+    },
+    "ttl_ms": {
+     "type": "integer",
+     "const": 30000
+    }
+   },
+   "required": [
+    "session",
+    "coordinated",
+    "text",
+    "pending_handoffs",
+    "now_items",
+    "locked_by_others",
+    "live_sessions",
+    "claims_by_others",
+    "lessons",
+    "counts"
+   ],
+   "additionalProperties": false
+  },
+  "CheckResult": {
+   "type": "object",
+   "properties": {
+    "results": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "path": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "resource": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/ResourceRef"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "status": {
+        "type": "string",
+        "enum": [
+         "ok",
+         "held",
+         "conflict",
+         "listed",
+         "exempt",
+         "not_coordinated"
+        ]
+       },
+       "conflicts": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/Conflict"
+        }
+       },
+       "granted": {
+        "anyOf": [
+         {
+          "$ref": "#/$defs/HeldToken"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "status",
+       "conflicts"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "lost": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/LostClaim"
+     }
+    },
+    "decision": {
+     "type": "string",
+     "enum": [
+      "allow",
+      "warn",
+      "deny"
+     ]
+    },
+    "enforcement": {
+     "type": "string",
+     "enum": [
+      "advise",
+      "enforce"
+     ]
+    },
+    "text": {
+     "type": "string",
+     "maxLength": 1200
+    }
+   },
+   "required": [
+    "results",
+    "lost",
+    "decision",
+    "enforcement",
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "Claim": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "resource": {
+     "$ref": "#/$defs/ResourceRef"
+    },
+    "resource_key": {
+     "type": "string"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "exclusive",
+      "shared",
+      "intent"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "waiting",
+      "granted",
+      "released",
+      "expired",
+      "transferred",
+      "broken",
+      "denied"
+     ]
+    },
+    "lease_class": {
+     "type": "string",
+     "enum": [
+      "session",
+      "member"
+     ]
+    },
+    "holder": {
+     "$ref": "#/$defs/HolderSummary"
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "fencing_token": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1
+    },
+    "granted_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "lease_end": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Seconds"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "hold_until": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Seconds"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "queue_position": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "queue_length": {
+     "type": "integer"
+    },
+    "wait_until": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "linked_branch": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "carried_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^hof_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "hof_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "ended_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "ended_reason": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "successor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "auto": {
+     "type": "boolean"
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "resource",
+    "resource_key",
+    "mode",
+    "state",
+    "lease_class",
+    "holder",
+    "queue_length",
+    "auto"
+   ],
+   "additionalProperties": false
+  },
+  "ClaimOutcome": {
+   "type": "object",
+   "properties": {
+    "outcome": {
+     "type": "string",
+     "enum": [
+      "granted",
+      "renewed",
+      "covered",
+      "upgraded",
+      "waiting",
+      "denied",
+      "advised"
+     ]
+    },
+    "claim": {
+     "$ref": "#/$defs/Claim"
+    },
+    "conflicts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Conflict"
+     }
+    },
+    "listed": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Conflict"
+     },
+     "description": "Compatible claims of others, shown to both holders (R5.8)"
+    },
+    "options": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "wait",
+       "request_handoff",
+       "pick_other_work"
+      ]
+     }
+    },
+    "would_be_position": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "text": {
+     "type": "string",
+     "maxLength": 600,
+     "description": "The text form for agents (R6.2)"
+    }
+   },
+   "required": [
+    "outcome",
+    "claim",
+    "conflicts",
+    "listed",
+    "options",
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "Conflict": {
+   "type": "object",
+   "properties": {
+    "claim": {
+     "type": "string",
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "holder": {
+     "$ref": "#/$defs/HolderSummary"
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "exclusive",
+      "shared",
+      "intent"
+     ]
+    },
+    "patterns": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "granted_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "lease_end": {
+     "$ref": "#/$defs/Seconds"
+    },
+    "queue_length": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "claim",
+    "holder",
+    "mode",
+    "patterns",
+    "granted_at",
+    "lease_end",
+    "queue_length"
+   ],
+   "additionalProperties": false,
+   "description": "One conflicting or listed claim (R6.1)"
+  },
+  "Criterion": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "checked": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "text",
+    "checked"
+   ],
+   "additionalProperties": false
+  },
+  "CriterionWrite": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 1000
+    },
+    "checked": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "text"
+   ],
+   "additionalProperties": false
+  },
+  "Decision": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^dec_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "dec_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "run": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "question": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "options": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "letter": {
+        "type": "string",
+        "enum": [
+         "A",
+         "B",
+         "C",
+         "D"
+        ]
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "letter",
+       "text"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "recommended": {
+     "type": "string",
+     "enum": [
+      "A",
+      "B",
+      "C",
+      "D"
+     ]
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "auto",
+      "guided"
+     ]
+    },
+    "addressee": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "open",
+      "taken",
+      "withdrawn"
+     ]
+    },
+    "chosen": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "A",
+      "B",
+      "C",
+      "D",
+      null
+     ]
+    },
+    "automatic": {
+     "type": "boolean"
+    },
+    "decided_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "decided_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "approves_steps": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "question",
+    "options",
+    "recommended",
+    "mode",
+    "state",
+    "automatic",
+    "created_at",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "DeliveryPolicy": {
+   "type": "object",
+   "properties": {
+    "scope": {
+     "type": "object",
+     "properties": {
+      "project": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "initiative": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "document": {
+     "type": "object",
+     "properties": {},
+     "description": "Versioned JSON document (R30.1 reduced)"
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "reason": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "imported": {
+     "type": "boolean"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "scope",
+    "version",
+    "document",
+    "sha256",
+    "created_at"
+   ],
+   "additionalProperties": false
+  },
+  "DeviceRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^dev_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "dev_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "local",
+      "cloud",
+      "connector",
+      "web_console"
+     ]
+    },
+    "platform": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "name",
+    "kind"
+   ],
+   "additionalProperties": false
+  },
+  "Handoff": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^hof_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "hof_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "sender": {
+     "$ref": "#/$defs/Attribution"
+    },
+    "sender_kind": {
+     "type": "string",
+     "enum": [
+      "session",
+      "member",
+      "agent",
+      "team"
+     ]
+    },
+    "receiver": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "session",
+        "member",
+        "next_session",
+        "agent",
+        "team"
+       ]
+      },
+      "member": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MemberRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "session": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "agent": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AgentRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "team": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+         "examples": [
+          "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+         ]
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "proposed",
+      "acknowledged",
+      "accepted",
+      "declined",
+      "expired",
+      "withdrawn"
+     ]
+    },
+    "claims": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Claim"
+     }
+    },
+    "items": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     }
+    },
+    "runs": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     }
+    },
+    "context": {
+     "type": "object",
+     "properties": {
+      "current_state": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AuthoredText"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "next_steps": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AuthoredText"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "decisions": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AuthoredText"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "open_questions": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AuthoredText"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "gotchas": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AuthoredText"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "evidence": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ItemLink"
+     }
+    },
+    "expires_at": {
+     "$ref": "#/$defs/Seconds"
+    },
+    "acknowledged_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "decided_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "decided_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "decline_reason": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "sender",
+    "sender_kind",
+    "receiver",
+    "state",
+    "claims",
+    "items",
+    "runs",
+    "context",
+    "evidence",
+    "expires_at",
+    "created_at",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "HandoffContext": {
+   "type": "object",
+   "properties": {
+    "current_state": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "next_steps": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "decisions": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "open_questions": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "gotchas": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    }
+   },
+   "additionalProperties": false,
+   "description": "Together at most 20,000 characters (R35.1)"
+  },
+  "HeldToken": {
+   "type": "object",
+   "properties": {
+    "claim": {
+     "type": "string",
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "fencing_token": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "claim",
+    "fencing_token"
+   ],
+   "additionalProperties": false
+  },
+  "HolderSummary": {
+   "type": "object",
+   "properties": {
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "your_other_session": {
+     "type": "boolean"
+    },
+    "agent": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AgentRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "device": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/DeviceRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "session": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/SessionRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "member",
+    "your_other_session"
+   ],
+   "additionalProperties": false
+  },
+  "IdempotencyKey": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 200,
+   "description": "Retry key for this exact call (R15.4)"
+  },
+  "InboxItem": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^inb_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "inb_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "request",
+      "decision",
+      "approval",
+      "mention",
+      "handoff",
+      "delegated_item",
+      "team_assignment",
+      "contention",
+      "break",
+      "session_ended",
+      "change_not_applied",
+      "notice"
+     ]
+    },
+    "ref": {
+     "type": "string"
+    },
+    "project": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
+       "examples": [
+        "acme/payments"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "key"
+     ],
+     "additionalProperties": false
+    },
+    "summary": {
+     "type": "string"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "taken_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "done_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "actions": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "open",
+       "accept",
+       "decline",
+       "answer",
+       "decide",
+       "approve",
+       "reject",
+       "take",
+       "done"
+      ]
+     }
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "ref",
+    "summary",
+    "created_at",
+    "actions"
+   ],
+   "additionalProperties": false
+  },
+  "InboxList": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/InboxItem"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Opaque cursor of the next page; null on the last page"
+    }
+   },
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "ItemDescription": {
+   "type": "object",
+   "properties": {
+    "context": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "why": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "scope": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "out_of_scope": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "symptom": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "steps": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "expected_actual": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "environment": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "question": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    },
+    "timebox": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 20000
+    }
+   },
+   "additionalProperties": false,
+   "description": "Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox. Done-when criteria are separate."
+  },
+  "ItemLink": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "branch",
+      "pull_request",
+      "url",
+      "plan",
+      "requirement",
+      "item",
+      "result"
+     ]
+    },
+    "ref": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 600
+    }
+   },
+   "required": [
+    "kind",
+    "ref"
+   ],
+   "additionalProperties": false
+  },
+  "ItemList": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/WorkItem"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Opaque cursor of the next page; null on the last page"
+    }
+   },
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "Lane": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^lan_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "lan_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "label": {
+     "type": "string"
+    },
+    "agent_type": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "step": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "scope_patterns": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "started_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "ended_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "outcome": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "done",
+      "unverified",
+      "stopped",
+      "lost",
+      null
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "label",
+    "started_at"
+   ],
+   "additionalProperties": false
+  },
+  "Lesson": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^L-[0-9a-z]{11,13}$",
+     "examples": [
+      "L-gckzepqn7kw"
+     ]
+    },
+    "uuid": {
+     "type": "string",
+     "pattern": "^lsn_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "lsn_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "scope": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "global",
+        "project",
+        "initiative"
+       ]
+      },
+      "project": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "initiative": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    "title": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "severity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "critical"
+     ]
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "open",
+      "dormant",
+      "prevented",
+      "retired"
+     ]
+    },
+    "occurrences": {
+     "type": "integer"
+    },
+    "happened": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "cause": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "fix": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "prevention": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "detection": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "prevention_kind": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "prevention_ref": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "anchors": {
+     "$ref": "#/$defs/LessonAnchors"
+    },
+    "first_seen": {
+     "type": "string",
+     "format": "date"
+    },
+    "last_seen": {
+     "type": "string",
+     "format": "date"
+    },
+    "superseded_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^L-[0-9a-z]{11,13}$",
+     "examples": [
+      "L-gckzepqn7kw"
+     ]
+    },
+    "merged_into": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^L-[0-9a-z]{11,13}$",
+     "examples": [
+      "L-gckzepqn7kw"
+     ]
+    },
+    "author_label": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "imported": {
+     "type": "boolean"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "scope",
+    "title",
+    "kind",
+    "severity",
+    "status",
+    "occurrences",
+    "anchors",
+    "first_seen",
+    "last_seen",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "LessonAnchors": {
+   "type": "object",
+   "properties": {
+    "files": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Claim pattern: literal segments, '*' within a segment, '**' across segments; no '?', '[]', '{}' or backslash"
+     },
+     "maxItems": 50
+    },
+    "commands": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+     },
+     "maxItems": 50
+    },
+    "errors": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+     },
+     "maxItems": 50
+    },
+    "activities": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+     },
+     "maxItems": 20
+    },
+    "stack": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+     },
+     "maxItems": 20
+    }
+   },
+   "additionalProperties": false
+  },
+  "LessonCreate": {
+   "type": "object",
+   "properties": {
+    "scope": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "global",
+        "project",
+        "initiative"
+       ]
+      },
+      "project": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "initiative": {
+       "type": "string",
+       "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "kind": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 40
+    },
+    "severity": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "critical"
+     ]
+    },
+    "happened": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 10000
+    },
+    "cause": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 10000
+    },
+    "fix": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 10000
+    },
+    "prevention": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 10000
+    },
+    "detection": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 10000
+    },
+    "anchors": {
+     "$ref": "#/$defs/LessonAnchors"
+    }
+   },
+   "required": [
+    "scope",
+    "title",
+    "kind",
+    "severity",
+    "prevention"
+   ],
+   "additionalProperties": false
+  },
+  "LessonRecall": {
+   "type": "object",
+   "properties": {
+    "lesson": {
+     "type": "string",
+     "pattern": "^L-[0-9a-z]{11,13}$",
+     "examples": [
+      "L-gckzepqn7kw"
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "prevention": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "anchor_kind": {
+     "type": "string",
+     "enum": [
+      "file",
+      "command",
+      "error",
+      "activity",
+      "stack"
+     ]
+    },
+    "anchor": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "lesson",
+    "title",
+    "prevention",
+    "anchor_kind",
+    "anchor"
+   ],
+   "additionalProperties": false
+  },
+  "LostClaim": {
+   "type": "object",
+   "properties": {
+    "claim": {
+     "type": "string",
+     "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "reason": {
+     "type": "string",
+     "enum": [
+      "expired",
+      "broken",
+      "transferred",
+      "released"
+     ]
+    },
+    "at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "new_holder": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/HolderSummary"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "free": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "claim",
+    "reason",
+    "at",
+    "free"
+   ],
+   "additionalProperties": false
+  },
+  "MemberRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "display_name": {
+     "type": "string"
+    },
+    "former": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "id",
+    "display_name"
+   ],
+   "additionalProperties": false
+  },
+  "Notice": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^ntc_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ntc_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "granted_from_queue",
+      "claim_lost",
+      "broken",
+      "lease_warning",
+      "max_hold_warning",
+      "handoff",
+      "request",
+      "decision",
+      "lesson",
+      "conflict_after_outage",
+      "policy_changed",
+      "message"
+     ]
+    },
+    "summary": {
+     "type": "string",
+     "maxLength": 300
+    },
+    "ref": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "summary",
+    "created_at"
+   ],
+   "additionalProperties": false
+  },
+  "Plan": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^P-[0-9a-z]{12,13}$",
+     "examples": [
+      "P-ii8hy6i0cnzb"
+     ]
+    },
+    "uuid": {
+     "type": "string",
+     "pattern": "^pln_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "pln_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "plan",
+      "spec",
+      "spike",
+      "bugfix",
+      "adr",
+      "doc"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "initiative": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "title": {
+     "type": "string"
+    },
+    "state": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "enum": [
+      "draft",
+      "approved",
+      "superseded",
+      null
+     ]
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "approved_version": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "approved_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "superseded_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^P-[0-9a-z]{12,13}$",
+     "examples": [
+      "P-ii8hy6i0cnzb"
+     ]
+    },
+    "path_hint": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "body": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "anchors": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/PlanAnchor"
+     }
+    },
+    "imported": {
+     "type": "boolean"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "updated_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "title",
+    "state",
+    "version",
+    "sha256",
+    "created_at",
+    "updated_at"
+   ],
+   "additionalProperties": false
+  },
+  "PlanAnchor": {
+   "type": "object",
+   "properties": {
+    "anchor": {
+     "type": "string",
+     "pattern": "^(R[0-9]{1,4}(\\.[0-9]{1,4})?|AC-[0-9]{1,5})$"
+    },
+    "ref": {
+     "type": "string",
+     "examples": [
+      "P-ii8hy6i0cnzb#R4.3"
+     ]
+    },
+    "heading": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "first_version": {
+     "type": "integer"
+    },
+    "last_version": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "anchor",
+    "ref",
+    "first_version"
+   ],
+   "additionalProperties": false
+  },
+  "PlanList": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Plan"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Opaque cursor of the next page; null on the last page"
+    }
+   },
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "RecallResult": {
+   "type": "object",
+   "properties": {
+    "lessons": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/LessonRecall"
+     }
+    }
+   },
+   "required": [
+    "lessons"
+   ],
+   "additionalProperties": false
+  },
+  "Request": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "req_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "question",
+      "review",
+      "approval",
+      "handoff"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "subject": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "from": {
+     "$ref": "#/$defs/Attribution"
+    },
+    "to": {
+     "type": "object",
+     "properties": {
+      "member": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MemberRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "team": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+         "examples": [
+          "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+         ]
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
+       "additionalProperties": false
+      },
+      "agent": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AgentRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "text": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "due_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "open",
+      "answered",
+      "declined",
+      "expired",
+      "withdrawn"
+     ]
+    },
+    "answer": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "answered_by": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Attribution"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "answered_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "from",
+    "to",
+    "text",
+    "due_at",
+    "state",
+    "created_at",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "ResourceRef": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "path",
+      "doc",
+      "named",
+      "item",
+      "activity"
+     ]
+    },
+    "source": {
+     "type": "string",
+     "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "path: the git source"
+    },
+    "project": {
+     "type": "string",
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ],
+     "description": "path: resolve the source from a project's single binding"
+    },
+    "patterns": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "Claim pattern: literal segments, '*' within a segment, '**' across segments; no '?', '[]', '{}' or backslash"
+     },
+     "minItems": 1,
+     "maxItems": 100
+    },
+    "branches": {
+     "type": "string",
+     "default": "**",
+     "description": "Branch pattern; '**' is every branch (D5)"
+    },
+    "uri": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 2048
+    },
+    "named": {
+     "type": "string",
+     "pattern": "^[a-z0-9-]{1,40}:.{1,159}$",
+     "examples": [
+      "environment:staging"
+     ]
+    },
+    "item": {
+     "type": "string",
+     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "activity": {
+     "type": "string",
+     "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    }
+   },
+   "required": [
+    "kind"
+   ],
+   "additionalProperties": false,
+   "description": "Exactly the fields of its kind: path → source or project, patterns, branches; doc → uri; named → named; item → item; activity → activity"
+  },
+  "Result": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "commit",
+      "pull_request",
+      "ci_run",
+      "release_tag",
+      "deployment",
+      "document_version",
+      "file",
+      "test_report"
+     ]
+    },
+    "natural_key": {
+     "type": "string"
+    },
+    "source": {
+     "type": "string",
+     "enum": [
+      "observed",
+      "reported"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "recorded",
+      "passed",
+      "partial",
+      "failed",
+      "approved",
+      "rejected",
+      "superseded"
+     ]
+    },
+    "details": {
+     "$ref": "#/$defs/ResultDetails"
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "activity": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^act_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "act_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "step": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^stp_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "stp_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "item": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "attribution": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Attribution"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "unattributed": {
+     "type": "boolean"
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ResultCheck"
+     }
+    },
+    "approvals": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Approval"
+     }
+    },
+    "superseded_by": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "self_approved_single_member": {
+     "type": "boolean"
+    },
+    "recorded_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "natural_key",
+    "source",
+    "state",
+    "details",
+    "unattributed",
+    "recorded_at",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "ResultCheck": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^chk_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "chk_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "result": {
+     "type": "string",
+     "pattern": "^res_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "res_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "command": {
+     "type": "string",
+     "maxLength": 300,
+     "description": "Safe words only (R33.3): program and subcommands; other words as <length>"
+    },
+    "outcome": {
+     "type": "string",
+     "enum": [
+      "passed",
+      "partial",
+      "failed"
+     ]
+    },
+    "output_sha256": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "summary": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "ran_by": {
+     "$ref": "#/$defs/Attribution"
+    },
+    "ran_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "result",
+    "command",
+    "outcome",
+    "ran_by",
+    "ran_at"
+   ],
+   "additionalProperties": false
+  },
+  "ResultDetails": {
+   "type": "object",
+   "properties": {
+    "repository": {
+     "type": "string",
+     "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "sha": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+     "description": "git object id (SHA-1 or SHA-256)"
+    },
+    "branch": {
+     "type": "string"
+    },
+    "parents": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+      "description": "git object id (SHA-1 or SHA-256)"
+     }
+    },
+    "paths_changed": {
+     "type": "integer"
+    },
+    "url": {
+     "type": "string",
+     "format": "uri"
+    },
+    "number": {
+     "type": "integer"
+    },
+    "pr_state": {
+     "type": "string",
+     "enum": [
+      "open",
+      "merged",
+      "closed"
+     ]
+    },
+    "system": {
+     "type": "string"
+    },
+    "run_id": {
+     "type": "string"
+    },
+    "ci_outcome": {
+     "type": "string",
+     "enum": [
+      "passed",
+      "failed",
+      "canceled",
+      "partial"
+     ]
+    },
+    "tag": {
+     "type": "string"
+    },
+    "tag_target": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+     "description": "git object id (SHA-1 or SHA-256)"
+    },
+    "environment": {
+     "type": "string"
+    },
+    "deploy_version": {
+     "type": "string"
+    },
+    "deployed_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "uri": {
+     "type": "string"
+    },
+    "document_version_id": {
+     "type": "string"
+    },
+    "content_hash": {
+     "type": "string"
+    },
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4096,
+     "description": "Repository-relative path: '/' separators, NFC, no leading '/', no '.', '..' or empty segments, no backslash (docs/architecture/claims.md)"
+    },
+    "format": {
+     "type": "string",
+     "enum": [
+      "junit",
+      "pytest",
+      "tap",
+      "other"
+     ]
+    },
+    "passed": {
+     "type": "integer"
+    },
+    "failed": {
+     "type": "integer"
+    },
+    "skipped": {
+     "type": "integer"
+    },
+    "digest": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    }
+   },
+   "additionalProperties": false,
+   "description": "Fields by kind (R33.1): commit repository, sha, branch, parents; pull_request url, number, pr_state; ci_run system, run_id, url, ci_outcome; release_tag repository, tag, tag_target; deployment environment, deploy_version, deployed_at; document_version uri, document_version_id, content_hash; file repository, path, content_hash (git blob hash); test_report format, passed, failed, skipped, digest. No contents."
+  },
+  "SearchHit": {
+   "type": "object",
+   "properties": {
+    "kind": {
+     "type": "string",
+     "enum": [
+      "item",
+      "note_section",
+      "plan",
+      "lesson",
+      "comment",
+      "initiative"
+     ]
+    },
+    "ref": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "snippet": {
+     "type": "string"
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "rank": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "kind",
+    "ref",
+    "title",
+    "snippet",
+    "rank"
+   ],
+   "additionalProperties": false
+  },
+  "SearchList": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/SearchHit"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "description": "Opaque cursor of the next page; null on the last page"
+    }
+   },
+   "required": [
+    "items",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "Seconds": {
+   "type": "object",
+   "properties": {
+    "at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "seconds_remaining": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "at",
+    "seconds_remaining"
+   ],
+   "additionalProperties": false,
+   "description": "A server time and the seconds left, so clients never compare clocks (R4.1)"
+  },
+  "Session": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "member": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "service_account": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^sva_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "sva_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "on_behalf_of": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/MemberRef"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "agent": {
+     "$ref": "#/$defs/AgentRef"
+    },
+    "device": {
+     "$ref": "#/$defs/DeviceRef"
+    },
+    "project": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
+       "examples": [
+        "acme/payments"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "key"
+     ],
+     "additionalProperties": false
+    },
+    "host_kind": {
+     "type": "string"
+    },
+    "host_detected": {
+     "type": "string"
+    },
+    "hooks_state": {
+     "type": "string",
+     "enum": [
+      "active",
+      "inactive",
+      "unknown",
+      "none"
+     ]
+    },
+    "liveness": {
+     "type": "string",
+     "enum": [
+      "heartbeat",
+      "calls"
+     ]
+    },
+    "enforcement_cap": {
+     "type": "string",
+     "enum": [
+      "none",
+      "advise"
+     ]
+    },
+    "trust": {
+     "$ref": "#/$defs/Trust"
+    },
+    "branch": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "active",
+      "idle",
+      "stale",
+      "ended"
+     ]
+    },
+    "started_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "last_seen_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "turn_started_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "lease_end": {
+     "$ref": "#/$defs/Seconds"
+    },
+    "ended_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time"
+    },
+    "end_reason": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "lanes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Lane"
+     }
+    },
+    "current_activity": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Activity"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "latest_status": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/StatusBlock"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "run": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^run_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "run_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "headline": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "headline"
+     ],
+     "additionalProperties": false
+    },
+    "claims_held": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id",
+    "agent",
+    "device",
+    "host_kind",
+    "hooks_state",
+    "liveness",
+    "trust",
+    "state",
+    "started_at",
+    "last_seen_at",
+    "lease_end",
+    "claims_held"
+   ],
+   "additionalProperties": false
+  },
+  "SessionHandle": {
+   "type": "string",
+   "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+   "examples": [
+    "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+   ],
+   "description": "The baton session handle (R11.7); omit only when the token is a session token or the device has one live session in the project"
+  },
+  "SessionOpened": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "$ref": "#/$defs/Session"
+    },
+    "briefing": {
+     "$ref": "#/$defs/Briefing"
+    },
+    "resumed": {
+     "type": "boolean"
+    },
+    "lost_claims": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/LostClaim"
+     }
+    }
+   },
+   "required": [
+    "session",
+    "briefing",
+    "resumed",
+    "lost_claims"
+   ],
+   "additionalProperties": false
+  },
+  "SessionRef": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "host_kind": {
+     "type": "string"
+    },
+    "started_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "active",
+      "idle",
+      "stale",
+      "ended"
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "host_kind",
+    "started_at"
+   ],
+   "additionalProperties": false
+  },
+  "StatusBlock": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^sts_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "sts_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "session": {
+     "type": "string",
+     "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "project": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "text": {
+     "$ref": "#/$defs/AuthoredText"
+    },
+    "posted_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "session",
+    "text",
+    "posted_at"
+   ],
+   "additionalProperties": false
+  },
+  "StatusResult": {
+   "type": "object",
+   "properties": {
+    "session": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Session"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "claims": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Claim"
+     }
+    },
+    "notices": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Notice"
+     }
+    },
+    "conflicts_for_me": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Conflict"
+     }
+    },
+    "pending_handoffs": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Handoff"
+     }
+    },
+    "inbox_open": {
+     "type": "integer"
+    },
+    "hooks_note": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "session",
+    "claims",
+    "notices",
+    "conflicts_for_me",
+    "pending_handoffs",
+    "inbox_open"
+   ],
+   "additionalProperties": false
+  },
+  "TraceEdge": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^tre_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "tre_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "from": {
+     "type": "string"
+    },
+    "relation": {
+     "type": "string",
+     "enum": [
+      "wasGeneratedBy",
+      "used",
+      "wasAssociatedWith",
+      "actedOnBehalfOf",
+      "wasAttributedTo",
+      "wasDerivedFrom",
+      "wasInformedBy",
+      "baton:implements",
+      "baton:partOf",
+      "baton:checks",
+      "baton:approves",
+      "baton:decides",
+      "baton:carries",
+      "baton:ranOn",
+      "baton:retracts"
+     ]
+    },
+    "to": {
+     "type": "string"
+    },
+    "plan": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "depth": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 5
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    }
+   },
+   "required": [
+    "id",
+    "from",
+    "relation",
+    "to",
+    "depth",
+    "created_at"
+   ],
+   "additionalProperties": false
+  },
+  "TraceNode": {
+   "type": "object",
+   "properties": {
+    "ref": {
+     "type": "string",
+     "examples": [
+      "commit:3cff6374",
+      "item:T-ihu5cyodam75",
+      "plan:P-ii8hy6i0cnzb#R4.3",
+      "session:ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "initiative",
+      "plan",
+      "requirement",
+      "item",
+      "activity",
+      "step",
+      "run",
+      "session",
+      "agent",
+      "device",
+      "member",
+      "result",
+      "commit",
+      "release",
+      "deployment",
+      "document",
+      "file",
+      "check",
+      "approval",
+      "decision",
+      "handoff",
+      "claim",
+      "service_account"
+     ]
+    },
+    "label": {
+     "type": "string"
+    },
+    "state": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "attribution": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Attribution"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "unattributed": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "ref",
+    "type",
+    "label",
+    "unattributed"
+   ],
+   "additionalProperties": false
+  },
+  "TracePage": {
+   "type": "object",
+   "properties": {
+    "start": {
+     "$ref": "#/$defs/TraceNode"
+    },
+    "nodes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/TraceNode"
+     }
+    },
+    "edges": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/TraceEdge"
+     }
+    },
+    "next_cursor": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "start",
+    "nodes",
+    "edges",
+    "next_cursor"
+   ],
+   "additionalProperties": false
+  },
+  "Trust": {
+   "type": "string",
+   "enum": [
+    "system",
+    "device_hook",
+    "git_hook",
+    "device_cli",
+    "console",
+    "mcp_device",
+    "mcp_connector",
+    "cloud_runner",
+    "cloud_reported",
+    "service",
+    "replayed",
+    "imported"
+   ]
+  },
+  "WhoResult": {
+   "type": "object",
+   "properties": {
+    "sessions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "session": {
+        "$ref": "#/$defs/Session"
+       },
+       "claims": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/Claim"
+        }
+       }
+      },
+      "required": [
+       "session",
+       "claims"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "path_holders": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Conflict"
+     }
+    }
+   },
+   "required": [
+    "sessions",
+    "path_holders"
+   ],
+   "additionalProperties": false
+  },
+  "WorkItem": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "uuid": {
+     "type": "string",
+     "pattern": "^itm_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "itm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "task",
+      "feature",
+      "bug",
+      "spike"
+     ]
+    },
+    "project": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "key": {
+       "type": "string",
+       "pattern": "^(_local/[a-z0-9._-]+|[a-z0-9._-]+(/[a-z0-9._-]+){1,6})$",
+       "examples": [
+        "acme/payments"
+       ]
+      }
+     },
+     "required": [
+      "id",
+      "key"
+     ],
+     "additionalProperties": false
+    },
+    "initiative": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "slug": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "slug"
+     ],
+     "additionalProperties": false
+    },
+    "title": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string",
+     "enum": [
+      "backlog",
+      "ready",
+      "in_progress",
+      "blocked",
+      "in_review",
+      "done",
+      "canceled"
+     ]
+    },
+    "bucket": {
+     "type": "string",
+     "enum": [
+      "now",
+      "next",
+      "later"
+     ]
+    },
+    "priority": {
+     "type": "string",
+     "enum": [
+      "high",
+      "normal",
+      "low"
+     ]
+    },
+    "assignee": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "member": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/MemberRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "team": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "properties": {
+        "id": {
+         "type": "string",
+         "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+         "examples": [
+          "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+         ]
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
+       "additionalProperties": false
+      },
+      "agent": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/AgentRef"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "additionalProperties": false
+    },
+    "lock": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "properties": {
+      "claim": {
+       "type": "string",
+       "pattern": "^clm_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "holder": {
+       "$ref": "#/$defs/MemberRef"
+      },
+      "linked_branch": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "lease_end": {
+       "$ref": "#/$defs/Seconds"
+      }
+     },
+     "required": [
+      "claim",
+      "holder",
+      "lease_end"
+     ],
+     "additionalProperties": false
+    },
+    "due_date": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date"
+    },
+    "description": {
+     "type": "object",
+     "properties": {
+      "context": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "why": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "scope": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "out_of_scope": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "symptom": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "steps": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "expected_actual": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "environment": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "question": {
+       "$ref": "#/$defs/AuthoredText"
+      },
+      "timebox": {
+       "$ref": "#/$defs/AuthoredText"
+      }
+     },
+     "additionalProperties": false
+    },
+    "criteria": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Criterion"
+     }
+    },
+    "estimate_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "spent_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "parent": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "children_open": {
+     "type": "integer"
+    },
+    "blocked_by_open": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+      "examples": [
+       "T-ihu5cyodam75"
+      ]
+     }
+    },
+    "labels": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "external_refs": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "uri"
+     }
+    },
+    "links": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ItemLink"
+     }
+    },
+    "watching": {
+     "type": "boolean"
+    },
+    "allowed_transitions": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "refine",
+       "defer",
+       "start",
+       "release",
+       "block",
+       "unblock",
+       "submit",
+       "request_changes",
+       "done",
+       "cancel",
+       "reopen"
+      ]
+     }
+    },
+    "imported": {
+     "type": "boolean"
+    },
+    "created_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "updated_at": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "type",
+    "title",
+    "state",
+    "bucket",
+    "priority",
+    "criteria",
+    "allowed_transitions",
+    "created_at",
+    "updated_at",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "WorkItemUpdate": {
+   "type": "object",
+   "properties": {
+    "title": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 200
+    },
+    "bucket": {
+     "type": "string",
+     "enum": [
+      "now",
+      "next",
+      "later"
+     ]
+    },
+    "priority": {
+     "type": "string",
+     "enum": [
+      "high",
+      "normal",
+      "low"
+     ]
+    },
+    "assignee_member": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^mbr_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "assignee_team": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^team_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "team_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "assignee_agent": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^agt_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "agt_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "due_date": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date"
+    },
+    "description": {
+     "$ref": "#/$defs/ItemDescription"
+    },
+    "criteria": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/CriterionWrite"
+     },
+     "maxItems": 50
+    },
+    "estimate_minutes": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 1,
+     "maximum": 100000
+    },
+    "parent": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[TFBS]-[0-9a-z]{12,13}$",
+     "examples": [
+      "T-ihu5cyodam75"
+     ]
+    },
+    "initiative": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+     "examples": [
+      "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+     ]
+    },
+    "labels": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50
+     },
+     "maxItems": 20
+    },
+    "external_refs": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "format": "uri"
+     },
+     "maxItems": 20
+    },
+    "links": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ItemLink"
+     },
+     "maxItems": 50
+    },
+    "base_version": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "reason": {
+     "type": "string",
+     "minLength": 0,
+     "maxLength": 2000
+    }
+   },
+   "additionalProperties": false,
+   "description": "A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3)"
+  }
+ }
+}

@@ -1,0 +1,358 @@
+{
+ "kind": "er",
+ "name": "er",
+ "title": "firefly baton \u00b7 core tables",
+ "desc": "Members own devices and agents (an agent acts for its member); a session ties member, agent and device; claims belong to a session or a member and hold patterns over a source; projects bind sources; every change appends a journal entry to one chain, with free text kept apart in texts.",
+ "entities": [
+  {
+   "id": "members",
+   "name": "members",
+   "col": 0,
+   "row": 0,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "org_role",
+     "type": "text"
+    },
+    {
+     "name": "status",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "devices",
+   "name": "devices",
+   "col": 1,
+   "row": 0,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "member_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "kind",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "agents",
+   "name": "agents",
+   "col": 0,
+   "row": 1,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "member_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "host_kind",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "sessions",
+   "name": "sessions",
+   "col": 1,
+   "row": 1,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "member_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "device_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "agent_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "lease_end",
+     "type": "timestamptz"
+    }
+   ]
+  },
+  {
+   "id": "claims",
+   "name": "claims",
+   "col": 1,
+   "row": 2,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "holder_session_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "scope_key",
+     "type": "bigint"
+    },
+    {
+     "name": "mode, state",
+     "type": "text"
+    },
+    {
+     "name": "fencing_token",
+     "type": "bigint"
+    }
+   ]
+  },
+  {
+   "id": "patterns",
+   "name": "claim_patterns",
+   "col": 2,
+   "row": 2,
+   "fields": [
+    {
+     "name": "claim_id, ord",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "source_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "prefix_key",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "projects",
+   "name": "projects",
+   "col": 0,
+   "row": 2,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "team_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "key",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "bindings",
+   "name": "source_bindings",
+   "col": 3.3,
+   "row": 2,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "source_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "prefix_range",
+     "type": "textrange"
+    }
+   ]
+  },
+  {
+   "id": "items",
+   "name": "work_items",
+   "col": 0,
+   "row": 3,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "project_id",
+     "type": "uuid",
+     "fk": true
+    },
+    {
+     "name": "state, version",
+     "type": "text, int"
+    }
+   ]
+  },
+  {
+   "id": "chains",
+   "name": "journal_chains",
+   "col": 1,
+   "row": 3,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "project_id",
+     "type": "uuid",
+     "fk": true
+    }
+   ]
+  },
+  {
+   "id": "entries",
+   "name": "journal_entries",
+   "col": 2,
+   "row": 3,
+   "fields": [
+    {
+     "name": "chain_id, seq",
+     "type": "uuid, bigint",
+     "pk": true
+    },
+    {
+     "name": "prev_hash, hash",
+     "type": "bytea"
+    },
+    {
+     "name": "text_refs",
+     "type": "jsonb"
+    }
+   ]
+  },
+  {
+   "id": "texts",
+   "name": "texts",
+   "col": 3.3,
+   "row": 3,
+   "fields": [
+    {
+     "name": "org_id, id",
+     "type": "uuid",
+     "pk": true
+    },
+    {
+     "name": "salt, commitment",
+     "type": "bytea"
+    }
+   ]
+  }
+ ],
+ "relations": [
+  {
+   "from": "members",
+   "to": "devices",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "owns"
+  },
+  {
+   "from": "members",
+   "to": "agents",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "acts for"
+  },
+  {
+   "from": "devices",
+   "to": "sessions",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "hosts"
+  },
+  {
+   "from": "agents",
+   "to": "sessions",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "runs"
+  },
+  {
+   "from": "sessions",
+   "to": "claims",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "holds"
+  },
+  {
+   "from": "claims",
+   "to": "patterns",
+   "from_card": "1",
+   "to_card": "1..*",
+   "label": "covers"
+  },
+  {
+   "from": "patterns",
+   "to": "bindings",
+   "from_card": "0..*",
+   "to_card": "1",
+   "label": "source"
+  },
+  {
+   "from": "projects",
+   "to": "items",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "plans"
+  },
+  {
+   "from": "items",
+   "to": "chains",
+   "from_card": "0..*",
+   "to_card": "1",
+   "label": "journaled in"
+  },
+  {
+   "from": "chains",
+   "to": "entries",
+   "from_card": "1",
+   "to_card": "0..*",
+   "label": "orders"
+  },
+  {
+   "from": "entries",
+   "to": "texts",
+   "from_card": "0..*",
+   "to_card": "0..*",
+   "label": "refs"
+  }
+ ]
+}

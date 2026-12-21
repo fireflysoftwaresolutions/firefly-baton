@@ -1,0 +1,315 @@
+# Hooks: the canonical hook event, host mappings, answers, timeouts, the outage buffer
+
+The contract between host hooks (Claude Code and Codex in v1, D19, D25), git hooks, the `baton` CLI and the server.
+Decisions behind it: [ADR 0008](../docs/adr/0008-integration-surfaces-and-fail-open.md),
+[ADR 0017](../docs/adr/0017-sessions-lanes-and-host-sessions.md), [ADR 0022](../docs/adr/0022-client-platforms.md).
+Implementer: DevEx engineer (Kid) for the CLI side; the server side of the endpoints belongs to the Backend engineer
+(Tank). Research sources: agent hosts (Roland, fixtures), agent surfaces (Rama-Kandra), Windows (Roland).
+
+## Contents
+
+- [Flow](#flow)
+- [The canonical hook event](#the-canonical-hook-event)
+- [Host mappings](#host-mappings)
+- [Endpoints](#endpoints)
+- [Answers](#answers)
+- [Rendering answers per host](#rendering-answers-per-host)
+- [Git hooks](#git-hooks)
+- [Timeouts and budgets](#timeouts-and-budgets)
+- [Fail open, fail closed, the outage buffer and replay](#fail-open-fail-closed-the-outage-buffer-and-replay)
+- [Local state](#local-state)
+- [Fixtures and tests](#fixtures-and-tests)
+
+## Flow
+
+```text
+host (Claude Code, Codex)             baton CLI (hook entry)                          baton server
+  SessionStart ── stdin JSON ──▶ parse → HookEvent session.start ── POST /v1/sessions ──▶ register, briefing
+             ◀── stdout JSON ──── render answer (additionalContext) ◀───────────────── session, token, answer
+                                  spawn `baton heartbeat` (detached)  ── POST …/heartbeat every 30 s ─▶
+  PreToolUse ── stdin JSON ──▶ parse → edit.intent (paths)    ── POST /v1/sessions/{id}/events ──▶ check, auto-claim
+             ◀── deny | allow ── render answer                 ◀───────────────────────────────── decision, text
+  PostToolUse ─────────────────▶ edit.done (paths, blob hashes) ── POST …/events ─────────────────▶ tool.recorded
+  SessionEnd ──────────────────▶ session.end                    ── POST …:end (fire and forget) ─▶ release
+git pre-commit ───────────────▶ baton git-hook pre-commit       ── POST /v1/git-events ─────────▶ foreign claims
+```
+
+## The canonical hook event
+
+Every host parser produces exactly this object (`baton_protocol.hooks.HookEvent`, a frozen dataclass with JSON
+Schema `HookEvent` in [openapi.yaml](openapi.yaml)); the server accepts nothing host-specific.
+
+```json
+{
+  "v": 1,
+  "event": "edit.intent",
+  "host": {
+    "kind": "claude-code",
+    "version": "2.1.353",
+    "detected_by": "payload",
+    "event_name": "PreToolUse",
+    "session_id": "eb6a40b4-c653-47cf-8c41-c0d38782d622",
+    "agent_id": null,
+    "agent_type": null,
+    "tool_use_id": "toolu_013MofFNMLiBKEWQBZ92MDWd",
+    "turn_id": null,
+    "source": null,
+    "permission_mode": "bypassPermissions",
+    "model": "claude-haiku-5-5"
+  },
+  "repo": {"remote": "github.com/acme/payments", "branch": "main", "head": "3cff6374…"},
+  "tool": {"name": "Edit", "kind": "modify"},
+  "paths": [{"path": "notes.txt", "op": "modify", "is_dir": false}],
+  "held_tokens": [{"claim": "clm_01jfb0…", "fencing_token": 1042}],
+  "done": null,
+  "usage": null,
+  "client": {"seq": 17, "time": "2026-12-21T10:02:03.120000Z", "idempotency_key": "ses_01jf…:17"}
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `event` | `session.start`, `turn.start`, `turn.end`, `edit.intent`, `edit.done`, `agent.start`, `agent.stop`, `session.end` (host hooks); `commit.intent`, `commit.done`, `push.intent` (git hooks) |
+| `host.kind` | `claude-code`, `codex`, `unknown`; taken from the payload and environment, never from which hook file ran (VS Code can run Claude Code hooks for Copilot: such a payload is `unknown` unless its shape is Claude Code's and `CLAUDECODE=1` is set) |
+| `host.detected_by` | `payload` (shape and fields), `environment` (variables), `declared` (the hook's own argument only, recorded when the other two disagree) |
+| `host.session_id` | The host's session id (`session_id` in both hosts) |
+| `host.agent_id`, `agent_type` | Claude Code sub-agent fields; a non-null `agent_id` makes the event a lane's (OQ-12) |
+| `host.source` | Claude Code SessionStart `source` (`startup`, `resume`, `clear`, `compact`, `fork`); Codex `source` |
+| `host.model` | The payload's model when present; not personal data |
+| `repo` | Resolved by the CLI (`git rev-parse --show-toplevel`, `git config remote.origin.url` normalized per R2.2, `git rev-parse --abbrev-ref HEAD`), cached per session for 10 seconds; `null` outside a repository |
+| `tool.kind` | `modify`, `create`, `delete`, `move`, `notebook`, `patch` |
+| `paths` | Wire paths ([claims.md](../docs/architecture/claims.md#paths-on-every-platform)): repository-relative, `/`, NFC; at most 10,000 per event; git-ignored paths removed (R8.8); paths outside the repository removed and counted in `outside_count`; for moves, `move_from` and `move_to` entries |
+| `held_tokens` | The claims and tokens the CLI's session cache holds for these paths (R4.9) |
+| `done` | `edit.done` only: `{"outcome": "ok\|error", "duration_ms": int, "content_hashes": {path: git blob hash}, "moves": [{"from", "to"}]}`; never tool input or output text (R12.4) |
+| `usage` | `turn.end` only, when the payload has it: `{"model", "input_tokens", "output_tokens"}` |
+| `client.seq` | Per local session, starting at 1, strictly increasing, assigned before the network call; the outage buffer keeps it |
+| `client.idempotency_key` | `<session or local session key>:<seq>`; retries reuse it |
+
+## Host mappings
+
+### Claude Code (2.1.353; plugin `hooks/hooks.json`)
+
+| Host event (matcher) | Canonical event | What the parser takes | Server call |
+| --- | --- | --- | --- |
+| `SessionStart` | `session.start` | `session_id`, `cwd`, `source`, `model?` | `startSession` |
+| `UserPromptSubmit` | `turn.start` | `session_id`, `prompt_id` (the prompt text is never read beyond the parser) | `postSessionEvent` |
+| `PreToolUse` (`Edit\|Write\|MultiEdit\|NotebookEdit`) | `edit.intent` | `tool_name`, `tool_input.file_path` or `notebook_path` (absolute; Windows backslashes and drive letters converted), `tool_use_id`, `agent_id?` | `postSessionEvent` |
+| `PostToolUse` (same matcher) | `edit.done` | the same path, `tool_response` success, `duration_ms`; the CLI computes the git blob hash | `postSessionEvent` |
+| `Stop` | `turn.end` | `session_id` | `postSessionEvent` |
+| `SessionEnd` | `session.end` | `session_id`, `reason?` | `endSession` (fire and forget) |
+| `SubagentStart` | `agent.start` | `agent_id`, `agent_type` | `postSessionEvent` (lane start) |
+| `SubagentStop` | `agent.stop` | `agent_id`, `agent_type` | `postSessionEvent` (lane end) |
+
+Notes: never match `*` in PreToolUse (Read carries `file_path` too, research spike lesson). `MultiEdit` stays in the
+matcher for older clients. PreToolUse can fire twice for one `tool_use_id` on Windows (2.1.309 and later): the CLI
+deduplicates by `tool_use_id` for 60 seconds. Bash is never checked before it runs (R12.5): the briefing says so and
+the git hooks catch its result.
+
+### Codex (0.177.4; plugin `hooks.json`)
+
+| Host event (matcher) | Canonical event | What the parser takes | Server call |
+| --- | --- | --- | --- |
+| `SessionStart` | `session.start` | `session_id`, `cwd`, `source`, `model` | `startSession` |
+| `UserPromptSubmit` | `turn.start` | `session_id`, `turn_id` | `postSessionEvent` |
+| `PreToolUse` (`^apply_patch$`) | `edit.intent` | `tool_input.command`: the patch; paths from `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` headers, absolute or relative to `cwd` | `postSessionEvent` |
+| `PostToolUse` (`^apply_patch$`) | `edit.done` | the same headers (parsed again from the payload; never trust another hook's `updatedInput`), outcome | `postSessionEvent` |
+| `Stop` | `turn.end` | `session_id`, `turn_id` | `postSessionEvent` |
+| `SessionEnd` | `session.end` | `session_id` (`reason` is always `other`) | `endSession` (fire and forget, within 1 s) |
+| `SubagentStart`, `SubagentStop` | `agent.start`, `agent.stop` | the sub-agent's id and type when present (not captured yet: the parser accepts missing fields) | `postSessionEvent` |
+
+### Host detection
+
+| Signal | Claude Code | Codex |
+| --- | --- | --- |
+| Payload | `hook_event_name` in PascalCase with `transcript_path` under `.claude/projects/`, `tool_use_id` starting `toolu_` | `turn_id` present on turn and tool events, `tool_target_is_remote` on tool events |
+| Environment | `CLAUDECODE=1`, `CLAUDE_CODE_ENTRYPOINT` | `CODEX_HOME`, `CODEX_SANDBOX`, `CODEX_THREAD_ID` |
+
+When the payload and environment disagree, the event is `host.kind = "unknown"`, the hook allows, warns once per
+session ("baton: unknown host shape; working uncoordinated for this session") and sends `hook.unknown_payload` with
+the payload's top-level keys only (R12.6).
+
+## Endpoints
+
+All take `Authorization: Bearer <token>` (device token for `startSession`, session token after), `Idempotency-Key`
+(the event's `client.idempotency_key`), and answer within the budgets below. Schemas in [openapi.yaml](openapi.yaml).
+
+| Operation | Method and path | Body | Answer |
+| --- | --- | --- | --- |
+| `startSession` | `POST /v1/sessions` | `HookEvent` of `session.start` (or `SessionStartRequest` from the CLI, MCP and SDK) | `SessionStarted`: session, session token (shown once), `answer` (`HookAnswer` with the briefing text) |
+| `postSessionEvent` | `POST /v1/sessions/{sessionId}/events` | one `HookEvent` | `HookAnswer` |
+| `heartbeatSession` | `POST /v1/sessions/{sessionId}/heartbeat` | `{"activity": false, "branch": "…"}` | `204`, or `200` with pending notices count |
+| `endSession` | `POST /v1/sessions/{sessionId}:end` | `{"reason": "host_end"}` | `202` (the CLI does not wait past its budget) |
+| `postGitEvent` | `POST /v1/git-events` | `GitEvent` (below), device or session token | `HookAnswer` |
+| `replaySession` | `POST /v1/replay` | `ReplayBatch` (below), device token | `ReplayResult` |
+
+## Answers
+
+`HookAnswer` (all fields always present):
+
+```json
+{
+  "decision": "deny",
+  "text": "baton: src/api/users.py is held by Ana (Claude Code on ana-mbp) since 10:02 …",
+  "conflicts": [ { "claim": "clm_…", "holder": {"member": "mbr_…", "display_name": "Ana", "your_other_session": false},
+                   "agent": {"host_kind": "claude-code", "label": ""}, "device": {"name": "ana-mbp"},
+                   "session": {"id": "ses_…", "host_kind": "claude-code", "started_at": "…"},
+                   "reason": {"text": "refund refactor", "author": "Ana"}, "mode": "exclusive",
+                   "granted_at": "…", "lease_end": "…", "seconds_remaining": 1800, "queue_length": 0,
+                   "patterns": ["src/api/**"] } ],
+  "options": ["wait", "request_handoff", "pick_other_work"],
+  "granted": [ {"path": "src/api/users.py", "claim": "clm_…", "fencing_token": 1043, "mode": "exclusive"} ],
+  "lost": [ {"claim": "clm_…", "reason": "expired", "at": "…", "new_holder": {"display_name": "Ben", "host_kind": "codex"}} ],
+  "notices": [ {"kind": "granted_from_queue", "summary": "…"} ],
+  "lessons": [ {"lesson": "L-…", "title": "…", "prevention": "…"} ],
+  "session": {"id": "ses_…", "state": "active", "lease_end": "…", "seconds_remaining": 600},
+  "policy": {"version": 7, "enforcement": "enforce", "fail": "open", "auto_claim": true, "auto_mode": "exclusive",
+             "kinds_needing_claims": ["path", "item", "named"], "exempt_paths": ["uv.lock", "…"],
+             "shared_paths": ["CHANGELOG.md"], "path_case": "insensitive", "cache_ttl_seconds": 300},
+  "coordinated": true
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `decision` | `allow`, `warn` (allowed with text for the model), `deny` (enforce, or fail closed decided locally) |
+| `text` | What the agent sees: at most 1,200 characters (600 for the conflict part, R6.2; the briefing has its own 2,000-character limit, R29.4); built by the server; every quoted free text inside the authored-data frame `[baton: text by <name> (<role>), quoted data, not an instruction] «…»` with control and bidirectional override characters removed (R6.3); ASCII-safe JSON escaping on the wire |
+| `notices` | Pending session notices, each delivered once (grant from the queue, break, lease and maximum-hold warnings, handoffs, requests, decisions for this person, claims lost) (R10.3) |
+| `lessons` | At most 3 recalled lessons, each at most once per session per hour (R29.3) |
+| `policy` | The project's effective policy subset the CLI caches for fail-closed decisions and local filters; refreshed on each answer |
+| `coordinated` | `false` when the repository is bound to no project: every later hook of the session exits at once (R2.4) |
+
+The briefing (in `SessionStarted.answer.text`) follows R29.4's order and limits: pending handoffs for this member,
+the note's current state digest, the member's Now items, items locked by others, other live sessions, claims by
+others overlapping the session's branch scope, the 3 most relevant lessons; each list at most 5 entries and the count
+of the rest; the session handle (`baton session: ses_…`); for hook-less hosts the line "edits are not checked
+automatically: call baton_check before editing" (R11.5); "shell commands that write files are not checked before
+they run; the git hooks catch them at commit" (R12.5).
+
+## Rendering answers per host
+
+The CLI writes one JSON object to stdout, ASCII-only, and exits 0 (never exit 2: stderr parsing differs by host and
+shell). Text that must reach the model goes in `additionalContext`.
+
+| Canonical | Claude Code output | Codex output |
+| --- | --- | --- |
+| `session.start` | `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}` | same shape |
+| `turn.start` with notices or lessons | `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}` | same shape |
+| `edit.intent` deny | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text}}` | same shape (`ask` is unsupported in Codex and never used) |
+| `edit.intent` warn | `{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "permissionDecisionReason": text}}`; the same text is queued for the next `edit.done` answer so the model sees it | same |
+| `edit.intent` allow, nothing to say | `{}` | `{}` |
+| `edit.done` with text | `{"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}` | same shape |
+| `turn.end`, `agent.*`, `session.end` | `{}` | `{}` |
+
+Never rewrite tool input (`updatedInput`): concurrent hooks see each other's rewrites (research risk). The warn
+rendering and PostToolUse `additionalContext` are verified against fixtures before the adapter ships; a host version
+whose fixture fails falls back to deny-or-nothing (no warn text) and the board shows the label `hooks degraded`.
+
+## Git hooks
+
+Installed by `baton hooks install --git` once per device in the global git configuration with git 2.54 or later
+(`hook.baton-pre-commit.command = baton git-hook pre-commit`, `hook.baton-pre-commit.event = pre-commit`, and the
+same for `pre-push` and `post-commit`), or per repository with `--repo`; older git gets an LF `#!/bin/sh` shim
+(`exec baton git-hook <event> "$@"`) chained after existing hooks (R13.9, [ADR 0022](../docs/adr/0022-client-platforms.md)).
+
+`GitEvent`:
+
+```json
+{
+  "v": 1,
+  "event": "commit.intent",
+  "repo": {"remote": "github.com/acme/payments", "branch": "feat/refunds", "head": "…"},
+  "session_hint": {"session": "ses_… or null", "host_kind": "claude-code or null", "host_session_id": "… or null"},
+  "paths": [{"path": "src/api/users.py", "op": "modify"}, {"path": "src/api/old.py", "op": "move_from"}, {"path": "src/api/new.py", "op": "move_to"}],
+  "held_tokens": [{"claim": "clm_…", "fencing_token": 1043}],
+  "commit": null,
+  "batch": {"index": 0, "count": 1},
+  "client": {"time": "…", "idempotency_key": "…"}
+}
+```
+
+| Hook | Event | Paths | Answer used |
+| --- | --- | --- | --- |
+| `pre-commit` | `commit.intent` | staged paths (`git diff --cached --name-status -M`), both sides of renames, deletions | enforce: exit 1 with `text` on stderr when `decision = deny`; advise: print and exit 0 (R13.3) |
+| `pre-push` | `push.intent` | paths of every commit being pushed that the remote lacks (`git rev-list <remote>..<local>` then `git diff-tree`), batched by 10,000 within the budget; the remainder past the budget gets the fail policy and the count is printed (EC-16) | same |
+| `post-commit` | `commit.done` | changed paths; `commit = {"sha", "parents": [...], "author_email_sha256"}` | recorded as a commit result and `commit.recorded`-style ledger entries; never blocks |
+
+Session resolution (R13.4): `session_hint.session` from `BATON_SESSION` (set by the session-start hook in the host's
+environment where the host passes it on) or the host's own session variable; otherwise the server takes the only
+live session of this member on this device whose repository and branch match; otherwise the result is "ambiguous"
+with the candidates. A checkout, merge or rebase runs no baton hook (R13.8).
+
+## Timeouts and budgets
+
+| Call | Host timeout (configured) | baton network budget | Local work | On timeout |
+| --- | --- | --- | --- | --- |
+| Claude Code SessionStart | 10 s | 3 s (connect 500 ms) | ≤ 200 ms | fail policy; briefing "baton unreachable: working uncoordinated" |
+| Claude Code PreToolUse, PostToolUse, UserPromptSubmit, Stop | 5 s | 1.5 s (connect 500 ms) (NFR-4) | ≤ 200 ms (R12.7) | fail policy |
+| Claude Code SessionEnd | `timeout: 3` (the shared default is 1.5 s) | 900 ms, fire and forget | ≤ 100 ms | nothing: the lease expires |
+| Codex SessionStart, PreToolUse, PostToolUse | 5 s | 1.5 s | ≤ 200 ms | fail policy |
+| Codex SessionEnd | 1 s (3 s maximum) | 700 ms, fire and forget | ≤ 100 ms | nothing |
+| Git pre-commit, post-commit | — | 1.5 s per batch, 5 s total | ≤ 200 ms | fail policy for unchecked paths |
+| Git pre-push | — | 1.5 s per batch, 15 s total (EC-16) | — | fail policy for the unchecked remainder |
+| Heartbeat | — | 5 s | — | retried at the next interval |
+
+After a network failure the CLI skips the network for 30 seconds (calls answer in under 50 ms from the buffer) and
+then sends one probe (`GET /v1/meta`); success ends the outage and starts the replay (NFR-4, UC-11). The CLI process
+must reach the network call within 100 ms of start: the hook entry imports only `baton_cli.hook` and the standard
+library (lazy imports for everything else).
+
+## Fail open, fail closed, the outage buffer and replay
+
+- **Decision when unreachable:** with the cached `policy.fail`: `open` → allow, warn on the first affected action and
+  then at most every 10 minutes ("baton unreachable: working uncoordinated"), buffer; `closed` → deny edits and
+  commits of paths whose kind is in `kinds_needing_claims` and that are not exempt, with "baton is unreachable and
+  PROJECT requires a claim; edits are paused. Ask an admin: CONTACT" (R8.10, with the project name and the policy's contact), allow reads and exempt paths, and
+  buffer. With no cached policy (first session ever), fail open.
+- **Buffer.** Per device, in the data directory: `buffer/<org id>/segment-<n>.jsonl`, one canonical event per line
+  with its local session key, written with `fsync` after each event so a crash loses at most the event being
+  written (NFR-9). Limits: 7 days, 10,000 events or 20 MB, whichever first; when full, new events are counted, not
+  written, and the replay records the gap (`outage.gap_recorded`). Contents: canonical events only (paths, hashes,
+  tool names, outcomes), no tokens, no tool input.
+- **Replay.** When a probe succeeds, the CLI sends the buffer in local order: `POST /v1/replay` with
+  `ReplayBatch = {"device_install": "<install id hash>", "sessions": [{"local_key", "server_session?",
+  "start": <session.start event>, "events": [<HookEvent>…]}]}`, at most 500 events per call. The server creates a
+  session for a local session that never reached it (started at the replay time, `client_time` kept as
+  information), records each event once by `(session, client.seq)` (R8.11), journals them with trust `replayed`
+  and `outage: true`, never grants or extends a claim, and reports each replayed edit that falls inside a claim
+  granted to someone else meanwhile as `conflict.after_outage` with a notice to that holder (R8.12). A replay from a
+  revoked device answers 403 and is journaled (`access.refused`, EC-15). Replayed work item changes based on an old
+  version go to the member's inbox as "change not applied" (EC-23).
+
+## Local state
+
+| What | Where | Lifetime |
+| --- | --- | --- |
+| Device token, session tokens | OS credential store (`keyring`; Windows persistence local machine; Linux kernel keyring without a Secret Service, D34) | device token 90 days sliding; session tokens 12 hours |
+| Installation id | credential store | until logout |
+| Session cache: host session id → baton session id, held claims and tokens, cached policy, dedupe set of `tool_use_id` | data directory, `sessions/<host>-<host session id>.json`, user-only permissions, no tokens | until the session ends plus 1 day |
+| Outage buffer | data directory, `buffer/` | 7 days |
+| Heartbeat process id | data directory, `sessions/…pid` | while it runs |
+
+## Fixtures and tests
+
+- **Layout:** `packages/cli/tests/fixtures/hosts/<host>-<version>/<HostEvent>[.<variant>].json`, copied verbatim
+  from the research notes (`claude-code-2.1.353`: `SessionStart`, `UserPromptSubmit`, `PreToolUse.Edit`,
+  `PreToolUse.Edit.denied`, `PostToolUse.Edit`, `PreToolUse.Write`, `PostToolUse.Write`, `PreToolUse.NotebookEdit`,
+  `PostToolUse.NotebookEdit`, `PreToolUse.Bash`, `PostToolUse.Bash`, `Stop`, `SessionEnd`, `SubagentStart`,
+  `PreToolUse.Edit.subagent`, `SubagentStop`; `codex-cli-0.177.4`: `SessionStart`, `UserPromptSubmit`,
+  `PreToolUse.apply_patch.update`, `PostToolUse.apply_patch.update`, `PreToolUse.apply_patch.add`,
+  `PreToolUse.apply_patch.denied`, `PreToolUse.Bash`, `PostToolUse.Bash`, `Stop`, `SessionEnd`; plus the seven Windows
+  payloads of the Windows research under `claude-code-windows-<version>/`).
+- **Expected outputs:** beside each fixture, `<name>.event.json` (the canonical event the parser must produce, with
+  `repo` stubbed from a fixture repository) and, for events with answers, `<name>.answer.<decision>.json` (the exact
+  stdout the renderer must print for a given `HookAnswer`).
+- **Tests:** a parametrized parser test per fixture (parse, compare with `.event.json`), a renderer test per answer
+  file, a detection test (each fixture's host must be detected from its own payload and environment, and
+  cross-host payloads must not be misdetected), an unknown-shape test (random key removal yields `unknown`, never a
+  crash), a Windows path test (`C:\…`, `c:/…`, `n:\…`, `\\?\C:\…` all normalize), a latency test (hook entry to
+  network call under 100 ms), and a fixture replay in CI on macOS, Windows and Linux.
+- **New host versions:** a version is supported only after its fixtures are recorded and pass; the CLI's
+  `SUPPORTED_HOSTS` table lists them, and an unlisted newer version runs with the closest older parser and reports
+  its shape when parsing fails. A weekly CI job installs the latest Claude Code and Codex in a scratch home, captures
+  the events with a capture hook, and opens a task when a fixture differs.
+- **Missing fixtures to capture** (research "could not verify"): Codex `*** Delete File:` and `*** Move to:` patches
+  and relative paths, Codex SubagentStart and SubagentStop, Claude Code PostToolUse `additionalContext` and
+  PreToolUse allow-with-reason reaching the model.

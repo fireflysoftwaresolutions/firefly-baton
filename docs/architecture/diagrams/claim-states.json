@@ -1,0 +1,107 @@
+{
+ "kind": "state",
+ "name": "claim-states",
+ "title": "Claim \u00b7 states",
+ "desc": "A request is granted, queued or denied; a waiting request is granted when its conflicts end; a granted claim renews in place and ends released, expired, transferred by an accepted handoff, or broken by a lead. Waiting requests can also expire or be withdrawn (not drawn).",
+ "nodes": [
+  {
+   "id": "s",
+   "initial": true,
+   "col": 0,
+   "row": 1.5
+  },
+  {
+   "id": "waiting",
+   "label": "waiting",
+   "col": 1,
+   "row": 0.5
+  },
+  {
+   "id": "granted",
+   "label": "granted",
+   "col": 2,
+   "row": 1.5,
+   "emphasis": true
+  },
+  {
+   "id": "denied",
+   "label": "denied",
+   "col": 1,
+   "row": 2.5
+  },
+  {
+   "id": "released",
+   "label": "released",
+   "col": 3.4,
+   "row": 0
+  },
+  {
+   "id": "expired",
+   "label": "expired",
+   "col": 3.4,
+   "row": 1
+  },
+  {
+   "id": "transferred",
+   "label": "transferred",
+   "col": 3.4,
+   "row": 2
+  },
+  {
+   "id": "broken",
+   "label": "broken",
+   "col": 3.4,
+   "row": 3
+  }
+ ],
+ "edges": [
+  {
+   "from": "s",
+   "to": "waiting",
+   "label": "conflict, wait"
+  },
+  {
+   "from": "s",
+   "to": "granted",
+   "label": "no conflict"
+  },
+  {
+   "from": "s",
+   "to": "denied",
+   "label": "conflict, no wait"
+  },
+  {
+   "from": "waiting",
+   "to": "granted",
+   "label": "conflicts end"
+  },
+  {
+   "from": "granted",
+   "to": "released",
+   "label": "release, session end",
+   "label_at": "target",
+   "to_side": "left"
+  },
+  {
+   "from": "granted",
+   "to": "expired",
+   "label": "lease or max hold",
+   "label_at": "target",
+   "to_side": "left"
+  },
+  {
+   "from": "granted",
+   "to": "transferred",
+   "label": "handoff accepted",
+   "label_at": "target",
+   "to_side": "left"
+  },
+  {
+   "from": "granted",
+   "to": "broken",
+   "label": "break (reason)",
+   "label_at": "target",
+   "to_side": "left"
+  }
+ ]
+}

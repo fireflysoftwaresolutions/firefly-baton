@@ -1,0 +1,371 @@
+# Events: the journal catalog, the hash chain, the live stream and webhooks
+
+One catalog for the journal, the SSE live stream, MCP notices and (next release) webhooks, so all agree. Decisions
+behind it: [ADR 0004](../docs/adr/0004-state-tables-and-hash-chained-journal.md),
+[ADR 0007](../docs/adr/0007-live-fan-out-listen-notify-sse.md), [ADR 0013](../docs/adr/0013-cloudevents-envelope.md),
+[ADR 0016](../docs/adr/0016-personal-data-erasure-and-retention.md). Storage: [data-model.md](../docs/architecture/data-model.md#journal).
+
+## Contents
+
+- [Journal entry](#journal-entry)
+- [Trust levels](#trust-levels)
+- [Hash chain](#hash-chain)
+- [Checkpoints](#checkpoints)
+- [Verification](#verification)
+- [Export format](#export-format)
+- [Catalog](#catalog)
+- [Live stream](#live-stream)
+- [Webhooks (next release)](#webhooks-next-release)
+- [Versioning the catalog](#versioning-the-catalog)
+
+## Journal entry
+
+An entry records one state change (R9.1). Its canonical content, the bytes that are hashed, is this JSON object
+(every key always present, `null` when absent):
+
+```json
+{
+  "v": 1,
+  "org": "0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f",
+  "chain": "0193e2a4-5b1c-7d2e-8f00-aaaaaaaaaaaa",
+  "seq": 1042,
+  "id": "0193e2b0-0c11-7a00-9b1e-0f0e0d0c0b0a",
+  "type": "claim.granted",
+  "type_version": 1,
+  "recorded_at": "2026-12-21T10:02:03.123456Z",
+  "subject": {"type": "claim", "id": "0193e2b0-0c11-7a00-9b1e-111111111111"},
+  "project": "0193e2a4-5b1c-7d2e-8f00-bbbbbbbbbbbb",
+  "attribution": {
+    "member": "…", "agent": "…", "device": "…", "device_label": null, "session": "…", "lane": null,
+    "service_account": null, "on_behalf_of": null, "activity": null, "item": null
+  },
+  "trust": "device_hook",
+  "payload": {"…": "per type, below"},
+  "texts": [{"field": "reason", "text": "0193e2b0-…", "commitment": "5f2a…64 hex…"}],
+  "client": {"seq": null, "time": null, "outage": false}
+}
+```
+
+Rules for every value:
+
+- Ids are lowercase canonical UUID strings (`8-4-4-4-12`), never TypeIDs, so verification needs no id codec.
+- Times are UTC RFC 3339 strings with exactly six fractional digits and `Z`.
+- Numbers are integers in `[-2^53+1, 2^53-1]`; durations are milliseconds, sizes bytes. No floats anywhere.
+- Strings are NFC; keys are ASCII `snake_case`.
+- `payload` holds metadata only (R9.7): ids, paths, URIs, hashes (lowercase hex), tool names, outcomes, counts,
+  durations, states. Never contents, diffs, prompts, transcripts or command lines; commands appear only as the safe
+  words of R33.3 (program and subcommands, other words replaced by their length: `pytest <12>`).
+- Personal data never appears: people, agents and devices are ids; free text is a `texts` reference with its salted
+  commitment ([ADR 0016](../docs/adr/0016-personal-data-erasure-and-retention.md)).
+- `device_label` is set when there is no device record: `web_console`, `connector`, `cloud`, `runner`.
+
+## Trust levels
+
+`trust` says how the fact reached baton ([ADR 0008](../docs/adr/0008-integration-surfaces-and-fail-open.md)):
+
+| Value | Meaning | Source in views (R33.5) |
+| --- | --- | --- |
+| `system` | baton's own decision or timer (grant from a queue, expiry, sweeper) | observed |
+| `device_hook` | A host hook on a registered device with a session token | observed |
+| `git_hook` | A git hook on a registered device | observed |
+| `device_cli` | A person's CLI command on a registered device | observed |
+| `console` | A person in the console | observed |
+| `mcp_device` | An MCP call with a device or session token (header helper) | reported |
+| `mcp_connector` | An MCP call through an OAuth connector (claude.ai, Claude Desktop, ChatGPT) | reported |
+| `cloud_runner` | A cloud session with a platform-issued runner identity | observed |
+| `cloud_reported` | A cloud session without a runner identity, through the member's connector (D30) | reported |
+| `service` | An integrating system (CI, forge, agent bridge, devkit) with a service or delegated token | reported |
+| `replayed` | Sent from a client's outage buffer after an outage | reported |
+| `imported` | devkit history brought in by the importer | reported |
+
+## Hash chain
+
+```text
+canonical   = JCS(entry content above)                 ; RFC 8785 over the restricted value domain
+prev_hash   = hash of the previous entry of the chain, or 32 zero bytes for seq 1
+hash        = SHA-256( "baton-journal-v1\n" || canonical || "\n" || lowercase_hex(prev_hash) )
+```
+
+On the restricted domain (ASCII keys, integers only, NFC strings), JCS equals Python's
+`json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")`. The server's
+journal adapter computes it inside the appending transaction after locking the chain head; the database checks the
+sequence and the link ([data-model.md](../docs/architecture/data-model.md#who-computes-the-chain-and-what-the-database-enforces)).
+`seq` starts at 1 per chain and has no gaps. Chains: one per organization (members, devices, tokens, organization
+policy, imports, data requests, operations), one per project, one per initiative.
+
+## Checkpoints
+
+A checkpoint states a chain's verified extent at a moment (OQ-7). Written every hour for chains that changed, every
+10,000 entries, before each retention run, at each export and at the end of each import:
+
+```json
+{
+  "v": 1,
+  "org": "…",
+  "chain": "…",
+  "chain_kind": "project",
+  "first_seq": 1,
+  "first_prev_hash": "0000…64 hex…",
+  "last_seq": 52000,
+  "last_hash": "9c1e…64 hex…",
+  "issued_at": "2026-12-21T11:00:00.000000Z",
+  "reason": "hourly",
+  "prev_checkpoint": "3b7a…64 hex… or null"
+}
+```
+
+`digest = SHA-256("baton-checkpoint-v1\n" || JCS(body))`. The body is stored in `journal_checkpoints` and written
+as `<chain>/<last_seq>-<digest>.json` to the external checkpoint sink. Next release adds
+`{"algorithm": "ed25519", "key_ref": "…", "signature": "<base64url over the digest's input bytes>"}` beside the body;
+the body and digest do not change.
+
+## Verification
+
+`POST /v1/journal/verifications` and `baton journal verify` (UC-14, R9.4), in one REPEATABLE READ snapshot:
+
+1. Read the chain head (`seq`, `hash`, `first_retained_seq`, `retained_prev_hash`).
+2. Walk entries `first_retained_seq … head.seq` in order. For each: the sequence is the previous plus one (else
+   **missing entries** at that point); `prev_hash` equals the previous hash (or `retained_prev_hash` for the first);
+   recomputing the canonical content (with the entry's text commitments as stored) gives the stored `hash` (else
+   **altered** at that sequence).
+3. Compare the walk's last hash with `head.hash` (else **head mismatch**).
+4. Compare with the latest checkpoint in the external sink for the chain: its `last_seq` must be ≤ the head and the
+   entry at its `last_seq` must carry its `last_hash` (else **rewritten or truncated after a checkpoint**).
+5. Answer `{"verified": true, "entries": N, "last_seq": …, "last_hash": …, "anchored_by": <checkpoint id or null>}`
+   or the first failure `{"verified": false, "failure": "altered|missing|reordered|head_mismatch|checkpoint_mismatch", "at_seq": …}`.
+
+Erasure keeps verification green because only `texts.body` and `texts.salt` are deleted; the commitment inside the
+entry never changes (AC-45). Retention keeps it green because the verifier starts at `first_retained_seq` with the
+retention checkpoint's `first_prev_hash` (AC-49).
+
+## Export format
+
+`GET /v1/journal/export` streams `application/x-ndjson`: one header line
+`{"format": "baton-journal-export", "v": 1, "org": …, "chain": …, "from_seq": …, "to_seq": …}`, then one line per
+entry `{"entry": <canonical content>, "prev_hash": "…", "hash": "…"}`, then one line per checkpoint in range
+`{"checkpoint": <body>, "digest": "…"}`. An auditor recomputes every hash offline with the rules above (UC-14 step 3).
+
+## Catalog
+
+Notation: payload fields as `name: type`, `?` optional (present as `null` when absent), `[]` list. `path` values are
+wire paths; `pattern` values are patterns as written. The **emitted by** column names the operation id of
+[openapi.yaml](openapi.yaml), the MCP tool, the hook event or `system`. Every type is version 1 in v1.
+
+### Organization chain: identity and administration
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `org.created` | org | `slug: str` | `baton admin bootstrap` |
+| `org.settings_changed` | org | `changed: [str]` (field names), `retention_months?: int`, `stale_end_minutes?: int`, `idle_after_minutes?: int` | `updateOrganization` |
+| `org.surface_changed` | org | `surface: claude_connectors\|chatgpt_app\|api_tokens`, `enabled: bool` | `updateOrganization` |
+| `org.legal_hold_set`, `org.legal_hold_released` | org | — (reason in `texts`) | `updateOrganization` |
+| `team.created`, `team.renamed`, `team.archived` | team | `name?: str` | `createTeam`, `updateTeam` |
+| `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member` | `addTeamMember`, `removeTeamMember` |
+| `member.invited` | invitation | `org_role: str`, `team?: uuid` (no email) | `createInvitation` |
+| `member.joined` | member | `via: invitation\|group\|bootstrap` | `/auth/callback` |
+| `member.role_changed` | member | `org_role: admin\|auditor\|member` | `updateMember` |
+| `member.deactivated` | member | `successor: uuid`, `handoff: uuid` | `deactivateMember` |
+| `member.reactivated` | member | — | `reactivateMember` |
+| `member.erased` | member | `pseudonym_no: int`, `texts_erased: int` | `system` (data request) |
+| `member.merged` | member | `into: uuid` (placeholder merged) | `mergeMember` |
+| `service_account.created`, `service_account.disabled` | service_account | — | `createServiceAccount`, `updateServiceAccount` |
+| `agent.registered` | agent | `host_kind: str`, `label: str` | `system` (first session, R1.3) |
+| `agent.relabeled` | agent | `label: str` | `updateAgent` |
+| `device.registered` | device | `kind: local\|cloud\|connector`, `platform?: str`, `reused: bool` | `pollDeviceToken`, connector first call, runner exchange |
+| `device.renamed` | device | — (name is personal data: not in the payload) | `updateDevice` |
+| `device.revoked` | device | `reason: lost\|revoked`, `tokens_revoked: int`, `sessions_ended: int` | `revokeDevice` |
+| `token.issued` | token | `kind: str`, `scopes: [str]`, `expires_at: time`, `device?: uuid`, `session?: uuid` | device flow, `startSession`, `createServiceAccountToken`, `exchangeToken` |
+| `token.rotated` | token | `successor: uuid` | `rotateToken` |
+| `token.revoked` | token | `reason: str` | `revokeToken` |
+| `token.compromise_reported` | token | `usable_from: time`, `usable_until: time`, `entries_marked: int` (the annotation of EC-13) | `revokeToken` with `compromised` |
+| `delegation.granted`, `delegation.revoked` | delegation | `service_account: uuid`, `scopes: [str]`, `projects: [uuid]`, `expires_at: time` | `createDelegation`, `revokeDelegation` |
+| `runner_environment.mapped`, `runner_environment.changed` | runner_environment | `platform: str`, `issuer: str`, `enabled: bool` | `createRunnerEnvironment`, `updateRunnerEnvironment` |
+| `policy.defaults_changed` | org | `policy_version: int`, `changed: [str]` | `putPolicyDefaults` |
+| `import.started`, `import.completed` | import | `source_system: devkit`, `dry_run: bool`, `counts?: {kind: int}` | `createImport`, `completeImport` |
+| `imported.audit_record` | import | `original_id: str`, `original_hash: str`, `original_prev: str`, `action: str`, `original_time: time`, `original_actor: str` | `importBatch` |
+| `operation.reported` | org | `kind: str` (worktree_removed, cleanup, adoption, import, settings_restored, …), `target?: str` | `reportOperation` |
+| `data_request.created`, `data_request.approved`, `data_request.completed`, `data_request.refused` | data_request | `kind: export\|erasure`, `member: uuid` | `createDataRequest`, `approveDataRequest`, `system` |
+| `journal.retention_applied` | chain | `chain: uuid`, `through_seq: int`, `removed: int`, `checkpoint: uuid` | `system` |
+| `journal.checkpoint_written` | chain | `checkpoint: uuid`, `last_seq: int`, `reason: str` | `system` (only for the organization chain's own checkpoints; others are rows, not entries) |
+| `access.refused` | the target | `operation: str`, `reason: forbidden\|surface_disabled`, `target_type: str` | separate transaction after a refused break, replay or privileged call (UC-9 1x) |
+
+### Project chain: portfolio and policy
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `project.registered` | project | `key: str`, `team: uuid`, `visibility: str` | `createProject` |
+| `project.changed` | project | `changed: [str]`, plus the new values of `status`, `priority`, `milestone`, `due_date`, `tags`, `stack`, `commands`, `default_branch`, `team`, `visibility` that changed | `updateProject` |
+| `project.archived`, `project.unarchived` | project | — | `archiveProject`, `unarchiveProject` |
+| `project.grant_set`, `project.grant_removed` | project | `member: uuid`, `role?: contributor\|maintainer` | `putProjectGrant`, `deleteProjectGrant` |
+| `source.bound`, `source.unbound` | binding | `source: uuid`, `normalized_url: str`, `path_prefix: str` | `bindSource`, `unbindSource` |
+| `note.section_changed` | note | `section: str`, `version: int` | `updateNoteSection` |
+| `policy.changed` | project | `policy_version: int`, `changed: [str]` | `putProjectPolicy` |
+| `delivery_policy.revised` | project or initiative | `version: int`, `sha256: str` | `putDeliveryPolicy` |
+
+### Initiative chain
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `initiative.created`, `initiative.changed` | initiative | `slug: str`, `changed?: [str]`, `status?: str` | `createInitiative`, `updateInitiative` |
+| `initiative.project_joined`, `initiative.project_left` | initiative | `project: uuid` | `joinInitiative`, `leaveInitiative` |
+| `initiative.workstream_changed` | initiative | `project: uuid`, `state: str`, `owner?: uuid` | `putWorkstream` |
+| `initiative.contract_changed` | contract | `kind: api\|event\|version`, `name: str`, `version_label: str`, `owner_project: uuid` | `createInitiativeContract`, `updateInitiativeContract` |
+| `initiative.risk_changed` | risk | `likelihood: str`, `impact: str`, `status: str` | `createRisk`, `updateRisk` |
+
+Work items, plans, decisions and lessons scoped to an initiative go to the initiative's chain with the types below.
+
+### Work
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `item.created` | item | `human_id: str`, `type: str`, `state: str`, `bucket: str`, `priority: str`, `parent?: uuid`, `version: 1`, `original_time?: time`, `original_actor?: str` (import) | `createItem` |
+| `item.changed` | item | `version: int`, `changed: [str]`, plus new values of non-text fields (`priority`, `bucket`, `due_date`, `estimate_minutes`, `external_refs`, `links`, `labels`) | `updateItem` |
+| `item.transitioned` | item | `version: int`, `event: str`, `from: str`, `to: str`, `branch?: str`, `unchecked_criteria?: [int]`, `evidence?: [uuid]` | `transitionItem`, `system` (lock expiry, merge) |
+| `item.assigned`, `item.delegated` | item | `version: int`, `to_member?: uuid`, `to_team?: uuid`, `to_agent?: uuid` | `updateItem`, `delegateItem` |
+| `item.dependency_added`, `item.dependency_removed` | item | `blocker: uuid`, `blocked: uuid` | `addDependency`, `removeDependency` |
+| `item.parent_set` | item | `parent?: uuid`, `depth: int` | `updateItem` |
+| `item.linked_initiative` | item | `initiative: uuid` | `updateItem` |
+| `item.reconciled` | item | `fix: lock_missing\|branch_merged`, `merge_commit?: str` | `applyReconcile` |
+| `item.labeled`, `item.unlabeled` | item | `label: uuid` | `updateItem` |
+| `label.created` | label | `name: str` | `createLabel` (organization chain) |
+| `comment.added`, `comment.edited`, `comment.deleted` | comment | `item: uuid`, `mentions: [uuid]` | `createComment`, `updateComment`, `deleteComment` |
+| `watch.added`, `watch.removed` | item | `member: uuid` | `watchItem`, `unwatchItem` |
+| `merge.reported` | project | `branch: str`, `merge_commit: str`, `pull_request?: str`, `items_closed: [uuid]` | `reportMerge` |
+| `plan.created` | plan | `human_id: str`, `kind: str`, `version: 1`, `sha256: str` | `createPlan` |
+| `plan.revised` | plan | `version: int`, `sha256: str`, `body_changed: bool`, `approval_reset_from?: int`, `anchors_added: [str]`, `anchors_removed: [str]` | `revisePlan` |
+| `plan.approved` | plan | `version: int`, `approval: uuid` | `approvePlan` |
+| `plan.superseded` | plan | `by: uuid` | `supersedePlan` |
+| `plan.body_drift_detected` | plan | `recorded_sha256: str`, `received_sha256: str` | `verifyPlanBody` (R26.6) |
+
+### Execution
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `session.started` | session | `host_kind: str`, `host_detected: str`, `host_version?: str`, `branch?: str`, `liveness: heartbeat\|calls`, `hooks_state: str`, `resumed_from?: uuid`, `forked_from?: uuid` | `startSession`, `baton_session` |
+| `session.resumed` | session | `source: resume\|clear\|compact` | `startSession` |
+| `session.state_changed` | session | `from: str`, `to: active\|idle\|stale`, `reason: heartbeat\|activity\|timeout` | `system`, `heartbeatSession` |
+| `session.branch_changed` | session | `from?: str`, `to: str` | session events |
+| `session.hooks_state_changed` | session | `hooks_state: active\|inactive\|unknown` | `system`, `baton doctor` report |
+| `session.ended` | session | `reason: str`, `claims_released: int`, `waiting_removed: int`, `activities_abandoned: int`, `run_orphaned?: uuid` | `endSession`, `system` |
+| `session.log_written` | session_log_line | `project: uuid`, `branch?: str`, `commits: [str]` | `writeSessionLogLine`, `endSession` |
+| `status.posted` | status_block | `session: uuid` | `postStatusBlock` |
+| `lane.started`, `lane.ended` | lane | `label: str`, `agent_type?: str`, `step?: uuid`, `outcome?: done\|unverified\|stopped\|lost` | `startLane`, `endLane`, `agent.start`, `agent.stop` |
+| `activity.started`, `activity.paused`, `activity.resumed`, `activity.ended` | activity | `item: uuid`, `step?: uuid`, `state: str`, `outcome?: succeeded\|failed\|abandoned`, `active_ms?: int` | `startActivity`, `transitionActivity`, `system` |
+| `tool.recorded` | session | `tool: str`, `paths: [path]`, `content_hashes: [str]` (git blob hashes), `outcome: ok\|error`, `duration_ms: int`, `tool_use_id?: str`, `moves?: [{from: path, to: path}]`, `branch?: str` | hook `edit.done` |
+| `edit.inside_foreign_claim` | session | `path: path`, `claims: [uuid]`, `level: advise\|enforce`, `decision: warned\|denied` | hook `edit.intent`, `checkPaths` |
+| `conflict.after_outage` | session | `path: path`, `claims: [uuid]`, `outage_from: time`, `outage_to: time` | `replaySession` |
+| `outage.gap_recorded` | session | `dropped_events: int`, `from_seq: int`, `to_seq: int` | `replaySession` |
+| `hook.unknown_payload` | session | `host_kind: str`, `event: str`, `keys: [str]` (field names only) | session events |
+| `usage.reported` | session | `model?: str`, `input_tokens?: int`, `output_tokens?: int` (raw; reports next release) | hook `turn.end` |
+| `run.started` | run | `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int` | `startRun` |
+| `run.state_changed` | run | `from: str`, `to: str`, `reason?: str` | `system`, `endRun`, `carryRun` |
+| `run.ended` | run | `outcome: done`, `forced: bool`, `active_minutes_x10: int`, `estimate_minutes?: int` | `endRun` |
+| `run.carried` | run | `to_session: uuid`, `via: session\|handoff` | `carryRun`, `acceptHandoff` |
+| `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
+| `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
+| `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
+| `step.transitioned` | step | `from: str`, `to: str`, `glyph?: ✓\|⚠\|✗`, `results: [uuid]`, `flagged_for_recheck: [uuid]` | `transitionStep`, `system` |
+| `decision.opened` | decision | `run?: uuid`, `options: int`, `recommended: A-D`, `mode: str`, `addressee?: uuid` | `createDecision` |
+| `decision.taken` | decision | `chosen: A-D`, `automatic: bool`, `by?: uuid` | `createDecision` (auto), `decide` |
+| `decision.changed` | decision | `from: A-D`, `to: A-D` | `decide` |
+| `decision.withdrawn` | decision | — | `withdrawDecision` |
+| `message.sent`, `message.acknowledged` | message | `run: uuid`, `kind: question\|answer\|notice`, `to_lane?: uuid`, `to_member?: uuid` | `sendRunMessage`, `ackRunMessage` |
+
+### Coordination
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `claim.granted` | claim | `resource_key: str` (first pattern's key, [claims.md](../docs/architecture/claims.md#resource-kinds-and-the-key-grammar)), `kind: str`, `patterns: [pattern]`, `branch_scope: str`, `mode: str`, `fencing_token: int`, `lease_class: session\|member`, `hold_until?: time`, `lease_end?: time`, `via: request\|queue\|handoff\|return\|advise_intent`, `auto: bool`, `listed: [uuid]` (compatible others shown) | `createClaim`, hook `edit.intent`, `system` (P8), handoff acceptance |
+| `claim.queued` | claim | `position: int`, `blocked_by: [uuid]`, `wait_until: time` | `createClaim` |
+| `claim.denied` | claim | `reason: conflict\|queue_full\|policy`, `conflicts: [uuid]` | `createClaim`, hook `edit.intent` |
+| `claim.renewed` | claim | `lease_end: time` (explicit renewals and lock renewals only) | `renewClaim`, `system` |
+| `claim.upgraded` | claim | `from: shared`, `to: exclusive`, `fencing_token: int` | `createClaim` |
+| `claim.extended` | claim | `added_pattern: pattern`, `from: path` | hook `edit.done` with moves |
+| `claim.released` | claim | `reason: released\|session_end\|item_closed\|returned` | `releaseClaim`, `system` |
+| `claim.withdrawn` | claim | — | `withdrawClaim` |
+| `claim.expired` | claim | `reason: lease\|max_hold\|handoff_window\|wait_time\|session_stale` | `system` |
+| `claim.transferred` | claim | `to_claim: uuid`, `handoff: uuid` | `acceptHandoff`, `deactivateMember` |
+| `claim.broken` | claim | `by: uuid`, `holder_was_active: bool` (reason in `texts`) | `breakClaim` |
+| `claim.token_rejected` | claim | `presented_token: int`, `current_state: str`, `operation: str` | any claim-scoped call (R4.8) |
+| `claim.met` | claim | `by_session: uuid`, `path?: path`, `option?: wait\|request_handoff\|pick_other_work` (contention; next release notifies, R6.5) | checks |
+
+### Ledger
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `result.recorded` | result | `kind: str`, `natural_key: str`, `source: observed\|reported`, `activity?: uuid`, `step?: uuid`, `item?: uuid`, `details: {…}` (the `ResultDetails` of [openapi.yaml](openapi.yaml), no contents) | `recordResult`, hook `commit.done`, `push.intent` |
+| `result.superseded` | result | `by: uuid`, `reason: rewritten\|newer` | `recordResult` |
+| `check.recorded` | check | `result: uuid`, `command: str` (safe words), `outcome: passed\|partial\|failed`, `output_sha256?: str` | `recordCheck` |
+| `result.verification_changed` | result | `from: str`, `to: str`, `check?: uuid` | `recordCheck` |
+| `approval.recorded` | approval | `target_kind: str`, `target: uuid`, `verdict: approved\|rejected`, `covers_version?: int`, `evidence: [uuid]`, `self_approved_single_member: bool` | `approveResult`, `rejectResult`, `approveStep`, `approvePlan` |
+| `trace.linked` | the edge's from-node | `relation: str`, `to_type: str`, `to_id: str` (only for explicit links; implicit edges ride on the fact's own entry) | `createTraceLink` |
+| `accounting.interval_closed` | session | not journaled: intervals are derived state (listed here so nobody adds it) | — |
+
+### Handoffs and inbox
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `handoff.proposed` | handoff | `receiver_kind: str`, `receiver: uuid`, `claims: [uuid]`, `items: [uuid]`, `runs: [uuid]`, `expires_at: time` (context in `texts`) | `createHandoff` |
+| `handoff.acknowledged` | handoff | `by: uuid` | `acknowledgeHandoff`, briefing shown |
+| `handoff.accepted` | handoff | `by: uuid`, `session?: uuid`, `new_claims: [uuid]` | `acceptHandoff` |
+| `handoff.declined`, `handoff.withdrawn`, `handoff.expired` | handoff | `returned_claims: [uuid]`, `released_claims: [uuid]` | `declineHandoff`, `withdrawHandoff`, `system` |
+| `request.sent` | request | `kind: question\|review\|approval\|handoff`, `to_kind: member\|team\|agent`, `to: uuid`, `subject_ref?: str`, `due_at: time` | `createRequest`, `baton_ask` |
+| `request.answered`, `request.declined`, `request.withdrawn`, `request.expired` | request | `by?: uuid` | `answerRequest`, `declineRequest`, `withdrawRequest`, `system` |
+
+### Knowledge
+
+| Type | Subject | Payload | Emitted by |
+| --- | --- | --- | --- |
+| `lesson.recorded` | lesson | `human_id: str`, `kind: str`, `severity: str`, `anchors: {files: [pattern], commands: [str], errors_count: int, activities: [str], stack: [str]}` | `createLesson` |
+| `lesson.changed` | lesson | `version: int`, `changed: [str]` | `updateLesson` |
+| `lesson.recurred` | lesson | `occurrences: int`, `session?: uuid` | `recurLesson` |
+| `lesson.status_changed` | lesson | `from: str`, `to: open\|dormant\|prevented\|retired` | `updateLesson`, `retireLesson` |
+| `lesson.superseded`, `lesson.merged` | lesson | `by: uuid` | `supersedeLesson`, `mergeLessons` |
+| `lesson.recalled` | lesson | `session: uuid`, `anchor_kind: file\|command\|error\|activity\|stack`, `anchor: str` (the matched file pattern, command word or the index of the error anchor), `surface: briefing\|hook\|mcp` (OQ-25 answer) | briefing, hook answers, `recallLessons` |
+
+## Live stream
+
+`GET /v1/stream` (operation `streamEvents`) is `text/event-stream`:
+
+```text
+id: 48213
+event: io.firefly.baton.claim.granted
+data: {"specversion":"1.0","id":"jre_01jfb0…","source":"/orgs/acme/projects/acme/payments","type":"io.firefly.baton.claim.granted","subject":"claim:clm_01jfb0…","time":"2026-12-21T10:02:03.123456Z","datacontenttype":"application/json","dataschema":"https://baton.firefly.dev/schemas/events/claim.granted/v1.json","batonchain":"chn_01jf…","batonseq":1042,"batontrust":"device_hook","data":{…}}
+
+: keep-alive
+```
+
+- `id` is the live event id; reconnect with `Last-Event-ID` to receive every later event of the last 2 hours in
+  order, none twice (R10.2). An id older than the table holds answers one `io.firefly.baton.stream.reload` event,
+  then live events.
+- `data` is a CloudEvent ([ADR 0013](../docs/adr/0013-cloudevents-envelope.md)) whose `data` member holds the entry
+  payload with ids as TypeIDs, plus `attribution` resolved to the display names the reader may see, plus the free
+  texts the reader may see under `texts`.
+- Query parameters: `project` (repeatable), `types` (comma-separated prefixes such as `claim.,handoff.`),
+  `member=me` (only what concerns the reader).
+- Events beyond the journal: `io.firefly.baton.presence.digest` (every 30 seconds per project:
+  `{"sessions": [{"id", "state", "last_seen_at", "branch", "turn_started_at"}]}`),
+  `io.firefly.baton.claim.lease_warning` (10 minutes before the maximum hold), `io.firefly.baton.inbox.item_added`
+  (to its member only), `io.firefly.baton.stream.reload`.
+- Visibility: an event is sent to a reader who may see its project (or, for organization chain events, admins and
+  auditors, and the member concerned); inbox events only to their member. Filtering is done per event at fan-out.
+- A comment line (`: keep-alive`) every 15 seconds.
+
+Agents do not hold the stream: their notices arrive once in the next hook answer or MCP tool answer
+(`session_notices`, [hooks.md](hooks.md#answers)).
+
+## Webhooks (next release)
+
+Each delivery is one CloudEvent in structured JSON (`Content-Type: application/cloudevents+json`), the same event
+the live stream carries minus free texts unless the endpoint opts in, signed with
+`Baton-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<body>")>`, retried with exponential backoff
+(1 minute doubling to 1 hour) for 24 hours through pyfly's transactional outbox, deduplicated by `id`. Event types
+offered first: `claim.granted`, `claim.denied`, `claim.expired`, `claim.broken`, `handoff.*`, `item.transitioned`,
+`approval.recorded` (R19.1).
+
+## Versioning the catalog
+
+A type's payload may gain optional fields in place (`null` until set) without a version change; removing or
+retyping a field, or changing its meaning, makes `type_version` 2 and a new `dataschema` URL, and both versions stay
+readable. Consumers ignore unknown fields and unknown types. Canonical content of version 1 entries never changes,
+so old hashes stay valid forever.
