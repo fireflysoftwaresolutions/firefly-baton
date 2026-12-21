@@ -115,7 +115,7 @@ executionEnvironments = [
     { root = "packages/sdk", pythonVersion = "3.11" },
     { root = "packages/cli", pythonVersion = "3.11" },
     { root = "packages/devkit-import", pythonVersion = "3.11" },
-    { root = "packages/server", pythonVersion = "3.13" },
+    { root = "packages/server", pythonVersion = "3.13", extraPaths = ["."] },
     { root = "." },
 ]
 
