@@ -1,0 +1,172 @@
+"""The typed client: idempotency keys, retries, timeouts, problem details, no redirects (ADR 0014, R15)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+
+import httpx
+import pytest
+
+from baton_sdk import BatonClient, BatonError, BatonProblemError, BatonUnavailableError, RetryPolicy
+
+ORIGIN = "https://baton.acme.dev"
+SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+
+
+def _client(handler: Callable[[httpx.Request], httpx.Response], **options: object) -> tuple[BatonClient, list[float]]:
+    slept: list[float] = []
+    client = BatonClient(
+        ORIGIN,
+        token="btn_dev_secret",  # noqa: S106 (a test token)
+        transport=httpx.MockTransport(handler),
+        sleep=slept.append,
+        **options,  # type: ignore[arg-type]
+    )
+    return client, slept
+
+
+def _problem(status: int, slug: str, **extra: object) -> httpx.Response:
+    body = {"type": f"https://baton.firefly.dev/problems/{slug}", "title": slug, "status": status, **extra}
+    return httpx.Response(status, json=body, headers={"Content-Type": "application/problem+json"})
+
+
+def test_a_mutation_carries_the_token_and_an_idempotency_key_that_retries_reuse() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) < 3:
+            return _problem(503, "unavailable")
+        return httpx.Response(200, json={"decision": "allow", "text": ""})
+
+    client, slept = _client(handler)
+
+    answer = client.post_session_event(SESSION, {"v": 1}, idempotency_key=f"{SESSION}:4")  # type: ignore[typeddict-item]
+
+    assert answer["decision"] == "allow"
+    assert [request.headers["idempotency-key"] for request in seen] == [f"{SESSION}:4"] * 3
+    assert seen[0].headers["authorization"] == "Bearer btn_dev_secret"
+    assert seen[0].url == f"{ORIGIN}/v1/sessions/{SESSION}/events"
+    assert len(slept) == 2
+
+
+def test_a_mutation_without_a_key_gets_one_generated_once() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(429, headers={"Retry-After": "2"}) if len(seen) == 1 else httpx.Response(201, json={})
+
+    client, slept = _client(handler)
+
+    client.create_claim({"resource": {"kind": "path", "patterns": ["src/**"]}, "mode": "exclusive"})
+
+    keys = {request.headers["idempotency-key"] for request in seen}
+    assert len(seen) == 2
+    assert len(keys) == 1
+    assert len(next(iter(keys))) >= 32
+    assert slept == [2.0]
+
+
+def test_network_failures_are_retried_and_then_reported_as_unavailable() -> None:
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ConnectError("refused", request=request)
+
+    client, slept = _client(handler, retry=RetryPolicy(attempts=3, backoff=0.1))
+
+    with pytest.raises(BatonUnavailableError):
+        client.get_meta()
+
+    assert len(calls) == 3
+    assert slept == [0.1, 0.2]
+
+
+def test_a_problem_answer_raises_with_its_slug_and_extension_members() -> None:
+    conflict = {"claim": "clm_01jfb0q4z6x8n2m4k6h8g0f2d4", "mode": "exclusive"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _problem(409, "claim-conflict", detail="held by Ana", conflicts=[conflict])
+
+    client, slept = _client(handler)
+
+    with pytest.raises(BatonProblemError) as raised:
+        client.create_claim({"resource": {"kind": "path", "patterns": ["a"]}, "mode": "exclusive"})
+
+    assert (raised.value.status, raised.value.slug, raised.value.detail) == (409, "claim-conflict", "held by Ana")
+    assert raised.value.problem.get("conflicts") == [conflict]
+    assert slept == []
+
+
+def test_a_redirect_is_never_followed_with_the_token() -> None:
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(302, headers={"Location": "https://attacker.test/v1/me"})
+
+    client, _ = _client(handler)
+
+    with pytest.raises(BatonError, match="redirect"):
+        client.get_me()
+
+    assert hosts == ["baton.acme.dev"]
+
+
+def test_polling_the_device_token_returns_the_oauth_error_while_pending() -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(400, json={"error": "authorization_pending"})
+
+    client, _ = _client(handler)
+
+    answer = client.poll_device_token("dc_secret")
+
+    assert answer == {"error": "authorization_pending"}
+    assert sent[0].headers["content-type"] == "application/x-www-form-urlencoded"
+    assert dict(httpx.QueryParams(sent[0].content.decode())) == {
+        "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+        "device_code": "dc_secret",
+        "client_id": "baton-cli",
+    }
+    assert "authorization" not in sent[0].headers
+
+
+def test_filters_become_query_parameters_and_pages_are_followed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        cursor = request.url.params.get("cursor")
+        assert request.url.params["holder"] == "me"
+        assert request.url.params["live"] == "true"
+        if cursor is None:
+            return httpx.Response(200, json={"items": [{"id": "c1"}], "next_cursor": "p2"})
+        return httpx.Response(200, json={"items": [{"id": "c2"}], "next_cursor": None})
+
+    client, _ = _client(handler)
+
+    claims = list(client.iterate(client.list_claims, holder="me", live=True))
+
+    assert [claim["id"] for claim in claims] == ["c1", "c2"]
+
+
+def test_the_session_end_answer_has_no_body() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content) == {"reason": "cli"}
+        return httpx.Response(202)
+
+    client, _ = _client(handler)
+
+    assert client.end_session(SESSION, {"reason": "cli"}) is None
+
+
+def test_timeouts_have_a_connect_budget_and_tls_verification_cannot_be_turned_off() -> None:
+    client = BatonClient(ORIGIN, token=None)
+
+    assert client.timeout.connect == 3.0
+    assert client.timeout.read == 10.0
+    with pytest.raises(TypeError):
+        BatonClient(ORIGIN, token=None, verify=False)  # type: ignore[call-arg]

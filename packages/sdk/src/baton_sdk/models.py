@@ -1,0 +1,3134 @@
+"""Typed models of the firefly baton REST API, generated from contracts/openapi.yaml.
+
+Do not edit: run ``uv run python packages/sdk/tools/generate_models.py`` after a contract change. Each model is a
+``TypedDict``: at run time the plain JSON object the server sends, for the type checker its exact shape.
+"""
+
+# ruff: noqa: E501, I001
+from __future__ import annotations
+
+from typing import Literal, NotRequired, TypedDict
+
+
+ProblemType = Literal[
+    "bad-request",
+    "unauthorized",
+    "forbidden",
+    "not-found",
+    "validation",
+    "invalid-path",
+    "invalid-pattern",
+    "too-many-patterns",
+    "too-many-paths",
+    "claim-conflict",
+    "queue-full",
+    "claim-no-longer-held",
+    "confirmation-required",
+    "transition-not-allowed",
+    "stale-version",
+    "precondition-required",
+    "idempotency-key-reuse",
+    "reason-required",
+    "criteria-unchecked",
+    "dependency-cycle",
+    "children-open",
+    "item-locked",
+    "self-approval",
+    "archived-project",
+    "root-claim-needs-maintainer",
+    "carried-elsewhere",
+    "already-accepted",
+    "surface-disabled",
+    "session-required",
+    "rate-limited",
+    "unavailable",
+    "fail-closed",
+    "import-chain-broken",
+    "legal-hold",
+    "token-expired",
+    "token-revoked",
+    "device-revoked",
+    "membership-inactive",
+    "binding-overlap",
+    "authorization-pending",
+    "slow-down",
+    "expired-token",
+    "access-denied",
+    "insufficient-scope",
+]
+
+
+Trust = Literal[
+    "system",
+    "device_hook",
+    "git_hook",
+    "device_cli",
+    "console",
+    "mcp_device",
+    "mcp_connector",
+    "cloud_runner",
+    "cloud_reported",
+    "service",
+    "replayed",
+    "imported",
+]
+
+
+class AccountingTimeScope(TypedDict):
+    kind: Literal["session", "activity", "step", "item", "run", "member", "agent", "team", "project"]
+    id: str
+
+
+class AccountingTimeGroupsItem(TypedDict):
+    key: str
+    wall_minutes: NotRequired[float | None]
+    agent_minutes: NotRequired[float | None]
+    suppressed: NotRequired[str | None]
+
+
+AccountingTime = TypedDict(
+    "AccountingTime",
+    {
+        "scope": "AccountingTimeScope",
+        "from": "str",
+        "to": "str",
+        "wall_minutes": NotRequired["float | None"],
+        "agent_minutes": NotRequired["float | None"],
+        "contributors": NotRequired["int | None"],
+        "suppressed": NotRequired["Literal['fewer than 3 people']"],
+        "groups": NotRequired["list[AccountingTimeGroupsItem]"],
+    },
+)
+
+
+class Activity(TypedDict):
+    id: str
+    session: str
+    lane: NotRequired[str | None]
+    item: str
+    step: NotRequired[str | None]
+    title: str
+    state: Literal["running", "paused", "succeeded", "failed", "abandoned"]
+    started_at: str
+    ended_at: NotRequired[str | None]
+    active_minutes: NotRequired[float | None]
+    results: NotRequired[list[str]]
+
+
+class ActivityPage(TypedDict):
+    items: list[Activity]
+    next_cursor: str | None
+
+
+class ActivityStart(TypedDict):
+    item: str
+    title: str
+    step: NotRequired[str]
+    lane: NotRequired[str]
+    session: NotRequired[str]
+
+
+class ActivityTransition(TypedDict):
+    event: Literal["pause", "resume", "succeed", "fail", "abandon"]
+    reason: NotRequired[str]
+
+
+class Agent(TypedDict):
+    id: str
+    member: NotRequired[MemberRef | None]
+    service_account: NotRequired[str | None]
+    host_kind: str
+    label: str
+    created_at: NotRequired[str]
+    version: int
+
+
+class AgentPage(TypedDict):
+    items: list[Agent]
+    next_cursor: str | None
+
+
+class AgentRef(TypedDict):
+    id: str
+    host_kind: str
+    label: NotRequired[str]
+
+
+class AgentUpdate(TypedDict):
+    label: str
+
+
+class Approval(TypedDict):
+    id: str
+    target_kind: Literal["result", "step", "plan", "item"]
+    target: str
+    verdict: Literal["approved", "rejected"]
+    covers_version: NotRequired[int | None]
+    evidence: list[str]
+    reason: NotRequired[AuthoredText | None]
+    approver: Attribution
+    self_approved_single_member: bool
+    created_at: str
+
+
+class ApprovalCreate(TypedDict):
+    """The approver differs from the producing member and session (R33.6); rejections need a reason"""
+
+    evidence: NotRequired[list[str]]
+    reason: NotRequired[str]
+    covers_version: NotRequired[int]
+    session: NotRequired[str]
+
+
+class AttributionLane(TypedDict):
+    id: str
+    label: str
+
+
+class AttributionServiceAccount(TypedDict):
+    id: str
+    name: str
+
+
+class Attribution(TypedDict):
+    """member → agent → device → session (R1.2)"""
+
+    member: MemberRef | None
+    agent: AgentRef | None
+    device: DeviceRef | None
+    session: SessionRef | None
+    lane: NotRequired[AttributionLane | None]
+    service_account: NotRequired[AttributionServiceAccount | None]
+    on_behalf_of: NotRequired[MemberRef | None]
+    trust: Trust
+    at: str
+
+
+class AuthoredText(TypedDict):
+    """Free text written by a person or agent, with its author (R6.3)"""
+
+    text: str
+    author: MemberRef | None
+    framed: NotRequired[str]
+
+
+class Briefing(TypedDict):
+    session: str
+    project: NotRequired[str | None]
+    coordinated: bool
+    text: str
+    pending_handoffs: list[Handoff]
+    note_current_state: NotRequired[AuthoredText | None]
+    now_items: list[WorkItem]
+    locked_by_others: list[WorkItem]
+    live_sessions: list[Session]
+    claims_by_others: list[Conflict]
+    lessons: list[LessonRecall]
+    recent_decisions: NotRequired[list[Decision]]
+    accepted_handoffs: NotRequired[list[Handoff]]
+    counts: dict[str, object]
+    ttl_ms: NotRequired[Literal[30000]]
+
+
+class Calibration(TypedDict):
+    """R28.9 with the 3-person minimum of D21"""
+
+    project: NotRequired[str | None]
+    kind_of_work: NotRequired[str | None]
+    runs_counted: int
+    median_ratio: NotRequired[float | None]
+    suggested_minutes: NotRequired[int | None]
+    suppressed: NotRequired[Literal["fewer than 3 people"]]
+
+
+class Chain(TypedDict):
+    id: str
+    kind: Literal["organization", "project", "initiative"]
+    project: NotRequired[str | None]
+    initiative: NotRequired[str | None]
+    head_seq: int
+    head_hash: str
+    first_retained_seq: int
+    latest_checkpoint: NotRequired[Checkpoint | None]
+
+
+class ChainPage(TypedDict):
+    items: list[Chain]
+    next_cursor: str | None
+
+
+class ChangelogEntry(TypedDict):
+    version: NotRequired[int | None]
+    at: str
+    attribution: Attribution
+    type: str
+    change: dict[str, object]
+    reason: NotRequired[AuthoredText | None]
+    original_time: NotRequired[str | None]
+    original_actor: NotRequired[str | None]
+    entry: str
+
+
+class ChangelogEntryPage(TypedDict):
+    items: list[ChangelogEntry]
+    next_cursor: str | None
+
+
+class CheckCreate(TypedDict):
+    command: str
+    outcome: Literal["passed", "partial", "failed"]
+    output_sha256: NotRequired[str]
+    summary: NotRequired[str]
+    session: NotRequired[str]
+
+
+class CheckRequest(TypedDict):
+    """Paths (with source or project and branch) or other resources"""
+
+    source: NotRequired[str]
+    project: NotRequired[str]
+    branch: NotRequired[str]
+    mode: NotRequired[Literal["exclusive", "shared", "intent"]]
+    paths: NotRequired[list[str]]
+    resources: NotRequired[list[ResourceRef]]
+    held_tokens: NotRequired[list[HeldToken]]
+    session: NotRequired[str]
+    auto_claim: NotRequired[bool]
+    own_branch: NotRequired[str]
+
+
+class CheckResultResultsItem(TypedDict):
+    path: NotRequired[str | None]
+    resource: NotRequired[ResourceRef | None]
+    status: Literal["ok", "held", "conflict", "listed", "exempt", "not_coordinated"]
+    conflicts: list[Conflict]
+    granted: NotRequired[HeldToken | None]
+
+
+class CheckResult(TypedDict):
+    results: list[CheckResultResultsItem]
+    lost: list[LostClaim]
+    decision: Literal["allow", "warn", "deny"]
+    enforcement: Literal["advise", "enforce"]
+    text: str
+
+
+class CheckpointSignature(TypedDict):
+    algorithm: Literal["ed25519"]
+    key_ref: str
+    value: str
+
+
+class Checkpoint(TypedDict):
+    id: str
+    chain: str
+    reason: Literal["hourly", "count", "retention", "export", "import"]
+    body: dict[str, object]
+    digest: str
+    signature: NotRequired[CheckpointSignature | None]
+    sink_ref: NotRequired[str | None]
+    issued_at: str
+
+
+class CheckpointPage(TypedDict):
+    items: list[Checkpoint]
+    next_cursor: str | None
+
+
+class Claim(TypedDict):
+    id: str
+    resource: ResourceRef
+    resource_key: str
+    mode: Literal["exclusive", "shared", "intent"]
+    state: Literal["waiting", "granted", "released", "expired", "transferred", "broken", "denied"]
+    lease_class: Literal["session", "member"]
+    holder: HolderSummary
+    reason: NotRequired[AuthoredText | None]
+    fencing_token: NotRequired[int | None]
+    granted_at: NotRequired[str | None]
+    lease_end: NotRequired[Seconds | None]
+    hold_until: NotRequired[Seconds | None]
+    queue_position: NotRequired[int | None]
+    queue_length: int
+    wait_until: NotRequired[str | None]
+    linked_branch: NotRequired[str | None]
+    carried_by: NotRequired[str | None]
+    ended_at: NotRequired[str | None]
+    ended_reason: NotRequired[str | None]
+    successor: NotRequired[str | None]
+    auto: bool
+    project: NotRequired[str | None]
+
+
+class ClaimBreak(TypedDict):
+    reason: str
+    confirm_active: NotRequired[bool]
+
+
+class ClaimOutcome(TypedDict):
+    outcome: Literal["granted", "renewed", "covered", "upgraded", "waiting", "denied", "advised"]
+    claim: Claim
+    conflicts: list[Conflict]
+    listed: list[Conflict]
+    options: list[Literal["wait", "request_handoff", "pick_other_work"]]
+    would_be_position: NotRequired[int | None]
+    text: str
+
+
+class ClaimPage(TypedDict):
+    items: list[Claim]
+    next_cursor: str | None
+
+
+class ClaimRequest(TypedDict):
+    resource: ResourceRef
+    mode: Literal["exclusive", "shared", "intent"]
+    reason: NotRequired[str]
+    wait: NotRequired[bool]
+    wait_minutes: NotRequired[int]
+    session: NotRequired[str]
+    lane: NotRequired[str]
+
+
+class ClaimTokenBody(TypedDict):
+    fencing_token: int
+
+
+class ClaimsMap(TypedDict):
+    project: str
+    source: str
+    root: str
+    nodes: list[ClaimsMapNode]
+    built_from: Literal["claims and journaled paths of the last 30 days"]
+
+
+class ClaimsMapNodeClaimsItem(TypedDict):
+    claim: str
+    mode: str
+    holder: HolderSummary
+    lease_end: Seconds
+    queue_length: int
+
+
+class ClaimsMapNode(TypedDict):
+    path: str
+    kind: Literal["dir", "file", "pattern"]
+    claims: list[ClaimsMapNodeClaimsItem]
+    recently_touched_at: NotRequired[str | None]
+    children: int
+
+
+class CloudEvent(TypedDict):
+    """CloudEvents 1.0 structured event (contracts/events.md)"""
+
+    specversion: Literal["1.0"]
+    id: str
+    source: str
+    type: str
+    subject: NotRequired[str]
+    time: str
+    datacontenttype: NotRequired[Literal["application/json"]]
+    dataschema: NotRequired[str]
+    batonchain: NotRequired[str | None]
+    batonseq: NotRequired[int | None]
+    batontrust: NotRequired[str | None]
+    data: dict[str, object]
+
+
+class CommentMentionsItem(TypedDict):
+    member: NotRequired[MemberRef | None]
+    team: NotRequired[str | None]
+
+
+class Comment(TypedDict):
+    id: str
+    item: str
+    text: AuthoredText
+    attribution: Attribution
+    mentions: NotRequired[list[CommentMentionsItem]]
+    created_at: str
+    edited_at: NotRequired[str | None]
+    deleted: bool
+    version: int
+
+
+class CommentPage(TypedDict):
+    items: list[Comment]
+    next_cursor: str | None
+
+
+class CommentWrite(TypedDict):
+    """Mentions are written @member-handle or @team-name and resolved at write time to ids (the mentions list). A me..."""
+
+    text: str
+    base_version: NotRequired[int]
+
+
+class Conflict(TypedDict):
+    """One conflicting or listed claim (R6.1)"""
+
+    claim: str
+    holder: HolderSummary
+    mode: Literal["exclusive", "shared", "intent"]
+    patterns: list[str]
+    reason: NotRequired[AuthoredText | None]
+    granted_at: str
+    lease_end: Seconds
+    queue_length: int
+
+
+class ConnectorTokenCreate(TypedDict):
+    """A Claude connector header token (kind connector, 30 days, no rotation, one connector device)"""
+
+    name: str
+    scopes: list[Literal["read", "claims", "work", "plans", "ledger", "handoffs", "inbox", "journal:read"]]
+    project_ids: NotRequired[list[str]]
+
+
+class Criterion(TypedDict):
+    text: AuthoredText
+    checked: bool
+
+
+class CriterionWrite(TypedDict):
+    text: str
+    checked: NotRequired[bool]
+
+
+class DataRequest(TypedDict):
+    id: str
+    kind: Literal["export", "erasure"]
+    member: MemberRef
+    state: Literal["requested", "approved", "running", "completed", "refused"]
+    due_at: str
+    completed_at: NotRequired[str | None]
+    download_until: NotRequired[str | None]
+    downloaded_at: NotRequired[str | None]
+    created_at: str
+
+
+class DataRequestCreate(TypedDict):
+    """member defaults to the caller"""
+
+    kind: Literal["export", "erasure"]
+    member: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class DataRequestLink(TypedDict):
+    url: str
+    expires_at: str
+
+
+class DataRequestPage(TypedDict):
+    items: list[DataRequest]
+    next_cursor: str | None
+
+
+class Decide(TypedDict):
+    chosen: Literal["A", "B", "C", "D"]
+    reason: NotRequired[str]
+    base_version: NotRequired[int]
+
+
+class DecisionOptionsItem(TypedDict):
+    letter: Literal["A", "B", "C", "D"]
+    text: str
+
+
+class Decision(TypedDict):
+    id: str
+    run: NotRequired[str | None]
+    project: NotRequired[str | None]
+    question: AuthoredText
+    options: list[DecisionOptionsItem]
+    recommended: Literal["A", "B", "C", "D"]
+    mode: Literal["auto", "guided"]
+    addressee: NotRequired[MemberRef | None]
+    state: Literal["open", "taken", "withdrawn"]
+    chosen: NotRequired[Literal["A", "B", "C", "D"] | None]
+    automatic: bool
+    decided_by: NotRequired[MemberRef | None]
+    decided_at: NotRequired[str | None]
+    approves_steps: NotRequired[list[str]]
+    created_at: str
+    version: int
+
+
+class DecisionCreateOptionsItem(TypedDict):
+    letter: Literal["A", "B", "C", "D"]
+    text: str
+
+
+class DecisionCreate(TypedDict):
+    """mode defaults to the run's mode; auto takes the recommendation at once (R28.7)"""
+
+    run: NotRequired[str]
+    project: NotRequired[str]
+    question: str
+    options: list[DecisionCreateOptionsItem]
+    recommended: Literal["A", "B", "C", "D"]
+    mode: NotRequired[Literal["auto", "guided"]]
+    addressee: NotRequired[str]
+    approves_steps: NotRequired[list[str]]
+
+
+class DecisionPage(TypedDict):
+    items: list[Decision]
+    next_cursor: str | None
+
+
+class Delegation(TypedDict):
+    id: str
+    member: MemberRef
+    service_account: str
+    scopes: list[
+        Literal[
+            "read", "claims", "work", "plans", "ledger", "handoffs", "inbox", "journal:read", "journal:export", "import"
+        ]
+    ]
+    projects: list[str]
+    expires_at: str
+    revoked_at: NotRequired[str | None]
+
+
+class DelegationCreate(TypedDict):
+    service_account: str
+    scopes: list[
+        Literal[
+            "read", "claims", "work", "plans", "ledger", "handoffs", "inbox", "journal:read", "journal:export", "import"
+        ]
+    ]
+    projects: list[str]
+    expires_in_days: int
+
+
+class DelegationPage(TypedDict):
+    items: list[Delegation]
+    next_cursor: str | None
+
+
+class DeliveryPolicyScope(TypedDict):
+    project: NotRequired[str | None]
+    initiative: NotRequired[str | None]
+
+
+class DeliveryPolicy(TypedDict):
+    scope: DeliveryPolicyScope
+    version: int
+    document: dict[str, object]
+    sha256: str
+    reason: NotRequired[AuthoredText]
+    imported: NotRequired[bool]
+    created_at: str
+
+
+class DeliveryPolicyPut(TypedDict):
+    document: dict[str, object]
+    base_version: NotRequired[int]
+    reason: str
+
+
+class Dependency(TypedDict):
+    blocker: str
+    blocked: str
+    blocker_state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    created_at: NotRequired[str]
+
+
+class DependencyCreate(TypedDict):
+    blocker: str
+
+
+class Device(TypedDict):
+    id: str
+    member: NotRequired[MemberRef | None]
+    kind: Literal["local", "cloud", "connector"]
+    name: str
+    platform: NotRequired[Literal["macos", "windows", "linux", "cloud", "connector"] | None]
+    os_version: NotRequired[str | None]
+    connector_host: NotRequired[str | None]
+    runner_platform: NotRequired[str | None]
+    status: Literal["active", "lost", "revoked"]
+    created_at: NotRequired[str]
+    last_seen_at: NotRequired[str | None]
+    version: int
+
+
+class DeviceApproval(TypedDict):
+    user_code: str
+    approve: bool
+    device_name: NotRequired[str]
+
+
+class DeviceApprovalView(TypedDict):
+    user_code: str
+    device_name: str
+    platform: str
+    ip_country: NotRequired[str | None]
+    created_at: str
+    expires_at: str
+    reuses_device: NotRequired[Device | None]
+    purpose: NotRequired[Literal["device", "admin"]]
+
+
+class DeviceCodeRequest(TypedDict):
+    """RFC 8628 device authorization request (form-encoded)"""
+
+    client_id: Literal["baton-cli"]
+    device_name: str
+    platform: Literal["macos", "windows", "linux"]
+    os_version: NotRequired[str]
+    install_id_hash: str
+    organization: NotRequired[str]
+    purpose: NotRequired[Literal["device", "admin"]]
+
+
+class DeviceCodeResponse(TypedDict):
+    device_code: str
+    user_code: str
+    verification_uri: str
+    verification_uri_complete: NotRequired[str]
+    expires_in: int
+    interval: int
+
+
+class DevicePage(TypedDict):
+    items: list[Device]
+    next_cursor: str | None
+
+
+class DeviceRef(TypedDict):
+    id: NotRequired[str | None]
+    name: str
+    kind: Literal["local", "cloud", "connector", "web_console"]
+    platform: NotRequired[str | None]
+
+
+class DeviceRevoke(TypedDict):
+    lost: NotRequired[bool]
+    reason: str
+
+
+class DeviceTokenRequest(TypedDict):
+    grant_type: Literal["urn:ietf:params:oauth:grant-type:device_code"]
+    device_code: str
+    client_id: Literal["baton-cli"]
+
+
+class DeviceTokenResponseOrganization(TypedDict):
+    id: str
+    slug: str
+    name: str
+
+
+class DeviceTokenResponse(TypedDict):
+    access_token: str
+    token_type: Literal["Bearer"]
+    expires_in: int
+    token_kind: NotRequired[Literal["device", "admin"]]
+    device: Device
+    organization: DeviceTokenResponseOrganization
+
+
+class DeviceUpdate(TypedDict):
+    name: str
+
+
+class EstimatesReportRowsItem(TypedDict):
+    ref: str
+    kind_of_work: NotRequired[str | None]
+    estimate_minutes: NotRequired[int | None]
+    actual_minutes: NotRequired[float | None]
+    ratio: NotRequired[float | None]
+    suppressed: NotRequired[str | None]
+
+
+class EstimatesReport(TypedDict):
+    scope: str
+    rows: list[EstimatesReportRowsItem]
+
+
+class GitEventRepo(TypedDict):
+    remote: str
+    branch: str
+    head: NotRequired[str]
+
+
+class GitEventSessionHint(TypedDict):
+    session: NotRequired[str | None]
+    host_kind: NotRequired[str | None]
+    host_session_id: NotRequired[str | None]
+
+
+class GitEventPathsItem(TypedDict):
+    path: str
+    op: Literal["modify", "create", "delete", "move_from", "move_to"]
+
+
+class GitEventCommit(TypedDict):
+    sha: str
+    parents: list[str]
+    author_email_sha256: NotRequired[str]
+
+
+class GitEventPush(TypedDict):
+    remote_ref: NotRequired[str]
+    commits: NotRequired[list[str]]
+
+
+class GitEventBatch(TypedDict):
+    index: int
+    count: int
+
+
+class GitEventClient(TypedDict):
+    time: NotRequired[str]
+    idempotency_key: str
+
+
+class GitEvent(TypedDict):
+    v: Literal[1]
+    event: Literal["commit.intent", "commit.done", "push.intent"]
+    repo: GitEventRepo
+    session_hint: NotRequired[GitEventSessionHint]
+    paths: list[GitEventPathsItem]
+    held_tokens: NotRequired[list[HeldToken]]
+    commit: NotRequired[GitEventCommit | None]
+    push: NotRequired[GitEventPush | None]
+    batch: GitEventBatch
+    client: GitEventClient
+
+
+class HandoffReceiverTeam(TypedDict):
+    id: str
+    name: str
+
+
+class HandoffReceiver(TypedDict):
+    kind: Literal["session", "member", "next_session", "agent", "team"]
+    member: NotRequired[MemberRef | None]
+    session: NotRequired[str | None]
+    agent: NotRequired[AgentRef | None]
+    team: NotRequired[HandoffReceiverTeam | None]
+
+
+class HandoffContext2(TypedDict):
+    current_state: NotRequired[AuthoredText | None]
+    next_steps: NotRequired[AuthoredText | None]
+    decisions: NotRequired[AuthoredText | None]
+    open_questions: NotRequired[AuthoredText | None]
+    gotchas: NotRequired[AuthoredText | None]
+
+
+class Handoff(TypedDict):
+    id: str
+    project: NotRequired[str | None]
+    sender: Attribution
+    sender_kind: Literal["session", "member", "agent", "team"]
+    receiver: HandoffReceiver
+    state: Literal["proposed", "acknowledged", "accepted", "declined", "expired", "withdrawn"]
+    claims: list[Claim]
+    items: list[str]
+    runs: list[str]
+    context: HandoffContext2
+    evidence: list[ItemLink]
+    expires_at: Seconds
+    acknowledged_at: NotRequired[str | None]
+    decided_at: NotRequired[str | None]
+    decided_by: NotRequired[MemberRef | None]
+    decline_reason: NotRequired[AuthoredText | None]
+    created_at: str
+    version: int
+
+
+class HandoffAccept(TypedDict):
+    """The accepting session (receives session-bound claims with new tokens)"""
+
+    session: NotRequired[str]
+
+
+class HandoffContext(TypedDict):
+    """Together at most 20,000 characters (R35.1)"""
+
+    current_state: NotRequired[str]
+    next_steps: NotRequired[str]
+    decisions: NotRequired[str]
+    open_questions: NotRequired[str]
+    gotchas: NotRequired[str]
+
+
+class HandoffCreateReceiver(TypedDict):
+    kind: Literal["session", "member", "next_session", "agent", "team"]
+    member: NotRequired[str]
+    session: NotRequired[str]
+    agent: NotRequired[str]
+    team: NotRequired[str]
+
+
+class HandoffCreate(TypedDict):
+    """accept_now: a handoff between two sessions of the same member is accepted at once (R35.10)"""
+
+    receiver: HandoffCreateReceiver
+    project: NotRequired[str]
+    claims: NotRequired[list[HeldToken]]
+    items: NotRequired[list[str]]
+    runs: NotRequired[list[str]]
+    context: HandoffContext
+    evidence: NotRequired[list[ItemLink]]
+    window_hours: NotRequired[int]
+    session: NotRequired[str]
+    accept_now: NotRequired[bool]
+
+
+class HandoffDecline(TypedDict):
+    reason: str
+
+
+class HandoffPage(TypedDict):
+    items: list[Handoff]
+    next_cursor: str | None
+
+
+class Heartbeat(TypedDict):
+    activity: NotRequired[bool]
+    branch: NotRequired[str]
+    turn_started_at: NotRequired[str]
+
+
+class HeartbeatResult(TypedDict):
+    state: str
+    lease_end: Seconds
+    pending_notices: int
+
+
+class HeldToken(TypedDict):
+    claim: str
+    fencing_token: int
+
+
+class HolderSummary(TypedDict):
+    member: MemberRef | None
+    your_other_session: bool
+    agent: NotRequired[AgentRef | None]
+    device: NotRequired[DeviceRef | None]
+    session: NotRequired[SessionRef | None]
+
+
+class HookAnswerGrantedItem(TypedDict):
+    path: str
+    claim: str
+    fencing_token: int
+    mode: str
+
+
+class HookAnswerSession(TypedDict):
+    id: str
+    state: str
+    lease_end: Seconds
+
+
+class HookAnswer(TypedDict):
+    decision: Literal["allow", "warn", "deny"]
+    text: str
+    conflicts: list[Conflict]
+    options: list[Literal["wait", "request_handoff", "pick_other_work"]]
+    granted: list[HookAnswerGrantedItem]
+    lost: list[LostClaim]
+    notices: list[Notice]
+    lessons: list[LessonRecall]
+    session: HookAnswerSession | None
+    policy: PolicySubset | None
+    coordinated: bool
+
+
+class HookEventHost(TypedDict):
+    kind: Literal["claude-code", "codex", "unknown"]
+    version: NotRequired[str | None]
+    detected_by: Literal["payload", "environment", "declared"]
+    event_name: str
+    session_id: str
+    agent_id: NotRequired[str | None]
+    agent_type: NotRequired[str | None]
+    tool_use_id: NotRequired[str | None]
+    turn_id: NotRequired[str | None]
+    source: NotRequired[str | None]
+    permission_mode: NotRequired[str | None]
+    model: NotRequired[str | None]
+
+
+class HookEventRepo(TypedDict):
+    remote: NotRequired[str | None]
+    branch: NotRequired[str | None]
+    head: NotRequired[str | None]
+
+
+class HookEventTool(TypedDict):
+    name: str
+    kind: Literal["modify", "create", "delete", "move", "notebook", "patch"]
+
+
+class HookEventPathsItem(TypedDict):
+    path: str
+    op: Literal["modify", "create", "delete", "move_from", "move_to"]
+    is_dir: NotRequired[bool]
+
+
+HookEventDoneMovesItem = TypedDict("HookEventDoneMovesItem", {"from": "str", "to": "str"})
+
+
+class HookEventDone(TypedDict):
+    outcome: Literal["ok", "error"]
+    duration_ms: NotRequired[int]
+    content_hashes: NotRequired[dict[str, object]]
+    moves: NotRequired[list[HookEventDoneMovesItem]]
+
+
+class HookEventUsage(TypedDict):
+    model: NotRequired[str | None]
+    input_tokens: NotRequired[int | None]
+    output_tokens: NotRequired[int | None]
+
+
+class HookEventClient(TypedDict):
+    seq: int
+    time: NotRequired[str]
+    idempotency_key: str
+    outage: NotRequired[bool]
+
+
+class HookEvent(TypedDict):
+    """The canonical hook event (contracts/hooks.md)"""
+
+    v: Literal[1]
+    event: Literal[
+        "session.start",
+        "turn.start",
+        "turn.end",
+        "edit.intent",
+        "edit.done",
+        "agent.start",
+        "agent.stop",
+        "session.end",
+    ]
+    host: HookEventHost
+    repo: NotRequired[HookEventRepo | None]
+    tool: NotRequired[HookEventTool | None]
+    paths: NotRequired[list[HookEventPathsItem]]
+    outside_count: NotRequired[int]
+    unknown_keys: NotRequired[list[str]]
+    held_tokens: NotRequired[list[HeldToken]]
+    done: NotRequired[HookEventDone | None]
+    usage: NotRequired[HookEventUsage | None]
+    client: HookEventClient
+
+
+class Import(TypedDict):
+    id: str
+    source_system: Literal["devkit"]
+    source_commit: NotRequired[str | None]
+    dry_run: bool
+    state: Literal["open", "completed", "failed", "abandoned"]
+    report: ImportReport
+    created_at: str
+    completed_at: NotRequired[str | None]
+
+
+class ImportBatch(TypedDict):
+    records: list[ImportRecord]
+
+
+class ImportCreate(TypedDict):
+    source_system: Literal["devkit"]
+    source_ref: str
+    source_commit: NotRequired[str]
+    dry_run: bool
+    identity_map: NotRequired[dict[str, object]]
+
+
+class ImportPage(TypedDict):
+    items: list[Import]
+    next_cursor: str | None
+
+
+class ImportRecordChangelogItem(TypedDict):
+    version: NotRequired[int | None]
+    at: str
+    actor: str
+    change: str
+    why: NotRequired[str | None]
+
+
+class ImportRecord(TypedDict):
+    kind: Literal[
+        "project",
+        "note",
+        "initiative",
+        "item",
+        "plan",
+        "session_line",
+        "lesson",
+        "delivery_policy",
+        "audit_record",
+        "operation",
+    ]
+    source_id: str
+    source_version: int
+    source_file: str
+    source_commit: NotRequired[str]
+    payload: dict[str, object]
+    changelog: NotRequired[list[ImportRecordChangelogItem]]
+
+
+class ImportReportChainBreaksItem(TypedDict):
+    file: str
+    first_bad_line: int
+
+
+class ImportReportProblemsItem(TypedDict):
+    source_id: str
+    message: str
+
+
+class ImportReport(TypedDict):
+    counts: dict[str, object]
+    unmapped_identities: list[str]
+    secrets_redacted: int
+    chain_breaks: list[ImportReportChainBreaksItem]
+    older_than_retention: int
+    problems: list[ImportReportProblemsItem]
+
+
+class InboxItemProject(TypedDict):
+    id: str
+    key: str
+
+
+class InboxItem(TypedDict):
+    id: str
+    kind: Literal[
+        "request",
+        "decision",
+        "approval",
+        "mention",
+        "handoff",
+        "delegated_item",
+        "team_assignment",
+        "contention",
+        "break",
+        "session_ended",
+        "change_not_applied",
+        "notice",
+    ]
+    ref: str
+    project: NotRequired[InboxItemProject | None]
+    summary: str
+    created_at: str
+    taken_by: NotRequired[MemberRef | None]
+    done_at: NotRequired[str | None]
+    actions: list[Literal["open", "accept", "decline", "answer", "decide", "approve", "reject", "take", "done"]]
+
+
+class InboxItemPage(TypedDict):
+    items: list[InboxItem]
+    next_cursor: str | None
+
+
+class InitiativeProgress(TypedDict):
+    items_open: int
+    items_done: int
+
+
+class Initiative(TypedDict):
+    id: str
+    slug: str
+    name: str
+    status: Literal["active", "paused", "done", "archived"]
+    goal: NotRequired[AuthoredText | None]
+    scope_in: NotRequired[AuthoredText | None]
+    scope_out: NotRequired[AuthoredText | None]
+    current_state: NotRequired[AuthoredText | None]
+    workstreams: list[Workstream]
+    contracts: list[InitiativeContract]
+    risks: list[Risk]
+    progress: NotRequired[InitiativeProgress]
+    your_role: NotRequired[Literal["member", "viewer"]]
+    version: int
+
+
+class InitiativeContract(TypedDict):
+    id: str
+    kind: Literal["api", "event", "version"]
+    name: str
+    version_label: str
+    owner_project: str
+    description: NotRequired[AuthoredText | None]
+    version: int
+
+
+class InitiativeContractWrite(TypedDict):
+    kind: Literal["api", "event", "version"]
+    name: str
+    version_label: str
+    owner_project: str
+    description: NotRequired[str]
+    base_version: NotRequired[int]
+    reason: NotRequired[str]
+
+
+class InitiativeCreate(TypedDict):
+    slug: str
+    name: str
+    goal: NotRequired[str]
+    scope_in: NotRequired[str]
+    scope_out: NotRequired[str]
+    projects: list[str]
+
+
+class InitiativeJoin(TypedDict):
+    project: str
+    reason: str
+
+
+class InitiativePage(TypedDict):
+    items: list[Initiative]
+    next_cursor: str | None
+
+
+class InitiativeUpdate(TypedDict):
+    name: NotRequired[str]
+    status: NotRequired[Literal["active", "paused", "done", "archived"]]
+    goal: NotRequired[str]
+    scope_in: NotRequired[str]
+    scope_out: NotRequired[str]
+    current_state: NotRequired[str]
+    base_version: NotRequired[int]
+    reason: str
+
+
+class Invitation(TypedDict):
+    id: str
+    email: str
+    org_role: Literal["admin", "auditor", "member"]
+    team: NotRequired[str | None]
+    team_role: NotRequired[Literal["lead", "member"] | None]
+    expires_at: str
+    accepted_at: NotRequired[str | None]
+
+
+class InvitationCreate(TypedDict):
+    email: str
+    org_role: NotRequired[Literal["admin", "auditor", "member"]]
+    team: NotRequired[str]
+    team_role: NotRequired[Literal["lead", "member"]]
+
+
+class InvitationPage(TypedDict):
+    items: list[Invitation]
+    next_cursor: str | None
+
+
+class ItemDelegate(TypedDict):
+    to: str
+    reason: str
+    base_version: NotRequired[int]
+
+
+class ItemDescription(TypedDict):
+    """Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual..."""
+
+    context: NotRequired[str]
+    why: NotRequired[str]
+    scope: NotRequired[str]
+    out_of_scope: NotRequired[str]
+    symptom: NotRequired[str]
+    steps: NotRequired[str]
+    expected_actual: NotRequired[str]
+    environment: NotRequired[str]
+    question: NotRequired[str]
+    timebox: NotRequired[str]
+
+
+class ItemLink(TypedDict):
+    kind: Literal["branch", "pull_request", "url", "plan", "requirement", "item", "result"]
+    ref: str
+
+
+class ItemTransition(TypedDict):
+    event: Literal[
+        "refine",
+        "defer",
+        "start",
+        "release",
+        "block",
+        "unblock",
+        "submit",
+        "request_changes",
+        "done",
+        "cancel",
+        "reopen",
+    ]
+    reason: NotRequired[str]
+    branch: NotRequired[str]
+    session: NotRequired[str]
+    evidence: NotRequired[list[str]]
+    unchecked_ok: NotRequired[list[int]]
+    base_version: NotRequired[int]
+
+
+class JournalEntrySubject(TypedDict):
+    type: str
+    id: str
+
+
+class JournalEntryTextsItem(TypedDict):
+    field: str
+    text: NotRequired[AuthoredText | None]
+    commitment: str
+    erased: bool
+
+
+class JournalEntryClient(TypedDict):
+    seq: NotRequired[int | None]
+    time: NotRequired[str | None]
+    outage: bool
+
+
+class JournalEntry(TypedDict):
+    id: str
+    chain: str
+    seq: int
+    type: str
+    type_version: int
+    recorded_at: str
+    subject: JournalEntrySubject
+    project: NotRequired[str | None]
+    attribution: Attribution
+    payload: dict[str, object]
+    texts: list[JournalEntryTextsItem]
+    client: JournalEntryClient
+    prev_hash: str
+    hash: str
+    annotations: NotRequired[list[str]]
+
+
+class JournalEntryPage(TypedDict):
+    items: list[JournalEntry]
+    next_cursor: str | None
+
+
+class Label(TypedDict):
+    id: str
+    name: str
+    color: NotRequired[str | None]
+
+
+class LabelCreate(TypedDict):
+    name: str
+    color: NotRequired[str]
+
+
+class LabelPage(TypedDict):
+    items: list[Label]
+    next_cursor: str | None
+
+
+class Lane(TypedDict):
+    id: str
+    label: str
+    agent_type: NotRequired[str | None]
+    step: NotRequired[str | None]
+    scope_patterns: NotRequired[list[str]]
+    started_at: str
+    ended_at: NotRequired[str | None]
+    outcome: NotRequired[Literal["done", "unverified", "stopped", "lost"] | None]
+
+
+class LaneEnd(TypedDict):
+    outcome: Literal["done", "unverified", "stopped", "lost"]
+
+
+class LaneStart(TypedDict):
+    label: str
+    agent_type: NotRequired[str]
+    host_agent_id: NotRequired[str]
+    step: NotRequired[str]
+    scope_patterns: NotRequired[list[str]]
+
+
+class LessonScope(TypedDict):
+    kind: Literal["global", "project", "initiative"]
+    project: NotRequired[str | None]
+    initiative: NotRequired[str | None]
+
+
+class Lesson(TypedDict):
+    id: str
+    uuid: NotRequired[str]
+    scope: LessonScope
+    title: str
+    kind: str
+    severity: Literal["low", "medium", "high", "critical"]
+    status: Literal["open", "dormant", "prevented", "retired"]
+    occurrences: int
+    happened: NotRequired[AuthoredText | None]
+    cause: NotRequired[AuthoredText | None]
+    fix: NotRequired[AuthoredText | None]
+    prevention: NotRequired[AuthoredText | None]
+    detection: NotRequired[AuthoredText | None]
+    prevention_kind: NotRequired[str | None]
+    prevention_ref: NotRequired[str | None]
+    anchors: LessonAnchors
+    first_seen: str
+    last_seen: str
+    superseded_by: NotRequired[str | None]
+    merged_into: NotRequired[str | None]
+    author_label: NotRequired[str | None]
+    imported: NotRequired[bool]
+    recorded_by: NotRequired[str | None]
+    recorded_trust: NotRequired[
+        Literal[
+            "system",
+            "device_hook",
+            "git_hook",
+            "device_cli",
+            "console",
+            "mcp_device",
+            "mcp_connector",
+            "cloud_runner",
+            "cloud_reported",
+            "service",
+            "replayed",
+            "imported",
+        ]
+    ]
+    confirmed_by: NotRequired[str | None]
+    confirmed_at: NotRequired[str | None]
+    shared: NotRequired[bool]
+    version: int
+
+
+class LessonAnchors(TypedDict):
+    files: NotRequired[list[str]]
+    commands: NotRequired[list[str]]
+    errors: NotRequired[list[str]]
+    activities: NotRequired[list[str]]
+    stack: NotRequired[list[str]]
+
+
+class LessonCreateScope(TypedDict):
+    kind: Literal["global", "project", "initiative"]
+    project: NotRequired[str]
+    initiative: NotRequired[str]
+
+
+class LessonCreate(TypedDict):
+    scope: LessonCreateScope
+    title: str
+    kind: str
+    severity: Literal["low", "medium", "high", "critical"]
+    happened: NotRequired[str]
+    cause: NotRequired[str]
+    fix: NotRequired[str]
+    prevention: str
+    detection: NotRequired[str]
+    anchors: NotRequired[LessonAnchors]
+
+
+class LessonMerge(TypedDict):
+    """Recurs on the kept lesson and supersedes the others (OQ-25 answer)"""
+
+    keep: str
+    merge: list[str]
+    reason: str
+
+
+class LessonPage(TypedDict):
+    items: list[Lesson]
+    next_cursor: str | None
+
+
+class LessonRecall(TypedDict):
+    lesson: str
+    title: str
+    prevention: AuthoredText
+    anchor_kind: Literal["file", "command", "error", "activity", "stack"]
+    anchor: str
+    recorded_trust: NotRequired[
+        Literal[
+            "system",
+            "device_hook",
+            "git_hook",
+            "device_cli",
+            "console",
+            "mcp_device",
+            "mcp_connector",
+            "cloud_runner",
+            "cloud_reported",
+            "service",
+            "replayed",
+            "imported",
+        ]
+    ]
+    confirmed_by: NotRequired[str | None]
+
+
+class LessonRecur(TypedDict):
+    evidence: str
+    session: NotRequired[str]
+
+
+class LessonRetire(TypedDict):
+    reason: str
+
+
+class LessonSupersede(TypedDict):
+    by: str
+    reason: str
+
+
+class LessonUpdate(TypedDict):
+    title: NotRequired[str]
+    severity: NotRequired[Literal["low", "medium", "high", "critical"]]
+    status: NotRequired[Literal["open", "dormant", "prevented"]]
+    happened: NotRequired[str]
+    cause: NotRequired[str]
+    fix: NotRequired[str]
+    prevention: NotRequired[str]
+    detection: NotRequired[str]
+    prevention_kind: NotRequired[str]
+    prevention_ref: NotRequired[str]
+    anchors: NotRequired[LessonAnchors]
+    base_version: NotRequired[int]
+    why: NotRequired[str]
+
+
+class LostClaim(TypedDict):
+    claim: str
+    reason: Literal["expired", "broken", "transferred", "released"]
+    at: str
+    new_holder: NotRequired[HolderSummary | None]
+    free: bool
+
+
+class MePrincipal(TypedDict):
+    kind: Literal["console", "device", "session", "runner", "delegated", "service", "connector", "admin"]
+    token: NotRequired[str | None]
+    scopes: list[
+        Literal[
+            "read",
+            "claims",
+            "work",
+            "plans",
+            "ledger",
+            "handoffs",
+            "inbox",
+            "journal:read",
+            "journal:export",
+            "import",
+            "admin",
+        ]
+    ]
+    device: NotRequired[DeviceRef | None]
+    session: NotRequired[SessionRef | None]
+    agent: NotRequired[AgentRef | None]
+
+
+class Me(TypedDict):
+    member: Member
+    organization: Organization
+    principal: MePrincipal
+    csrf_token: NotRequired[str | None]
+
+
+class Member(TypedDict):
+    id: str
+    kind: Literal["person", "placeholder"]
+    status: Literal["invited", "active", "deactivated", "erased"]
+    org_role: Literal["admin", "auditor", "member"]
+    display_name: str
+    email: NotRequired[str | None]
+    time_zone: NotRequired[str]
+    teams: NotRequired[list[TeamMember]]
+    placeholder_identity: NotRequired[str | None]
+    created_at: NotRequired[str]
+    version: int
+
+
+class MemberDataExportProcessingPurposesItem(TypedDict):
+    purpose: str
+    legal_basis: str
+
+
+class MemberDataExportProcessingCategoriesItem(TypedDict):
+    category: str
+    source: str
+    retention: str
+
+
+class MemberDataExportProcessingRecipientsItem(TypedDict):
+    recipient: str
+    data: str
+    why: str
+
+
+class MemberDataExportProcessing(TypedDict):
+    """The information of GDPR article 15(1) and (2), built from the organization's privacy_notice and settings in f..."""
+
+    notice: PrivacyNotice | None
+    purposes: list[MemberDataExportProcessingPurposesItem]
+    categories: list[MemberDataExportProcessingCategoriesItem]
+    recipients: list[MemberDataExportProcessingRecipientsItem]
+    rights: list[str]
+    automated_decisions: str
+
+
+class MemberDataExport(TypedDict):
+    """The member's export artifact (article 15 and 20), downloaded once (downloadDataRequestArtifact)"""
+
+    format: Literal["baton-member-export"]
+    v: Literal[1]
+    generated_at: str
+    member: Member
+    processing: MemberDataExportProcessing
+    data: dict[str, object]
+
+
+class MemberDeactivate(TypedDict):
+    """Successor defaults to the lead of the member's first team (UC-22)"""
+
+    successor: NotRequired[str]
+    reason: str
+
+
+class MemberMerge(TypedDict):
+    """Merge a placeholder member into a real member (R32.3)"""
+
+    into: str
+    reason: str
+
+
+class MemberPage(TypedDict):
+    items: list[Member]
+    next_cursor: str | None
+
+
+class MemberRef(TypedDict):
+    id: str
+    display_name: str
+    former: NotRequired[bool]
+
+
+class MemberUpdate(TypedDict):
+    org_role: NotRequired[Literal["admin", "auditor", "member"]]
+    display_name: NotRequired[str]
+    time_zone: NotRequired[str]
+
+
+class MergeReport(TypedDict):
+    """Reported by devkit, CI or the post-merge record (R24.7)"""
+
+    project: str
+    branch: str
+    into: str
+    merge_commit: str
+    pull_request: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class MergeResult(TypedDict):
+    items_closed: list[str]
+    results: list[str]
+
+
+class MetaAuth(TypedDict):
+    oidc_issuer: NotRequired[str]
+    device_authorization_endpoint: str
+    console_login: NotRequired[str]
+    mcp_resource: NotRequired[str]
+    protected_resource_metadata: NotRequired[str]
+
+
+class MetaLimits(TypedDict):
+    patterns_per_claim: int
+    paths_per_check: int
+    waiters_per_resource: NotRequired[int]
+    page_max: NotRequired[int]
+
+
+class Meta(TypedDict):
+    service: Literal["firefly-baton"]
+    version: str
+    api_versions: list[str]
+    time: str
+    auth: MetaAuth
+    limits: MetaLimits
+
+
+class Note(TypedDict):
+    project: str
+    sections: list[NoteSection]
+    generated: NoteGenerated
+
+
+class NoteGenerated(TypedDict):
+    """Computed from records, never edited (R21.4)"""
+
+    branches: NotRequired[list[str]]
+    open_items: int
+    now_items: int
+    live_sessions: int
+    active_claims: int
+    latest_commits: NotRequired[list[str]]
+
+
+class NoteSection(TypedDict):
+    section: Literal["purpose", "current_state", "decisions_gotchas", "links"]
+    text: AuthoredText
+    version: int
+    updated_at: str
+    updated_by: NotRequired[Attribution | None]
+
+
+class NoteSectionUpdate(TypedDict):
+    """If-Match or base_version required (R21.3)"""
+
+    text: str
+    base_version: NotRequired[int]
+    reason: str
+
+
+class Notice(TypedDict):
+    id: str
+    kind: Literal[
+        "granted_from_queue",
+        "claim_lost",
+        "broken",
+        "lease_warning",
+        "max_hold_warning",
+        "handoff",
+        "request",
+        "decision",
+        "lesson",
+        "conflict_after_outage",
+        "policy_changed",
+        "message",
+    ]
+    summary: str
+    ref: NotRequired[str | None]
+    created_at: str
+
+
+class OAuthError(TypedDict):
+    error: Literal[
+        "authorization_pending",
+        "slow_down",
+        "access_denied",
+        "expired_token",
+        "invalid_grant",
+        "invalid_request",
+        "invalid_client",
+        "unsupported_grant_type",
+    ]
+    error_description: NotRequired[str]
+
+
+class OperationReport(TypedDict):
+    kind: str
+    target: NotRequired[str]
+    project: NotRequired[str]
+    at: NotRequired[str]
+
+
+class Organization(TypedDict):
+    id: str
+    slug: str
+    name: str
+    default_team: str
+    retention_months: int
+    legal_hold: bool
+    stale_end_minutes: int
+    idle_after_minutes: NotRequired[int]
+    surfaces: SurfaceSwitches
+    member_auto_join_group: NotRequired[str | None]
+    privacy_notice: NotRequired[PrivacyNotice | None]
+    version: int
+    created_at: NotRequired[str]
+
+
+class OrganizationUpdate(TypedDict):
+    name: NotRequired[str]
+    retention_months: NotRequired[int]
+    legal_hold: NotRequired[bool]
+    legal_hold_reason: NotRequired[str]
+    stale_end_minutes: NotRequired[int]
+    idle_after_minutes: NotRequired[int]
+    surfaces: NotRequired[SurfaceSwitches]
+    member_auto_join_group: NotRequired[str | None]
+    privacy_notice: NotRequired[PrivacyNotice]
+    reason: str
+
+
+class OverviewReportProjectsItem(TypedDict):
+    project: Project
+    now_count: int
+    latest_status: NotRequired[StatusBlock | None]
+    last_session: NotRequired[SessionLogLine | None]
+
+
+class OverviewReportInitiativesItem(TypedDict):
+    initiative: str
+    slug: str
+    name: str
+    status: str
+
+
+class OverviewReport(TypedDict):
+    projects: list[OverviewReportProjectsItem]
+    initiatives: list[OverviewReportInitiativesItem]
+
+
+class Plan(TypedDict):
+    id: str
+    uuid: NotRequired[str]
+    kind: Literal["plan", "spec", "spike", "bugfix", "adr", "doc"]
+    project: NotRequired[str | None]
+    initiative: NotRequired[str | None]
+    title: str
+    state: Literal["draft", "approved", "superseded"] | None
+    version: int
+    sha256: str
+    approved_version: NotRequired[int | None]
+    approved_by: NotRequired[MemberRef | None]
+    superseded_by: NotRequired[str | None]
+    path_hint: NotRequired[str | None]
+    body: NotRequired[AuthoredText | None]
+    anchors: NotRequired[list[PlanAnchor]]
+    imported: NotRequired[bool]
+    created_at: str
+    updated_at: str
+
+
+class PlanAnchor(TypedDict):
+    anchor: str
+    ref: str
+    heading: NotRequired[str | None]
+    first_version: int
+    last_version: NotRequired[int | None]
+
+
+class PlanApprove(TypedDict):
+    version: int
+    reason: NotRequired[str]
+
+
+class PlanBodyCheck(TypedDict):
+    sha256: str
+
+
+class PlanBodyCheckResult(TypedDict):
+    matches: bool
+    recorded_sha256: str
+    version: int
+
+
+class PlanCreate(TypedDict):
+    kind: Literal["plan", "spec", "spike", "bugfix", "adr", "doc"]
+    project: NotRequired[str]
+    initiative: NotRequired[str]
+    title: str
+    body: str
+    path_hint: NotRequired[str]
+    reason: NotRequired[str]
+
+
+class PlanPage(TypedDict):
+    items: list[Plan]
+    next_cursor: str | None
+
+
+class PlanRevise(TypedDict):
+    """Every revision needs a reason (R26.2)"""
+
+    body: str
+    title: NotRequired[str]
+    reason: str
+    base_version: NotRequired[int]
+
+
+class PlanRevision(TypedDict):
+    version: int
+    sha256: str
+    body_changed: bool
+    approval_reset_from: NotRequired[int | None]
+    reason: AuthoredText
+    attribution: Attribution
+    created_at: str
+
+
+class PlanRevisionPage(TypedDict):
+    items: list[PlanRevision]
+    next_cursor: str | None
+
+
+class PlanSupersede(TypedDict):
+    by: str
+    reason: str
+
+
+class Policy(TypedDict):
+    project: NotRequired[str | None]
+    version: int
+    document: PolicyDocument
+    effective: PolicyDocument
+    overrides: list[str]
+    reason: NotRequired[AuthoredText]
+    created_at: str
+    created_by: NotRequired[Attribution]
+
+
+class PolicyDocumentApprovals(TypedDict):
+    agent_approvals_for: list[str]
+    single_member_self_approval: bool
+    plan_approvers: Literal["maintainers", "contributors"]
+
+
+class PolicyDocument(TypedDict):
+    """Project policy values and ranges (R8.1)"""
+
+    kinds_needing_claims: list[Literal["path", "item", "named", "doc", "activity"]]
+    enforcement: Literal["advise", "enforce"]
+    lease_minutes: int
+    max_hold_minutes: int
+    wait_minutes: int
+    lock_hours: int
+    auto_claim: bool
+    auto_mode: Literal["exclusive", "shared", "intent"]
+    exempt_paths: list[str]
+    shared_paths: list[str]
+    fail: Literal["open", "closed"]
+    fail_closed_contact: NotRequired[str | None]
+    handoff_window_hours: int
+    request_due_hours: int
+    path_case: Literal["insensitive", "sensitive"]
+    approvals: PolicyDocumentApprovals
+
+
+class PolicyPage(TypedDict):
+    items: list[Policy]
+    next_cursor: str | None
+
+
+class PolicyPut(TypedDict):
+    document: dict[str, object]
+    base_version: NotRequired[int]
+    reason: str
+
+
+class PolicySubset(TypedDict):
+    version: int
+    enforcement: Literal["advise", "enforce"]
+    fail: Literal["open", "closed"]
+    auto_claim: bool
+    auto_mode: NotRequired[str]
+    kinds_needing_claims: list[str]
+    exempt_paths: list[str]
+    shared_paths: list[str]
+    path_case: str
+    fail_closed_contact: NotRequired[str | None]
+    cache_ttl_seconds: int
+
+
+class PresenceDevicesItem(TypedDict):
+    device: DeviceRef
+    member: NotRequired[MemberRef | None]
+    sessions: list[Session]
+    locks: list[Claim]
+
+
+class Presence(TypedDict):
+    """Live presence per device (R27.2): only what sessions report (R27.4)"""
+
+    devices: list[PresenceDevicesItem]
+
+
+class PrivacyNotice(TypedDict):
+    """The fields of the published processing notice (docs/compliance/processing-notice.md) that the member export r..."""
+
+    controller: str
+    contact: str
+    notice_url: str
+    notice_version: str
+    hosting: NotRequired[str]
+    identity_provider: NotRequired[str]
+
+
+class ProblemErrorsItem(TypedDict):
+    pointer: str
+    message: str
+
+
+class Problem(TypedDict):
+    """RFC 9457 problem details with baton extension members"""
+
+    type: str
+    title: str
+    status: int
+    detail: NotRequired[str]
+    instance: NotRequired[str]
+    conflicts: NotRequired[list[Conflict]]
+    allowed_transitions: NotRequired[list[str]]
+    current: NotRequired[dict[str, object]]
+    holder: NotRequired[HolderSummary]
+    claim_state: NotRequired[str]
+    successor_claim: NotRequired[str | None]
+    errors: NotRequired[list[ProblemErrorsItem]]
+    retry_after: NotRequired[int]
+    surface: NotRequired[str]
+    slug: NotRequired[ProblemType]
+
+
+class ProjectTeam(TypedDict):
+    id: str
+    name: str
+
+
+class Project(TypedDict):
+    id: str
+    key: str
+    name: str
+    team: ProjectTeam
+    visibility: Literal["organization", "team"]
+    status: Literal["active", "paused", "blocked", "done", "archived"]
+    priority: Literal["high", "normal", "low"]
+    milestone: NotRequired[str | None]
+    due_date: NotRequired[str | None]
+    tags: list[str]
+    stack: NotRequired[list[str]]
+    commands: NotRequired[dict[str, object]]
+    remote_url: NotRequired[str | None]
+    default_branch: NotRequired[str | None]
+    your_role: Literal["maintainer", "contributor", "viewer"]
+    imported: NotRequired[bool]
+    latest_status: NotRequired[StatusBlock | None]
+    last_session: NotRequired[SessionLogLine | None]
+    generated: NotRequired[NoteGenerated]
+    created_at: NotRequired[str]
+    version: int
+
+
+class ProjectCreate(TypedDict):
+    """team defaults to the organization's default team"""
+
+    key: str
+    name: str
+    team: NotRequired[str]
+    visibility: NotRequired[Literal["organization", "team"]]
+    remote_url: NotRequired[str]
+    default_branch: NotRequired[str]
+    stack: NotRequired[list[str]]
+    commands: NotRequired[dict[str, object]]
+    tags: NotRequired[list[str]]
+
+
+class ProjectGrant(TypedDict):
+    member: MemberRef
+    role: Literal["contributor", "maintainer"]
+    granted_by: NotRequired[MemberRef]
+    granted_at: NotRequired[str]
+
+
+class ProjectGrantPut(TypedDict):
+    role: Literal["contributor", "maintainer"]
+    reason: str
+
+
+class ProjectPage(TypedDict):
+    items: list[Project]
+    next_cursor: str | None
+
+
+class ProjectReportScope(TypedDict):
+    project: NotRequired[str | None]
+    initiative: NotRequired[str | None]
+
+
+class ProjectReportProgress(TypedDict):
+    done: int
+    in_progress: int
+    next: int
+
+
+class ProjectReport(TypedDict):
+    scope: ProjectReportScope
+    days: int
+    health: Literal["on_track", "at_risk", "off_track"]
+    health_reason: str
+    progress: ProjectReportProgress
+    done: NotRequired[list[str]]
+    in_progress: NotRequired[list[str]]
+    next: NotRequired[list[str]]
+    blockers: NotRequired[list[str]]
+    risks: NotRequired[list[Risk]]
+    team: NotRequired[list[MemberRef]]
+
+
+class ProjectResolution(TypedDict):
+    project: Project | None
+    source: NotRequired[Source | None]
+    binding: NotRequired[SourceBinding | None]
+    coordinated: bool
+
+
+class ProjectUpdate(TypedDict):
+    name: NotRequired[str]
+    team: NotRequired[str]
+    visibility: NotRequired[Literal["organization", "team"]]
+    status: NotRequired[Literal["active", "paused", "blocked", "done"]]
+    priority: NotRequired[Literal["high", "normal", "low"]]
+    milestone: NotRequired[str | None]
+    due_date: NotRequired[str | None]
+    tags: NotRequired[list[str]]
+    stack: NotRequired[list[str]]
+    commands: NotRequired[dict[str, object]]
+    default_branch: NotRequired[str]
+    remote_url: NotRequired[str]
+    base_version: NotRequired[int]
+    reason: NotRequired[str]
+
+
+class RecallRequest(TypedDict):
+    session: NotRequired[str]
+    project: NotRequired[str]
+    paths: NotRequired[list[str]]
+    commands: NotRequired[list[str]]
+    errors: NotRequired[list[str]]
+    kind_of_work: NotRequired[str]
+    limit: NotRequired[int]
+
+
+class RecallResult(TypedDict):
+    lessons: list[LessonRecall]
+
+
+class ReconcileApply(TypedDict):
+    fix_locks: NotRequired[bool]
+    close_merged: NotRequired[bool]
+    reason: str
+
+
+class ReconcileReportOpenOnMergedBranchItem(TypedDict):
+    item: str
+    branch: str
+    merge_commit: str
+
+
+class ReconcileReport(TypedDict):
+    project: str
+    in_progress_without_lock: list[str]
+    open_on_merged_branch: list[ReconcileReportOpenOnMergedBranchItem]
+    duplicates: list[list[str]]
+
+
+class ReplayBatchSessionsItem(TypedDict):
+    local_key: str
+    server_session: NotRequired[str | None]
+    start: NotRequired[HookEvent | None]
+    events: list[HookEvent]
+
+
+class ReplayBatchGap(TypedDict):
+    dropped_events: int
+    from_seq: NotRequired[int]
+    to_seq: NotRequired[int]
+
+
+class ReplayBatch(TypedDict):
+    """Outage replay (contracts/hooks.md): at most 500 events per call across its sessions (422 validation otherwise..."""
+
+    install_id_hash: str
+    sessions: list[ReplayBatchSessionsItem]
+    gap: NotRequired[ReplayBatchGap | None]
+
+
+class ReplayResultSessionsItem(TypedDict):
+    local_key: str
+    session: str
+
+
+class ReplayResultConflictsAfterOutageItem(TypedDict):
+    path: str
+    claims: list[str]
+
+
+class ReplayResultNotAppliedItem(TypedDict):
+    ref: str
+    reason: str
+
+
+class ReplayResult(TypedDict):
+    accepted: int
+    duplicates: int
+    sessions: list[ReplayResultSessionsItem]
+    conflicts_after_outage: list[ReplayResultConflictsAfterOutageItem]
+    not_applied: list[ReplayResultNotAppliedItem]
+
+
+class RequestToTeam(TypedDict):
+    id: str
+    name: str
+
+
+class RequestTo(TypedDict):
+    member: NotRequired[MemberRef | None]
+    team: NotRequired[RequestToTeam | None]
+    agent: NotRequired[AgentRef | None]
+
+
+Request = TypedDict(
+    "Request",
+    {
+        "id": "str",
+        "kind": "Literal['question', 'review', 'approval', 'handoff']",
+        "project": NotRequired["str | None"],
+        "subject": NotRequired["str | None"],
+        "from": "Attribution",
+        "to": "RequestTo",
+        "text": "AuthoredText",
+        "due_at": "str",
+        "state": "Literal['open', 'answered', 'declined', 'expired', 'withdrawn']",
+        "answer": NotRequired["AuthoredText | None"],
+        "answered_by": NotRequired["Attribution | None"],
+        "answered_at": NotRequired["str | None"],
+        "created_at": "str",
+        "version": "int",
+    },
+)
+
+
+class RequestAnswer(TypedDict):
+    text: str
+    approve: NotRequired[bool]
+    evidence: NotRequired[list[str]]
+
+
+class RequestCreate(TypedDict):
+    """Exactly one of to_member, to_team, to_agent"""
+
+    kind: Literal["question", "review", "approval", "handoff"]
+    to_member: NotRequired[str]
+    to_team: NotRequired[str]
+    to_agent: NotRequired[str]
+    project: NotRequired[str]
+    subject: NotRequired[str]
+    text: str
+    due_hours: NotRequired[int]
+    session: NotRequired[str]
+
+
+class RequestDecline(TypedDict):
+    reason: str
+
+
+class RequestPage(TypedDict):
+    items: list[Request]
+    next_cursor: str | None
+
+
+class ResourceRef(TypedDict):
+    """Exactly the fields of its kind: path → source or project, patterns, branches; doc → uri; named → named; item..."""
+
+    kind: Literal["path", "doc", "named", "item", "activity"]
+    source: NotRequired[str]
+    project: NotRequired[str]
+    patterns: NotRequired[list[str]]
+    branches: NotRequired[str]
+    uri: NotRequired[str]
+    named: NotRequired[str]
+    item: NotRequired[str]
+    activity: NotRequired[str]
+
+
+class Result(TypedDict):
+    id: str
+    kind: Literal[
+        "commit", "pull_request", "ci_run", "release_tag", "deployment", "document_version", "file", "test_report"
+    ]
+    natural_key: str
+    source: Literal["observed", "reported"]
+    state: Literal["recorded", "passed", "partial", "failed", "approved", "rejected", "superseded"]
+    details: ResultDetails
+    project: NotRequired[str | None]
+    activity: NotRequired[str | None]
+    step: NotRequired[str | None]
+    item: NotRequired[str | None]
+    attribution: NotRequired[Attribution | None]
+    unattributed: bool
+    checks: NotRequired[list[ResultCheck]]
+    approvals: NotRequired[list[Approval]]
+    superseded_by: NotRequired[str | None]
+    self_approved_single_member: NotRequired[bool]
+    recorded_at: str
+    version: int
+
+
+class ResultCheck(TypedDict):
+    id: str
+    result: str
+    command: str
+    outcome: Literal["passed", "partial", "failed"]
+    output_sha256: NotRequired[str | None]
+    summary: NotRequired[AuthoredText | None]
+    ran_by: Attribution
+    ran_at: str
+
+
+class ResultCreate(TypedDict):
+    kind: Literal[
+        "commit", "pull_request", "ci_run", "release_tag", "deployment", "document_version", "file", "test_report"
+    ]
+    details: ResultDetails
+    project: NotRequired[str]
+    activity: NotRequired[str]
+    step: NotRequired[str]
+    item: NotRequired[str]
+    session: NotRequired[str]
+    claim: NotRequired[HeldToken]
+    supersedes: NotRequired[str]
+
+
+class ResultDetails(TypedDict):
+    """Fields by kind (R33.1): commit repository, sha, branch, parents, author; pull_request url, number, pr_state;..."""
+
+    repository: NotRequired[str]
+    sha: NotRequired[str]
+    branch: NotRequired[str]
+    parents: NotRequired[list[str]]
+    paths_changed: NotRequired[int]
+    author: NotRequired[str | None]
+    url: NotRequired[str]
+    number: NotRequired[int]
+    pr_state: NotRequired[Literal["open", "merged", "closed"]]
+    system: NotRequired[str]
+    run_id: NotRequired[str]
+    ci_outcome: NotRequired[Literal["passed", "failed", "canceled", "partial"]]
+    tag: NotRequired[str]
+    tag_target: NotRequired[str]
+    environment: NotRequired[str]
+    deploy_version: NotRequired[str]
+    deployed_at: NotRequired[str]
+    uri: NotRequired[str]
+    document_version_id: NotRequired[str]
+    content_hash: NotRequired[str]
+    path: NotRequired[str]
+    format: NotRequired[Literal["junit", "pytest", "tap", "other"]]
+    passed: NotRequired[int]
+    failed: NotRequired[int]
+    skipped: NotRequired[int]
+    digest: NotRequired[str]
+
+
+class ResultPage(TypedDict):
+    items: list[Result]
+    next_cursor: str | None
+
+
+class Risk(TypedDict):
+    id: str
+    title: str
+    likelihood: Literal["low", "medium", "high"]
+    impact: Literal["low", "medium", "high"]
+    status: Literal["open", "mitigated", "accepted", "closed"]
+    mitigation: NotRequired[AuthoredText | None]
+    version: int
+
+
+class RiskWrite(TypedDict):
+    title: str
+    likelihood: Literal["low", "medium", "high"]
+    impact: Literal["low", "medium", "high"]
+    status: NotRequired[Literal["open", "mitigated", "accepted", "closed"]]
+    mitigation: NotRequired[str]
+    base_version: NotRequired[int]
+    reason: NotRequired[str]
+
+
+class RunProgress(TypedDict):
+    done: int
+    counted: int
+    skipped: int
+    running: list[int]
+    active_minutes: float
+    eta_low_minutes: NotRequired[float | None]
+    eta_high_minutes: NotRequired[float | None]
+
+
+class Run(TypedDict):
+    id: str
+    session: str
+    owner: MemberRef
+    project: NotRequired[str | None]
+    goal: AuthoredText
+    mode: Literal["auto", "guided"]
+    kind_of_work: NotRequired[str | None]
+    estimate_minutes: NotRequired[int | None]
+    state: Literal["running", "blocked", "done", "orphaned"]
+    steps: list[Step]
+    decisions_waiting: NotRequired[int]
+    approvals_missing: NotRequired[list[str]]
+    headline: str
+    progress: RunProgress
+    started_at: str
+    ended_at: NotRequired[str | None]
+    version: int
+
+
+class RunCarry(TypedDict):
+    session: str
+
+
+class RunEnd(TypedDict):
+    reason: NotRequired[str]
+    base_version: NotRequired[int]
+
+
+RunMessage = TypedDict(
+    "RunMessage",
+    {
+        "id": "str",
+        "run": "str",
+        "kind": "Literal['question', 'answer', 'notice']",
+        "from": "Attribution",
+        "to_lane": NotRequired["str | None"],
+        "to_member": NotRequired["MemberRef | None"],
+        "in_reply_to": NotRequired["str | None"],
+        "text": "AuthoredText",
+        "created_at": "str",
+        "acknowledged_at": NotRequired["str | None"],
+    },
+)
+
+
+class RunMessagePage(TypedDict):
+    items: list[RunMessage]
+    next_cursor: str | None
+
+
+class RunMessageSend(TypedDict):
+    kind: Literal["question", "answer", "notice"]
+    to_lane: NotRequired[str]
+    to_member: NotRequired[str]
+    in_reply_to: NotRequired[str]
+    text: str
+
+
+class RunNote(TypedDict):
+    text: str
+    next: NotRequired[str]
+
+
+class RunPage(TypedDict):
+    items: list[Run]
+    next_cursor: str | None
+
+
+class RunStart(TypedDict):
+    goal: str
+    mode: NotRequired[Literal["auto", "guided"]]
+    kind_of_work: NotRequired[str]
+    estimate_minutes: NotRequired[int]
+    project: NotRequired[str]
+    session: NotRequired[str]
+    steps: NotRequired[list[StepCreate]]
+
+
+class RunnerEnvironment(TypedDict):
+    id: str
+    platform: Literal["claude-code-self-hosted", "codex-cloud"]
+    name: str
+    issuer: str
+    audience: str
+    jwks_uri: str
+    environment_claim: str
+    environment_value: str
+    member_claim: Literal["email", "sub"]
+    enabled: bool
+    version: int
+
+
+class RunnerEnvironmentCreate(TypedDict):
+    platform: Literal["claude-code-self-hosted", "codex-cloud"]
+    name: str
+    issuer: str
+    audience: str
+    jwks_uri: str
+    environment_claim: str
+    environment_value: str
+    member_claim: NotRequired[Literal["email", "sub"]]
+
+
+class RunnerEnvironmentPage(TypedDict):
+    items: list[RunnerEnvironment]
+    next_cursor: str | None
+
+
+class RunnerEnvironmentUpdate(TypedDict):
+    enabled: NotRequired[bool]
+    name: NotRequired[str]
+    reason: str
+
+
+class SearchHit(TypedDict):
+    kind: Literal["item", "note_section", "plan", "lesson", "comment", "initiative"]
+    ref: str
+    title: str
+    snippet: str
+    project: NotRequired[str | None]
+    rank: float
+
+
+class SearchHitPage(TypedDict):
+    items: list[SearchHit]
+    next_cursor: str | None
+
+
+class Seconds(TypedDict):
+    """A server time and the seconds left, so clients never compare clocks (R4.1)"""
+
+    at: str
+    seconds_remaining: int
+
+
+class ServiceAccount(TypedDict):
+    id: str
+    name: str
+    status: Literal["active", "disabled"]
+    created_at: NotRequired[str]
+    version: int
+
+
+class ServiceAccountCreate(TypedDict):
+    name: str
+
+
+class ServiceAccountPage(TypedDict):
+    items: list[ServiceAccount]
+    next_cursor: str | None
+
+
+class ServiceAccountUpdate(TypedDict):
+    status: Literal["active", "disabled"]
+    reason: str
+
+
+class ServiceTokenCreate(TypedDict):
+    scopes: list[
+        Literal[
+            "read", "claims", "work", "plans", "ledger", "handoffs", "inbox", "journal:read", "journal:export", "import"
+        ]
+    ]
+    project_ids: NotRequired[list[str]]
+    expires_in_days: int
+
+
+class SessionProject(TypedDict):
+    id: str
+    key: str
+
+
+class SessionRun(TypedDict):
+    id: str
+    headline: str
+
+
+class Session(TypedDict):
+    id: str
+    member: NotRequired[MemberRef | None]
+    service_account: NotRequired[str | None]
+    on_behalf_of: NotRequired[MemberRef | None]
+    agent: AgentRef
+    device: DeviceRef
+    project: NotRequired[SessionProject | None]
+    host_kind: str
+    host_detected: NotRequired[str]
+    hooks_state: Literal["active", "inactive", "unknown", "none"]
+    liveness: Literal["heartbeat", "calls"]
+    enforcement_cap: NotRequired[Literal["none", "advise"]]
+    trust: Trust
+    branch: NotRequired[str | None]
+    state: Literal["active", "idle", "stale", "ended"]
+    started_at: str
+    last_seen_at: str
+    turn_started_at: NotRequired[str | None]
+    lease_end: Seconds
+    ended_at: NotRequired[str | None]
+    end_reason: NotRequired[str | None]
+    lanes: NotRequired[list[Lane]]
+    current_activity: NotRequired[Activity | None]
+    latest_status: NotRequired[StatusBlock | None]
+    run: NotRequired[SessionRun | None]
+    claims_held: int
+
+
+class SessionEnd(TypedDict):
+    reason: NotRequired[Literal["host_end", "cli", "admin"]]
+    admin_reason: NotRequired[str]
+    outcome: NotRequired[str]
+
+
+class SessionLogLine(TypedDict):
+    id: str
+    project: str
+    session: NotRequired[str | None]
+    attribution: Attribution
+    branch: NotRequired[str | None]
+    outcome: AuthoredText
+    commits: list[str]
+    at: str
+    imported: NotRequired[bool]
+
+
+class SessionLogLinePage(TypedDict):
+    items: list[SessionLogLine]
+    next_cursor: str | None
+
+
+class SessionLogWrite(TypedDict):
+    project: str
+    outcome: str
+    branch: NotRequired[str]
+    commits: NotRequired[list[str]]
+
+
+class SessionPage(TypedDict):
+    items: list[Session]
+    next_cursor: str | None
+
+
+class SessionRef(TypedDict):
+    id: str
+    host_kind: str
+    started_at: str
+    state: NotRequired[Literal["active", "idle", "stale", "ended"]]
+
+
+class SessionStartRequestRepo(TypedDict):
+    remote: NotRequired[str]
+    branch: NotRequired[str]
+    head: NotRequired[str]
+
+
+class SessionStartRequestClient(TypedDict):
+    time: NotRequired[str]
+    version: NotRequired[str]
+
+
+class SessionStartRequest(TypedDict):
+    """Session start from the CLI, SDK or MCP; hooks send a HookEvent of session.start instead"""
+
+    host_kind: str
+    host_session_id: NotRequired[str]
+    agent_label: NotRequired[str]
+    repo: NotRequired[SessionStartRequestRepo]
+    project: NotRequired[str]
+    source: NotRequired[Literal["startup", "resume", "clear", "compact", "fork"]]
+    hooks: NotRequired[Literal["active", "none"]]
+    on_behalf_of: NotRequired[str]
+    client: NotRequired[SessionStartRequestClient]
+
+
+class SessionStarted(TypedDict):
+    session: Session
+    session_token: NotRequired[TokenSecret | None]
+    answer: HookAnswer
+    briefing: Briefing
+    resumed: bool
+    lost_claims: list[LostClaim]
+
+
+class Source(TypedDict):
+    id: str
+    kind: Literal["git", "documents"]
+    normalized_url: str
+    display_url: str
+
+
+class SourceBind(TypedDict):
+    url: str
+    kind: Literal["git", "documents"]
+    path_prefix: NotRequired[str]
+
+
+class SourceBinding(TypedDict):
+    id: str
+    project: str
+    source: Source
+    path_prefix: str
+    created_at: NotRequired[str]
+
+
+class StandupReportEntriesItem(TypedDict):
+    member: NotRequired[MemberRef | None]
+    project: NotRequired[str | None]
+    closed: list[str]
+    started: list[str]
+    blocked: list[str]
+    results: list[str]
+    handoffs: list[str]
+    session_lines: list[SessionLogLine]
+
+
+class StandupReport(TypedDict):
+    since: str
+    time_zone: str
+    entries: list[StandupReportEntriesItem]
+
+
+class StatusBlock(TypedDict):
+    id: str
+    session: str
+    project: NotRequired[str | None]
+    text: AuthoredText
+    posted_at: str
+
+
+class StatusBlockPost(TypedDict):
+    text: str
+
+
+class StepAssignee(TypedDict):
+    member: NotRequired[MemberRef | None]
+    agent: NotRequired[AgentRef | None]
+    lane: NotRequired[str | None]
+
+
+class StepEvidence(TypedDict):
+    glyph: Literal["✓", "⚠", "✗"]
+    text: AuthoredText
+    results: list[str]
+
+
+class Step(TypedDict):
+    id: str
+    number: int
+    name: str
+    kind_of_work: NotRequired[str | None]
+    estimate_minutes: NotRequired[int | None]
+    state: Literal["pending", "running", "blocked", "done", "skipped", "unverified"]
+    assignee: NotRequired[StepAssignee | None]
+    scope_patterns: NotRequired[list[str]]
+    depends_on: list[int]
+    evidence: NotRequired[StepEvidence | None]
+    needs_recheck: bool
+    active_minutes: NotRequired[float | None]
+    version: int
+
+
+class StepCreate(TypedDict):
+    name: str
+    kind_of_work: NotRequired[str]
+    estimate_minutes: NotRequired[int]
+    depends_on: NotRequired[list[int]]
+    assignee_member: NotRequired[str]
+    assignee_agent: NotRequired[str]
+    scope_patterns: NotRequired[list[str]]
+
+
+class StepTransition(TypedDict):
+    """close needs glyph and text or results (R28.2); skip and reopen need a reason"""
+
+    event: Literal["start", "block", "unblock", "close", "unverify", "review_pass", "skip", "reopen"]
+    glyph: NotRequired[Literal["✓", "⚠", "✗"]]
+    text: NotRequired[str]
+    results: NotRequired[list[str]]
+    reason: NotRequired[str]
+    base_version: NotRequired[int]
+
+
+class StepUpdate(TypedDict):
+    name: NotRequired[str]
+    estimate_minutes: NotRequired[int]
+    assignee_member: NotRequired[str | None]
+    assignee_agent: NotRequired[str | None]
+    assignee_lane: NotRequired[str | None]
+    scope_patterns: NotRequired[list[str]]
+    base_version: NotRequired[int]
+    why: NotRequired[str]
+
+
+class StepsAdd(TypedDict):
+    steps: list[StepCreate]
+
+
+class SurfaceSwitches(TypedDict):
+    """Surface families, each off by default (R38.13, D31)"""
+
+    claude_connectors: bool
+    chatgpt_app: bool
+    api_tokens: bool
+
+
+class Team(TypedDict):
+    id: str
+    name: str
+    archived: bool
+    members: NotRequired[list[TeamMember]]
+    version: int
+
+
+class TeamCreate(TypedDict):
+    name: str
+
+
+class TeamMember(TypedDict):
+    member: MemberRef
+    role: Literal["lead", "member"]
+    added_at: NotRequired[str]
+
+
+class TeamMemberPut(TypedDict):
+    role: Literal["lead", "member"]
+
+
+class TeamPage(TypedDict):
+    items: list[Team]
+    next_cursor: str | None
+
+
+class TeamUpdate(TypedDict):
+    name: NotRequired[str]
+    archived: NotRequired[bool]
+
+
+class Token(TypedDict):
+    id: str
+    kind: Literal["device", "session", "runner", "delegated", "service", "connector", "admin"]
+    scopes: list[
+        Literal[
+            "read",
+            "claims",
+            "work",
+            "plans",
+            "ledger",
+            "handoffs",
+            "inbox",
+            "journal:read",
+            "journal:export",
+            "import",
+            "admin",
+        ]
+    ]
+    device: NotRequired[str | None]
+    session: NotRequired[str | None]
+    created_at: str
+    expires_at: str
+    last_used_at: NotRequired[str | None]
+    revoked_at: NotRequired[str | None]
+    revoked_reason: NotRequired[str | None]
+
+
+class TokenExchangeRequest(TypedDict):
+    """RFC 8693 exchange of a platform workload token for a runner token (R38.8)"""
+
+    grant_type: Literal["urn:ietf:params:oauth:grant-type:token-exchange"]
+    subject_token: str
+    subject_token_type: Literal["urn:ietf:params:oauth:token-type:jwt"]
+    requested_token_type: NotRequired[Literal["urn:baton:token-type:runner"]]
+
+
+class TokenExchangeResponse(TypedDict):
+    access_token: str
+    issued_token_type: Literal["urn:baton:token-type:runner"]
+    token_type: Literal["Bearer"]
+    expires_in: int
+    device: Device
+    member: MemberRef
+
+
+class TokenPage(TypedDict):
+    items: list[Token]
+    next_cursor: str | None
+
+
+class TokenRevoke(TypedDict):
+    """compromised adds the annotation of EC-13 naming the usable period"""
+
+    compromised: NotRequired[bool]
+    usable_from: NotRequired[str]
+    reason: str
+
+
+class TokenSecret(TypedDict):
+    token: str
+    token_info: Token
+
+
+TraceEdge = TypedDict(
+    "TraceEdge",
+    {
+        "id": "str",
+        "from": "str",
+        "relation": "Literal['wasGeneratedBy', 'used', 'wasAssociatedWith', 'actedOnBehalfOf', 'wasAttributedTo', 'wasDerivedFrom', 'wasInformedBy', 'baton:implements', 'baton:partOf', 'baton:checks', 'baton:approves', 'baton:decides', 'baton:carries', 'baton:ranOn', 'baton:retracts']",
+        "to": "str",
+        "plan": NotRequired["str | None"],
+        "depth": "int",
+        "created_at": "str",
+    },
+)
+
+
+TraceLinkCreate = TypedDict(
+    "TraceLinkCreate",
+    {
+        "from": "str",
+        "relation": "Literal['used', 'baton:implements', 'baton:partOf', 'wasDerivedFrom']",
+        "to": "str",
+        "reason": NotRequired["str"],
+    },
+)
+
+
+class TraceNode(TypedDict):
+    ref: str
+    type: Literal[
+        "initiative",
+        "plan",
+        "requirement",
+        "item",
+        "activity",
+        "step",
+        "run",
+        "session",
+        "agent",
+        "device",
+        "member",
+        "result",
+        "commit",
+        "release",
+        "deployment",
+        "document",
+        "file",
+        "check",
+        "approval",
+        "decision",
+        "handoff",
+        "claim",
+        "service_account",
+    ]
+    label: str
+    state: NotRequired[str | None]
+    attribution: NotRequired[Attribution | None]
+    unattributed: bool
+
+
+class TracePage(TypedDict):
+    start: TraceNode
+    nodes: list[TraceNode]
+    edges: list[TraceEdge]
+    next_cursor: str | None
+
+
+class VerificationRequest(TypedDict):
+    chain: NotRequired[str]
+    project: NotRequired[str]
+    from_seq: NotRequired[int]
+    to_seq: NotRequired[int]
+
+
+class VerificationResult(TypedDict):
+    chain: str
+    verified: bool
+    entries: int
+    first_seq: int
+    last_seq: int
+    last_hash: str
+    anchored_by: NotRequired[str | None]
+    checkpoints_checked: NotRequired[int]
+    failure: NotRequired[
+        Literal[
+            "altered",
+            "missing",
+            "reordered",
+            "head_mismatch",
+            "checkpoint_mismatch",
+            "checkpoint_chain_broken",
+            "sink_unreadable",
+        ]
+        | None
+    ]
+    at_seq: NotRequired[int | None]
+    at_checkpoint: NotRequired[str | None]
+    verified_at: str
+
+
+class WhoReportSessionsItem(TypedDict):
+    session: Session
+    step: NotRequired[str | None]
+    claims: list[Claim]
+
+
+class WhoReport(TypedDict):
+    generated_at: str
+    sessions: list[WhoReportSessionsItem]
+
+
+class Withdraw(TypedDict):
+    reason: str
+
+
+class WorkItemProject(TypedDict):
+    id: str
+    key: str
+
+
+class WorkItemInitiative(TypedDict):
+    id: str
+    slug: str
+
+
+class WorkItemAssigneeTeam(TypedDict):
+    id: str
+    name: str
+
+
+class WorkItemAssignee(TypedDict):
+    member: NotRequired[MemberRef | None]
+    team: NotRequired[WorkItemAssigneeTeam | None]
+    agent: NotRequired[AgentRef | None]
+
+
+class WorkItemLock(TypedDict):
+    claim: str
+    holder: MemberRef
+    linked_branch: NotRequired[str | None]
+    lease_end: Seconds
+
+
+class WorkItemDescription(TypedDict):
+    context: NotRequired[AuthoredText]
+    why: NotRequired[AuthoredText]
+    scope: NotRequired[AuthoredText]
+    out_of_scope: NotRequired[AuthoredText]
+    symptom: NotRequired[AuthoredText]
+    steps: NotRequired[AuthoredText]
+    expected_actual: NotRequired[AuthoredText]
+    environment: NotRequired[AuthoredText]
+    question: NotRequired[AuthoredText]
+    timebox: NotRequired[AuthoredText]
+
+
+class WorkItem(TypedDict):
+    id: str
+    uuid: NotRequired[str]
+    type: Literal["task", "feature", "bug", "spike"]
+    project: NotRequired[WorkItemProject | None]
+    initiative: NotRequired[WorkItemInitiative | None]
+    title: str
+    state: Literal["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    bucket: Literal["now", "next", "later"]
+    priority: Literal["high", "normal", "low"]
+    assignee: NotRequired[WorkItemAssignee | None]
+    lock: NotRequired[WorkItemLock | None]
+    due_date: NotRequired[str | None]
+    description: NotRequired[WorkItemDescription]
+    criteria: list[Criterion]
+    estimate_minutes: NotRequired[int | None]
+    spent_minutes: NotRequired[int | None]
+    parent: NotRequired[str | None]
+    children_open: NotRequired[int]
+    blocked_by_open: NotRequired[list[str]]
+    labels: NotRequired[list[str]]
+    external_refs: NotRequired[list[str]]
+    links: NotRequired[list[ItemLink]]
+    watching: NotRequired[bool]
+    allowed_transitions: list[
+        Literal[
+            "refine",
+            "defer",
+            "start",
+            "release",
+            "block",
+            "unblock",
+            "submit",
+            "request_changes",
+            "done",
+            "cancel",
+            "reopen",
+        ]
+    ]
+    imported: NotRequired[bool]
+    created_at: str
+    updated_at: str
+    version: int
+
+
+class WorkItemCreate(TypedDict):
+    """project or initiative is required"""
+
+    type: Literal["task", "feature", "bug", "spike"]
+    project: NotRequired[str]
+    initiative: NotRequired[str]
+    title: str
+    state: NotRequired[Literal["backlog", "ready"]]
+    bucket: NotRequired[Literal["now", "next", "later"]]
+    priority: NotRequired[Literal["high", "normal", "low"]]
+    assignee_member: NotRequired[str]
+    assignee_team: NotRequired[str]
+    assignee_agent: NotRequired[str]
+    due_date: NotRequired[str]
+    description: NotRequired[ItemDescription]
+    criteria: NotRequired[list[CriterionWrite]]
+    estimate_minutes: NotRequired[int]
+    parent: NotRequired[str]
+    labels: NotRequired[list[str]]
+    external_refs: NotRequired[list[str]]
+    links: NotRequired[list[ItemLink]]
+    reason: NotRequired[str]
+
+
+class WorkItemPage(TypedDict):
+    items: list[WorkItem]
+    next_cursor: str | None
+
+
+class WorkItemUpdate(TypedDict):
+    """A change of scope (title, description, bucket, initiative) needs a reason of 10+ characters (R23.3)"""
+
+    title: NotRequired[str]
+    bucket: NotRequired[Literal["now", "next", "later"]]
+    priority: NotRequired[Literal["high", "normal", "low"]]
+    assignee_member: NotRequired[str | None]
+    assignee_team: NotRequired[str | None]
+    assignee_agent: NotRequired[str | None]
+    due_date: NotRequired[str | None]
+    description: NotRequired[ItemDescription]
+    criteria: NotRequired[list[CriterionWrite]]
+    estimate_minutes: NotRequired[int | None]
+    parent: NotRequired[str | None]
+    initiative: NotRequired[str | None]
+    labels: NotRequired[list[str]]
+    external_refs: NotRequired[list[str]]
+    links: NotRequired[list[ItemLink]]
+    base_version: NotRequired[int]
+    reason: NotRequired[str]
+
+
+class WorkstreamProject(TypedDict):
+    id: str
+    key: str
+
+
+class Workstream(TypedDict):
+    project: WorkstreamProject
+    owner: NotRequired[MemberRef | None]
+    state: Literal["planned", "active", "blocked", "done"]
+    next_step: NotRequired[AuthoredText | None]
+    version: int
+
+
+class WorkstreamPut(TypedDict):
+    owner: NotRequired[str]
+    state: Literal["planned", "active", "blocked", "done"]
+    next_step: NotRequired[str]
+    base_version: NotRequired[int]
+    reason: NotRequired[str]

@@ -1,0 +1,235 @@
+"""The background processes: the heartbeat (UC-6), the ordered replay (R8.11) and the detached start (ADR 0022)."""
+
+from __future__ import annotations
+
+import io
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
+
+from baton_cli.context import Context
+from baton_cli.credentials import CredentialStore
+from baton_cli.heartbeat import find_host, run
+from baton_cli.hook.buffer import BufferedEvent, OutageBuffer
+from baton_cli.hook.cache import SessionCache
+from baton_cli.hook.entry import process_alive
+from baton_cli.hook.origin import Login, remember_login
+from baton_cli.hook.secrets import device_item, session_item
+from baton_cli.hook.spawn import spawn_detached
+from baton_cli.replay import MAX_EVENTS, build_batch
+from baton_cli.replay import main as replay_main
+
+SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+
+
+@pytest.fixture
+def live(sandbox: dict[str, str], server: FakeServer) -> SessionCache:
+    data = Path(sandbox["BATON_DATA_DIR"])
+    remember_login(data, Login(origin=server.origin, organization_id="org_1", organization_slug="acme", device_id="d"))
+    store = CredentialStore(sandbox)
+    store.set(device_item(server.origin), "btn_dev_secret", expires_in=None)
+    store.set(session_item(server.origin, SESSION), "btn_ses_secret", expires_in=60)
+    cache = SessionCache.open(data, "codex", "host-1")
+    cache.update(
+        lambda d: d.update(session=SESSION, origin=server.origin, seq=4, repo={"root": "/r", "branch": "main"})
+    )
+    return cache
+
+
+def _beats(server: FakeServer, *replies: Reply) -> list[Recorded]:
+    seen: list[Recorded] = []
+    queue = list(replies)
+
+    def handle(request: Recorded) -> Reply:
+        seen.append(request)
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    server.routes[("POST", f"/v1/sessions/{SESSION}/heartbeat")] = handle
+    return seen
+
+
+def test_the_heartbeat_renews_with_the_session_token_and_reports_activity(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    seen = _beats(server, Reply(204))
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 1:
+            live.update(lambda data: data.update(seq=5))  # a hook ran between the beats
+
+    run(live.path, os.getpid(), sandbox, sleep=sleep, beats=3)
+
+    assert [request.body for request in seen] == [
+        {"activity": False, "branch": "main"},
+        {"activity": True, "branch": "main"},
+        {"activity": False, "branch": "main"},
+    ]
+    assert seen[0].headers["authorization"] == "Bearer btn_ses_secret"
+    assert sleeps == [30.0, 30.0, 30.0]
+
+
+def test_the_heartbeat_stops_when_the_host_process_is_gone(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    seen = _beats(server, Reply(204))
+
+    assert run(live.path, 999_999, sandbox, alive=lambda pid: False, sleep=lambda s: None, beats=5) == 0
+    assert seen == []
+
+
+@pytest.mark.parametrize("status", [404, 401, 403])
+def test_the_heartbeat_stops_when_the_server_ended_the_session_or_the_token(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str], status: int
+) -> None:
+    seen = _beats(server, Reply(status, {"type": "x"}))
+
+    run(live.path, os.getpid(), sandbox, sleep=lambda s: None, beats=5)
+
+    assert len(seen) == 1
+
+
+def test_the_heartbeat_stops_when_the_session_ended(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    seen = _beats(server, Reply(204))
+    live.update(lambda data: data.update(ended=True))
+
+    run(live.path, os.getpid(), sandbox, sleep=lambda s: None, beats=5)
+
+    assert seen == []
+
+
+def test_an_unreachable_server_is_retried_at_the_next_interval(
+    live: SessionCache, server: FakeServer, sandbox: dict[str, str]
+) -> None:
+    seen = _beats(server, Reply(503), Reply(204))
+    replays: list[str] = []
+
+    run(live.path, os.getpid(), sandbox, sleep=lambda s: None, beats=2, replay=replays.append)
+
+    assert len(seen) == 2
+    assert replays == [server.origin]
+
+
+def test_the_host_is_found_past_shells_launchers_and_python() -> None:
+    table = {40: (30, "python3.13"), 30: (20, "/Users/dev/.local/bin/baton"), 20: (10, "bash"), 10: (1, "codex")}
+
+    assert find_host(40, table.get) == 10
+    assert find_host(10, table.get) == 10
+    assert find_host(77, table.get) == 77
+
+
+def _record(local_key: str, seq: int, event: str = "edit.done", server_session: str | None = None) -> BufferedEvent:
+    wire: dict[str, Any] = {"v": 1, "event": event, "client": {"seq": seq, "idempotency_key": f"{local_key}:{seq}"}}
+    return BufferedEvent(local_key=local_key, server_session=server_session, event=wire, at=time.time())
+
+
+def test_a_batch_keeps_local_order_and_sends_a_never_seen_session_with_its_start() -> None:
+    records = [
+        _record("local-a", 1, "session.start"),
+        _record("local-a", 2),
+        _record(SESSION, 3, server_session=SESSION),
+        _record("local-a", 3),
+    ]
+
+    batch, taken = build_batch(records, "f" * 64, {"dropped_events": 2})
+
+    assert taken == 4
+    sessions = batch["sessions"]
+    assert [entry["local_key"] for entry in sessions] == ["local-a", SESSION]
+    start = sessions[0].get("start")
+    assert start is not None
+    assert start["event"] == "session.start"
+    assert [event["client"]["seq"] for event in sessions[0]["events"]] == [2, 3]
+    assert sessions[1].get("server_session") == SESSION
+    assert batch.get("gap") == {"dropped_events": 2}
+
+
+def test_a_batch_holds_at_most_500_events() -> None:
+    _, taken = build_batch([_record("local-a", seq) for seq in range(1, 1201)], "f" * 64, None)
+
+    assert taken == MAX_EVENTS
+
+
+def test_replay_sends_every_batch_empties_the_buffer_and_adopts_the_server_session(
+    sandbox: dict[str, str], server: FakeServer
+) -> None:
+    data = Path(sandbox["BATON_DATA_DIR"])
+    remember_login(data, Login(origin=server.origin, organization_id="org_1", organization_slug="acme", device_id="d"))
+    CredentialStore(sandbox).set(device_item(server.origin), "btn_dev_secret", expires_in=None)
+    cache = SessionCache.open(data, "claude-code", "h-2")
+    cache.update(lambda d: d.update(local_key="local-a", origin=server.origin))
+    buffer = OutageBuffer(data, "org_1")
+    for seq in range(1, 601):
+        buffer.append(_record("local-a", seq, "session.start" if seq == 1 else "edit.done"), now=time.time())
+    sent: list[Recorded] = []
+
+    def accept(request: Recorded) -> Reply:
+        sent.append(request)
+        count = sum(len(entry["events"]) + (1 if entry.get("start") else 0) for entry in request.body["sessions"])
+        return Reply(
+            200,
+            {
+                "accepted": count,
+                "duplicates": 0,
+                "sessions": [{"local_key": "local-a", "session": SESSION}],
+                "conflicts_after_outage": [],
+                "not_applied": [],
+            },
+        )
+
+    server.routes[("POST", "/v1/replay")] = accept
+    out = io.StringIO()
+
+    code = replay_main(Context(dict(sandbox), out=out, err=io.StringIO()), origin=None)
+
+    assert code == 0
+    assert len(sent) == 2
+    assert buffer.pending(now=time.time()) == []
+    assert "Replayed 600 events" in out.getvalue()
+    assert SessionCache.open(data, "claude-code", "h-2").session == SESSION
+    assert sent[0].headers["authorization"] == "Bearer btn_dev_secret"
+    assert len(sent[0].body["install_id_hash"]) == 64
+
+
+def test_a_replay_that_fails_keeps_the_buffer(sandbox: dict[str, str], server: FakeServer) -> None:
+    data = Path(sandbox["BATON_DATA_DIR"])
+    remember_login(data, Login(origin=server.origin, organization_id="org_1", organization_slug="acme", device_id="d"))
+    CredentialStore(sandbox).set(device_item(server.origin), "btn_dev_secret", expires_in=None)
+    OutageBuffer(data, "org_1").append(_record("local-a", 1), now=time.time())
+    server.routes[("POST", "/v1/replay")] = Reply(
+        403, {"type": "https://baton.firefly.dev/problems/device-revoked", "title": "Device revoked", "status": 403}
+    )
+
+    code = replay_main(Context(dict(sandbox), out=io.StringIO(), err=io.StringIO()), origin=None)
+
+    assert code == 2
+    assert len(OutageBuffer(data, "org_1").pending(now=time.time())) == 1
+
+
+def test_a_detached_process_outlives_its_parent_session(tmp_path: Path) -> None:
+    marker = tmp_path / "alive"
+    started = spawn_detached(
+        [sys.executable, "-c", f"import pathlib, time; pathlib.Path({str(marker)!r}).touch(); time.sleep(5)"]
+    )
+
+    assert started is not None
+    pid, broke_away = started
+    try:
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert marker.exists()
+        assert broke_away
+        assert process_alive(pid)
+        if sys.platform != "win32":
+            assert os.getsid(pid) != os.getsid(0)
+    finally:
+        os.kill(pid, 15)

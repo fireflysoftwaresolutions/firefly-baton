@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "event": "edit.done",
+  "host": {
+    "kind": "claude-code",
+    "version": null,
+    "detected_by": "payload",
+    "event_name": "PostToolUse",
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "agent_id": null,
+    "agent_type": null,
+    "tool_use_id": "toolu_01Fixture0000000000000003",
+    "turn_id": null,
+    "source": null,
+    "permission_mode": "bypassPermissions",
+    "model": "claude-haiku-5-5"
+  },
+  "repo": {
+    "remote": "github.com/acme/demo",
+    "branch": "main",
+    "head": "3cff637466e3a1b2c3d4e5f60718293a4b5c6d7e"
+  },
+  "tool": {
+    "name": "Write",
+    "kind": "create"
+  },
+  "paths": [
+    {
+      "path": "new.txt",
+      "op": "create",
+      "is_dir": false
+    }
+  ],
+  "held_tokens": [],
+  "done": {
+    "outcome": "ok",
+    "duration_ms": 2,
+    "content_hashes": {},
+    "moves": []
+  },
+  "usage": null,
+  "client": {
+    "seq": 1,
+    "time": "2026-12-21T10:00:00.000000Z",
+    "idempotency_key": "fixture:1"
+  }
+}

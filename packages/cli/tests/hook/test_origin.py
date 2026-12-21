@@ -1,0 +1,110 @@
+"""Tokens bound to their login origin: BATON_URL selects among signed-in origins only (TM-02, C-DX-03, AB-10)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from baton_cli.hook.origin import (
+    Login,
+    load_logins,
+    normalize_origin,
+    remember_login,
+    select_origin,
+)
+
+ACME = "https://baton.acme.dev"
+
+
+@pytest.mark.parametrize(
+    ("url", "origin"),
+    [
+        ("https://Baton.Acme.dev", "https://baton.acme.dev"),
+        ("https://baton.acme.dev:443/", "https://baton.acme.dev"),
+        ("https://baton.acme.dev:8443", "https://baton.acme.dev:8443"),
+        ("http://localhost:8080", "http://localhost:8080"),
+        ("http://127.0.0.1:8080/", "http://127.0.0.1:8080"),
+        ("http://[::1]:8080", "http://[::1]:8080"),
+    ],
+)
+def test_origins_are_normalized(url: str, origin: str) -> None:
+    assert normalize_origin(url) == origin
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://baton.acme.dev",  # plain HTTP off the loopback
+        "https://user:secret@baton.acme.dev",
+        "https://baton.acme.dev/v1",
+        "ftp://baton.acme.dev",
+        "baton.acme.dev",
+        "https://baton.acme.dev?x=1",
+    ],
+)
+def test_anything_but_an_https_or_loopback_origin_is_refused(url: str) -> None:
+    with pytest.raises(ValueError, match="origin"):
+        normalize_origin(url)
+
+
+def _signed_in(tmp_path: Path, *origins: str) -> Path:
+    for origin in origins:
+        remember_login(
+            tmp_path, Login(origin=origin, organization_id="org_1", organization_slug="acme", device_id="dev_1")
+        )
+    return tmp_path
+
+
+def test_the_last_login_is_the_default_origin(tmp_path: Path) -> None:
+    _signed_in(tmp_path, "https://other.example", ACME)
+
+    default, logins = load_logins(tmp_path)
+
+    assert default == ACME
+    assert set(logins) == {"https://other.example", ACME}
+
+
+def test_without_baton_url_the_default_origin_is_used(tmp_path: Path) -> None:
+    selection = select_origin(_signed_in(tmp_path, ACME), {})
+
+    assert (selection.origin, selection.warning, selection.environment_token) == (ACME, None, None)
+
+
+def test_baton_url_selects_another_signed_in_origin(tmp_path: Path) -> None:
+    selection = select_origin(
+        _signed_in(tmp_path, "https://other.example", ACME), {"BATON_URL": "https://other.example/"}
+    )
+
+    assert selection.origin == "https://other.example"
+    assert selection.warning is None
+
+
+def test_a_repository_cannot_redirect_tokens_to_an_origin_nobody_signed_in_to(tmp_path: Path) -> None:
+    selection = select_origin(_signed_in(tmp_path, ACME), {"BATON_URL": "https://attacker.test/"})
+
+    assert selection.origin is None
+    assert selection.refused
+    assert selection.warning == (
+        "baton: https://attacker.test is not a server you logged in to; run baton login --url https://attacker.test"
+    )
+
+
+def test_a_malformed_baton_url_is_refused_too(tmp_path: Path) -> None:
+    selection = select_origin(_signed_in(tmp_path, ACME), {"BATON_URL": "http://attacker.test"})
+
+    assert selection.origin is None
+    assert selection.refused
+
+
+def test_an_environment_token_needs_and_uses_baton_url(tmp_path: Path) -> None:
+    with_url = select_origin(tmp_path, {"BATON_TOKEN": "btn_svc_x", "BATON_URL": "https://ci.acme.dev"})
+    without = select_origin(tmp_path, {"BATON_TOKEN": "btn_svc_x"})
+
+    assert (with_url.origin, with_url.environment_token) == ("https://ci.acme.dev", "btn_svc_x")
+    assert without.origin is None
+    assert without.warning is not None
+
+
+def test_nobody_signed_in_gives_no_origin(tmp_path: Path) -> None:
+    assert select_origin(tmp_path, {}).origin is None

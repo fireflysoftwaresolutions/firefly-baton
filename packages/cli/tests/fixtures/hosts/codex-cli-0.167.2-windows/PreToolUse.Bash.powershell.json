@@ -1,0 +1,12 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000003",
+  "turn_id": "00000000-0000-4000-8000-000000000004",
+  "transcript_path": "C:\\probe\\codex\\sessions\\2026\\11\\15\\rollout-<id>.jsonl",
+  "cwd": "C:\\probe\\workspace",
+  "hook_event_name": "PreToolUse",
+  "model": "codex-fixture",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {"command": "Write-Output posture-probe-safe"},
+  "tool_use_id": "call_0"
+}

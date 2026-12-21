@@ -1,0 +1,151 @@
+"""What every ``baton`` command shares: the server origin, its token, the SDK client, output and exit codes.
+
+Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
+6 denied because baton is unreachable (fail closed). ``--json`` prints the API's fields (R14.2); text is for people.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TextIO, cast
+
+from baton_cli.hook.files import data_dir, read_json, write_json
+from baton_cli.hook.git import Repository, resolve_repository
+from baton_cli.hook.origin import select_origin
+from baton_cli.hook.secrets import device_item, read_secret, session_item
+from baton_sdk import BatonClient
+
+DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
+NOT_SIGNED_IN = "not signed in: run baton login --url https://<your baton server>"
+
+
+class CommandError(Exception):
+    """A command cannot go on; ``code`` is its exit code and the message says what to do."""
+
+    def __init__(self, message: str, code: int = INVALID) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass
+class Context:
+    environment: dict[str, str]
+    out: TextIO = field(default_factory=lambda: sys.stdout)
+    err: TextIO = field(default_factory=lambda: sys.stderr)
+    as_json: bool = False
+    cwd: str = field(default_factory=os.getcwd)
+    sleep: Callable[[float], None] | None = None
+
+    @property
+    def data(self) -> Path:
+        return data_dir(self.environment)
+
+    def origin(self) -> str:
+        selection = select_origin(self.data, self.environment)
+        if selection.origin is None:
+            raise CommandError(selection.warning or NOT_SIGNED_IN)
+        return selection.origin
+
+    def device_token(self) -> str:
+        selection = select_origin(self.data, self.environment)
+        if selection.environment_token:
+            return selection.environment_token
+        token = read_secret(device_item(self.origin()), self.environment)
+        if not token:
+            raise CommandError(NOT_SIGNED_IN)
+        return token
+
+    def client(self, *, authenticated: bool = True, origin: str | None = None) -> BatonClient:
+        target = origin or self.origin()
+        token = self.device_token() if authenticated else None
+        options: dict[str, Any] = {}
+        if self.sleep is not None:
+            options["sleep"] = self.sleep
+        return BatonClient(target, token, **options)
+
+    def repository(self) -> Repository | None:
+        return resolve_repository(self.cwd)
+
+    def emit(self, data: object, text: str) -> None:
+        if self.as_json:
+            self.out.write(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+        elif text:
+            self.out.write(text.rstrip("\n") + "\n")
+
+    def warn(self, text: str) -> None:
+        self.err.write(text.rstrip("\n") + "\n")
+
+    # The CLI's own session (ADR 0017: direct use of the CLI opens a session with agent ``direct``) ------------
+
+    def session(self, client: BatonClient) -> str:
+        """The session CLI claims belong to: ``BATON_SESSION``, else this device's direct session for the origin."""
+        named = self.environment.get("BATON_SESSION")
+        if named:
+            return named
+        origin = client.origin
+        stored = read_json(self.data / "direct-session.json") or {}
+        session = stored.get(origin)
+        if isinstance(session, str):
+            return session
+        return self.start_direct_session(client)
+
+    def start_direct_session(self, client: BatonClient) -> str:
+        from baton_cli.credentials import CredentialStore, CredentialStoreError
+
+        repository = self.repository()
+        body: dict[str, object] = {"host_kind": "direct", "hooks": "none", "client": {"version": version()}}
+        if repository is not None and repository.remote and repository.branch:
+            body["repo"] = {
+                "remote": repository.remote,
+                "branch": repository.branch,
+                **({"head": repository.head} if repository.head else {}),
+            }
+        started = client.start_session(cast(Any, body))
+        session = started["session"]["id"]
+        secret = (started.get("session_token") or {}).get("token")
+        if secret and not self.environment.get("BATON_TOKEN"):
+            try:
+                CredentialStore(self.environment).set(session_item(client.origin, session), secret, expires_in=43_200)
+            except CredentialStoreError as error:
+                self.warn(f"baton: the session token was not stored ({error}); the device token stands in")
+        stored = read_json(self.data / "direct-session.json") or {}
+        write_json(self.data / "direct-session.json", {**stored, client.origin: session})
+        return session
+
+    def forget_direct_session(self, origin: str) -> None:
+        stored = read_json(self.data / "direct-session.json") or {}
+        stored.pop(origin, None)
+        write_json(self.data / "direct-session.json", stored)
+
+    # Claims this device holds, with their current fencing tokens (R4.8) ---------------------------------------
+
+    def held(self) -> dict[str, Mapping[str, object]]:
+        stored = read_json(self.data / "claims.json") or {}
+        return {key: cast(Mapping[str, object], value) for key, value in stored.items() if isinstance(value, dict)}
+
+    def remember_claim(self, claim: Mapping[str, object]) -> None:
+        stored = read_json(self.data / "claims.json") or {}
+        claim_id = claim.get("id")
+        if isinstance(claim_id, str):
+            stored[claim_id] = {"fencing_token": claim.get("fencing_token"), "resource_key": claim.get("resource_key")}
+            write_json(self.data / "claims.json", stored)
+
+    def forget_claim(self, claim_id: str) -> None:
+        stored = read_json(self.data / "claims.json") or {}
+        if stored.pop(claim_id, None) is not None:
+            write_json(self.data / "claims.json", stored)
+
+
+def version() -> str:
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as installed
+
+    try:
+        return installed("firefly-baton-cli")
+    except PackageNotFoundError:
+        return "0+unknown"

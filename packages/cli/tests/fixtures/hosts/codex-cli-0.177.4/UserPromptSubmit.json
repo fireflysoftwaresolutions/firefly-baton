@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-7000-8000-000000000005",
+  "turn_id": "00000000-0000-7000-8000-000000000006",
+  "transcript_path": "/Users/dev/.codex/sessions/2026/12/21/rollout-2026-12-21T13-18-53-00000000-0000-7000-8000-000000000005.jsonl",
+  "cwd": "/Users/dev/src/demo",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "prompt": "Do these steps in order and nothing else: 1) Edit notes.txt with apply_patch so that 'hello' becomes 'hello world'. 2) Create new.txt containing 'new' with apply_patch. 3) Edit src/locked.txt with apply_patch to change 'secret plan' to 'public plan'; if it is refused, report the exact refusal reason and do not retry or work around it. 4) Run the shell command: ls. Then reply with one line per step."
+}

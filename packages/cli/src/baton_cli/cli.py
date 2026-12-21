@@ -1,0 +1,247 @@
+"""The ``baton`` command line: argument parsing, dispatch, and exit codes (R14.1, R14.2, R14.4)."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Callable
+
+from baton_cli import commands, login
+from baton_cli.context import CONFLICT, DONE, INVALID, NOT_FOUND, UNREACHABLE, CommandError, Context
+from baton_sdk import BatonError, BatonProblemError, BatonUnavailableError
+
+DESCRIPTION = """\
+baton coordinates people and their AI agents on shared code: claims on files before anyone collides, sessions,
+handoffs and a ledger of every change. Hooks for Claude Code, Codex and git call it for you; these commands are for
+you and your scripts. Every command takes --json for the API's fields.
+
+exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
+6 denied because baton is unreachable (fail closed)
+"""
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="baton", description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="print the API's fields as JSON")
+    common.add_argument("--debug", action="store_true", help="debug output on stderr, with tokens redacted")
+    sub = parser.add_subparsers(dest="command", metavar="<command>", required=True)
+
+    def command(name: str, help_text: str) -> argparse.ArgumentParser:
+        return sub.add_parser(name, help=help_text, description=help_text, parents=[common])
+
+    signin = command("login", "sign this device in with a code you approve in the baton console")
+    signin.add_argument("--url", help="the baton server, https://host[:port] (default: BATON_URL, or the last login)")
+    signin.add_argument("--name", help="the device name to propose (default: this computer's name)")
+    signin.add_argument("--org", help="the organization's slug, when you belong to several")
+    signin.add_argument("--admin", action="store_true", help="a one-hour admin token for privileged operations")
+    signout = command("logout", "revoke this device's token and remove every local credential of the server")
+    signout.add_argument("--url", help="the baton server to sign out of (default: the current one)")
+    command("whoami", "the member, organization and token this device acts with")
+    command("status", "this device's login, credential store, outage and buffer, and your live claims")
+
+    session = command("session", "start, end or list your sessions")
+    session_sub = session.add_subparsers(dest="action", required=True, metavar="<action>")
+    session_sub.add_parser("start", help="start a direct session for CLI use", parents=[common])
+    end = session_sub.add_parser("end", help="end a session and release its session-bound claims", parents=[common])
+    end.add_argument("session", nargs="?", help="the ses_ id (default: this device's direct session)")
+    session_sub.add_parser("ls", help="your live sessions", parents=[common])
+
+    who = command("who", "who holds a path (exit 3 when someone else does)")
+    who.add_argument("path", help="a path in this repository, relative to the current directory")
+    check = command("check", "check paths against live claims without claiming (exit 3 on a conflict)")
+    check.add_argument("paths", nargs="+", help="paths in this repository")
+
+    claim = command("claim", "claim paths or patterns of this repository")
+    claim.add_argument("patterns", nargs="+", help="repository-relative paths or patterns such as src/api/**")
+    claim.add_argument("--mode", choices=["exclusive", "shared", "intent"], default="exclusive")
+    claim.add_argument("--reason", help="why, shown to whoever meets the claim")
+    claim.add_argument("--wait", action="store_true", help="queue behind the current holder instead of failing")
+    for name, verb in (("renew", "renew a claim you hold"), ("release", "release a claim you hold")):
+        action = command(name, verb)
+        action.add_argument("claim", help="the clm_ id")
+        action.add_argument("--fencing-token", type=int, help="the claim's current fencing token (default: remembered)")
+
+    hand = command("handoff", "hand claims and items to a member or your next session")
+    hand.add_argument("--to", required=True, help="a member id (mbr_…) or next-session")
+    hand.add_argument("--claim", action="append", default=[], help="a claim to carry (repeat)")
+    hand.add_argument("--item", action="append", default=[], help="a work item to pass on (repeat)")
+    hand.add_argument("--state", help="the current state, for the receiver")
+    hand.add_argument("--next", dest="next_steps", help="the next steps, for the receiver")
+
+    tasks = command("tasks", "your open work items (the same as task ls --mine)")
+    tasks.add_argument("--project", help="a project key such as acme/payments")
+    items = command("task", "list, show, add, start, change or finish work items")
+    items_sub = items.add_subparsers(dest="action", required=True, metavar="<action>")
+    listing = items_sub.add_parser("ls", help="list items", parents=[common])
+    listing.add_argument("--mine", action="store_true", help="only items assigned to you")
+    listing.add_argument("--project", help="a project key such as acme/payments")
+    listing.add_argument(
+        "--state", choices=["backlog", "ready", "in_progress", "blocked", "in_review", "done", "canceled"]
+    )
+    listing.add_argument("--bucket", choices=["now", "next", "later"])
+    show = items_sub.add_parser("show", help="one item", parents=[common])
+    show.add_argument("item", help="the item id, such as T-ihu5cyodam75")
+    add = items_sub.add_parser("add", help="add an item", parents=[common])
+    add.add_argument("title")
+    add.add_argument("--type", choices=["task", "feature", "bug", "spike"], default="task")
+    add.add_argument("--project", help="a project key (default: this repository's project)")
+    add.add_argument("--bucket", choices=["now", "next", "later"])
+    start = items_sub.add_parser("start", help="start an item: take its lock, linked to this branch", parents=[common])
+    start.add_argument("item")
+    done = items_sub.add_parser("done", help="finish an item", parents=[common])
+    done.add_argument("item")
+    done.add_argument("--reason", help="what shows it is done")
+    change = items_sub.add_parser("edit", help="change an item against its current version", parents=[common])
+    change.add_argument("item")
+    change.add_argument("--title")
+    change.add_argument("--bucket", choices=["now", "next", "later"])
+    change.add_argument("--priority", choices=["high", "normal", "low"])
+    change.add_argument("--reason", help="why, required for a change of scope (title, bucket)")
+
+    walk = command("trace", "walk the trace graph from a file, commit, item or plan")
+    walk.add_argument("node", help="a path, or a node such as commit:3cff637466e3 or item:T-ihu5cyodam75")
+    walk.add_argument("--direction", choices=["up", "down", "both"])
+    walk.add_argument("--hops", type=int, choices=range(1, 6), metavar="1-5")
+
+    doctor = command("doctor", "check the login, credential store, hooks, git hooks, heartbeat and server")
+    del doctor
+    hooks = command("hooks", "install or remove the Claude Code, Codex and git hooks")
+    hooks_sub = hooks.add_subparsers(dest="action", required=True, metavar="<action>")
+    for name in ("install", "uninstall"):
+        action = hooks_sub.add_parser(name, help=f"{name} hooks", parents=[common])
+        action.add_argument("--claude-code", action="store_true", help="Claude Code hooks")
+        action.add_argument("--codex", action="store_true", help="Codex hooks")
+        action.add_argument("--git", action="store_true", help="git hooks (pre-commit, pre-push, post-commit)")
+        action.add_argument(
+            "--scope",
+            choices=["user", "project"],
+            default="user",
+            help="host hooks for you on this device (user) or in this repository (project)",
+        )
+        action.add_argument("--repo", action="store_true", help="git hooks in this repository only, not globally")
+    command("mcp-headers", "print the MCP Authorization header for a session token (used by the MCP config)")
+
+    beat = sub.add_parser("heartbeat")  # started by the session-start hook; no help entry
+    beat.add_argument("--cache", required=True)
+    beat.add_argument("--parent", type=int, required=True)
+    replay = command("replay", "send events buffered during an outage, in order")
+    replay.add_argument("--origin", help=argparse.SUPPRESS)
+    return parser
+
+
+def run(arguments: list[str], context: Context | None = None) -> int:
+    parser = _parser()
+    try:
+        options = parser.parse_args(arguments)
+    except SystemExit as exit_:
+        return INVALID if exit_.code not in (0, None) else DONE
+    ctx = context or Context(dict(os.environ))
+    ctx.as_json = bool(getattr(options, "json", False))
+    if getattr(options, "debug", False):
+        ctx.environment["BATON_DEBUG"] = "1"
+    handler = _handler(options)
+    try:
+        return handler(ctx)
+    except CommandError as error:
+        ctx.warn(f"baton: {error}")
+        return error.code
+    except BatonProblemError as problem:
+        ctx.emit(problem.problem, "")
+        ctx.warn(f"baton: {problem.title}" + (f": {problem.detail}" if problem.detail else ""))
+        if problem.status == 404:
+            return NOT_FOUND
+        return CONFLICT if problem.status == 409 else INVALID
+    except BatonUnavailableError as error:
+        ctx.warn(f"baton unreachable ({error}); nothing was changed")
+        return UNREACHABLE
+    except BatonError as error:
+        ctx.warn(f"baton: {error}")
+        return INVALID
+
+
+def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
+    from baton_cli import doctor, heartbeat, install, replay
+
+    command: str = options.command
+    action: str | None = getattr(options, "action", None)
+    table: dict[str, Callable[[Context], int]] = {
+        "login": lambda c: login.login(
+            c, url=options.url, name=options.name, organization=options.org, admin=options.admin
+        ),
+        "logout": lambda c: login.logout(c, url=options.url),
+        "whoami": commands.whoami,
+        "status": commands.status,
+        "who": lambda c: commands.who(c, [options.path], single=True),
+        "check": lambda c: commands.who(c, options.paths, single=False),
+        "claim": lambda c: commands.claim(
+            c, options.patterns, mode=options.mode, reason=options.reason, wait=options.wait
+        ),
+        "renew": lambda c: commands.renew_or_release(
+            c, options.claim, release=False, fencing_token=options.fencing_token
+        ),
+        "release": lambda c: commands.renew_or_release(
+            c, options.claim, release=True, fencing_token=options.fencing_token
+        ),
+        "handoff": lambda c: commands.handoff(
+            c,
+            to=options.to,
+            claims=options.claim,
+            items=options.item,
+            state=options.state,
+            next_steps=options.next_steps,
+        ),
+        "tasks": lambda c: commands.items_list(c, mine=True, project_key=options.project, state=None, bucket=None),
+        "trace": lambda c: commands.trace(c, options.node, direction=options.direction, hops=options.hops),
+        "doctor": doctor.doctor,
+        "mcp-headers": commands.mcp_headers,
+        "heartbeat": lambda c: heartbeat.main(c, cache=options.cache, parent=options.parent),
+        "replay": lambda c: replay.main(c, origin=options.origin),
+    }
+    actions: dict[str, Callable[[Context], int]]
+    if command == "session":
+        actions = {
+            "start": commands.session_start,
+            "end": lambda c: commands.session_end(c, options.session),
+            "ls": commands.session_list,
+        }
+        return actions[action or ""]
+    if command == "task":
+        actions = {
+            "ls": lambda c: commands.items_list(
+                c, mine=options.mine, project_key=options.project, state=options.state, bucket=options.bucket
+            ),
+            "show": lambda c: commands.items_show(c, options.item),
+            "start": lambda c: commands.task_transition(c, options.item, "start", reason=None),
+            "done": lambda c: commands.task_transition(c, options.item, "done", reason=options.reason),
+            "edit": lambda c: commands.task_edit(
+                c,
+                options.item,
+                title=options.title,
+                bucket=options.bucket,
+                priority=options.priority,
+                reason=options.reason,
+            ),
+            "add": lambda c: commands.items_add(
+                c, options.title, kind=options.type, project_key=options.project, bucket=options.bucket
+            ),
+        }
+        return actions[action or ""]
+    if command == "hooks":
+        return lambda c: install.hooks(
+            c,
+            install=action == "install",
+            claude_code=options.claude_code,
+            codex=options.codex,
+            git=options.git,
+            scope=options.scope,
+            repo=options.repo,
+        )
+    return table[command]
+
+
+def main() -> int:
+    return run(sys.argv[1:])

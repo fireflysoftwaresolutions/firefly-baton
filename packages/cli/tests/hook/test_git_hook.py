@@ -1,0 +1,254 @@
+"""``baton git-hook``: pre-commit, pre-push and post-commit against foreign claims (R13, UC-10, EC-16)."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
+
+from baton_cli.credentials import CredentialStore
+from baton_cli.hook.git_hook import PUSH_BATCH, run
+from baton_cli.hook.origin import Login, remember_login
+from baton_cli.hook.secrets import device_item
+
+
+def _git(cwd: Path, *arguments: str) -> str:
+    return subprocess.run(["git", *arguments], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _answer(decision: str = "allow", text: str = "", **fields: Any) -> dict[str, Any]:
+    return {
+        "decision": decision,
+        "text": text,
+        "conflicts": [],
+        "options": [],
+        "granted": [],
+        "lost": [],
+        "notices": [],
+        "lessons": [],
+        "session": None,
+        "policy": None,
+        "coordinated": True,
+        **fields,
+    }
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "feat/refunds")
+    _git(root, "config", "remote.origin.url", "git@github.com:Acme/Payments.git")
+    (root / "src").mkdir()
+    (root / "src" / "users.py").write_text("a\n", encoding="utf-8")
+    (root / "old.py").write_text("old\n", encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-q", "-m", "initial")
+    return root
+
+
+@pytest.fixture
+def signed_in(server: FakeServer, sandbox: dict[str, str]) -> dict[str, str]:
+    remember_login(
+        Path(sandbox["BATON_DATA_DIR"]),
+        Login(origin=server.origin, organization_id="org_1", organization_slug="acme", device_id="dev_1"),
+    )
+    CredentialStore(sandbox).set(device_item(server.origin), "btn_dev_secret", expires_in=None)
+    return dict(sandbox)
+
+
+def _events(server: FakeServer, answer: dict[str, Any]) -> list[Recorded]:
+    seen: list[Recorded] = []
+
+    def handle(request: Recorded) -> Reply:
+        seen.append(request)
+        return Reply(200, answer)
+
+    server.routes[("POST", "/v1/git-events")] = handle
+    return seen
+
+
+def test_pre_commit_sends_staged_paths_with_both_sides_of_a_rename_and_deletions(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent = _events(server, _answer())
+    (repository / "lib").mkdir()
+    _git(repository, "mv", "src/users.py", "lib/users.py")
+    _git(repository, "rm", "-q", "old.py")
+    (repository / "new.py").write_text("n\n", encoding="utf-8")
+    _git(repository, "add", "new.py")
+
+    code = run("pre-commit", [], signed_in, cwd=str(repository))
+
+    assert code == 0
+    body = sent[0].body
+    assert body["event"] == "commit.intent"
+    assert sorted((entry["path"], entry["op"]) for entry in body["paths"]) == [
+        ("lib/users.py", "move_to"),
+        ("new.py", "create"),
+        ("old.py", "delete"),
+        ("src/users.py", "move_from"),
+    ]
+    assert body["repo"] == {
+        "remote": "github.com/acme/payments",
+        "branch": "feat/refunds",
+        "head": _git(repository, "rev-parse", "HEAD"),
+    }
+    assert body["batch"] == {"index": 0, "count": 1}
+    assert sent[0].headers["authorization"] == "Bearer btn_dev_secret"
+    assert capsys.readouterr().err == ""
+
+
+def test_a_foreign_exclusive_claim_stops_the_commit_in_enforce(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _events(server, _answer("deny", "baton: src/users.py is held by Ana; options: wait, request a handoff"))
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+
+    code = run("pre-commit", [], signed_in, cwd=str(repository))
+
+    assert code == 1
+    assert "src/users.py is held by Ana" in capsys.readouterr().err
+
+
+def test_advise_warns_and_lets_the_commit_through(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    _events(server, _answer("warn", "baton: Ana holds src/users.py (advise)"))
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+
+    assert run("pre-commit", [], signed_in, cwd=str(repository)) == 0
+    assert "Ana holds src/users.py" in capsys.readouterr().err
+
+
+def test_baton_unreachable_lets_the_commit_through_with_a_warning(
+    repository: Path, signed_in: dict[str, str], server: FakeServer, capsys: pytest.CaptureFixture[str]
+) -> None:
+    server.stop()
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+
+    assert run("pre-commit", [], signed_in, cwd=str(repository)) == 0
+    assert "baton unreachable: working uncoordinated" in capsys.readouterr().err
+
+
+def test_fail_closed_cached_for_the_repository_stops_the_commit_offline(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    policy = {
+        "version": 1,
+        "enforcement": "enforce",
+        "fail": "closed",
+        "auto_claim": True,
+        "kinds_needing_claims": ["path"],
+        "exempt_paths": [],
+        "shared_paths": [],
+        "path_case": "insensitive",
+        "fail_closed_contact": "ops@acme.example",
+        "cache_ttl_seconds": 300,
+    }
+    _events(server, _answer(policy=policy))
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+    run("pre-commit", [], signed_in, cwd=str(repository))
+    server.stop()
+
+    assert run("pre-commit", [], signed_in, cwd=str(repository)) == 1
+    assert "ops@acme.example" in capsys.readouterr().err
+
+
+def test_a_repository_bound_to_no_project_exits_at_once_next_time(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    sent = _events(server, _answer(coordinated=False))
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "add", "src/users.py")
+
+    run("pre-commit", [], signed_in, cwd=str(repository))
+    run("pre-commit", [], signed_in, cwd=str(repository))
+
+    assert len(sent) == 1
+
+
+def test_post_commit_records_the_commit_with_its_parents_and_never_blocks(
+    server: FakeServer, repository: Path, signed_in: dict[str, str]
+) -> None:
+    sent = _events(server, _answer("deny", "ignored after the fact"))
+    parent = _git(repository, "rev-parse", "HEAD")
+    (repository / "src" / "users.py").write_text("b\n", encoding="utf-8")
+    _git(repository, "commit", "-q", "-am", "change")
+
+    code = run("post-commit", [], signed_in, cwd=str(repository))
+
+    assert code == 0
+    body = sent[0].body
+    assert body["event"] == "commit.done"
+    assert body["paths"] == [{"path": "src/users.py", "op": "modify"}]
+    assert body["commit"]["sha"] == _git(repository, "rev-parse", "HEAD")
+    assert body["commit"]["parents"] == [parent]
+    assert body["commit"]["author_email_sha256"] == hashlib.sha256(b"dev@example.invalid").hexdigest()
+
+
+def test_pre_push_checks_the_paths_of_every_commit_the_remote_lacks(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
+) -> None:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repository, "remote", "add", "upstream", str(remote))
+    _git(repository, "push", "-q", "upstream", "feat/refunds")
+    for name in ("a.py", "b.py"):
+        (repository / name).write_text(name, encoding="utf-8")
+        _git(repository, "add", name)
+        _git(repository, "commit", "-q", "-m", name)
+    local = _git(repository, "rev-parse", "HEAD")
+    pushed = _git(repository, "rev-parse", "upstream/feat/refunds")
+    sent = _events(server, _answer())
+    line = f"refs/heads/feat/refunds {local} refs/heads/feat/refunds {pushed}\n"
+
+    code = run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=line)
+
+    assert code == 0
+    body = sent[0].body
+    assert body["event"] == "push.intent"
+    assert sorted(entry["path"] for entry in body["paths"]) == ["a.py", "b.py"]
+    assert len(body["push"]["commits"]) == 2
+    assert body["push"]["remote_ref"] == "refs/heads/feat/refunds"
+
+
+def test_a_very_large_push_is_sent_in_batches(
+    server: FakeServer, repository: Path, signed_in: dict[str, str], tmp_path: Path
+) -> None:
+    remote = tmp_path / "remote.git"
+    _git(tmp_path, "init", "-q", "--bare", str(remote))
+    _git(repository, "remote", "add", "upstream", str(remote))
+    _git(repository, "push", "-q", "upstream", "feat/refunds")
+    many = repository / "many"
+    many.mkdir()
+    for index in range(PUSH_BATCH + 5):
+        (many / f"{index}.txt").write_text("x", encoding="utf-8")
+    _git(repository, "add", "many")
+    _git(repository, "commit", "-q", "-m", "many")
+    sent = _events(server, _answer())
+    line = (
+        f"refs/heads/feat/refunds {_git(repository, 'rev-parse', 'HEAD')} refs/heads/feat/refunds "
+        f"{_git(repository, 'rev-parse', 'upstream/feat/refunds')}\n"
+    )
+
+    assert run("pre-push", ["upstream", str(remote)], signed_in, cwd=str(repository), stdin=line) == 0
+
+    assert [request.body["batch"] for request in sent] == [{"index": 0, "count": 2}, {"index": 1, "count": 2}]
+    assert sum(len(request.body["paths"]) for request in sent) == PUSH_BATCH + 5
+    assert all(len(request.body["paths"]) <= PUSH_BATCH for request in sent)
+
+
+def test_outside_a_repository_the_hook_does_nothing(
+    tmp_path: Path, signed_in: dict[str, str], server: FakeServer
+) -> None:
+    assert run("pre-commit", [], signed_in, cwd=str(tmp_path)) == 0
+    assert server.requests == []

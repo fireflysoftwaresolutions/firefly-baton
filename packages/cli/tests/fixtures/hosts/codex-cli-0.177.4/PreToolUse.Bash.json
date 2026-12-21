@@ -1,0 +1,14 @@
+{
+  "session_id": "00000000-0000-7000-8000-000000000005",
+  "turn_id": "00000000-0000-7000-8000-000000000006",
+  "transcript_path": "/Users/dev/.codex/sessions/2026/12/21/rollout-2026-12-21T13-18-53-00000000-0000-7000-8000-000000000005.jsonl",
+  "cwd": "/Users/dev/src/demo",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6-luna",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "ls"
+  },
+  "tool_use_id": "exec-00000000-0000-4000-8000-00000000000a"
+}

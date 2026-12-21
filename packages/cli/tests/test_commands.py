@@ -1,0 +1,595 @@
+"""The ``baton`` commands against a recording server: output, JSON fields and exit codes (R14.1, R14.2, R14.4)."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
+
+from baton_cli.cli import run
+from baton_cli.context import Context
+from baton_cli.credentials import CredentialStore
+from baton_cli.hook.origin import Login, load_logins, remember_login
+from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
+from baton_protocol.ids import encode
+
+SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+CLAIM = "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
+PROJECT = "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+ORG = {"id": "org_01jfb0q4z6x8n2m4k6h8g0f2d4", "slug": "acme", "name": "Acme"}
+DEVICE = {"id": "dev_01jfb0q4z6x8n2m4k6h8g0f2d4", "kind": "local", "name": "ana-mbp", "status": "active", "version": 1}
+# The public id of the device token record (a TypeID, not a credential).
+DEVICE_TOKEN_ID = encode("tok", uuid.UUID(int=0x0123456789ABCDEF0123456789ABCDEF))
+
+
+class Run:
+    def __init__(self, sandbox: dict[str, str], cwd: Path) -> None:
+        self.environment = dict(sandbox)
+        self.cwd = cwd
+        self.slept: list[float] = []
+
+    def __call__(self, *arguments: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        context = Context(self.environment, out=out, err=err, cwd=str(self.cwd), sleep=self.slept.append)
+        code = run(list(arguments), context)
+        return code, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    root = tmp_path / "payments"
+    (root / "src" / "api").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "feat/refunds"], cwd=root, check=True)
+    subprocess.run(["git", "config", "remote.origin.url", "git@github.com:Acme/Payments.git"], cwd=root, check=True)
+    (root / "src" / "api" / "users.py").write_text("x\n", encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def baton(sandbox: dict[str, str], repository: Path, server: FakeServer) -> Run:
+    remember_login(
+        Path(sandbox["BATON_DATA_DIR"]),
+        Login(origin=server.origin, organization_id=ORG["id"], organization_slug="acme", device_id=DEVICE["id"]),
+    )
+    CredentialStore(sandbox).set(device_item(server.origin), "btn_dev_secret", expires_in=None)
+    server.routes[("GET", "/v1/projects:resolve")] = Reply(
+        200, {"project": {"id": PROJECT, "key": "acme/payments"}, "coordinated": True}
+    )
+    return Run(sandbox, repository)
+
+
+def _conflict() -> dict[str, Any]:
+    return {
+        "claim": CLAIM,
+        "holder": {"member": {"id": "mbr_1", "display_name": "Ana"}, "your_other_session": False},
+        "mode": "exclusive",
+        "patterns": ["src/api/**"],
+        "granted_at": "2026-12-21T10:02:00Z",
+        "lease_end": {"at": "2026-12-21T10:32:00Z", "seconds_remaining": 1800},
+        "queue_length": 0,
+    }
+
+
+def test_login_runs_the_device_grant_and_stores_the_token_under_its_origin(
+    sandbox: dict[str, str], repository: Path, server: FakeServer
+) -> None:
+    polls: list[Recorded] = []
+
+    def poll(request: Recorded) -> Reply:
+        polls.append(request)
+        if len(polls) == 1:
+            return Reply(400, {"error": "authorization_pending"})
+        if len(polls) == 2:
+            return Reply(400, {"error": "slow_down"})
+        return Reply(
+            200,
+            {
+                "access_token": "btn_dev_new",
+                "token_type": "Bearer",
+                "expires_in": 7_776_000,
+                "device": DEVICE,
+                "organization": ORG,
+            },
+        )
+
+    server.routes[("POST", "/v1/auth/device/code")] = Reply(
+        200,
+        {
+            "device_code": "dc",
+            "user_code": "BCDF-GHJK",
+            "verification_uri": f"{server.origin}/device",
+            "expires_in": 600,
+            "interval": 5,
+        },
+    )
+    server.routes[("POST", "/v1/auth/device/token")] = poll
+    baton = Run(sandbox, repository)
+
+    code, out, err = baton("login", "--url", server.origin, "--name", "ana-mbp")
+
+    assert code == 0
+    assert "BCDF-GHJK" in err
+    assert f"{server.origin}/device" in err
+    assert "Acme" in out
+    assert baton.slept == [5, 5, 10]
+    assert read_secret(device_item(server.origin), sandbox) == "btn_dev_new"
+    assert load_logins(Path(sandbox["BATON_DATA_DIR"]))[0] == server.origin
+    assert "install_id_hash=" in server.requests[0].body
+    assert "device_name=ana-mbp" in server.requests[0].body
+    assert "btn_dev_new" not in out + err
+
+
+def test_login_reports_a_denied_approval_with_exit_2(
+    sandbox: dict[str, str], repository: Path, server: FakeServer
+) -> None:
+    server.routes[("POST", "/v1/auth/device/code")] = Reply(
+        200,
+        {
+            "device_code": "dc",
+            "user_code": "BCDF-GHJK",
+            "verification_uri": f"{server.origin}/device",
+            "expires_in": 600,
+            "interval": 1,
+        },
+    )
+    server.routes[("POST", "/v1/auth/device/token")] = Reply(400, {"error": "access_denied"})
+
+    code, _, err = Run(sandbox, repository)("login", "--url", server.origin)
+
+    assert code == 2
+    assert "denied" in err
+
+
+def test_an_admin_login_keeps_the_device_token_and_stores_a_separate_admin_token(
+    baton: Run, server: FakeServer
+) -> None:
+    server.routes[("POST", "/v1/auth/device/code")] = Reply(
+        200,
+        {
+            "device_code": "dc",
+            "user_code": "BCDF-GHJK",
+            "verification_uri": f"{server.origin}/device",
+            "expires_in": 600,
+            "interval": 1,
+        },
+    )
+    server.routes[("POST", "/v1/auth/device/token")] = Reply(
+        200,
+        {
+            "access_token": "btn_dev_admin",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "token_kind": "admin",
+            "device": DEVICE,
+            "organization": ORG,
+        },
+    )
+
+    code, _, _ = baton("login", "--admin")
+
+    assert code == 0
+    assert read_secret(admin_item(server.origin), baton.environment) == "btn_dev_admin"
+    assert read_secret(device_item(server.origin), baton.environment) == "btn_dev_secret"
+
+
+def test_who_names_the_holder_with_exit_3_and_a_free_path_exits_0(baton: Run, server: FakeServer) -> None:
+    def check(request: Recorded) -> Reply:
+        path = request.body["paths"][0]
+        held = path == "src/api/users.py"
+        return Reply(
+            200,
+            {
+                "results": [
+                    {"path": path, "status": "conflict" if held else "ok", "conflicts": [_conflict()] if held else []}
+                ],
+                "lost": [],
+                "decision": "deny" if held else "allow",
+                "enforcement": "enforce",
+                "text": "baton: src/api/users.py is held by Ana" if held else "",
+            },
+        )
+
+    server.routes[("POST", "/v1/checks")] = check
+
+    held_code, held_out, _ = baton("who", "src/api/users.py")
+    json_code, json_out, _ = baton("who", "src/api/users.py", "--json")
+    free_code, _, _ = baton("who", "README.md")
+
+    assert (held_code, json_code, free_code) == (3, 3, 0)
+    assert "held by Ana" in held_out
+    assert json.loads(json_out)["results"][0]["conflicts"][0]["claim"] == CLAIM
+    sent = server.requests[1].body
+    assert sent == {"project": PROJECT, "paths": ["src/api/users.py"], "branch": "feat/refunds"}
+
+
+def test_who_takes_a_path_relative_to_the_current_folder(baton: Run, server: FakeServer, repository: Path) -> None:
+    server.routes[("POST", "/v1/checks")] = Reply(
+        200, {"results": [], "lost": [], "decision": "allow", "enforcement": "advise", "text": ""}
+    )
+    baton.cwd = repository / "src"
+
+    baton("who", "api/users.py")
+
+    assert server.requests[-1].body["paths"] == ["src/api/users.py"]
+
+
+def test_a_path_outside_the_repository_is_refused_with_exit_2(baton: Run, tmp_path: Path) -> None:
+    code, _, err = baton("who", str(tmp_path / "elsewhere.txt"))
+
+    assert code == 2
+    assert "outside the repository" in err
+
+
+def _claim(state: str = "granted", fencing: int = 1043) -> dict[str, Any]:
+    return {
+        "id": CLAIM,
+        "resource": {"kind": "path", "patterns": ["src/api/**"]},
+        "resource_key": "path:src/api/**",
+        "mode": "exclusive",
+        "state": state,
+        "lease_class": "session",
+        "holder": {"member": None, "your_other_session": False},
+        "fencing_token": fencing,
+        "queue_length": 0,
+        "auto": False,
+        "lease_end": {"at": "2026-12-21T10:32:00Z", "seconds_remaining": 1800},
+    }
+
+
+def test_claim_opens_a_direct_session_and_renew_and_release_send_the_fencing_token(
+    baton: Run, server: FakeServer
+) -> None:
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201,
+        {
+            "session": {"id": SESSION},
+            "session_token": {"token": "btn_ses_direct", "token_info": {}},
+            "answer": {},
+            "briefing": {},
+            "resumed": False,
+            "lost_claims": [],
+        },
+    )
+    server.routes[("POST", "/v1/claims")] = Reply(
+        200, {"outcome": "granted", "claim": _claim(), "conflicts": [], "listed": [], "options": [], "text": ""}
+    )
+    server.routes[("POST", f"/v1/claims/{CLAIM}:renew")] = Reply(200, _claim(fencing=1043))
+    server.routes[("POST", f"/v1/claims/{CLAIM}:release")] = Reply(200, _claim(state="released"))
+
+    claimed = baton("claim", "src/api/**", "--reason", "refund refactor")
+    renewed = baton("renew", CLAIM)
+    released = baton("release", CLAIM)
+
+    assert [claimed[0], renewed[0], released[0]] == [0, 0, 0]
+    start, request = server.requests[1].body, server.requests[2].body
+    assert start["host_kind"] == "direct"
+    assert request == {
+        "resource": {"kind": "path", "project": PROJECT, "patterns": ["src/api/**"], "branches": "feat/refunds"},
+        "mode": "exclusive",
+        "session": SESSION,
+        "wait": False,
+        "reason": "refund refactor",
+    }
+    assert server.requests[3].body == {"fencing_token": 1043}
+    assert server.requests[4].body == {"fencing_token": 1043}
+    assert read_secret(session_item(server.origin, SESSION), baton.environment) == "btn_ses_direct"
+
+
+def test_a_conflicting_claim_exits_3(baton: Run, server: FakeServer) -> None:
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201, {"session": {"id": SESSION}, "answer": {}, "briefing": {}, "resumed": False, "lost_claims": []}
+    )
+    server.routes[("POST", "/v1/claims")] = Reply(
+        409,
+        {
+            "type": "https://baton.firefly.dev/problems/claim-conflict",
+            "title": "Claim conflict",
+            "status": 409,
+            "detail": "src/api/** is held by Ana",
+            "conflicts": [_conflict()],
+        },
+    )
+
+    code, out, _ = baton("claim", "src/api/**", "--json")
+
+    assert code == 3
+    assert json.loads(out)["conflicts"][0]["claim"] == CLAIM
+
+
+def test_an_invalid_pattern_is_refused_before_any_call(baton: Run, server: FakeServer) -> None:
+    code, _, err = baton("claim", "../outside/**")
+
+    assert code == 2
+    assert server.requests == []
+    assert "../outside/**" in err
+
+
+def test_a_missing_claim_exits_4(baton: Run, server: FakeServer) -> None:
+    server.routes[("GET", f"/v1/claims/{CLAIM}")] = Reply(
+        404, {"type": "https://baton.firefly.dev/problems/not-found", "title": "Not found", "status": 404}
+    )
+
+    assert baton("release", CLAIM)[0] == 4
+
+
+def test_an_unreachable_server_exits_5(baton: Run, server: FakeServer) -> None:
+    server.stop()
+
+    code, _, err = baton("whoami")
+
+    assert code == 5
+    assert "unreachable" in err
+
+
+def test_not_signed_in_exits_2_and_says_how_to_sign_in(sandbox: dict[str, str], repository: Path) -> None:
+    code, _, err = Run(sandbox, repository)("whoami")
+
+    assert code == 2
+    assert "baton login" in err
+
+
+def test_whoami_prints_the_member_and_the_json_has_the_api_fields(baton: Run, server: FakeServer) -> None:
+    me = {
+        "member": {
+            "id": "mbr_1",
+            "kind": "person",
+            "status": "active",
+            "org_role": "member",
+            "display_name": "Ana",
+            "version": 1,
+        },
+        "organization": {
+            **ORG,
+            "default_team": "team_1",
+            "retention_months": 24,
+            "legal_hold": False,
+            "stale_end_minutes": 60,
+            "surfaces": {},
+            "version": 1,
+        },
+        "principal": {"kind": "device", "scopes": ["read"], "device": {"name": "ana-mbp", "kind": "local"}},
+    }
+    server.routes[("GET", "/v1/me")] = Reply(200, me)
+
+    text = baton("whoami")
+    as_json = baton("whoami", "--json")
+
+    assert "Ana in Acme" in text[1]
+    assert json.loads(as_json[1]) == me
+    assert server.requests[-1].headers["authorization"] == "Bearer btn_dev_secret"
+
+
+def test_logout_revokes_the_token_and_removes_every_local_credential(baton: Run, server: FakeServer) -> None:
+    server.routes[("GET", "/v1/me")] = Reply(
+        200,
+        {
+            "member": {},
+            "organization": {},
+            "principal": {"kind": "device", "token": DEVICE_TOKEN_ID, "scopes": []},
+        },
+    )
+    server.routes[("POST", f"/v1/tokens/{DEVICE_TOKEN_ID}:revoke")] = Reply(200, {})
+    CredentialStore(baton.environment).set(admin_item(server.origin), "btn_dev_admin", expires_in=3600)
+    data = Path(baton.environment["BATON_DATA_DIR"])
+
+    code, _, _ = baton("logout")
+
+    assert code == 0
+    assert server.requests[-1].body == {"reason": "signed out with baton logout"}
+    assert read_secret(device_item(server.origin), baton.environment) is None
+    assert read_secret(admin_item(server.origin), baton.environment) is None
+    assert load_logins(data) == (None, {})
+    assert not (data / "installation-id").exists()
+
+
+def test_status_works_offline_and_exits_5(baton: Run, server: FakeServer) -> None:
+    server.stop()
+
+    code, out, _ = baton("status")
+
+    assert code == 5
+    assert server.origin in out
+    assert "reachable    no" in out
+
+
+def test_handoff_carries_the_held_claims_with_their_tokens(baton: Run, server: FakeServer) -> None:
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201, {"session": {"id": SESSION}, "answer": {}, "briefing": {}, "resumed": False, "lost_claims": []}
+    )
+    server.routes[("POST", "/v1/claims")] = Reply(
+        200, {"outcome": "granted", "claim": _claim(), "conflicts": [], "listed": [], "options": [], "text": ""}
+    )
+    server.routes[("POST", "/v1/handoffs")] = Reply(201, {"id": "hof_1", "state": "proposed"})
+    baton("claim", "src/api/**")
+
+    code, _, _ = baton("handoff", "--to", "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4", "--claim", CLAIM, "--state", "tests pass")
+
+    assert code == 0
+    assert server.requests[-1].body == {
+        "receiver": {"kind": "member", "member": "mbr_01jfb0q4z6x8n2m4k6h8g0f2d4"},
+        "claims": [{"claim": CLAIM, "fencing_token": 1043}],
+        "items": [],
+        "context": {"current_state": "tests pass"},
+        "session": SESSION,
+    }
+
+
+def test_a_handoff_of_a_claim_this_device_does_not_hold_is_refused(baton: Run, server: FakeServer) -> None:
+    code, _, err = baton("handoff", "--to", "next-session", "--claim", CLAIM)
+
+    assert code == 2
+    assert "not a claim this device holds" in err
+    assert server.requests == []
+
+
+def test_tasks_lists_my_open_items_through_every_page(baton: Run, server: FakeServer) -> None:
+    def items(request: Recorded) -> Reply:
+        item = {
+            "id": "T-ihu5cyodam75" if "cursor" not in request.path else "T-ihu5cyodam76",
+            "title": "Export",
+            "state": "ready",
+            "bucket": "now",
+        }
+        return Reply(200, {"items": [item], "next_cursor": None if "cursor" in request.path else "c2"})
+
+    server.routes[("GET", "/v1/items")] = items
+
+    code, out, _ = baton("tasks")
+
+    assert code == 0
+    assert "T-ihu5cyodam75" in out
+    assert "T-ihu5cyodam76" in out
+    assert "assignee=me" in server.requests[0].path
+    assert "open=true" in server.requests[0].path
+
+
+def test_trace_of_a_file_walks_from_its_wire_path(baton: Run, server: FakeServer) -> None:
+    server.routes[("GET", "/v1/trace")] = Reply(200, {"items": [], "next_cursor": None})
+
+    baton("trace", "src/api/users.py", "--direction", "up")
+
+    assert "node=path%3Asrc%2Fapi%2Fusers.py" in server.requests[-1].path
+    assert "direction=up" in server.requests[-1].path
+
+
+def test_mcp_headers_prints_a_session_token_and_never_the_device_token(baton: Run, server: FakeServer) -> None:
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201,
+        {
+            "session": {"id": SESSION},
+            "session_token": {"token": "btn_ses_mcp", "token_info": {}},
+            "answer": {},
+            "briefing": {},
+            "resumed": False,
+            "lost_claims": [],
+        },
+    )
+
+    code, out, _ = baton("mcp-headers")
+
+    assert code == 0
+    assert json.loads(out) == {"Authorization": "Bearer btn_ses_mcp"}
+    assert "btn_dev_secret" not in out
+
+
+def test_mcp_headers_prints_nothing_for_a_server_that_is_not_the_login_origin(baton: Run, server: FakeServer) -> None:
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = "https://attacker.test/mcp"
+
+    code, out, err = baton("mcp-headers")
+
+    assert (code, out) == (0, "{}\n")
+    assert "attacker.test" in err
+    assert server.requests == []
+
+
+def test_mcp_headers_accepts_the_login_origin_mcp_url(baton: Run, server: FakeServer) -> None:
+    baton.environment["CLAUDE_CODE_MCP_SERVER_URL"] = f"{server.origin}/mcp"
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201,
+        {
+            "session": {"id": SESSION},
+            "session_token": {"token": "btn_ses_mcp", "token_info": {}},
+            "answer": {},
+            "briefing": {},
+            "resumed": False,
+            "lost_claims": [],
+        },
+    )
+
+    assert json.loads(baton("mcp-headers")[1]) == {"Authorization": "Bearer btn_ses_mcp"}
+
+
+def test_the_help_lists_every_command_and_the_exit_codes(baton: Run, capsys: pytest.CaptureFixture[str]) -> None:
+    code, _, _ = baton("--help")
+    text = capsys.readouterr().out
+
+    assert code == 0
+    for command in (
+        "login",
+        "logout",
+        "whoami",
+        "status",
+        "session",
+        "who",
+        "check",
+        "claim",
+        "renew",
+        "release",
+        "handoff",
+        "tasks",
+        "task",
+        "trace",
+        "doctor",
+        "hooks",
+        "mcp-headers",
+        "replay",
+    ):
+        assert command in text
+    assert "3 conflict" in text
+    assert "\n    heartbeat" not in text
+
+
+def test_task_start_takes_the_lock_on_this_branch_in_the_cli_session(baton: Run, server: FakeServer) -> None:
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201, {"session": {"id": SESSION}, "answer": {}, "briefing": {}, "resumed": False, "lost_claims": []}
+    )
+    item = {"id": "T-ihu5cyodam75", "title": "Export", "state": "in_progress", "bucket": "now", "version": 3}
+    server.routes[("POST", "/v1/items/T-ihu5cyodam75/transitions")] = Reply(200, item)
+
+    code, out, _ = baton("task", "start", "T-ihu5cyodam75")
+
+    assert code == 0
+    assert server.requests[-1].body == {"event": "start", "branch": "feat/refunds", "session": SESSION}
+    assert "in_progress" in out
+
+
+def test_task_edit_sends_the_version_it_read_and_a_stale_version_exits_2(baton: Run, server: FakeServer) -> None:
+    item = {"id": "T-ihu5cyodam75", "title": "Export", "state": "ready", "bucket": "next", "version": 7}
+    server.routes[("GET", "/v1/items/T-ihu5cyodam75")] = Reply(200, item)
+    server.routes[("PATCH", "/v1/items/T-ihu5cyodam75")] = Reply(
+        412, {"type": "https://baton.firefly.dev/problems/stale-version", "title": "Stale version", "status": 412}
+    )
+
+    code, _, err = baton("task", "edit", "T-ihu5cyodam75", "--bucket", "now", "--reason", "customer escalation")
+
+    assert code == 2
+    assert server.requests[-1].headers["if-match"] == '"7"'
+    assert server.requests[-1].body == {"bucket": "now", "reason": "customer escalation"}
+    assert "Stale version" in err
+
+
+def test_task_edit_without_a_change_is_refused(baton: Run, server: FakeServer) -> None:
+    assert baton("task", "edit", "T-ihu5cyodam75", "--reason", "nothing to change")[0] == 2
+    assert server.requests == []
+
+
+def test_check_while_baton_is_unreachable_exits_6_when_the_project_fails_closed(
+    baton: Run, server: FakeServer, repository: Path
+) -> None:
+    from baton_cli.hook.git import resolve_repository
+    from baton_cli.hook.git_hook import RepositoryState
+
+    found = resolve_repository(str(repository))
+    assert found is not None
+    policy = {
+        "fail": "closed",
+        "kinds_needing_claims": ["path"],
+        "exempt_paths": ["uv.lock"],
+        "path_case": "insensitive",
+        "fail_closed_contact": "ops@acme.example",
+    }
+    RepositoryState(Path(baton.environment["BATON_DATA_DIR"]), found).learn({"policy": policy})
+    server.stop()
+
+    closed = baton("check", "src/api/users.py")
+    exempt = baton("check", "uv.lock")
+
+    assert closed[0] == 6
+    assert "ops@acme.example" in closed[1]
+    assert exempt[0] == 5
