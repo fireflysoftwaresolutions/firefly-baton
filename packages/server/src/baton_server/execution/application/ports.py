@@ -15,13 +15,14 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from baton_server.coordination.application.api import LockCause
 from baton_server.execution.domain.calibration import CalibrationSample
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, SessionState, StatusBlock
 from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import Principal
+from baton_server.shared.kernel.principal import Principal, ProjectRole
 
 # -- repositories ------------------------------------------------------------------------------------------------
 
@@ -232,6 +233,16 @@ class ClientEventLog(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class SourceRef:
+    """A source as a session's place shows it (``WorkPlace.source``)."""
+
+    id: uuid.UUID
+    kind: str
+    name: str
+    project_ids: frozenset[uuid.UUID]
+
+
+@dataclass(frozen=True, slots=True)
 class SessionProject:
     """The project a session works in, resolved from its repository remote and path (R2.2, R2.4)."""
 
@@ -257,6 +268,20 @@ class ProjectResolver(Protocol):
         """Every project the caller may see (team visibility and the token's project limit, C-SN-03)."""
         ...
 
+    async def source_refs(self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, SourceRef]:
+        """Sources as a session's place names them: kind, name and the projects their live bindings name."""
+        ...
+
+    async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        """The caller's role on a project it may see; ``None`` when it may not see it."""
+        ...
+
+    async def members_with_role(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, *, among: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """The active members among ``among`` whose role on the project is at least ``role`` (R54.1)."""
+        ...
+
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
         """404 when the caller may not see the project, 403 below contributor, 409 when it is archived."""
         ...
@@ -275,6 +300,20 @@ class IdentityGateway(Protocol):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, MemberSummary]: ...
     async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Agent]: ...
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The teams a member belongs to (a responsible moves work to their own team, R54.4)."""
+        ...
+
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+
+    async def service_account_names(
+        self, org_id: uuid.UUID, account_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, str]:
+        """The names of the integrating systems that agents work for (``AgentRef.service_account``, R46.6)."""
+        ...
+
     async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Device]: ...
     async def permit_history_read(
         self,
@@ -302,7 +341,18 @@ class CoordinationGateway(Protocol):
         attribution: Attribution,
         first_batch: Callable[[dt.datetime], Awaitable[None]] | None = None,
     ) -> tuple[int, int]: ...
-    async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int: ...
+    async def renew_locks_of_session(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str | None,
+        worked: Mapping[uuid.UUID, LockCause],
+        activity_items: Mapping[uuid.UUID, uuid.UUID],
+    ) -> int:
+        """P4 after a heartbeat or call: the holder's locks of the items the session works on (``LockCause``)."""
+        ...
+
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
@@ -343,6 +393,21 @@ class InboxGateway(Protocol):
     """A guided decision waits in its person's inbox (``InboxApi``, R37.3)."""
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None: ...
+
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_ids: Collection[uuid.UUID],
+        kind: str,
+        ref_type: str,
+        ref_id: str,
+        summary: str,
+        project_id: uuid.UUID | None,
+        exclude: uuid.UUID | None = None,
+    ) -> None:
+        """One inbox entry for each person (an assignment, a consulted or informed notice, R54.6)."""
+        ...
 
 
 class KnowledgeGateway(Protocol):

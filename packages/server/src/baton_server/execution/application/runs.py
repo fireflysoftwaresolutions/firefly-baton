@@ -14,6 +14,7 @@ from pyfly.container import service
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
+from baton_server.execution.application.assignments import AssigneeSpec, RoleChange, StepAssignments
 from baton_server.execution.application.ports import (
     ActivityRepository,
     DecisionRepository,
@@ -37,8 +38,9 @@ from baton_server.execution.domain.work import (
     Step,
 )
 from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.assignment import REASON_MAXIMUM, Actor, Assignment, HolderKind, Via, may_work_on
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -46,6 +48,9 @@ from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.kernel.versions import require_version
 
 NOTE_LIMIT = 2000
+ASSIGNED_TO_YOU = "baton: a run step was assigned to you"
+TAKEN_FROM_YOU = "baton: a run step you held is now someone else's"
+HANDS_CHANGED = "baton: a run step you follow changed hands"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,24 @@ class StepChanges:
     assignee_agent_id: uuid.UUID | Keep | None = KEEP
     assignee_lane_id: uuid.UUID | Keep | None = KEEP
     scope_patterns: tuple[str, ...] | Keep = KEEP
+
+    def responsible(self) -> AssigneeSpec | Keep | None:
+        """The deprecated assignee fields as one responsible: a lane, else an agent, else a member; fields given
+        only as null hand the step to nobody; none given keeps it."""
+        given = [
+            value
+            for value in (self.assignee_lane_id, self.assignee_agent_id, self.assignee_member_id)
+            if not isinstance(value, Keep)
+        ]
+        if not given:
+            return KEEP
+        if not isinstance(self.assignee_lane_id, Keep) and self.assignee_lane_id is not None:
+            return AssigneeSpec(lane_id=self.assignee_lane_id)
+        if not isinstance(self.assignee_agent_id, Keep) and self.assignee_agent_id is not None:
+            return AssigneeSpec(agent_id=self.assignee_agent_id)
+        if not isinstance(self.assignee_member_id, Keep) and self.assignee_member_id is not None:
+            return AssigneeSpec(member_id=self.assignee_member_id)
+        return None
 
 
 @service
@@ -74,7 +97,9 @@ class RunService:
         inbox: InboxGateway,
         journal: Journal,
         clock: DatabaseClock,
+        assignments: StepAssignments,
     ) -> None:
+        self._assignments = assignments
         self._sessions = sessions
         self._activities = activities
         self._runs = runs
@@ -263,6 +288,7 @@ class RunService:
 
     async def add_steps(self, principal: Principal, run_id: uuid.UUID, steps: Sequence[Step]) -> list[Step]:
         run = await self._owned_run(principal, run_id)
+        await self._initial_assignees(principal, run, steps)
         based_on = run.version
         events = run.add_steps(steps)
         await self._runs.save(run, based_on)
@@ -279,24 +305,117 @@ class RunService:
         base_version: int | None,
         why: str | None,
     ) -> tuple[ProgressRun, Step]:
-        run = await self._owned_run(principal, run_id)
+        """The run's owner changes a step's plan; the deprecated assignee fields change its responsible under the
+        assignment rule, as ``assignStep`` does (``why`` is its reason, R54.4, OQ-91)."""
+        run = await self.run(principal, run_id)
         step = run.step(step_id)
         require_version(step.version, base_version)
+        responsible = changes.responsible()
+        plan_changed = any(
+            not isinstance(value, Keep) for value in (changes.name, changes.estimate_minutes, changes.scope_patterns)
+        )
+        if plan_changed:
+            await self._owned_run(principal, run_id)
+        assignment = None
+        if not isinstance(responsible, Keep):
+            change = RoleChange(responsible=responsible, reason=why, via=Via.UPDATE)
+            assignment = await self._assignments.decide(principal, run, step, change)
         based_on = run.version
         events = run.update_step(
             step_id,
             name=changes.name,
             estimate_minutes=changes.estimate_minutes,
-            assignee_member_id=changes.assignee_member_id,
-            assignee_agent_id=changes.assignee_agent_id,
-            assignee_lane_id=changes.assignee_lane_id,
             scope_patterns=changes.scope_patterns,
-            reason=TextField("reason", why, principal.member_id) if why and why.strip() else None,
         )
+        if assignment is not None and assignment.changed:
+            events += run.assign_step(step_id, assignment, reason=await self._reason(principal, assignment))
         if events:
             await self._runs.save(run, based_on)
             await self._record(principal, run.project_id, events)
+            if assignment is not None:
+                await self._tell(principal, run, step, assignment)
         return run, step
+
+    async def assign_step(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        change: RoleChange,
+        *,
+        base_version: int | None,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+    ) -> tuple[ProgressRun, Step, Assignment]:
+        """``assignStep``: any RACI role of one step under the assignment rule (R54.4, R28.12, R46.7)."""
+        run = await self.run(principal, run_id)
+        step = run.step(step_id)
+        if base_version is not None:
+            require_version(step.version, base_version)
+        assignment = await self._assignments.decide(
+            principal, run, step, change, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat
+        )
+        if not assignment.changed:
+            return run, step, assignment
+        based_on = run.version
+        events = run.assign_step(step_id, assignment, reason=await self._reason(principal, assignment))
+        await self._runs.save(run, based_on)
+        await self._record(principal, run.project_id, events)
+        await self._tell(principal, run, step, assignment)
+        return run, step, assignment
+
+    async def _reason(self, principal: Principal, assignment: Assignment) -> TextField | None:
+        if assignment.reason is None:
+            return None
+        return await self._text(principal, "reason", assignment.reason, REASON_MAXIMUM)
+
+    async def _initial_assignees(self, principal: Principal, run: ProgressRun, steps: Sequence[Step]) -> None:
+        """A new step's responsible follows the rule too: the holder may work in the run's project, an agent with
+        its person (R54.1); setting one where there was none needs no reason."""
+        for step in steps:
+            responsible = StepChanges(
+                assignee_member_id=step.assignee_member_id,
+                assignee_agent_id=step.assignee_agent_id,
+                assignee_lane_id=step.assignee_lane_id,
+            ).responsible()
+            if isinstance(responsible, Keep) or responsible is None:
+                continue
+            empty = Step(step.id, 0, step.name, accountable_member_id=step.accountable_member_id)
+            assignment = await self._assignments.decide(principal, run, empty, RoleChange(responsible=responsible))
+            step.hold(assignment.responsible)
+
+    async def _tell(self, principal: Principal, run: ProgressRun, step: Step, assignment: Assignment) -> None:
+        """R54.6: the new responsible (each member of a team), the previous one, the accountable and the informed
+        people are told; an agent's person gets its entry, and nobody is told of their own change."""
+        ref = encode("stp", step.id)
+        acting = principal.member_id
+
+        async def notify(members: set[uuid.UUID], summary: str) -> None:
+            await self._inbox.notify(
+                run.org_id,
+                member_ids=sorted(members - {acting} if acting is not None else members),
+                kind="assignment",
+                ref_type="step",
+                ref_id=ref,
+                summary=summary,
+                project_id=run.project_id,
+            )
+
+        if not assignment.responsible_changed:
+            return
+        new, old = assignment.responsible, assignment.previous_responsible
+        receivers: set[uuid.UUID] = set()
+        if new is not None and new.kind is HolderKind.TEAM and new.team_id is not None:
+            receivers |= set(await self._assignments.team_members(run.org_id, new.team_id))
+        elif new is not None and new.member_id is not None:
+            receivers.add(new.member_id)
+        await notify(receivers, ASSIGNED_TO_YOU)
+        if old is not None and old.member_id is not None and old.member_id not in receivers:
+            await notify({old.member_id}, TAKEN_FROM_YOU)
+        followers = {assignment.accountable} if assignment.accountable is not None else set[uuid.UUID]()
+        followers |= {h.member_id for h in assignment.informed if h.kind is HolderKind.PERSON and h.member_id}
+        held = receivers | ({old.member_id} if old is not None and old.member_id else set[uuid.UUID]())
+        await notify(followers - held, HANDS_CHANGED)
 
     async def transition_step(
         self,
@@ -322,6 +441,13 @@ class RunService:
             and principal.session_id != run.session_id
         ):
             raise Forbidden("Only the step's assignee or the run's owner moves the step.")
+        own_run = principal.session_id is not None and principal.session_id == run.session_id
+        if not own_run and not may_work_on(Actor.of(principal), step.responsible):
+            raise PersonRequired(
+                "An agent moves the steps of its own run and of its person's work; your person moves this one.",
+                console_path=f"/runs/{encode('run', run.id)}",
+                command=f"baton step start|close {encode('stp', step.id)}",
+            )
         if base_version is not None:
             require_version(step.version, base_version)
         based_on = run.version

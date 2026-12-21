@@ -35,6 +35,8 @@ from baton_server.execution.adapters.web.models import (
     ActivityStartBody,
     ActivityTransitionBody,
     ApprovalCreateBody,
+    AssigneeWriteBody,
+    AssignmentChangeBody,
     DecideBody,
     DecisionCreateBody,
     HeartbeatBody,
@@ -53,11 +55,14 @@ from baton_server.execution.adapters.web.models import (
     StepTransitionBody,
     StepUpdateBody,
     WithdrawBody,
+    WorkPlaceBody,
 )
+from baton_server.execution.application.assignments import AssigneeSpec, RoleChange
 from baton_server.execution.application.commands import (
     AckRunMessage,
     AddSteps,
     ApproveStep,
+    AssignStep,
     CarryRun,
     CreateDecision,
     Decide,
@@ -92,8 +97,9 @@ from baton_server.execution.application.commands import (
 )
 from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.application.sessions import SessionQuery
-from baton_server.execution.domain.sessions import EndReason, LaneOutcome, SessionState
+from baton_server.execution.domain.sessions import EndReason, LaneOutcome, PartKind, SessionState, WorkPlace
 from baton_server.execution.domain.work import KEEP, RunMode, Step
+from baton_server.shared.kernel.assignment import UNCHANGED, Unchanged
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
@@ -115,6 +121,52 @@ CLAIMS = "hasPermission('scope:claims')"
 WORK = "hasPermission('scope:work')"
 LEDGER = "hasPermission('scope:ledger')"
 INBOX = "hasPermission('scope:inbox')"
+
+
+def work_place(body: WorkPlaceBody | None, pointer: str = "/place") -> WorkPlace | None:
+    """A ``WorkPlaceWrite``: the source decoded with its pointer, the part as the domain checks it."""
+    if body is None:
+        return None
+    part = body.part
+    return WorkPlace(
+        source_id=body_id(body.source, "src", f"{pointer}/source"),
+        part_kind=PartKind(part.kind) if part is not None else None,
+        part_label=part.label if part is not None else None,
+    )
+
+
+def assignee_spec(body: AssigneeWriteBody, pointer: str) -> AssigneeSpec:
+    """One holder of an ``AssigneeWrite``, each id decoded with its pointer (a wrong prefix is 422)."""
+    return AssigneeSpec(
+        member_id=body_id(body.member, "mbr", f"{pointer}/member"),
+        team_id=body_id(body.team, "team", f"{pointer}/team"),
+        agent_id=body_id(body.agent, "agt", f"{pointer}/agent"),
+        lane_id=body_id(body.lane, "lan", f"{pointer}/lane"),
+    )
+
+
+def role_change(body: AssignmentChangeBody) -> RoleChange:
+    """An ``AssignmentChange`` body as the rule's request: a role absent from the body stays as it is."""
+    given = body.model_fields_set
+    responsible: AssigneeSpec | Unchanged | None = UNCHANGED
+    if "responsible" in given:
+        responsible = assignee_spec(body.responsible, "/responsible") if body.responsible is not None else None
+    accountable: uuid.UUID | Unchanged | None = UNCHANGED
+    if "accountable" in given:
+        accountable = body_id(body.accountable, "mbr", "/accountable")
+
+    def specs(values: list[AssigneeWriteBody], pointer: str) -> tuple[AssigneeSpec, ...]:
+        return tuple(assignee_spec(value, f"{pointer}/{index}") for index, value in enumerate(values))
+
+    return RoleChange(
+        responsible=responsible,
+        accountable=accountable,
+        consulted_add=specs(body.consulted_add, "/consulted_add"),
+        consulted_remove=specs(body.consulted_remove, "/consulted_remove"),
+        informed_add=specs(body.informed_add, "/informed_add"),
+        informed_remove=specs(body.informed_remove, "/informed_remove"),
+        reason=body.reason,
+    )
 
 
 def _created(body: Any) -> Answer:
@@ -213,6 +265,7 @@ class ExecutionController:
             activity=body.activity,
             branch=body.branch,
             turn_started_at=_time(body.turn_started_at, "/turn_started_at"),
+            place=work_place(body.place),
         )
         return json_answer(await self._commands.send(command))
 
@@ -301,7 +354,12 @@ class ExecutionController:
         project_id = body_id(body.project, "prj", "/project")
         assert project_id is not None  # noqa: S101 - the body requires it
         command = WriteSessionLogLine(
-            current_principal(), project_id, body.outcome, branch=body.branch, commits=tuple(body.commits)
+            current_principal(),
+            project_id,
+            body.outcome,
+            branch=body.branch,
+            commits=tuple(body.commits),
+            place=work_place(body.place),
         )
         return await self._gateway.send(request, command, _created)
 
@@ -465,6 +523,25 @@ class ExecutionController:
             why=body.why,
         )
         return await self._gateway.send(request, command, _versioned)
+
+    @post_mapping("/runs/{run_id}/steps/{step_id}:assign")
+    @pre_authorize(WORK)
+    async def assign_step(
+        self,
+        request: Request,
+        run_id: PathVar[str],
+        step_id: PathVar[str],
+        body: Valid[Body[AssignmentChangeBody]],
+        if_match: Header[str | None] = None,
+    ) -> Response:
+        command = AssignStep(
+            current_principal(),
+            path_id(run_id, "run", "run"),
+            path_id(step_id, "stp", "step"),
+            role_change(body),
+            base_version=based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, lambda result: Answer(result, 200))
 
     @post_mapping("/runs/{run_id}/steps/{step_id}/transitions")
     @pre_authorize(WORK)

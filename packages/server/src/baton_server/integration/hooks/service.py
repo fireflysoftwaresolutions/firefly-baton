@@ -12,7 +12,7 @@ import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from pyfly.container import component, service
 
@@ -30,7 +30,15 @@ from baton_server.coordination.application.api import (
     LostToken,
     PathAnswer,
 )
-from baton_server.execution.application.api import EndReason, LaneOutcome, Session, SessionService, SessionStartRequest
+from baton_server.execution.application.api import (
+    EndReason,
+    LaneOutcome,
+    PartKind,
+    Session,
+    SessionService,
+    SessionStartRequest,
+    WorkPlace,
+)
 from baton_server.execution.application.ports import (
     ClientEventLog,
     IdentityGateway,
@@ -144,6 +152,21 @@ def start_request(event: Mapping[str, Any]) -> SessionStartRequest:
         branch=short(repo.get("branch"), 255),
         source=short(event.get("source"), 20),
         hooks_state="active" if event.get("hooks") == "active" else "none",
+        place=place_of(event.get("place")),
+    )
+
+
+def place_of(place: object) -> WorkPlace | None:
+    """``SessionStartRequest.place`` (a ``WorkPlaceWrite``) as the domain's place; the body model checked its shape."""
+    if not isinstance(place, Mapping):
+        return None
+    fields = cast("Mapping[str, Any]", place)
+    source, part = fields.get("source"), fields.get("part")
+    part_fields = cast("Mapping[str, Any]", part) if isinstance(part, Mapping) else None
+    return WorkPlace(
+        source_id=decode(source, "src") if isinstance(source, str) else None,
+        part_kind=PartKind(part_fields["kind"]) if part_fields is not None else None,
+        part_label=str(part_fields["label"]) if part_fields is not None else None,
     )
 
 

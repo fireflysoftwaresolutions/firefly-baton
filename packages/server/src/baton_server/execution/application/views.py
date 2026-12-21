@@ -27,12 +27,14 @@ from baton_server.execution.application.ports import (
     ProjectResolver,
     RunRepository,
     SessionRepository,
+    SourceRef,
     StatusRepository,
 )
 from baton_server.execution.domain.calibration import Calibration
-from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
+from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock, WorkPlace
 from baton_server.execution.domain.work import Activity, Decision, ProgressRun, RunMessage, Step
 from baton_server.identity.application.api import Agent, Device, MemberSummary
+from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
@@ -63,6 +65,38 @@ class Names:
     agents: Mapping[uuid.UUID, Agent] = field(default_factory=dict[uuid.UUID, Agent])
     devices: Mapping[uuid.UUID, Device] = field(default_factory=dict[uuid.UUID, Device])
     projects: Mapping[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
+    service_accounts: Mapping[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
+    teams: Mapping[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
+    sources: Mapping[uuid.UUID, SourceRef] = field(default_factory=dict[uuid.UUID, SourceRef])
+
+    def place(self, place: WorkPlace | None) -> dict[str, Any] | None:
+        """``WorkPlace``: the source with its kind and name, and the part as people read it (ADR 0044)."""
+        if place is None:
+            return None
+        source = self.sources.get(place.source_id) if place.source_id is not None else None
+        return {
+            "source": {"id": encode("src", source.id), "kind": source.kind, "name": source.name}
+            if source is not None
+            else None,
+            "part": {"kind": place.part_kind.value, "label": place.part_label}
+            if place.part_kind is not None and place.part_label is not None
+            else None,
+        }
+
+    def team(self, team_id: uuid.UUID | None) -> dict[str, Any] | None:
+        if team_id is None:
+            return None
+        return {"id": encode("team", team_id), "name": self.teams.get(team_id, "former team")}
+
+    def holder(self, holder: Holder) -> dict[str, Any]:
+        """``AssigneeRef``: the person first, also for an agent or a lane (R46.5)."""
+        return {
+            "kind": holder.kind.value,
+            "member": self.member(holder.member_id),
+            "team": self.team(holder.team_id),
+            "agent": self.agent(holder.agent_id),
+            "lane": {"id": encode("lan", holder.lane_id), "label": ""} if holder.lane_id is not None else None,
+        }
 
     def member(self, member_id: uuid.UUID | None) -> dict[str, Any] | None:
         if member_id is None:
@@ -75,13 +109,21 @@ class Names:
         }
 
     def agent(self, agent_id: uuid.UUID | None, host_kind: str = "unknown") -> dict[str, Any] | None:
+        """``AgentRef`` with the agent's person first, or its integrating system (R46.5, R46.6)."""
         if agent_id is None:
             return None
         found = self.agents.get(agent_id)
+        account = found.service_account_id if found is not None else None
         return {
             "id": encode("agt", agent_id),
             "host_kind": found.host_kind if found is not None else host_kind,
             "label": found.label if found is not None else "",
+            "member": self.member(found.member_id) if found is not None else None,
+            "service_account": (
+                {"id": encode("sva", account), "name": self.service_accounts.get(account, "service account")}
+                if account is not None
+                else None
+            ),
         }
 
     def device(self, device_id: uuid.UUID | None) -> dict[str, Any]:
@@ -155,17 +197,25 @@ class Representations:
         agents: Iterable[uuid.UUID | None] = (),
         devices: Iterable[uuid.UUID | None] = (),
         projects: Iterable[uuid.UUID | None] = (),
+        teams: Iterable[uuid.UUID | None] = (),
+        sources: Iterable[uuid.UUID | None] = (),
     ) -> Names:
         def known(values: Iterable[uuid.UUID | None]) -> set[uuid.UUID]:
             return {value for value in values if value is not None}
 
         wanted_members, wanted_agents = known(members), known(agents)
         wanted_devices, wanted_projects = known(devices), known(projects)
+        found_agents = await self._identity.agents(org_id, wanted_agents) if wanted_agents else {}
+        wanted_members |= {agent.member_id for agent in found_agents.values() if agent.member_id is not None}
+        accounts = {a.service_account_id for a in found_agents.values() if a.service_account_id is not None}
         return Names(
             await self._identity.members(org_id, wanted_members) if wanted_members else {},
-            await self._identity.agents(org_id, wanted_agents) if wanted_agents else {},
+            found_agents,
             await self._identity.devices(org_id, wanted_devices) if wanted_devices else {},
             await self._projects.keys(org_id, wanted_projects) if wanted_projects else {},
+            await self._identity.service_account_names(org_id, accounts) if accounts else {},
+            await self._identity.team_names(org_id, known(teams)) if known(teams) else {},
+            await self._projects.source_refs(org_id, known(sources)) if known(sources) else {},
         )
 
     # -- sessions ----------------------------------------------------------------------------------------------------
@@ -191,6 +241,7 @@ class Representations:
             agents=[s.agent_id for s in sessions],
             devices=[s.device_id for s in sessions],
             projects=[s.project_id for s in sessions],
+            sources=[s.place.source_id for s in sessions if s.place is not None],
         )
         return [session_body(session, names, extras, now) for session in sessions]
 
@@ -249,6 +300,7 @@ class Representations:
             members=[line.member_id for line in lines],
             agents=[line.agent_id for line in lines],
             devices=[line.device_id for line in lines],
+            sources=[line.place.source_id for line in lines if line.place is not None],
         )
         return [
             log_line_body(line, names, sessions.get(line.session_id) if line.session_id else None) for line in lines
@@ -265,31 +317,22 @@ class Representations:
         waiting: Mapping[uuid.UUID, int],
         ratio: Mapping[uuid.UUID, float | None],
     ) -> list[dict[str, Any]]:
+        every = [step for run in runs for step in run.steps]
+        members, agents, teams = _named_by(every)
         names = await self.names(
             org_id,
-            members=[run.owner_member_id for run in runs]
-            + [step.assignee_member_id for run in runs for step in run.steps]
-            + [run.goal.author_member_id for run in runs]
-            + [
-                step.evidence.text.author_member_id
-                for run in runs
-                for step in run.steps
-                if step.evidence and step.evidence.text
-            ],
-            agents=[step.assignee_agent_id for run in runs for step in run.steps],
+            members=[run.owner_member_id for run in runs] + [run.goal.author_member_id for run in runs] + members,
+            agents=agents,
+            teams=teams,
         )
         return [run_body(run, names, now, waiting.get(run.id, 0), ratio.get(run.id)) for run in runs]
 
     async def steps(
         self, org_id: uuid.UUID, run: ProgressRun, steps: Sequence[Step], now: dt.datetime
     ) -> list[dict[str, Any]]:
-        names = await self.names(
-            org_id,
-            members=[step.assignee_member_id for step in steps]
-            + [step.evidence.text.author_member_id for step in steps if step.evidence and step.evidence.text],
-            agents=[step.assignee_agent_id for step in steps],
-        )
-        return [step_body(step, names, now) for step in steps]
+        members, agents, teams = _named_by(steps)
+        names = await self.names(org_id, members=[run.owner_member_id, *members], agents=agents, teams=teams)
+        return [step_body(step, names, now, accountable=run.accountable_of(step)) for step in steps]
 
     async def decisions(self, org_id: uuid.UUID, decisions: Sequence[Decision]) -> list[dict[str, Any]]:
         names = await self.names(
@@ -326,9 +369,10 @@ class Representations:
 
 
 def session_ref(session: Session) -> dict[str, Any]:
-    """The contract's ``SessionRef``."""
+    """The contract's ``SessionRef``, with the surface it runs on (R46.5)."""
     return {
         "id": encode("ses", session.id),
+        "surface": session.surface_name(),
         "host_kind": session.host_kind,
         "started_at": format_time(session.started_at),
         "state": session.state.value,
@@ -393,6 +437,7 @@ def session_body(session: Session, names: Names, extras: SessionExtras, now: dt.
         "liveness": session.liveness.value,
         "enforcement_cap": session.enforcement_cap,
         "trust": session.trust.value,
+        "place": names.place(session.place),
         "branch": session.branch,
         "state": session.state.value,
         "started_at": format_time(session.started_at),
@@ -417,6 +462,11 @@ def heartbeat_body(session: Session, pending_notices: int, now: dt.datetime) -> 
     }
 
 
+def _sessionless_surface(trust: TrustLevel) -> str | None:
+    """A write without a session was made in the console or with the device CLI (R46.5)."""
+    return {TrustLevel.CONSOLE: "console", TrustLevel.DEVICE_CLI: "cli"}.get(trust)
+
+
 def attribution_body(
     names: Names,
     *,
@@ -428,6 +478,7 @@ def attribution_body(
 ) -> dict[str, Any]:
     """The contract's ``Attribution`` of a record a session (or a person) wrote."""
     return {
+        "surface": session.surface_name() if session is not None else _sessionless_surface(trust),
         "member": names.member(member_id),
         "agent": names.agent(session.agent_id, session.host_kind) if session is not None else None,
         "device": names.device(session.device_id) if session is not None else None,
@@ -459,6 +510,7 @@ def log_line_body(line: SessionLogLine, names: Names, session: Session | None) -
         "project": encode("prj", line.project_id),
         "session": _id("ses", line.session_id),
         "attribution": attribution,
+        "place": names.place(line.place),
         "branch": line.branch,
         "outcome": names.text(line.outcome, 500),
         "commits": list(line.commits),
@@ -467,9 +519,26 @@ def log_line_body(line: SessionLogLine, names: Names, session: Session | None) -
     }
 
 
-def step_body(step: Step, names: Names, now: dt.datetime) -> dict[str, Any]:
-    assigned = step.assignee_member_id or step.assignee_agent_id or step.assignee_lane_id
+def _named_by(steps: Sequence[Step]) -> tuple[list[uuid.UUID | None], list[uuid.UUID | None], list[uuid.UUID | None]]:
+    """The members, agents and teams a batch of step bodies names: holders of every role and evidence authors."""
+    holders = [holder for step in steps for holder in (*step.consulted, *step.informed)]
+    members = [step.assignee_member_id for step in steps] + [step.accountable_member_id for step in steps]
+    members += [holder.member_id for holder in holders]
+    members += [step.evidence.text.author_member_id for step in steps if step.evidence and step.evidence.text]
+    agents = [step.assignee_agent_id for step in steps] + [holder.agent_id for holder in holders]
+    teams = [step.assignee_team_id for step in steps] + [holder.team_id for holder in holders]
+    return members, agents, teams
+
+
+def step_body(step: Step, names: Names, now: dt.datetime, *, accountable: uuid.UUID | None) -> dict[str, Any]:
+    """The contract's ``Step`` with its RACI roles (R28.10, R28.11): the responsible as ``assignee`` with its kind,
+    one accountable person, the consulted and the informed in a stable order."""
+    responsible = step.responsible
     evidence = step.evidence
+
+    def ordered(holders: frozenset[Holder]) -> list[dict[str, Any]]:
+        return [names.holder(holder) for holder in sorted(holders, key=lambda h: (h.kind.value, str(h.id)))]
+
     return {
         "id": encode("stp", step.id),
         "number": step.number,
@@ -478,12 +547,17 @@ def step_body(step: Step, names: Names, now: dt.datetime) -> dict[str, Any]:
         "estimate_minutes": step.estimate_minutes,
         "state": step.state.value,
         "assignee": {
+            "kind": responsible.kind.value,
+            "team": names.team(step.assignee_team_id),
             "member": names.member(step.assignee_member_id),
             "agent": names.agent(step.assignee_agent_id),
             "lane": _id("lan", step.assignee_lane_id),
         }
-        if assigned is not None
+        if responsible is not None
         else None,
+        "accountable": names.member(accountable),
+        "consulted": ordered(step.consulted),
+        "informed": ordered(step.informed),
         "scope_patterns": list(step.scope_patterns),
         "depends_on": list(step.depends_on),
         "evidence": {
@@ -524,7 +598,7 @@ def run_body(run: ProgressRun, names: Names, now: dt.datetime, waiting: int, rat
         "kind_of_work": run.kind_of_work,
         "estimate_minutes": run.estimate_minutes,
         "state": run.state.value,
-        "steps": [step_body(step, names, now) for step in run.steps],
+        "steps": [step_body(step, names, now, accountable=run.accountable_of(step)) for step in run.steps],
         "decisions_waiting": waiting,
         "approvals_missing": [encode("stp", step_id) for step_id in run.missing_approvals()],
         "headline": run.headline(),

@@ -18,7 +18,7 @@ from pyfly.data.transaction import after_commit
 from baton_protocol.ids import encode
 from baton_protocol.paths import InvalidPatternError, parse_pattern
 from baton_protocol.problems import ProblemType
-from baton_server.coordination.application.api import Adoption
+from baton_server.coordination.application.api import Adoption, LockCause
 from baton_server.execution.application.handoff_reactions import ParkedClaimAdoption
 from baton_server.execution.application.ports import (
     ActivityRepository,
@@ -33,6 +33,7 @@ from baton_server.execution.application.ports import (
     SessionLogRepository,
     SessionProject,
     SessionRepository,
+    SourceRef,
     StatusRepository,
 )
 from baton_server.execution.domain.sessions import (
@@ -47,8 +48,9 @@ from baton_server.execution.domain.sessions import (
     SessionState,
     SessionTimers,
     StatusBlock,
+    WorkPlace,
 )
-from baton_server.execution.domain.work import Notice
+from baton_server.execution.domain.work import ActivityState, Notice, StepState
 from baton_server.identity.application.api import ConsoleSessionStarter, HistoryOperation, TokenSecret
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
@@ -80,6 +82,7 @@ class SessionStartRequest:
     source: str | None = None
     hooks_state: str = "unknown"
     forked_from: uuid.UUID | None = None
+    place: WorkPlace | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +185,7 @@ class SessionService(ConsoleSessionStarter):
             raise Forbidden("The claims scope is required.", slug=ProblemType.INSUFFICIENT_SCOPE)
         now = await self._clock.now()
         project = await self._projects.resolve(principal, request.remote, request.path) if request.remote else None
+        place, project = await self._place(principal, request.place, project)
         if request.host_session_id is not None:
             existing = await self._sessions.find_live(
                 principal.org_id, principal.device_id, request.host_kind, request.host_session_id
@@ -219,6 +223,7 @@ class SessionService(ConsoleSessionStarter):
             enforcement_cap=cap,
             branch=request.branch,
             forked_from=request.forked_from,
+            place=place,
         )
 
         async def write() -> None:
@@ -230,6 +235,46 @@ class SessionService(ConsoleSessionStarter):
             await self._adopt_after_commit(session, tell=False)
         token = await self._issue(principal, session)
         return StartedSession(session, token, False, project, adoption)
+
+    async def _place(
+        self, principal: Principal, place: WorkPlace | None, project: SessionProject | None
+    ) -> tuple[WorkPlace | None, SessionProject | None]:
+        """A session's place names a source of its project (ADR 0044 decision 11). A session that found no project
+        from a repository remote works in the one visible project its place's source is bound to, if there is one."""
+        if place is None or place.source_id is None:
+            return place, project
+        ref = await self._source(principal, place.source_id)
+        if project is not None:
+            if project.project_id not in ref.project_ids:
+                raise ValidationFailed(
+                    "The place's source is not a source of the session's project.",
+                    errors=[("/place/source", "not bound to the project")],
+                )
+            return place, project
+        visible = ref.project_ids & await self._projects.visible(principal)
+        if len(visible) != 1:
+            return place, None
+        (project_id,) = visible
+        keys = await self._projects.keys(principal.org_id, [project_id])
+        lease_time = await self._projects.lease_time(principal.org_id, project_id)
+        return place, SessionProject(project_id, ref.id, keys.get(project_id, ""), lease_time)
+
+    async def _place_in(self, principal: Principal, place: WorkPlace, project_id: uuid.UUID | None) -> WorkPlace:
+        """A place written later (a heartbeat, a log line) names a source of the project it is written in."""
+        if place.source_id is not None:
+            ref = await self._source(principal, place.source_id)
+            if project_id is not None and project_id not in ref.project_ids:
+                raise ValidationFailed(
+                    "The place's source is not a source of this project.",
+                    errors=[("/place/source", "not bound to the project")],
+                )
+        return place
+
+    async def _source(self, principal: Principal, source_id: uuid.UUID) -> SourceRef:
+        ref = (await self._projects.source_refs(principal.org_id, [source_id])).get(source_id)
+        if ref is None or not ref.project_ids & await self._projects.visible(principal):
+            raise ValidationFailed("No such source.", errors=[("/place/source", "unknown source")])
+        return ref
 
     async def _written(self, session: Session, write: Callable[[], Awaitable[None]]) -> Adoption | None:
         """Write the session row, after the park key and the parked claims' scope locks when the session adopts
@@ -251,6 +296,9 @@ class SessionService(ConsoleSessionStarter):
         events = session.resume(now=now, lease_time=lease_time, source=request.source or "resume")
         if request.branch:
             events.extend(session.change_branch(request.branch))
+        if request.place is not None:
+            place, _ = await self._place(principal, request.place, project)
+            events.extend(session.change_place(place or WorkPlace()))
 
         async def write() -> None:
             await self._sessions.save(session)
@@ -425,6 +473,7 @@ class SessionService(ConsoleSessionStarter):
         activity: bool,
         branch: str | None = None,
         turn_started_at: dt.datetime | None = None,
+        place: WorkPlace | None = None,
     ) -> Session:
         """P4: one update of the session row; no scope lock, no claim row, no journal entry for the beat itself
         (a state change it causes is journaled)."""
@@ -437,6 +486,9 @@ class SessionService(ConsoleSessionStarter):
         events = session.heartbeat(now=now, activity=activity, lease_time=lease_time, turn_started_at=turn_started_at)
         if branch:
             events.extend(session.change_branch(branch))
+        if place is not None:
+            checked = await self._place_in(principal, place, session.project_id)
+            events.extend(session.change_place(checked))
         await self._sessions.heartbeat(session)
         await self._record(session, events, self.attribution_of(session))
         if was_stale and session.state is not SessionState.STALE:
@@ -444,11 +496,26 @@ class SessionService(ConsoleSessionStarter):
         return session
 
     async def renew_locks(self, principal: Principal, session: Session) -> int:
-        """After the heartbeat commits: the member's work item locks on this branch, one per transaction (P4)."""
-        if session.project_id is None or session.branch is None:
+        """After the heartbeat or call commits (P4, R24.2): the member's work item locks of the items this session
+        works on, whatever kind of work they are: an activity it runs in the item, a step it runs of the item's run,
+        a claim it holds on one of the item's activities, and for code the branch its place names. One lock per
+        transaction, in coordination."""
+        if session.project_id is None or session.member_id is None:
             return 0
-        return await self._coordination.renew_locks_on_branch(
-            principal, project_id=session.project_id, branch=session.branch
+        worked: dict[uuid.UUID, LockCause] = {}
+        activities = await self._activities.open_of_session(session.org_id, session.id)
+        for activity in activities:
+            if activity.state is ActivityState.RUNNING and activity.item_id is not None:
+                worked[activity.item_id] = LockCause.ACTIVITY
+        run = await self._runs.live_of_session(session.org_id, session.id)
+        if run is not None and run.item_id is not None and any(s.state is StepState.RUNNING for s in run.steps):
+            worked.setdefault(run.item_id, LockCause.STEP)
+        return await self._coordination.renew_locks_of_session(
+            principal,
+            project_id=session.project_id,
+            branch=session.branch,
+            worked=worked,
+            activity_items={a.id: a.item_id for a in activities if a.item_id is not None},
         )
 
     async def change_hooks_state(self, principal: Principal, session_id: uuid.UUID, hooks_state: str) -> Session:
@@ -690,9 +757,13 @@ class SessionService(ConsoleSessionStarter):
         outcome: str,
         branch: str | None,
         commits: tuple[str, ...],
+        place: WorkPlace | None = None,
     ) -> SessionLogLine:
-        """``baton log "…"`` (R27.5): a contributor's line by hand, with agent ``direct`` when no session wrote it."""
+        """``baton log "…"`` (R27.5): a contributor's line by hand, with agent ``direct`` when no session wrote it;
+        ``place`` is where the work was done, a source of the project and a part of it (ADR 0044 decision 11)."""
         await self._projects.require_contributor(principal, project_id)
+        if place is not None:
+            place = await self._place_in(principal, place, project_id)
         session = await self._sessions.get(principal.org_id, principal.session_id) if principal.session_id else None
         line, event = SessionLogLine.write(
             org_id=principal.org_id,
@@ -708,6 +779,7 @@ class SessionService(ConsoleSessionStarter):
             agent_id=principal.agent_id or (session.agent_id if session else None),
             branch=branch,
             commits=commits,
+            place=place,
         )
         await self._log.add(line)
         await self._journal.record(

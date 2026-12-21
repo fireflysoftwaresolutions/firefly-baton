@@ -128,6 +128,9 @@ async def test_a_stale_token_is_refused_and_the_current_one_releases_and_grants_
     assert answer(released, "releaseClaim", 200)["state"] == "released"
     promoted = answer(web.client.get(f"/v1/claims/{waiting['claim']['id']}", headers=bearer("ana")), "getClaim")
     assert promoted["state"] == "granted"
+    assert held["claim"]["requested_at"] == held["claim"]["granted_at"]
+    assert promoted["requested_at"] == waiting["claim"]["requested_at"]
+    assert waiting["claim"]["requested_at"] is not None
     assert promoted["fencing_token"] > token
     assert "claim.token_rejected" in web.world.types()
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 type Pattern = Annotated[str, Field(min_length=1, max_length=4096)]
 
@@ -20,10 +20,23 @@ class SessionEndBody(Strict):
     outcome: Annotated[str, Field(max_length=500)] | None = None
 
 
+class PartBody(Strict):
+    kind: Literal["folder", "document", "section", "dataset", "partition", "path", "branch", "other"]
+    label: Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class WorkPlaceBody(Strict):
+    """openapi ``WorkPlaceWrite``: a source and a part of it, either absent."""
+
+    source: str | None = None
+    part: PartBody | None = None
+
+
 class HeartbeatBody(Strict):
     activity: bool = False
     branch: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     turn_started_at: str | None = None
+    place: WorkPlaceBody | None = None
 
 
 class LaneStartBody(Strict):
@@ -45,6 +58,7 @@ class StatusBlockBody(Strict):
 class SessionLogBody(Strict):
     project: str
     outcome: Annotated[str, Field(min_length=1, max_length=500)]
+    place: WorkPlaceBody | None = None
     branch: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     commits: Annotated[
         list[Annotated[str, Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]], Field(max_length=100)
@@ -111,6 +125,41 @@ class StepUpdateBody(Strict):
     scope_patterns: Annotated[list[Pattern], Field(max_length=100)] | None = None
     base_version: Annotated[int, Field(ge=1)] | None = None
     why: Annotated[str, Field(max_length=500)] | None = None
+
+
+class AssigneeWriteBody(Strict):
+    """Exactly one holder (openapi ``AssigneeWrite``); the controller decodes the id with its pointer."""
+
+    member: str | None = None
+    team: str | None = None
+    agent: str | None = None
+    lane: str | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> AssigneeWriteBody:
+        if len(self.model_fields_set) != 1 or any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("name exactly one of member, team, agent or lane")
+        return self
+
+
+class AssignmentChangeBody(Strict):
+    """openapi ``AssignmentChange``: a role absent from the body stays as it is; ``responsible: null`` hands the
+    work back and ``accountable: null`` removes it."""
+
+    responsible: AssigneeWriteBody | None = None
+    accountable: str | None = None
+    consulted_add: Annotated[list[AssigneeWriteBody], Field(max_length=20)] = []
+    consulted_remove: Annotated[list[AssigneeWriteBody], Field(max_length=20)] = []
+    informed_add: Annotated[list[AssigneeWriteBody], Field(max_length=50)] = []
+    informed_remove: Annotated[list[AssigneeWriteBody], Field(max_length=50)] = []
+    reason: Annotated[str, Field(min_length=10, max_length=500)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> AssignmentChangeBody:
+        if not self.model_fields_set:
+            raise ValueError("name at least one role to change")
+        return self
 
 
 class StepTransitionBody(Strict):

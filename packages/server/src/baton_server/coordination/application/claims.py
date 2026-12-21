@@ -46,18 +46,21 @@ from baton_server.coordination.domain.claims import (
     ClaimState,
     Holder,
     LeaseClass,
+    LockCause,
     Mode,
     ResourceKind,
 )
-from baton_server.coordination.domain.events import HolderNotice, ItemLockExpired
+from baton_server.coordination.domain.events import HolderNotice, ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.coordination.domain.policy import (
     BREAK_REASON,
     DEFAULT_WAIT,
+    LOCK_EXPIRING_NOTICE,
     MAX_HOLD_WARNING,
     MAX_PATHS_PER_CHECK,
     MAX_PATTERNS,
     MAX_WAIT,
     MIN_WAIT,
+    RENEW_MARGIN,
     CoordinationPolicy,
     Enforcement,
 )
@@ -1172,11 +1175,12 @@ class ClaimService:
         sender_session_id: uuid.UUID | None,
         attribution: Attribution,
         lock_handoff: Callable[[dt.datetime], Awaitable[None]] | None = None,
+        park: bool = False,
     ) -> Acceptance:
         """P10 accept (R35.6, D63, D65, D66, D93): the park key of (member, project), then every carried claim's
         scope; ``lock_handoff`` takes the handoff row at the decision time; the targets for git path claims and
         for the other claims; each carried claim ends transferred and its successor goes to its target with a new
-        token, or parks for the member when the target is none."""
+        token, or parks for the member when the target is none, and every claim parks when ``park`` (ADR 0046)."""
         await self._scopes.lock_park(org_id, member_id, project_id)
         found = [claim for claim in [await self._reader.get(org_id, claim_id) for claim_id in claim_ids] if claim]
         scopes = await self._scopes.open(org_id, sorted({claim.scope for claim in found})) if found else {}
@@ -1184,7 +1188,7 @@ class ClaimService:
         if lock_handoff is not None:
             await lock_handoff(now)
         eligible = await self._leases.eligible(org_id, member_id, project_id, now, sender_session_id)
-        targets = resolve_targets(eligible, calling=calling_session_id, named=named_session_id)
+        targets = resolve_targets(eligible, calling=calling_session_id, named=named_session_id, park=park)
         hosts = {session.id: session.host_kind for session in eligible}
         work = _Work(org_id)
         moved: list[Claim] = []
@@ -1582,27 +1586,165 @@ class ClaimService:
         }
 
     async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
-        """After a heartbeat commits: renew the member's locks linked to the session's branch, each inside its
-        ``item:`` scope lock, never reviving a due lock (P4)."""
-        if principal.member_id is None:
+        """After a heartbeat commits: renew the member's locks linked to the session's branch (P4, code only)."""
+        return await self.renew_locks_of_session(principal, project_id=project_id, branch=branch, worked={})
+
+    async def renew_locks_of_session(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str | None,
+        worked: Mapping[uuid.UUID, LockCause],
+        activity_items: Mapping[uuid.UUID, uuid.UUID] | None = None,
+    ) -> int:
+        """After a heartbeat or call of a live session commits (P4, R24.2): renew the session's member's work item
+        locks in the project for the items the session works on: ``worked`` (an activity it runs in the item, a step
+        of the item's run), the items of the activities its own claims are on (``activity_items`` maps the session's
+        activities to their items), and, when the work is code, the locks linked to its branch. One transaction per
+        lock inside its ``item:`` scope lock; a lock is renewed only once it would gain more than five minutes, and
+        never revived."""
+        member = principal.member_id
+        if member is None:
             return 0
+        causes = dict(worked)
+        if principal.session_id is not None:
+            held = await self._reader.list(
+                principal.org_id,
+                ClaimFilter(session_id=principal.session_id, states=(ClaimState.GRANTED,)),
+                PageRequest(limit=500),
+            )
+            for claim in held.items:
+                item = (activity_items or {}).get(claim.activity_id) if claim.activity_id is not None else None
+                if item is not None:
+                    causes.setdefault(item, LockCause.CLAIM)
         policy = await self._policy(principal.org_id, project_id)
         now = await self._clock.now()
-        due_soon = await self._reader.locks_on_branch(
-            principal.org_id, principal.member_id, project_id, branch, now + policy.lock_time - dt.timedelta(minutes=5)
-        )
+        renew_before = now + policy.lock_time - RENEW_MARGIN
+        locks = [
+            (lock, causes[lock.item_id])
+            for lock in await self._reader.item_locks(principal.org_id, sorted(causes))
+            if lock.item_id is not None and _renewable(lock, member, project_id, renew_before)
+        ]
+        if branch is not None:
+            chosen = {lock.id for lock, _ in locks}
+            locks += [
+                (lock, LockCause.BRANCH)
+                for lock in await self._reader.locks_on_branch(
+                    principal.org_id, member, project_id, branch, renew_before
+                )
+                if lock.id not in chosen
+            ]
         renewed = 0
-        for lock in due_soon:
-            scope = await self._open_one(principal.org_id, lock.scope)
-            current = next((claim for claim in await scope.candidates() if claim.id == lock.id), None)
-            if current is None or not current.live(scope.decided_at):
-                continue
-            work = _Work(principal.org_id)
-            work.add(current.project_id, current.renew_lock(now=scope.decided_at, lock_time=policy.lock_time))
-            await scope.update(current)
-            await self._flush(work, principal.attribution())
-            renewed += 1
+        for lock, cause in locks:
+            if await self._renew_lock(principal, lock, cause, policy.lock_time, renew_before):
+                renewed += 1
         return renewed
+
+    async def renew_lock_by_action(self, principal: Principal, *, item_id: uuid.UUID, cause: LockCause) -> bool:
+        """Any action of the holder on the item renews its lock in the action's transaction, with or without a
+        session (a comment, a state change, a result or a check, a claim on one of its parts: ``action``; a save
+        ``baton watch`` recorded: ``watch``). Someone else's action renews nothing (P4, D149 as changed)."""
+        member = principal.member_id
+        if member is None:
+            return False
+        locks = await self._reader.item_locks(principal.org_id, [item_id])
+        lock = next((claim for claim in locks if claim.kind is ResourceKind.ITEM), None)
+        if lock is None or lock.project_id is None:
+            return False
+        policy = await self._policy(principal.org_id, lock.project_id)
+        renew_before = await self._clock.now() + policy.lock_time - RENEW_MARGIN
+        if not _renewable(lock, member, lock.project_id, renew_before):
+            return False
+        return await self._renew_lock(principal, lock, cause, policy.lock_time, renew_before)
+
+    async def renew_item_lock(self, principal: Principal, *, item_id: uuid.UUID) -> Claim:
+        """``renewItemLock``: the holder, or their agent, renews the lock for the lock time from now, from the
+        console, the CLI or a chat; a lock that ran out answers 409 ``claim-no-longer-held`` (D149 as changed)."""
+        locks = await self._reader.item_locks(principal.org_id, [item_id])
+        lock = next((claim for claim in locks if claim.kind is ResourceKind.ITEM), None)
+        if lock is None:
+            raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "This item has no live lock to renew.")
+        if principal.member_id is None or lock.holder.member_id != principal.member_id:
+            raise Forbidden("Only the lock's holder, or their agent, renews it.")
+        scope = await self._open_one(principal.org_id, lock.scope)
+        current = next((claim for claim in await scope.candidates() if claim.id == lock.id), None)
+        if current is None or not current.live(scope.decided_at):
+            raise Conflict(ProblemType.CLAIM_NO_LONGER_HELD, "The lock ran out; start the item again to take it.")
+        policy = await self._policy(principal.org_id, current.project_id)
+        work = _Work(principal.org_id)
+        work.add(
+            current.project_id,
+            current.renew_lock(now=scope.decided_at, lock_time=policy.lock_time, cause=LockCause.ACTION),
+        )
+        work.notices.append(ItemLockRenewed(principal.org_id, item_id, current.id, LockCause.ACTION.value))
+        await scope.update(current)
+        await self._flush(work, principal.attribution())
+        return current
+
+    async def _renew_lock(
+        self,
+        principal: Principal,
+        lock: Claim,
+        cause: LockCause,
+        lock_time: dt.timedelta,
+        renew_before: dt.datetime,
+    ) -> bool:
+        """Renew one lock inside its scope lock, deciding again on the row the scope lock read."""
+        scope = await self._open_one(principal.org_id, lock.scope)
+        current = next((claim for claim in await scope.candidates() if claim.id == lock.id), None)
+        if current is None or not current.live(scope.decided_at):
+            return False
+        if current.lease_end is not None and current.lease_end >= renew_before:
+            return False
+        work = _Work(principal.org_id)
+        work.add(current.project_id, current.renew_lock(now=scope.decided_at, lock_time=lock_time, cause=cause))
+        if current.item_id is not None:
+            work.notices.append(ItemLockRenewed(principal.org_id, current.item_id, current.id, cause.value))
+        await scope.update(current)
+        await self._flush(work, principal.attribution())
+        return True
+
+    async def warn_expiring_locks(self, org_id: uuid.UUID, now: dt.datetime, tick: dt.timedelta) -> int:
+        """One hour before a work item lock runs out, its holder hears once (``ItemLockExpiring``, which work turns
+        into an inbox notice of kind ``lock_expiring`` with the renew action): the job runs once per ``tick`` on one
+        replica and tells the locks whose lease ends in this tick's window."""
+        start = now + LOCK_EXPIRING_NOTICE
+        told = 0
+        for lock in await self._reader.locks_ending_between(org_id, start, start + tick):
+            member = lock.holder.member_id
+            if lock.item_id is None or member is None or not lock.live(now) or lock.lease_end is None:
+                continue
+            await self._facts.publish(
+                ItemLockExpiring(org_id, lock.item_id, lock.id, member, lock.lease_end, lock.project_id)
+            )
+            told += 1
+        return told
+
+    async def remove_ended(self, org_id: uuid.UUID, *, cutoff: dt.datetime, limit: int) -> int:
+        """One batch of the 30-day cleanup: terminal claims that ended before ``cutoff`` leave the state tables, and
+        ``retention.state_removed`` journals the batch in the same unit, so ``as_of`` before it still finds them in
+        the history (ADR 0036)."""
+        rows = await self._scopes.delete_ended(org_id, cutoff=cutoff, limit=limit)
+        if rows:
+            entry = EntryDraft(
+                "retention.state_removed", "org", org_id, {"table": "claims", "rows": rows, "cutoff": cutoff}
+            )
+            await self._journal.record(org_id, ChainRef.organization(org_id), [entry], Attribution.system(org_id))
+        return rows
+
+
+def _renewable(lock: Claim, member: uuid.UUID, project_id: uuid.UUID, renew_before: dt.datetime) -> bool:
+    """A granted member-bound lock of ``member`` in the project that would gain from a renewal now."""
+    return (
+        lock.kind is ResourceKind.ITEM
+        and lock.lease_class is LeaseClass.MEMBER
+        and lock.state is ClaimState.GRANTED
+        and lock.holder.member_id == member
+        and lock.project_id == project_id
+        and lock.lease_end is not None
+        and lock.lease_end < renew_before
+    )
 
 
 def _with_paths(event: EntryDraft, claim: Claim, role: str) -> EntryDraft:

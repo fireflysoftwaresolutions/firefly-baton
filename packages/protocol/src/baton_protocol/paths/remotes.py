@@ -2,6 +2,7 @@
 
 Host and path in lowercase, without the scheme, the user, the port and a trailing ``.git``:
 ``git@github.com:Acme/payments.git`` and ``https://github.com/acme/payments`` are both ``github.com/acme/payments``.
+The key form itself normalizes to itself, so a remote the CLI already normalized (hooks.md) reaches the same source.
 """
 
 from __future__ import annotations
@@ -13,6 +14,10 @@ from baton_protocol.paths.errors import InvalidResourceError
 from baton_protocol.paths.text import has_control, nfc
 
 _SCP_LIKE = re.compile(r"^(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>(?!//).*)$")
+# The key form ``host/path``: a host name of two or more labels, so a relative local path ("repos/payments",
+# "./payments") is never read as a remote.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_KEY_FORM = re.compile(rf"^(?P<host>{_LABEL}(?:\.{_LABEL})+)/(?P<path>.*)$")
 
 
 def normalize_remote(remote: str) -> str:
@@ -26,9 +31,9 @@ def normalize_remote(remote: str) -> str:
             raise InvalidResourceError("remote", "a local repository has no remote to normalize")
         host, path = parts.hostname, parts.path
     else:
-        match = _SCP_LIKE.match(text)
+        match = _SCP_LIKE.match(text) or _KEY_FORM.match(text)
         if match is None:
-            raise InvalidResourceError("remote", "the remote is neither a URL nor host:path")
+            raise InvalidResourceError("remote", "the remote is neither a URL, host:path nor host/path")
         host, path = match.group("host"), match.group("path")
         if len(host) == 1:
             raise InvalidResourceError("remote", "a drive letter path is a local repository, not a remote")

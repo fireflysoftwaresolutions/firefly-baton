@@ -105,6 +105,12 @@ def _reason(view: ClaimView) -> dict[str, Any] | None:
     return authored_text(reason.text, view.reason_author, limit=REASON_LIMIT)
 
 
+def _requested_at(claim: Claim) -> dt.datetime:
+    """When the claim was asked for (ADR 0046): the queue entry's time for one that waited, the grant's for one
+    granted at once (the same decision), else the request's."""
+    return claim.queued_at or claim.granted_at or claim.requested_at
+
+
 def claim_body(view: ClaimView) -> dict[str, Any]:
     """The contract's ``Claim``."""
     claim, now = view.claim, view.now
@@ -120,6 +126,7 @@ def claim_body(view: ClaimView) -> dict[str, Any]:
         "parked_from_handoff": typeid_or_none("hof", claim.parked_from_handoff_id) if view.show_parked_from else None,
         "reason": _reason(view),
         "fencing_token": claim.fencing_token,
+        "requested_at": time_or_none(_requested_at(claim)),
         "granted_at": time_or_none(claim.granted_at),
         "lease_end": seconds(claim.effective_end(), now) if claim.state is ClaimState.GRANTED else None,
         "hold_until": seconds(claim.hold_until, now) if live else None,

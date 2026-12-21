@@ -1,0 +1,258 @@
+"""Who does a run step: the facts the one assignment rule needs, read for a step (ADR 0044 decisions 4, 5 and 7).
+
+``StepAssignments`` reads the acting person's rights (organization role, project role, teams), the step as a
+``Unit`` (its roles, its run's owner and owning session, the live session that runs it) and every holder a change
+names as a ``Candidate`` (an agent's or a lane's person, whether that person may work in the run's project, the
+agent's capabilities, whether a person is a teammate), then ``shared.kernel.assignment.decide`` answers. Every step
+path calls it: ``assignStep``, the deprecated assignee fields of ``updateStep`` and ``addSteps``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+
+from pyfly.container import service
+
+from baton_protocol.ids import encode
+from baton_server.execution.application.ports import IdentityGateway, LaneRepository, ProjectResolver, SessionRepository
+from baton_server.execution.application.views import session_ref
+from baton_server.execution.domain.work import ProgressRun, Step, StepState
+from baton_server.identity.application.api import MemberStatus
+from baton_server.shared.kernel.assignment import (
+    UNCHANGED,
+    Actor,
+    Assignment,
+    Candidate,
+    Change,
+    Holder,
+    HolderKind,
+    How,
+    Unchanged,
+    Unit,
+    UnitKind,
+    Via,
+    decide,
+)
+from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.kernel.principal import Principal, ProjectRole
+
+
+@dataclass(frozen=True, slots=True)
+class AssigneeSpec:
+    """Exactly one holder a request names (openapi ``AssigneeWrite``)."""
+
+    member_id: uuid.UUID | None = None
+    team_id: uuid.UUID | None = None
+    agent_id: uuid.UUID | None = None
+    lane_id: uuid.UUID | None = None
+
+    def __post_init__(self) -> None:
+        if sum(value is not None for value in (self.member_id, self.team_id, self.agent_id, self.lane_id)) != 1:
+            raise ValidationFailed("Name exactly one of member, team, agent or lane.", errors=[("", "exactly one")])
+
+
+@dataclass(frozen=True, slots=True)
+class RoleChange:
+    """A request to change a step's roles (openapi ``AssignmentChange``), before its holders are resolved."""
+
+    responsible: AssigneeSpec | Unchanged | None = UNCHANGED
+    accountable: uuid.UUID | Unchanged | None = UNCHANGED
+    consulted_add: tuple[AssigneeSpec, ...] = ()
+    consulted_remove: tuple[AssigneeSpec, ...] = ()
+    informed_add: tuple[AssigneeSpec, ...] = ()
+    informed_remove: tuple[AssigneeSpec, ...] = ()
+    reason: str | None = None
+    via: Via = Via.ASSIGN
+
+
+@service
+class StepAssignments:
+    def __init__(
+        self,
+        identity: IdentityGateway,
+        projects: ProjectResolver,
+        sessions: SessionRepository,
+        lanes: LaneRepository,
+    ) -> None:
+        self._identity = identity
+        self._projects = projects
+        self._sessions = sessions
+        self._lanes = lanes
+
+    async def decide(
+        self,
+        principal: Principal,
+        run: ProgressRun,
+        step: Step,
+        change: RoleChange,
+        *,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+    ) -> Assignment:
+        """The step's roles after ``change`` by ``principal``, or the rule's refusal."""
+        actor = await self.actor(
+            principal, run.project_id, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat
+        )
+        unit = await self.unit(principal.org_id, run, step)
+        resolved = await self.change(principal, run.project_id, change, actor=actor)
+        return decide(actor, unit, resolved)
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return await self._identity.team_members(org_id, team_id)
+
+    async def actor(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID | None,
+        *,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+    ) -> Actor:
+        role = await self._projects.role_of(principal, project_id) if project_id is not None else None
+        teams = await self._identity.teams_of(principal.org_id, principal.member_id) if principal.member_id else ()
+        return Actor.of(
+            principal,
+            maintainer=role is ProjectRole.MAINTAINER,
+            team_ids=teams,
+            confirmed_tool=confirmed_tool,
+            session_is_own_chat=session_is_own_chat,
+        )
+
+    async def unit(self, org_id: uuid.UUID, run: ProgressRun, step: Step) -> Unit:
+        """A step a live session runs is work in progress (R54.7): the run's session, while the step runs."""
+        running = None
+        if step.state is StepState.RUNNING:
+            session = (await self._sessions.many(org_id, [run.session_id])).get(run.session_id)
+            if session is not None and session.live:
+                running = session
+        return Unit(
+            UnitKind.STEP,
+            How(
+                console_path=f"/runs/{encode('run', run.id)}",
+                command=f'baton work assign {encode("stp", step.id)} --to <who> --reason "…"',
+            ),
+            responsible=step.responsible,
+            accountable=run.accountable_of(step),
+            consulted=step.consulted,
+            informed=step.informed,
+            run_owner=run.owner_member_id,
+            run_session=run.session_id,
+            running_session=running.id if running is not None else None,
+            running_session_ref=session_ref(running) if running is not None else None,
+        )
+
+    async def change(
+        self, principal: Principal, project_id: uuid.UUID | None, change: RoleChange, *, actor: Actor
+    ) -> Change:
+        named = [
+            spec
+            for spec in (
+                change.responsible if isinstance(change.responsible, AssigneeSpec) else None,
+                *change.consulted_add,
+                *change.informed_add,
+            )
+            if spec is not None
+        ]
+        if not isinstance(change.accountable, Unchanged) and change.accountable is not None:
+            named.append(AssigneeSpec(member_id=change.accountable))
+        candidates = await self._candidates(principal, project_id, named, actor=actor)
+        removed = await self._holders(principal.org_id, [*change.consulted_remove, *change.informed_remove])
+        responsible: Candidate | Unchanged | None = UNCHANGED
+        if change.responsible is None or isinstance(change.responsible, AssigneeSpec):
+            responsible = candidates[change.responsible] if change.responsible is not None else None
+        accountable: Candidate | Unchanged | None = UNCHANGED
+        if not isinstance(change.accountable, Unchanged):
+            accountable = (
+                candidates[AssigneeSpec(member_id=change.accountable)] if change.accountable is not None else None
+            )
+        return Change(
+            responsible=responsible,
+            accountable=accountable,
+            consulted_add=tuple(candidates[spec] for spec in change.consulted_add),
+            consulted_remove=tuple(removed[spec] for spec in change.consulted_remove),
+            informed_add=tuple(candidates[spec] for spec in change.informed_add),
+            informed_remove=tuple(removed[spec] for spec in change.informed_remove),
+            reason=change.reason,
+            via=change.via,
+        )
+
+    async def _holders(self, org_id: uuid.UUID, specs: Sequence[AssigneeSpec]) -> dict[AssigneeSpec, Holder]:
+        """Each holder a request names, with an agent's or a lane's person; an unknown agent or lane is 422."""
+        agents = await self._identity.agents(org_id, {s.agent_id for s in specs if s.agent_id is not None})
+        lanes = await self._lanes.many(org_id, {s.lane_id for s in specs if s.lane_id is not None})
+        lane_sessions = await self._sessions.many(org_id, {lane.session_id for lane in lanes.values()})
+        holders: dict[AssigneeSpec, Holder] = {}
+        for spec in specs:
+            if spec.member_id is not None:
+                holders[spec] = Holder.person(spec.member_id)
+            elif spec.team_id is not None:
+                holders[spec] = Holder.team(spec.team_id)
+            elif spec.agent_id is not None:
+                agent = agents.get(spec.agent_id)
+                if agent is None:
+                    raise ValidationFailed("No such agent.", errors=[("/agent", "unknown agent")])
+                holders[spec] = Holder.agent(agent.id, person=agent.member_id)
+            elif spec.lane_id is not None:
+                lane = lanes.get(spec.lane_id)
+                session = lane_sessions.get(lane.session_id) if lane is not None else None
+                if lane is None or session is None or lane.ended_at is not None:
+                    raise ValidationFailed("No such live lane.", errors=[("/lane", "unknown lane")])
+                holders[spec] = Holder.lane(lane.id, agent=session.agent_id, person=session.member_id)
+        return holders
+
+    async def _candidates(
+        self, principal: Principal, project_id: uuid.UUID | None, specs: Sequence[AssigneeSpec], *, actor: Actor
+    ) -> dict[AssigneeSpec, Candidate]:
+        org_id = principal.org_id
+        holders = await self._holders(org_id, specs)
+        teams = await self._identity.team_names(org_id, {h.team_id for h in holders.values() if h.team_id})
+        for holder in holders.values():
+            if holder.kind is HolderKind.TEAM and holder.team_id not in teams:
+                raise ValidationFailed("No such team.", errors=[("/team", "unknown team")])
+        people = {h.member_id for h in holders.values() if h.member_id is not None}
+        known = await self._identity.members(org_id, people)
+        working = await self._may_work(org_id, project_id, people)
+        agents = await self._identity.agents(org_id, {h.agent_id for h in holders.values() if h.agent_id})
+        mates = await self._teammates(org_id, actor, people)
+        candidates: dict[AssigneeSpec, Candidate] = {}
+        for spec, holder in holders.items():
+            person = holder.member_id
+            summary = known.get(person) if person is not None else None
+            if holder.kind is HolderKind.PERSON and summary is None:
+                raise ValidationFailed("No such member.", errors=[("/member", "unknown member")])
+            agent = agents.get(holder.agent_id) if holder.agent_id is not None else None
+            candidates[spec] = Candidate(
+                holder,
+                may_work=holder.team_id is not None or (person is not None and person in working),
+                capabilities=frozenset(agent.capabilities) if agent is not None else None,
+                teammate=person in mates,
+                person_ref=(
+                    {"id": encode("mbr", person), "display_name": summary.display_name, "former": summary.former}
+                    if person is not None and summary is not None
+                    else None
+                ),
+            )
+        return candidates
+
+    async def _may_work(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, people: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """Active members who may work in the project: a contributor or more; any active member for a run in no
+        project."""
+        if not people:
+            return frozenset()
+        if project_id is None:
+            known = await self._identity.members(org_id, people)
+            return frozenset(member for member, summary in known.items() if summary.status is MemberStatus.ACTIVE)
+        return await self._projects.members_with_role(org_id, project_id, ProjectRole.CONTRIBUTOR, among=people)
+
+    async def _teammates(self, org_id: uuid.UUID, actor: Actor, people: Collection[uuid.UUID]) -> frozenset[uuid.UUID]:
+        if not actor.team_ids or not people:
+            return frozenset()
+        mates: set[uuid.UUID] = set()
+        for person in people:
+            if person != actor.member_id and actor.team_ids & set(await self._identity.teams_of(org_id, person)):
+                mates.add(person)
+        return frozenset(mates)

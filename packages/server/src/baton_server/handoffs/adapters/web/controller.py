@@ -142,7 +142,10 @@ class HandoffController:
         self, request: Request, handoff_id: PathVar[str], body: Valid[Body[HandoffAcceptBody]]
     ) -> Response:
         command = AcceptHandoff(
-            current_principal(), path_id(handoff_id, "hof", "handoff"), body_id(body.session, "ses", "/session")
+            current_principal(),
+            path_id(handoff_id, "hof", "handoff"),
+            body_id(body.session, "ses", "/session"),
+            park=body.park,
         )
         return await self._gateway.send(request, command, handoff_answer)
 

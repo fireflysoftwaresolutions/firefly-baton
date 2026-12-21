@@ -17,7 +17,7 @@ from enum import StrEnum
 
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.claims import Claim
-from baton_server.shared.kernel.errors import Conflict
+from baton_server.shared.kernel.errors import Conflict, ValidationFailed
 
 _RECEIVING_STATES = frozenset({"active", "idle"})
 
@@ -66,10 +66,18 @@ def _not_eligible() -> Conflict:
 
 
 def resolve_targets(
-    eligible: Sequence[SessionTarget], *, calling: uuid.UUID | None, named: uuid.UUID | None
+    eligible: Sequence[SessionTarget], *, calling: uuid.UUID | None, named: uuid.UUID | None, park: bool = False
 ) -> Targets:
     """P10 step 3. ``eligible`` is in the repository's order (latest activity first). A named session receives
-    everything, or the accept answers ``session-not-eligible`` with one answer for every reason."""
+    everything, or the accept answers ``session-not-eligible`` with one answer for every reason. A receiver who parks
+    on purpose (``HandoffAccept.park``) keeps every claim for a later session, whatever sessions they have now; park
+    and a named session exclude each other (ADR 0046)."""
+    if park:
+        if named is not None:
+            raise ValidationFailed(
+                "Park the claims or name a session, not both.", errors=[("/park", "excludes session")]
+            )
+        return Targets(None, None)
     if named is not None:
         chosen = next((session for session in eligible if session.id == named), None)
         if chosen is None or chosen.host_kind == "console":  # a console sign-in is never eligible (D99)

@@ -16,7 +16,7 @@ from typing import Any
 from pyfly.container import Provider, component
 
 from baton_protocol.ids import encode
-from baton_server.coordination.application.api import CoordinationApi
+from baton_server.coordination.application.api import CoordinationApi, LockCause
 from baton_server.execution.application.ports import (
     CoordinationGateway,
     IdentityGateway,
@@ -26,6 +26,7 @@ from baton_server.execution.application.ports import (
     LedgerGateway,
     ProjectResolver,
     SessionProject,
+    SourceRef,
 )
 from baton_server.execution.domain.work import Decision, ProgressRun
 from baton_server.identity.application.api import (
@@ -82,6 +83,20 @@ class PortfolioProjects(ProjectResolver):
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
         await self._portfolio.get().require_project(principal, project_id, ProjectRole.CONTRIBUTOR, writable=True)
 
+    async def source_refs(self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, SourceRef]:
+        if not source_ids:
+            return {}
+        found = await self._portfolio.get().source_refs(org_id, source_ids)
+        return {key: SourceRef(ref.id, ref.kind, ref.name, frozenset(ref.project_ids)) for key, ref in found.items()}
+
+    async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        return (await self._portfolio.get().roles(principal)).get(project_id)
+
+    async def members_with_role(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, *, among: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        return await self._portfolio.get().members_with_role(org_id, project_id, role, among=among)
+
 
 @component
 class IdentityDirectory(IdentityGateway):
@@ -109,6 +124,23 @@ class IdentityDirectory(IdentityGateway):
 
     async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Agent]:
         return await self._identity.get().agents(org_id, agent_ids)
+
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return frozenset(await self._identity.get().teams_of(org_id, member_id))
+
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return await self._identity.get().team_names(org_id, team_ids) if team_ids else {}
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return await self._identity.get().team_members(org_id, team_id)
+
+    async def service_account_names(
+        self, org_id: uuid.UUID, account_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, str]:
+        if not account_ids:
+            return {}
+        found = (await self._identity.get().references(org_id, service_accounts=account_ids)).service_accounts
+        return {account_id: account.name for account_id, account in found.items()}
 
     async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Device]:
         return await self._identity.get().devices(org_id, device_ids)
@@ -149,8 +181,18 @@ class CoordinationClaims(CoordinationGateway):
             org_id, session_id, reason=reason, attribution=attribution, first_batch=first_batch
         )
 
-    async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
-        return await self._coordination.get().renew_locks_on_branch(principal, project_id=project_id, branch=branch)
+    async def renew_locks_of_session(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str | None,
+        worked: Mapping[uuid.UUID, LockCause],
+        activity_items: Mapping[uuid.UUID, uuid.UUID],
+    ) -> int:
+        return await self._coordination.get().renew_locks_of_session(
+            principal, project_id=project_id, branch=branch, worked=worked, activity_items=activity_items
+        )
 
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID]
@@ -216,6 +258,30 @@ class InboxDecisions(InboxGateway):
             summary=summary,
             project_id=decision.project_id,
         )
+
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_ids: Collection[uuid.UUID],
+        kind: str,
+        ref_type: str,
+        ref_id: str,
+        summary: str,
+        project_id: uuid.UUID | None,
+        exclude: uuid.UUID | None = None,
+    ) -> None:
+        if member_ids:
+            await self._inbox.get().notify(
+                org_id,
+                member_ids=member_ids,
+                kind=kind,
+                ref_type=ref_type,
+                ref_id=ref_id,
+                summary=summary,
+                project_id=project_id,
+                exclude=exclude,
+            )
 
 
 @component

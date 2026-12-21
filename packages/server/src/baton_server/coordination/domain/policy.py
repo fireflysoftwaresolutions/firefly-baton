@@ -17,6 +17,9 @@ MAX_WAIT = dt.timedelta(hours=8)
 DEFAULT_WAIT = dt.timedelta(minutes=30)
 BREAK_REASON = (10, 500)
 MAX_HOLD_WARNING = dt.timedelta(minutes=10)
+# A work item lock is renewed only once it would gain more than this (P4), and its holder hears an hour ahead.
+RENEW_MARGIN = dt.timedelta(minutes=5)
+LOCK_EXPIRING_NOTICE = dt.timedelta(hours=1)
 
 DEFAULT_EXEMPT = (
     "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "poetry.lock", "Pipfile.lock", "Cargo.lock",

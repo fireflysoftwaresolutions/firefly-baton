@@ -13,9 +13,10 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.execution.application.assignments import RoleChange
 from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.application.sessions import SessionQuery
-from baton_server.execution.domain.sessions import EndReason, LaneOutcome
+from baton_server.execution.domain.sessions import EndReason, LaneOutcome, WorkPlace
 from baton_server.execution.domain.work import RunMode, Step
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -57,6 +58,7 @@ class HeartbeatSession(Command[Body]):
     activity: bool = False
     branch: str | None = None
     turn_started_at: dt.datetime | None = None
+    place: WorkPlace | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,7 @@ class WriteSessionLogLine(Command[Body]):
     outcome: str
     branch: str | None = None
     commits: tuple[str, ...] = ()
+    place: WorkPlace | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +225,17 @@ class PostRunNote(Command[None]):
     run_id: uuid.UUID
     text: str
     next_step: str | None = None
+
+
+@dataclass(frozen=True)
+class AssignStep(Command[Body]):
+    """``assignStep``: any RACI role of one step under the assignment rule; answers ``AssignmentResult``."""
+
+    principal: Principal
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    change: RoleChange
+    base_version: int | None = None
 
 
 @dataclass(frozen=True)

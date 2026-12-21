@@ -145,13 +145,19 @@ class IdentityApi:
         devices: Collection[uuid.UUID] = (),
         service_accounts: Collection[uuid.UUID] = (),
     ) -> References:
-        """Everything one answer names, one repository call per kind that is asked for."""
+        """Everything one answer names, one repository call per kind that is asked for. The agents are read first,
+        so their persons and integrating systems come in the same member and service account reads (R46.5)."""
+        found_agents = await self._agents.get_many(org_id, set(agents)) if agents else {}
+        wanted_members = set(members) | {a.member_id for a in found_agents.values() if a.member_id is not None}
+        wanted_accounts = set(service_accounts) | {
+            a.service_account_id for a in found_agents.values() if a.service_account_id is not None
+        }
         return References(
-            members=await self._members.get_many(org_id, set(members)) if members else {},
-            agents=await self._agents.get_many(org_id, set(agents)) if agents else {},
+            members=await self._members.get_many(org_id, wanted_members) if wanted_members else {},
+            agents=found_agents,
             devices=await self._devices.get_many(org_id, set(devices)) if devices else {},
             service_accounts=(
-                await self._service_accounts.get_many(org_id, set(service_accounts)) if service_accounts else {}
+                await self._service_accounts.get_many(org_id, wanted_accounts) if wanted_accounts else {}
             ),
         )
 

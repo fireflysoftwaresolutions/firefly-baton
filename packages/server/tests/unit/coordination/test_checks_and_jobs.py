@@ -86,3 +86,20 @@ async def test_a_claim_is_warned_once_ten_minutes_before_its_maximum_hold() -> N
     assert await world.service.warn_ending(ORG, world.clock.current, WARNING_TICK) == 0
     warned = [fact for fact in world.seen if isinstance(fact, HolderNotice) and fact.kind == "max_hold_warning"]
     assert [fact.claim_id for fact in warned] == [held.claim.id]
+
+
+async def test_the_daily_cleanup_removes_claims_ended_over_thirty_days_ago_and_keeps_the_rest() -> None:
+    world = World()
+    old = await world.claim(BEN, "old.md")
+    await world.service.release(BEN, old.claim.id, old.claim.fencing_token)
+    world.clock.advance(days=20)
+    recent = await world.claim(BEN, "recent.md")
+    await world.service.release(BEN, recent.claim.id, recent.claim.fencing_token)
+    live = await world.claim(ANA, "live.md")
+    world.store.lease_ends[ANA.session_id] = START + dt.timedelta(days=90)  # type: ignore[index]
+    world.clock.advance(days=11)
+    with memory_transactions():
+        removed = await ClaimSweeper(world.service, world.clock).clean()
+    assert removed == 1
+    assert set(world.store.rows) == {recent.claim.id, live.claim.id}
+    assert world.types().count("retention.state_removed") == 1

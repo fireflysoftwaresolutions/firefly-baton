@@ -125,6 +125,26 @@ class MemoryClaims:
             )
         ]
 
+    async def locks_ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:
+        found = [
+            self._hydrate(c)
+            for c in self.rows.values()
+            if c.state is ClaimState.GRANTED
+            and c.lease_class is LeaseClass.MEMBER
+            and c.lease_end is not None
+            and start <= c.lease_end < end
+        ]
+        return sorted(found, key=lambda c: (c.lease_end, c.id))
+
+    async def delete_ended(self, org_id: uuid.UUID, *, cutoff: dt.datetime, limit: int) -> int:
+        ended = sorted(
+            (c for c in self.rows.values() if c.state.terminal and c.ended_at is not None and c.ended_at < cutoff),
+            key=lambda c: (c.ended_at, c.id),
+        )[:limit]
+        for claim in ended:
+            del self.rows[claim.id]
+        return len(ended)
+
     async def parked_of(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> list[Claim]:
         return [
             self._hydrate(c)

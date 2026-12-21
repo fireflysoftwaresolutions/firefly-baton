@@ -7,6 +7,7 @@ import uuid
 import pytest
 
 from baton_protocol.ids import encode
+from baton_server.coordination.application.api import LockCause
 from baton_server.coordination.domain.events import HolderNotice
 from baton_server.execution.application.sessions import (
     SessionQuery,
@@ -79,7 +80,7 @@ async def test_a_heartbeat_is_one_update_and_a_branch_change_is_journaled() -> N
     beat = await world.sessions.heartbeat(session_principal(session.id), session.id, activity=False, branch="feat/x")
     assert beat.lease_end == START + dt.timedelta(minutes=14)
     assert world.state.heartbeats == 1
-    assert world.types()[-1] == "session.branch_changed"
+    assert world.types()[-2:] == ["session.branch_changed", "session.place_changed"]
     assert await world.sessions.renew_locks(session_principal(session.id), beat) == 1
     assert world.coordination.renewed == [(PROJECT.project_id, "feat/x")]
 
@@ -307,3 +308,17 @@ async def test_a_holder_notice_reaches_the_holders_session_once() -> None:
     await world.api.on_holder_notice(HolderNotice(ORG, session.id, ANA, claim, "unknown_kind"))
     (notice,) = await world.sessions.take_notices(ORG, session.id)
     assert (notice.kind, notice.ref) == ("granted_from_queue", encode("clm", claim))
+
+
+async def test_a_heartbeat_renews_the_lock_of_an_item_the_session_researches_whatever_its_kind() -> None:
+    world = World()
+    session = (await world.start()).session
+    principal = session_principal(session.id)
+    item = world.items.add("MB-ihu5cyodam75")
+    activity = await world.runs.start_activity(principal, item="MB-ihu5cyodam75", title="desk research")
+    beat = await world.sessions.heartbeat(principal, session.id, activity=True)
+    await world.sessions.renew_locks(principal, beat)
+    assert world.coordination.worked[-1] == {item: LockCause.ACTIVITY}
+    await world.runs.transition_activity(principal, activity.id, "pause")
+    await world.sessions.renew_locks(principal, beat)
+    assert world.coordination.worked[-1] == {}

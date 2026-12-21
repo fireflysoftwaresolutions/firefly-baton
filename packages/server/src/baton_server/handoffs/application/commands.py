@@ -39,6 +39,7 @@ class AcceptHandoff(Command[Body]):
     principal: Principal
     handoff_id: uuid.UUID
     session_id: uuid.UUID | None = None
+    park: bool = False
 
 
 @dataclass(frozen=True)

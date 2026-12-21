@@ -73,6 +73,7 @@ class HandoffAcceptBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     session: SessionId | None = None
+    park: bool = False
 
 
 class HandoffDeclineBody(BaseModel):

@@ -64,7 +64,9 @@ class AcceptHandoffHandler(CommandHandler[AcceptHandoff, Body]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: AcceptHandoff) -> Body:
-        handoff = await self._handoffs.accept(command.principal, command.handoff_id, command.session_id)
+        handoff = await self._handoffs.accept(
+            command.principal, command.handoff_id, command.session_id, park=command.park
+        )
         return await self._bodies.handoff(command.principal, handoff)
 
 

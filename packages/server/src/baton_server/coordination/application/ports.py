@@ -50,6 +50,11 @@ class ClaimScopes(Protocol):
         """``pg_advisory_xact_lock`` of each scope's key in ascending key order, then the decision time."""
         ...
 
+    async def delete_ended(self, org_id: uuid.UUID, *, cutoff: dt.datetime, limit: int) -> int:
+        """One batch of terminal claims whose ``ended_at`` is before ``cutoff``, oldest first, their patterns with
+        them; answers the rows deleted, in the calling unit (the 30-day cleanup, data-model "Retention")."""
+        ...
+
     async def lock_park(self, org_id: uuid.UUID, member_id: uuid.UUID, project_id: uuid.UUID) -> None:
         """The park key of (member, project), taken before any scope lock: a handoff accept that parks claims and a
         session start that adopts them serialize on it (claims.md P10 and P16 step 1)."""
@@ -99,6 +104,11 @@ class ClaimReader(Protocol):
 
     async def organizations(self) -> list[uuid.UUID]:
         """Organizations with a live claim (the warnings job visits each)."""
+        ...
+
+    async def locks_ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:
+        """Granted member-bound work item locks whose ``lease_end`` is in ``[start, end)``, by lease end then id: the
+        locks whose holders hear an hour ahead (claims.md P4)."""
         ...
 
     async def ending_between(self, org_id: uuid.UUID, start: dt.datetime, end: dt.datetime) -> list[Claim]:

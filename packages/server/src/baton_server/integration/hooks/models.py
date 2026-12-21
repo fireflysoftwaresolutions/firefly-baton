@@ -120,7 +120,20 @@ class StartClientBody(Strict):
     version: str | None = None
 
 
+class PartBody(Strict):
+    kind: Literal["folder", "document", "section", "dataset", "partition", "path", "branch", "other"]
+    label: Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class WorkPlaceBody(Strict):
+    """``WorkPlaceWrite``: where the session works, a source and a part of it (ADR 0044 decision 11)."""
+
+    source: Annotated[str, Field(pattern=r"^src_[0-9a-hjkmnp-tv-z]{26}$")] | None = None
+    part: PartBody | None = None
+
+
 class SessionStartBody(Strict):
+    place: WorkPlaceBody | None = None
     host_kind: Annotated[str, Field(pattern=HOST_KIND)]
     host_session_id: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     agent_label: Annotated[str, Field(max_length=80)] = ""

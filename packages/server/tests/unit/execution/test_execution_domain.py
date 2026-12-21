@@ -177,8 +177,13 @@ def test_a_sessions_changes_leave_its_version_to_the_repository_that_writes_it()
 
 def test_a_branch_change_is_a_fact() -> None:
     live = session()
-    (changed,) = live.change_branch("feat/refunds")
+    changed, placed = live.change_branch("feat/refunds")
     assert changed.payload == {"from": "main", "to": "feat/refunds"}
+    assert (placed.type, placed.payload["part_kind"], placed.payload["part"]) == (
+        "session.place_changed",
+        "branch",
+        "feat/refunds",
+    )
     assert live.change_branch("feat/refunds") == []
 
 
@@ -357,12 +362,10 @@ def test_run_and_step_entries_carry_their_verified_state() -> None:
 def test_updating_a_step_changes_its_plan_and_bumps_its_version() -> None:
     run = run_with_steps()
     design = run.steps[0]
-    ben = uuid.uuid4()
-    (changed,) = run.update_step(design.id, name="  design  the schema ", estimate_minutes=45, assignee_member_id=ben)
-    assert (design.name, design.estimate_minutes, design.assignee_member_id) == ("design the schema", 45, ben)
+    (changed,) = run.update_step(design.id, name="  design  the schema ", estimate_minutes=45)
+    assert (design.name, design.estimate_minutes) == ("design the schema", 45)
     assert changed.type == "step.changed"
-    assert changed.payload["changed"] == ["assignee", "estimate_minutes", "name"]
-    assert changed.payload["assignee"] == ben
+    assert changed.payload["changed"] == ["estimate_minutes", "name"]
     assert design.version == 2
     assert run.update_step(design.id, name="design the schema") == []
 

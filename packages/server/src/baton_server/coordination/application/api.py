@@ -34,9 +34,11 @@ from baton_server.coordination.domain.claims import (
     ClaimState,
     Holder,
     LeaseClass,
+    LockCause,
     Mode,
     ResourceKind,
 )
+from baton_server.coordination.domain.events import ItemLockExpiring, ItemLockRenewed
 from baton_server.coordination.domain.policy import (
     MAX_PATHS_PER_CHECK,
     MAX_PATTERNS,
@@ -72,8 +74,11 @@ __all__ = [
     "Enforcement",
     "HeldToken",
     "Holder",
+    "ItemLockExpiring",
+    "ItemLockRenewed",
     "ItemLockView",
     "LeaseClass",
+    "LockCause",
     "LostToken",
     "Mode",
     "Outcome",
@@ -289,6 +294,32 @@ class CoordinationApi:
     async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
         return await self.claims.renew_locks_on_branch(principal, project_id=project_id, branch=branch)
 
+    async def renew_locks_of_session(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str | None,
+        worked: Mapping[uuid.UUID, LockCause],
+        activity_items: Mapping[uuid.UUID, uuid.UUID] | None = None,
+    ) -> int:
+        """P4 after a live session's heartbeat or call: the holder's locks of the items the session works on."""
+        return await self.claims.renew_locks_of_session(
+            principal, project_id=project_id, branch=branch, worked=worked, activity_items=activity_items
+        )
+
+    async def renew_lock_by_action(
+        self, principal: Principal, *, item_id: uuid.UUID, cause: LockCause = LockCause.ACTION
+    ) -> bool:
+        """Call in the transaction of any write of the item (a comment, a state change, a result, a check, a claim
+        on one of its parts, a watched save): renews the lock when the writer holds it (P4, D149 as changed)."""
+        return await self.claims.renew_lock_by_action(principal, item_id=item_id, cause=cause)
+
+    async def renew_item_lock(self, principal: Principal, *, item_id: uuid.UUID) -> Claim:
+        """``renewItemLock``: the holder, or their agent, renews the item's lock (409 claim-no-longer-held once it
+        ran out)."""
+        return await self.claims.renew_item_lock(principal, item_id=item_id)
+
     async def extend_by_move(
         self, principal: Principal, *, source_id: uuid.UUID, moves: Sequence[tuple[str, str]]
     ) -> list[uuid.UUID]:
@@ -313,8 +344,10 @@ class CoordinationApi:
         sender_session_id: uuid.UUID | None,
         attribution: Attribution,
         lock_handoff: Callable[[dt.datetime], Awaitable[None]] | None = None,
+        park: bool = False,
     ) -> Acceptance:
-        """P10 accept: the park key, the scopes, ``lock_handoff`` at the decision time, then the transfers."""
+        """P10 accept: the park key, the scopes, ``lock_handoff`` at the decision time, then the transfers; ``park``
+        reserves every claim for the member's later session (ADR 0046)."""
         return await self.claims.accept(
             org_id,
             claim_ids,
@@ -326,6 +359,7 @@ class CoordinationApi:
             sender_session_id=sender_session_id,
             attribution=attribution,
             lock_handoff=lock_handoff,
+            park=park,
         )
 
     async def return_to_sender(

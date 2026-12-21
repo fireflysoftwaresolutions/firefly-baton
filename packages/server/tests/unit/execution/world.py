@@ -4,6 +4,7 @@ import datetime as dt
 import uuid
 
 from baton_server.execution.application.api import ExecutionApi
+from baton_server.execution.application.assignments import StepAssignments
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import (
@@ -122,6 +123,7 @@ class World:
             self.inbox,
             journal,
             self.clock,
+            StepAssignments(self.identity, self.projects, Sessions(self.state), Lanes(self.state)),
         )
         self.views = Representations(
             self.identity,

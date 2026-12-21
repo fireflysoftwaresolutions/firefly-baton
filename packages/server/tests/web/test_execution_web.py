@@ -2,6 +2,7 @@
 their steps, messages, calibration and decisions. Every answer is checked against contracts/openapi.yaml; versioned
 writes need their version; scopes and ownership answer as the contract's problems."""
 
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -9,7 +10,9 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 
 from baton_protocol.ids import decode, encode
+from baton_server.execution.application.ports import SourceRef
 from baton_server.shared.kernel.principal import OrgRole, Scope
+from packages.server.tests.unit.coordination.builders import PROJECT
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
     HOOK_BEANS,
@@ -80,6 +83,7 @@ def test_a_session_reads_with_its_lanes_status_run_and_claims(client: PyFlyTestC
     assert body["latest_status"]["text"]["text"] == "- **Done:** api"
     assert body["run"] == {"id": run["id"], "headline": "0 of 1 steps"}
     assert body["member"]["display_name"] == "Ana"
+    assert body["agent"]["member"]["display_name"] == "Ana"
     assert body["claims_held"] == 0
     ended = answer(
         client.post(f"/v1/sessions/{session}/lanes/{lane['id']}:end", json={"outcome": "done"}, headers=bearer("ana")),
@@ -133,6 +137,7 @@ def test_a_written_log_line_lists_with_its_attribution(client: PyFlyTestClient) 
         201,
     )
     assert line["attribution"]["member"]["display_name"] == "Ana"
+    assert line["attribution"]["surface"] == "cli"
     listed = answer(
         client.get(f"/v1/session-log?project={project}&from=2026-12-21T00:00:00Z", headers=bearer("ana")),
         "listSessionLog",
@@ -361,3 +366,58 @@ def test_a_read_token_cannot_write_and_an_unknown_field_is_refused(client: PyFly
         answer(client.get("/v1/runs/run_01jfb0q4z6x8n2m4k6h8g0f2d4", headers=bearer("ana")), "getRun", 404)["slug"]
         == "not-found"
     )
+
+
+def test_a_step_changes_hands_through_assign_step_with_its_roles(client: PyFlyTestClient) -> None:
+    session = session_of(client)
+    run = run_of(client, session, {"name": "desk research"})
+    (step,) = run["steps"]
+    path = f"/v1/runs/{run['id']}/steps/{step['id']}:assign"
+    ben = encode("mbr", member("ben"))
+    result = answer(
+        client.post(
+            path, json={"responsible": {"member": ben}, "informed_add": [{"member": ben}]}, headers=bearer("ana")
+        ),
+        "assignStep",
+        200,
+    )
+    assert result["item"] is None
+    assert result["warnings"] == []
+    assigned = result["step"]
+    assert assigned["assignee"]["kind"] == "person"
+    assert assigned["assignee"]["member"]["id"] == ben
+    assert assigned["accountable"]["display_name"] == "Ana"
+    assert [holder["member"]["id"] for holder in assigned["informed"]] == [ben]
+    no_reason = client.post(path, json={"responsible": None}, headers=bearer("ana"))
+    assert answer(no_reason, "assignStep", 422)["slug"] == "reason-required"
+    responsible_only = client.post(path, json={"accountable": ben, "reason": "x" * 12}, headers=bearer("ben"))
+    assert answer(responsible_only, "assignStep", 403)["slug"] == "forbidden"
+    lane = client.post(path, json={"informed_add": [{"lane": encode("lan", member("x"))}]}, headers=bearer("ana"))
+    assert answer(lane, "assignStep", 422)["slug"] == "validation"
+
+
+def test_a_session_starts_and_moves_in_a_source_part_and_reads_with_it(client: PyFlyTestClient, world: Slice) -> None:
+    survey = uuid.uuid5(uuid.NAMESPACE_URL, "source:survey")
+    world.projects.sources[survey] = SourceRef(survey, "documents", "Market survey 2026", frozenset({PROJECT}))
+    place = {"source": encode("src", survey), "part": {"kind": "section", "label": "Market sizing/Germany"}}
+    request = {"host_kind": "mcp:claude-ai", "host_session_id": "ana-cowork", "place": place}
+    started = answer(client.post("/v1/sessions", json=request, headers=bearer("ana")), "startSession", 201)
+    session = started["session"]["id"]
+    read = answer(client.get(f"/v1/sessions/{session}", headers=bearer("ana")), "getSession", 200)
+    assert read["place"]["source"] == {"id": encode("src", survey), "kind": "documents", "name": "Market survey 2026"}
+    assert read["place"]["part"] == {"kind": "section", "label": "Market sizing/Germany"}
+    moved = {"source": encode("src", survey), "part": {"kind": "section", "label": "Pricing"}}
+    answer(
+        client.post(
+            f"/v1/sessions/{session}/heartbeat", json={"activity": True, "place": moved}, headers=bearer("ana")
+        ),
+        "heartbeatSession",
+        200,
+    )
+    again = answer(client.get(f"/v1/sessions/{session}", headers=bearer("ana")), "getSession", 200)
+    assert again["place"]["part"]["label"] == "Pricing"
+    other = {"source": encode("src", uuid.uuid4())}
+    refused = client.post(
+        "/v1/sessions", json={**request, "host_session_id": "x", "place": other}, headers=bearer("ana")
+    )
+    assert answer(refused, "startSession", 422)["slug"] == "validation"

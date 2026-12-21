@@ -6,14 +6,17 @@ rows), and expires and promotes each scope in a unit of its own (P7, P8). A clai
 than a few seconds after its end (NFR-2), and lazy expiry inside every grant covers the moment in between.
 
 ``warn`` runs once a minute on one replica (pyfly's PostgreSQL lock): the claims whose maximum hold or connector
-lease ends in ten minutes are warned once, as holder notices. A failure in one organization or scope is logged and
-the next one goes on.
+lease ends in ten minutes are warned once, as holder notices, and the holders of work item locks that run out in an
+hour hear once (``lock_expiring``). A failure in one organization or scope is logged and the next one goes on.
+
+``clean`` runs daily on one replica: terminal claims leave 30 days after they ended, in batches of 1,000, each batch
+with its ``retention.state_removed`` entry in the same unit (data-model "Retention", ADR 0036).
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from pyfly.container import service
 from pyfly.data import Isolation, transactional
@@ -28,8 +31,12 @@ from baton_server.shared.persistence.retryable import retry_transient
 
 SWEEP_REQUEST_ID = "claim-sweep"
 WARN_REQUEST_ID = "claim-warnings"
+CLEAN_REQUEST_ID = "claim-cleanup"
 SCOPES_PER_PASS = 500
 WARNING_TICK = timedelta(minutes=1)
+ENDED_CLAIMS_KEPT = timedelta(days=30)
+CLEANUP_BATCH = 1000
+CLEANUP_BATCHES_PER_RUN = 100
 _log = get_logger(__name__)
 
 
@@ -92,4 +99,31 @@ class ClaimSweeper:
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def _warn(self, org_id: uuid.UUID) -> int:
-        return await self._claims.warn_ending(org_id, await self._clock.now(), WARNING_TICK)
+        now = await self._clock.now()
+        warned = await self._claims.warn_ending(org_id, now, WARNING_TICK)
+        return warned + await self._claims.warn_expiring_locks(org_id, now, WARNING_TICK)
+
+    @scheduled(fixed_rate=timedelta(days=1), lock="baton.claim-cleanup", lock_ttl=timedelta(hours=1))
+    async def clean(self) -> int:
+        """The day's cleanup of ended claims, on one replica; returns the claims removed."""
+        with bind_transaction_settings(TransactionSettings.resolver(CLEAN_REQUEST_ID)):
+            organizations = await self._organizations()
+        removed = 0
+        for org_id in organizations:
+            with bind_transaction_settings(TransactionSettings.system(org_id, CLEAN_REQUEST_ID)):
+                try:
+                    cutoff = await self._clock.now() - ENDED_CLAIMS_KEPT
+                    for _ in range(CLEANUP_BATCHES_PER_RUN):
+                        batch = await self._clean_batch(org_id, cutoff)
+                        removed += batch
+                        if batch < CLEANUP_BATCH:
+                            break
+                except Exception:
+                    _log.exception("claim cleanup failed", org_id=str(org_id))
+        return removed
+
+    @retry_transient
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def _clean_batch(self, org_id: uuid.UUID, cutoff: datetime) -> int:
+        """One batch and its journal entry, committed together."""
+        return await self._claims.remove_ended(org_id, cutoff=cutoff, limit=CLEANUP_BATCH)

@@ -17,6 +17,7 @@ from typing import Any
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
+from baton_server.execution.application.api import surface_of
 from baton_server.shared.kernel.text import frame, sanitize_inline
 
 ANSWER_TEXT_LIMIT = 1200
@@ -48,15 +49,22 @@ class HolderInfo:
     session_state: str | None = None
 
     def wire(self) -> dict[str, Any]:
-        return {
-            "member": {"id": encode("mbr", self.member_id), "display_name": self.display_name, "former": self.former}
+        """``HolderSummary``: the person first, then their agent naming that person (R46.5), its device and its
+        session with the surface it runs on."""
+        member = (
+            {"id": encode("mbr", self.member_id), "display_name": self.display_name, "former": self.former}
             if self.member_id is not None
-            else None,
+            else None
+        )
+        return {
+            "member": member,
             "your_other_session": self.your_other_session,
             "agent": {
                 "id": encode("agt", self.agent_id),
                 "host_kind": self.host_kind or "unknown",
                 "label": self.agent_label,
+                "member": member,
+                "service_account": None,
             }
             if self.agent_id is not None
             else None,
@@ -70,6 +78,7 @@ class HolderInfo:
             else None,
             "session": {
                 "id": encode("ses", self.session_id),
+                "surface": surface_of(self.host_kind or "unknown"),
                 "host_kind": self.host_kind or "unknown",
                 "started_at": format_time(self.session_started_at),
                 "state": self.session_state or "active",

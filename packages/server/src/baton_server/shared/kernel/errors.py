@@ -14,6 +14,7 @@ for the caller, and the context carries the structured facts.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any, ClassVar, cast
 
@@ -188,9 +189,83 @@ class RateLimited(DomainError, RateLimitException):
     status = 429
     title = "Too many requests"
 
-    def __init__(self, retry_after_seconds: int) -> None:
-        super().__init__("Too many requests; retry later.", extensions={"retry_after": retry_after_seconds})
+    def __init__(
+        self,
+        retry_after_seconds: int | None = None,
+        *,
+        open_requests: Sequence[uuid.UUID] | None = None,
+        detail: str = "Too many requests; retry later.",
+    ) -> None:
+        """A rate over its limit answers ``retry_after``; a requester at their limit of open requests (R56.7) waits
+        for no time, so it answers the open requests instead, which the requester withdraws or waits on."""
+        extensions: dict[str, Any] = {"retry_after": retry_after_seconds}
+        if open_requests is not None:
+            extensions["open_requests"] = list(open_requests)
+        super().__init__(detail, extensions=extensions)
         self.retry_after_seconds = retry_after_seconds
+
+
+class PersonRequired(DomainError, ForbiddenException):
+    """A caller acting through a token an agent holds asked for a change only its person may make (R46.7, D151).
+    ``how`` names the console page and the CLI command the person uses outside an agent session."""
+
+    default_slug = ProblemType.PERSON_REQUIRED
+    status = 403
+    title = "Person required"
+
+    def __init__(self, detail: str, *, console_path: str, command: str | None = None) -> None:
+        how: dict[str, str] = {"console_path": console_path}
+        if command is not None:
+            how["command"] = command
+        super().__init__(detail, extensions={"how": how})
+
+
+class WorkInProgress(DomainError, ConflictException):
+    """Work in progress changes hands only by handing it over (R54.7): an item under another member's lock names the
+    holder (``HolderSummary``), a step a live session runs names the session (``SessionRef``)."""
+
+    default_slug = ProblemType.WORK_IN_PROGRESS
+    status = 409
+    title = "Work in progress"
+
+    def __init__(
+        self, detail: str, *, holder: Mapping[str, Any] | None = None, session: Mapping[str, Any] | None = None
+    ) -> None:
+        super().__init__(detail, extensions={"holder": holder, "session": session})
+
+
+class WorkInFlight(DomainError, ConflictException):
+    """A project or a team that still has work in flight is not archived (R58.4, R59.1): ``blocking`` lists the held
+    claims, item locks, running or blocked runs, or the projects a team owns."""
+
+    default_slug = ProblemType.WORK_IN_FLIGHT
+    status = 409
+    title = "Work in flight"
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        claims: Sequence[str] = (),
+        locks: Sequence[str] = (),
+        runs: Sequence[str] = (),
+        projects: Sequence[str] = (),
+    ) -> None:
+        listed = {"claims": claims, "locks": locks, "runs": runs, "projects": projects}
+        super().__init__(
+            detail, extensions={"blocking": {key: sorted(value) for key, value in listed.items() if value}}
+        )
+
+
+class LastLead(DomainError, ConflictException):
+    """A team keeps at least one lead (R59.1, D143): "Research needs at least one lead."."""
+
+    default_slug = ProblemType.LAST_LEAD
+    status = 409
+    title = "Last lead"
+
+    def __init__(self, team_name: str) -> None:
+        super().__init__(f"{team_name} needs at least one lead.")
 
 
 class Unavailable(DomainError, ServiceUnavailableException):

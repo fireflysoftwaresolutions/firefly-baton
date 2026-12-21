@@ -29,6 +29,7 @@ from baton_server.execution.adapters.persistence.execution import (
     SqlSessions,
     SqlStatusBlocks,
 )
+from baton_server.execution.application.assignments import AssigneeSpec, RoleChange, StepAssignments
 from baton_server.execution.application.ports import SessionProject
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import SessionService, SessionStartRequest
@@ -39,6 +40,8 @@ from baton_server.identity.domain.organization import Organization as Organizati
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.adapters.persistence import ChainRepository, JournalRepository, TextRepository
 from baton_server.journal.application.api import Journal
+from baton_server.journal.application.ports import EntryQuery
+from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
@@ -103,6 +106,7 @@ def services_for(org: Any) -> Services:
     )
     ledger = Ledger()
     project = SessionProject(org.project_id, org.source_id, f"{org.slug}/repo", dt.timedelta(minutes=10))
+    projects = Projects(project)
     sessions = SessionService(
         SqlSessions(),
         SqlLanes(),
@@ -111,15 +115,26 @@ def services_for(org: Any) -> Services:
         SqlStatusBlocks(),
         SqlSessionLog(),
         SqlNotices(),
-        Projects(project),
+        projects,
         identity,
         Coordination(),
         ledger,
         journal,
         clock,
     )
+    assignments = StepAssignments(identity, projects, SqlSessions(), SqlLanes())
     runs = RunService(
-        sessions, SqlActivities(), SqlRuns(), SqlDecisions(), SqlRunMessages(), Items(), ledger, Inbox(), journal, clock
+        sessions,
+        SqlActivities(),
+        SqlRuns(),
+        SqlDecisions(),
+        SqlRunMessages(),
+        Items(),
+        ledger,
+        Inbox(),
+        journal,
+        clock,
+        assignments,
     )
     return Services(org, identity, ledger, sessions, runs)
 
@@ -225,6 +240,59 @@ async def test_a_run_and_its_steps_evidence_decision_and_message_read_back_as_le
     assert (decision.question.text, decision.chosen, decision.automatic) == ("Ship the api?", "A", True)
     (message,) = messages.items
     assert message.text.text == "api is done"
+
+
+async def test_a_steps_roles_change_through_the_rule_and_read_back_with_their_journal_entries(
+    context: ApplicationContext, organization: Any
+) -> None:
+    """assignStep on PostgreSQL: the responsible team, the accountable, the consulted rows of run_step_roles and the
+    step.assigned and step.roles_changed entries, in one unit (ADR 0044)."""
+    services = services_for(organization)
+    services.identity.names[organization.member_id] = "Ana"
+    services.identity.teams[organization.team_id] = {organization.member_id}
+    services.identity.team_titles[organization.team_id] = "Core"
+    session_id = await started(services)
+    principal = device_principal(organization, session_id)
+
+    async def work() -> tuple[uuid.UUID, uuid.UUID]:
+        run = await services.runs.start_run(
+            principal,
+            goal="market brief",
+            mode=RunMode.AUTO,
+            kind_of_work=None,
+            estimate_minutes=None,
+            project_id=None,
+            session_id=None,
+            steps=[Step(uuid.uuid4(), 0, "desk research")],
+        )
+        step_id = run.steps[0].id
+        team = AssigneeSpec(team_id=organization.team_id)
+        change = RoleChange(responsible=team, consulted_add=(team,))
+        await services.runs.assign_step(principal, run.id, step_id, change, base_version=None)
+        return run.id, step_id
+
+    run_id, step_id = await services.unit(work)
+
+    async def read() -> tuple[Any, list[Any]]:
+        run = await SqlRuns().get(organization.id, run_id)
+        entries = await ChainRepository().entries(
+            organization.id, EntryQuery(subject_type="step", subject_id=str(step_id)), PageRequest.of(10, None)
+        )
+        return run, list(entries.items)
+
+    run, entries = await services.unit(read)
+    (step,) = run.steps
+    assert (step.assignee_team_id, step.assignee_member_id, step.accountable_member_id) == (
+        organization.team_id,
+        None,
+        organization.member_id,
+    )
+    assert step.consulted == frozenset({Holder.team(organization.team_id)})
+    types = sorted(entry.type for entry in entries)
+    assert "step.assigned" in types
+    assert "step.roles_changed" in types
+    (assigned,) = [entry for entry in entries if entry.type == "step.assigned"]
+    assert (assigned.payload["to_team"], assigned.payload["via"]) == (str(organization.team_id), "assign")
 
 
 async def test_the_sweeper_finds_a_quiet_session_and_makes_it_stale(

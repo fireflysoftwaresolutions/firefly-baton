@@ -9,19 +9,23 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from pyfly.domain import AggregateRoot, DomainEvent, ValueObject
 
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft, TextField
+from baton_server.shared.kernel.text import is_removed, sanitize_inline
 
 STALE_AFTER_HEARTBEAT = dt.timedelta(seconds=90)
 STATUS_LIMIT = 2000
 LOG_OUTCOME_LIMIT = 500
+PART_LABEL_LIMIT = 300
 _DONE_LINE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Done:(?:\*\*)?\s*(.*)$")
 
 
@@ -46,6 +50,90 @@ class EndReason(StrEnum):
     DEVICE_LOST = "device_lost"
     MEMBER_REMOVED = "member_removed"
     CONSOLE_LOGOUT = "console_logout"
+
+
+class PartKind(StrEnum):
+    """The kinds of part of a source a session works in (openapi ``WorkPlace.part.kind``)."""
+
+    FOLDER = "folder"
+    DOCUMENT = "document"
+    SECTION = "section"
+    DATASET = "dataset"
+    PARTITION = "partition"
+    PATH = "path"
+    BRANCH = "branch"
+    OTHER = "other"
+
+
+@dataclass(frozen=True, slots=True)
+class WorkPlace(ValueObject):
+    """Where a session works: a source and a part of it, either unknown (ADR 0044 decision 11). A git branch is one
+    kind of part; a researcher's section of a document or an analyst's dataset are others."""
+
+    source_id: uuid.UUID | None = None
+    part_kind: PartKind | None = None
+    part_label: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.part_kind is None) != (self.part_label is None):
+            raise ValidationFailed("A part has a kind and a label.", errors=[("/place/part", "kind and label")])
+        if self.part_label is None:
+            return
+        label = unicodedata.normalize("NFC", self.part_label)
+        if not 1 <= len(label) <= PART_LABEL_LIMIT:
+            raise ValidationFailed(
+                f"A part's label is 1 to {PART_LABEL_LIMIT} characters.", errors=[("/place/part/label", "length")]
+            )
+        if any(is_removed(character) for character in label):
+            raise ValidationFailed(
+                "A part's label has no control or invisible characters.",
+                errors=[("/place/part/label", "control characters")],
+            )
+        object.__setattr__(self, "part_label", label)
+
+    @classmethod
+    def of_branch(cls, source_id: uuid.UUID | None, branch: str) -> WorkPlace:
+        return cls(source_id=source_id, part_kind=PartKind.BRANCH, part_label=branch)
+
+    @property
+    def branch(self) -> str | None:
+        return self.part_label if self.part_kind is PartKind.BRANCH else None
+
+    @property
+    def empty(self) -> bool:
+        return self.source_id is None and self.part_kind is None
+
+    def payload(self) -> dict[str, Any]:
+        """``session.started.place``: ids and the label as people read it, sanitized (no contents)."""
+        return {
+            "source": self.source_id,
+            "part_kind": self.part_kind.value if self.part_kind is not None else None,
+            "part": sanitize_inline(self.part_label, PART_LABEL_LIMIT) if self.part_label is not None else None,
+        }
+
+
+_SURFACES = {
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+    "claude-agent-sdk": "Claude Agent SDK",
+    "openai-agents-sdk": "OpenAI Agents SDK",
+    "direct": "API",
+}
+_MCP_SURFACES = {
+    "claude-ai": "claude.ai or Claude Desktop",
+    "claude-desktop": "Claude Desktop",
+    "chatgpt": "ChatGPT",
+    "vscode": "VS Code",
+    "claude-code": "Claude Code",
+    "codex": "Codex",
+}
+
+
+def surface_of(host_kind: str) -> str:
+    """The surface a host kind runs on, by the names of R38 and R12.1, shown beside the agent (R46.5)."""
+    if host_kind.startswith("mcp:"):
+        return _MCP_SURFACES.get(host_kind.removeprefix("mcp:"), "MCP client")
+    return _SURFACES.get(host_kind, "Other")
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +183,8 @@ class Session(AggregateRoot[uuid.UUID]):
     hooks_state: str = "unknown"
     enforcement_cap: str = "none"
     branch: str | None = None
+    place: WorkPlace | None = None
+    surface: str | None = None
     state: SessionState = SessionState.ACTIVE
     stale_since: dt.datetime | None = None
     turn_started_at: dt.datetime | None = None
@@ -129,11 +219,21 @@ class Session(AggregateRoot[uuid.UUID]):
         enforcement_cap: str = "none",
         branch: str | None = None,
         forked_from: uuid.UUID | None = None,
+        place: WorkPlace | None = None,
     ) -> tuple[Session, list[EntryDraft]]:
+        """``place`` is where the session works; a git session that names only its branch works in that branch of
+        its source, and a place whose part is a branch sets the branch the git rules read."""
         if member_id is None and service_account_id is None:
             raise ValueError("a session acts for a member or a service account")
+        if place is not None and place.empty:
+            place = None
+        if branch is None and place is not None:
+            branch = place.branch
         if branch is not None and not 1 <= len(branch) <= 255:
             raise ValidationFailed("A branch is 1 to 255 characters.", errors=[("/repo/branch", "length")])
+        if place is None and branch is not None:
+            place = WorkPlace.of_branch(source_id, branch)
+        surface = surface_of(host_kind)
         session = cls(
             org_id=org_id,
             id=session_id,
@@ -157,6 +257,8 @@ class Session(AggregateRoot[uuid.UUID]):
             hooks_state=hooks_state,
             enforcement_cap=enforcement_cap,
             branch=branch,
+            place=place,
+            surface=surface,
             forked_from_session_id=forked_from,
         )
         event = EntryDraft(
@@ -168,6 +270,8 @@ class Session(AggregateRoot[uuid.UUID]):
                 "host_detected": host_detected,
                 "host_version": host_version,
                 "branch": branch,
+                "place": place.payload() if place is not None else None,
+                "surface": surface,
                 "liveness": liveness.value,
                 "hooks_state": hooks_state,
                 "resumed_from": None,
@@ -283,13 +387,34 @@ class Session(AggregateRoot[uuid.UUID]):
         )
 
     def change_branch(self, branch: str) -> list[EntryDraft]:
-        if not 1 <= len(branch) <= 255:
+        """A git session moved to another branch: its place is that branch of the same source."""
+        source = self.place.source_id if self.place is not None else self.source_id
+        return self.change_place(WorkPlace.of_branch(source, branch))
+
+    def change_place(self, place: WorkPlace) -> list[EntryDraft]:
+        """The session works somewhere else now (``session.place_changed``); a branch part changes the branch the
+        git rules read too (``session.branch_changed``)."""
+        branch = place.branch
+        if branch is not None and not 1 <= len(branch) <= 255:
             raise ValidationFailed("A branch is 1 to 255 characters.", errors=[("/branch", "length")])
-        if branch == self.branch:
+        new = None if place.empty else place
+        if new == self.place:
             return []
-        before = self.branch
-        self.branch = branch
-        return [EntryDraft("session.branch_changed", "session", self.id, {"from": before, "to": branch})]
+        before = self.place
+        events: list[EntryDraft] = []
+        if branch is not None and branch != self.branch:
+            events.append(EntryDraft("session.branch_changed", "session", self.id, {"from": self.branch, "to": branch}))
+            self.branch = branch
+        self.place = new
+        payload = new.payload() if new is not None else WorkPlace().payload()
+        payload["from_source"] = before.source_id if before is not None else None
+        payload["from_part"] = before.payload()["part"] if before is not None else None
+        events.append(EntryDraft("session.place_changed", "session", self.id, payload))
+        return events
+
+    def surface_name(self) -> str:
+        """The surface recorded at start, else the one its host kind runs on (sessions from before the column)."""
+        return self.surface or surface_of(self.host_kind)
 
     def change_hooks_state(self, hooks_state: str) -> list[EntryDraft]:
         if hooks_state not in ("active", "inactive", "unknown", "none"):
@@ -414,6 +539,7 @@ class SessionLogLine(ValueObject):
     branch: str | None = None
     commits: tuple[str, ...] = ()
     imported: bool = False
+    place: WorkPlace | None = None
 
     @classmethod
     def write(
@@ -430,14 +556,29 @@ class SessionLogLine(ValueObject):
         agent_id: uuid.UUID | None,
         branch: str | None,
         commits: tuple[str, ...],
+        place: WorkPlace | None = None,
     ) -> tuple[SessionLogLine, EntryDraft]:
+        """``place`` is where the work was done; a git line that names only its branch keeps the branch alone."""
         if not 1 <= len(outcome.text) <= LOG_OUTCOME_LIMIT:
             raise ValidationFailed("An outcome is 1 to 500 characters.", errors=[("/outcome", "length")])
         if len(commits) > 100:
             raise ValidationFailed("At most 100 commits.", errors=[("/commits", "too many")])
         field = outcome
+        if branch is None and place is not None:
+            branch = place.branch
         line = cls(
-            org_id, line_id, project_id, field, now, session_id, author_member_id, device_id, agent_id, branch, commits
+            org_id,
+            line_id,
+            project_id,
+            field,
+            now,
+            session_id,
+            author_member_id,
+            device_id,
+            agent_id,
+            branch,
+            commits,
+            place=None if place is None or place.empty else place,
         )
         event = EntryDraft(
             "session.log_written",

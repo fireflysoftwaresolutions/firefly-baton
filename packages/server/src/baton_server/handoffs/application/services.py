@@ -488,9 +488,16 @@ class HandoffService:
             await self._record(locked, entry, principal.attribution())
         return locked
 
-    async def accept(self, principal: Principal, handoff_id: uuid.UUID, named_session_id: uuid.UUID | None) -> Handoff:
+    async def accept(
+        self, principal: Principal, handoff_id: uuid.UUID, named_session_id: uuid.UUID | None, *, park: bool = False
+    ) -> Handoff:
         """P10 accept: coordination takes the park key and the carried claims' scopes, locks this row at the decision
-        time through ``lock_handoff``, then transfers or parks each claim; the first acceptance of a team wins."""
+        time through ``lock_handoff``, then transfers or parks each claim; the first acceptance of a team wins.
+        ``park`` reserves every claim for the receiver's later session, whatever sessions they have (ADR 0046)."""
+        if park and named_session_id is not None:
+            raise ValidationFailed(
+                "Park the claims or name a session, not both.", errors=[("/park", "excludes session")]
+            )
         require_scope(principal, Scope.HANDOFFS)
         handoff, member = await self._receiving(principal, handoff_id, "accepts")
         await self._require(handoff, "accept")
@@ -511,6 +518,7 @@ class HandoffService:
                 sender_session_id=handoff.sender_session_id,
                 attribution=principal.attribution(),
                 lock_handoff=lock_handoff,
+                park=park,
             )
         else:
             if named_session_id is not None:

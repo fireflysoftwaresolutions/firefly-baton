@@ -2,6 +2,7 @@
 
 import json
 import time
+import uuid
 from collections.abc import Iterator
 from typing import Any
 
@@ -18,10 +19,14 @@ from baton_protocol.problems import ProblemType
 from baton_server.knowledge.application.ports import TeamViewSources
 from baton_server.shared.kernel.errors import (
     Conflict,
+    LastLead,
+    PersonRequired,
     PreconditionRequired,
     RateLimited,
     TransitionNotAllowed,
     Unavailable,
+    WorkInFlight,
+    WorkInProgress,
 )
 from baton_server.shared.web import problems
 from baton_server.shared.web.problems import REQUEST_ID_ATTRIBUTE, TRACE_LIMIT, ProblemAdvice, problem_response
@@ -89,6 +94,52 @@ def test_a_rate_limit_carries_retry_after_as_header_and_member() -> None:
     assert response.status_code == 429
     assert response.headers["retry-after"] == "30"
     assert body_of(response)["retry_after"] == 30
+
+
+def test_a_limit_of_open_requests_names_them_and_no_retry_time() -> None:
+    request = uuid.UUID("01930000-0000-7000-8000-000000000007")
+    response = problem_response(RateLimited(open_requests=[request], detail="You already asked to take this work."))
+    body = body_of(response)
+    assert response.status_code == 429
+    assert "retry-after" not in response.headers
+    assert "retry_after" not in body
+    assert body["open_requests"] == [str(request)]
+    assert body["detail"] == "You already asked to take this work."
+
+
+def test_person_required_answers_403_with_how_the_person_does_it() -> None:
+    response = problem_response(
+        PersonRequired("Your person makes this change.", console_path="/items/T-x", command="baton work assign T-x")
+    )
+    body = body_of(response)
+    assert (response.status_code, body["slug"]) == (403, "person-required")
+    assert body["how"] == {"console_path": "/items/T-x", "command": "baton work assign T-x"}
+
+
+@pytest.mark.parametrize(
+    ("error", "slug", "member", "value"),
+    [
+        (WorkInProgress("Locked.", holder={"member": None}), "work-in-progress", "holder", {"member": None}),
+        (WorkInProgress("Running.", session={"id": "ses_x"}), "work-in-progress", "session", {"id": "ses_x"}),
+        (
+            WorkInFlight("Claims are held.", claims=["clm_b", "clm_a"], runs=["run_a"]),
+            "work-in-flight",
+            "blocking",
+            {"claims": ["clm_a", "clm_b"], "runs": ["run_a"]},
+        ),
+        (LastLead("Research"), "last-lead", None, None),
+    ],
+)
+def test_the_conflicts_of_who_does_what_answer_409_with_their_members(
+    error: Exception, slug: str, member: str | None, value: object
+) -> None:
+    response = problem_response(error)
+    body = body_of(response)
+    assert (response.status_code, body["slug"]) == (409, slug)
+    if member is not None:
+        assert body[member] == value
+    else:
+        assert body["detail"] == "Research needs at least one lead."
 
 
 class _Body(BaseModel):

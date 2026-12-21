@@ -8,8 +8,8 @@ import pytest
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
-from baton_server.coordination.application.api import HeldToken
-from baton_server.coordination.domain.claims import ClaimState, LeaseClass
+from baton_server.coordination.application.api import ClaimSpec, HeldToken
+from baton_server.coordination.domain.claims import ClaimState, LeaseClass, ResourceKind
 from baton_server.handoffs.application.services import HandoffFilter, HandoffSpec, ReceiverSpec
 from baton_server.handoffs.domain.handoffs import HandoffState, ReceiverKind
 from baton_server.shared.kernel.attribution import Attribution
@@ -370,3 +370,24 @@ async def test_a_handoff_without_a_project_is_accepted_with_no_receiving_session
     assert handoff.project_id is None
     accepted = await world.service.accept(ANA, handoff.id, None)
     assert (accepted.state, accepted.accepting_session_id) == (HandoffState.ACCEPTED, None)
+
+
+async def test_a_receiver_who_parks_on_purpose_keeps_a_section_for_a_later_session_despite_a_live_chat() -> None:
+    """ADR 0046: without park, a non-file claim goes to the receiver's live chat; with park it waits for them."""
+    world = World()
+    world.live(BEN, "mcp:claude-ai")
+    section = ClaimSpec(kind=ResourceKind.NAMED, named_kind="section", named_name="market-sizing", project_id=PROJECT)
+    held = await world.claims.service.request(ANA, section)
+    handoff = await world.hand(ANA, to=BEN, claims=(held.claim.id,))
+    with pytest.raises(ValidationFailed):
+        await world.service.accept(BEN, handoff.id, session(BEN), park=True)
+    accepted = await world.service.accept(BEN, handoff.id, None, park=True)
+    successor = world.claims.store.rows[world.claims.store.rows[held.claim.id].successor_claim_id or uuid.uuid4()]
+    assert (successor.lease_class, successor.holder.session_id, successor.holder.member_id) == (
+        LeaseClass.PARKED,
+        None,
+        member(BEN),
+    )
+    assert accepted.accepting_session_id is None
+    (entry,) = world.entries("handoff.accepted")
+    assert entry.payload["parked_claims"] == [str(successor.id)]

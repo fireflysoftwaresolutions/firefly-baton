@@ -19,6 +19,7 @@ from baton_server.execution.application.commands import (
     AckRunMessage,
     AddSteps,
     ApproveStep,
+    AssignStep,
     Body,
     CarryRun,
     CreateDecision,
@@ -200,6 +201,7 @@ class HeartbeatSessionHandler(CommandHandler[HeartbeatSession, Body]):
             activity=command.activity,
             branch=command.branch,
             turn_started_at=command.turn_started_at,
+            place=command.place,
         )
         pending = await self._sessions.pending_notices(command.principal.org_id, session.id)
         return heartbeat_body(session, pending, await self._clock.now()), session
@@ -299,6 +301,7 @@ class WriteSessionLogLineHandler(CommandHandler[WriteSessionLogLine, Body]):
             outcome=command.outcome,
             branch=command.branch,
             commits=command.commits,
+            place=command.place,
         )
         return (await self._views.log_lines(command.principal.org_id, [line]))[0]
 
@@ -510,6 +513,22 @@ class PostRunNoteHandler(CommandHandler[PostRunNote, None]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: PostRunNote) -> None:
         await self._runs.post_note(command.principal, command.run_id, command.text, command.next_step)
+
+
+@command_handler
+@service
+class AssignStepHandler(CommandHandler[AssignStep, Body]):
+    def __init__(self, runs: RunService, views: Representations, clock: DatabaseClock) -> None:
+        super().__init__()
+        self._runs, self._views, self._clock = runs, views, clock
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: AssignStep) -> Body:
+        run, step, assignment = await self._runs.assign_step(
+            command.principal, command.run_id, command.step_id, command.change, base_version=command.base_version
+        )
+        (body,) = await self._views.steps(command.principal.org_id, run, [step], await self._clock.now())
+        return {"item": None, "step": body, "warnings": [warning.body() for warning in assignment.warnings]}
 
 
 @command_handler

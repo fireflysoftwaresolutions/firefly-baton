@@ -73,7 +73,8 @@ class EntryDraft:
 
     type: str
     subject_type: str
-    subject_id: uuid.UUID
+    subject_id: uuid.UUID | str
+    """A record's UUID, or a text subject (a registry reference, a type key) of at most 600 characters."""
     payload: Mapping[str, Any] = field(default_factory=dict[str, Any])
     texts: tuple[TextField, ...] = ()
     type_version: int = 1

@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from baton_protocol.ids import encode
-from baton_server.coordination.application.api import CoordinationApi
+from baton_server.coordination.application.api import CoordinationApi, LockCause
 from baton_server.coordination.application.claims import ClaimService
 from baton_server.coordination.domain.policy import CoordinationPolicy
 from baton_server.execution.adapters.web.controller import ExecutionController
 from baton_server.execution.application import handlers
+from baton_server.execution.application.assignments import StepAssignments
 from baton_server.execution.application.ports import (
     ActivityRepository,
     ClientEventLog,
@@ -89,6 +90,7 @@ EXECUTION_BEANS: tuple[type, ...] = (
     ExecutionController,
     SessionService,
     RunService,
+    StepAssignments,
     Representations,
     handlers.RunViews,
     *HANDLERS,
@@ -273,8 +275,18 @@ class ClaimsAndLocks(CoordinationGateway):
             org_id, session_id, reason=reason, attribution=attribution, first_batch=first_batch
         )
 
-    async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
-        return await self._coordination.renew_locks_on_branch(principal, project_id=project_id, branch=branch)
+    async def renew_locks_of_session(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str | None,
+        worked: Mapping[uuid.UUID, LockCause],
+        activity_items: Mapping[uuid.UUID, uuid.UUID],
+    ) -> int:
+        return await self._coordination.renew_locks_of_session(
+            principal, project_id=project_id, branch=branch, worked=worked, activity_items=activity_items
+        )
 
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID]

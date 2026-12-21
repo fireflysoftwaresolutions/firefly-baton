@@ -19,9 +19,11 @@ from baton_protocol.ids import encode
 from baton_server.identity.domain.accounts import ServiceAccount
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member
-from baton_server.shared.kernel.attribution import Attribution, DeviceLabel
+from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 
 type Body = dict[str, Any]
+
+FORMER_MEMBER = "former member"
 
 _LABEL_NAMES = {
     DeviceLabel.WEB_CONSOLE: "Web console",
@@ -37,12 +39,32 @@ _LABEL_KINDS = {
 }
 
 
+def write_surface(attribution: Attribution, session: Body | None) -> str | None:
+    """Where a write was made: its session's surface, else the console or the device CLI; ``None`` for baton's own
+    facts and for anything else made without a session."""
+    if session is not None:
+        surface = session.get("surface")
+        return surface if isinstance(surface, str) else None
+    if attribution.device_label is DeviceLabel.WEB_CONSOLE or attribution.trust is TrustLevel.CONSOLE:
+        return "console"
+    if attribution.trust is TrustLevel.DEVICE_CLI:
+        return "cli"
+    return None
+
+
 def member_ref(member: Member) -> Body:
     return {"id": encode("mbr", member.id), "display_name": member.display_name, "former": member.former}
 
 
-def agent_ref(agent: Agent) -> Body:
-    return {"id": encode("agt", agent.id), "host_kind": agent.host_kind, "label": agent.label}
+def agent_ref(agent: Agent, *, member: Body | None = None, service_account: Body | None = None) -> Body:
+    """The agent with its person first (R46.5) or the integrating system it works for (R46.6)."""
+    return {
+        "id": encode("agt", agent.id),
+        "host_kind": agent.host_kind,
+        "label": agent.label,
+        "member": member,
+        "service_account": service_account,
+    }
 
 
 def device_ref(device: Device) -> Body:
@@ -65,8 +87,15 @@ class References:
         return member_ref(found) if found is not None else None
 
     def agent(self, agent_id: uuid.UUID | None) -> Body | None:
+        """An agent names its person in the same read; a person not loaded (erased, merged or left) reads as
+        ``former member``."""
         found = self.agents.get(agent_id) if agent_id is not None else None
-        return agent_ref(found) if found is not None else None
+        if found is None:
+            return None
+        member = self.member(found.member_id)
+        if member is None and found.member_id is not None:
+            member = {"id": encode("mbr", found.member_id), "display_name": FORMER_MEMBER, "former": True}
+        return agent_ref(found, member=member, service_account=self.service_account(found.service_account_id))
 
     def device(self, device_id: uuid.UUID | None) -> Body | None:
         found = self.devices.get(device_id) if device_id is not None else None
@@ -80,12 +109,14 @@ class References:
         self, attribution: Attribution, *, at: dt.datetime, session: Body | None = None, lane: Body | None = None
     ) -> Body:
         """The contract's ``Attribution``. A fact with a device label but no device record (the console, a header
-        connector) names the label as a ``DeviceRef`` without an id."""
+        connector) names the label as a ``DeviceRef`` without an id; ``surface`` is the session's, else ``console``
+        or ``cli`` for a sessionless write (R46.5)."""
         device = self.device(attribution.device_id)
         if device is None and attribution.device_label is not None:
             label = attribution.device_label
             device = {"id": None, "name": _LABEL_NAMES[label], "kind": _LABEL_KINDS[label], "platform": None}
         return {
+            "surface": write_surface(attribution, session),
             "member": self.member(attribution.member_id),
             "agent": self.agent(attribution.agent_id),
             "device": device,

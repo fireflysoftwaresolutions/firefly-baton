@@ -10,7 +10,8 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from baton_protocol.ids import encode
-from baton_server.execution.application.ports import SessionFilter, SessionProject
+from baton_server.coordination.application.api import LockCause
+from baton_server.execution.application.ports import SessionFilter, SessionProject, SourceRef
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
 from baton_server.execution.domain.work import (
     Activity,
@@ -28,7 +29,7 @@ from baton_server.identity.domain.tokens import TokenKind, generate_token, new_t
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Principal, Scope
+from baton_server.shared.kernel.principal import OrgRole, Principal, ProjectRole, Scope
 
 
 class MemoryExecution:
@@ -420,6 +421,9 @@ class Projects:
     def __init__(self, project: SessionProject | None) -> None:
         self.project = project
         self.outsiders: set[uuid.UUID] = set()
+        self.maintainers: set[uuid.UUID] = set()
+        self.sources: dict[uuid.UUID, SourceRef] = {}
+        self.also_visible: set[uuid.UUID] = set()
 
     async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
         return self.project
@@ -435,11 +439,28 @@ class Projects:
     async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
         if self.project is None or principal.member_id in self.outsiders:
             return frozenset()
-        return frozenset({self.project.project_id})
+        return frozenset({self.project.project_id, *self.also_visible})
 
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
         if project_id not in await self.visible(principal):
             raise NotFound("project")
+
+    async def source_refs(self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, SourceRef]:
+        return {source: self.sources[source] for source in source_ids if source in self.sources}
+
+    async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
+        if project_id not in await self.visible(principal):
+            return None
+        return ProjectRole.MAINTAINER if principal.member_id in self.maintainers else ProjectRole.CONTRIBUTOR
+
+    async def members_with_role(
+        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, *, among: Collection[uuid.UUID]
+    ) -> frozenset[uuid.UUID]:
+        """Every member but the outsiders works in the one project; maintainers only those named."""
+        if self.project is None or project_id != self.project.project_id:
+            return frozenset()
+        allowed = set(among) - self.outsiders
+        return frozenset(allowed & self.maintainers if role is ProjectRole.MAINTAINER else allowed)
 
 
 class Identity:
@@ -450,6 +471,9 @@ class Identity:
         self._now = now
         self.known_agents: dict[tuple[uuid.UUID | None, str, str], Agent] = {}
         self.names: dict[uuid.UUID, str] = {}
+        self.account_names: dict[uuid.UUID, str] = {}
+        self.teams: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self.team_titles: dict[uuid.UUID, str] = {}
         self.known_devices: dict[uuid.UUID, Device] = {}
         self.issued: list[TokenSecret] = []
         self.ended_tokens: list[uuid.UUID] = []
@@ -505,6 +529,20 @@ class Identity:
     async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Agent]:
         return {agent.id: agent for agent in self.known_agents.values() if agent.id in agent_ids}
 
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return frozenset(team for team, members in self.teams.items() if member_id in members)
+
+    async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
+        return {team: self.team_titles.get(team, "Team") for team in team_ids if team in self.teams}
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return sorted(self.teams.get(team_id, set()))
+
+    async def service_account_names(
+        self, org_id: uuid.UUID, account_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, str]:
+        return {account: self.account_names[account] for account in account_ids if account in self.account_names}
+
     async def devices(self, org_id: uuid.UUID, device_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Device]:
         return {i: self.known_devices[i] for i in device_ids if i in self.known_devices}
 
@@ -528,6 +566,7 @@ class Coordination:
     def __init__(self) -> None:
         self.ended: list[uuid.UUID] = []
         self.renewed: list[tuple[uuid.UUID, str]] = []
+        self.worked: list[dict[uuid.UUID, LockCause]] = []
         self.locks: dict[uuid.UUID, list[dict[str, Any]]] = {}
 
     async def end_session(
@@ -544,9 +583,20 @@ class Coordination:
             await first_batch(dt.datetime(2026, 12, 21, 11, 0, tzinfo=dt.UTC))
         return 3, 1
 
-    async def renew_locks_on_branch(self, principal: Principal, *, project_id: uuid.UUID, branch: str) -> int:
-        self.renewed.append((project_id, branch))
-        return 1
+    async def renew_locks_of_session(
+        self,
+        principal: Principal,
+        *,
+        project_id: uuid.UUID,
+        branch: str | None,
+        worked: Mapping[uuid.UUID, LockCause],
+        activity_items: Mapping[uuid.UUID, uuid.UUID],
+    ) -> int:
+        """Records what the session asked to renew; one lock per item it works on and one for its branch."""
+        if branch is not None:
+            self.renewed.append((project_id, branch))
+        self.worked.append(dict(worked))
+        return len(worked) + (1 if branch is not None else 0)
 
     async def member_locks(
         self, principal: Principal, member_ids: Collection[uuid.UUID]
@@ -584,9 +634,24 @@ class Ledger:
 class Inbox:
     def __init__(self) -> None:
         self.waiting: list[tuple[uuid.UUID | None, uuid.UUID]] = []
+        self.told: list[tuple[uuid.UUID, str, str, str]] = []
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None:
         self.waiting.append((decision.addressee_member_id, decision.id))
+
+    async def notify(
+        self,
+        org_id: uuid.UUID,
+        *,
+        member_ids: Collection[uuid.UUID],
+        kind: str,
+        ref_type: str,
+        ref_id: str,
+        summary: str,
+        project_id: uuid.UUID | None,
+        exclude: uuid.UUID | None = None,
+    ) -> None:
+        self.told.extend((member, kind, ref_id, summary) for member in member_ids if member != exclude)
 
 
 class Knowledge:

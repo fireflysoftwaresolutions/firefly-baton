@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from dataclasses import dataclass
 
@@ -28,4 +29,28 @@ class HolderNotice:
     project_id: uuid.UUID | None = None
 
 
-CoordinationFact = ItemLockExpired | HolderNotice
+@dataclass(frozen=True, slots=True)
+class ItemLockExpiring:
+    """A member-bound work item lock runs out in an hour: its holder gets one inbox notice of kind
+    ``lock_expiring`` with the renew action (claims.md P4, ADR 0044 decision 10)."""
+
+    org_id: uuid.UUID
+    item_id: uuid.UUID
+    claim_id: uuid.UUID
+    holder_member_id: uuid.UUID
+    lease_end: dt.datetime
+    project_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemLockRenewed:
+    """A work item lock was renewed, and what renewed it (``work_items.lock_renewed_by``, D149 as changed): work
+    records the cause on the item in the same transaction."""
+
+    org_id: uuid.UUID
+    item_id: uuid.UUID
+    claim_id: uuid.UUID
+    cause: str
+
+
+CoordinationFact = ItemLockExpired | HolderNotice | ItemLockExpiring | ItemLockRenewed

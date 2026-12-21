@@ -12,6 +12,7 @@ from typing import Any, Final
 from pyfly.domain import AggregateRoot, Entity, ValueObject
 
 from baton_protocol.problems import ProblemType
+from baton_server.shared.kernel.assignment import Assignment, Holder
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.events import EntryDraft, TextField
 
@@ -158,6 +159,10 @@ class Step(Entity[uuid.UUID]):
     assignee_member_id: uuid.UUID | None = None
     assignee_agent_id: uuid.UUID | None = None
     assignee_lane_id: uuid.UUID | None = None
+    assignee_team_id: uuid.UUID | None = None
+    accountable_member_id: uuid.UUID | None = None
+    consulted: frozenset[Holder] = field(default_factory=frozenset[Holder])
+    informed: frozenset[Holder] = field(default_factory=frozenset[Holder])
     scope_patterns: tuple[str, ...] = ()
     evidence: Evidence | None = None
     skip_reason: TextField | None = None
@@ -168,6 +173,26 @@ class Step(Entity[uuid.UUID]):
     closed_at: dt.datetime | None = None
     active_minutes: float | None = None
     version: int = 1
+
+    @property
+    def responsible(self) -> Holder | None:
+        """The step's responsible (R28.10): a lane of a session, an agent with its person, a team or a person."""
+        if self.assignee_lane_id is not None:
+            return Holder.lane(self.assignee_lane_id, agent=self.assignee_agent_id, person=self.assignee_member_id)
+        if self.assignee_agent_id is not None:
+            return Holder.agent(self.assignee_agent_id, person=self.assignee_member_id)
+        if self.assignee_team_id is not None:
+            return Holder.team(self.assignee_team_id)
+        if self.assignee_member_id is not None:
+            return Holder.person(self.assignee_member_id)
+        return None
+
+    def hold(self, responsible: Holder | None) -> None:
+        """Who is responsible now; an agent or a lane keeps its person beside it (R54.1)."""
+        self.assignee_member_id = responsible.member_id if responsible is not None else None
+        self.assignee_agent_id = responsible.agent_id if responsible is not None else None
+        self.assignee_lane_id = responsible.lane_id if responsible is not None else None
+        self.assignee_team_id = responsible.team_id if responsible is not None else None
 
     def elapsed(self, now: dt.datetime) -> float:
         """Active minutes so far: the closed spells, plus the open one while running or blocked."""
@@ -231,6 +256,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
     actual_active_minutes: float | None = None
     playbook_ref: str | None = None
     item_id: uuid.UUID | None = None
+    plan_id: uuid.UUID | None = None
     version: int = 1
 
     @classmethod
@@ -270,6 +296,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         started = run._event(
             "run.started",
             {
+                "plan": run.plan_id,
                 "mode": mode.value,
                 "estimate_minutes": estimate_minutes,
                 "steps": len(run.steps),
@@ -401,6 +428,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                     "A step name is 1 to 200 characters.", errors=[(f"/steps/{number}/name", "length")]
                 )
             step.name = name
+            step.accountable_member_id = step.accountable_member_id or self.owner_member_id
             self.steps.append(step)
             known.add(number)
             events.append(
@@ -424,20 +452,55 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         self.version += 1
         return events
 
+    def accountable_of(self, step: Step) -> uuid.UUID:
+        """The one person a step answers to: its own, else the run's owner, as steps from before the roles read
+        (R28.11)."""
+        return step.accountable_member_id or self.owner_member_id
+
+    def assign_step(
+        self,
+        step_id: uuid.UUID,
+        assignment: Assignment,
+        *,
+        reason: TextField | None = None,
+        distribution: uuid.UUID | None = None,
+        request: uuid.UUID | None = None,
+    ) -> list[EntryDraft]:
+        """Apply who does a step, as the assignment rule decided it (``assignStep`` and every other path): the
+        responsible in ``step.assigned``, the other roles in ``step.roles_changed``, the reason in ``texts``.
+        Assigning never starts a step (R28.12); a closed step is reopened first."""
+        self._require_live("assign_step")
+        step = self.step(step_id)
+        if step.state.closed:
+            raise TransitionNotAllowed("step", step.state.value, "assign", ["reopen"])
+        if not assignment.changed:
+            return []
+        step.hold(assignment.responsible)
+        step.accountable_member_id = assignment.accountable
+        step.consulted = assignment.consulted
+        step.informed = assignment.informed
+        step.version += 1
+        self.version += 1
+        texts = (reason,) if reason is not None else ()
+        events: list[EntryDraft] = []
+        if assignment.responsible_changed:
+            payload = assignment.assigned_payload(version=None, distribution=distribution, request=request)
+            events.append(self._step_event(step, "step.assigned", payload, texts))
+        roles = assignment.roles_payload(version=None, distribution=distribution)
+        if roles is not None:
+            events.append(self._step_event(step, "step.roles_changed", roles, () if events else texts))
+        return events
+
     def update_step(
         self,
         step_id: uuid.UUID,
         *,
         name: str | Keep = KEEP,
         estimate_minutes: int | Keep | None = KEEP,
-        assignee_member_id: uuid.UUID | Keep | None = KEEP,
-        assignee_agent_id: uuid.UUID | Keep | None = KEEP,
-        assignee_lane_id: uuid.UUID | Keep | None = KEEP,
         scope_patterns: tuple[str, ...] | Keep = KEEP,
-        reason: TextField | None = None,
     ) -> list[EntryDraft]:
-        """The plan of an open step: its name, estimate, assignee and scope (``updateStep``); a closed step is
-        reopened first. Nothing changed records nothing."""
+        """The plan of an open step: its name, estimate and scope (``updateStep``); a closed step is reopened first.
+        Who does the step changes only through ``assign_step``. Nothing changed records nothing."""
         self._require_live("update_step")
         step = self.step(step_id)
         if step.state.closed:
@@ -453,15 +516,6 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         if not isinstance(estimate_minutes, Keep) and estimate_minutes != step.estimate_minutes:
             step.estimate_minutes = estimate_minutes
             changed.add("estimate_minutes")
-        assignees = (
-            ("assignee_member_id", assignee_member_id),
-            ("assignee_agent_id", assignee_agent_id),
-            ("assignee_lane_id", assignee_lane_id),
-        )
-        for attribute, value in assignees:
-            if not isinstance(value, Keep) and value != getattr(step, attribute):
-                setattr(step, attribute, value)
-                changed.add("assignee")
         if not isinstance(scope_patterns, Keep) and scope_patterns != step.scope_patterns:
             if len(scope_patterns) > 100:
                 raise ValidationFailed("At most 100 scope patterns.", errors=[("/scope_patterns", "too many")])
@@ -471,10 +525,7 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             return []
         step.version += 1
         self.version += 1
-        payload: dict[str, Any] = {"changed": sorted(changed)}
-        if "assignee" in changed:
-            payload["assignee"] = step.assignee_member_id or step.assignee_agent_id
-        return [self._step_event(step, "step.changed", payload, (reason,) if reason is not None else ())]
+        return [self._step_event(step, "step.changed", {"changed": sorted(changed)})]
 
     def transition_step(
         self,

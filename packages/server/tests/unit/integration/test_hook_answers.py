@@ -118,6 +118,13 @@ def test_an_answer_with_conflicts_lost_claims_and_notices_is_the_contracts_hook_
     assert wire["lost"][0]["new_holder"]["member"]["display_name"] == "Ben"
 
 
+def test_a_holders_agent_names_its_person_and_its_session_the_surface() -> None:
+    holder = view().holder.wire()
+    assert holder["agent"]["member"] == holder["member"]
+    assert holder["agent"]["member"]["display_name"] == "Ana"
+    assert holder["session"]["surface"] == "Claude Code"
+
+
 def test_a_parked_claims_holder_is_the_receiver_without_agent_device_or_session() -> None:
     parked = HolderInfo(uuid.UUID(int=1), "Ana", former=False, your_other_session=False)
     assert parked.wire() == {

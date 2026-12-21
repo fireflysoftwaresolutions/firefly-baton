@@ -70,6 +70,10 @@ class ProblemType(StrEnum):
     AS_OF_ON_WRITE = "as-of-on-write"
     VERIFICATION_RUNNING = "verification-running"
     SESSION_ENDED = "session-ended"
+    PERSON_REQUIRED = "person-required"
+    WORK_IN_PROGRESS = "work-in-progress"
+    WORK_IN_FLIGHT = "work-in-flight"
+    LAST_LEAD = "last-lead"
 
 
 def problem_type_uri(slug: str) -> str:

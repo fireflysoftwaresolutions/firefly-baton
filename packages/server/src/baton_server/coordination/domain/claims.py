@@ -66,6 +66,20 @@ class ClaimState(StrEnum):
         return self not in (ClaimState.WAITING, ClaimState.GRANTED)
 
 
+class LockCause(StrEnum):
+    """What renewed a work item lock (``claim.renewed.lock_cause``, D149 as changed): a live session of the holder
+    running an activity in the item, running a step of the item's run, holding a claim linked to the item, or, for
+    code only, working on the linked branch; or an action of the holder on the item, or a save ``baton watch``
+    recorded in a source part linked to it."""
+
+    ACTIVITY = "activity"
+    STEP = "step"
+    CLAIM = "claim"
+    BRANCH = "branch"
+    ACTION = "action"
+    WATCH = "watch"
+
+
 class LeaseClass(StrEnum):
     """``session``: follows its session's lease; ``member``: a work item lock with its own lease; ``parked``: held
     by the receiver of an accepted handoff with no session until adopted or lapsed (ADR 0029); ``connector``: a
@@ -519,14 +533,18 @@ class Claim(AggregateRoot[uuid.UUID]):
         self.changed = True
         return self.event("claim.extended", {"added_pattern": pattern.text, "from": moved_from})
 
-    def renew_lock(self, *, now: dt.datetime, lock_time: dt.timedelta) -> EntryDraft:
-        """A member-bound lock renewed by work on its branch; never revives a due lock (P4)."""
+    def renew_lock(self, *, now: dt.datetime, lock_time: dt.timedelta, cause: LockCause | None = None) -> EntryDraft:
+        """A member-bound lock renewed by work on the item or an action of its holder, ``claim.renewed`` naming the
+        cause (``lock_cause``); an explicit renewal of the claim names none. Never revives a due lock (P4)."""
         self._require("renew", ClaimState.GRANTED)
         if self.lease_class is not LeaseClass.MEMBER or not self.live(now):
             raise TransitionNotAllowed("claim", self.state.value, "renew", _ALLOWED[self.state])
         self.lease_end = now + lock_time
         self.changed = True
-        return self.event("claim.renewed", {"lease_end": self.lease_end, "via": "lock_work"})
+        payload: dict[str, Any] = {"lease_end": self.lease_end, "via": "lock_work"}
+        if cause is not None:
+            payload["lock_cause"] = cause.value
+        return self.event("claim.renewed", payload)
 
     def renew_connector(self, *, now: dt.datetime, lease: dt.timedelta) -> EntryDraft | None:
         """A call of the holding connector session renews the claim when less than half its lease is left, to

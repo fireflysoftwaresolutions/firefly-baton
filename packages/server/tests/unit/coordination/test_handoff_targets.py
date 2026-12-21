@@ -8,7 +8,7 @@ import pytest
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.claims import ClaimEnforcement, ResourceKind
 from baton_server.coordination.domain.targets import SessionTarget, Targets, adoptable, resolve_targets
-from baton_server.shared.kernel.errors import Conflict
+from baton_server.shared.kernel.errors import Conflict, ValidationFailed
 from packages.server.tests.unit.coordination.builders import SOURCE, START, path_claim, session
 
 BEN = session("ben")
@@ -66,3 +66,13 @@ def test_a_coding_session_adopts_git_paths_of_its_own_source_and_every_non_file_
     assert adoptable(claims, host_kind="claude_code", source_id=SOURCE) == [own, named, folder]
     assert adoptable(claims, host_kind="mcp:cowork", source_id=None) == [named, folder]
     assert adoptable(claims, host_kind="direct", source_id=SOURCE) == []
+
+
+def test_a_receiver_who_parks_on_purpose_keeps_every_claim_for_a_later_session() -> None:
+    """ADR 0046: park reserves the claims whatever live sessions the receiver has, a calling chat included."""
+    assert resolve_targets([CODE_NEW, CHAT], calling=CHAT.id, named=None, park=True) == Targets(None, None)
+
+
+def test_parking_and_naming_a_session_exclude_each_other() -> None:
+    with pytest.raises(ValidationFailed):
+        resolve_targets([CODE_NEW], calling=None, named=CODE_NEW.id, park=True)

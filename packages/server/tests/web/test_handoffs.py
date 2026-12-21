@@ -155,6 +155,20 @@ async def test_a_named_session_that_is_not_eligible_answers_one_409_and_nothing_
     )
 
 
+async def test_a_receiver_parks_on_purpose_but_not_beside_a_named_session(web: Web) -> None:
+    created = answer(
+        web.client.post("/v1/handoffs", json=to_ben(claims=[await held_claim(web, "src/**")]), headers=bearer("ana")),
+        "createHandoff",
+        201,
+    )
+    path = f"/v1/handoffs/{created['id']}:accept"
+    both = web.client.post(path, json={"park": True, "session": encode("ses", session(ANA))}, headers=bearer("ben"))
+    assert answer(both, "acceptHandoff", 422)["slug"] == "validation"
+    parked = answer(web.client.post(path, json={"park": True}, headers=bearer("ben")), "acceptHandoff", 200)
+    assert parked["state"] == "accepted"
+    assert parked["accepting_session"] is None
+
+
 async def test_a_decline_needs_a_reason_of_ten_characters_and_returns_the_claims(web: Web) -> None:
     created = answer(
         web.client.post("/v1/handoffs", json=to_ben(claims=[await held_claim(web, "src/a.py")]), headers=bearer("ana")),
