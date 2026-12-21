@@ -2605,6 +2605,8 @@ CREATE TABLE person_confirmations (
   operation       text NOT NULL CHECK (operation ~ '^[a-z][A-Za-z]{2,60}$'),            -- the operationId
   method          text NOT NULL CHECK (method IN ('POST', 'PUT', 'PATCH', 'DELETE')),
   path            text NOT NULL CHECK (char_length(path) <= 500),                       -- the request path, no query
+  query_sha256    bytea NOT NULL CHECK (octet_length(query_sha256) = 32),               -- SHA-256 of the query string,
+                                                       -- parameters sorted by name then value; empty string when none
   body_sha256     bytea NOT NULL CHECK (octet_length(body_sha256) = 32),                -- SHA-256 of the RFC 8785 body
   summary_text_id uuid NOT NULL,                       -- baton's fixed words; erased with the member's texts
   state           text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'approved', 'declined', 'used')),
@@ -2623,7 +2625,7 @@ CREATE INDEX person_confirmations_pending_ix ON person_confirmations (org_id, me
   WHERE state = 'pending';
 CREATE INDEX person_confirmations_age_ix ON person_confirmations (expires_at);
 -- at most 5 pending and unexpired per member, counted under the member row's lock (else 429 rate-limited); the
--- confirmed write takes its row FOR UPDATE, checks member, device, operation, method, path and body digest and
+-- confirmed write takes its row FOR UPDATE, checks member, device, operation, method, path, query and body digests and
 -- expires_at > now(), and sets state 'used' in its own transaction
 ```
 

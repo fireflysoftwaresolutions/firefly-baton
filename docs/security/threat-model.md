@@ -139,6 +139,7 @@ Every entry point of the design. Each maps to the STRIDE elements below (column 
 | EP-22 | Distribution: PyPI, Homebrew tap, plugin marketplaces, the CI pipeline | Publisher identity | E19 |
 | EP-23 | Health, readiness and `GET /v1/meta` | None | E5 |
 | EP-24 | Keycloak's admin API of the baton realm (`/admin/realms/baton/…`), called by baton's scheduled cleanup and its revocation after a commit | Client credentials of the confidential `baton-resource`; its token carries the admin API audience (`kc-admin-api`) and three `realm-management` roles | E11 |
+| EP-25 | Person confirmations (D169, ADR 0047): `X-Baton-Confirmation` on the 29 person-only writes, `getPersonConfirmation`, `approvePersonConfirmation`, `declinePersonConfirmation` under `/v1/auth/confirmations/{id}`, and the console page `/confirm/<pcf_ id>` | Device token (the refused write, the header, reads and declines of its own device's confirmations); console session and CSRF header (approve, decline, the page) | E1, E4, E5, E8 |
 
 ## STRIDE per element
 
@@ -158,7 +159,7 @@ refer to [controls.md](controls.md).
 | I | The parser reads `tool_input.content` (the file contents of `Write`) or the prompt text and sends or logs it | The parser keeps only paths, ids and outcomes; a fixture test asserts no payload field outside the allowlist reaches the event, the buffer or a log (C-DX-07) | DevEx | added |
 | D | A crafted payload with 10 million paths or a 2 GB stdin stalls the hook | stdin read capped at 4 MiB; at most 10,000 paths per event; parse errors allow and report keys only (C-DX-08) | DevEx | added |
 | E | The agent runs `baton` itself in its shell and acts as the member through the device token | Accepted for ordinary rights (it is the member's agent); the device token never carries `admin`, privileged operations need the console (C-BE-08) | Backend | added |
-| E | The agent runs `baton` with the device token to make a write its own token is refused (`person-required`): capacity, away periods, another person's work, a plan's work or settings, a distribution, a take answer, a project, a milestone, a board limit | 403 `person-confirmation-required` until the person approves that exact request in the console (operation, path and body digest; once; 5 minutes; at most 5 pending); approval needs the console session; at `/mcp` a device token never counts as the person (D169, ADR 0047) | Backend, DevEx, Frontend | added |
+| E | The agent runs `baton` with the device token to make a write its own token is refused (`person-required`): capacity, capabilities, away periods, another person's work, a plan's work or settings, a distribution, a take or request answer, a project, a milestone, a board limit (the 29 operations that carry `X-Baton-Confirmation`) | The write changes nothing and answers 403 `person-confirmation-required` until the person approves that exact request in the console: the confirmation is bound to member, device, operation, method, path and the RFC 8785 body digest, used once in the write's own transaction, valid 5 minutes by database time, at most 5 pending per member; approval needs the console session (E4); admin tokens and console sessions need none; at `/mcp` a device token never counts as the person (E8). The agent controls both the refused request and its retry, so everything the binding leaves out can be swapped (E5) and the summary must name everything the write changes (E4) (D169, ADR 0047) | Backend, DevEx, Frontend | added |
 
 ### E2 Git hooks (TB1, TB2)
 
@@ -190,6 +191,10 @@ refer to [controls.md](controls.md).
 | I | XSS in rendered plan bodies, notes, comments or names steals the session or acts as the person | Angular templates only; markdown rendered to a sanitized subset, no raw HTML, link schemes `https`, `mailto`; CSP with `require-trusted-types-for 'script'`; no `bypassSecurityTrust*` (C-FE-01) | Frontend | added |
 | T | Clickjacking the device approval or break-claim button | `frame-ancestors 'none'` and `X-Frame-Options: DENY` on every console route (C-FE-02) | Frontend, Backend | added |
 | E | A long-lived console session survives the member's deactivation | `NOTIFY baton_console_session_ended`; deactivation ends every console session and SSE stream within 5 s | Backend | designed |
+| S | The agent approves its own person confirmation (`approvePersonConfirmation`, D169) | Console session only: the httpOnly cookie and the `X-Baton-CSRF` header an agent's token does not carry; only the confirmation's member; pending and unexpired only (409 `transition-not-allowed`); journaled `person_confirmation.approved`. Reading the browser's cookie store is same-user code (TM-02) | Backend, Frontend | added |
+| S | An agent with browser automation in the person's signed-in browser (the DevTools protocol, a Playwright profile, AppleScript, computer use) opens `/confirm/<pcf_ id>` and clicks Approve | No v1 control tells a person's click from an automated one; `frame-ancestors 'none'` stops framing only; each approval is journaled with its console session. Accepted for v1 as same-user code (D182); revisit with a passkey user-verification step on approval and DPoP (R17.6) | Frontend, Backend | accepted |
+| E | Approval by habit: the person approves without reading, or approves a page the agent opened for its own request right after the person ran a command | The page shows the device, the time and baton's own summary of the change, never text the requester chose; Decline is one click; at most 5 pending per member. Gap: the CLI prints the same summary next to the link, and the page says when other confirmations of the member are pending, so a substituted page stands out | Frontend, DevEx | added, gap |
+| E | An incomplete summary: the agent sends a body that changes more than the summary says (a project's team next to its name, a plan's owner next to its settings), and the person approves the part they see | The summary is built from the validated body and names every field the write changes, in baton's fixed words with names sanitized; a body baton cannot summarize completely is not confirmable and answers 403 `person-required`; a test per operation compares the summary with the fields the write changes | Backend | added |
 
 ### E5 REST API (TB2, TB3, TB8)
 
@@ -203,6 +208,11 @@ refer to [controls.md](controls.md).
 | E | A contributor changes policy or breaks a claim | `x-baton-authorization` per operation, organization role ∩ project role ∩ token scopes (AC-78, AC-31) | Backend | designed |
 | D | One token floods mutations and holds the global live-event lock | Token-bucket rate limits per principal and per IP (C-BE-20) | Backend | added |
 | I | Tokens in query strings end up in access logs | Tokens accepted only in the `Authorization` header (C-BE-22) | Backend | added |
+| T | `X-Baton-Confirmation` reused for another change, another device, after it was used, or after it expired (D169) | The write takes the confirmation row `FOR UPDATE` in its own transaction and checks approved, unused, `expires_at > now()`, same member, device, operation, method, path and RFC 8785 body digest, then sets it `used`; anything else answers 403 `person-confirmation-required` with a new confirmation. The refused call stores nothing under its `Idempotency-Key` (the write's unit rolls back; the confirmation commits in its own unit), so the retry with the same key runs the write; the header is ignored with any other credential | Backend | added |
+| T | An approval for one target is used for another: `putBoardLimits` names its target in the query (`project`, `plan_board`, `team`), and the confirmation binds the path without the query, so the agent approves a limit for one board and sends the same body for another | Gap: bind the canonical query string (pairs sorted, percent-encoded as RFC 3986) with the path, in `person_confirmations` and the check; until then a confirmed operation whose target is in the query is not confirmable | Architect, Database, Backend | gap |
+| I | `getPersonConfirmation` shows what a person changes to someone else | Its member only, from the console or the device token of the device that asked; 404 for anyone else, the same answer as an unknown id | Backend | added |
+| D | An agent floods the person with confirmations | At most 5 pending and unexpired per member, counted under the member row's lock (429 `rate-limited`); each journaled `person_confirmation.requested`; the device that asked can decline its own, so an agent can also cancel the person's pending ones, which changes nothing and is journaled | Backend | added |
+| R | A person denies having approved a write, or a write is made with no trace of its confirmation | `person_confirmation.requested`, `.approved`, `.declined` and `.used` journaled with the operation and the device (the digest and the summary stay out of the payload) | Backend | added |
 
 ### E6 Hook endpoints, git events and replay (TB2)
 
@@ -240,6 +250,9 @@ refer to [controls.md](controls.md).
 | S | A JWT sent where a baton token is expected, or the reverse, skips a check because the API filter and the MCP filter each assume the other one ran | `McpAuthenticationFilter` runs before `BatonAuthenticationFilter` and covers exactly the `/mcp` prefix that filter leaves out; console cookies are not credentials at `/mcp`; admin tokens answer 403 there (C-SE-02, ADR 0024) | Security engineer | built; unit tests of the prefix, the cookie, and the admin token |
 | E | A tool called with a token whose OAuth scopes do not grant it, discovered only inside the transport | The filter reads the tool from `Mcp-Name` or the bounded body, answers 403 `insufficient_scope` with the step-up challenge, and replays the body to the transport; the dispatcher checks again (C-SE-03) | Security engineer, AI | built |
 | T | A registered client's redirect URIs change its vendor, and so its surface switch, after its connector device exists | The vendor is read from Keycloak once, when the device is created, and stored as the device's `connector_host`; later calls use the device's host; a client whose redirect hosts are not exactly one vendor's is refused | Security engineer | built |
+| E | A device token sent to `/mcp` (through a header helper) makes a person-only write there, where no confirmation flow exists | At `/mcp` whoever calls is an agent: a device token never counts as the person for such a write, and the tool answers `person-required` (D169, ADR 0047) | AI | added |
+| E | Any process of the member's user account, the coding agent in a shell included, reads Claude Desktop's stored connector tokens and calls `baton_step_approve`, `baton_assign`, `baton_take_answer` or `baton_distribute_apply` as the person without the host's confirmation | Accepted (D170), see [Accepted residual risks](#accepted-residual-risks): `/mcp` only, the consented scopes, never `admin`; each call journaled with the connector device; revocation ends it at baton within 5 s and then at Keycloak (C-SE-04) | AI, Security engineer | accepted |
+| S | `baton_session.place` names a source the session's member cannot see, to learn that it exists or to work under it | The source must be visible to the member and bound to the session's project; an unknown or invisible source answers the same 422 `validation`, as `startSession` already checks (ADR 0047) | AI, Backend | added |
 
 ### E9 MCP App board (TB4)
 
@@ -294,6 +307,7 @@ R40 leaves only Claude Code self-hosted environments with a runner identity; Cod
 | S | The identity map maps `user@machine` strings to the wrong members | The map is shown and approved by an admin before the non-dry-run import; changes to it are journaled (C-MG-02) | Migration engineer | added |
 | I | Secrets in imported text | Client and server secret scanning with redaction (R32.10) | Migration engineer | designed |
 | D | Batches near the limits | 500 records per batch, 60 s statement timeout, one open import per organization (C-MG-03) | Migration engineer | added |
+| T | A modified importer hides a chain break in `createImport.chain_breaks`, or sends audit records past a break it reported | The server checks every record's hash and link as before, so a hidden break still fails the batch; a record of a reported file at or after its first bad line refuses its batch with 409 `import-chain-broken`; the report copies the breaks as sent, at most 2,000 (ADR 0047) | Migration engineer | added |
 
 ### E14 PostgreSQL (TB6)
 
@@ -372,18 +386,19 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 13 | TM-13 | Connector revocation undone by the next JWT; refresh tokens kept at vendors | Medium | Low | Revocation watermark on `auth_time` (also at deactivation); the member's consent and sessions for the client revoked at Keycloak after the commit | Security engineer, Backend | AB-23 |
 | 14 | TM-14 | Invitation takeover through an unverified email; group-based auto-join; runner `email` claim | Medium | Low | `email_verified`, issuer-bound invitations, admin-managed groups, `sub` mapping | Backend, Security engineer | AB-19 |
 | 15 | TM-15 | Header-token connectors (R40): a long-lived baton token stored in the vendor's cloud, with no defined token kind | Medium | Low (needs contract) | A connector token kind: 30 days, no rotation, one connector device, chosen scopes, never `admin`, `import` or `journal:export`, under the Claude connectors switch | Architect, Backend | AB-25 |
-| 16 | TM-16 | Privileged operations reachable with agent-held tokens | Medium | Low | C-BE-08 | Backend | AB-26 |
-| 17 | TM-17 | Supply chain: mutable tags, unpinned client installs, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06 | Release engineer, DevEx | AB-70 |
-| 18 | TM-18 | Secrets and contents in logs: `Authorization`, OAuth codes in callback query strings, hook payload contents, debug logs | Medium | Low | Log redaction filter, header and query scrubbing, payload allowlist | Backend, DevEx, Release engineer | AB-61 |
-| 19 | TM-20 | Commit author email SHA-256 inside hashed journal content: personal data that survives erasure and is reversible by guessing | Medium | Low (needs contract) | Map to a member id or a keyed hash outside hashed content | Architect, Backend | AB-62 |
-| 20 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups | Medium | Low | C-DB-08, C-DB-09 | Database | AB-63 |
-| 21 | TM-19 | Live stream exhaustion and stale authorization on open streams | Medium | Low | C-BE-17, C-BE-18 | Backend | AB-36, AB-37 |
-| 22 | TM-22 | Console XSS through markdown and clickjacking of approval buttons | Medium | Low | C-FE-01, C-FE-02 | Frontend | AB-64 |
-| 23 | TM-23 | Claim and handoff tools not marked destructive, so Claude does not confirm them | Medium | Low | C-AI-04 | AI | AB-27 |
-| 24 | TM-24 | Forged import history and identity mapping | Medium | Low | C-MG-01, C-MG-02 | Migration engineer | AB-65 |
-| 25 | TM-25 | Runner exchange replay, SSRF through `jwks_uri`, lifetime inconsistency | Low | Low | C-BE-10 | Backend | AB-28 |
-| 26 | TM-26 | Floods of unauthenticated endpoints: device codes, registration, discovery, `initialize` | Low | Low | C-BE-20, C-SE-06, C-AI-05 | Backend, Security engineer, AI | AB-38 |
-| 27 | TM-27 | Caches keyed without the organization (multi-tenant readiness) | Low | Low | C-BE-21 | Backend | AB-52 |
+| 16 | TM-28 | An agent with a shell makes its person's own writes (capacity, away periods, others' work, plans, projects, board limits): through the device token (D169) or through Claude Desktop's stored connector tokens (D170) | Medium | Medium | Person confirmations bound to one exact request and approved in the console; `person-required` at `/mcp`; the browser-automation and Claude Desktop paths accepted (D182, D170); DPoP next release | Backend, DevEx, Frontend, AI | none yet: the Red team tester adds them to abuse-cases.md |
+| 17 | TM-16 | Privileged operations reachable with agent-held tokens | Medium | Low | C-BE-08 | Backend | AB-26 |
+| 18 | TM-17 | Supply chain: mutable tags, unpinned client installs, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06 | Release engineer, DevEx | AB-70 |
+| 19 | TM-18 | Secrets and contents in logs: `Authorization`, OAuth codes in callback query strings, hook payload contents, debug logs | Medium | Low | Log redaction filter, header and query scrubbing, payload allowlist | Backend, DevEx, Release engineer | AB-61 |
+| 20 | TM-20 | Commit author email SHA-256 inside hashed journal content: personal data that survives erasure and is reversible by guessing | Medium | Low (needs contract) | Map to a member id or a keyed hash outside hashed content | Architect, Backend | AB-62 |
+| 21 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups | Medium | Low | C-DB-08, C-DB-09 | Database | AB-63 |
+| 22 | TM-19 | Live stream exhaustion and stale authorization on open streams | Medium | Low | C-BE-17, C-BE-18 | Backend | AB-36, AB-37 |
+| 23 | TM-22 | Console XSS through markdown and clickjacking of approval buttons | Medium | Low | C-FE-01, C-FE-02 | Frontend | AB-64 |
+| 24 | TM-23 | Claim and handoff tools not marked destructive, so Claude does not confirm them | Medium | Low | C-AI-04 | AI | AB-27 |
+| 25 | TM-24 | Forged import history and identity mapping | Medium | Low | C-MG-01, C-MG-02 | Migration engineer | AB-65 |
+| 26 | TM-25 | Runner exchange replay, SSRF through `jwks_uri`, lifetime inconsistency | Low | Low | C-BE-10 | Backend | AB-28 |
+| 27 | TM-26 | Floods of unauthenticated endpoints: device codes, registration, discovery, `initialize` | Low | Low | C-BE-20, C-SE-06, C-AI-05 | Backend, Security engineer, AI | AB-38 |
+| 28 | TM-27 | Caches keyed without the organization (multi-tenant readiness) | Low | Low | C-BE-21 | Backend | AB-52 |
 
 ## Analyses by topic
 
@@ -397,7 +412,7 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | Delegated `del` (30 days) | forge, agent bridge | Service compromise | 30 days | Projects and scopes of the delegation; `api_tokens` switch; member deactivation ends it |
 | Service `svc` (365 days) | CI secrets, integrations | CI log leaks, repository commits | Until revocation | Scopes; never `admin`; secret scanners recognize the format and its CRC32 check; last use and IP shown; `api_tokens` switch |
 | Connector header token (R40, new) | The member's claude.ai connector settings (Anthropic cloud) | Vendor-side exposure | 30 days | New kind, see TM-15 |
-| Keycloak access token (10 minutes) and refresh token | Vendor clouds | Vendor-side exposure, consent phishing | Refresh until revoked in Keycloak | Audience and `azp` checks; revocation watermark; member deactivation answers 401 within 5 s |
+| Keycloak access token (10 minutes) and refresh token | Vendor clouds; with Claude Desktop, possibly on the member's computer where same-user code reads it (D170) | Vendor-side exposure, consent phishing | Refresh until revoked in Keycloak | Audience and `azp` checks; revocation watermark; member deactivation answers 401 within 5 s |
 | Console cookie (12 h absolute, 8 h idle) | Browser | XSS (mitigated by `HttpOnly`), a shared computer | 8 hours idle | `__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax`, CSRF header, logout ends it server-side |
 
 Fencing tokens are not secrets: the live stream and conflict answers show them to project readers. They prove
@@ -679,6 +694,7 @@ Decided for the Technical researcher's consultation (R14.5, R39.5, Windows resea
 | D-5 | `baton-claude` under R40 | A: per-user dynamic registration for `claude.ai` and `claude.com` redirect hosts, `baton-claude` kept as a public fallback. B: one shared client and secret typed by every member | **A** |
 | D153 | `baton-resource`'s roles for the revocation and the cleanup | A: `view-clients`, `manage-users`, `manage-clients` on the baton realm only. B: a second client for the cleanup (same process, same blast radius). C: no deletion, only the notice | **A**, taken in auto mode |
 | D154 | Journaling the revocation at Keycloak and the client deletion | A: `operation.reported` with three new kinds and the client id as target. B: new entry types first | **A**, taken in auto mode |
+| D182 | An agent with browser automation approves its own person confirmation (D169) | A: accept for v1 like other same-user code (TM-02), journaled; revisit with a passkey user-verification step on approval and DPoP. B: a passkey assertion with user verification on every approval in v1 (contract and console change; members without a passkey cannot approve) | **A**, taken in auto mode |
 
 ## Accepted residual risks
 
@@ -690,7 +706,8 @@ Decided for the Technical researcher's consultation (R14.5, R39.5, Windows resea
 | An operator can rewrite up to one checkpoint interval of recent entries | Checkpoints are hourly or every 10,000 entries | Signed checkpoints, shorter interval for high-value projects |
 | Framed text can still steer a model | No framing is proof against injection | Lesson provenance, vendor-side defenses |
 | Vendors see the text agents receive | Inherent in agent surfaces | Field-level redaction (R38.18) |
-| Claude Desktop may keep its connector's OAuth tokens where another process of the same user can read them; that process can call the confirmed chat tools (`baton_step_approve`, `baton_assign`, `baton_take_answer`, `baton_distribute_apply`) without the host's confirmation | The team works in Claude Desktop (D170); the token reaches only `/mcp` with the consented scopes and never `admin`, revocation ends it within 5 seconds, each call is journaled with the connector's device; D169 closes the device token's path to the same writes (ADR 0047) | Vendor-side token protection; DPoP (R17.6) |
+| Claude Desktop may keep its connector's OAuth tokens (the access token and the offline refresh token) where any process of the same user can read them, the coding agent in a shell included; that process can call the confirmed chat tools (`baton_step_approve`, `baton_assign`, `baton_take_answer`, `baton_distribute_apply`) as the person without the host's confirmation, until the refresh token is revoked. For these four tools this leaves open the path that D169 closes for the device token | The team works in Claude Desktop (D170); the token reaches only `/mcp` with the consented scopes and never `admin`; each call is journaled with the connector device; revoking the connector or its device ends it at baton within 5 seconds, and baton then revokes the client's consent and sessions at Keycloak (C-SE-04). Nothing tells the person of such a call when it happens: they find it in the journal and the connector device's activity (ADR 0043, ADR 0047) | Vendor-side token protection; DPoP (R17.6); a notice to the person when a confirmed chat tool runs from a connector |
+| An agent with browser automation in the person's signed-in browser approves its own person confirmation (D169) | Same-user code, as TM-02; each approval is journaled with its console session (D182, auto mode) | A passkey user-verification step on approval; DPoP (R17.6) |
 
 ## Changes the contracts must carry
 
@@ -719,6 +736,10 @@ The Software architect owns the contracts; these need a change there (sent to th
     `registered_client_deleted`, target the client id, attributed to `system` (D154).
 11. data-model.md and events.md: a person's load and away periods (OQ-96) as personal data: where they live, any
     reason as a `texts` field, dates and ids only in journal payloads.
+12. data-model.md (`person_confirmations`) and openapi.yaml (`X-Baton-Confirmation`): a confirmation binds the
+    canonical query string with the path, because `putBoardLimits` names its target in the query; the summary names
+    every field the write changes; the refused call stores nothing under its `Idempotency-Key`; hooks.md: the CLI
+    prints the summary next to the link (D169, ADR 0047).
 
 ## Scans
 
@@ -745,6 +766,19 @@ Run again on 2026-12-21 after the `oauth-hardening` step, on the working tree wi
 | `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
 | `dev ci audit` | MEDIUM `no-container-scan`; LOW `no-path-filters`, `no-coverage` | The Release engineer's pipeline items |
 | Supply chain | no dependency added or changed by this step (the Keycloak admin client uses `httpx`, already a server dependency) | No action |
+
+Run again on 2026-12-21 for the review of the claims map, the `as_of` reads of claims and handoffs, the removal
+handoff and the ADR 0047 threats, on the working tree with every crew member's changes:
+
+| Scan | Result | Decision |
+| --- | --- | --- |
+| `dev sec scan`, secrets (gitleaks) | none found (2 in git-ignored files skipped) | clean |
+| `dev sec scan`, dependencies (osv-scanner) | no known vulnerabilities | clean |
+| `dev sec scan`, code (Semgrep `p/default`) | incomplete: the same 8 partial parses; findings only in `e2e/harness/postgres.py` lines 214 and 215 (`formatted-sql-query`, `sqlalchemy-execute-raw-query`), `packages/cli/src/baton_cli/hook/files.py` line 45, `packages/cli/src/baton_cli/hook/transport.py` lines 130 and 137 and a design prototype. None in `coordination` or `handoffs`; the claims map's statement adds only fixed fragments to its text and binds every value | The decisions of the previous run stand |
+| `dev sec scan`, filesystem and IaC (Trivy) | no HIGH or CRITICAL findings | clean |
+| `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
+| `dev ci audit` | INFO `runner-latest`; LOW `no-path-filters`, `no-coverage` | The Release engineer's pipeline items; no workflow changed |
+| Supply chain | no dependency added or changed by the reviewed work | No action |
 
 The scans run again in the release security review.
 

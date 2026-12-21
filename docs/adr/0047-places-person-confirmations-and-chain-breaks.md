@@ -73,8 +73,10 @@ the import's integrity check (a modified importer gets nothing in).
      session only, which an agent does not hold; `declinePersonConfirmation`, also from the asking device).
    - The CLI reads its state (`getPersonConfirmation`), then sends the same request with the same idempotency key
      and `X-Baton-Confirmation`. The write uses it in its own transaction: approved, unused, unexpired, same member,
-     device, operation, method, path and body digest; anything else answers 403 `person-confirmation-required` with
-     a new confirmation.
+     device, operation, method, path, query digest and body digest; anything else answers 403
+     `person-confirmation-required` with a new confirmation. The query digest is the SHA-256 of the query string
+     with its parameters sorted by name, then value (empty when there is none), so an approval for one board's
+     limits cannot be applied to another board. The summary the person reads names every field the request sets.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
      agent (`person-required`), in 29 operations that carry the header. The parts of a write an agent may make
      alone need no confirmation. Admin tokens (a fresh console sign-in, one hour, ADR 0024) and console sessions
@@ -127,7 +129,7 @@ Modeled from the Security engineer's notes on D169 and D170 (his lane was closed
 | Entry point | Threat (STRIDE) | Mitigation |
 | --- | --- | --- |
 | The 29 person-only writes with a device token | Elevation: an agent in the shell runs `baton` with the device token and changes capacity, away periods, assignments, or projects as the person | 403 `person-confirmation-required` without a confirmation the person approved in the console; one request, once, 5 minutes |
-| `X-Baton-Confirmation` | Tampering: an approval reused for another change, another device or after it was used | Bound to member, device, operation, method, path and the RFC 8785 body digest; used in the write's transaction under a row lock; expiry by database time |
+| `X-Baton-Confirmation` | Tampering: an approval reused for another change, another device or after it was used | Bound to member, device, operation, method, path, the sorted query string's digest and the RFC 8785 body digest; used in the write's transaction under a row lock; expiry by database time |
 | `approvePersonConfirmation` | Spoofing: the agent approves its own request | Console session only (an httpOnly cookie and the CSRF header an agent does not hold), the confirmation's member only; reading the browser's cookie store is same-user code, the residual risk of TM-02 |
 | `approvePersonConfirmation` | Elevation through habit: the person approves without reading | The page shows the device, the time and baton's own summary of the change, never text the requester chose; declining is one click; at most 5 pending |
 | `getPersonConfirmation` | Information disclosure of what a person changes | Its member and its device only; 404 for anyone else |
