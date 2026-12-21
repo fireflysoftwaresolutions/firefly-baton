@@ -18,12 +18,13 @@
   <div class="page-head">
     <div class="titles">
       <h1>Claims map</h1>
-      <p class="answer" data-state="full" data-label="Full">7 claims in Payments. 2 have someone waiting.</p>
+      <p class="answer" data-state="full" data-label="Full">7 claims in Payments. 1 has someone waiting: Ben Okafor waits for <code>src/api/users.py</code>.</p>
+      <p class="answer" data-state="parked" data-label="Parked after a handoff">6 claims in Payments. 2 are parked for Lea Park until her next session in Payments; 1 has someone waiting.</p>
       <p class="answer" data-state="loading" data-label="Loading">Loading the claims map…</p>
       <p class="answer" data-state="empty" data-label="Empty">No claims and no recent edits in Payments.</p>
       <p class="answer" data-state="error" data-label="Error">The claims map could not load.</p>
       <p class="answer" data-state="archived" data-label="Archived project">Payments is archived: it keeps its history and takes no new claims.</p>
-      <p class="sub" data-state="full archived">Built from claims and paths touched in the last 30 days. baton never reads your file tree.</p>
+      <p class="sub" data-state="full archived parked">Built from claims and paths touched in the last 30 days. baton never reads your file tree.</p>
     </div>
     <div class="page-actions">
       <label class="field" style="grid-auto-flow:column;align-items:center;gap:8px">Source
@@ -34,7 +35,7 @@
 
   <div class="banner info" data-state="archived"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Payments is archived (Dec 1, by Lea Park).</b><span>It is read-only: claims and breaks are off. Its journal and trace are kept.</span></div></div>
 
-  <div class="filters" data-state="full archived">
+  <div class="filters" data-state="full archived parked">
     <label class="search" style="margin:0;max-width:360px;flex:1"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span class="vh">Find a path</span><input type="search" placeholder="Find a path, like src/api" value=""></label>
     <div class="seg" role="group" aria-label="Show">
       <button type="button" aria-pressed="true">All</button><button type="button" aria-pressed="false">Claimed</button><button type="button" aria-pressed="false">Waiting</button>
@@ -44,24 +45,23 @@
     </div>
   </div>
 
-  <div class="split" data-state="full archived">
+  <div class="split" data-state="full archived parked">
     <section class="panel" aria-labelledby="tree-title">
-      <div class="panel-head"><h2 id="tree-title">github.com/acme/payments</h2><span class="aside">7 claims · 31 paths</span></div>
+      <div class="panel-head"><h2 id="tree-title">github.com/acme/payments</h2><span class="aside" data-state="full archived">7 claims · 31 paths</span><span class="aside" data-state="parked">6 claims · 31 paths</span></div>
       <ul class="tree" role="tree" aria-labelledby="tree-title">
         <li role="treeitem" aria-expanded="true" aria-selected="false">
-          <div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">src/</span><span class="touched">5 claims below</span></div>
+          <div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">src/</span><span class="touched" data-state="full archived">5 claims below</span><span class="touched" data-state="parked">4 claims below</span></div>
           <ul role="group">
             <li role="treeitem" aria-expanded="true" aria-selected="true" data-claim="claim-api" aria-describedby="d-api">
               <div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">api/</span>
-                <span class="claims"><span class="claim m-exclusive" id="d-api"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/api/**</span></span><span class="meta">Ana · Exclusive · until 10:52 · 1 waiting</span></span></span>
+                <span class="claims"><span class="claim m-exclusive" id="d-api" data-state="full archived"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/api/**</span></span><span class="meta">Ana · Exclusive · in a handoff to you · 1 waiting</span></span><span class="claim m-parked" data-state="parked"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-handshake"/></svg><span>src/api/**</span></span><span class="meta">Parked for Lea · until 18:42 · 1 waiting</span></span></span>
               </div>
               <ul role="group">
                 <li role="treeitem" aria-selected="false" data-claim="claim-users"><div class="node"><span class="leaf"></span><span class="name">users.py</span>
                   <span class="claims"><span class="claim m-waiting"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span>Ben</span></span><span class="meta">waits · 1st</span></span></span>
                   <span class="touched">touched 10:31 · Ana</span></div></li>
                 <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">refunds.py</span><span class="touched">touched 10:12 · Ana</span></div></li>
-                <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">routes.py</span>
-                  <span class="claims"><span class="claim m-shared"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>2 holders</span></span><span class="meta">Shared by default</span></span></span></div></li>
+                <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">routes.py</span><span class="touched">touched 09:50 · Ben · shared by default</span></div></li>
               </ul>
             </li>
             <li role="treeitem" aria-expanded="false" aria-selected="false" data-claim="claim-billing">
@@ -69,10 +69,14 @@
                 <span class="claims"><span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>src/billing/</span></span><span class="meta">Ben · Intent · until 11:30</span></span></span></div>
               <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">fees.py</span><span class="touched">touched yesterday · Ben</span></div></li></ul>
             </li>
-            <li role="treeitem" aria-expanded="false" aria-selected="false">
-              <div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">ledger/</span>
-                <span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/ledger/rounding.py</span></span><span class="meta">Cara · <span class="soon">lapses in 1 min</span></span></span></span></div>
-              <ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">rounding.py</span></div></li></ul>
+            <li role="treeitem" aria-expanded="true" aria-selected="false">
+              <div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">ledger/</span><span class="touched" data-state="full archived">2 claims below</span></div>
+              <ul role="group">
+                <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">export.py</span>
+                  <span class="claims" data-state="full archived"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Lea</span></span><span class="meta">Exclusive · until 10:55</span></span></span><span class="touched">touched 10:38 · Lea</span></div></li>
+                <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">rounding.py</span>
+                  <span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Cara</span></span><span class="meta">Exclusive · <span class="soon">lapses in 1 min</span></span></span></span></div></li>
+              </ul>
             </li>
             <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">**/*.sql</span><span class="tag"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg>pattern</span>
               <span class="claims"><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/**/*.sql</span></span><span class="meta">Ben · Exclusive · until 11:10</span></span></span></div></li>
@@ -82,9 +86,9 @@
           <div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">docs/</span></div>
           <ul role="group">
             <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">architecture.md</span>
-              <span class="claims"><span class="claim m-shared"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>3 holders</span></span><span class="meta">Shared</span></span></span></div></li>
+              <span class="claims"><span class="claim m-shared" data-state="full archived"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>2 holders</span></span><span class="meta">Shared · Ben, Lea</span></span><span class="claim m-shared" data-state="parked"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>Ben</span></span><span class="meta">Shared</span></span></span></div></li>
             <li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">refunds.md</span>
-              <span class="claims"><span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>Ana</span></span><span class="meta">Intent</span></span></span></div></li>
+              <span class="claims"><span class="claim m-intent" data-state="full archived"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>Ana</span></span><span class="meta">Intent · in a handoff to you</span></span><span class="claim m-parked" data-state="parked"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-handshake"/></svg><span>Lea</span></span><span class="meta">Parked · until 18:42</span></span></span></div></li>
           </ul>
         </li>
         <li role="treeitem" aria-expanded="false" aria-selected="false"><div class="node"><svg class="twisty" aria-hidden="true"><use href="#i-chevron-down"/></svg><span class="name">migrations/</span><span class="touched">touched yesterday</span></div><ul role="group"><li role="treeitem" aria-selected="false"><div class="node"><span class="leaf"></span><span class="name">0042_refunds.py</span></div></li></ul></li>
@@ -93,20 +97,32 @@
     </section>
 
     <section class="panel sticky" id="claim-api" data-pane="claim" aria-labelledby="ca-title">
-      <div class="panel-head"><h2 id="ca-title"><code>src/api/**</code></h2><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Exclusive</span></div>
-      <div class="panel-body stack">
-        <p class="who">Held by <b>Ana Ruiz</b> · Claude Code on ana-mbp · session started 09:58</p>
-        <div class="quote"><span class="by">Reason · <b>Ana Ruiz</b> wrote at 10:02</span><p class="text" dir="auto">refund refactor</p></div>
+      <div class="panel-head"><h2 id="ca-title"><code>src/api/**</code></h2><span class="chip c-exclusive" data-state="full archived"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Exclusive</span><span class="chip c-parked" data-state="parked"><svg class="i" aria-hidden="true"><use href="#i-handshake"/></svg>Parked</span></div>
+      <div class="panel-body stack" data-state="parked">
+        <p class="who">Parked for <b>Lea Park</b> until her next session in Payments, until 18:42</p>
+        <p>Lea accepted Ana Ruiz’s handoff at 10:42 with no coding session live in Payments. The claim has no token; it blocks others like an exclusive claim, and waiters keep their places. Her next coding session in Payments adopts it with a new token.</p>
         <dl class="facts">
-          <dt>Since</dt><dd><time datetime="2026-12-21T10:02:00+01:00">10:02</time> (40 min ago)</dd>
-          <dt>Until</dt><dd><time datetime="2026-12-21T10:52:00+01:00">10:52</time> (in 10 min). Held at most until 17:58.</dd>
-          <dt>Fencing token</dt><dd class="mono">70</dd>
-          <dt>Renews</dt><dd>with the session’s heartbeats</dd>
+          <dt>Until</dt><dd><time datetime="2026-12-21T18:42:00+01:00">18:42</time> (in 8 h), Payments’ maximum hold counted from the acceptance. If no coding session of Lea’s starts by then, it expires and Ben Okafor gets <code>src/api/users.py</code>.</dd>
+          <dt>Edits</dt><dd>An agent that edits here gets the conflict, naming Lea Park.</dd>
         </dl>
         <section><h3 class="sub strong" style="margin-bottom:8px">Waiting (1)</h3>
           <ol class="queue"><li><span class="pos">1.</span><span><b>Ben Okafor</b> · Codex on ben-xps<br><span class="muted">Exclusive on <code>src/api/users.py</code>, waiting 22 min</span></span></li></ol>
         </section>
-        <div class="actions" data-state="full"><button class="btn" type="button" data-open="dlg-ask">Ask Ana to hand it over</button><button class="btn" type="button" data-open="dlg-break">Break claim…</button></div>
+        <div class="actions"><button class="btn" type="button" data-open="dlg-break-parked">Break claim…</button></div>
+      </div>
+      <div class="panel-body stack" data-state="full archived">
+        <p class="who">Held by <b>Ana Ruiz</b> · Claude Code on ana-mbp · session started 09:58</p>
+        <div class="quote"><span class="by">Reason · <b>Ana Ruiz</b> wrote at 10:02</span><p class="text" dir="auto">refund refactor</p></div>
+        <dl class="facts">
+          <dt>Since</dt><dd><time datetime="2026-12-21T10:02:00+01:00">10:02</time> (40 min ago)</dd>
+          <dt>Until</dt><dd><time datetime="2026-12-22T02:00:00+01:00">02:00</time> (in 15 h) at the latest</dd>
+          <dt>Handoff</dt><dd>In Ana’s handoff to you, sent at 10:00. It follows the handoff, not her heartbeats: accepting moves it to you; a decline or expiry sends it back to her session.</dd>
+          <dt>Fencing token</dt><dd class="mono">70</dd>
+        </dl>
+        <section><h3 class="sub strong" style="margin-bottom:8px">Waiting (1)</h3>
+          <ol class="queue"><li><span class="pos">1.</span><span><b>Ben Okafor</b> · Codex on ben-xps<br><span class="muted">Exclusive on <code>src/api/users.py</code>, waiting 22 min</span></span></li></ol>
+        </section>
+        <div class="actions" data-state="full"><a class="btn" href="inbox.html">Open the handoff in your inbox</a><button class="btn" type="button" data-open="dlg-break">Break claim…</button></div>
         <p class="sub" data-state="archived">Payments is archived, so claims cannot be broken or asked for.</p>
       </div>
     </section>
@@ -114,7 +130,7 @@
       <div class="panel-head"><h2 id="cu-title"><code>src/api/users.py</code></h2><span class="chip c-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg>Waiting</span></div>
       <div class="panel-body stack">
         <p><b>Ben Okafor</b> · Codex on ben-xps waits for it, 1st in the queue since 10:20.</p>
-        <p class="muted">It is inside <code>src/api/**</code>, which Ana Ruiz holds exclusively until 10:52. Ben gets it when that claim ends.</p>
+        <p class="muted">It is inside <code>src/api/**</code>, which Ana Ruiz holds exclusively and has handed to you. Ben gets it when that claim ends; if you accept, he waits behind you.</p>
       </div>
     </section>
     <section class="panel sticky" id="claim-billing" data-pane="claim" hidden aria-labelledby="cb-title">
@@ -138,8 +154,10 @@
     <h1 id="break-title">Break Ana Ruiz’s claim on <code>src/api/**</code>?</h1>
     <p class="warn"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span>Ana’s session is active now (last seen 20 s ago). She may be editing these files.</span></p>
     <ul class="consequences">
-      <li>Ana’s fencing token 70 stops working at once; her next edit check is refused in this enforce project.</li>
-      <li>Ben Okafor, 1st of 1 waiting, gets <code>src/api/**</code> right away.</li>
+      <li>Ana’s fencing token 70 stops working at once. Payments warns on conflicts (advise), so her next edit there gets a warning.</li>
+      <li>Her files are not changed; only the claim ends.</li>
+      <li>Ben Okafor, 1st of 1 waiting, gets <code>src/api/users.py</code> right away.</li>
+      <li>It leaves Ana’s handoff to you, which then carries only <code>docs/refunds.md</code>.</li>
       <li>Ana is told in her inbox and at her session’s next call, with your reason.</li>
     </ul>
     <label class="field" for="break-reason">Reason (shown to Ana and kept in the journal)
@@ -147,7 +165,24 @@
     </label>
     <span class="counter" id="break-count" data-counter-for="break-reason">10 more characters</span>
     <label class="check"><input type="checkbox" id="break-confirm"> Break it even though Ana’s session is active</label>
-    <div class="actions"><button class="btn" type="button" data-close>Keep claim</button><button class="btn danger" type="button" data-requires="break-reason break-confirm" data-toast="Claim broken. Ben Okafor holds src/api/** now.">Break claim</button></div>
+    <div class="actions"><button class="btn" type="button" data-close>Keep claim</button><button class="btn danger" type="button" data-requires="break-reason break-confirm" data-toast="Claim broken. Ben Okafor holds src/api/users.py now.">Break claim</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-break-parked" aria-labelledby="bp-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="bp-title">Break Lea Park’s parked claim on <code>src/api/**</code>?</h1>
+    <ul class="consequences">
+      <li>Lea’s parked claim ends; her next session in Payments adopts nothing for it.</li>
+      <li>Ben Okafor, 1st of 1 waiting, gets <code>src/api/users.py</code> right away.</li>
+      <li>Refunds API and its run stay with Lea; only the claim ends.</li>
+      <li>Lea is told in her inbox, with your reason.</li>
+    </ul>
+    <label class="field" for="bp-reason">Reason (shown to Lea and kept in the journal)
+      <textarea id="bp-reason" data-min="10" data-max="500" maxlength="500" required autofocus aria-describedby="bp-count"></textarea>
+    </label>
+    <span class="counter" id="bp-count" data-counter-for="bp-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep claim</button><button class="btn danger" type="button" data-requires="bp-reason" data-toast="Parked claim broken. Ben Okafor holds src/api/users.py now.">Break claim</button></div>
   </form>
 </dialog>
 

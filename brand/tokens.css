@@ -101,6 +101,9 @@
   --claim-waiting-edge: #7d61a0;
   --claim-waiting-solid: #7d61a0;
   --claim-waiting-on-solid: #ffffff;
+  --claim-parked-ink: #664a84;
+  --claim-parked-bg: #eee7f4;
+  --claim-parked-edge: #7d61a0;
   --claim-expired-ink: #62645b;
   --claim-expired-bg: #efede7;
   --claim-expired-edge: #858580;
@@ -329,6 +332,9 @@
   --claim-waiting-edge: #a991c6;
   --claim-waiting-solid: #a991c6;
   --claim-waiting-on-solid: #10110f;
+  --claim-parked-ink: #c4b0dc;
+  --claim-parked-bg: #2b2632;
+  --claim-parked-edge: #a991c6;
   --claim-expired-ink: #9d9c97;
   --claim-expired-bg: #272725;
   --claim-expired-edge: #767672;
@@ -557,6 +563,9 @@
   --claim-waiting-edge: #a991c6;
   --claim-waiting-solid: #a991c6;
   --claim-waiting-on-solid: #10110f;
+  --claim-parked-ink: #c4b0dc;
+  --claim-parked-bg: #2b2632;
+  --claim-parked-edge: #a991c6;
   --claim-expired-ink: #9d9c97;
   --claim-expired-bg: #272725;
   --claim-expired-edge: #767672;

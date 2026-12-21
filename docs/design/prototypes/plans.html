@@ -36,12 +36,23 @@
         <p class="row"><code>P-ii8hmdz02jjq</code><span class="muted">Spec</span><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><span class="sub">version 5 · sha <code>9a7def9e</code></span></p>
         <h2 id="plan-title" style="font:var(--type-title-lg)">Refunds redesign</h2>
         <div class="banner info"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Approved at version 4 by Lea Park on Dec 19.</b><span>Version 5 changed the body, so it is a draft again and needs a new approval.</span></div></div>
-        <div class="reading">
+        <div class="plan-body">
           <h2 style="margin-top:0">Summary</h2>
           <p dir="auto">Split the refund handler into validation, ledger posting and the bank call, and keep the original currency end to end, so refunds in JPY and other zero-decimal currencies stop rounding wrong.</p>
           <h2 id="r4">R4 Refund amounts</h2>
           <p dir="auto"><span class="anchor" id="r4-3">R4.3</span> A refund keeps the currency of the original payment; it is never converted at refund time. <a href="trace.html">Trace R4.3</a></p>
           <p dir="auto"><span class="anchor">R4.4</span> A partial refund never exceeds the amount not yet refunded. <a href="trace.html">Trace R4.4</a></p>
+          <div class="wide" tabindex="0" role="region" aria-labelledby="t-cases">
+            <table>
+              <caption id="t-cases">Refund cases</caption>
+              <thead><tr><th scope="col">Case</th><th scope="col">Currency</th><th scope="col">Paid</th><th scope="col">Refunded before</th><th scope="col">Asked</th><th scope="col">Result</th><th scope="col">Rule</th></tr></thead>
+              <tbody>
+                <tr><td>Full refund</td><td>EUR</td><td>120.00</td><td>0.00</td><td>120.00</td><td class="long">Accepted; the bank gets 120.00 EUR</td><td>R4.3</td></tr>
+                <tr><td>Partial, zero-decimal</td><td>JPY</td><td>1,000</td><td>666</td><td>334</td><td class="long">Accepted; nothing is left to refund</td><td>R4.4, AC-12</td></tr>
+                <tr><td>Over the rest</td><td>JPY</td><td>1,000</td><td>1,000</td><td>1</td><td class="long">Refused: “Nothing is left to refund on this payment.”</td><td>R4.4</td></tr>
+              </tbody>
+            </table>
+          </div>
           <h2>Acceptance criteria</h2>
           <p dir="auto"><span class="anchor">AC-12</span> Given a JPY payment of 1,000, when 333 is refunded twice, then the third refund of 334 is accepted and a fourth is refused. <a href="trace.html">Trace AC-12</a></p>
         </div>

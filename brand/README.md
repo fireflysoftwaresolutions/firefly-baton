@@ -123,6 +123,7 @@ Color never carries a state alone. Each state has its label, a border style or s
 | Intent | Someone plans to work here; never blocks | Dashed border (3 2.5), no fill | `pencil-line` |
 | Conflict | Two claims overlap; wait, ask for a handoff, or pick other work | Solid border, red | `triangle-alert` |
 | Waiting | In the queue; granted when the holder releases | Solid border, violet | `hourglass` |
+| Parked | Held for the person who accepted a handoff, with no token, until their next coding session in the project adopts it | Dashed outline, violet, no fill | `handshake` |
 | Expired | The lease ran out; kept in the journal, holds nothing | Dotted border, struck-through label | `timer-off` |
 | Active session | Heartbeats arrive; claims renew | Filled dot, green | `activity` |
 | Idle session | Connected, no recent activity | Hollow ring | `moon` |
@@ -186,7 +187,7 @@ for double), and its icon in `ink` before the label.
 | --- | --- | --- | --- |
 | Now | Worked on in this cycle | Solid border, slate | `target` |
 | Next | Starts when the current work is done | Solid border, gray | `arrow-right` |
-| Later | Kept, not planned yet | Dashed border, gray | `archive` |
+| Later | Kept, not planned yet | Dashed border, gray | `calendar-clock` |
 
 | Requests | Means | Cue | Icon |
 | --- | --- | --- | --- |
@@ -253,9 +254,10 @@ one is missing. `tokens.icons.ui` names the interface icons by role, for example
 
 ### Contrast
 
-The build checks 840 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
+The build checks 852 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
 if one fails. It also stops when a state has no label, no border or shape, or an icon another state of its group
-uses. `contrast.json` lists every pair. The lowest is the light theme's subtle text on sunken surfaces,
+uses, or a bucket icon that an item or project state uses (a bucket is a place, not a state). `contrast.json`
+lists every pair. The lowest is the light theme's subtle text on sunken surfaces,
 4.67:1.
 
 ## Rebuild

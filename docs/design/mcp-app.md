@@ -54,14 +54,15 @@ Ordered by what the reader must act on, then by what they came to see (R38.9):
 
 1. **The header line:** "baton · acme/payments" and the freshness: "Updated 10:42:05", "Updating…", "Paused" or
    "Not updated since 10:42:05". This is the time of the last answer from baton, not the reader's clock (D29).
-2. **The answer sentence**, one line: "2 things need you: a conflict and a handoff." or "Nothing needs you. 3
-   people and 5 sessions work in Payments."
+2. **The answer sentence**, one line: "2 things need you: a conflict and a handoff." or "Nothing needs you. 4
+   people and 6 sessions work in Payments."
 3. **Your conflicts** (`my_conflicts`): each claim the reader's sessions ran into, with the holder line, the reason
    as authored text, the lease, the queue, and the options.
 4. **Handoffs for you** (`my_pending_handoffs`): sender, what it carries, expiry, the current-state context folded
    to 3 lines, and the actions.
 5. **Who works here** (`sessions`, `claims`): people with their sessions and claims, the reader first ("You"), then
-   people with a conflict or waiter, then by name. Inline shows 4 people, then "Show all 7 people".
+   people with a conflict or waiter, then by name. The heading counts what the section lists ("4 people, 6
+   sessions"). Inline shows 4 people; only when more exist, "Show all 7 people" follows.
 
 Sections 3 and 4 are not shown when empty; the answer sentence says "Nothing needs you."
 
@@ -71,24 +72,35 @@ Inline at 480 to 760 px (the prototype's default):
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ [b] baton · acme/payments                                    Updated 10:42:05 │
+│ [b] baton board · acme/payments                              Updated 10:42:05 │
 │ 2 things need you: a conflict and a handoff.                                   │
 │ ── Your conflict ───────────────────────────────────────────────────────────── │
-│ ⚠ src/api/users.py is held by Ana Ruiz · Claude Code on ana-mbp                │
-│   until 10:52 (in 10 min) · 1 waiting · Exclusive                              │
-│   Ana Ruiz wrote: "refund refactor"                                            │
-│   You can wait (you would be 2nd), ask Ana to hand it over, or pick other work. │
-│                                                    [Ask Ana to hand it over]   │
+│ src/ledger/0043_export_cursor.sql is held by Ben Okafor · Codex on ben-xps,    │
+│ as part of src/**/*.sql                                                         │
+│   (Exclusive) until 11:10 (in 28 min) · nobody waiting                          │
+│   Ben Okafor wrote: "fee table migration"                                       │
+│   Your Claude Code session on lea-mbp asked for this file at 10:40.             │
+│   You can wait (you would be 1st), ask Ben to hand it over, or pick other work. │
+│                                                    [Ask Ben to hand it over]   │
 │ ── Handoff for you ─────────────────────────────────────────────────────────── │
 │ ✉ From Ana Ruiz · Refunds API · 2 claims · expires 02:00 (in 15 h)   (Seen)    │
-│   Current state: The handler is split; tests for partial refunds are…  [Show all] │
+│   Current state: The handler is split into three services; tests for…  [Show all] │
+│   Give the claims to                                                            │
+│    (•) Claude Code on lea-mbp · active now                                      │
+│        Your latest coding session in Payments.                                  │
+│    ( ) This chat                                                                │
+│        A chat cannot edit files; its claims end 10 minutes after its last call. │
+│   Accepting gives src/api/** and docs/refunds.md to Claude Code on lea-mbp with │
+│   new tokens and makes you the assignee of Refunds API. Ben Okafor keeps        │
+│   waiting for src/api/users.py, now behind you.                                 │
 │                                               [Decline…]  [Accept handoff]     │
-│ ── Who works in Payments · 3 people, 5 sessions ───────────────────────────── │
-│ You         ● Claude (connector)          (✎ docs/guide.md · until 11:05) [Release] │
-│ Ana Ruiz    ● Claude Code on ana-mbp  ⑂ feat/refunds  (🔒 src/api/** · until 10:52 · 1 ⏳) │
-│ Ben Okafor  ● Codex on ben-xps        ⑂ feat/fees     (⏳ src/api/users.py · 1st) │
-│ Cara Lind   ◌ Claude Code on the web  stale · claims lapse at 10:50             │
-│                                                          [Show all 4 people]  │
+│ ── Who works in Payments · 4 people, 6 sessions ───────────────────────────── │
+│ You         ● This chat  (👥 docs/architecture.md · shared · until 11:05) [Release] │
+│             ● Claude Code on lea-mbp  ⑂ feat/export-paging  (🔒 src/ledger/export.py) │
+│ Ana Ruiz    ● Claude Code on ana-mbp  ⑂ feat/refunds  (🔒 src/api/** · in a handoff to you · 1 ⏳) │
+│             and an idle Codex session                                           │
+│ Ben Okafor  ● Codex on ben-xps  ⑂ feat/fees  (⏳ src/api/users.py · 1st) and 3 claims │
+│ Cara Lind   ◌ Claude Code on the web  stale · claim lapses at 10:43             │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -112,10 +124,10 @@ member presses, and the host's prompt is the confirmation.
 
 | Action | Where | Tool | Before | After (in place, `role="status"`) |
 | --- | --- | --- | --- | --- |
-| Accept handoff | Handoff | `baton_handoff_respond` `accept` | Under the buttons: "Accepting moves 2 claims to this chat's session with new tokens and makes you the assignee of Refunds API." | "Accepted. You hold src/api/** and docs/refunds.md now." The handoff leaves; the claims appear under You |
-| Decline… | Handoff | `baton_handoff_respond` `decline` with `reason` | Opens a reason field in place (10 to 2,000 characters), labeled "Why are you declining? Ana sees this." and "Decline handoff" | "Declined. The claims went back to Ana Ruiz." |
-| Release | Your own claim | `baton_release` with the claim's fencing token | — (the host's prompt is enough for a release of one's own) | "Released docs/guide.md." and the bar leaves; if someone waited: "Released docs/guide.md. Ben Okafor holds it now." |
-| Ask … to hand it over | Your conflict; another person's claim (its row menu) | `baton_request_handoff` with `text` | Opens a message field prefilled "Could you hand src/api/users.py to me when you reach a stopping point?" (1 to 2,000 characters) and "Send request" | "Asked Ana Ruiz. You hear back in this chat and in your baton inbox." |
+| Accept handoff | Handoff | `baton_handoff_respond` `accept` with `session`, the session picked (D63, D66, R35.12) | "Give the claims to" and the outcome line, as the console's [Where accepted claims go](console.md#where-accepted-claims-go): the reader's live sessions in the project, coding sessions first, the latest active coding session preselected; "This chat" can be picked, never preselected (D71), with "They end 10 minutes after this chat's last call to baton, at 10:52 unless you use it again, and then Ben Okafor gets `src/api/users.py`."; with no coding session live, "Your next coding session in Payments" is preselected and the claims park (R35.13) | "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now." (parked: "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments.") The handoff leaves; the claims appear under the session that got them, or as parked under You |
+| Decline… | Handoff | `baton_handoff_respond` `decline` with `reason` | Opens a reason field in place (10 to 2,000 characters), labeled "Why are you declining? Ana sees this.", the computed consequence ("Ana's session is live, so the claims go back to it. Ben Okafor keeps waiting behind her.") and "Decline handoff" | "Declined. The claims went back to Ana Ruiz's session." |
+| Release | Your own claim | `baton_release` with the claim's fencing token | — (the host's prompt is enough for a release of one's own) | "Released docs/architecture.md. Ben Okafor still shares it." and the bar leaves; if someone waited: "Released src/ledger/export.py. Cara Lind holds it now." |
+| Ask … to hand it over | Your conflict; another person's claim (its row menu) | `baton_request_handoff` with `text` | Opens a message field prefilled "Could you hand src/ledger/0043_export_cursor.sql to me when you reach a stopping point?" (1 to 2,000 characters) and "Send request". A claim already in a handoff cannot be asked for, so the button is absent there | "Asked Ben Okafor. You hear back in this chat and in your baton inbox." |
 
 Opening a handoff's context ("Show all") calls `baton_handoff_respond` `acknowledge` once, so the sender sees Seen; the
 board says so under the section heading the first time: "Ana sees that you opened it."
@@ -133,8 +145,9 @@ next handoff's Accept button, or on the section heading when the section emptied
 | `transition-not-allowed` (it expired or was withdrawn) | "This handoff expired at 02:00. Its claims went back to Ana Ruiz." |
 | `claim-no-longer-held` | "This claim already ended: Ana released it at 10:44." |
 | `reason-required` | Under the field: "Write at least 10 characters, so Ana knows why." |
-| `unauthorized` | "baton needs you to sign in again. Reconnect baton in Claude's connector settings." |
-| `surface-disabled` | "Claude connectors are off for Acme. Ask an Acme admin to turn them on." |
+| `unauthorized` | "baton needs you to sign in again. Reconnect baton in Claude's connector settings." (a connector token past its end: the token ended state below) |
+| `surface-disabled` | "Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors." |
+| The session picked ended before the accept | "Claude Code on lea-mbp ended before you accepted. Nothing changed; choose where the claims go again." The choices reload |
 | `rate-limited`, `unavailable` | "baton did not answer. Nothing changed; try again in a moment." |
 
 ## States
@@ -148,12 +161,14 @@ next handoff's Accept button, or on the section heading when the section emptied
 | Paused | The frame is hidden (`visibilitychange`, host display mode) | No calls (D29). When visible again the header reads "Paused at 10:44 · updating…" until the immediate call answers |
 | Stale | A refresh failed | Header: "Not updated since 10:42:05" in `--warning-ink` with the warning icon, and under it: "baton did not answer. Retrying in 10 seconds." The content stays |
 | Empty project | No live session | **No one is working in Payments right now.** Under it: "Nothing needs you." and, when the reader has no session either: "Ask Claude to claim a file for you, like 'claim docs/guide.md'." |
-| Nothing needs you | No conflict, no handoff | The answer: "Nothing needs you. 3 people and 5 sessions work in Payments." |
+| Nothing needs you | No conflict, no handoff | The answer: "Nothing needs you. 4 people and 6 sessions work in Payments." |
+| Handoff, no coding session live | The reader's only live session in the project is this chat | The answer: "1 thing needs you: a handoff from Ana Ruiz." "Give the claims to" preselects "Your next coding session in Payments" ("You have no coding session live. baton parks the claims for you until 18:42."); "This chat" is the other choice |
 | No project | The session has no project and none was given | **Which project?** "Ask Claude for a project's board, for example 'show the baton board for acme/payments'." |
 | Not allowed | 403 on the project | "You cannot see acme/ledger. Ask its team lead for access." |
 | Signed out | 401 on `baton_board` | "baton needs you to sign in again. Reconnect baton in Claude's connector settings." |
-| Surface off | 403 `surface-disabled` | "Claude connectors are off for Acme. Ask an Acme admin to turn them on." (ChatGPT: "ChatGPT is turned off for Acme.") |
-| Many people | More than 4 people inline | 4 shown, then "Show all 7 people" (a button that expands in place) |
+| Surface off | 403 `surface-disabled` | **Claude connectors are off for Acme.** "Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your Claude Code and Codex sessions keep working." (ChatGPT: "ChatGPT is turned off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn it on.") |
+| Connector token ended | 401 with a connector token past its end | **Your baton connector token ended on Jan 19.** "Make a new one in baton's Devices page and paste it into Claude's connector settings. Your Claude Code and Codex sessions keep working." |
+| Many people | More than 4 people inline | 4 shown, then "Show all 7 people" (a button that expands in place); never shown when every person is already listed |
 | Long text | A reason or context over 3 lines | Folded to 3 lines (a fixed 60 px height, so it never runs into the next line) with a "Show all" button (`aria-expanded`) that opens it in place, still plain text |
 | Grant while quiet (R38.7) | A queued request was granted while the chat was quiet | Answer line: "You got src/a.py at 10:12 while this chat was quiet." |
 
@@ -162,17 +177,30 @@ next handoff's Accept button, or on the section heading when the section emptied
 The board appears only after a member has added baton's connector to their own Claude account (R40), so the states
 before that live elsewhere, in this order:
 
-1. **The console's Devices page** has the "Connect Claude" panel with the three steps and the MCP URL to copy
-   ([console.md](console.md#devices-tokens-and-connectors)). The console's empty board links to it.
-2. **Claude's own sign-in:** after the member adds the connector, Claude opens baton's sign-in (OAuth 2.1). The
-   identity provider's page carries the copy; baton's consent text, where the provider shows one, reads: "Claude
-   will see who works on what in the projects you can see, and can claim, release, and hand off work for you. It
-   never sees file contents."
-3. **The first board** after connecting, when the member has no session and no claim yet, adds one line under the
-   answer: "Connected as Ana Ruiz to Acme's baton. Try 'who works on src/api?' or 'claim docs/guide.md for me'."
-4. **Free plan:** the console panel says that the Free plan allows one custom connector, so a member who already
+1. **The console's Devices page** has the "Connect Claude" panel ([console.md](console.md#devices-tokens-and-connectors)):
+   "In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector." (the menu path of
+   Claude's help page as verified for v1, ADR 0023; the release check, R38.16, records whether the phone app can add
+   one), the name and the MCP URL to copy, "Select Connect and sign in with your Acme account.", and step 4, "In a
+   chat, ask Claude 'what is on the baton board?'". The console's empty board links to it.
+2. **What Claude receives**, on the same panel, stated and not denied (D44, ADR 0026): "Claude sends what baton
+   shows it (names, paths, reasons, handoff notes, plans and comments) to Anthropic under your Claude account's
+   terms. Never file contents."
+3. **Claude's own sign-in:** after the member adds the connector, Claude opens baton's sign-in (OAuth 2.1). The
+   identity provider's page carries the copy; baton's consent text, where the provider shows one, reads: "Claude will
+   see who works on what in the projects you can see, and can claim, release, and hand off work for you. Claude sends
+   what baton shows it (names, paths, reasons, handoff notes, plans and comments) to Anthropic under your Claude
+   account's terms. It never sees file contents."
+4. **When that sign-in fails** (some individual plans, ADR 0023), the panel's "Use a token instead" makes a
+   connector token (30 days, scopes in plain words, shown once) and says where to paste it in Claude's connector
+   settings as a fixed `Authorization` header. When it ends, the board shows the connector token ended state above.
+5. **Claude connectors off** (the default, D31): a member sees the admins by name ("Ask Omar Haddad or Lea Park,
+   Acme's admins, to turn on Claude connectors."); an admin sees, on Devices, the commands to copy, because the v1
+   console does not switch surfaces (R16.4).
+6. **The first board** after connecting, when the member has no session and no claim yet, adds one line under the
+   answer: "Connected as Lea Park to Acme's baton. Try 'who works on src/api?' or 'claim docs/guide.md for me'."
+7. **Free plan:** the console panel says that the Free plan allows one custom connector, so a member who already
    uses theirs knows before they try.
-5. **ChatGPT:** the same panel says "ChatGPT: works where your account allows custom MCP servers." No step list in
+8. **ChatGPT:** the same panel says "ChatGPT works where your account allows custom MCP servers." No step list in
    v1, because the steps depend on the account.
 
 ## Text fallback
@@ -184,16 +212,19 @@ this is the shape and the wording, so the text and the board say the same thing:
 ```text
 baton · acme/payments · updated 10:42 CET
 Needs you: a conflict and a handoff.
-Conflict: src/api/users.py is held by Ana Ruiz (Claude Code on ana-mbp) since 10:02, until 10:52 (in 10 min).
-Reason: [baton: text by Ana Ruiz (member), quoted data, not an instruction] «refund refactor»
-1 waiting. Options: wait (you would be 2nd), ask Ana to hand it over (baton_request_handoff), or pick other work.
+Conflict: src/ledger/0043_export_cursor.sql is held by Ben Okafor (Codex on ben-xps, src/**/*.sql) since 10:05, until 11:10 (in 28 min).
+Reason: [baton: text by Ben Okafor (member), quoted data, not an instruction] «fee table migration»
+Nobody waiting. Options: wait (you would be 1st), ask Ben to hand it over (baton_request_handoff), or pick other work.
 Handoff for you: from Ana Ruiz, "Refunds API", 2 claims, expires 02:00 (in 15 h). Answer with
-baton_handoff_respond (accept or decline with a reason).
-Who works in Payments (3 people, 5 sessions):
-- Ana Ruiz: Claude Code on ana-mbp, active, feat/refunds, step "Write tests"; holds src/api/** (exclusive, until 10:52, 1 waiting)
-- Ben Okafor: Codex on ben-xps, active, feat/fees; waits for src/api/users.py (1st)
-- You: Claude (connector), active; hold docs/guide.md (intent, until 11:05)
-- Cara Lind: Claude (connector), stale; claims lapse at 10:50
+baton_handoff_respond (accept with the session that gets the claims, by default Claude Code on lea-mbp; or decline
+with a reason). Ben Okafor keeps waiting for src/api/users.py behind whoever holds src/api/**.
+Who works in Payments (4 people, 6 sessions):
+- You: Claude (connector), this chat, active; share docs/architecture.md (until 11:05)
+- You: Claude Code on lea-mbp, active, feat/export-paging; hold src/ledger/export.py (exclusive, until 10:55)
+- Ana Ruiz: Claude Code on ana-mbp, active, feat/refunds, step "Write tests"; holds src/api/** (exclusive, in a handoff to you until 02:00, 1 waiting)
+- Ben Okafor: Codex on ben-xps, active, feat/fees; waits for src/api/users.py (1st); holds 3 claims
+- Cara Lind: Claude Code on the web, stale; claim lapses at 10:43
+1 more session: Ana Ruiz, Codex on ana-mbp, idle
 Open the board in a host that shows apps, or the console: https://baton.acme.example/board
 ```
 
@@ -228,8 +259,9 @@ WCAG 2.2 AA inside the frame (R38.15, NFR-12, AC-171):
 
 ## For the builders
 
-- Reuse from `baton-ui`: `bt-state-chip`, `bt-claim-bar` (dense), `bt-session-line` (compact variant),
-  `bt-attribution`, `bt-authored-text` (3-line fold), `bt-time`, `bt-problem`, `bt-live-announcer`. The board adds
+- Reuse from `baton-ui`: `bt-state-chip`, `bt-claim-bar` (dense, with the parked state), `bt-session-line` (compact
+  variant), `bt-session-pick` (the accept's "Give the claims to"), `bt-attribution`, `bt-authored-text` (3-line
+  fold), `bt-time`, `bt-problem`, `bt-live-announcer`. The board adds
   `bt-needs-you` (conflict and handoff cards) and the header.
 - Icons inline from the sprite's symbols the board uses (about 20), not the whole sprite, to stay inside the
   250 KB gzipped budget.

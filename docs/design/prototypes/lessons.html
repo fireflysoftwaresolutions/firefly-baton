@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lessons to confirm · Payments · baton</title>
+<link rel="icon" href="../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../brand/tokens.css">
+<link rel="stylesheet" href="proto.css">
+</head>
+<body data-nav="lessons">
+<script src="icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-shell-top></header>
+<nav data-shell-side></nav>
+<main id="main">
+  <div class="page-head"><div class="titles"><h1>Lessons to confirm</h1>
+    <p class="answer" data-state="full readonly" data-label="Waiting lessons">2,403 lessons in Payments wait for confirmation: 3 written by agents and 2,400 imported from devkit. Until confirmed, each reaches only its author’s agents.</p>
+    <p class="answer" data-state="imported" data-label="Filtered: one import">2,400 imported lessons by ana@old-mac match these filters.</p>
+    <p class="answer" data-state="empty" data-label="Nothing waiting">No lessons wait for confirmation in Payments.</p>
+    <p class="answer" data-state="loading" data-label="Loading">Loading lessons…</p>
+    <p class="answer" data-state="error" data-label="Error">Lessons could not load.</p>
+    <p class="sub" data-state="full readonly imported">Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.</p>
+  </div></div>
+  <span data-state-label="readonly|Read-only (auditor)"></span>
+
+  <div class="banner info" data-state="readonly"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>Contributors and maintainers of Payments confirm lessons.</b><span>As an auditor you can read what waits; confirming is not part of your role.</span></div></div>
+
+  <div class="filters" data-state="full readonly imported">
+    <div class="seg" role="group" aria-label="Written by">
+      <a href="?state=full" data-current-in="full readonly">All <span class="muted">2,403</span></a><a href="?state=full">Agents <span class="muted">3</span></a><a href="?state=imported" data-current-in="imported">Imported <span class="muted">2,400</span></a>
+    </div>
+    <button class="filter" type="button">Author</button><button class="filter" type="button">Anchor</button>
+  </div>
+
+  <section class="panel" data-state="imported" aria-labelledby="set-title">
+    <div class="setbar"><p class="grow" id="set-title"><b>2,400 lessons</b> imported on Dec 21, all by ana@old-mac, a placeholder from the devkit import. 1,812 anchor on paths and 588 on commands.</p><button class="btn primary" type="button" data-open="dlg-confirm-set">Confirm all 2,400…</button></div>
+    <ul class="lessons">
+      <li>
+        <div class="quote"><span class="by"><b>ana@old-mac</b> wrote, imported Dec 21</span><p class="text" dir="auto">Load the ledger fixture before the refund tests; without it they pass for the wrong reason.</p></div>
+        <p class="lmeta"><span class="chip neutral"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Imported</span><span>When an agent touches <code>src/api/**</code> or runs <code>pytest</code></span></p>
+      </li>
+      <li>
+        <div class="quote"><span class="by"><b>ana@old-mac</b> wrote, imported Dec 21</span><p class="text" dir="auto">Regenerate the fee table snapshot after changing rounding; the test compares it byte for byte.</p></div>
+        <p class="lmeta"><span class="chip neutral"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Imported</span><span>When an agent touches <code>src/billing/**</code></span></p>
+      </li>
+      <li><p class="sub">and 2,398 more. <button class="btn quiet" type="button">Show 50 more</button></p></li>
+    </ul>
+  </section>
+
+  <section class="panel" data-state="full readonly" aria-label="Lessons waiting for confirmation">
+    <ul class="lessons">
+      <li>
+        <div class="quote"><span class="by"><b>Ben Okafor</b>’s agent wrote · Codex on ben-xps · Dec 20, 16:12</span><p class="text" dir="auto">Run the refund tests with the ledger fixture loaded: uv run pytest packages/server -k refunds. Without it they pass for the wrong reason.</p></div>
+        <p class="lmeta"><span class="chip neutral"><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg>Written by an agent</span><span>When an agent touches <code>src/api/**</code> or runs <code>pytest</code></span></p>
+        <p class="reach">Once confirmed, the agents of everyone in Payments get this lesson when they touch <code>src/api/**</code> or run <code>pytest</code>. Until then only Ben Okafor’s agents get it.</p>
+        <div class="actions" data-state="full"><button class="btn" type="button" data-toast="Confirmed. The agents of everyone in Payments get it when they touch src/api/** or run pytest.">Confirm lesson</button></div>
+      </li>
+      <li>
+        <div class="quote"><span class="by"><b>Ana Ruiz</b>’s agent wrote · Claude Code on ana-mbp · today, 09:40</span><p class="text" dir="auto">Regenerate uv.lock after a rebase; never merge it by hand.</p></div>
+        <p class="lmeta"><span class="chip neutral"><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg>Written by an agent</span><span>When an agent touches <code>uv.lock</code></span></p>
+        <p class="reach">Once confirmed, the agents of everyone in Payments get this lesson when they touch <code>uv.lock</code>. Until then only Ana Ruiz’s agents get it.</p>
+        <div class="actions" data-state="full"><button class="btn" type="button" data-toast="Confirmed. The agents of everyone in Payments get it when they touch uv.lock.">Confirm lesson</button></div>
+      </li>
+      <li>
+        <div class="quote"><span class="by"><b>Cara Lind</b>’s agent wrote · Claude Code on the web · Dec 19, 11:05</span><p class="text" dir="auto">src/ledger/rounding.py rounds half to even, as the bank does. Change it only together with the bank client.</p></div>
+        <p class="lmeta"><span class="chip neutral"><svg class="i" aria-hidden="true"><use href="#i-bot"/></svg>Written by an agent</span><span>When an agent touches <code>src/ledger/**</code></span></p>
+        <p class="reach">Once confirmed, the agents of everyone in Payments get this lesson when they touch <code>src/ledger/**</code>. Until then only Cara Lind’s agents get it.</p>
+        <div class="actions" data-state="full"><button class="btn" type="button" data-toast="Confirmed. The agents of everyone in Payments get it when they touch src/ledger/**.">Confirm lesson</button></div>
+      </li>
+      <li>
+        <div class="quote"><span class="by"><b>ana@old-mac</b> wrote, imported Dec 21</span><p class="text" dir="auto">Load the ledger fixture before the refund tests; without it they pass for the wrong reason.</p></div>
+        <p class="lmeta"><span class="chip neutral"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Imported</span><span>When an agent touches <code>src/api/**</code> or runs <code>pytest</code></span></p>
+        <p class="reach">Its author is a placeholder from the devkit import, so it reaches no one yet. Once confirmed, the agents of everyone in Payments get it.</p>
+        <div class="actions" data-state="full"><button class="btn" type="button" data-toast="Confirmed. The agents of everyone in Payments get it when they touch src/api/** or run pytest.">Confirm lesson</button><a class="btn quiet" href="?state=imported">See all 2,400 from this import</a></div>
+      </li>
+    </ul>
+  </section>
+
+  <section class="panel" data-state="empty"><div class="empty"><h2>When lessons wait here</h2><p>Lessons an agent writes, and lessons imported from someone other than the importer, wait here until a contributor or maintainer of Payments confirms them. Until then they reach only their author’s agents.</p></div></section>
+  <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading lessons"><div class="skel-row"><span class="skel w80"></span></div><div class="skel-row"><span class="skel w60"></span></div><div class="skel-row"><span class="skel w80"></span></div></section>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the lessons.</b><span>Nothing changed: waiting lessons still reach only their authors. The page retries in 10 seconds.</span></div><button class="btn" type="button">Retry now</button></div>
+</main>
+</div>
+
+<dialog id="dlg-confirm-set" aria-labelledby="cs-title">
+  <form class="dlg" method="dialog">
+    <h1 id="cs-title">Confirm 2,400 imported lessons by ana@old-mac?</h1>
+    <ul class="consequences">
+      <li>The agents of everyone in Payments (4 people) get each lesson when their work matches its anchors.</li>
+      <li>Each keeps its author, and the journal records you as the one who confirmed it.</li>
+      <li>Merging ana@old-mac into a member later changes the author they show, not their confirmation.</li>
+    </ul>
+    <div class="actions"><button class="btn" type="button" data-close autofocus>Keep them waiting</button><button class="btn primary" type="button" data-toast="Confirmed 2,400 lessons. The agents in Payments get them from their next call.">Confirm 2,400 lessons</button></div>
+  </form>
+</dialog>
+<script src="proto.js"></script>
+</body>
+</html>

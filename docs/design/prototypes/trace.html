@@ -21,17 +21,19 @@
     <p class="answer" data-state="loading" data-label="Loading">Tracing <code>c3d4e5f</code>…</p>
     <p class="answer" data-state="notfound" data-label="Not found">No record matches <code>c3d4e5x</code>.</p>
     <p class="answer" data-state="error">The trace could not load.</p>
+    <p class="answer" data-state="history" data-label="Older session (auditor)">Item <code>T-ihu5c2p8wq3n</code> “Currency table migration” was done by Ana Ruiz with Claude Code on ana-mbp on Dec 18 and approved by Ben Okafor.</p>
+    <p class="answer" data-state="history-lead" data-label="Older session (lead)">Item <code>T-ihu5c2p8wq3n</code> “Currency table migration” was done by Ana Ruiz on Dec 18 and approved by Ben Okafor.</p>
     <p class="answer" data-state="unattributed" data-label="Unattributed commit">Commit <code>9b1e07a</code> on <code>main</code> has no session behind it: it was made outside baton.</p>
   </div></div>
 
   <form class="filters" role="search" aria-label="Trace" onsubmit="return false">
-    <label class="search" style="margin:0;max-width:440px;flex:1"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg><span class="vh">Start from</span><input type="search" value="c3d4e5f" placeholder="A commit, a path, an item, a requirement, a session"></label>
+    <label class="search" style="margin:0;max-width:440px;flex:1"><svg class="i" aria-hidden="true"><use href="#i-waypoints"/></svg><span class="vh">Start from</span><input type="search" value="c3d4e5f" placeholder="A commit, a path, an item, a requirement, a session" data-state="full start loading notfound error unattributed"><input type="search" value="T-ihu5c2p8wq3n" data-state="history history-lead" aria-label="Start from"></label>
     <fieldset class="seg" style="border:1px solid var(--field-border);padding:0;margin:0"><legend class="vh">Direction</legend>
       <label class="check" style="padding:0 12px;min-height:32px;align-items:center"><input type="radio" name="dir" checked> Back to the cause</label>
       <label class="check" style="padding:0 12px;min-height:32px;align-items:center;border-left:1px solid var(--line)"><input type="radio" name="dir"> Forward to results</label>
       <label class="check" style="padding:0 12px;min-height:32px;align-items:center;border-left:1px solid var(--line)"><input type="radio" name="dir"> Both</label>
     </fieldset>
-    <label class="row" style="gap:8px">Hops <select style="width:auto"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+    <label class="row" style="gap:8px">Links to follow <select style="width:auto"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
     <button class="btn primary" type="submit">Trace</button>
   </form>
 
@@ -39,24 +41,49 @@
     <div class="panel-body outline">
       <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="grow"><code>c3d4e5f</code> on <code>feat/refunds</code></span><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span><button class="btn" type="button" data-open="sheet-entry">Details</button><a class="btn quiet" href="#">Trace from here</a></div>
       <ul>
+        <li><div class="tnode" id="n-session"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Claude Code on ana-mbp, Dec 21, 09:58</span><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span><a class="btn quiet" href="#">Trace from here</a></div>
+          <ul><li><div class="tnode"><span class="rel">on behalf of</span><span class="type">Member</span><span class="grow"><b>Ana Ruiz</b></span><a class="btn quiet" href="#">Trace from here</a></div></li></ul>
+        </li>
         <li><div class="tnode"><span class="rel">produced by</span><span class="type">Activity</span><span class="grow">Split the refund handler</span><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Succeeded</span><a class="btn quiet" href="#">Trace from here</a></div>
           <ul>
-            <li><div class="tnode"><span class="rel">part of</span><span class="type">Work item</span><span class="grow"><a href="item.html"><code>T-ihu5cyodam75</code> Refunds API</a></span><span class="chip t-in-review"><svg class="i" aria-hidden="true"><use href="#i-scan-eye"/></svg>In review</span><a class="btn quiet" href="#">Trace from here</a></div>
+            <li><div class="tnode"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Claude Code on ana-mbp, Dec 21, 09:58 · <a href="#n-session">shown above</a></span></div></li>
+            <li><div class="tnode"><span class="rel">part of</span><span class="type">Work item</span><span class="grow"><a href="item.html"><code>T-ihu5cyodam75</code> Refunds API</a></span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><a class="btn quiet" href="#">Trace from here</a></div>
               <ul><li><div class="tnode"><span class="rel">implements</span><span class="type">Requirement</span><span class="grow"><a href="plans.html"><code>P-ii8hmdz02jjq#R4.3</code></a> Refunds keep the original currency</span><span class="chip p-draft"><svg class="i" aria-hidden="true"><use href="#i-file-pen-line"/></svg>Draft</span><a class="btn quiet" href="#">Trace from here</a></div></li></ul>
             </li>
           </ul>
         </li>
-        <li><div class="tnode"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Claude Code on ana-mbp, Dec 21, 09:58</span><span class="chip v-verified-hook"><svg class="i" aria-hidden="true"><use href="#i-shield-check"/></svg>Verified hook</span><a class="btn quiet" href="#">Trace from here</a></div>
-          <ul><li><div class="tnode"><span class="rel">on behalf of</span><span class="type">Member</span><span class="grow"><b>Ana Ruiz</b></span><a class="btn quiet" href="#">Trace from here</a></div></li></ul>
-        </li>
         <li><div class="tnode"><span class="rel">checked by</span><span class="type">Check</span><span class="grow"><code>pytest packages/server</code> · output digest <code>9f2c…e1a0</code></span><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span><a class="btn quiet" href="#">Trace from here</a></div></li>
-        <li><div class="tnode"><span class="rel">approved by</span><span class="type">Approval</span><span class="grow"><b>Lea Park</b>, 11:20, against 2 checks</span><a class="btn quiet" href="#">Trace from here</a></div></li>
+        <li><div class="tnode"><span class="rel">approved by</span><span class="type">Approval</span><span class="grow"><b>Lea Park</b>, 10:38, against 2 checks</span><a class="btn quiet" href="#">Trace from here</a></div></li>
         <li><div class="tnode"><span class="rel">linked</span><span class="grow muted">1 linked record in a project you cannot see</span></div></li>
       </ul>
-      <p class="sub" style="margin-top:16px">3 more links beyond 3 hops. <button class="btn quiet" type="button">Show 2 more hops</button></p>
+      <p class="sub" style="margin-top:16px">3 more links lie beyond the 3 followed. <button class="btn quiet" type="button">Follow 2 more links</button></p>
     </div>
   </section>
 
+  <section class="panel" data-state="history history-lead" aria-label="Trace of item T-ihu5c2p8wq3n">
+    <div class="panel-body outline">
+      <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><span class="type">Work item</span><span class="grow"><code>T-ihu5c2p8wq3n</code> Currency table migration</span><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><button class="btn" type="button">Details</button></div>
+      <ul>
+        <li><div class="tnode"><span class="rel">contains</span><span class="type">Activity</span><span class="grow">Migrate the currency table</span><span class="chip t-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Succeeded</span><a class="btn quiet" href="#">Trace from here</a></div>
+          <ul>
+            <li data-state="history"><div class="tnode"><span class="rel">made in</span><span class="type">Session</span><span class="grow">Ana Ruiz’s session, Dec 18, ended more than 24 hours ago</span></div>
+              <form class="stepup" style="margin:8px 0 8px 0" onsubmit="return false" data-validate aria-labelledby="hr-title">
+                <h2 id="hr-title"><svg class="i i-20" aria-hidden="true"><use href="#i-eye"/></svg>Why do you open Ana Ruiz’s older session?</h2>
+                <p class="sub">baton records this read and your reason in Acme’s journal. Ana’s sessions from the last 24 hours open without a reason.</p>
+                <label class="field" for="hr-reason">Reason<textarea id="hr-reason" data-min="10" data-max="500" maxlength="500" aria-describedby="hr-count">Audit of the currency migration for the Q4 review</textarea></label>
+                <span class="counter" id="hr-count" data-counter-for="hr-reason">451 left</span>
+                <div class="actions"><button class="btn" type="button" data-requires="hr-reason" data-toast="Opened. Your read of Ana Ruiz’s session is in Acme’s journal, with your reason.">Open the session</button></div>
+              </form>
+            </li>
+            <li data-state="history-lead"><div class="tnode"><span class="rel">made in</span><span class="type">Session</span><span class="grow muted">Ana Ruiz’s sessions older than 24 hours are visible to admins and auditors only.</span></div></li>
+          </ul>
+        </li>
+        <li><div class="tnode"><span class="rel">produced</span><span class="type">Commit</span><span class="grow"><code>1f2e3d4</code> on <code>main</code></span><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span><a class="btn quiet" href="#">Trace from here</a></div>
+          <ul><li><div class="tnode"><span class="rel">approved by</span><span class="type">Approval</span><span class="grow"><b>Ben Okafor</b>, Dec 18, 18:02, against 1 check</span></div></li></ul>
+        </li>
+      </ul>
+    </div>
+  </section>
   <section class="panel" data-state="unattributed">
     <div class="panel-body outline">
       <div class="tnode start"><svg class="i" aria-hidden="true"><use href="#i-git-commit-horizontal"/></svg><span class="type">Commit</span><span class="grow"><code>9b1e07a</code> on <code>main</code></span><span class="chip o-unattributed"><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg>Unattributed</span><button class="btn" type="button">Details</button></div>

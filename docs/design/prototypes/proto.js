@@ -1,6 +1,9 @@
 // firefly baton console prototypes: the shell, state switching and the interactions a static page can show.
 // Query parameters: state=<name> shows a designed state, theme=light|dark, open=<dialog or sheet id> opens it,
-// capture=1 hides the prototype bar (for dev visual capture). Fixture data only.
+// capture=1 hides the prototype bar (for dev visual capture), as=ana|ben|omar|ida signs the shell in as that fixture
+// person, auth=old makes the console sign-in older than 15 minutes (step-up), stepup=1 shows the step-up panel of
+// the dialog that open= opens, search=<text> opens the header search with that text (search=loading shows loading).
+// Fixture data only.
 (() => {
   const params = new URLSearchParams(location.search);
   const root = document.documentElement;
@@ -10,14 +13,17 @@
 
   const icon = (name, cls = 'i') => `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`;
   const nav = [
-    ['Now', [['board', 'Board', 'radio', 'board.html'], ['inbox', 'Inbox', 'inbox', 'inbox.html', 3]]],
+    ['Now', [['board', 'Board', 'radio', 'board.html'], ['inbox', 'Inbox', 'inbox', 'inbox.html', 5]]],
     ['Payments', [['project', 'Overview', 'folder-kanban', 'project.html'], ['claims', 'Claims map', 'folder-tree', 'claims.html'],
       ['items', 'Work items', 'list-checks', 'items.html'], ['plans', 'Plans', 'file-text', 'plans.html'],
-      ['trace', 'Trace', 'waypoints', 'trace.html'], ['policy', 'Policy', 'sliders-horizontal', 'policy.html']]],
+      ['trace', 'Trace', 'waypoints', 'trace.html'], ['lessons', 'Lessons', 'lightbulb', 'lessons.html'], ['policy', 'Policy', 'sliders-horizontal', 'policy.html']]],
     ['Acme', [['members', 'Members', 'users', 'members.html'], ['devices', 'Devices and connectors', 'laptop', 'devices.html'],
       ['data', 'Data requests', 'file-lock', 'data-requests.html']]],
   ];
   const here = body.dataset.nav;
+  const readers = {lea: ['LP', 'Lea Park'], ana: ['AR', 'Ana Ruiz'], ben: ['BO', 'Ben Okafor'], omar: ['OH', 'Omar Haddad'], ida: ['IN', 'Ida Novak']};
+  const [initials, readerName] = readers[params.get('as') || body.dataset.reader || 'lea'] || readers.lea;
+  if (params.get('auth') === 'old') root.dataset.auth = 'old';
   const sideHtml = nav.map(([group, items]) => `<h2>${group}</h2><ul>${items.map(([id, label, ic, href, count]) =>
     `<li><a href="${href}"${id === here ? ' aria-current="page"' : ''}>${icon(ic, 'i i-20')}<span>${label}</span>${count ? `<span class="count" aria-label="${count} waiting">${count}</span>` : ''}</a></li>`).join('')}</ul>`).join('');
 
@@ -31,8 +37,9 @@
       <label class="search">${icon('search')}<span class="vh">Search</span><input type="search" placeholder="Search items, plans, notes" data-search><kbd aria-hidden="true">/</kbd></label>
       <span class="spacer"></span>
       <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Live</span></span>
-      <a class="iconbtn" href="inbox.html" aria-label="Inbox, 3 waiting">${icon('inbox', 'i i-20')}<span class="count" aria-hidden="true">3</span></a>
-      <button class="iconbtn" type="button" aria-haspopup="menu"><span class="avatar" role="img" aria-label="Lea Park">LP</span><span class="vh">, person menu</span></button>`;
+      <a class="iconbtn" href="inbox.html" aria-label="Inbox, 5 waiting">${icon('inbox', 'i i-20')}<span class="count" aria-hidden="true">5</span></a>
+      <button class="iconbtn" type="button" aria-haspopup="menu"><span class="avatar" role="img" aria-label="${readerName}">${initials}</span><span class="vh">, person menu</span></button>`;
+    setupSearch(top);
   }
   const side = document.querySelector('[data-shell-side]');
   if (side) {
@@ -141,6 +148,12 @@
     if (drawerBtn) { const d = document.getElementById('drawer'); d.showModal(); drawerBtn.setAttribute('aria-expanded', 'true'); d.addEventListener('close', () => drawerBtn.setAttribute('aria-expanded', 'false'), {once: true}); return; }
     const closer = e.target.closest('[data-close]');
     if (closer) { const d = closer.closest('dialog'); d.close(); d.returnFocusTo?.focus(); return; }
+    const stepBtn = e.target.closest('[data-stepup]');
+    if (stepBtn && !stepBtn.disabled && root.dataset.auth === 'old') { showStepup(stepBtn.closest('form, dialog')); return; }
+    const back = e.target.closest('[data-stepup-back]');
+    if (back) { hideStepup(back.closest('form, dialog')); return; }
+    const fresh = e.target.closest('[data-stepup-signin]');
+    if (fresh) { delete root.dataset.auth; const f = fresh.closest('form, dialog'); hideStepup(f); const note = f.querySelector('[data-restored]'); if (note) note.hidden = false; f.querySelector('[data-stepup]')?.focus(); return; }
     const done = e.target.closest('[data-toast]');
     if (done && !done.disabled) {
       const d = done.closest('dialog');
@@ -228,7 +241,65 @@
     if (e.key === 'g') { pendingG = true; setTimeout(() => { pendingG = false; }, 1200); }
   });
 
+  // ------------------------------------------------------------ step-up sign-in (ADR 0024): the action waits for a
+  // fresh sign-in, keeps what was typed, and comes back to the same dialog.
+  function showStepup(form) {
+    const panel = form.querySelector('[data-stepup-panel]');
+    if (!panel) return;
+    for (const a of form.querySelectorAll('.actions[data-stepup-hide]')) a.hidden = true;
+    panel.hidden = false;
+    panel.querySelector('h2')?.setAttribute('tabindex', '-1');
+    panel.querySelector('h2')?.focus();
+  }
+  function hideStepup(form) {
+    const panel = form.querySelector('[data-stepup-panel]');
+    if (panel) panel.hidden = true;
+    for (const a of form.querySelectorAll('.actions[data-stepup-hide]')) a.hidden = false;
+  }
+
+  // ------------------------------------------------------------ header search (R25.7): fixture results only
+  function setupSearch(top) {
+    const input = top.querySelector('[data-search]');
+    const label = input.closest('.search');
+    const panel = document.createElement('div');
+    panel.className = 'search-panel';
+    panel.id = 'search-results';
+    panel.hidden = true;
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Search results');
+    top.append(panel);
+    input.setAttribute('aria-controls', panel.id);
+    const esc = t => t.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+    const hit = (text, q) => esc(text).replace(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'), '<mark>$1</mark>');
+    const data = [
+      ['Work items', 'list-checks', [['item.html', 'T-ihu5cyodam75 Refunds API', 'In progress · Ana Ruiz'], ['item.html', 'F-ihu5bb20xqpm Partial refunds', 'Ready · in Refunds API']]],
+      ['Comments', 'message-square-text', [['item.html', 'Ana Ruiz in Refund webhook retries', '“Retries need the refund id as the idempotency key.”']]],
+      ['Handoff notes', 'folder-kanban', [['project.html#current-state', 'Payments · Current state', '“The refund handler is split into three services behind the same route.”']]],
+      ['Plans', 'file-text', [['plans.html', 'Refunds redesign', 'Spec · Draft, version 5']]],
+      ['Lessons', 'lightbulb', [['lessons.html', 'Load the ledger fixture before the refund tests', 'Imported · waits for confirmation']]],
+    ];
+    function render(q) {
+      const shown = q.trim();
+      if (!shown) { panel.hidden = true; return; }
+      panel.hidden = false;
+      if (shown === 'loading') { panel.innerHTML = `<p class="msg" role="status">Searching for “refunds”…</p>`; return; }
+      const groups = data.map(([g, ic, rows]) => [g, ic, rows.filter(r => (r[1] + ' ' + r[2]).toLowerCase().includes(shown.toLowerCase()))]).filter(g => g[2].length);
+      const n = groups.reduce((a, g) => a + g[2].length, 0);
+      if (!n) { panel.innerHTML = `<p class="msg" role="status">Nothing in items, comments, notes, plans or lessons you can see matches “${esc(shown)}”.</p><p class="foot">Check the spelling, or search for an id such as <code>T-ihu5cyodam75</code>.</p>`; announcer.textContent = 'No results.'; return; }
+      panel.innerHTML = groups.map(([g, ic, rows]) => `<h2>${g} (${rows.length})</h2><ul>${rows.map(([href, title, sum]) => `<li><a href="${href}">${icon(ic)}<span class="what">${hit(title, shown)}<span class="sum">${hit(sum, shown)}</span></span><span class="proj">Payments</span></a></li>`).join('')}</ul>`).join('') +
+        `<p class="foot">${n} results. Search shows only what you may see: items, comments, handoff notes, plans and lessons of your projects.</p>`;
+      announcer.textContent = `${n} results.`;
+    }
+    const place = () => { panel.style.left = `${label.offsetLeft}px`; };
+    input.addEventListener('input', () => { place(); render(input.value); });
+    input.addEventListener('focus', () => { if (input.value) { place(); render(input.value); } });
+    input.addEventListener('keydown', e => { if (e.key === 'Escape') { input.value = ''; render(''); } else if (e.key === 'ArrowDown') { const a = panel.querySelector('a'); if (a) { e.preventDefault(); a.focus(); } } });
+    panel.addEventListener('keydown', e => { if (e.key === 'Escape') { render(''); input.focus(); } });
+    const start = params.get('search');
+    if (start) { input.value = start === 'loading' ? 'refunds' : start; requestAnimationFrame(() => { place(); render(start); }); }
+  }
+
   // ------------------------------------------------------------ open on load (captures)
   const open = params.get('open');
-  if (open) { const d = document.getElementById(open); if (d) d.classList.contains('sheet') ? openSheet(d) : d.showModal(); }
+  if (open) { const d = document.getElementById(open); if (d) { d.classList.contains('sheet') ? openSheet(d) : d.showModal(); if (params.get('stepup') === '1') showStepup(d.querySelector('form') || d); } }
 })();

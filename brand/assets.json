@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "4983257c925100b49221040e297383e68d1fb34060df56af6d2de5213d195a7b",
-      "bytes": 16996
+      "sha256": "f9eb7058abdb4d8a81d1f6e088579b35b52f60d2f14e6b27c58585129668163b",
+      "bytes": 17268
     },
     {
       "path": "contrast.json",
-      "sha256": "1a06416b69a9815ceb934c98746fde284c622558806004cc82f3d9a6a5bc4982",
-      "bytes": 141293
+      "sha256": "b1eefd0992d8f898ae05a6bd897cf01ead6463d51e8312091cf88efb07867d8b",
+      "bytes": 143277
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -329,6 +329,11 @@
       "bytes": 461
     },
     {
+      "path": "icons/calendar-clock.svg",
+      "sha256": "a50bd114c15f794102a0633034eee5bd6d954c20e577b82d07e76133e02cca87",
+      "bytes": 503
+    },
+    {
       "path": "icons/check.svg",
       "sha256": "7e20c01dff556e3e86acebf1b564d80a9017334979c089a65c7bc207cc974279",
       "bytes": 335
@@ -509,6 +514,11 @@
       "bytes": 498
     },
     {
+      "path": "icons/lightbulb.svg",
+      "sha256": "1e5f3b0a3efa9c3872d166a9da8a3cc58b2710ca665df67ababec5c83deffd19",
+      "bytes": 461
+    },
+    {
       "path": "icons/link.svg",
       "sha256": "d7a3208b198ab86bc3f24b3f66fe062cc51d14bf09586f9fddc68456d00c977a",
       "bytes": 452
@@ -630,8 +640,8 @@
     },
     {
       "path": "icons/sprite.svg",
-      "sha256": "60bda0f16d88956b37da193f37c824aedbdfbb66aacfc2c98fc4ea778a41f3f9",
-      "bytes": 25247
+      "sha256": "0077d465b9a87391990c472c351279b4c40595b84427b94b0a69558be94bbde8",
+      "bytes": 25908
     },
     {
       "path": "icons/square-terminal.svg",
@@ -705,8 +715,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "39e30782f11e380ec7835cea9e1609bf5fd0eaa0f52072b70562c626207013be",
-      "bytes": 125896
+      "sha256": "d4b529264c855692ffeae4299c5e67daeee2163f9df1582dfb13be2e6f97ef6e",
+      "bytes": 128400
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -825,13 +835,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "ec9e296ad729402ba7f57e227b71eedf67eb6cc1473c2983b1fbc9ab823e3760",
-      "bytes": 23817
+      "sha256": "5436b6eb07909d7262390682729538058403e6ff89c670a0ada826ddbb8ab896",
+      "bytes": 24096
     },
     {
       "path": "tokens.json",
-      "sha256": "4b010a73a8b2457902c5127e7f5b640b197373c9706ef7f2efc3a69e72e31816",
-      "bytes": 31657
+      "sha256": "052f84471b3f3876f88e39d8bac01d906efa800248cf76b97d3bd70354da3c71",
+      "bytes": 32181
     },
     {
       "path": "tools/.gitignore",
@@ -840,8 +850,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "d59193d710ef9d33ab521991447e818971e49380b7d21b84ea2ac76b9c7d598e",
-      "bytes": 39605
+      "sha256": "b3b5aa70c5ef02e1c59ea1a9db128ba9c5e5a9f316cd855c7560035cbc576b90",
+      "bytes": 40282
     },
     {
       "path": "tools/package-lock.json",

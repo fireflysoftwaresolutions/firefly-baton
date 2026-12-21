@@ -51,6 +51,17 @@
       <label class="opt"><input type="radio" name="fail" checked><span><b>Keep working and warn (fail open)</b><span class="explain" style="display:block">Hooks let edits through, warn once, and replay what happened when baton is back.</span></span><span class="origin">Default</span></label>
       <label class="opt"><input type="radio" name="fail"><span><b>Pause edits that need a claim (fail closed)</b><span class="explain" style="display:block">Hooks refuse those edits until baton answers; reads and exempt paths still work.</span></span><span></span></label>
     </fieldset>
+    <fieldset class="fieldset"><legend>Approvals</legend>
+      <span class="sub">Who may approve results, such as a commit against its checks. Nobody approves work done on their own behalf or by the session that produced it.</span>
+      <label class="opt"><input type="radio" name="appr" checked><span><b>Maintainers of Payments and organization admins</b></span><span class="origin">Organization default</span></label>
+      <label class="opt"><input type="radio" name="appr"><span><b>Any contributor of Payments</b><span class="explain" style="display:block">Still never the person on whose behalf the work was done.</span></span><span></span></label>
+      <label class="check"><input type="checkbox"> <span>Agents may approve for a person who may approve <span class="explain sub" style="display:block">Off by default. When on, an agent of a maintainer can approve from a session other than the producing one, and the approval names the agent.</span></span></label>
+      <p class="sub">An organization with one member may approve its own agents’ work; each such approval is labeled “self-approved (one-member organization)”. Acme has 6 members, so this does not apply.</p>
+    </fieldset>
+    <fieldset class="fieldset"><legend>Path case</legend>
+      <label class="opt"><input type="radio" name="case" checked><span><b>Letter case does not matter</b><span class="explain" style="display:block"><code>src/API/Users.py</code> and <code>src/api/users.py</code> are the same path, so a Windows and a Linux session conflict on them.</span></span><span class="origin">Default</span></label>
+      <label class="opt"><input type="radio" name="case"><span><b>Letter case matters</b><span class="explain" style="display:block">Only for repositories that keep paths differing only in case. Sessions on case-insensitive file systems may then miss a conflict.</span></span><span></span></label>
+    </fieldset>
     <div class="panel-body actions" data-state="edit stale" style="border-top:1px solid var(--line)"><span class="note"><b>1 unsaved change:</b> enforcement, advise to enforce</span><button class="btn" type="button">Discard changes</button><button class="btn" type="button" data-open="dlg-review">Review 1 change</button></div>
   </form>
 </main>
@@ -59,10 +70,11 @@
 <dialog id="dlg-review" aria-labelledby="rv-title">
   <form class="dlg" method="dialog" data-validate>
     <h1 id="rv-title">Save the policy of Payments?</h1>
+    <p class="lead">This affects 4 people and 6 live sessions in Payments.</p>
     <ul class="consequences">
       <li><b>Enforcement: advise → enforce.</b> Agents in Payments will be stopped, not warned, when they edit a path someone else holds. Commits that touch such paths stop at pre-commit.</li>
       <li>It applies to new claims at once and to existing claims at their next renewal. Nothing is cut short.</li>
-      <li>Cloud sessions without a runner identity still only warn.</li>
+      <li>Cara Lind’s cloud session has no runner identity, so it still only warns. Chat sessions edit no files.</li>
     </ul>
     <label class="field" for="rv-reason">Reason (kept with version 7)
       <textarea id="rv-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rv-count"></textarea>

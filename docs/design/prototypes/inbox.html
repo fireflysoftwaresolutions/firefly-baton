@@ -16,36 +16,39 @@
 <nav data-shell-side></nav>
 <main id="main">
   <div class="page-head"><div class="titles"><h1>Inbox</h1>
-    <p class="answer" data-state="handoff decision approval" data-label="Handoff open">3 things wait for you. The handoff from Ana Ruiz expires first, at 02:00.</p>
+    <p class="answer" data-state="handoff handoff-none request decision approval plan" data-label="Handoff open">5 things wait for you. Cara Lind’s request is due first, at 12:00; the handoff from Ana Ruiz expires at 02:00.</p>
     <p class="answer" data-state="empty" data-label="Nothing waiting">Nothing waits for you.</p>
     <p class="answer" data-state="loading" data-label="Loading">Loading your inbox…</p>
     <p class="answer" data-state="error" data-label="Error">Your inbox could not load.</p>
   </div></div>
-  <span data-state-label="decision|Decision open"></span><span data-state-label="approval|Approval open"></span>
+  <span data-state-label="handoff-none|Handoff, no live session"></span><span data-state-label="request|Handoff request (Hand it over)"></span><span data-state-label="decision|Decision open"></span><span data-state-label="approval|Approval open"></span><span data-state-label="plan|Plan approval request"></span>
 
-  <nav class="tabs" aria-label="Inbox views"><a href="#" aria-current="page">To you <span class="muted">3</span></a><a href="#">Sent by you <span class="muted">2</span></a><a href="#">Done</a></nav>
+  <nav class="tabs" aria-label="Inbox views"><a href="#" aria-current="page">To you <span class="muted">5</span></a><a href="#">Sent by you <span class="muted">2</span></a><a href="#">Done</a></nav>
 
-  <div class="split list-first" data-state="handoff decision approval">
+  <div class="split list-first" data-state="handoff handoff-none request decision approval plan">
     <section class="panel" aria-label="Inbox items">
       <div class="ilist">
         <h2>Waiting for you</h2>
         <ul>
-          <li><a href="?state=handoff" data-current-in="handoff"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span class="kind">Handoff from Ana Ruiz</span><span class="due">expires 02:00</span><span class="sum">Refunds API, 2 claims, 1 run</span></a></li>
+          <li><a href="?state=request" data-current-in="request"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span class="kind">Handoff request · Cara Lind</span><span class="due">due 12:00</span><span class="sum">Hand over src/ledger/export.py</span></a></li>
           <li><a href="?state=decision" data-current-in="decision"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span class="kind">Decision for you · Ben Okafor</span><span class="due">due 17:00</span><span class="sum">Round JPY refunds up or down?</span></a></li>
-          <li><a href="?state=approval" data-current-in="approval"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span class="kind">Approval · Ana Ruiz</span><span class="due">due tomorrow</span><span class="sum">Commit c3d4e5f, 2 checks passed</span></a></li>
+          <li><a href="?state=handoff" data-current-in="handoff handoff-none"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg><span class="kind">Handoff from Ana Ruiz</span><span class="due">expires 02:00</span><span class="sum">Refunds API, 2 claims, 1 run</span></a></li>
+          <li><a href="?state=approval" data-current-in="approval"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span class="kind">Approval · Ben Okafor</span><span class="due">due tomorrow</span><span class="sum">Commit 7e8f9a0, 2 checks passed</span></a></li>
+          <li><a href="?state=plan" data-current-in="plan"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg><span class="kind">Plan approval · Ana Ruiz</span><span class="due">due Dec 23</span><span class="sum">Version 5 of Refunds redesign</span></a></li>
         </ul>
         <h2>For your information</h2>
         <ul>
+          <li><a href="lessons.html"><svg class="i" aria-hidden="true"><use href="#i-lightbulb"/></svg><span class="kind">Lessons wait for confirmation</span><span class="due">today</span><span class="sum">2,403 lessons in Payments reach only their authors until someone in Payments confirms them</span></a></li>
           <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-at-sign"/></svg><span class="kind">Ben Okafor mentioned you</span><span class="due">yesterday</span><span class="sum">in T-ihu5cyodam75: “@Lea Park can you review the split?”</span></a></li>
           <li><a href="#"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg><span class="kind">Omar Haddad broke your claim</span><span class="due">Dec 20</span><span class="sum">src/b.py: “You were away and Cara needed it for the hotfix.”</span></a></li>
         </ul>
       </div>
     </section>
 
-    <section class="panel" data-state="handoff" aria-labelledby="hd-title">
+    <section class="panel" data-state="handoff handoff-none" aria-labelledby="hd-title">
       <div class="panel-head"><h2 id="hd-title">Handoff from Ana Ruiz</h2><span class="chip h-acknowledged"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Seen</span></div>
       <div class="panel-body stack">
-        <p class="sub">To you · sent yesterday 18:12 from Claude Code on ana-mbp · expires at <time datetime="2026-12-22T02:00:00+01:00">02:00</time> (in 15 h). Ana sees that you opened it.</p>
+        <p class="sub">To you · sent today at 10:00 from Claude Code on ana-mbp · expires at <time datetime="2026-12-22T02:00:00+01:00">02:00</time> (in 15 h). Ana sees that you opened it.</p>
         <section><h3 class="sub strong" style="margin-bottom:8px">It carries</h3>
           <ul class="stack-sm">
             <li class="row"><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><code>T-ihu5cyodam75</code> Refunds API</li>
@@ -53,12 +56,36 @@
             <li class="row"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Run “Refunds split”, 3 of 5 steps</li>
           </ul>
         </section>
-        <div class="quote reading"><span class="by">Current state · <b>Ana Ruiz</b> wrote at 18:10</span><p class="text" dir="auto">The handler is split into three services; tests for partial refunds are half written (2 fail on purpose until the ledger posts negative amounts).</p></div>
-        <div class="quote reading"><span class="by">Next steps</span><p class="text" dir="auto">Finish the partial refund tests, then ask Ben for the review. Do not touch the bank client: Cara changes it today.</p></div>
+        <div class="quote reading"><span class="by">Current state · <b>Ana Ruiz</b> wrote at 10:00</span><p class="text" dir="auto">The handler is split into three services; tests for partial refunds are half written (2 fail on purpose until the ledger posts negative amounts).</p></div>
+        <div class="quote reading"><span class="by">Next steps</span><p class="text" dir="auto">I am out from 13:00. Finish the partial refund tests, then ask Ben for the review. Do not touch the bank client: Cara changes it today.</p></div>
         <details><summary><svg class="i" aria-hidden="true"><use href="#i-chevron-down"/></svg>Show decisions, open questions and gotchas (1)</summary><div class="stack-sm" style="margin-top:8px"><div class="quote"><span class="by">Gotchas</span><p class="text" dir="auto">uv.lock changed on main; regenerate it, do not merge it.</p></div></div></details>
-        <p class="row sub"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg>Evidence: commit <code>c3d4e5f</code> <span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span></p>
-        <p class="sub">When you accept, you hold the 2 claims with new tokens, become the assignee of Refunds API, and own its run.</p>
-        <div class="actions"><button class="btn" type="button" data-open="dlg-decline">Decline…</button><button class="btn primary" type="button" data-toast="Accepted. You hold src/api/** and docs/refunds.md now.">Accept handoff</button></div>
+        <p class="row sub"><svg class="i" aria-hidden="true"><use href="#i-file-check"/></svg>Evidence: commit <code>c3d4e5f</code> <span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approved</span></p>
+
+        <fieldset class="pick" data-state="handoff" id="pick-session"><legend>Give the claims to</legend>
+          <label class="opt"><input type="radio" name="to" value="code" checked data-outcome="When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md with new tokens, you become the assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for src/api/users.py, now behind you." data-toast="Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now."><span><b>Claude Code on lea-mbp</b> · active now<span class="explain" style="display:block">Your latest coding session in Payments, on <code>feat/export-paging</code>.</span></span></label>
+          <label class="opt"><input type="radio" name="to" value="chat" data-outcome="When you accept, your Claude chat holds src/api/** and docs/refunds.md while you use it. They end 10 minutes after the chat’s last call to baton, at 10:50 unless you use it again, and then Ben Okafor gets src/api/users.py. You become the assignee of Refunds API and own its run." data-toast="Accepted. Your Claude chat holds src/api/** and docs/refunds.md now."><span><b>Claude (connector)</b> · a chat, active 2 min ago<span class="explain" style="display:block">A chat cannot edit files. Its claims end 10 minutes after its last call to baton.</span></span></label>
+        </fieldset>
+        <div class="stepup" data-state="handoff-none" style="background:var(--surface)">
+          <h3 class="strong">Where the claims go</h3>
+          <p>You have no live session in Payments. baton parks <code>src/api/**</code> and <code>docs/refunds.md</code> for you: others see them as parked for you and wait behind them. Your next coding session in Payments adopts them with new tokens.</p>
+          <p class="sub">If none starts by 18:42 (Payments’ maximum hold of 8 hours), they expire and Ben Okafor gets <code>src/api/users.py</code>. Your inbox warns you 10 minutes before.</p>
+        </div>
+        <p class="outcome" id="accept-outcome" data-state="handoff" aria-live="polite">When you accept, Claude Code on lea-mbp holds <code>src/api/**</code> and <code>docs/refunds.md</code> with new tokens, you become the assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for <code>src/api/users.py</code>, now behind you.</p>
+        <p class="outcome" data-state="handoff-none">When you accept, you become the assignee of Refunds API and own its run. Ben Okafor keeps waiting for <code>src/api/users.py</code>, now behind you.</p>
+        <div class="actions"><button class="btn" type="button" data-open="dlg-decline">Decline…</button><button class="btn primary" type="button" id="accept-btn" data-state="handoff" data-toast="Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.">Accept handoff</button><button class="btn primary" type="button" data-state="handoff-none" data-toast="Accepted. src/api/** and docs/refunds.md are parked for your next coding session in Payments, until 18:42.">Accept handoff</button></div>
+      </div>
+    </section>
+
+    <section class="panel" data-state="request" aria-labelledby="rq-title">
+      <div class="panel-head"><h2 id="rq-title">Cara Lind asks for <code>src/ledger/export.py</code></h2><span class="chip q-open"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Open</span></div>
+      <div class="panel-body stack">
+        <p class="sub">Handoff request · sent at 09:30 from Claude Code on the web · due 12:00. You hold the claim in Claude Code on lea-mbp, until 10:55 while it renews.</p>
+        <div class="quote"><span class="by"><b>Cara Lind</b> wrote at 09:30</span><p class="text" dir="auto">Could you hand src/ledger/export.py to me when you reach a stopping point? The rounding fix changes its totals.</p></div>
+        <div class="actions"><button class="btn" type="button" data-open="dlg-req-decline">Decline…</button><button class="btn" type="button" data-toggle="answer-form" aria-expanded="false" aria-controls="answer-form">Answer</button><button class="btn primary" type="button" data-open="dlg-handover">Hand it over…</button></div>
+        <div class="stack-sm" id="answer-form" hidden data-validate>
+          <label class="field" for="ans-text">Your answer to Cara <span class="hint">Cara sees it in her inbox. The request stays open until you hand it over or decline.</span><textarea id="ans-text" data-min="1" data-max="2000" maxlength="2000"></textarea></label>
+          <div class="actions"><button class="btn quiet" type="button" data-toggle="answer-form">Cancel</button><button class="btn" type="button" data-requires="ans-text" data-toast="Answered Cara Lind.">Send answer</button></div>
+        </div>
       </div>
     </section>
 
@@ -76,20 +103,31 @@
     </section>
 
     <section class="panel" data-state="approval" aria-labelledby="ap-title">
-      <div class="panel-head"><h2 id="ap-title">Approve commit c3d4e5f?</h2><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span></div>
+      <div class="panel-head"><h2 id="ap-title">Approve commit 7e8f9a0?</h2><span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span><span class="chip o-observed"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Observed</span></div>
       <form class="panel-body stack" onsubmit="return false" data-validate>
-        <p class="sub">Produced by <b>Ana Ruiz</b> · Claude Code on ana-mbp · activity “Split the refund handler” in T-ihu5cyodam75</p>
+        <p class="sub">Produced by <b>Ben Okafor</b> · Codex on ben-xps · on <code>fix/jpy</code> for B-ihu5c9r1x7te “Fee rounding for JPY”</p>
         <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="strong" style="margin-bottom:8px">Approve against these checks</legend>
-          <label class="check"><input type="checkbox" id="ev1" checked> <span><code>pytest packages/server</code> passed · digest <code>9f2c…e1a0</code> · 10:30</span></label>
-          <label class="check"><input type="checkbox" id="ev2" checked> <span><code>ruff check</code> passed · digest <code>41b8…0c3e</code> · 10:30</span></label>
+          <label class="check"><input type="checkbox" id="ev1" checked> <span><code>pytest packages/server</code> passed · digest <code>2d71…8b04</code> · 09:41</span></label>
+          <label class="check"><input type="checkbox" id="ev2" checked> <span><code>ruff check</code> passed · digest <code>c09a…51fe</code> · 09:41</span></label>
         </fieldset>
-        <div class="actions"><button class="btn" type="button">Reject…</button><button class="btn primary" type="button" data-requires="ev1" data-toast="Approved commit c3d4e5f against 2 checks.">Approve</button></div>
+        <div class="actions"><button class="btn" type="button">Reject…</button><button class="btn primary" type="button" data-requires="ev1" data-toast="Approved commit 7e8f9a0 against 2 checks.">Approve</button></div>
       </form>
+    </section>
+
+    <section class="panel" data-state="plan" aria-labelledby="pa-title">
+      <div class="panel-head"><h2 id="pa-title">Approve version 5 of Refunds redesign?</h2><span class="chip q-open"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Open</span></div>
+      <div class="panel-body stack">
+        <p class="sub">Approval request · from <b>Ana Ruiz</b> at 09:14 · due Dec 23 · <code>P-ii8hmdz02jjq</code>, version 5, sha <code>9a7def9e</code></p>
+        <div class="quote"><span class="by"><b>Ana Ruiz</b> wrote at 09:14</span><p class="text" dir="auto">Version 5 adds partial refunds (R4.4, AC-12). Could you approve it before Ben’s review?</p></div>
+        <div class="banner info"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>The console does not approve plans yet.</b><span>To approve version 5, run this in your terminal or ask your agent. It answers this request too.</span></div></div>
+        <div class="cmd"><code>baton plan approve P-ii8hmdz02jjq --version 5</code><button class="btn quiet" type="button" data-copy="baton plan approve P-ii8hmdz02jjq --version 5"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+        <div class="actions"><a class="btn quiet" href="plans.html">Read version 5</a><button class="btn" type="button">Decline…</button></div>
+      </div>
     </section>
   </div>
 
   <section class="panel" data-state="loading" aria-busy="true" aria-label="Loading your inbox"><div class="skel-row"><span class="skel w40"></span><span class="skel w60"></span></div><div class="skel-row"><span class="skel w40"></span><span class="skel w80"></span></div></section>
-  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load your inbox.</b><span>Handoffs and requests wait for you; nothing expires because of this. The inbox retries in 10 seconds.</span></div><button class="btn" type="button">Retry now</button></div>
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load your inbox.</b><span>Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds.</span></div><button class="btn" type="button">Retry now</button></div>
   <section class="panel" data-state="empty"><div class="empty"><h2>What arrives here</h2><p>Handoffs, questions, decisions and approvals addressed to you appear here, from every project.</p></div></section>
 </main>
 </div>
@@ -97,14 +135,54 @@
 <dialog id="dlg-decline" aria-labelledby="dl-title">
   <form class="dlg" method="dialog" data-validate>
     <h1 id="dl-title">Decline Ana Ruiz’s handoff?</h1>
-    <p class="lead">The claims go back to Ana’s session if it is live; otherwise they are released and Ben Okafor gets <code>src/api/**</code>.</p>
+    <ul class="consequences">
+      <li>Ana’s session is live, so <code>src/api/**</code> and <code>docs/refunds.md</code> go back to it with new tokens.</li>
+      <li>Ben Okafor keeps waiting for <code>src/api/users.py</code>, behind Ana.</li>
+      <li>Refunds API and its run stay with Ana.</li>
+    </ul>
     <label class="field" for="dl-reason">Why are you declining? Ana sees this.
       <textarea id="dl-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="dl-count"></textarea>
     </label>
     <span class="counter" id="dl-count" data-counter-for="dl-reason">10 more characters</span>
-    <div class="actions"><button class="btn" type="button" data-close>Keep it</button><button class="btn danger" type="button" data-requires="dl-reason" data-toast="Declined. The claims went back to Ana Ruiz.">Decline handoff</button></div>
+    <div class="actions"><button class="btn" type="button" data-close>Keep it</button><button class="btn danger" type="button" data-requires="dl-reason" data-toast="Declined. The claims went back to Ana Ruiz’s session.">Decline handoff</button></div>
   </form>
 </dialog>
+
+<dialog id="dlg-handover" aria-labelledby="ho-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="ho-title">Hand <code>src/ledger/export.py</code> to Cara Lind?</h1>
+    <ul class="consequences">
+      <li>Cara Lind gets <code>src/ledger/export.py</code> when she accepts. Your session, Claude Code on lea-mbp, keeps it until then.</li>
+      <li>Her session is stale now, so she sees the handoff in her inbox and when her next session starts.</li>
+      <li>If she does not accept by 02:42 (16 hours), the claim comes back to your session if it is live; otherwise it is released.</li>
+    </ul>
+    <label class="field" for="ho-note">Current state for Cara <span class="hint">Optional. What she should know before she edits it.</span>
+      <textarea id="ho-note" maxlength="20000" autofocus>Cursor paging is done up to page 3; the totals row still uses the old rounding.</textarea>
+    </label>
+    <div class="actions"><button class="btn" type="button" data-close>Keep it</button><button class="btn primary" type="button" data-toast="Handed over. Cara Lind gets src/ledger/export.py when she accepts.">Hand it over</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-req-decline" aria-labelledby="rqd-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="rqd-title">Decline Cara Lind’s request?</h1>
+    <p class="lead">You keep <code>src/ledger/export.py</code>. Cara sees your reason in her inbox.</p>
+    <label class="field" for="rqd-reason">Reason
+      <textarea id="rqd-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="rqd-count"></textarea>
+    </label>
+    <span class="counter" id="rqd-count" data-counter-for="rqd-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep it open</button><button class="btn danger" type="button" data-requires="rqd-reason" data-toast="Declined Cara Lind’s request.">Decline request</button></div>
+  </form>
+</dialog>
+<script>
+// The outcome line follows the session the claims go to.
+document.getElementById('pick-session')?.addEventListener('change', e => {
+  const r = e.target;
+  const out = document.getElementById('accept-outcome');
+  out.textContent = r.dataset.outcome;
+  document.getElementById('accept-btn').dataset.toast = r.dataset.toast;
+});
+</script>
 <script src="proto.js"></script>
 </body>
 </html>

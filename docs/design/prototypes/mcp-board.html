@@ -29,7 +29,7 @@ body{background:var(--surface)}
 .card .ctx{line-height:20px;max-height:60px;overflow:hidden;max-width:58ch}
 .card .ctx.open{max-height:none}
 .showall{justify-self:start;min-height:28px}
-@media (max-width:760px),(pointer:coarse){.showall{min-height:var(--layout-target-touch)}}
+@media (max-width:760px),(pointer:coarse){.showall,.people .btn{min-height:var(--layout-target-touch)}}
 .note-line{max-width:58ch}
 span.claim{cursor:default}
 .people li{display:grid;grid-template-columns:7.5rem minmax(0,1fr) auto;gap:2px var(--space-3);align-items:center;padding:var(--space-2) 0;border-top:1px solid var(--line)}
@@ -56,32 +56,33 @@ span.claim{cursor:default}
 <main class="board" id="main" aria-labelledby="b-title">
   <div class="bhead">
     <h1 id="b-title"><img class="sym-light" src="../../../brand/logos/baton-symbol-color.svg" alt=""><img class="sym-dark" src="../../../brand/logos/baton-symbol-reversed.svg" alt=""><span>baton board · <code>acme/payments</code></span></h1>
-    <span class="fresh" data-state="live none empty first" data-label="Live, needs you">Updated <time datetime="2026-12-21T10:42:05+01:00">10:42:05</time></span>
+    <span class="fresh" data-state="live chat-only none empty first" data-label="Live, needs you">Updated <time datetime="2026-12-21T10:42:05+01:00">10:42:05</time></span>
     <span class="fresh" data-state="loading" data-label="First load">Loading…</span>
     <span class="fresh" data-state="paused" data-label="Paused, back in view"><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg>Paused at 10:44 · updating…</span>
     <span class="fresh warn" data-state="stale" data-label="Stale"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Not updated since 10:42:05</span>
   </div>
-  <span data-state-label="none|Nothing needs you"></span><span data-state-label="empty|Empty project"></span><span data-state-label="first|First board after connecting"></span>
+  <span data-state-label="chat-only|Handoff, no coding session live"></span><span data-state-label="none|Nothing needs you"></span><span data-state-label="empty|Empty project"></span><span data-state-label="first|First board after connecting"></span>
 
   <p class="banswer" data-state="live paused stale">2 things need you: a conflict and a handoff.</p>
-  <p class="banswer" data-state="none first">Nothing needs you. 3 people and 5 sessions work in Payments.</p>
+  <p class="banswer" data-state="chat-only">1 thing needs you: a handoff from Ana Ruiz.</p>
+  <p class="banswer" data-state="none first">Nothing needs you. 4 people and 6 sessions work in Payments.</p>
   <p class="banswer" data-state="empty">No one is working in Payments right now.</p>
   <p class="note-line" data-state="stale" role="status">baton did not answer. Retrying in 10 seconds.</p>
   <p class="note-line" data-state="first">Connected as Lea Park to Acme’s baton. Try “who works on src/api?” or “claim docs/guide.md for me”.</p>
   <div data-state="empty" class="stack-sm"><p class="note-line">Nothing needs you.</p><p class="note-line">Ask Claude to claim a file for you, like “claim docs/guide.md”.</p></div>
 
-  <div class="stack" data-state="live paused stale">
-    <section class="bsec" aria-labelledby="h-conf">
+  <div class="stack" data-state="live paused stale chat-only">
+    <section class="bsec" aria-labelledby="h-conf" data-state="live paused stale">
       <h2 id="h-conf"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Your conflict</h2>
       <article class="card conflict">
-        <p class="line"><code>src/api/users.py</code> is held by <b>Ana Ruiz</b> · Claude Code on ana-mbp</p>
-        <p class="line note-line"><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Exclusive</span> until <time datetime="2026-12-21T10:52:00+01:00">10:52</time> (in 10 min) · 1 waiting</p>
-        <p class="quote"><span class="by"><b>Ana Ruiz</b> wrote</span><span class="text" dir="auto">refund refactor</span></p>
-        <p class="note-line">You can wait (you would be 2nd), ask Ana to hand it over, or pick other work.</p>
-        <div class="actions"><button class="btn" type="button" data-toggle="ask-form" aria-expanded="false" aria-controls="ask-form">Ask Ana to hand it over</button></div>
+        <p class="line"><code>src/ledger/0043_export_cursor.sql</code> is held by <b>Ben Okafor</b> · Codex on ben-xps, as part of <code>src/**/*.sql</code></p>
+        <p class="line note-line"><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg>Exclusive</span> until <time datetime="2026-12-21T11:10:00+01:00">11:10</time> (in 28 min) · nobody waiting</p>
+        <p class="quote"><span class="by"><b>Ben Okafor</b> wrote</span><span class="text" dir="auto">fee table migration</span></p>
+        <p class="note-line">Your Claude Code session on lea-mbp asked for this file at 10:40. You can wait (you would be 1st), ask Ben to hand it over, or pick other work.</p>
+        <div class="actions"><button class="btn" type="button" data-toggle="ask-form" aria-expanded="false" aria-controls="ask-form">Ask Ben to hand it over</button></div>
         <div class="stack-sm" id="ask-form" hidden data-validate>
-          <label class="field" for="a-text">Message to Ana<textarea id="a-text" data-min="1" data-max="2000" maxlength="2000">Could you hand src/api/users.py to me when you reach a stopping point?</textarea></label>
-          <div class="actions"><button class="btn quiet" type="button" data-toggle="ask-form">Cancel</button><button class="btn" type="button" data-requires="a-text" data-toast="Asked Ana Ruiz. You hear back in this chat and in your baton inbox.">Send request</button></div>
+          <label class="field" for="a-text">Message to Ben<textarea id="a-text" data-min="1" data-max="2000" maxlength="2000">Could you hand src/ledger/0043_export_cursor.sql to me when you reach a stopping point?</textarea></label>
+          <div class="actions"><button class="btn quiet" type="button" data-toggle="ask-form">Cancel</button><button class="btn" type="button" data-requires="a-text" data-toast="Asked Ben Okafor. You hear back in this chat and in your baton inbox.">Send request</button></div>
         </div>
       </article>
     </section>
@@ -90,37 +91,59 @@ span.claim{cursor:default}
       <h2 id="h-hand"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg>Handoff for you</h2>
       <article class="card">
         <p class="line">From <b>Ana Ruiz</b> · Refunds API · 2 claims · expires <time datetime="2026-12-22T02:00:00+01:00">02:00</time> (in 15 h) <span class="chip h-acknowledged"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Seen</span></p>
-        <p class="ctx" id="ctx-1" dir="auto"><b>Current state:</b> The handler is split into three services; tests for partial refunds are half written (2 fail on purpose until the ledger posts negative amounts). Next: finish the tests, then ask Ben for the review.</p>
+        <p class="ctx" id="ctx-1" dir="auto"><b>Current state:</b> The handler is split into three services; tests for partial refunds are half written (2 fail on purpose until the ledger posts negative amounts). Next: I am out from 13:00; finish the tests, then ask Ben for the review.</p>
         <button class="btn quiet showall" type="button" aria-controls="ctx-1" aria-expanded="false" onclick="const c=document.getElementById('ctx-1');c.classList.toggle('open');this.setAttribute('aria-expanded',c.classList.contains('open'));this.textContent=c.classList.contains('open')?'Show less':'Show all'">Show all</button>
-        <p class="note-line">Accepting moves 2 claims to this chat’s session with new tokens and makes you the assignee of Refunds API.</p>
-        <div class="actions"><button class="btn" type="button" data-toggle="decline-form" aria-expanded="false" aria-controls="decline-form">Decline…</button><button class="btn primary" type="button" data-toast="Accepted. You hold src/api/** and docs/refunds.md now.">Accept handoff</button></div>
+        <fieldset class="pick" id="pick-chat"><legend>Give the claims to</legend>
+          <label class="opt" data-state="live paused stale"><input type="radio" name="to" checked data-outcome="Accepting gives src/api/** and docs/refunds.md to Claude Code on lea-mbp with new tokens and makes you the assignee of Refunds API. Ben Okafor keeps waiting for src/api/users.py, now behind you." data-toast="Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now."><span><b>Claude Code on lea-mbp</b> · active now<span class="explain" style="display:block">Your latest coding session in Payments.</span></span></label>
+          <label class="opt" data-state="chat-only"><input type="radio" name="to" checked data-outcome="Accepting parks src/api/** and docs/refunds.md for your next coding session in Payments, which adopts them with new tokens; others see them as parked for you. If none starts by 18:42, they expire and Ben Okafor gets src/api/users.py." data-toast="Accepted. src/api/** and docs/refunds.md are parked for your next coding session in Payments."><span><b>Your next coding session in Payments</b><span class="explain" style="display:block">You have no coding session live. baton parks the claims for you until 18:42.</span></span></label>
+          <label class="opt"><input type="radio" name="to" data-outcome="This chat holds them while you use it. They end 10 minutes after this chat’s last call to baton, at 10:52 unless you use it again, and then Ben Okafor gets src/api/users.py." data-toast="Accepted. This chat holds src/api/** and docs/refunds.md now."><span><b>This chat</b><span class="explain" style="display:block">A chat cannot edit files; its claims end 10 minutes after its last call to baton.</span></span></label>
+        </fieldset>
+        <p class="note-line" id="chat-outcome" aria-live="polite" data-state="live paused stale">Accepting gives src/api/** and docs/refunds.md to Claude Code on lea-mbp with new tokens and makes you the assignee of Refunds API. Ben Okafor keeps waiting for src/api/users.py, now behind you.</p>
+        <p class="note-line" id="chat-outcome-2" aria-live="polite" data-state="chat-only">Accepting parks src/api/** and docs/refunds.md for your next coding session in Payments, which adopts them with new tokens; others see them as parked for you. If none starts by 18:42, they expire and Ben Okafor gets src/api/users.py.</p>
+        <div class="actions"><button class="btn" type="button" data-toggle="decline-form" aria-expanded="false" aria-controls="decline-form">Decline…</button><button class="btn primary" type="button" id="chat-accept" data-toast="Accepted. Claude Code on lea-mbp holds src/api/** and docs/refunds.md now.">Accept handoff</button></div>
         <div class="stack-sm" id="decline-form" hidden data-validate>
           <label class="field" for="d-reason">Why are you declining? Ana sees this.<textarea id="d-reason" data-min="10" data-max="2000" maxlength="2000" aria-describedby="d-count"></textarea></label>
           <span class="counter" id="d-count" data-counter-for="d-reason">10 more characters</span>
-          <div class="actions"><button class="btn quiet" type="button" data-toggle="decline-form">Cancel</button><button class="btn danger" type="button" data-requires="d-reason" data-toast="Declined. The claims went back to Ana Ruiz.">Decline handoff</button></div>
+          <p class="note-line">Ana’s session is live, so the claims go back to it. Ben Okafor keeps waiting behind her.</p>
+          <div class="actions"><button class="btn quiet" type="button" data-toggle="decline-form">Cancel</button><button class="btn danger" type="button" data-requires="d-reason" data-toast="Declined. The claims went back to Ana Ruiz’s session.">Decline handoff</button></div>
         </div>
       </article>
     </section>
   </div>
 
-  <section class="bsec" aria-labelledby="h-who" data-state="live paused stale none first">
-    <h2 id="h-who"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Who works in Payments · 3 people, 5 sessions</h2>
+  <section class="bsec" aria-labelledby="h-who" data-state="live paused stale chat-only none first">
+    <h2 id="h-who"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span data-state="live paused stale none first">Who works in Payments · 4 people, 6 sessions</span><span data-state="chat-only">Who works in Payments · 4 people, 5 sessions</span></h2>
     <ul class="people dense">
-      <li><span class="nm">You</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>Claude (connector)</span><span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span>docs/guide.md</span></span><span class="meta">until 11:05</span></span></span><button class="btn" type="button" data-toast="Released docs/guide.md.">Release</button></li>
-      <li><span class="nm">Ana Ruiz</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>Claude Code on ana-mbp</span><code>feat/refunds</code><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/api/**</span></span><span class="meta">until 10:52 · 1 waiting</span></span></span><span></span></li>
-      <li><span class="nm">Ben Okafor</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>Codex on ben-xps</span><code>feat/fees</code><span class="claim m-waiting"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span>src/api/users.py</span></span><span class="meta">1st</span></span></span><span></span></li>
-      <li><span class="nm">Cara Lind</span><span class="sess"><span class="state stale"><span class="dot" aria-hidden="true"></span>Stale</span><span>Claude Code on the web</span><span class="note-line">claims lapse at 10:50</span></span><span></span></li>
+      <li><span class="nm">You</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>This chat</span><span class="claim m-shared"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span>docs/architecture.md</span></span><span class="meta">shared · until 11:05</span></span></span><button class="btn" type="button" data-toast="Released docs/architecture.md. Ben Okafor still shares it.">Release</button></li>
+      <li data-state="live paused stale none first"><span class="nm"><span class="vh">You, </span></span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>Claude Code on lea-mbp</span><code>feat/export-paging</code><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/ledger/export.py</span></span><span class="meta">until 10:55</span></span></span><span></span></li>
+      <li><span class="nm">Ana Ruiz</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>Claude Code on ana-mbp</span><code>feat/refunds</code><span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>src/api/**</span></span><span class="meta">in a handoff to you · 1 waiting</span></span><span class="note-line">and an idle Codex session</span></span><span></span></li>
+      <li><span class="nm">Ben Okafor</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>Codex on ben-xps</span><code>feat/fees</code><span class="claim m-waiting"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span>src/api/users.py</span></span><span class="meta">1st</span></span><span class="note-line">and 3 claims</span></span><span></span></li>
+      <li><span class="nm">Cara Lind</span><span class="sess"><span class="state stale"><span class="dot" aria-hidden="true"></span>Stale</span><span>Claude Code on the web</span><span class="note-line">claim lapses at 10:43</span></span><span></span></li>
     </ul>
-    <button class="btn quiet" type="button" style="justify-self:start">Show all 4 people</button>
   </section>
 
   <div data-state="loading" class="stack-sm" aria-busy="true"><span class="skel w60"></span><span class="skel w80"></span><span class="skel w40"></span><span class="skel w80"></span></div>
 
   <div class="card" data-state="error" data-label="Board failed to load" role="alert"><p class="line"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><b>baton did not answer.</b></p><p class="note-line">The board tries again in 10 seconds. Claude can still answer from baton’s tools when it is back.</p></div>
   <div class="card" data-state="signed-out" data-label="Signed out" role="alert"><p class="line"><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg><b>baton needs you to sign in again.</b></p><p class="note-line">Reconnect baton in Claude’s connector settings. Nothing changed while you were signed out.</p></div>
-  <div class="card" data-state="off" data-label="Surface turned off" role="alert"><p class="line"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><b>Claude connectors are off for Acme.</b></p><p class="note-line">Ask an Acme admin to turn them on. Your Claude Code and Codex sessions keep working.</p></div>
+  <div class="card" data-state="token-ended" data-label="Connector token ended" role="alert"><p class="line"><svg class="i i-20" aria-hidden="true"><use href="#i-key-round"/></svg><b>Your baton connector token ended on Jan 19.</b></p><p class="note-line">Make a new one in baton’s Devices page and paste it into Claude’s connector settings. Your Claude Code and Codex sessions keep working.</p></div>
+  <div class="card" data-state="off" data-label="Surface off (member)" role="alert"><p class="line"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><b>Claude connectors are off for Acme.</b></p><p class="note-line">Ask Omar Haddad or Lea Park, Acme’s admins, to turn on Claude connectors. Your Claude Code and Codex sessions keep working.</p></div>
   <div class="card" data-state="no-project" data-label="No project"><p class="line"><b>Which project?</b></p><p class="note-line">Ask Claude for a project’s board, for example “show the baton board for acme/payments”.</p></div>
 </main>
+<script>
+// The outcome line and the toast follow the session the claims go to.
+document.getElementById('pick-chat').addEventListener('change', e => {
+  for (const id of ['chat-outcome', 'chat-outcome-2']) document.getElementById(id).textContent = e.target.dataset.outcome;
+  document.getElementById('chat-accept').dataset.toast = e.target.dataset.toast;
+});
+// Check the first choice the current state shows (the hidden one of the other state must not stay checked).
+addEventListener('load', () => {
+  const first = [...document.querySelectorAll('#pick-chat input')].find(r => !r.closest('[hidden]'));
+  if (!first) return;
+  first.checked = true;
+  document.getElementById('chat-accept').dataset.toast = first.dataset.toast;
+});
+</script>
 
 <script src="proto.js"></script>
 </body>

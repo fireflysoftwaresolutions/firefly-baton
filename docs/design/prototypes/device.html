@@ -23,7 +23,7 @@
     <div class="stack" data-state="ask reuse" data-label="Approve a device">
       <h1>Sign in a device?</h1>
       <p>Approve only if you just ran <code>baton login</code> and your terminal shows this code:</p>
-      <p class="code" aria-label="Code W D J B, M J H T">WDJB-MJHT</p>
+      <p class="code"><span aria-hidden="true">WDJB-MJHT</span><span class="vh">Code W D J B, M J H T</span></p>
       <form class="panel" onsubmit="return false">
         <div class="panel-body stack">
           <label class="field" for="dname">Device name <span class="hint">You can change it. Others see it next to your sessions.</span><input id="dname" type="text" value="ana-mbp" maxlength="80"></label>
@@ -33,6 +33,26 @@
         </div>
       </form>
     </div>
+    <span data-state-label="admin-stepup|Admin rights, sign-in older than 15 min"></span>
+    <div class="stack" data-state="admin admin-stepup" data-label="Admin rights (baton login --admin)">
+      <h1>Give this terminal admin rights?</h1>
+      <p>This terminal asks for admin rights for one hour. Approve only if you just ran <code>baton login --admin</code> and your terminal shows this code:</p>
+      <p class="code"><span aria-hidden="true">KRTN-PWQL</span><span class="vh">Code K R T N, P W Q L</span></p>
+      <form class="panel" onsubmit="return false">
+        <div class="panel-body stack">
+          <dl class="facts"><dt>Device</dt><dd>lea-mbp, signed in Nov 2</dd><dt>Rights</dt><dd>Admin and read, until 11:41 (one hour). Not accepted from chats or agents’ tokens.</dd><dt>Requested</dt><dd>10:41 from Spain</dd><dt>Expires</dt><dd>10:51 (in 9 min)</dd><dt>Account</dt><dd>Lea Park · Acme admin</dd></dl>
+          <div class="stepup" data-state="admin-stepup" role="status">
+            <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+            <p>baton asks for this before giving admin rights. Your last sign-in was at 08:10; this needs one from the last 15 minutes. You come back to this page with the same code.</p>
+            <div class="actions"><a class="btn primary" href="?state=admin">Sign in with Acme ID</a></div>
+          </div>
+          <div class="actions" data-state="admin"><a class="btn" href="?state=denied">Deny</a><a class="btn primary" href="?state=admin-approved">Approve admin rights</a></div>
+        </div>
+      </form>
+    </div>
+    <div class="stack" data-state="admin-approved" data-label="Admin rights approved"><p class="done-mark" style="color:var(--success-ink)"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span style="font:var(--type-title-lg)">lea-mbp has admin rights until 11:41</span></p><p>Go back to your terminal. The rights end after one hour; run <code>baton login --admin</code> again when you need them.</p></div>
+    <div class="stack" data-state="admin-not-admin" data-label="Admin rights, reader not an admin"><h1>Only Acme admins can approve this</h1><p>This terminal asks for admin rights, and you sign in as Ana Ruiz, who is not an Acme admin. Nothing was approved.</p><p>If you did not run <code>baton login --admin</code>, tell Omar Haddad or Lea Park, Acme’s admins.</p></div>
+    <div class="stack" data-state="admin-unregistered" data-label="Admin rights, device not signed in"><h1>Sign this device in first</h1><p>Admin rights go only to a device that is already signed in. Run <code>baton login</code> on it, approve it, then run <code>baton login --admin</code>.</p></div>
     <div class="stack" data-state="enter" data-label="No code in the link">
       <h1>Sign in a device</h1>
       <label class="field" for="code">Enter the code your terminal shows <span class="hint">8 letters. The hyphen and letter case do not matter.</span><input id="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" style="font:var(--type-code);font-size:18px;letter-spacing:.1em"></label>

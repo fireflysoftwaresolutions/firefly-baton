@@ -13,7 +13,10 @@ Product owner's review, [ADR 0018](../adr/0018-console-and-mcp-app-build.md),
 [`contracts/openapi.yaml`](../../contracts/openapi.yaml), [`contracts/events.md`](../../contracts/events.md) and the
 identity in [`brand/`](../../brand/README.md). Fixture people throughout: the organization Acme, the project
 Payments (`acme/payments`), Ana Ruiz and Ben Okafor (members), Lea Park (lead of the Payments team, and an
-organization admin in the prototypes), Omar Haddad (admin) and Ida Novak (auditor).
+organization admin in the prototypes), Omar Haddad (admin), Ida Novak (auditor), Cara Lind (Ledger team), and
+`ana@old-mac`, a placeholder the devkit import made for a name it could not match. Every screen shows the same moment,
+10:42:05 on Monday, December 21, 2026, with one set of facts: 4 people and 6 live sessions in Payments, 7 claims,
+and Ana Ruiz's pending handoff of Refunds API to Lea Park.
 
 ## Contents
 
@@ -31,6 +34,7 @@ organization admin in the prototypes), Omar Haddad (admin) and Ida Novak (audito
   - [Work items](#work-items)
   - [Work item](#work-item)
   - [Plans](#plans)
+  - [Lessons to confirm](#lessons-to-confirm)
   - [Inbox](#inbox)
   - [Project policy](#project-policy)
   - [Members and Remove a member](#members-and-remove-a-member)
@@ -62,7 +66,8 @@ in five seconds, its design is wrong.
 ## Principles
 
 1. **The answer comes first.** Every screen opens with one sentence that answers its question, written by the
-   console from the data: "3 people and 5 agent sessions work in Payments. Ben's agent waits for a path Ana holds."
+   console from the data: "4 people and 6 agent sessions work in Payments. Ben's agent waits for a path Ana holds."
+   Every count in an answer is the count of what the screen lists under it.
    Details follow, and open in a sheet on the right instead of a new page.
 2. **Amber is the baton.** Amber marks the current holder of an exclusive claim and the one primary action of a
    screen, nothing else (brand rule). A person scanning the board finds who holds what by finding amber.
@@ -96,6 +101,7 @@ header; everything else is organization-wide.
 | Project | Work items | `/p/:project/items`, an item at `/items/:id` | `items` | same |
 | Project | Plans | `/p/:project/plans`, a plan at `/plans/:id` | `plans` | same |
 | Project | Trace | `/trace?from=:ref` | `trace` | same; auditors everywhere |
+| Project | Lessons | `/p/:project/lessons` | `lessons` (lightbulb) | same (read); contributors and maintainers confirm (R29.10) |
 | Project | Policy | `/p/:project/policy` | `policy` | everyone (read); maintainers and admins change it |
 | Organization | Members | `/members` | `members` | admins (others: their own team's list, read-only) |
 | Organization | Devices and connectors | `/devices` | `devices` | everyone (their own); admins see all |
@@ -140,6 +146,7 @@ error copy below, because rights can change while a page is open.
 │  Work items   │                                                               │       │  │
 │  Plans        │                                                               └───────┘  │
 │  Trace        │                                                                          │
+│  Lessons      │                                                                          │
 │  Policy       │                                                                          │
 │ Acme          │                                                                          │
 │  Members      │                                                                          │
@@ -151,7 +158,7 @@ error copy below, because rights can change while a page is open.
 
 - **Header (56 px):** the compact lockup (`brand/logos/firefly-baton-compact-*.svg`) links to the board; the project
   switcher; search (opens with `/`, searches items, comments, notes, plans and lessons the reader may see, R25.7;
-  results grouped by kind, each with its project); the live status; the inbox button with its open count; the
+  its results panel is under [Search results](#search-results)); the live status; the inbox button with its open count; the
   person menu (name and organization role, theme Light, Dark or System, keyboard shortcuts, Sign out).
 - **Live status** (one place for the whole console, `GET /v1/stream`):
 
@@ -181,8 +188,8 @@ error copy below, because rights can change while a page is open.
   button. `autofocus` goes on the reason field, or on the safe button when there is no field. The page behind
   does not scroll (`overscroll-behavior: contain` on the dialog and its backdrop).
 - **Toasts:** one at a time, bottom right (bottom center on phones), 6 seconds, paused on hover and focus, with an
-  action when one makes sense ("Claim broken. Ben Okafor holds src/api/** now. Undo is not possible: Ana's work is
-  in her inbox."). Announced politely; errors are never only a toast.
+  action when one makes sense ("Claim broken. Ben Okafor holds `src/api/users.py` now."). The person a toast names
+  is computed from each waiter's own request, never from the claim that ended. Announced politely; errors are never only a toast.
 - **Session expiry (WCAG 2.2.1):** two minutes before the console session ends, a dialog: "Your session ends in 2
   minutes. Stay signed in to keep working." with "Stay signed in" and "Sign out". When it ends: the sign-in page
   with "You were signed out after 12 hours. Sign in again to go back to Claims map." and the same route after
@@ -214,13 +221,24 @@ the claim. When less than 2 minutes are left the lease text reads "lapses in 1 m
 `warning` icon.
 
 ```text
- (🔒 src/api/**) Exclusive · until 10:52 (in 10 min) · 1 waiting        ← amber pill, gold edge
- (👥 docs/architecture.md) Shared · 3 holders · until 11:05             ← slate pill
+ (🔒 src/ledger/export.py) Exclusive · until 10:55 (in 13 min)          ← amber pill, gold edge
+ (🔒 src/api/**) Exclusive · in a handoff to Lea Park until 02:00 · 1 waiting
+ (👥 docs/architecture.md) Shared · 2 holders · until 11:05             ← slate pill
  (✎ src/billing/) Intent · Ben · until 11:30                            ← dashed outline, no fill
  (⏳ src/api/users.py) Waiting · 1st · since 10:20                       ← violet pill
+ (🤝 src/api/**) Parked for Lea Park · until 18:42 · 1 waiting          ← violet dashed outline, no fill
 ```
 
-Accessible name of the button: "src/api/**, exclusive, held by Ana Ruiz, until 10:52, in 10 minutes, 1 waiting".
+Accessible name of the button: "src/api/**, exclusive, held by Ana Ruiz, in a handoff to Lea Park until 02:00, 1
+waiting".
+
+- **A claim in a pending handoff** follows the handoff, not its holder's heartbeats (R35.5): its lease text reads
+  "in a handoff to Lea Park until 02:00" ("to you" for the receiver), and it no longer lapses with the session.
+- **A parked claim** (R35.13) waits, with no token, for the next coding session of the person who accepted a handoff
+  while none of their coding sessions was live. It uses the `parked` claim tokens (`handshake` icon, violet dashed
+  outline, no fill): "Parked for Lea Park · until 18:42 · 1 waiting". It blocks others as a granted claim of its mode,
+  and waiters keep their places. Its sheet says "Parked for Lea Park until her next session in Payments, until
+  18:42", when it ends ("Payments' maximum hold counted from the acceptance"), and who gets it then.
 On a handoff, the pill moves to its new holder's row in 320 ms (`--motion-slow`); with reduced motion it changes in
 place (`tokens.motion.handoff`). The lease left is never drawn as a meter: the time in words is enough, and a
 meter on a colored pill cannot keep its contrast.
@@ -259,6 +277,96 @@ Absolute in the reader's time zone, then relative: "until 10:52 (in 10 min)", "s
 today: "Dec 19, 16:40". Over a year: "Dec 19, 2025". Every time has a `<time datetime>` and a title with the full
 date, time and zone ("Monday, December 21, 2026, 10:52 CET"). Tabular numbers for times, counts, and fencing tokens.
 
+### Where accepted claims go
+
+Accepting a handoff in the inbox or on the chat board names the session that gets the carried claims (D63, D66,
+R35.12). The accept shows "Give the claims to" as a radio group of the reader's live sessions in the handoff's
+project, coding sessions first, the latest active coding session preselected:
+
+```text
+Give the claims to
+ (•) Claude Code on lea-mbp · active now
+     Your latest coding session in Payments, on feat/export-paging.
+ ( ) Claude (connector) · a chat, active 2 min ago
+     A chat cannot edit files. Its claims end 10 minutes after its last call to baton.
+When you accept, Claude Code on lea-mbp holds src/api/** and docs/refunds.md with new tokens, you become the
+assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for src/api/users.py, now behind you.
+```
+
+- **The outcome line** under the choices follows the choice and names each waiter who stays behind the claims, from
+  the waiter's own request ("Ben Okafor keeps waiting for `src/api/users.py`, now behind you.").
+- **A chat is never preselected** (D71). Picked, its outcome line says when its claims would end: "When you accept,
+  your Claude chat holds them while you use it. They end 10 minutes after the chat's last call to baton, at 10:50
+  unless you use it again, and then Ben Okafor gets `src/api/users.py`." (R38.7).
+- **No coding session live** (D65, R35.13): the first choice is "Your next coding session in Payments", preselected,
+  and the line reads: "baton parks `src/api/**` and `docs/refunds.md` for you: others see them as parked for you and
+  wait behind them. Your next coding session in Payments adopts them with new tokens. If none starts by 18:42
+  (Payments' maximum hold of 8 hours), they expire and Ben Okafor gets `src/api/users.py`. Your inbox warns you 10
+  minutes before." With no live session at all, the console shows that text in place of the choices.
+- **Toasts** name where the claims went: "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md`
+  now." or "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments, until
+  18:42."
+- **Refused** (the session ended, or belongs to another project): "Claude Code on lea-mbp ended before you accepted.
+  Nothing changed; choose where the claims go again." The choices reload.
+- A parked claim's owner can release it early ("Release"), and maintainers and admins can break it (R35.15).
+
+### Fresh sign-in before actions that affect other people
+
+Removing a member, revoking another member's device or token, approving or refusing an erasure, merging a
+placeholder and approving admin rights for a terminal need a sign-in under 15 minutes old (ADR 0024, R16.9). The
+console reads `Me.principal` and knows the sign-in time, so it asks at the moment of the action, never before the
+reader has seen the consequences:
+
+```text
+Revoke Ana Ruiz's ana-studio?
+  … the consequences and the reason, as typed …
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │ ⇥ Sign in again to confirm it is you                                       │
+ │   baton asks for this before actions that affect other people. Your last   │
+ │   sign-in was at 08:10; this needs one from the last 15 minutes. Your      │
+ │   reason is kept, and you come back here.                                  │
+ │                                              [Back]  [Sign in with Acme ID] │
+ └──────────────────────────────────────────────────────────────────────────┘
+```
+
+- Pressing the action button (the danger button, already enabled by the reason) swaps the dialog's buttons for this
+  panel; focus moves to its heading. "Back" returns to the buttons with nothing lost.
+- "Sign in with Acme ID" stores the dialog's choices and reason in the session's storage, goes through
+  `GET /auth/login?step_up=true`, and comes back to the same page with the same dialog open, every field as it was,
+  and a line above the buttons: "Signed in again at 10:44. Your reason is kept; check it and revoke when ready." The
+  action runs only when the person presses it again.
+- A server answer 403 `recent-sign-in-required` (the 15 minutes passed while the dialog was open) shows the same
+  panel.
+
+### Search results
+
+The header search opens a panel under the field as the reader types (300 ms after the last key), with the results
+grouped by kind, each with its project:
+
+```text
+[ refund                                   / ]
+┌───────────────────────────────────────────────────────────────┐
+│ Work items (2)                                                 │
+│  ☑ T-ihu5cyodam75 Refunds API · In progress · Ana Ruiz  Payments│
+│  ☑ F-ihu5bb20xqpm Partial refunds · Ready               Payments│
+│ Comments (1) · Handoff notes (1) · Plans (1) · Lessons (1)     │
+│ 6 results. Search shows only what you may see: items,          │
+│ comments, handoff notes, plans and lessons of your projects.   │
+└───────────────────────────────────────────────────────────────┘
+```
+
+| State | Copy |
+| --- | --- |
+| Results | Groups in the order Work items, Comments, Handoff notes, Plans, Lessons; each row the title with the match marked, one line of context, the project; at most 5 a group, then "Show all 14 work items" |
+| No results | "Nothing in items, comments, notes, plans or lessons you can see matches 'refnd'." and "Check the spelling, or search for an id such as `T-ihu5cyodam75`." |
+| Loading | "Searching for 'refund'…" (after 300 ms; nothing before, so fast answers do not flash) |
+| Error | "Search could not answer. Try again in a moment." with "Try again" |
+| An id | An exact id (`T-…`, `P-…`, a commit SHA) shows its record first, under "Go to" |
+
+The field keeps `aria-controls` on the panel (no `aria-expanded`: a search box is not a combobox, and the results
+are plain links); Down moves into the results, in reading order; Esc closes the panel and returns focus to the field; the result count is announced politely. On
+phones the search is an icon button that opens the same panel full screen with the field at its top.
+
 ### Command to copy
 
 When the console cannot do something in v1, it shows the command: a monospace block with a "Copy" button
@@ -296,34 +404,53 @@ with their amber batons.
 
 ```text
 Board                                                    Group by (Person|Device)  [Filter ▾]
-3 people and 5 agent sessions work in Payments. Ben Okafor's agent waits for src/api/**, which Ana Ruiz holds.
+4 people and 6 agent sessions work in Payments. Your Claude Code session on lea-mbp asked for
+src/ledger/0043_export_cursor.sql, which Ben Okafor holds.
 ● Live · updated 10:42:05
-┌ Needs you ─────────────────────────────────────────────────────────────────────────────────┐
-│ ✉ Ana Ruiz handed you "Refunds API" with 2 claims. Expires at 02:00 (in 15 h). [Open in inbox] │
-└──────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Needs you ───────────────────────────────────────────────────────────────────────────────────────┐
+│ 🔔 Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor   │
+│    holds it, as part of src/**/*.sql, until 11:10.                              [Open the claims map] │
+│ 🔔 Ana Ruiz handed you "Refunds API" with 2 claims. It expires at 02:00 (in 15 h).  [Open in inbox] │
+│ 🔔 Cara Lind asks you to hand over src/ledger/export.py. Due 12:00.                        [Answer] │
+│ 1 more waits in your inbox: Ben Okafor's decision, due 17:00.                                       │
+└────────────────────────────────────────────────────────────────────────────────────────────────────┘
 Ana Ruiz  Payments                                                        2 sessions · 2 claims
   ● Active  Claude Code on ana-mbp   ⑂ feat/refunds   Write tests (step 3 of 5)   Done: split the refund handler…
-      (🔒 src/api/**  Exclusive · until 10:52 (in 10 min) · 1 waiting) (✎ docs/refunds.md  Intent · until 11:30)
-  ○ Idle    Codex on ana-mbp          ⑂ feat/refunds   —                                         no claims
-Ben Okafor  Payments                                                      1 session · waiting
-  ● Active  Codex on ben-xps          ⑂ feat/fees      Waiting for src/api/users.py (1st in queue)
-      (⏳ src/api/users.py  Waiting · 1st · since 10:20)
-Cara Lind  Ledger                                                         1 session
-  ◌ Stale   Claude (connector)        —                no call for 12 min; claims lapse at 10:50
+      (🔒 src/api/**  Exclusive · in a handoff to you until 02:00 · 1 waiting) (✎ docs/refunds.md  Intent · in a handoff to you until 02:00)
+  ○ Idle    Codex on ana-mbp          ⑂ feat/refunds   No activity for 18 min · no claims
+Ben Okafor  Payments                                                      1 session · 3 claims · waiting
+  ● Active  Codex on ben-xps          ⑂ feat/fees      Waiting for src/api/users.py   Done: fee table migration
+      (⏳ src/api/users.py  Waiting · 1st · since 10:20) (🔒 src/**/*.sql  Exclusive · until 11:10)
+      (✎ src/billing/  Intent · until 11:30) (👥 docs/architecture.md  Shared · 2 holders · until 11:05)
+Lea Park (you)  Payments lead                                             2 sessions · 2 claims
+  ● Active  Claude Code on lea-mbp   ⑂ feat/export-paging   Page the ledger export (step 2 of 4)
+      (🔒 src/ledger/export.py  Exclusive · until 10:55 (in 13 min))
+  ● Active  Claude (connector)        no branch        Reviewing refunds plan
+      (👥 docs/architecture.md  Shared · 2 holders · until 11:05)
+Cara Lind  Ledger                                                         1 session · 1 claim
+  ◌ Stale   Claude Code on the web (cloud)  ⑂ fix/ledger-rounding  No heartbeat for 9 min
+      Warnings only: no runner identity. Its claim lapses at 10:43.
+      (🔒 src/ledger/rounding.py  Exclusive · ⚠ lapses in 1 min)
 ```
 
 - **People rows** (group by Person, the default): the person's name (a heading, `h3`), their team, and the count
   of sessions and claims on the right. Under it, one line per session: the session state (dot or ring plus its
   label), the agent and device, the branch in monospace with the `branch` icon, the current activity or step
   ("Write tests (step 3 of 5)") or "No activity for 18 min", and the first line of the latest status block's Done, folded to one line.
-  The session's claims follow as baton bars. A person with no session today is not listed.
+  The session's claims follow as baton bars. A person with no session today is not listed, unless claims are parked
+  for them: then their row reads "No live session · 2 claims parked for their next session in Payments" with the
+  parked bars.
 - **Group by Device** shows presence per device (R27.2): each device as the heading ("ana-mbp, Ana Ruiz's MacBook,
   2 sessions"), then the same session lines, then the device's member-bound locks.
-- **The answer sentence** is computed: the count of people and sessions, then the single most important fact in
+- **The answer sentence** is computed: the count of people and sessions listed below it (never a different set),
+  then the single most important fact in
   this order: a conflict that involves the reader; a waiter behind a stale holder ("Ben Okafor waits for
   src/api/users.py behind a stale session."); any waiter; a stale session; otherwise "Nothing is in anyone's way."
 - **Needs you strip:** up to 3 rows from the reader's inbox that block or are blocked (pending handoffs to the
-  reader, the reader's conflicts, waiters behind the reader's claims, guided decisions), each with one link. It
+  reader, the reader's conflicts, waiters and handoff requests on the reader's claims, guided decisions): the
+  reader's conflicts first, then handoffs to the reader, then the rest by what is due first, each with one link;
+  beyond 3, one line "1 more waits in your inbox: …" links to the inbox. The chat board names the same conflict,
+  so the two answers agree at any moment. It
   uses the violet of "waits on a person" (`--request-open-bg`, a dashed `--request-open-edge`, the `bell` icon),
   never amber. It is not shown when empty.
 - **Filters:** Team, Project (follows the switcher; "All projects" for admins and auditors), Person (with "Only me").
@@ -368,8 +495,8 @@ ended."
 
 Sheet content, top to bottom: the title "Claude Code on ana-mbp" with the state chip; the attribution line; Now
 (project, branch, activity, the run headline and its step, lanes with their step); the latest status block as
-authored text; Claims (the bars, each opening the claim); Times (started 09:58, last seen 4 s ago, lease until
-10:52); Trust (Verified hook; or Self-reported for a connector); actions: "Trace this session" (link) and "End
+authored text; Claims (the bars, each opening the claim); Times (started 09:58, last seen 4 s ago, the lease
+renewing with heartbeats; claims in a handoff follow the handoff instead, until 02:00); Trust (Verified hook; or Self-reported for a connector); actions: "Trace this session" (link) and "End
 session…" (secondary, shown to the session's own member and to admins).
 
 End a session dialog:
@@ -377,27 +504,33 @@ End a session dialog:
 ```text
 End Ana Ruiz's session on ana-mbp?
   Claude Code, started 09:58, active now (last seen 4 s ago)
-  • Its 2 claims are released now. Ben Okafor (1st waiting) gets src/api/**.
-  • Its running activity "Write tests" is marked abandoned.
+  • Its 2 claims stay in Ana's handoff to you: they no longer depend on her session. If nobody accepts by 02:00,
+    they are released and Ben Okafor, 1st waiting, gets src/api/users.py.
+  • Its running activity "Split the refund handler" is marked abandoned.
   • Its progress run is kept as orphaned; Ana can carry it into a new session.
   • Ana is told in her inbox, with your reason.
   Reason (shown to Ana)  [ Laptop left at the office, session stuck since yesterday      ]  10 to 500 characters
                                                                   [Keep session]  [End session]
 ```
 
-- The consequence list is computed from the session: its claims (and who gets each), its activity, its run, and
-  claims carried by a pending handoff ("1 claim stays with the handoff to Ben Okafor").
+- The consequence list is computed from the session: its claims and who gets each, named from each waiter's own
+  request (Ben asked for `src/api/users.py`, so the line names that path, not `src/api/**`), its activity, its run,
+  and claims carried by a pending handoff, which stay with it (R35.5). A session with no handoff reads "Its 2 claims
+  are released now. Ben Okafor, 1st waiting, gets `src/api/users.py`."
 - For the reader's own session the reason is optional and the last line reads "Your claims are released now."
-- "End session" is the danger style (`--danger-solid`), disabled until the reason has 10 characters; the counter
+- "End session" is the danger style (`--danger-solid`; on hover it keeps that fill and gains a `--danger-ink` edge,
+  never the neutral hover), disabled until the reason has 10 characters; the counter
   reads "4 more characters" below 10 and "312 left" near 500.
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: "Session ended. 2 claims released; Ben Okafor holds src/api/** now." The session line leaves the board |
+| Done | Toast: "Session ended. Its 2 claims stay in Ana's handoff to you." (with no handoff: "Session ended. 2 claims released; Ben Okafor holds `src/api/users.py` now.") The session line leaves the board |
 | Already ended | "This session ended at 10:44 (host end hook). Nothing changed." with "Close" |
 | Not allowed (403) | "Only organization admins can end another member's session." |
 | Reason too short | "Write at least 10 characters, so Ana knows why." |
 | baton unreachable | "baton did not answer, so the session is still live. Try again in a moment." |
+| An older session of another member (admin or auditor) | The sheet asks for the reason first, as the trace explorer does ([older sessions](#trace-explorer)) |
+| An older session of another member (anyone else) | In place of the sheet's content: "Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only." |
 
 ### Claims map and Break a claim
 
@@ -410,22 +543,26 @@ paths of the last 30 days", OQ-8), `GET /v1/claims/{id}`, `GET /v1/claims/{id}/q
 
 ```text
 Claims map                                   Source [github.com/acme/payments ▾]
-7 claims in Payments. 2 have someone waiting. Built from claims and paths touched in the last 30 days.
+7 claims in Payments. 1 has someone waiting: Ben Okafor waits for src/api/users.py.
+Built from claims and paths touched in the last 30 days.
 [ Find a path…  src/api            ]   Show (All | Claimed | Waiting)                 [Expand all]
-┌ Tree ───────────────────────────────────────────────┬ src/api/** ─────────────────────────────┐
-│ ▾ src/                                    3 claims  │ (🔒 Exclusive)  held by                   │
-│   ▾ api/  (🔒 Ana · Exclusive · until 10:52 · 1 ⏳)  │ Ana Ruiz · Claude Code on ana-mbp        │
-│       users.py         touched 10:31 · Ana          │ Reason  Ana Ruiz wrote at 10:02          │
-│       refunds.py       touched 10:12 · Ana          │   "refund refactor"                      │
-│   ▸ billing/ (✎ Ben · Intent · until 11:30)         │ Since 10:02 (40 min ago)                 │
-│ ▾ docs/                                             │ Until 10:52 (in 10 min); held at most    │
-│     architecture.md (👥 3 holders · Shared)         │   until 17:58                            │
-│ ▸ migrations/              touched yesterday        │ Fencing token 70 · renews with heartbeats│
-│                                                     │ Waiting (1)                               │
-│                                                     │  1. Ben Okafor · Codex on ben-xps         │
-│                                                     │     Exclusive on src/api/users.py, 22 min │
-│                                                     │ [Ask Ana to hand it over] [Break claim…] │
-└─────────────────────────────────────────────────────┴──────────────────────────────────────────┘
+┌ Tree ───────────────────────────────────────────────────┬ src/api/** ────────────────────────────┐
+│ ▾ src/                                    5 claims below│ (🔒 Exclusive)  held by                  │
+│   ▾ api/  (🔒 Ana · Exclusive · in a handoff to you · 1 ⏳)│ Ana Ruiz · Claude Code on ana-mbp       │
+│       users.py   (⏳ Ben · waits · 1st) touched 10:31   │ Reason  Ana Ruiz wrote at 10:02         │
+│       refunds.py       touched 10:12 · Ana              │   "refund refactor"                     │
+│       routes.py        touched 09:50 · Ben · shared by default │ Since 10:02 (40 min ago)          │
+│   ▸ billing/ (✎ Ben · Intent · until 11:30)             │ Until 02:00 (in 15 h) at the latest     │
+│   ▾ ledger/                              2 claims below │ Handoff  In Ana's handoff to you, sent  │
+│       export.py   (🔒 Lea · Exclusive · until 10:55)    │   at 10:00. It follows the handoff, not │
+│       rounding.py (🔒 Cara · ⚠ lapses in 1 min)         │   her heartbeats.                       │
+│     **/*.sql  pattern (🔒 Ben · Exclusive · until 11:10)│ Fencing token 70                        │
+│ ▾ docs/                                                 │ Waiting (1)                              │
+│     architecture.md (👥 2 holders · Shared · Ben, Lea)  │  1. Ben Okafor · Codex on ben-xps        │
+│     refunds.md (✎ Ana · Intent · in a handoff to you)   │     Exclusive on src/api/users.py, 22 min│
+│ ▸ migrations/              touched yesterday            │ [Open the handoff in your inbox]        │
+│                                                         │ [Break claim…]                          │
+└─────────────────────────────────────────────────────────┴─────────────────────────────────────────┘
 ```
 
 - **Tree:** directories first, then files, each node with its claims as baton bars, its last touch ("touched 10:31
@@ -442,8 +579,13 @@ Claims map                                   Source [github.com/acme/payments �
   - their own claim: "Release" (`POST …/release` with the current token; toast: "Released src/api/**. Ben Okafor
     holds it now.");
   - someone else's: "Ask Ana to hand it over" opens a small form (message, 1 to 2,000 characters, prefilled "Could
-    you hand src/api/** to me when you reach a stopping point?") and sends a handoff request;
+    you hand src/api/** to me when you reach a stopping point?") and sends a handoff request. A claim already in a
+    handoff cannot be asked for (R35.11): the panel says "It is in Ana's handoff to Lea Park, so it cannot be asked
+    for now." and, for the receiver, offers "Open the handoff in your inbox";
   - maintainers and admins: "Break claim…".
+- **Parked claims** show in the tree with the parked bar, and their panel says whose next session adopts them and
+  until when, who gets them then, and that an agent that edits there gets the conflict naming that person. The
+  owner sees "Release"; maintainers and admins see "Break claim…".
 - **Expired and ended claims** are not in the tree; the claim's sheet reached by a link says "This claim ended at
   10:44: released by Ana Ruiz." with "Trace it".
 
@@ -452,8 +594,11 @@ Break a claim dialog (UC-9, R7.7, EC-9):
 ```text
 Break Ana Ruiz's claim on src/api/**?
   ⚠ Ana's session is active now (last seen 20 s ago). She may be editing these files.
-  • Ana's fencing token 70 stops working at once; her next edit check is refused in this enforce project.
-  • Ben Okafor, 1st of 1 waiting, gets src/api/** right away.
+  • Ana's fencing token 70 stops working at once. Payments warns on conflicts (advise), so her next edit there
+    gets a warning.
+  • Her files are not changed; only the claim ends.
+  • Ben Okafor, 1st of 1 waiting, gets src/api/users.py right away.
+  • It leaves Ana's handoff to you, which then carries only docs/refunds.md.
   • Ana is told in her inbox and at her session's next call, with your reason.
   Reason (shown to Ana and kept in the journal)
   [ Ana is out today and Ben needs the refund handler for the release.                        ]
@@ -464,15 +609,19 @@ Break Ana Ruiz's claim on src/api/**?
 
 - The active-session warning and its checkbox appear only when the holder's session is active or idle
   (`confirm_active`); for a stale holder the first line reads "Ana's session is stale (no heartbeat for 14 min)."
-- In an advise project the first consequence reads "…her next edit gets a warning."
+- The first consequence follows the project's enforcement: in an enforce project it reads "Ana's fencing token 70
+  stops working at once; her next edit there is refused." The waiter line is computed from each waiter's own request.
+  A claim in a pending handoff adds the line about the handoff; breaking a parked claim reads "Lea Park's parked
+  claim ends; her next session in Payments adopts nothing for it."
 - "Break claim" (danger) is enabled when the reason has 10 characters and, for an active holder, the box is checked.
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: "Claim broken. Ben Okafor holds `src/api/**` now." Focus returns to the tree node, which now shows Ben's bar; the live region says "Claim on src/api/** broken. Ben Okafor holds it." |
+| Done | Toast: "Claim broken. Ben Okafor holds `src/api/users.py` now." Focus returns to the tree node, which now shows Ben's bar on `users.py`; the live region says "Claim on src/api/** broken. Ben Okafor holds src/api/users.py." |
 | The claim ended meanwhile (409 `claim-no-longer-held`) | "This claim ended before you broke it: Ana released it at 10:44. Nothing was broken." |
 | Not allowed (403) | "Only maintainers of Payments and organization admins can break claims." |
 | Confirmation needed (409 `confirmation-required`) | "Ana's session became active. Check the box to break it anyway." The box appears, focused |
+| Parked after a handoff | **6 claims in Payments. 2 are parked for Lea Park until her next session in Payments; 1 has someone waiting.** The parked bars on `api/` and `refunds.md` |
 | Empty map | **No claims and no recent edits in Payments.** Paths appear here when an agent claims or edits them through baton. |
 | Source has no claims, others do | "No claims in github.com/acme/payments-docs. 3 claims in github.com/acme/payments." [Show it] |
 | Loading, error, permission denied, stale | As the board, with "the claims map" in the copy |
@@ -482,7 +631,7 @@ Break Ana Ruiz's claim on src/api/**?
 Keyboard and screen reader: the tree is an ARIA `tree` with `treeitem`s (roving `tabindex`): Up and Down move,
 Right opens or goes to the first child, Left closes or goes to the parent, Home and End, typing a letter jumps to
 the next name with it, Enter selects (opens the claim panel). The bars inside a node are listed in the node's
-accessible description ("src/api, directory, 1 claim: exclusive, Ana Ruiz, until 10:52, 1 waiting"); Enter on a
+accessible description ("src/api, directory, 1 claim: exclusive, Ana Ruiz, in a handoff to Lea Park until 02:00, 1 waiting"); Enter on a
 node with one claim opens it, with more it opens the node's claim list. Each selection updates the panel without
 moving focus; `F6` moves focus between the tree and the panel. A "Claims table" switch shows the same claims as a
 plain table (path, mode, holder, until, waiting), the fallback for anyone who prefers a table.
@@ -496,22 +645,22 @@ type (TraceNode `type`) can be a start.
 
 ```text
 Trace
-[ c3d4e5f                                              ] [Trace]   Direction (Back to the cause | Forward to results | Both)  Hops [3 ▾]
+[ c3d4e5f                                    ] [Trace]   Direction (Back to the cause | Forward to results | Both)  Links to follow [3 ▾]
 Try: a commit SHA, a path (src/api/users.py), an item (T-ihu5cyodam75), a requirement (P-ii8hmdz02jjq#R4.3), a session, a release tag.
 
 Commit c3d4e5f on feat/refunds came from item T-ihu5cyodam75 "Refunds API", made by Ana Ruiz with Claude Code on
 ana-mbp, and was approved by Lea Park.
 
-  ● Commit c3d4e5f  ⑂ feat/refunds   (Passed) (Observed)                                   [Details]
-    │ produced by
-    ├─ Activity "Split the refund handler"   (Succeeded)
-    │   └ part of  Work item T-ihu5cyodam75 "Refunds API"   (In review)
-    │        └ implements  Requirement P-ii8hmdz02jjq#R4.3 "Refunds keep the original currency"
+  ● Commit c3d4e5f  ⑂ feat/refunds   (Approved) (Observed)                                 [Details]
     ├─ made in  Session Claude Code on ana-mbp, Dec 21, 09:58  (Verified hook)
     │        └ on behalf of  Ana Ruiz
+    ├─ produced by  Activity "Split the refund handler"   (Succeeded)
+    │   ├ made in  Session Claude Code on ana-mbp, Dec 21, 09:58 · shown above
+    │   └ part of  Work item T-ihu5cyodam75 "Refunds API"   (In progress)
+    │        └ implements  Requirement P-ii8hmdz02jjq#R4.3 "Refunds keep the original currency"
     ├─ checked by  Check pytest packages/server  (Passed) · output digest 9f2c…e1a0
-    └─ approved by  Lea Park, 11:20, against 2 checks
-  3 more links beyond 3 hops. [Show 2 more hops]
+    └─ approved by  Lea Park, 10:38, against 2 checks
+  3 more links lie beyond the 3 followed. [Follow 2 more links]
 ```
 
 - The start node is the root of an outline. Each link reads in plain words, not PROV terms:
@@ -538,6 +687,22 @@ ana-mbp, and was approved by Lea Park.
   the journal entry in a sheet: entry type, time, the attribution line, trust, sequence number, the entry hash and
   the previous hash (monospace, with "Copy"), and "Trace from here".
 - The answer sentence names the chain in one line, so the outline is the evidence, not the only telling.
+- **A node reached twice shows once.** The first time it appears, it is shown with its own links; each later time
+  it is one line, its type and label followed by "shown above", a link that moves focus to the first one
+  (`#node-<id>`), with no subtree under it. The walk keeps the set of nodes it has shown, so a cycle (`replaces`
+  pointing back) ends at "shown above" instead of looping. The order is breadth first, so the shortest link from the
+  start is the one shown in full.
+- **"Links to follow"** (1 to 5, default 3) sets how far the walk goes from the start; beyond it: "3 more links lie
+  beyond the 3 followed. [Follow 2 more links]".
+- **Older sessions of other people (D51, ADR 0025, R16.11).** When the walk reaches another member's session that
+  ended more than 24 hours ago, or the reader traces from a member, an agent, a device or a session of another
+  member ("Trace from here" on `Ana Ruiz`), an admin or an auditor sees a reason form in place of that node's
+  label and details (`TraceNode.restricted`; the links beyond it still show): "Why do you open Ana Ruiz's older session?", a reason field (10 to 500 characters, sent as
+  `X-Baton-Access-Reason`), "baton records this read and your reason in Acme's journal. Ana's sessions from the
+  last 24 hours open without a reason." and "Open the session". Anyone else sees, in place of the node, "Ana Ruiz's
+  sessions older than 24 hours are visible to admins and auditors only." The reason is asked once per member per
+  page visit; the session sheet asks the same way. "Open the session" is a secondary button: the page's one primary
+  stays "Trace".
 - A node the reader cannot see (another project) shows "1 linked record in a project you cannot see", with no label.
 
 | State | Copy |
@@ -549,13 +714,17 @@ ana-mbp, and was approved by Lea Park.
 | Erased member | "Former member 7" wherever the name was |
 | Imported history | Nodes carry the trust chip "Imported" text: "From the devkit import on Dec 21" |
 | Replayed | Replayed chip, and in Details: "Recorded on the device during an outage and sent at 11:02. Its time is the device's." |
-| Hop limit | "3 more links beyond 3 hops. [Show 2 more hops]" |
+| Link limit | "3 more links lie beyond the 3 followed. [Follow 2 more links]" |
+| Older session, admin or auditor | The reason form in place of the session's subtree, as above; after "Open the session": toast "Opened. Your read of Ana Ruiz's session is in Acme's journal, with your reason." |
+| Older session, anyone else | "Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only." in place of the node |
+| Reason too short (422 `reason-required`) | "Write at least 10 characters, so the journal says why." |
 | Error | "baton could not walk this trace. [Try again]" |
 | Permission denied | "You can trace only projects you can see. c3d4e5f belongs to a project you cannot see." |
 
 Keyboard and screen reader: the outline is a nested list (`ul` and `li`), each node a heading-free link ("Trace
 from here") plus a "Details" button; the relation text comes before the node in reading order ("produced by,
-Activity, Split the refund handler, succeeded"). The direction switch is a radio group; hops a select.
+Activity, Split the refund handler, succeeded"). The direction switch is a radio group; "Links to follow" a select. "shown above" is a link whose target receives
+focus.
 
 ### Project overview and handoff note
 
@@ -567,9 +736,9 @@ Activity, Split the refund handler, succeeded"). The direction switch is a radio
 Payments · acme/payments
 Overview                                                      (Active) (High priority)
 Owned by the Payments team. Milestone Relay, due Jan 30 (in 40 days).
-5 sessions live now · 7 claims · 2 handoffs waiting   [Open the board] [Open the claims map]
+6 sessions live now · 7 claims · 1 handoff waiting   [Open the board] [Open the claims map]
 ┌ Latest status ── Lea Park · Claude Code on lea-mbp · 10:30 ──────────────────────────────┐
-│ Done: merged the fee rounding fix. Check: ✓ 214 tests. Next: refunds review with Ana.     │
+│ Done: reviewed the refund split. Check: ✓ 214 tests. Next: approve the JPY fee rounding fix.│
 └───────────────────────────────────────────────────────────────────────────────────────────┘
 Handoff note                                            reading measure, 576 px
   Purpose                v3 · Lea Park, Nov 30: "Narrowed to card payments"
@@ -584,8 +753,8 @@ Generated from records: default branch main · 3 open pull requests · 2 worktre
 Sources: github.com/acme/payments (whole repository)
 ```
 
-- The note sections read as a document (`--type-reading`, in a 760 px column at the 576 px reading measure), each with its version line: version, author,
-  date and the reason, as authored text. Sections are anchors (`#current-state`) that agents and people can link.
+- The note sections read as a document (`--type-reading`, at the 576 px reading measure, `--layout-reading-max`),
+  each with its version line: version, author, date and the reason, as authored text. Sections are anchors (`#current-state`) that agents and people can link.
 - The note is read-only in the console (R16.3, R16.6); the line under it says how to change it: "To change a
   section, ask your agent to update the handoff note (baton's MCP tools), or use devkit's `dev note`."
 - Project status chip uses the bucket and item hues: Active (slate solid), Paused (gray dashed), Blocked (ochre),
@@ -606,7 +775,7 @@ Sources: github.com/acme/payments (whole repository)
 
 ```text
 Work items                        Now (5) | Next (12) | Later (31) | Done          [Filter ▾]
-5 items in Now. 1 is blocked; 2 are waiting for review.
+5 items in Now. 1 is blocked; 1 waits for review.
 Type ▾  State ▾  Label ▾  Assignee ▾  [ ] Has a blocker
 ┌──────────────────┬────────────────────────────────────────┬──────────────┬────────────┬────────────┬──────────┐
 │ Item             │ Title                                  │ State        │ Assignee   │ Lock       │ Due      │
@@ -616,7 +785,8 @@ Type ▾  State ▾  Label ▾  Assignee ▾  [ ] Has a blocker
 └──────────────────┴────────────────────────────────────────┴──────────────┴────────────┴────────────┴──────────┘
 ```
 
-- Tabs are the buckets; "Done" lists done and canceled items (a view, OQ-29), newest first.
+- Tabs are the buckets, each with its bucket icon (Now `target`, Next `arrow-right`, Later `calendar-clock`); "Done"
+  lists done and canceled items (a view, OQ-29), newest first.
 - Children show indented under their parent with the `child` icon when the parent is in the same list; a child
   whose parent is elsewhere shows "in Refunds API" under its title.
 - An open blocker shows the `blocked` chip and "blocked by T-…" under the title.
@@ -715,7 +885,11 @@ Plans                                                             Kind ▾  Stat
 ```
 
 - The body is the plan's Markdown, rendered by a safe renderer (no raw HTML, no scripts, links shown with their
-  target), in `--type-reading` at the 576 px reading measure (`--layout-reading-max`, about 75 characters). Requirement and criterion ids (`R4.3`, `AC-12`) get an anchor and a
+  target). Prose (paragraphs, lists, headings, quotes) stays in `--type-reading` at the 576 px reading measure
+  (`--layout-reading-max`, about 75 characters). Tables and code blocks may be wider, up to the content width: each
+  sits in its own box that scrolls sideways (`overflow-x: auto`), a focusable region named by the table's caption or
+  "Code block" (`tabindex="0"`, `role="region"`), so a keyboard can scroll it. Table cells keep one line except long
+  text cells, which wrap at 18 rem; the page itself never scrolls sideways. Requirement and criterion ids (`R4.3`, `AC-12`) get an anchor and a
   "Trace R4.3" link (R26.5); kind `doc` shows none (R26.7).
 - The approval line says in words what the state means; superseded plans link to the plan that replaced them.
 - Revisions list each version with its author, date, reason and hash; "Show version 4" shows that body read-only.
@@ -727,6 +901,78 @@ Plans                                                             Kind ▾  Stat
 | Body changed outside a revision (R26.6) | Warning banner: "The body devkit sent does not match version 5's hash. It changed without a revision." |
 | Loading, error, permission denied | As the board |
 
+### Lessons to confirm
+
+**The question:** which lessons reach only their author, and what happens for the team when I confirm one?
+**Reader:** contributors and maintainers of the project (R29.10), after an import and when agents write lessons;
+viewers and auditors read it.
+**Reads:** `GET /v1/lessons?project=…&confirmed=false` (with filters by trust, author and anchor). **Acts:**
+`confirmLesson` (`POST /v1/lessons/{id}/confirm`) for one, `confirmLessons` for a filtered set (D47, ADR 0026).
+
+A lesson an agent wrote, or one the import brought from someone other than the importer, reaches only its author's
+agents until a person confirms it (R29.9). Imported lessons whose author is the member who ran the import arrive
+confirmed and are not listed (D67, R32.13). A placeholder's lessons reach no one until confirmed, and merging the
+placeholder confirms none of them (D70).
+
+```text
+Lessons to confirm
+2,403 lessons in Payments wait for confirmation: 3 written by agents and 2,400 imported from devkit. Until
+confirmed, each reaches only its author's agents.
+Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.
+Written by (All 2,403 | Agents 3 | Imported 2,400)   [Author ▾] [Anchor ▾]
+┌──────────────────────────────────────────────────────────────────────────────────────────┐
+│ Ben Okafor's agent wrote · Codex on ben-xps · Dec 20, 16:12                                │
+│   Run the refund tests with the ledger fixture loaded: uv run pytest packages/server -k    │
+│   refunds. Without it they pass for the wrong reason.                                      │
+│ (🤖 Written by an agent)  When an agent touches src/api/** or runs pytest                  │
+│ Once confirmed, the agents of everyone in Payments get this lesson when they touch         │
+│ src/api/** or run pytest. Until then only Ben Okafor's agents get it.     [Confirm lesson] │
+├──────────────────────────────────────────────────────────────────────────────────────────┤
+│ ana@old-mac wrote, imported Dec 21                                                         │
+│   Load the ledger fixture before the refund tests; without it they pass for the wrong…     │
+│ (⤓ Imported)  When an agent touches src/api/** or runs pytest                              │
+│ Its author is a placeholder from the devkit import, so it reaches no one yet.              │
+│                                   [Confirm lesson] [See all 2,400 from this import]        │
+└──────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Each lesson** shows its text as authored text at the reading measure, its author line (an agent's lesson names the member and the
+  agent and device; an import names the author it came with and the import date), its trust as a chip (`bot`
+  "Written by an agent", `download` "Imported"), and its anchors in words ("When an agent touches `src/api/**` or runs
+  `pytest`"). Before the button, the consequence in one sentence, computed from the project's members and the
+  anchors, and who gets it today.
+- **Confirm lesson** (secondary, one per row; the screen has no amber button until a set is selected) confirms at
+  once, with no dialog, because the consequence is already on the row: toast "Confirmed. The agents of everyone in
+  Payments get it when they touch `src/api/**` or run `pytest`." The row leaves the list.
+- **A filtered set:** with a filter that matches more than one lesson (Imported, an author, an anchor), a bar above
+  the list states the set: "2,400 lessons imported on Dec 21, all by ana@old-mac, a placeholder from the devkit
+  import. 1,812 anchor on paths and 588 on commands." with the primary "Confirm all 2,400…". Its dialog:
+
+  ```text
+  Confirm 2,400 imported lessons by ana@old-mac?
+    • The agents of everyone in Payments (4 people) get each lesson when their work matches its anchors.
+    • Each keeps its author, and the journal records you as the one who confirmed it.
+    • Merging ana@old-mac into a member later changes the author they show, not their confirmation.
+                                                   [Keep them waiting]  [Confirm 2,400 lessons]
+  ```
+
+  Toast: "Confirmed 2,400 lessons. The agents in Payments get them from their next call." The count is the server's
+  count of the filter at the time of the dialog; if it changed, the dialog says "2,412 lessons match now (12 more
+  arrived). Confirm all 2,412?" before it runs.
+- **The inbox notice:** while lessons wait, each maintainer of the project has one notice, kept current: "2,403
+  lessons in Payments reach only their authors until someone in Payments confirms them", linking here.
+
+| State | Copy |
+| --- | --- |
+| Nothing waiting | **No lessons wait for confirmation in Payments.** Under "When lessons wait here": "Lessons an agent writes, and lessons imported from someone other than the importer, wait here until a contributor or maintainer of Payments confirms them. Until then they reach only their author's agents." |
+| Read-only (viewer, auditor) | Banner: "Contributors and maintainers of Payments confirm lessons. As an auditor you can read what waits; confirming is not part of your role." No buttons |
+| Already confirmed meanwhile | "Ben Okafor confirmed this at 10:40." and the row leaves the list |
+| Many | 50 at a time, then "Show 50 more" with the count left |
+| Loading, error | As the board; the error adds "Nothing changed: waiting lessons still reach only their authors." |
+
+Keyboard and screen reader: the list is a list of `article`s, each labeled by its author line; the consequence is
+the button's description (`aria-describedby`), so a screen reader hears what confirming does before it presses.
+
 ### Inbox
 
 **The question:** what waits for me, and can I answer it now?
@@ -737,20 +983,25 @@ Plans                                                             Kind ▾  Stat
 `take` (team assignment), `done`.
 
 ```text
-Inbox                                              To you (3) | Sent by you (2) | Done
-3 things wait for you. The handoff from Ana Ruiz expires first, at 02:00.
-┌ Waiting for you ─────────────────────┬ Handoff from Ana Ruiz ───────────────────────────────────┐
-│ ✉ Handoff · Ana Ruiz    expires 02:00│ (Seen) · to you · expires at 02:00 (in 15 h)              │
-│   Refunds API, 2 claims, 1 run       │ Carries  T-ihu5cyodam75 Refunds API · src/api/**,          │
-│ ◇ Decision · Ben Okafor      due 17:00│          docs/refunds.md · run "Refunds split"             │
-│   Round JPY refunds up or down?      │ Current state  Ana Ruiz wrote at 18:10                     │
-│ ✓ Approval · Ana Ruiz                │   The handler is split; tests for partial refunds are…     │
-│   Commit c3d4e5f, 2 checks passed    │ Next steps · Decisions · Open questions · Gotchas          │
-│ For your information                 │ Evidence  Commit c3d4e5f (Passed)                           │
-│ @ Ben Okafor mentioned you in T-…    │ When you accept, you hold the 2 claims with new tokens,   │
-│ ⚡ Lea broke your claim on src/b.py   │ become assignee of Refunds API, and own its run.          │
-│                                      │                        [Decline…]  [Accept handoff]       │
-└──────────────────────────────────────┴───────────────────────────────────────────────────────────┘
+Inbox                                              To you (5) | Sent by you (2) | Done
+5 things wait for you. Cara Lind's request is due first, at 12:00; the handoff from Ana Ruiz expires at 02:00.
+┌ Waiting for you ──────────────────────┬ Handoff from Ana Ruiz ──────────────────────────────────────┐
+│ 🔔 Handoff request · Cara Lind due 12:00│ (Seen) · to you · sent today at 10:00 · expires 02:00 (in 15 h)│
+│   Hand over src/ledger/export.py      │ Carries  T-ihu5cyodam75 Refunds API · src/api/**,            │
+│ 🔔 Decision · Ben Okafor     due 17:00 │          docs/refunds.md · run "Refunds split"               │
+│   Round JPY refunds up or down?       │ Current state  Ana Ruiz wrote at 10:00                       │
+│ ➤ Handoff · Ana Ruiz     expires 02:00 │   The handler is split; tests for partial refunds are…       │
+│   Refunds API, 2 claims, 1 run        │ Next steps · Decisions · Open questions · Gotchas            │
+│ ✓ Approval · Ben Okafor  due tomorrow  │ Evidence  Commit c3d4e5f (Approved)                          │
+│   Commit 7e8f9a0, 2 checks passed     │ Give the claims to                                           │
+│ ▤ Plan approval · Ana Ruiz  due Dec 23 │  (•) Claude Code on lea-mbp · active now                     │
+│   Version 5 of Refunds redesign       │  ( ) Claude (connector) · a chat, active 2 min ago           │
+│ For your information                  │ When you accept, Claude Code on lea-mbp holds src/api/** and │
+│ 💡 Lessons wait for confirmation       │ docs/refunds.md with new tokens, you become the assignee of  │
+│ @ Ben Okafor mentioned you in T-…     │ Refunds API, and you own its run. Ben Okafor keeps waiting   │
+│ ⚠ Omar Haddad broke your claim        │ for src/api/users.py, now behind you.                        │
+│                                       │                             [Decline…]  [Accept handoff]     │
+└───────────────────────────────────────┴──────────────────────────────────────────────────────────────┘
 ```
 
 - **List:** "Waiting for you" (handoffs, guided decisions, approvals, requests, team assignments), sorted by what
@@ -761,14 +1012,32 @@ Inbox                                              To you (3) | Sent by you (2) 
 
 | Kind | Shows | Actions and their copy |
 | --- | --- | --- |
-| Handoff to me (R35) | State chip, sender line, expiry, what it carries (items, claims as bars, runs), the five context sections as authored text, evidence, and what accepting does | **Accept handoff** → toast "Accepted. You hold src/api/** and docs/refunds.md now." · **Decline…** → dialog with a reason (10+ characters, required): "Decline Ana Ruiz's handoff? The claims go back to her session if it is live, otherwise they are released." Opening the item marks it Seen (`acknowledge`) |
+| Handoff to me (R35) | State chip, sender line, expiry, what it carries (items, claims as bars, runs), the five context sections as authored text, evidence, "Give the claims to" and the outcome line ([Where accepted claims go](#where-accepted-claims-go)) | **Accept handoff** names the session picked → toast "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now." (parked: "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments, until 18:42.") · **Decline…** → dialog with a reason (10+ characters, required) and the computed consequences: "Ana's session is live, so `src/api/**` and `docs/refunds.md` go back to it with new tokens. Ben Okafor keeps waiting for `src/api/users.py`, behind Ana. Refunds API and its run stay with Ana." (her session not live: "…they are released, and Ben Okafor, 1st waiting, gets `src/api/users.py`."); toast "Declined. The claims went back to Ana Ruiz's session." Opening the item marks it Seen (`acknowledge`) |
 | Team handoff | As above, with "To the Payments team. The first to accept takes it." | Accept; after another member accepted: "Ben Okafor accepted it at 09:12." (EC-32) |
 | Handoff I sent | State and receiver | **Withdraw…** (reason optional): "Withdraw your handoff to Ben Okafor? The claims come back to your session if it is live." |
 | Decision waiting for me (R37.3) | The question, options A to D with the recommended one marked "Recommended", who asks, what waits on it, due time | A radio group of the options and **Decide** → toast "Decided: B. Ben Okafor's run continues." |
 | Approval of a result (R33.6) | The result with its source chip, its checks (command, outcome, digest), who produced it | Checkboxes "Approve against these checks" (all checked by default; at least one) and **Approve** · **Reject…** with a reason. A self-approval refused (`self-approval`): "You cannot approve work done on your own behalf. Ask another maintainer." |
-| Request: question, review, approval, handoff request (R37.2) | Who asks, the text, due time | **Answer** with a text field · **Decline…** with a reason · for a handoff request on a claim: **Hand it over** (starts a handoff of that claim to the asker) |
+| Request: question, review, handoff request (R37.2) | Who asks, the text, due time; for a handoff request, the claim it asks for and the reader's session that holds it | **Answer** with a text field ("Cara sees it in her inbox. The request stays open until you hand it over or decline.") · **Decline…** with a reason ("You keep `src/ledger/export.py`. Cara sees your reason in her inbox.") · for a handoff request: **Hand it over…**, the primary, opens the confirm below |
+| Request: approve a plan version | The plan, its version and hash, who asks, the text, due time | The console does not approve plans in v1 (R16.3): a banner "The console does not approve plans yet. To approve version 5, run this in your terminal or ask your agent. It answers this request too." and the command to copy, `baton plan approve P-ii8hmdz02jjq --version 5` · "Read version 5" (link to the plan) · **Decline…** with a reason. No free-text Answer, which would record no approval |
 | Team assignment (R37.1) | The item and the team | **Take it** → "You took T-…; the others see it as taken." |
-| Notices | The fact in a sentence, with a link | **Mark done** |
+| Notices | The fact in a sentence, with a link (lessons waiting: "2,403 lessons in Payments reach only their authors until someone in Payments confirms them") | **Mark done** |
+
+Hand it over (a handoff that answers a handoff request; R35, R37.2):
+
+```text
+Hand src/ledger/export.py to Cara Lind?
+  • Cara Lind gets src/ledger/export.py when she accepts. Your session, Claude Code on lea-mbp, keeps it until then.
+  • Her session is stale now, so she sees the handoff in her inbox and when her next session starts.
+  • If she does not accept by 02:42 (16 hours), the claim comes back to your session if it is live; otherwise it is released.
+  Current state for Cara (optional)  [ Cursor paging is done up to page 3; the totals row still uses the old rounding. ]
+                                                                    [Keep it]  [Hand it over]
+```
+
+The receiver is the asker and the handoff carries the claim the request names; the note is the handoff's current
+state (up to 20,000 characters with the other sections, R35.1). Toast: "Handed over. Cara Lind gets
+`src/ledger/export.py` when she accepts." The request moves to Done, answered by the handoff. If the claim is
+already in another handoff (409 `carried-elsewhere`): "This claim is already in your handoff to Ben Okafor. Withdraw
+that one first.", with "Open it".
 
 | State | Copy |
 | --- | --- |
@@ -776,8 +1045,10 @@ Inbox                                              To you (3) | Sent by you (2) 
 | Done tab empty | "Nothing marked done yet." |
 | Already answered elsewhere | "You accepted this from your terminal at 09:02." and the item moves to Done |
 | Expired | "This handoff expired at 02:00. Its claims went back to Ana Ruiz." (state chip Expired) |
+| Approved elsewhere (plan) | "You approved version 5 from your terminal at 11:02." and the request moves to Done |
+| Error | "baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds." with "Retry now" |
 | Action failed | The problem's copy in place, above the actions, the actions still there |
-| Loading, error | As the board |
+| Loading | As the board |
 
 Keyboard and screen reader: the list is a `listbox`-free plain list of links (each opens the detail and updates
 the URL, `/inbox/inb_…`); the detail region is labeled by its heading and receives focus on open. `j` and `k` move
@@ -809,7 +1080,16 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 │ Shared by default                      CHANGELOG.md                            [+ Add]  │
 ├ When baton is unreachable ─────────────────────────────────────────────────────────────┤
 │ (•) Keep working and warn (fail open)   ( ) Pause edits that need a claim (fail closed)│
-├ Approvals · Path case ─────────────────────────────────────────────────────────────────┤
+├ Approvals ─────────────────────────────────────────────────────────────────────────────┤
+│ Who may approve results. Nobody approves work done on their own behalf.                │
+│ (•) Maintainers of Payments and organization admins                Organization default │
+│ ( ) Any contributor of Payments                                                         │
+│ [ ] Agents may approve for a person who may approve (off by default)                    │
+│ One-member organizations may approve their own agents' work, labeled self-approved.     │
+│ Acme has 6 members, so this does not apply.                                             │
+├ Path case ─────────────────────────────────────────────────────────────────────────────┤
+│ (•) Letter case does not matter: src/API/Users.py and src/api/users.py are one path. Default │
+│ ( ) Letter case matters (repositories that keep paths differing only in case)          │
 └────────────────────────────────────────────────────────────────────────────────────────┘
                                                           [Discard changes] [Review 2 changes]
 ```
@@ -823,9 +1103,16 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
   viewport, so no field in focus is ever under a bar (WCAG 2.4.11).
 - Patterns use the claim pattern rules; an invalid pattern says so on blur: "Use literal names, * inside a name or
   ** across folders. ? [ ] { } and \ are not allowed."
-- **Review changes** opens a dialog listing each change ("Enforcement: advise → enforce"), what it changes for people
+- **Approvals** (R8.1, R33.6, OQ-11): who may approve results (`approvals`), whether agents may approve for a person
+  who may (`agent_approvals_for`, off by default), and the one-member rule as a sentence that says whether it applies
+  (`single_member_self_approval`, R33.8). **Path case** (R39.3): `path_case`, insensitive by default, with the
+  consequence of choosing sensitive ("Sessions on case-insensitive file systems may then miss a conflict.").
+- **Review changes** opens a dialog that starts with the computed reach, "This affects 4 people and 6 live sessions in
+  Payments.", then lists each change ("Enforcement: advise → enforce"), what it changes for people
   ("Agents in Payments will be stopped, not warned, when they edit a path someone else holds."), when it applies
-  ("New claims at once; existing claims at their next renewal.", R8.4), and the reason field (10+ characters). Then
+  ("New claims at once; existing claims at their next renewal.", R8.4), the sessions it does not change ("Cara
+  Lind's cloud session has no runner identity, so it still only warns. Chat sessions edit no files."), and the
+  reason field (10+ characters). Then
   **Save policy** → toast "Policy saved as version 7."
 - A non-maintainer sees the same page read-only, with "Only maintainers of Payments and organization admins can
   change its policy." at the top and no fields.
@@ -847,7 +1134,10 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 
 The list is a table: name, email, organization role, teams with their team role, devices, live sessions, state
 (Active, Deactivated, Erased as "Former member 7", Placeholder from an import). No "last active" column
-(principle 6). A row's menu: "Remove from Acme…" and, for import placeholders, "Merge into a member…".
+(principle 6). A row's menu: "Remove from Acme…" and, for import placeholders, "Merge into a member…". The answer
+counts the active members the table lists: "Acme has 6 members in 2 teams. 1 placeholder from the devkit import
+waits to be merged." A placeholder row shows the name the import found (`ana@old-mac`), "from the devkit import, Dec
+21" and its record count.
 
 Remove a member dialog (UC-22, AC-64):
 
@@ -855,9 +1145,10 @@ Remove a member dialog (UC-22, AC-64):
 Remove Ana Ruiz from Acme?
   Her open work goes to the person you choose, as one handoff that is accepted at once.
   Successor  [ Lea Park (lead of Payments) ▾ ]
-  • 2 live sessions end now, and her 3 devices and 6 tokens stop working within 5 seconds.
-  • 4 claims and 2 work item locks move to Lea Park with new tokens.
-  • 5 open items assigned to Ana are assigned to Lea Park.
+  • 2 live sessions end now, and her 2 devices and 4 tokens stop working within 5 seconds.
+  • Her 2 claims move to Lea Park with new tokens, and so does the lock on Refunds API. Her pending handoff to
+    Lea Park is accepted with them.
+  • 3 open items assigned to Ana are assigned to Lea Park.
   • Her waiting requests and team assignments are removed.
   • Her records stay, under her name. Erasing her personal data is a separate data request.
   Reason (kept in the organization journal)  [ Left Acme on Dec 21                            ]
@@ -866,10 +1157,33 @@ Remove Ana Ruiz from Acme?
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: "Ana Ruiz removed. Lea Park holds her 4 claims and 2 locks." |
+| Done | Toast: "Ana Ruiz removed. Lea Park holds her 2 claims and the lock on Refunds API." |
+| Sign-in older than 15 minutes | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel, with the successor and the reason kept |
 | Successor not allowed | "Lea Park cannot take Payments work: she is not a contributor there. Choose someone else." |
 | Removing yourself | The menu item is absent; text: "Another admin removes you." |
-| Not an admin | The table shows the reader's team, read-only |
+| Not an admin | The table shows the reader's team, read-only: "The Payments team has 3 members." |
+
+Merge into a member (R16.12, R32.3; admins only):
+
+```text
+Merge ana@old-mac into a member?
+  ana@old-mac is a placeholder the devkit import made for a name it could not match to a member.
+  Member  [ Ana Ruiz ▾ ]
+  • 1,204 imported records, 312 items and 2,400 lessons are attributed to Ana Ruiz from now on.
+  • The 2,400 lessons keep waiting in Lessons to confirm; merging confirms none of them.
+  • ana@old-mac leaves this list. The journal keeps the import as it was and adds the merge, with you and your reason.
+  • This cannot be undone.
+  Reason (kept in the organization journal)  [                                                ]  10 to 2,000 characters
+                                                         [Keep the placeholder]  [Merge into Ana Ruiz]
+```
+
+- The counts come from the merge preview (`GET` before `mergeMember`) and change with the member picked; the
+  button names the member. "Merge into …" is the danger style, enabled at 10 characters of reason, and needs the
+  [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people).
+- Toast: "Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons." The row leaves the
+  list and the answer's placeholder count drops.
+- A member who already has records in the same import: "Ana Ruiz already has 40 records from this import. They are
+  kept; the placeholder's records join them."
 
 ### Devices, tokens, and connectors
 
@@ -877,42 +1191,113 @@ Remove Ana Ruiz from Acme?
 **Reader:** every member (their own); admins (everyone's).
 **Reads:** `GET /v1/devices`, `GET /v1/tokens`, `GET /v1/organization` (surface switches, read-only here), `GET
 /v1/meta` (the MCP URL). **Acts:** `POST /v1/devices/{id}/revoke` (`lost`, `reason`), `POST /v1/tokens/{id}/revoke`
-(`compromised`, `usable_from`, `reason`), `PATCH /v1/devices/{id}` (rename).
+(`compromised`, `usable_from`, `reason`), `PATCH /v1/devices/{id}` (rename), `createConnectorToken` (D45, ADR 0024,
+R16.7).
 
 ```text
 Devices and connectors                                          Yours | Everyone's (admin)
-You have 2 devices and 1 connector. ana-mbp is active now.
-  💻 ana-mbp           MacBook · macOS 15        2 live sessions · signed in Nov 2    [Manage]
-  💻 ana-studio        Mac Studio · macOS 15     no live session · last session Dec 18 [Manage]
-  🔌 Claude (connector) claude.ai and Claude Desktop · signed in Dec 20 · 1 live session [Manage]
+You have 2 devices and no connector yet.
 ┌ Connect Claude ─────────────────────────────────────────────────────────────────────────┐
 │ See the board and claim work from your Claude chats.                                     │
-│ 1. In Claude, open Settings → Connectors → Add custom connector.                          │
+│ 1. In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom      │
+│    connector.                                                                            │
 │ 2. Name it baton and paste this URL:  https://baton.acme.example/mcp  [Copy]               │
 │ 3. Select Connect and sign in with your Acme account.                                     │
-│ Works on every Claude plan; the Free plan allows one custom connector.                    │
-│ ChatGPT: works where your account allows custom MCP servers (best effort in v1).          │
+│ 4. In a chat, ask Claude "what is on the baton board?"                                    │
+│ Once added, it works in Claude on the web, the desktop app and your phone. Every Claude  │
+│ plan can add it; the Free plan allows one custom connector. ChatGPT works where your     │
+│ account allows custom MCP servers.                                                       │
+│ ⓘ What Claude receives                                                                    │
+│   Claude sends what baton shows it (names, paths, reasons, handoff notes, plans and      │
+│   comments) to Anthropic under your Claude account's terms. Never file contents.         │
+│ If signing in through Claude fails                                                        │
+│   Connect with a baton token instead. It lasts 30 days, and you paste it into Claude once.│
+│   [Use a token instead]                                                                   │
 └──────────────────────────────────────────────────────────────────────────────────────────┘
+  💻 lea-mbp           MacBook · macOS 15        1 live session · signed in Nov 2     [Manage]
+  💻 lea-studio        Mac Studio · macOS 15     no live session · last session Dec 18 [Manage]
 ```
 
-- **Manage** opens the device sheet: kind, platform, signed in, its tokens (kind, scopes, issued, expires, last used,
-  never the secret), its live sessions, and actions "Rename", "Revoke a token…" per token and "Revoke this
+- **The steps** follow Claude's help page as verified for v1 (ADR 0023: Customize, then Connectors). The release
+  check (R38.16) records whether the phone app can add a connector; until it does, step 1 names only claude.ai and
+  Claude Desktop, and the line after the steps says the connector then works on the phone too.
+- **What Claude receives** is stated, not denied (D44, ADR 0026): the panel and the sign-in consent text say what
+  goes to Anthropic, and that file contents never do.
+- **Use a token instead** (R16.7, `mcp-auth.md`, connector header tokens) opens a form in the panel:
+
+  ```text
+  Make a connector token
+    Connector name  [ Claude ]  It shows in this list, next to its sessions.
+    What Claude may do for you
+      [✓] See the board, work items and plans          (read)
+      [✓] Claim and release paths                       (claims)
+      [✓] Send and answer handoffs                      (handoffs)
+      [✓] Read and answer your inbox                    (inbox)
+      [ ] Start and change work items                   (work)
+      [ ] Write and revise plans                        (plans)
+      [ ] Record results, checks and decisions          (ledger)
+      [ ] Read the journal of your projects             (journal:read)
+    A connector token never gets admin rights, imports or journal exports. It works only while Claude
+    connectors are on for Acme.
+                                                                     [Cancel]  [Make token]
+  ```
+
+  The scope names in brackets are not shown; they are the values each box sends. `admin`, `import` and
+  `journal:export` are never offered. "Make token" is the primary.
+- **Shown once:** the panel is replaced by the token in a box with the warning cue (`--warning-bg`, the
+  `triangle-alert` icon; never amber, which stays for holders), "Copy it now. baton shows it
+  once.", the token in monospace with "Copy" (which copies `Bearer`, a space and the token, ready for the header value), and
+  where to paste it: "In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector. Name
+  it baton and paste `https://baton.acme.example/mcp`. Add a request header: name `Authorization`, value `Bearer`
+  and the token, as you copied it. Save, then ask Claude in a chat 'what is on the baton board?'" Then "The token
+  ends on Jan 20 at 10:42, in 30 days. baton reminds you here and in your inbox 7 days before. If you lose it, revoke
+  the connector and make a new token." and "I copied it". Leaving the page clears the token from the screen; it is
+  never shown again.
+- **The connector's row** shows how it signed in: "signed in through Claude" or "token · ends Jan 20 (in 30 days)".
+  From 7 days before the end the row carries the warning chip "Token ends in 6 days" (warning ink, dashed) and a
+  banner "Your connector token ends on Jan 19, in 6 days. Make a new one and paste it into Claude's connector
+  settings before then. The old one keeps working until Jan 19." with "Make a new token"; the inbox has the same
+  notice. After the end: the chip "Token expired", and the banner "Your baton connector token ended on Jan 19. Claude
+  no longer reaches baton for you. Make a new token and paste it into Claude's connector settings." with the primary
+  "Make a new token".
+- **Manage** opens the device sheet: kind, platform, signed in, its tokens (kind, scopes in words, issued, expires,
+  last used, never the secret), its live sessions, and actions "Rename", "Revoke a token…" per token and "Revoke this
   device…".
 - Revoke a device dialog: a choice first, because it changes what the journal says (UC-21, EC-15):
 
   ```text
-  Revoke ana-studio?
+  Revoke lea-studio?
     (•) I lost it, or it was stolen. Its replays are refused, and the journal marks it lost.
     ( ) I no longer use it.
-    • Every token of ana-studio stops working within 5 seconds.
+    • Every token of lea-studio stops working within 5 seconds.
     • Its live sessions end and their claims are released.
     • To use it again, sign in again with baton login.
     Reason  [ Left in a taxi on Dec 20                                  ]
+                                                   [Keep device]  [Revoke lea-studio]
+  ```
+
+- **An admin revoking another member's device** ("Everyone's" tab, R16.9) names the owner and computes the
+  consequences as End a session does:
+
+  ```text
+  Revoke Ana Ruiz's ana-studio?
+    (•) It was lost or stolen. Its replays are refused, and the journal marks it lost.
+    ( ) It is no longer used.
+    • Its 2 tokens stop working within 5 seconds.
+    • No session runs on it now, so no claim is released.
+    • Ana is told in her inbox, with your reason. To use it again, she signs it in with baton login.
+    Reason (shown to Ana and kept in the organization journal)  [ Reported stolen with her bag on Dec 20 ]
                                                    [Keep device]  [Revoke ana-studio]
   ```
 
+  With live sessions, the second line lists each session and where its claims go, from each waiter's request: "Its
+  2 live sessions end. `src/api/**` and `docs/refunds.md` stay in Ana's handoff to Lea Park." or "…are released, and
+  Ben Okafor, 1st waiting, gets `src/api/users.py`." It needs the
+  [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people); toast "ana-studio revoked. Its tokens
+  stop working within 5 seconds; Ana is told in her inbox."
 - Revoke a token dialog adds "It may have been copied (compromised)" with "Usable since [date and time]" so the
-  journal marks entries made with it in that period (EC-13).
+  journal marks entries made with it in that period (EC-13). Another member's token: as above, with the owner named
+  and the fresh sign-in.
 - A connector is revoked the same way; the copy reads "Claude stops reaching baton for you within 5 seconds. Your
   chats keep working without baton until you connect again."
 
@@ -920,9 +1305,12 @@ You have 2 devices and 1 connector. ana-mbp is active now.
 | --- | --- |
 | No device yet | **No devices yet.** Sign in this machine from a terminal with `baton login`. [Copy] · or connect Claude below |
 | Connector not added yet (R40) | The Connect Claude panel is open at the top, with the steps above |
-| Claude connectors turned off for Acme | "Claude connectors are off for Acme. Ask an Acme admin to turn them on." The steps are hidden |
+| Token form, token shown once, token ends soon, token expired | As above |
+| Claude connectors off, a member | "Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your devices keep working." The steps are hidden. The admins are named from `GET /v1/members?role=admin`, at most three, then "or another Acme admin" |
+| Claude connectors off, an admin | "Claude connectors are off for Acme. You are an Acme admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile." with the commands to copy, `baton login --admin` and `baton org surface claude-connectors on` (R16.4) |
 | Connector signed in, no call yet | "Signed in Dec 20. No chat has called baton yet: ask Claude 'what is on the baton board?'" |
-| Done | Toast: "ana-studio revoked. Its tokens stop working within 5 seconds." |
+| Everyone's (admin) | **Acme has 7 devices and 2 connectors. 6 sessions run on them now.** A table: device, member, kind, live sessions, and "Revoke…" |
+| Done | Toast: "lea-studio revoked. Its tokens stop working within 5 seconds." |
 | Revoking the device you are on | Not possible here: the console is not a device; the row of the current CLI device has no special case |
 | Loading, error | As the board |
 
@@ -953,7 +1341,8 @@ Admin: requests to approve (1)
   runs." Reason optional; button "Ask to erase my data".
 - The admin's approve dialog lists the member, the retention that applies ("Erasure runs after the 13-month
   retention the security purpose needs, or at once if no hold applies"), a legal hold if any ("Acme has a legal
-  hold: erasure waits until it is lifted"), and "Approve erasure" or "Refuse…" with a reason.
+  hold: erasure waits until it is lifted"), and "Approve erasure" or "Refuse…" with a reason. Both need the
+  [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people).
 - **The export downloads once, within 24 hours (D55, ADR 0025).** "Download once" fetches a one-time link right
   before the download (`createDataRequestLink`) and streams the file with it; the console never shows, copies or
   stores the link, and the inbox notice that the export is ready carries no link. Next to the button: "until Dec
@@ -1025,7 +1414,31 @@ Approve only if you just ran baton login and your terminal shows this code:
 | Locked after 5 failures | "This code is locked after 5 tries. Run baton login again for a new one." |
 | Already used | "This code was already used at 10:43. If that was not you, revoke the device in Devices." [Open devices] |
 
-The code is read letter by letter by screen readers (`aria-label="W D J B, M J H T"`).
+Admin rights for a terminal (`baton login --admin`, R16.10, ADR 0024). The same page, when the request's purpose is
+`admin`:
+
+```text
+Give this terminal admin rights?
+This terminal asks for admin rights for one hour. Approve only if you just ran baton login --admin and your
+terminal shows this code:
+              KRTN-PWQL
+  Device     lea-mbp, signed in Nov 2
+  Rights     Admin and read, until 11:41 (one hour). Not accepted from chats or agents' tokens.
+  Requested  10:41 from Spain · expires 10:51 (in 9 min)
+  Account    Lea Park · Acme admin
+                                           [Deny]  [Approve admin rights]
+```
+
+| State | Copy |
+| --- | --- |
+| Approved | **lea-mbp has admin rights until 11:41.** Go back to your terminal. The rights end after one hour; run `baton login --admin` again when you need them. |
+| Sign-in older than 15 minutes | The fresh sign-in panel in place of the buttons: "Sign in again to confirm it is you. baton asks for this before giving admin rights. Your last sign-in was at 08:10; this needs one from the last 15 minutes. You come back to this page with the same code." [Sign in with Acme ID] |
+| Not an admin | **Only Acme admins can approve this.** "This terminal asks for admin rights, and you sign in as Ana Ruiz, who is not an Acme admin. Nothing was approved. If you did not run baton login --admin, tell Omar Haddad or Lea Park, Acme's admins." No approve action |
+| Device not signed in | **Sign this device in first.** "Admin rights go only to a device that is already signed in. Run baton login on it, approve it, then run baton login --admin." |
+| Denied, expired, wrong code, locked, already used | As for a device sign-in |
+
+The code is read letter by letter by screen readers: the visible code is `aria-hidden`, and a visually hidden span
+next to it reads "Code W D J B, M J H T" (an `aria-label` on a paragraph is not reliably announced).
 
 ## Errors: one sentence per problem type
 
@@ -1046,14 +1459,15 @@ added when it names something specific (a path, a holder).
 | `confirmation-required` | "Ana's session is active. Confirm to go ahead." |
 | `transition-not-allowed` | "This is Accepted now, so it cannot be declined." (the state names come from `allowed`) |
 | `stale-version` | "Someone changed this while you were reading. Here is the current version." |
-| `reason-required` | "Write a reason of at least 10 characters." |
+| `reason-required` | "Write a reason of at least 10 characters." (an older session: "Write at least 10 characters, so the journal says why.") |
 | `item-locked` | "Ana Ruiz holds the lock on this item; you can still comment." |
 | `self-approval` | "You cannot approve work done on your own behalf. Ask another maintainer." |
 | `archived-project` | "Payments is archived: it takes no new claims or changes." |
 | `root-claim-needs-maintainer` | "Claiming the whole repository needs a maintainer in an enforce project." |
-| `carried-elsewhere` | "This claim is already in another handoff, to Ben Okafor." |
+| `carried-elsewhere` | "This claim is already in another handoff, to Ben Okafor." (Hand it over: "This claim is already in your handoff to Ben Okafor. Withdraw that one first.") |
 | `already-accepted` | "Ben Okafor accepted it at 09:12." |
-| `surface-disabled` | "Claude connectors are off for Acme. Ask an admin to turn them on." |
+| `surface-disabled` | "Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors." (an admin: the commands of Devices) |
+| `recent-sign-in-required` | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel in the dialog, with what was typed kept |
 | `rate-limited` | "Too many requests. Try again in 20 seconds." (from `Retry-After`) |
 | `unavailable` | "baton is read-only right now. Your change was not saved; try again in a moment." |
 | `legal-hold` | "Acme is under a legal hold, so this cannot be removed now." |
@@ -1104,7 +1518,7 @@ What NFR-12 asks, and where this design answers it:
 | Component | Inputs | Notes |
 | --- | --- | --- |
 | `bt-state-chip` | `group`, `state` | Label, icon and border from tokens; the label text from i18n |
-| `bt-claim-bar` | a `Claim`, `showHolder` | The pill (mode icon and pattern) and the text after it (mode, holder, lease, queue); one button with the accessible name above |
+| `bt-claim-bar` | a `Claim`, `showHolder` | The pill (mode icon and pattern) and the text after it (mode, holder, lease or the handoff it is in, queue); the parked state; one button with the accessible name above |
 | `bt-session-line` | a `Session`, its claims | State, agent and device, branch, step, Done line, bars |
 | `bt-attribution` | an `Attribution` or `HolderSummary` | Every variant of the attribution table |
 | `bt-authored-text` | an `AuthoredText`, `size` | Text nodes only, `dir="auto"`, fold after 6 lines |
@@ -1112,7 +1526,10 @@ What NFR-12 asks, and where this design answers it:
 | `bt-command` | the command | Monospace block with Copy and its announcement |
 | `bt-empty`, `bt-problem` | title, text, action; a problem detail | The copy of this document |
 | `bt-live-announcer` | change counts | One polite region, at most every 10 s |
-| `bt-reason-dialog` | question, consequences, min, and max | The dialog shape of break, end, revoke, remove, decline |
+| `bt-reason-dialog` | question, consequences, min, and max, `stepUp` | The dialog shape of break, end, revoke, remove, merge, decline; with `stepUp`, the fresh sign-in panel and the restore after it |
+| `bt-session-pick` | the reader's live sessions in the project, the carried claims and their waiters | "Give the claims to", the outcome line and the parked text; shared by the inbox and the chat board |
+| `bt-step-up` | the sign-in time, what to keep | The panel, `step_up=true` and the return to the same dialog with its fields |
+| `bt-search-results` | the query, the results by kind | The header search panel and its states |
 
 The prototypes in [`prototypes/`](prototypes/) are static HTML on `brand/tokens.css` and `prototypes/proto.css`,
 with `prototypes/proto.js` for the shell and the state switcher (`?state=`, `?theme=`, `?open=<dialog id>`,
@@ -1137,5 +1554,9 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | A "Connect Claude" panel on the Devices page (D41) | Steps, the MCP URL to copy, plan notes | R40: each member adds the connector to their own account; the console is where they find the URL |
 | Trace explorer as an outline, not a node-link graph (D43) | Nested list with plain-word relations | Readable by screen readers and on phones; a graph view can come next release |
 | Board sorted by who is in someone's way, then by name | No activity sort | Principle 6 and R36.2: no ranking of people |
+| Six console-only flows (D62) | The connector token, Lessons to confirm, the fresh sign-in, admin rights for a terminal, the history access reason, and Merge into a member | Each is the only way through for an action that accepted ADRs require (ADR 0023 to 0026) |
+| Where accepted claims go (D63, D65, D66, D71) | "Give the claims to" with the latest coding session preselected; a chat can be picked, never preselected; with no coding session live the claims park for the next one | A chat cannot edit files and its claims end 10 minutes after its last call, so a breakfast accept in Claude would lose them before work starts |
+| Imported lessons (D67, D70) | The importer's own arrive confirmed and are not listed; a merge confirms none | Lessons to confirm lists only what still reaches its author alone |
+| A parked claim is its own claim state | `tokens.states.claims.parked`: `handshake`, violet dashed outline, no fill | It waits on a person, like requests and waiting claims, and has no token, so it is not filled like a granted claim |
 
 See also: [the MCP App board](mcp-app.md), [the prototypes](prototypes/index.html), [the brand guide](../../brand/README.md), [the MCP App contract](../../contracts/mcp-app.md).

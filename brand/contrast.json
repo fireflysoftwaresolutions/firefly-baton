@@ -1,7 +1,7 @@
 {
   "standard": "WCAG 2.2 AA",
   "tokensVersion": "0.3.0",
-  "checked": 840,
+  "checked": 852,
   "lowest": [
     {
       "theme": "light",
@@ -780,6 +780,54 @@
       "bg": "#7d61a0",
       "ratio": 5.14,
       "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "claims.parked ink on its bg",
+      "fg": "#664a84",
+      "bg": "#eee7f4",
+      "ratio": 6.04,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "claims.parked ink on canvas",
+      "fg": "#664a84",
+      "bg": "#f3f1eb",
+      "ratio": 6.46,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "claims.parked ink on surface",
+      "fg": "#664a84",
+      "bg": "#ffffff",
+      "ratio": 7.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "claims.parked ink on raised",
+      "fg": "#664a84",
+      "bg": "#ffffff",
+      "ratio": 7.3,
+      "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "claims.parked edge on canvas",
+      "fg": "#7d61a0",
+      "bg": "#f3f1eb",
+      "ratio": 4.55,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "claims.parked edge on surface",
+      "fg": "#7d61a0",
+      "bg": "#ffffff",
+      "ratio": 5.14,
+      "min": 3
     },
     {
       "theme": "light",
@@ -4116,6 +4164,54 @@
       "bg": "#a991c6",
       "ratio": 6.81,
       "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "claims.parked ink on its bg",
+      "fg": "#c4b0dc",
+      "bg": "#2b2632",
+      "ratio": 7.43,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "claims.parked ink on canvas",
+      "fg": "#c4b0dc",
+      "bg": "#10110f",
+      "ratio": 9.55,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "claims.parked ink on surface",
+      "fg": "#c4b0dc",
+      "bg": "#1a1b17",
+      "ratio": 8.73,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "claims.parked ink on raised",
+      "fg": "#c4b0dc",
+      "bg": "#1f201c",
+      "ratio": 8.26,
+      "min": 4.5
+    },
+    {
+      "theme": "dark",
+      "what": "claims.parked edge on canvas",
+      "fg": "#a991c6",
+      "bg": "#10110f",
+      "ratio": 6.81,
+      "min": 3
+    },
+    {
+      "theme": "dark",
+      "what": "claims.parked edge on surface",
+      "fg": "#a991c6",
+      "bg": "#1a1b17",
+      "ratio": 6.23,
+      "min": 3
     },
     {
       "theme": "dark",

@@ -77,7 +77,13 @@
       <li>Her name becomes Former member 8 everywhere, and her text is deleted. The journal still verifies.</li>
       <li>Cara is told when it is done.</li>
     </ul>
-    <div class="actions"><button class="btn" type="button" data-close autofocus>Cancel</button><button class="btn danger" type="button" data-toast="Erasure approved for Cara Lind.">Approve erasure</button></div>
+    <p class="restored" data-restored hidden><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span>Signed in again at 10:44. Check the request and approve when ready.</span></p>
+    <div class="stepup" data-stepup-panel hidden>
+      <h2><svg class="i i-20" aria-hidden="true"><use href="#i-log-in"/></svg>Sign in again to confirm it is you</h2>
+      <p>baton asks for this before actions that affect other people. Your last sign-in was at 08:10; this needs one from the last 15 minutes. You come back here.</p>
+      <div class="actions"><button class="btn" type="button" data-stepup-back>Back</button><button class="btn primary" type="button" data-stepup-signin>Sign in with Acme ID</button></div>
+    </div>
+    <div class="actions" data-stepup-hide><button class="btn" type="button" data-close autofocus>Cancel</button><button class="btn danger" type="button" data-stepup data-toast="Erasure approved for Cara Lind.">Approve erasure</button></div>
   </form>
 </dialog>
 <script src="proto.js"></script>

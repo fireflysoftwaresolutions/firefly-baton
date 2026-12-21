@@ -59,6 +59,14 @@ for (const [group, states] of stateGroups) {
     icons.set(d.icon, state);
   }
 }
+// A bucket is where an item waits, not what state it is in: its icon must not
+// read as any item or project state (Later once showed the Archived icon).
+for (const [bucket, d] of Object.entries(tokens.states.buckets)) {
+  for (const group of ['items', 'projects']) {
+    const same = Object.entries(tokens.states[group]).find(([, x]) => x.icon === d.icon);
+    if (same) cueErrors.push(`buckets.${bucket}: icon ${d.icon} is already ${group}.${same[0]}`);
+  }
+}
 if (cueErrors.length) {
   for (const e of cueErrors) console.error(`state cue ${e}`);
   process.exit(1);
@@ -390,6 +398,7 @@ const claimRows = [
   ['intent', 'src/billing/', 'Ben Okafor with Codex', 'Plans to start after lunch'],
   ['conflict', 'src/api/users.py', 'Ben Okafor’s agent asked; Ana Ruiz holds src/api/**', 'Wait, ask for a handoff or pick other work'],
   ['waiting', 'release/26.12', 'Ben Okafor, second in the queue', 'Granted when the holder releases'],
+  ['parked', 'src/api/**', 'Parked for Ben Okafor after an accepted handoff', 'Until his next coding session in the project, at most 8 hours'],
   ['expired', 'migrations/0042_leases.py', 'Lin Park’s session on lin-desktop', 'Lease ran out at 09:12'],
 ];
 const sessionRows = [
@@ -399,7 +408,7 @@ const sessionRows = [
 ];
 const statePanel = name => `<section class="theme theme-${name}" aria-labelledby="t-${name}"><h3 id="t-${name}">${name === 'light' ? 'Light theme' : 'Dark theme'}</h3>
 <h4>Claims</h4><ul class="rows">${claimRows.map(([s, path, who, when]) => `<li><span class="chip claim-${s}">${icon(tokens.states.claims[s].icon)}${tokens.states.claims[s].label}</span><code>${esc(path)}</code><span class="who">${esc(who)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
-<h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent has a dashed outline, expired a dotted outline">${Object.keys(tokens.states.claims).map((s, i) => `<span class="bar bar-${s}" style="--at:${[4, 22, 40, 10, 56, 30][i]}%;--len:${[44, 30, 24, 36, 28, 22][i]}%"></span>`).join('')}</div>
+<h4>Claims map</h4><div class="map" role="img" aria-label="Claim bars: exclusive and shared bars are filled, conflict and waiting are filled, intent and parked have a dashed outline, expired a dotted outline">${Object.keys(tokens.states.claims).map((s, i) => `<span class="bar bar-${s}" style="--at:${[4, 22, 40, 10, 56, 48, 30][i]}%;--len:${[44, 30, 24, 36, 28, 30, 22][i]}%"></span>`).join('')}</div>
 <h4>Sessions</h4><ul class="rows">${sessionRows.map(([s, who, where, when]) => `<li><span class="session session-${s}"><span class="dot" aria-hidden="true"></span>${icon(tokens.states.sessions[s].icon)}${tokens.states.sessions[s].label}</span><span class="who strong">${esc(who)}</span><span class="who">${esc(where)}</span><span class="when">${esc(when)}</span></li>`).join('')}</ul>
 <div class="actions"><button type="button" class="primary">Claim src/api/**</button><button type="button" class="secondary">Ask for a handoff</button><a href="#t-${name}">View journal</a></div></section>`;
 const claimCss = Object.entries(tokens.states.claims).map(([s, d]) => `.chip.claim-${s}{color:var(--claim-${s}-ink);background:var(--claim-${s}-bg);border:${d.border === 'double' ? '3px double' : `1px ${d.border}`} var(--claim-${s}-edge)}` +
@@ -490,7 +499,7 @@ ${ledgerCss}
 .legend .icon{font:var(--type-code);color:var(--muted)}
 .rules{max-width:60ch;margin:0 0 24px;padding-left:20px;list-style:disc}
 .rules li{margin:0 0 8px}
-.map{position:relative;height:152px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 0}
+.map{position:relative;height:${36 + Object.keys(tokens.states.claims).length * 22}px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 0}
 .bar{position:absolute;left:var(--at);width:var(--len);height:14px;border-radius:var(--radius-pill)}
 ${Object.keys(tokens.states.claims).map((s, i) => `.bar-${s}{top:${12 + i * 22}px}`).join('')}
 .session{display:inline-flex;align-items:center;gap:8px;font:var(--type-caption)}
