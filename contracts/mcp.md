@@ -71,7 +71,8 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_result_record`, `baton_result_check` | no | no | `recordResult`, `recordCheck` | Never contents (R9.7) |
 | `baton_trace` | yes | no | `walkTrace` | — |
 | `baton_ask` | no | no | `createRequest`, `createDecision` | — |
-| `baton_answer` | no | no | `answerRequest`, `declineRequest`, `decide` | A guided decision or approval only by its person (R37.7); a run step's approval request (`step:<stp_ id>`) approves or rejects the step against `evidence` (D115) |
+| `baton_answer` | no | no | `answerRequest`, `declineRequest`, `decide` | A guided decision or approval only by its person (R37.7); a run step's approval request (`step:<stp_ id>`) answers `confirmation-required`: it goes through `baton_step_approve` (ADR 0043) |
+| `baton_step_approve` | no | yes | `answerRequest` (a step approval request) | Approves or rejects a run step against `evidence` (checks, or the step's results when it requires no check, D124); destructive so the host confirms it, since an injected chat agent could call it by itself; counts as the approver's own answer only from their chat or Cowork session, a coding session answers `session-not-eligible` (D115, D122, ADR 0043) |
 | `baton_inbox` | yes | no | `listInbox` | — |
 | `baton_plans`, `baton_plan_get` | yes | no | `listPlans`, `getPlan` | `baton_plan_get` returns plan bodies, which are content: through connectors only while that surface is on (D44) |
 | `baton_lessons_recall` | yes | no | `recallLessons` | Records the recall fact (OQ-25); changes no work state; another member's lesson only when shared (D47) |
@@ -100,12 +101,13 @@ tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inli
 in output schemas it leaves out their `description` and `examples` (about a third of `tools/list`), in input schemas
 it keeps them, since models read those. `ResourceRef` takes the kinds `doc_part` and
 `dataset`, so a chat agent claims a section, a slide, a sheet range or a dataset partition with `baton_claim`
-(R46.3); their answers say `enforcement: advisory`. 44 tools in all; the descriptions stay short so models pick well
+(R46.3); their answers say `enforcement: advisory`. 45 tools in all; the descriptions stay short so models pick well
 (research note, recommendation 8).
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
 ChatGPT asks on every non-read-only tool by default. A tool is destructive when it gives up or moves what someone
-holds: releasing a claim, handing work off, answering a handoff, ending a session (C-AI-04, TM-23). Every
+holds, or gives a person's approval: releasing a claim, handing work off, answering a handoff, ending a session,
+approving or rejecting a run step (C-AI-04, TM-23, ADR 0043). Every
 `outputSchema` has `type: "object"` at its top, as MCP requires, also where the content is one of two records
 (`baton_ask`, `baton_answer`: `anyOf` of `Request` and `Decision` under `type: "object"`).
 
@@ -176,6 +178,14 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-21: step approvals the host confirms
+
+- **Added:** `baton_step_approve`, destructive, the one MCP path that approves or rejects a run step; `baton_answer`
+  answers a step approval request with `confirmation-required` (the Security engineer's review, D122,
+  [ADR 0043](../docs/adr/0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md)).
+- **Changed:** approval `evidence` takes result ids for a step that requires no check (D124); `baton_answer.text`
+  is optional when approving; `$defs` follow `Request.from`, `Approval.evidence` and `Step.marks`.
 
 ### 2026-12-21: contract gaps from the builders
 

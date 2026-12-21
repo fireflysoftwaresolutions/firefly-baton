@@ -47,4 +47,5 @@ its options and mark the old one superseded.
 | [0039](0039-baton-watch-companion.md) | `baton watch` for folders that are not git | Accepted |
 | [0040](0040-non-file-claims-in-chat-sessions.md) | Chat and Cowork sessions receive and adopt non-file claims; the connector lease class | Accepted |
 | [0041](0041-runner-identity-leaves-v1.md) | The cloud runner identity leaves v1 | Accepted |
-| [0042](0042-role-scoped-writes-self-service-and-version-usage.md) | Writes non-admin roles may make, self-service profiles, reads by definition version, step approvals in the inbox | Accepted |
+| [0042](0042-role-scoped-writes-self-service-and-version-usage.md) | Writes non-admin roles may make, self-service profiles, reads by definition version, step approvals in the inbox | Accepted, amended by 0043 |
+| [0043](0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md) | Step approvals from a chat through a confirmed tool, maintainer writes in the console, view marks, the build's schema | Accepted |

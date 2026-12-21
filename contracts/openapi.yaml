@@ -238,6 +238,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: protocol, why: 'Ending a console session again has the effect of ending it once'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: []
         roles: any member who may see the resource
@@ -1354,7 +1358,11 @@ paths:
     patch:
       operationId: updateAgent
       tags: [agents]
-      summary: Change an agent's label (R1.3)
+      summary: Change an agent's label, capabilities or surfaces (R1.3, R46.1)
+      description: 'Each list replaces the agent''s whole list; capabilities and surfaces decide the playbook steps
+        offered to the agent (R46.1). The agent''s member changes any of their agents from the console or the device
+        CLI (baton agent set); a session or connector token changes only its own calling agent, as baton_agent_set
+        does (ADR 0043). Journaled agent.capabilities_changed when a list changes.'
       parameters:
       - {$ref: '#/components/parameters/P_agentId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -1387,8 +1395,8 @@ paths:
       - consoleSession: []
         consoleCsrf: []
       x-baton-authorization:
-        scopes: [read]
-        roles: the agent's member
+        scopes: [work]
+        roles: the agent's member; through a session or connector token, only its own calling agent
   /v1/devices:
     get:
       operationId: listDevices
@@ -2346,7 +2354,10 @@ paths:
       tags: [projects]
       summary: Change the project policy with a reason (R8.2)
       description: 'If-Match names the version the change is based on: "1" on a project with no stored override, whose
-        first stored row is version 2.'
+        first stored row is version 2. A maintainer of the project changes it from the console session with a sign-in
+        under 15 minutes old (403 recent-sign-in-required otherwise; Me.principal.recent_sign_in_until says when that
+        window closes), never with a token an agent holds (D119, ADR 0043); an admin needs the admin scope, as for
+        every privileged write (ADR 0024).'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -2379,8 +2390,9 @@ paths:
       - consoleSession: []
         consoleCsrf: []
       x-baton-authorization:
-        scopes: [admin]
-        roles: maintainer
+        scopes: [read]
+        roles: an admin with the admin scope; or, in the console with a sign-in under 15 minutes, a maintainer of the
+          project
   /v1/projects/{projectId}/policy/versions:
     get:
       operationId: listPolicyVersions
@@ -4427,6 +4439,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: natural, why: 'A repeat sets the same lease end from the database clock'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [claims]
         roles: the session
@@ -4748,6 +4764,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: client_seq, why: 'Each replayed event carries the device''s client_seq; a repeat is answered and not recorded again'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [claims]
         roles: the device
@@ -5099,6 +5119,9 @@ paths:
       operationId: carryRun
       tags: [runs]
       summary: Carry an orphaned run into a session
+      description: 'An orphaned run (its session ended) or a run of an accepted handoff that reached no session
+        (run.carried with to_session null) is carried into the caller''s session by the run''s member; journaled
+        run.carried with via session.'
       parameters:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -5281,11 +5304,18 @@ paths:
       tags: [runs]
       summary: Approve a step against named evidence
       description: 'When every exit criterion of a running step is met except approvals_given, baton opens one approval
-        request (kind approval, subject step:<stp_ id>) to each member who may approve it (the role its approvals name,
-        on the run''s project; never the step''s assignee or the producing member), so the approval reaches the inbox
-        and a chat (D115, ADR 0042). Answering that request with answerRequest or baton_answer records the same approval
-        as this operation; either way, the step''s other open approval requests are withdrawn once it has the approvals
-        it needs.'
+        request (kind approval, subject step:<stp_ id>, from the run''s owner) to each member who may approve it: the
+        members who hold the project role its approvals name on the run''s project, or the member who started the run
+        when they name requester. Never a member on whose behalf the results or checks the step approves were
+        produced, nor their producing session (R33.6, 409 self-approval); an approval step''s own assignee may approve
+        it (D127, ADR 0043). When no member may, baton opens none: the step''s needs name the role and say that no
+        member can now, and the run''s owner gets an inbox notice (D121). Answering the request with answerRequest or
+        baton_step_approve records the same approval as this operation (D115, ADR 0042). evidence names the checks
+        the approval relies on when the step requires any, else the results the step produced (D124). The last
+        approval the step needs closes it with the outcome approved, and the run follows that transition in the same
+        transaction (step.transitioned); then, or when the step leaves running, baton withdraws the step''s other open
+        approval requests, as it withdraws a request whose approver no longer holds the role. A request past its due
+        time stays open while the step runs (D123).'
       parameters:
       - {$ref: '#/components/parameters/P_runId'}
       - {$ref: '#/components/parameters/P_stepId'}
@@ -5316,8 +5346,9 @@ paths:
         consoleCsrf: []
       x-baton-authorization:
         scopes: [ledger]
-        roles: approver per policy
-      x-baton-problems: [self-approval]
+        roles: a member the step's approvals name (their project role on the run's project, or the run's starter for
+          requester), never a producer of what it approves
+      x-baton-problems: [self-approval, transition-not-allowed]
   /v1/runs/{runId}/messages:
     get:
       operationId: listRunMessages
@@ -5988,6 +6019,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: read-only, why: 'Checks and records nothing but the check entry, which carries the request''s id'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource; claims as well when auto_claim is set
@@ -6167,6 +6202,8 @@ paths:
       operationId: approveResult
       tags: [results]
       summary: Approve against named evidence (R33.6)
+      description: 'covers_version names the result version the approval covers; a stale one answers 412 stale-version
+        with current, and nothing is recorded.'
       parameters:
       - {$ref: '#/components/parameters/P_resultId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -6187,6 +6224,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -6197,12 +6235,13 @@ paths:
       x-baton-authorization:
         scopes: [ledger]
         roles: approver per policy, never the producing member or session
-      x-baton-problems: [self-approval, transition-not-allowed]
+      x-baton-problems: [self-approval, transition-not-allowed, stale-version]
   /v1/results/{resultId}:reject:
     post:
       operationId: rejectResult
       tags: [results]
       summary: Reject with a reason
+      description: 'covers_version as in approveResult: a stale one answers 412 stale-version with current.'
       parameters:
       - {$ref: '#/components/parameters/P_resultId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -6223,6 +6262,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -6743,6 +6783,9 @@ paths:
       operationId: dismissHandoff
       tags: [handoffs]
       summary: Remove an accepted handoff from the receiver's briefing (R35.8)
+      description: 'A view mark of the receiver only: sets dismissed_at, changes no version and appends no journal
+        entry, like markInboxDone (events.md). Dismissing it again changes nothing. A handoff that is not accepted
+        answers 409 transition-not-allowed.'
       parameters:
       - {$ref: '#/components/parameters/P_handoffId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -6882,11 +6925,17 @@ paths:
       operationId: answerRequest
       tags: [requests]
       summary: 'Answer a request (an approval request only by its person: R37.7)'
-      description: 'An approval request of a run step (subject step:<stp_ id>, D115) is answered here or with
-        baton_answer: approve true records the step approval exactly as approveStep does, against the evidence named in
-        the answer, with text as its note; approve false records a rejected approval and needs text as the reason. The
-        approver may not be the step''s assignee or the producing member (R33.6, 409 self-approval). Once the step has
-        the approvals it needs, or leaves running, baton withdraws the other open approval requests of the step.'
+      description: 'text is required except when approving an approval request. An approval request of a run step
+        (subject step:<stp_ id>, D115) is answered here or with the MCP tool baton_step_approve: approve true records
+        the step approval exactly as approveStep does, against the evidence named in the answer (checks, or the
+        results of a step that requires no check, D124), with text as its optional note; approve false records a
+        rejected approval and needs text as the reason, 10 to 2,000 characters (422 reason-required), and closes the
+        step with the outcome its definition gives a rejection (R37.10). The answer counts as the approver''s from the
+        console, or from the approver''s own chat or Cowork session through baton_step_approve, which the host
+        confirms (D122, ADR 0043); from any other caller, a coding session local or cloud included, 409
+        session-not-eligible and nothing changes. A producer of what the step approves answers 409 self-approval
+        (R33.6). A withdrawn request (the step has its approvals or left running, or the approver lost the role)
+        answers 409 transition-not-allowed and changes nothing.'
       parameters:
       - {$ref: '#/components/parameters/P_requestId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
@@ -6917,7 +6966,7 @@ paths:
       x-baton-authorization:
         scopes: [inbox]
         roles: the addressee
-      x-baton-problems: [transition-not-allowed]
+      x-baton-problems: [transition-not-allowed, self-approval, session-not-eligible, reason-required]
   /v1/requests/{requestId}:decline:
     post:
       operationId: declineRequest
@@ -7502,6 +7551,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: read-only, why: 'Recall marks are kept once per session and lesson'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [read]
         roles: any member who may see the resource
@@ -7749,6 +7802,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: read-only, why: 'Verifies and records only its outcome'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: ['journal:read']
         roles: any member who may see the resource
@@ -8521,7 +8578,10 @@ paths:
         rules (64 KiB, depth 32, local or registry $ref only, safe patterns), assigns the next version and stores its
         RFC 8785 digest. A published version never changes. Only kinds item-type, playbook, result-kind, check-kind,
         evidence-kind and capability are published here, in namespace org; item types are usually changed through
-        updateItemType. A playbook may add requirements to the item template''s, never remove them.'
+        updateItemType. A playbook may add requirements to the item template''s, never remove them. Organization
+        definitions need the admin scope, a fresh sign-in or an admin token (D116); a project playbook is published by
+        a maintainer of the project from the console session only, with a sign-in under 15 minutes old (403
+        recent-sign-in-required otherwise), never with a token an agent holds (D128, ADR 0043).'
       parameters:
       - {$ref: '#/components/parameters/P_schemaKind'}
       - {$ref: '#/components/parameters/P_schemaName'}
@@ -8553,7 +8613,7 @@ paths:
       - batonToken: []
       x-baton-authorization:
         scopes: [read]
-        roles: an admin with the admin scope; a maintainer of the project, with the work scope, for a project playbook
+        roles: an admin with the admin scope; for a project playbook, a maintainer of the project in the console
     get:
       operationId: listSchemaVersions
       tags: [schemas]
@@ -8639,8 +8699,10 @@ paths:
       description: 'New writes naming the withdrawn version answer 422 schema-withdrawn with fixed_by; records written
         under it stay valid and readable under it. Nothing is deleted. Runs pinned to a withdrawn playbook version keep
         running on it, their steps start, close and are approved as pinned (D114); only new starts are refused. Items
-        on a withdrawn template version keep it until moveItemTemplate. listRuns?playbook= and listItems?template=
-        count what stays on the version (ADR 0042).'
+        on a withdrawn template version keep it until moveItemTemplate, and their changes are validated under it
+        (D120). listRuns?playbook= and listItems?template= count what stays on the version (ADR 0042). Who may withdraw
+        is who may publish: the admin scope for organization definitions, a maintainer of the project in the console
+        with a sign-in under 15 minutes old for a project playbook (D128, ADR 0043).'
       parameters:
       - {$ref: '#/components/parameters/P_schemaKind'}
       - {$ref: '#/components/parameters/P_schemaName'}
@@ -8672,7 +8734,7 @@ paths:
       - batonToken: []
       x-baton-authorization:
         scopes: [read]
-        roles: an admin with the admin scope; a maintainer of the project, with the work scope, for a project playbook
+        roles: an admin with the admin scope; for a project playbook, a maintainer of the project in the console
   /v1/schemas:validate:
     post:
       operationId: validateAgainstSchema
@@ -8697,6 +8759,10 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-idempotency: {by: read-only, why: Validates and writes nothing}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [read]
         roles: any authenticated client
@@ -9031,6 +9097,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
         roles: the step's assignee or the run's owner
@@ -9095,6 +9165,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
         roles: a live session of the step's assignee in the run's project
@@ -9162,6 +9236,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [ledger]
         roles: the session
@@ -9265,6 +9343,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [ledger]
         roles: contributor
@@ -9360,6 +9442,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
         roles: contributor
@@ -9380,6 +9466,10 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
         roles: contributor
@@ -9445,6 +9535,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: [work]
         roles: contributor
@@ -9513,6 +9607,10 @@ paths:
         '422': {$ref: '#/components/responses/Unprocessable'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
+      security:
+      - batonToken: []
+      - consoleSession: []
+        consoleCsrf: []
       x-baton-authorization:
         scopes: ['journal:read']
         roles: admin or auditor
@@ -9956,7 +10054,8 @@ components:
       description: 'A state conflict: claim-conflict (with conflicts), claim-no-longer-held, transition-not-allowed (with
         allowed_transitions), item-locked, already-accepted, queue-full, dependency-cycle, children-open (done or cancel
         while child items are open, with children), carried-elsewhere, session-not-eligible (the session named to receive
-        handoff claims is not a live session of the accepting member in the handoff''s project), selection-changed (with
+        handoff claims is not a live session of the accepting member in the handoff''s project, or a step approval is
+        answered from a session that is not the approver''s chat or Cowork session), selection-changed (with
         current_count: the lessons a bulk confirmation selects changed since they were counted)'
       content:
         application/problem+json:
@@ -10206,8 +10305,9 @@ components:
           type: array
           items:
             type: string
-            pattern: ^chk_[0-9a-hjkmnp-tv-z]{26}$
+            pattern: ^(chk|res)_[0-9a-hjkmnp-tv-z]{26}$
             examples: [chk_01jfb0q4z6x8n2m4k6h8g0f2d4]
+          description: Checks, or for a run step that requires no check the results it produced (D124)
         reason:
           anyOf:
           - {$ref: '#/components/schemas/AuthoredText'}
@@ -10224,9 +10324,12 @@ components:
           type: array
           items:
             type: string
-            pattern: ^chk_[0-9a-hjkmnp-tv-z]{26}$
+            pattern: ^(chk|res)_[0-9a-hjkmnp-tv-z]{26}$
             examples: [chk_01jfb0q4z6x8n2m4k6h8g0f2d4]
           maxItems: 50
+          description: 'The checks the approval relies on; for a run step that requires no check, the results the step
+            produced instead (D124). One kind per approval: checks, or results only where the step requires no check
+            (422 validation otherwise)'
         reason: {type: string, minLength: 0, maxLength: 2000}
         covers_version: {type: integer, minimum: 1}
         session:
@@ -11902,7 +12005,10 @@ components:
         else the latest chat or Cowork session (D93, ADR 0040); with no target the claims park
         for the member (lease_class parked, shown to others as reserved for them) until their next coding session in that
         project adopts them with new tokens, or they lapse after the policy''s maximum hold and the next waiter is
-        granted (D65, docs/architecture/claims.md P10 and P16). Work item locks always go to the member.'
+        granted (D65, docs/architecture/claims.md P10 and P16). Work item locks always go to the member. A handed-off
+        run goes to the session that got the session-bound claims (run.carried with via handoff); when the accept gave
+        no session, as when every claim parked, the run has no session (to_session null) until the receiver''s next
+        session carries it with carryRun (via session).'
     HandoffContext:
       type: object
       properties:
@@ -13291,6 +13397,13 @@ components:
               description: 'Until when admin operations are allowed without a new sign-in: signed_in_at plus 15 minutes for a
                 console admin, the token''s end for an admin token, null for everyone else (ADR 0024); the console asks for
                 step-up sign-in before a privileged dialog when it has passed'
+            recent_sign_in_until:
+              type: [string, 'null']
+              format: date-time
+              description: 'Console only: signed_in_at plus 15 minutes, for every member, null for tokens. Until then a
+                write that needs a recent sign-in but not the admin role is allowed, such as a maintainer''s
+                putProjectPolicy (D119, ADR 0043); the console asks for step-up sign-in before such a dialog when it has
+                passed'
           required: [kind, scopes]
           additionalProperties: false
         csrf_token:
@@ -14785,7 +14898,10 @@ components:
         subject:
           type: [string, 'null']
           description: 'What the request is about, <kind>:<id>; step:<stp_ id> for a run step''s approval request (D115)'
-        from: {$ref: '#/components/schemas/Attribution'}
+        from:
+          $ref: '#/components/schemas/Attribution'
+          description: 'Who asked; for a request baton opens itself (a run step''s approval request), the run''s owner as
+            member, with trust system'
         to:
           type: object
           properties:
@@ -14831,15 +14947,24 @@ components:
     RequestAnswer:
       type: object
       properties:
-        text: {type: string, minLength: 1, maxLength: 10000}
+        text:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: 'The answer. Required for a question, a review or a handoff request (422 validation without it);
+            for an approval request optional when approving (the note), and required as the reason when rejecting: 10
+            to 2,000 characters for a run step (422 reason-required, R37.10)'
         approve: {type: boolean}
         evidence:
           type: array
           items:
             type: string
-            pattern: ^chk_[0-9a-hjkmnp-tv-z]{26}$
+            pattern: ^(chk|res)_[0-9a-hjkmnp-tv-z]{26}$
             examples: [chk_01jfb0q4z6x8n2m4k6h8g0f2d4]
-      required: [text]
+          maxItems: 50
+          uniqueItems: true
+          description: For an approval request, as ApprovalCreate.evidence (checks; results for a step that requires no
+            check, D124)
       additionalProperties: false
     RequestCreate:
       type: object
@@ -16221,7 +16346,13 @@ components:
               detail: {type: string}
             required: [type, detail]
             additionalProperties: false
-          description: What the step still needs to start or close, in the playbook's order (R49.3, R49.4)
+          description: 'What the step still needs to start or close, in the playbook''s order (R49.3, R49.4). An approval
+            no member can give now reads type approval with the role that may give it and that no member can (D121)'
+        marks:
+          type: array
+          items: {$ref: '#/components/schemas/ResultMark'}
+          description: 'The marks of the results the step uses and produced (input_changed, source_changed,
+            source_missing), computed at read time, which an approver reads before approving (R37.9, R44.4, R44.5)'
         last_checkpoint:
           anyOf:
           - {$ref: '#/components/schemas/StepCheckpoint'}

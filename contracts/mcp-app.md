@@ -24,7 +24,8 @@ Implementers: Frontend engineer (Trinity) builds it (`mcp-app` step); AI enginee
    and the options.
 3. Handoffs waiting for the reader, with their context sections.
 4. Step approvals waiting for the reader (D115, D117): one line each in Needs you, linking to the console's inbox;
-   the board has no Approve button, and an agent approves with `baton_answer`.
+   the board has no Approve button, and a chat agent approves with `baton_step_approve`, which the host confirms
+   (ADR 0043).
 5. The time of the last update; "paused" while the host hides the frame (D29).
 
 ## Data flow
@@ -78,6 +79,10 @@ visibility changes); an axe scan of the rendered states; a size check; and the r
 and ChatGPT (R38.16).
 
 ## Changelog
+
+### 2026-12-21: approvals through a confirmed tool
+
+- **Changed:** a chat agent approves a step with `baton_step_approve`, not `baton_answer` (ADR 0043).
 
 ### 2026-12-21: step approvals on the board
 

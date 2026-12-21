@@ -215,7 +215,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | `team.created`, `team.renamed`, `team.archived` | team | `name?: str` | `createTeam`, `updateTeam` |
 | `team.member_added`, `team.member_removed`, `team.role_changed` | team | `member: uuid`, `role?: lead\|member` | `addTeamMember`, `removeTeamMember` |
 | `member.invited` | invitation | `org_role: str`, `team?: uuid` (no email) | `createInvitation` |
-| `member.joined` | member | `via: invitation\|group\|bootstrap` | `/auth/callback` |
+| `member.joined` | member | `via: invitation\|group\|bootstrap\|import` (`import`: a placeholder member for an imported identity, trust `imported`; the `user@machine` string never in a payload, G-2) | `/auth/callback`, the devkit importer |
 | `member.role_changed` | member | `org_role: admin\|auditor\|member` | `updateMember` |
 | `member.profile_changed` | member | `changed: [display_name\|time_zone]` (field names; the values are personal data and stay out) | `updateMember`, `updateMe` |
 | `member.deactivated` | member | `successor: uuid`, `handoff: uuid` | `deactivateMember` |
@@ -320,7 +320,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `run.started` | run | `mode: auto\|guided`, `estimate_minutes?: int`, `steps: int`, `calibration_ratio_permille?: int`, `playbook?: str` (registry ref), `playbook_digest?: str`, `item?: uuid`, `unassigned_steps?: [str]`, `after` | `startRun`, `startPlaybookRun` |
 | `run.state_changed` | run | `from: str`, `to: str`, `reason?: str` | `system`, `endRun`, `carryRun` |
 | `run.ended` | run | `outcome: done`, `forced: bool`, `active_minutes_x10: int`, `estimate_minutes?: int` | `endRun` |
-| `run.carried` | run | `to_session: uuid`, `via: session\|handoff` | `carryRun`, `acceptHandoff` |
+| `run.carried` | run | `to_session: uuid\|null`, `via: session\|handoff` (`null` only with `handoff`: the accept gave no session, as when every claim parked; the receiver's next session carries the run with `carryRun`, `via: session`) | `carryRun`, `acceptHandoff` |
 | `run.note_posted` | run | — (text in `texts`) | `postRunNote` |
 | `step.added` | step | `run: uuid`, `number: int`, `kind_of_work?: str`, `estimate_minutes?: int`, `depends_on: [int]` | `addSteps` |
 | `step.changed` | step | `changed: [str]`, `assignee?: uuid` | `updateStep` |
@@ -364,7 +364,7 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | `check.recorded` | check | `result: uuid`, `kind: str`, `kind_ref: str`, `command: str` (safe words, or the kind key), `outcome: passed\|partial\|failed`, `output_sha256?: str`, `independent: bool`, `citations?: [{citation: uuid, outcome: unchanged\|changed\|gone\|unreachable, observed_sha256?: str}]` (fact checks; the observed passage is never stored) | `recordCheck`, `baton_citation_check` |
 | `finding.recorded` | result | `confidence?: str`, `topic?: str`, `citations: [{citation: uuid, ordinal: int, target_key: str, quote_sha256: str, retrieved_at: time (client), archive_url?: str}]` (statement and quotes in `texts`, D89; the hash only here) | `recordFinding`, `baton_finding_record` |
 | `result.verification_changed` | result | `from: str`, `to: str`, `check?: uuid` | `recordCheck` |
-| `approval.recorded` | approval | `target_kind: str`, `target: uuid`, `verdict: approved\|rejected`, `covers_version?: int`, `evidence: [uuid]`, `self_approved_single_member: bool` | `approveResult`, `rejectResult`, `approveStep`, `approvePlan` |
+| `approval.recorded` | approval | `target_kind: str`, `target: uuid`, `verdict: approved\|rejected`, `covers_version?: int`, `evidence: [uuid]`, `evidence_kind?: check\|result` (`null` reads as `check`; `result` for a step that requires no check, approved against the results it produced, D124), `self_approved_single_member: bool` | `approveResult`, `rejectResult`, `approveStep`, `approvePlan` |
 | `trace.linked` | the edge's from-node | `relation: str`, `to_type: str`, `to_id: str` (only for explicit links; implicit edges ride on the fact's own entry) | `createTraceLink` |
 | `accounting.interval_closed` | session | not journaled: intervals are derived state (listed here so nobody adds it) | — |
 
@@ -374,11 +374,19 @@ Work items, plans, decisions and lessons scoped to an initiative go to the initi
 | --- | --- | --- | --- |
 | `handoff.proposed` | handoff | `receiver_kind: str`, `receiver: uuid`, `claims: [uuid]`, `items: [uuid]`, `runs: [uuid]`, `expires_at: time` (context in `texts`) | `createHandoff` |
 | `handoff.acknowledged` | handoff | `by: uuid` | `acknowledgeHandoff`, briefing shown |
-| `handoff.accepted` | handoff | `by: uuid`, `session?: uuid` (the session that got the claims; `null` when they parked), `new_claims: [uuid]`, `parked_claims?: [uuid]`, `parked_until?: time` | `acceptHandoff` |
+| `handoff.accepted` | handoff | `by: uuid`, `session?: uuid` (the session that got the session-bound claims; `null` when every claim parked, set with `parked_claims` when a split accept parked the git path claims), `new_claims: [uuid]`, `parked_claims?: [uuid]`, `parked_until?: time` | `acceptHandoff` |
 | `handoff.claims_adopted` | handoff | `session: uuid`, `claims: [uuid]` (the parked claims), `new_claims: [uuid]` | session start and return from stale (P16) |
 | `handoff.declined`, `handoff.withdrawn`, `handoff.expired` | handoff | `returned_claims: [uuid]`, `released_claims: [uuid]` | `declineHandoff`, `withdrawHandoff`, `system` |
-| `request.sent` | request | `kind: question\|review\|approval\|handoff`, `to_kind: member\|team\|agent`, `to: uuid`, `subject_ref?: str`, `due_at: time` | `createRequest`, `baton_ask` |
-| `request.answered`, `request.declined`, `request.withdrawn`, `request.expired` | request | `by?: uuid` | `answerRequest`, `declineRequest`, `withdrawRequest`, `system` |
+| `request.sent` | request | `kind: question\|review\|approval\|handoff`, `to_kind: member\|team\|agent`, `to: uuid`, `subject_ref?: str`, `due_at: time` | `createRequest`, `baton_ask`, `system` (step approval requests, D115) |
+| `request.answered`, `request.declined`, `request.withdrawn`, `request.expired` | request | `by?: uuid`, `reason?: step_approved\|step_left_running\|approver_ineligible` (set only when `system` withdraws a step approval request: the step has its approvals or left running, or the approver no longer holds the role; step approval requests never expire while the step runs, D123) | `answerRequest`, `declineRequest`, `withdrawRequest`, `system` |
+
+### View marks
+
+View marks are not journaled. Two writes change only what their own member sees, and append no entry: an
+inbox item marked done (`markInboxDone`, `inbox_items.done_at`) and an accepted handoff dismissed from the receiver's
+briefing (`dismissHandoff`, `handoffs.dismissed_at`, the receiver only). Neither changes a record's version, and
+`dismissed_at` is excluded from the handoff's history ([data-model.md](../docs/architecture/data-model.md#journal-positions-and-history-tables)),
+like other volatile columns. Listed here so nobody adds an entry type for them.
 
 ### Knowledge
 
@@ -447,6 +455,19 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-21: contract gaps, second pass
+
+Changes of version 1 payloads made before any entry exists, like those of the threat model review
+([ADR 0043](../docs/adr/0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md)):
+
+- **Changed:** `run.carried.to_session` is `null` when an accept gave the run no session (every claim parked); the
+  receiver's next session carries it with `carryRun`. `handoff.accepted.session` is set with `parked_claims` on a
+  split accept.
+- **Added:** `member.joined.via` value `import` (the devkit importer's placeholder members, the Security engineer);
+  `approval.recorded.evidence_kind` (`result` for a step approved against its results, D124);
+  `request.withdrawn.reason` for the step approval requests baton withdraws (D123, OQ-83).
+- **Added:** [view marks](#view-marks) are not journaled: `markInboxDone` and `dismissHandoff`.
 
 ### 2026-12-21: contract gaps from the builders
 

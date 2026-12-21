@@ -1811,6 +1811,7 @@ class MePrincipal(TypedDict):
     session_expires_at: NotRequired[str | None]
     session_idle_expires_at: NotRequired[str | None]
     admin_until: NotRequired[str | None]
+    recent_sign_in_until: NotRequired[str | None]
 
 
 class Me(TypedDict):
@@ -2657,7 +2658,7 @@ Request = TypedDict(
 
 
 class RequestAnswer(TypedDict):
-    text: str
+    text: NotRequired[str]
     approve: NotRequired[bool]
     evidence: NotRequired[list[str]]
 
@@ -3409,6 +3410,7 @@ class Step(TypedDict):
     outcome: NotRequired[str | None]
     optional: NotRequired[bool]
     needs: NotRequired[list[StepNeedsItem]]
+    marks: NotRequired[list[ResultMark]]
     last_checkpoint: NotRequired[StepCheckpoint | None]
     approvals: NotRequired[list[Approval]]
     results: NotRequired[list[str]]

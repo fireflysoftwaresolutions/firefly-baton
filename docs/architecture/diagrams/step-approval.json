@@ -2,7 +2,7 @@
  "kind": "sequence",
  "name": "step-approval",
  "title": "Run step · approval from the inbox or a chat",
- "desc": "When a running step has everything it needs except its approvals, baton opens an approval request to each member who may approve it. The approver answers it in the console inbox or through baton_answer in a chat, against named checks; baton records the step's approval and withdraws the other open requests of the step.",
+ "desc": "When a running step has everything it needs except its approvals, baton opens an approval request to each member who may approve it, never a producer of what it approves. The approver answers in the console inbox, or in a chat through baton_step_approve, which the host confirms, against the step's checks or results; the last approval closes the step and baton withdraws the step's other open requests.",
  "participants": [
   {
    "id": "agent",
@@ -16,7 +16,7 @@
   {
    "id": "lead",
    "label": "Approver",
-   "sub": "inbox or chat"
+   "sub": "inbox or confirmed chat tool"
   }
  ],
  "messages": [
@@ -39,18 +39,18 @@
   {
    "from": "lead",
    "to": "baton",
-   "label": "answer: approve, evidence chk_…",
+   "label": "approve: checks or results",
    "style": "primary"
   },
   {
    "from": "baton",
    "to": "baton",
-   "label": "approval recorded, others withdrawn"
+   "label": "step closes, others withdrawn"
   },
   {
    "from": "baton",
    "to": "agent",
-   "label": "step may close",
+   "label": "step approved, run goes on",
    "style": "return"
   }
  ]

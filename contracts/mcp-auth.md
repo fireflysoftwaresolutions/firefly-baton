@@ -57,7 +57,7 @@ pyfly's transport emits a bare `Bearer` challenge; baton's middleware in front o
 | `baton.work` | `work`, `plans` | `baton_task_*`, `baton_status_post`, `baton_lesson_record`, `baton_playbook_start`, `baton_step`, `baton_corpus_add`, `baton_agent_set` |
 | `baton.ledger` | `ledger` | `baton_activity_*`, `baton_result_*`, `baton_finding_record`, `baton_citation_check` |
 | `baton.handoffs` | `handoffs` | `baton_handoff`, `baton_handoff_respond` |
-| `baton.inbox` | `inbox` | `baton_ask`, `baton_answer`, `baton_request_handoff` |
+| `baton.inbox` | `inbox` | `baton_ask`, `baton_answer`, `baton_step_approve`, `baton_request_handoff` |
 
 Connectors request every scope by default (the person consents once). Effective rights are still the member's
 organization and project roles (R17.5).
@@ -178,6 +178,10 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-21: step approvals the host confirms
+
+- **Added:** `baton_step_approve` under `baton.inbox` (ADR 0043).
 
 ### 2026-12-21: contract gaps from the builders
 

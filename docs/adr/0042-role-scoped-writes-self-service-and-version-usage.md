@@ -9,6 +9,8 @@
 - **Amends:** [ADR 0024](0024-agent-held-tokens-and-step-up.md) (which writes need the admin scope),
   [ADR 0033](0033-schema-registry-and-versioned-definitions.md) (withdrawn versions),
   [ADR 0034](0034-playbooks-and-procedures.md) (approvals of steps)
+- **Amended by:** [ADR 0043](0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md) (decision 1's
+  `putProjectPolicy` and project playbooks, decision 8's `updateAgent` scope, decision 10's approvers and chat path)
 
 ## Context
 
@@ -49,9 +51,9 @@ change: the step-up rule, the journal's content rules (no personal data in paylo
      `transition-not-allowed`). A lead may promote, demote and remove members, themself included.
    - `publishSchemaVersion`, `withdrawSchemaVersion`: scopes `[read]`; organization definitions need the admin scope
      (a step-up, as the Security engineer decided for definitions that affect everyone's new items); a project
-     playbook needs a maintainer of the project with the `work` scope.
-   - `putProjectPolicy` keeps `[admin]` with roles `maintainer` in this revision: who may change a project's policy
-     is the tech lead's decision (below).
+     playbook needs a maintainer of the project, in the console session since ADR 0043 (no token an agent holds).
+   - `putProjectPolicy`: scopes `[read]`; an admin with the admin scope, or a maintainer of the project in the
+     console session with a sign-in under 15 minutes (D119, [ADR 0043](0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md)).
 2. **Self-service profile through its own operation.** `PATCH /v1/me` (`updateMe`) is console only, scopes `[read]`,
    with the body `MeUpdate` (`display_name`, `time_zone`, `additionalProperties: false`), `If-Match` on the member's
    version, and the answer `Me`. `updateMember` stays admin only and drops its self clause. Both journal
@@ -82,10 +84,12 @@ change: the step-up rule, the journal's content rules (no personal data in paylo
    with `fixed_by`; a start without a version takes the latest version that is not withdrawn.
 10. **D115: step approval requests.** When every exit criterion of a running step is met except `approvals_given`,
     baton opens one request of kind `approval`, subject `step:<stp_ id>`, to each member who may approve it (the
-    role its approvals name on the run's project; never the step's assignee or the producing member). Its inbox item
-    is kind `approval` with the actions open, approve, and reject. `answerRequest`, and `baton_answer` with the new
-    `evidence` input, record the same approval as `approveStep` (approve false records a rejected approval and
-    needs a reason). Once the step has its approvals, or leaves running, baton withdraws the step's other open
+    role its approvals name on the run's project, or the run's starter for `requester`; never a member on whose
+    behalf the results or checks the step approves were produced, nor their producing session, R33.6; the step's own
+    assignee may approve it, D127). Its inbox item is kind `approval` with the actions open, approve, and reject.
+    `answerRequest`, and in a chat the destructive tool `baton_step_approve` (ADR 0043, which replaced
+    `baton_answer` for this), record the same approval as `approveStep` (approve false records a rejected approval
+    and needs a reason). Once the step has its approvals, or leaves running, baton withdraws the step's other open
     requests. The MCP App lists them through `baton_inbox` (`kind: approval`), with a link to the console's inbox
     and no Approve button (D117).
 11. **Connector claims are carried like any claim.** The `claims` check no longer refuses `carried_by_handoff_id` on a
@@ -97,7 +101,7 @@ change: the step-up rule, the journal's content rules (no personal data in paylo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../architecture/diagrams/step-approval-dark.svg">
-  <img src="../architecture/diagrams/step-approval-light.svg" alt="When a running step has everything it needs except its approvals, baton opens an approval request to each member who may approve it. The approver answers it in the console inbox or through baton_answer in a chat, against named checks; baton records the step's approval and withdraws the other open requests of the step." width="100%">
+  <img src="../architecture/diagrams/step-approval-light.svg" alt="When a running step has everything it needs except its approvals, baton opens an approval request to each member who may approve it. The approver answers in the console inbox, or in a chat through baton_step_approve, which the host confirms, against the step's checks or results; the last approval closes the step and baton withdraws the step's other open requests." width="100%">
 </picture>
 
 ## Options considered
@@ -141,7 +145,7 @@ Modeled with the Security engineer (2026-12-21); no objection to any item.
 | Discovery documents | Elevation through a broad filter exemption | The public list names the two paths exactly |
 | `baton_agent_set` | Tampering: an agent gives another agent capabilities to receive steps | The calling agent only; `baton.work` scope; journaled `agent.capabilities_changed` |
 | `baton_corpus_add` | Tampering: spam entries in a corpus | Contributors of the project only, as `addCorpusEntry`; baton fetches nothing |
-| Step approval requests, `baton_answer` | Elevation: self-approval through a chat | The assignee and the producing member never receive a request and cannot answer one (R33.6, 409 `self-approval`) |
+| Step approval requests, `baton_answer` | Elevation: self-approval through a chat | The producers of what the step approves never receive a request and cannot answer one (R33.6, 409 `self-approval`; the assignee may since D127); a chat approves only through the host-confirmed `baton_step_approve` (ADR 0043) |
 
 ## Consequences
 
@@ -151,6 +155,5 @@ Modeled with the Security engineer (2026-12-21); no objection to any item.
 - The contract test's expressions change for the operations whose scopes changed; their controllers follow.
 - A step that needs approvals reaches its approvers' inboxes and chats; an approver with many maintainers on a
   project sees requests that other maintainers may answer first, which baton then withdraws.
-- To revisit: `putProjectPolicy`'s scope (a maintainer of the project with a write scope fits the record better than
-  `admin`), and the explicit `consoleCsrf` security on the mutating operations that inherit the top-level security
-  (the CSRF filter already checks every mutating call).
+- Revisited in [ADR 0043](0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md): `putProjectPolicy`'s
+  scope (D119) and the explicit `consoleCsrf` security on every mutating operation.

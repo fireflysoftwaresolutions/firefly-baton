@@ -1775,7 +1775,7 @@
   {
    "name": "baton_answer",
    "title": "Answer a request or decision",
-   "description": "Answers a request addressed to you or takes a decision; an approval or a guided decision addressed to a person can be answered only by that person (R37.7). For a run step's approval request (subject step:<stp_ id>), approve true approves the step against the checks named in evidence; approve false rejects it, with text as the reason (D115).",
+   "description": "Answers a request addressed to you or takes a decision; an approval or a guided decision addressed to a person can be answered only by that person (R37.7). A run step's approval request (subject step:<stp_ id>) is answered with baton_step_approve, which your host confirms; here it answers confirmation-required and changes nothing (ADR 0043).",
    "annotations": {
     "title": "Answer a request or decision",
     "readOnlyHint": false,
@@ -1806,7 +1806,8 @@
      "text": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 10000
+      "maxLength": 10000,
+      "description": "The answer; optional only when approving"
      },
      "approve": {
       "type": "boolean"
@@ -1817,12 +1818,12 @@
       "uniqueItems": true,
       "items": {
        "type": "string",
-       "pattern": "^chk_[0-9a-hjkmnp-tv-z]{26}$",
+       "pattern": "^(chk|res)_[0-9a-hjkmnp-tv-z]{26}$",
        "examples": [
         "chk_01jfb0q4z6x8n2m4k6h8g0f2d4"
        ]
       },
-      "description": "The checks the approval is given against (RequestAnswer.evidence)"
+      "description": "The checks an approval is given against (RequestAnswer.evidence); a run step's approval goes through baton_step_approve"
      },
      "chosen": {
       "type": "string",
@@ -1864,6 +1865,84 @@
     ],
     "budget": {
      "text_chars": 6000
+    }
+   }
+  },
+  {
+   "name": "baton_step_approve",
+   "title": "Approve or reject a run step",
+   "description": "Answers a run step's approval request addressed to you (subject step:<stp_ id>, from baton_inbox kind approval): approve true approves the step against evidence, the checks it relies on, or the results the step produced when it requires no check; approve false rejects it with text as the reason (10 to 2,000 characters). Read the step with baton_run first: its marks, results and approvals. Counts as your own answer only from your chat or Cowork session; a coding session answers session-not-eligible (R37.11, D122).",
+   "annotations": {
+    "title": "Approve or reject a run step",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "session": {
+      "$ref": "#/$defs/SessionHandle"
+     },
+     "request": {
+      "type": "string",
+      "pattern": "^req_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "req_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ],
+      "description": "The step approval request"
+     },
+     "approve": {
+      "type": "boolean"
+     },
+     "evidence": {
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+       "type": "string",
+       "pattern": "^(chk|res)_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "chk_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "description": "The checks the approval relies on; the step's results when it requires no check (D124)"
+     },
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000,
+      "description": "A note when approving; the reason when rejecting, at least 10 characters"
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "request",
+     "approve"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Request"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "answerRequest"
+    ],
+    "requirements": [
+     "R37.9",
+     "R37.10",
+     "R37.11"
+    ],
+    "scopes": [
+     "inbox"
+    ],
+    "budget": {
+     "text_chars": 2000
     }
    }
   },
@@ -3559,11 +3638,12 @@
      "type": "array",
      "items": {
       "type": "string",
-      "pattern": "^chk_[0-9a-hjkmnp-tv-z]{26}$",
+      "pattern": "^(chk|res)_[0-9a-hjkmnp-tv-z]{26}$",
       "examples": [
        "chk_01jfb0q4z6x8n2m4k6h8g0f2d4"
       ]
-     }
+     },
+     "description": "Checks, or for a run step that requires no check the results it produced (D124)"
     },
     "reason": {
      "anyOf": [
@@ -6188,10 +6268,12 @@
      "type": [
       "string",
       "null"
-     ]
+     ],
+     "description": "What the request is about, <kind>:<id>; step:<stp_ id> for a run step's approval request (D115)"
     },
     "from": {
-     "$ref": "#/$defs/Attribution"
+     "$ref": "#/$defs/Attribution",
+     "description": "Who asked; for a request baton opens itself (a run step's approval request), the run's owner as member, with trust system"
     },
     "to": {
      "type": "object",
@@ -9117,7 +9199,14 @@
       ],
       "additionalProperties": false
      },
-     "description": "What the step still needs to start or close, in the playbook's order (R49.3, R49.4)"
+     "description": "What the step still needs to start or close, in the playbook's order (R49.3, R49.4). An approval no member can give now reads type approval with the role that may give it and that no member can (D121)"
+    },
+    "marks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ResultMark"
+     },
+     "description": "The marks of the results the step uses and produced (input_changed, source_changed, source_missing), computed at read time, which an approver reads before approving (R37.9, R44.4, R44.5)"
     },
     "last_checkpoint": {
      "anyOf": [

@@ -124,10 +124,12 @@ _Avoid_: artifact, output
 **Check**: The evidence behind a **Result**: command safe words, outcome, output digest.
 _Avoid_: test (a check may be any command)
 
-**Approval**: A verdict by someone other than the producer, against named **Checks**.
+**Approval**: A verdict by someone other than the producer, against named **Checks**, or against the results of a
+run step that requires no check.
 
 **Step approval request**: The approval **Request** baton opens to each member who may approve a run step once
-everything else the step needs is met; answering it gives the step's **Approval**.
+everything else the step needs is met; answering it gives the step's **Approval**. Never sent to a producer of
+what the step approves; the step's own assignee may receive it.
 _Avoid_: approval task, review request (a review is another kind of request)
 
 **Trace edge**: A typed, immutable link between two nodes of the trace graph, named in W3C PROV terms where they fit.
@@ -138,6 +140,10 @@ _Avoid_: transfer (the claim's effect), delegation (an item's reassignment)
 **Request**: A message that asks someone for an answer, a review, an approval or a handoff.
 
 **Inbox item**: One member's entry for a **Request**, decision, mention, **Handoff** or notice.
+
+**View mark**: A change only its own member sees, such as an **Inbox item** marked done or an accepted **Handoff**
+dismissed from the briefing; it is not journaled and changes no version.
+_Avoid_: read state (in contracts), acknowledgment (a handoff's acknowledgment is journaled)
 
 ## Knowledge
 
@@ -235,6 +241,11 @@ _Avoid_: snapshot, history view
 so the state can be checked against it.
 
 ## Changelog
+
+### 2026-12-21: approvals and view marks
+
+- **Added:** **View mark**; **Approval** may name a step's results; **Step approval request** excludes the producers,
+  not the step's assignee (D124, D127, ADR 0043).
 
 ### 2026-12-21: multipurpose work and time
 

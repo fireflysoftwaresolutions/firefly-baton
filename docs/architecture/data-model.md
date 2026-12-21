@@ -49,7 +49,7 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
 
 - **Schemas.** `baton` holds every table, sequence, type and function; `extensions` holds `btree_gist`, `pg_trgm`
   and `unaccent`; `pyfly` holds the framework tables pyfly needs (`pyfly_mcp_sessions`,
-  `pyfly_mcp_session_admission`, and next release `pyfly_outbox_*`). pyfly's table builders take no schema, so the
+  `pyfly_mcp_session_admission`, and the four outbox tables of [The outbox](#the-outbox)). pyfly's table builders take no schema, so the
   tables land in the first schema of the search path that has them: Alembic creates them in `pyfly` (a
   `schema_translate_map` on the framework metadata), and the stores run with `create_table=False`. They hold no
   bearer token (session id, SHA-256 hashes of the owner and resource, client parameters), carry no `org_id` and
@@ -86,8 +86,8 @@ keys, indexes, row-level security, roles, functions and retention. Decisions beh
   the principal, in the same insert or update: `member_id`, `agent_id`, `device_id`, `device_label`, `session_id`,
   `lane_id`, `service_account_id`, `on_behalf_member_id` and `trust` (the journal's values), named with the record's
   prefix where it has several (`ran_by_…`, `approver_…`, `updated_by_…`, `created_by_…`, `answered_by_…`). This
-  applies to `requests` (from and answered by), `comments`, `note_sections`, `policies`, `plan_revisions`,
-  `approvals`, `checks`, `results`, `corpus_entries` and `document_aliases`; the DDL below shows the member and agent
+  applies to `requests` (from and answered by), `handoffs` (sender), `comments`, `note_sections`, `policies`,
+  `plan_revisions`, `approvals`, `checks`, `results`, `corpus_entries` and `document_aliases`; the DDL below shows the member and agent
   columns, and the migrations add the rest by this rule. A sessionless write (the console, a device CLI call, a
   service account, a connector) has no other place to answer trust and device from. Attribution columns are an
   exception to the foreign-key rule, like the journal's.
@@ -860,6 +860,8 @@ CREATE TABLE work_items (
   created_by_member_id uuid,
   updated_at          timestamptz NOT NULL DEFAULT now(),
   imported            boolean NOT NULL DEFAULT false,
+  priority_rank       smallint NOT NULL
+    GENERATED ALWAYS AS (CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END) STORED,   -- listItems' order
   version             integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
@@ -886,6 +888,12 @@ CREATE INDEX work_items_branch_ix ON work_items (org_id, project_id, linked_bran
   WHERE linked_branch IS NOT NULL AND state NOT IN ('done', 'canceled');
 CREATE INDEX work_items_parent_ix ON work_items (org_id, parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX work_items_initiative_ix ON work_items (org_id, initiative_id) WHERE initiative_id IS NOT NULL;
+-- a project's item counts (open, Now, done) from the index alone, and its lists filtered to closed items
+CREATE INDEX work_items_project_ix ON work_items (org_id, project_id, state, bucket)
+  WHERE project_id IS NOT NULL;
+-- listItems' default order (high priority first, then the latest update, then the id), read in index order
+CREATE INDEX work_items_rank_ix ON work_items (org_id, project_id, priority_rank, updated_at DESC, id)
+  WHERE project_id IS NOT NULL AND state NOT IN ('done', 'canceled');
 -- listItems?template= and ?type= with their total: the records written under a template version (ADR 0042)
 CREATE INDEX work_items_template_ix ON work_items (org_id, template_ref);
 CREATE INDEX work_items_type_ix ON work_items (org_id, type);
@@ -1453,18 +1461,31 @@ CREATE TABLE results (
   self_approved_single_member boolean NOT NULL DEFAULT false,
   recorded_at   timestamptz NOT NULL DEFAULT now(),
   version       integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  -- git object lookups as plain text: ->> is not leakproof, so no index on a details expression serves them
+  commit_sha    text COLLATE "C" GENERATED ALWAYS AS (CASE WHEN kind = 'commit' THEN details ->> 'sha' END) STORED,
+  file_path     text COLLATE "C" GENERATED ALWAYS AS (CASE WHEN kind = 'file' THEN details ->> 'path' END) STORED,
+  file_hash     text COLLATE "C" GENERATED ALWAYS AS (CASE WHEN kind = 'file' THEN details ->> 'content_hash' END) STORED,
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, project_id) REFERENCES projects (org_id, id),
   FOREIGN KEY (org_id, activity_id) REFERENCES activities (org_id, id),
   FOREIGN KEY (org_id, item_id) REFERENCES work_items (org_id, id),
   FOREIGN KEY (org_id, session_id) REFERENCES sessions (org_id, id),
-  FOREIGN KEY (org_id, kind_ref) REFERENCES schema_documents (org_id, ref)
+  FOREIGN KEY (org_id, kind_ref) REFERENCES schema_documents (org_id, ref),
+  -- superseding writes the old row first (it names its successor), then inserts the successor: checked at commit
+  CONSTRAINT results_superseded_by_result_id_fk FOREIGN KEY (org_id, superseded_by_result_id)
+    REFERENCES results (org_id, id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE UNIQUE INDEX results_natural_uq ON results (org_id, natural_key) WHERE state <> 'superseded';
 CREATE INDEX results_activity_ix ON results (org_id, activity_id) WHERE activity_id IS NOT NULL;
 CREATE INDEX results_item_ix ON results (org_id, item_id) WHERE item_id IS NOT NULL;
 CREATE INDEX results_project_ix ON results (org_id, project_id, recorded_at DESC);
 CREATE INDEX results_unattributed_ix ON results (org_id, project_id) WHERE session_id IS NULL;   -- coverage
+-- a walk from commit:<sha> or file:<blob hash>, a commit prefix (the C collation makes it a byte range), a path
+CREATE INDEX results_commit_ix ON results (org_id, commit_sha, recorded_at DESC) WHERE commit_sha IS NOT NULL;
+CREATE INDEX results_file_path_ix ON results (org_id, file_path, recorded_at DESC) WHERE file_path IS NOT NULL;
+CREATE INDEX results_file_hash_ix ON results (org_id, file_hash, recorded_at DESC) WHERE file_hash IS NOT NULL;
+-- a session's results in recording order (the pull request check lists its commits)
+CREATE INDEX results_session_ix ON results (org_id, session_id, recorded_at, id) WHERE session_id IS NOT NULL;
 
 CREATE TABLE checks (
   org_id        uuid NOT NULL,
@@ -1495,6 +1516,7 @@ CREATE TABLE approvals (
   verdict            text NOT NULL CHECK (verdict IN ('approved', 'rejected')),
   covers_version     integer,
   evidence_check_ids uuid[] NOT NULL DEFAULT '{}',
+  evidence_result_ids uuid[] NOT NULL DEFAULT '{}',   -- a run step that requires no check: the results it produced (D124)
   reason_text_id     uuid,
   approver_member_id uuid NOT NULL,
   approver_agent_id  uuid,
@@ -1503,7 +1525,8 @@ CREATE TABLE approvals (
   created_at         timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, approver_member_id) REFERENCES members (org_id, id),
-  CHECK (verdict = 'approved' OR reason_text_id IS NOT NULL)
+  CHECK (verdict = 'approved' OR reason_text_id IS NOT NULL),
+  CHECK (cardinality(evidence_check_ids) = 0 OR cardinality(evidence_result_ids) = 0)   -- one kind of evidence
 );
 CREATE INDEX approvals_target_ix ON approvals (org_id, target_kind, target_id, created_at DESC);
 
@@ -1525,6 +1548,8 @@ CREATE TABLE trace_edges (
 CREATE UNIQUE INDEX trace_edges_uq ON trace_edges (org_id, from_type, from_id, relation, to_type, to_id);
 CREATE INDEX trace_edges_from_ix ON trace_edges (org_id, from_type, from_id, created_at DESC);
 CREATE INDEX trace_edges_to_ix ON trace_edges (org_id, to_type, to_id, created_at DESC);
+-- the walk never follows a retracted edge: an organization's few retractions, read apart from every edge
+CREATE INDEX trace_edges_retracts_ix ON trace_edges (org_id, to_id) WHERE relation = 'baton:retracts';
 
 CREATE TABLE active_intervals (               -- R36.1; one row per active stretch of a session
   org_id        uuid NOT NULL,
@@ -1563,6 +1588,14 @@ CREATE TABLE handoffs (
   sender_session_id   uuid,
   sender_member_id    uuid NOT NULL,
   sender_team_id      uuid,
+  sender_agent_id     uuid,                   -- with the sender_ columns below, the sender's whole Attribution
+  sender_device_id    uuid,
+  sender_device_label text CHECK (sender_device_label IN ('web_console', 'connector', 'cloud', 'runner')),
+  sender_lane_id      uuid,
+  sender_service_account_id uuid,
+  sender_on_behalf_member_id uuid,
+  sender_trust        text CHECK (sender_trust IN ('system', 'device_hook', 'git_hook', 'device_cli', 'console', 'mcp_device',
+                                                   'mcp_connector', 'cloud_runner', 'cloud_reported', 'service', 'replayed', 'imported')),
   receiver_kind       text NOT NULL CHECK (receiver_kind IN ('session', 'member', 'next_session', 'agent', 'team')),
   receiver_session_id uuid,
   receiver_member_id  uuid,
@@ -1576,17 +1609,18 @@ CREATE TABLE handoffs (
   acknowledged_at     timestamptz,
   decided_at          timestamptz,
   decided_by_member_id uuid,
-  accepting_session_id uuid,                  -- the session that got the session-bound claims; null when they parked
+  accepting_session_id uuid,                  -- the session that got the session-bound claims; null when every claim parked
   claims_parked_until timestamptz,            -- set when the accept parked claims: the latest lapse (claims.md P10)
   decline_reason_text_id uuid,
-  dismissed_at        timestamptz,            -- receiver dismissed it from the briefing (R35.8)
+  dismissed_at        timestamptz,            -- receiver dismissed it from the briefing (R35.8): a view mark, not journaled
   created_at          timestamptz NOT NULL DEFAULT now(),
   version             integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, sender_member_id) REFERENCES members (org_id, id),
   CHECK ((state IN ('accepted', 'declined', 'expired', 'withdrawn')) = (decided_at IS NOT NULL)),
   CHECK (state <> 'declined' OR decline_reason_text_id IS NOT NULL),
-  CHECK (claims_parked_until IS NULL OR (state = 'accepted' AND accepting_session_id IS NULL))
+  CONSTRAINT handoffs_claims_parked_until_ck
+    CHECK (claims_parked_until IS NULL OR state = 'accepted')   -- a split accept also names a session (D96)
 );
 ALTER TABLE claims ADD CONSTRAINT claims_parked_handoff_fk
   FOREIGN KEY (org_id, parked_from_handoff_id) REFERENCES handoffs (org_id, id);   -- handoffs is defined after claims
@@ -1595,6 +1629,12 @@ CREATE INDEX handoffs_pending_team_ix ON handoffs (org_id, receiver_team_id) WHE
 CREATE INDEX handoffs_expiry_ix ON handoffs (expires_at) WHERE state IN ('proposed', 'acknowledged');
 CREATE INDEX handoffs_reminder_ix ON handoffs (next_reminder_at) WHERE state IN ('proposed', 'acknowledged');
 CREATE INDEX handoffs_accepted_ix ON handoffs (org_id, receiver_member_id, project_id, decided_at DESC) WHERE state = 'accepted' AND dismissed_at IS NULL;
+-- listHandoffs: newest first, as sent or received, in every state
+CREATE INDEX handoffs_sender_ix ON handoffs (org_id, sender_member_id, created_at DESC, id);
+CREATE INDEX handoffs_receiver_ix ON handoffs (org_id, receiver_member_id, created_at DESC, id)
+  WHERE receiver_member_id IS NOT NULL;
+CREATE INDEX handoffs_receiver_team_ix ON handoffs (org_id, receiver_team_id, created_at DESC, id)
+  WHERE receiver_team_id IS NOT NULL;
 
 CREATE TABLE handoff_items (
   org_id     uuid NOT NULL,
@@ -1626,12 +1666,17 @@ CREATE TABLE requests (
   answered_at     timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   version         integer NOT NULL DEFAULT 1 CHECK (version >= 1),
+  -- the one addressee (ids never repeat across kinds), so "received by any of these" is one = ANY on one index
+  addressee_id    uuid NOT NULL GENERATED ALWAYS AS (coalesce(to_member_id, to_team_id, to_agent_id)) STORED,
   PRIMARY KEY (org_id, id),
   FOREIGN KEY (org_id, from_member_id) REFERENCES members (org_id, id),
   CHECK (num_nonnulls(to_member_id, to_team_id, to_agent_id) = 1)
 );
 CREATE INDEX requests_open_due_ix ON requests (due_at) WHERE state = 'open';
 CREATE INDEX requests_to_member_ix ON requests (org_id, to_member_id) WHERE state = 'open';
+-- listRequests: what a member sent, and what it, its teams or its agents received, newest first
+CREATE INDEX requests_from_ix ON requests (org_id, from_member_id, created_at DESC, id);
+CREATE INDEX requests_addressee_ix ON requests (org_id, addressee_id, created_at DESC, id);
 
 CREATE TABLE inbox_items (
   org_id      uuid NOT NULL,
@@ -1651,6 +1696,7 @@ CREATE TABLE inbox_items (
 );
 CREATE INDEX inbox_items_open_ix ON inbox_items (org_id, member_id, created_at DESC) WHERE done_at IS NULL;
 CREATE INDEX inbox_items_group_ix ON inbox_items (org_id, group_key) WHERE group_key IS NOT NULL AND done_at IS NULL;
+CREATE INDEX inbox_items_member_ix ON inbox_items (org_id, member_id, created_at DESC, id);   -- listInbox, done or all
 ```
 
 ## Knowledge
@@ -1700,6 +1746,7 @@ CREATE TABLE lessons (
 );
 CREATE UNIQUE INDEX lessons_human_uq ON lessons (org_id, human_id);
 CREATE INDEX lessons_active_ix ON lessons (org_id, scope_kind, project_id) WHERE status IN ('open', 'dormant', 'prevented');
+CREATE INDEX lessons_created_ix ON lessons (org_id, created_at DESC, id);   -- listLessons, newest first
 -- no GIN indexes on the anchor arrays: recall matches in the replica cache, and array operators are not leakproof,
 -- so the tenant policy would keep such an index from being used
 
@@ -1978,8 +2025,9 @@ baton_search_documents(p_query text, p_projects uuid[], p_kinds text[], p_limit 
   -- WHERE d.org_id = nullif(current_setting('baton.org_id', true), '')::uuid
   --   AND d.tsv @@ websearch_to_tsquery('simple', baton_immutable_unaccent(p_query))
   --   AND (d.project_id = ANY (p_projects) OR d.project_id IS NULL) AND d.kind = ANY (p_kinds)
-  -- ORDER BY ts_rank_cd(...) DESC LIMIT least(p_limit, 100)
-  -- snippet = left(d.body, 200), computed in an outer query over the limited rows only
+  -- ORDER BY ts_rank_cd(...) DESC, d.kind, d.record_id LIMIT least(greatest(coalesce(p_limit, 20), 1), 100)
+  -- snippet = left(d.body, 200), computed in an outer query over the limited rows only, in the same order, so the
+  -- rows kept at the limit are always the same (SearchHit's x-baton-sort: rank, then kind and record id)
 baton_search_titles(p_fragment text, p_projects uuid[], p_kinds text[], p_limit int)
   -- lower(d.title) LIKE '%' || <p_fragment with \, % and _ escaped> || '%', at least 3 characters
 baton_journal_paths_containing(p_source uuid, p_fragment text, p_from timestamptz, p_limit int)
@@ -2063,7 +2111,7 @@ validates its arguments, returns the minimum, and is granted only as the table s
 | --- | --- | --- | --- | --- |
 | `baton_resolve_token(p_hash bytea)` | `baton_resolver`, definer | `(org_id, token_id, kind, expires_at, revoked_at, grace_until)` or no row | The organization is unknown until the token is found | `baton_app` |
 | `baton_resolve_console_session(p_hash bytea)` | `baton_resolver`, definer | `(org_id, console_session_id, member_id, expires_at, idle_expires_at, ended_at)` | Same, for the cookie | `baton_app` |
-| `baton_due_organizations()` | `baton_resolver`, definer | `setof uuid`: organizations with a due session lease, stale heartbeat, maximum hold, lock lease, parked claim lapse, waiter, handoff, or request | System jobs iterate organizations | `baton_app` |
+| `baton_due_organizations()` | `baton_resolver`, definer | `setof uuid`: organizations with a due session lease, stale heartbeat, maximum hold, lock lease, parked claim lapse, waiter, handoff expiry or reminder, or request | System jobs iterate organizations | `baton_app` |
 | `baton_organizations()` | `baton_resolver`, definer | `setof uuid`, every organization in id order | Daily jobs (retention, checkpoints) and data migrations run once per organization | `baton_app`, `baton_owner` |
 | `baton_organization_by_slug(p_slug text)` | `baton_resolver`, definer | `uuid` | The device approval page and the bootstrap name an organization | `baton_app` |
 | `baton_runner_environments_for_issuer(p_issuer text)` | `baton_resolver`, definer | `setof (org_id uuid, id uuid)`: the enabled runner environments whose `issuer` equals `p_issuer` exactly; nothing for an issuer that is not `https://…` | The runner token exchange (`exchangeToken`) must find the environments of a workload token's issuer before it knows the organization; it then sets `baton.org_id` and reads the full rows under the tenant policy | `baton_app` |
@@ -2370,7 +2418,8 @@ entries are covered by the external sink.
    `baton.journal_maintenance` is `on` (erasure and retention rewrite rows themselves);
 5. `t_history_require_position` (`CONSTRAINT TRIGGER … AFTER INSERT OR UPDATE OR DELETE … DEFERRABLE INITIALLY
    DEFERRED`, once per statement): at commit, raises `BT004` unless `baton.position` is set, so no tracked change
-   commits without its journal entry and its position;
+   commits without its journal entry and its position; an update that changes only excluded columns (a heartbeat,
+   a dismissed handoff) needs none;
 6. grants: `baton_app` `SELECT, INSERT` on `t_history`, nothing else; `baton_reject_mutation()` and a `BEFORE
    TRUNCATE` guard on it as on the journal tables; `baton_readonly` `SELECT`.
 
@@ -2382,7 +2431,7 @@ entries are covered by the external sink.
 | Execution | `sessions`, `lanes`, `activities`, `progress_runs`, `run_steps`, `step_dependencies`, `decisions` | `sessions.last_heartbeat_at`, `last_activity_at`, `lease_end`, `turn_started_at`, `client_seq_high`; `run_steps.active_minutes`; `progress_runs.actual_active_minutes` |
 | Coordination | `claims`, `claim_patterns` | `claim_patterns.live` (follows `claims.state`) |
 | Ledger | `results`, `approvals`, `findings`, `citations` | `citations.latest_outcome`, `latest_check_id`, `latest_checked_at` (derived from checks, which are insert-only) |
-| Handoffs and inbox | `handoffs`, `handoff_items`, `requests` | — |
+| Handoffs and inbox | `handoffs`, `handoff_items`, `requests` | `handoffs.dismissed_at` (a view mark of the receiver, [events.md](../../contracts/events.md#view-marks)) |
 | Knowledge | `lessons` | `lessons.last_recalled_at` |
 
 Insert-only tables need no history table: a row exists from its transaction on, so they carry only `sys_from_txn`
@@ -2460,6 +2509,13 @@ documents, 438,000 active intervals and 50,000 live events. The performance suit
 | Live board | `sessions WHERE org_id = $o AND state <> 'ended'` (≤ 300) plus claims per session | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scans, 0.06 ms and 0.06 ms (167 claims of one session, top 50 by id) |
 | Trace walk (≤ 5 hops) | recursive CTE over `trace_edges` from a node; each step is a `LATERAL (… from side … UNION ALL … to side …)` rather than one join with `OR` | `trace_edges_uq` (from side), `trace_edges_to_ix` | Recursive Union of an Index Only Scan and an Index Scan, 0.32 ms (the `OR` form: BitmapOr, 0.64 ms) |
 | Inbox | `inbox_items WHERE org_id = $o AND member_id = $m AND done_at IS NULL ORDER BY created_at DESC LIMIT 50` | `inbox_items_open_ix` | Index Scan, no sort, 0.008 ms |
+| Inbox, done or all (`listInbox`) | `inbox_items WHERE org_id = $o AND member_id = $m [AND done_at IS NOT NULL] ORDER BY created_at DESC, id LIMIT 50` | `inbox_items_member_ix` | Not yet measured |
+| Requests sent or received (`listRequests`) | `requests WHERE org_id = $o AND (from_member_id = $m OR addressee_id = ANY($me_teams_agents)) ORDER BY created_at DESC, id` | `requests_from_ix`, `requests_addressee_ix` (a BitmapOr or a merge of two index reads) | Not yet measured |
+| Handoffs sent or received (`listHandoffs`) | `handoffs WHERE org_id = $o AND (sender_member_id = $m OR receiver_member_id = $m OR receiver_team_id = ANY($teams)) ORDER BY created_at DESC, id` | `handoffs_sender_ix`, `handoffs_receiver_ix`, `handoffs_receiver_team_ix` | Not yet measured |
+| Lessons (`listLessons`) | `lessons WHERE org_id = $o ORDER BY created_at DESC, id LIMIT 50` | `lessons_created_ix` | Not yet measured |
+| A project's item counts; its open items in `listItems` order | `work_items WHERE org_id = $o AND project_id = $p GROUP BY state, bucket`; `… AND state NOT IN ('done', 'canceled') ORDER BY priority_rank, updated_at DESC, id LIMIT 50` | `work_items_project_ix` (index only), `work_items_rank_ix` | Not yet measured |
+| Results by commit, file or session | `results WHERE org_id = $o AND commit_sha = $sha` (or `commit_sha >= $prefix AND commit_sha < $prefix_next`), `file_hash = $h`, `file_path = $path`, `session_id = $s ORDER BY recorded_at, id` | `results_commit_ix`, `results_file_hash_ix`, `results_file_path_ix`, `results_session_ix` | Not yet measured |
+| Retracted edges of a walk | `trace_edges WHERE org_id = $o AND relation = 'baton:retracts' AND to_id = ANY($edges)` | `trace_edges_retracts_ix` | Not yet measured |
 | Search | `baton_search_documents($q, $visible, $kinds, 20)` ([Search](#search)) | `search_documents_tsv_gin` | Bitmap Index Scan inside the function: a rare word 0.7 ms, a word in a sixth of the documents 29 ms. The same query straight on the table under the tenant policy: Seq Scan, 25 to 50 ms, growing with the table |
 | Journal by path | `journal_paths WHERE org_id = $o AND source_id = $s AND (path_key = ANY($ancestors) OR (path_key >= $p \|\| '/' AND path_key < $p \|\| '0')) AND recorded_at > $from` joined to entries | `journal_paths_key_ix` | Bitmap scans per partition, pruned by time, 0.28 ms for 45 rows |
 | Journal path substring | `baton_journal_paths_containing($s, $fragment, $from, 50)` | `journal_paths_trgm_ix` | 21 ms over 2.5 million paths inside the function; straight on the table: Parallel Seq Scan, 65 ms a month, so about 0.8 s for 13 months |
@@ -2655,6 +2711,31 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-21: the build's schema changes, and evidence of results
+
+Folded in from the Database engineer's revisions 0014 to 0021, and the contract gaps of
+[ADR 0043](../adr/0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md):
+
+- **Changed:** `handoffs_claims_parked_until_ck` allows a session with parked claims: a split accept parks the git
+  path claims and gives the others to a chat or Cowork session (D96); `accepting_session_id` is null only when every
+  claim parked.
+- **Changed:** `baton_search_documents` ranks and limits in the contract's order (rank descending, then kind and
+  record id), so the rows kept at the limit are always the same; `baton_due_organizations()` also returns
+  organizations with a pending handoff whose reminder is due.
+- **Added:** `work_items.priority_rank` (stored, 0 high to 2 low) with `work_items_rank_ix` for `listItems`' default
+  order, and `work_items_project_ix` for a project's counts.
+- **Added:** `results.commit_sha`, `file_path` and `file_hash` (stored, `COLLATE "C"`) with `results_commit_ix`,
+  `results_file_path_ix`, `results_file_hash_ix`, and `results_session_ix`; `trace_edges_retracts_ix`.
+- **Changed:** `results_superseded_by_result_id_fk` is `DEFERRABLE INITIALLY DEFERRED`: a supersede names the
+  successor before inserting it.
+- **Added:** `requests.addressee_id` (stored) with `requests_from_ix` and `requests_addressee_ix`;
+  `inbox_items_member_ix`, `lessons_created_ix`; the `handoffs.sender_…` attribution columns with
+  `handoffs_sender_ix`, `handoffs_receiver_ix` and `handoffs_receiver_team_ix` for `listHandoffs`.
+- **Added:** `approvals.evidence_result_ids` and the check that an approval names one kind of evidence (D124): a run
+  step that requires no check is approved against the results it produced. Needs a new revision.
+- **Changed:** `handoffs.dismissed_at` is an excluded (volatile) column: dismissing a handoff is a view mark with no
+  journal entry, and an update of excluded columns only needs no journal position.
 
 ### 2026-12-21: reads by template and playbook version
 
