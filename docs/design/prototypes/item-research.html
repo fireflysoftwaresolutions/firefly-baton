@@ -106,18 +106,24 @@
   </div>
 
   <!-- the deliverable: built on findings and an analysis, with every mark first -->
-  <div class="page-head" data-state="deliverable" data-label="Deliverable DLV-ii8vx3n5p7rs">
+  <span data-state-label="approval|Jan 7: the deliverable waits for Lea’s approval"></span>
+  <div class="page-head" data-state="deliverable approval" data-label="Deliverable DLV-ii8vx3n5p7rs">
     <div class="titles">
       <p class="crumbs"><a href="items.html">Work items</a> <svg class="i" aria-hidden="true"><use href="#i-chevron-right"/></svg> <span>Fee pricing study</span></p>
       <p class="row"><code>DLV-ii8vx3n5p7rs</code><span class="muted">Deliverable · template version 1</span><span class="chip t-in-progress"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>In progress</span><span class="chip b-now"><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Now</span></p>
       <h1>EU fee report</h1>
-      <p class="answer">Done needs 1 approval by a maintainer of Fee pricing study. 2 findings it uses failed their fact check, and its analysis’s input changed.</p>
+      <p class="answer" data-state="deliverable">Done needs 1 approval by a maintainer of Fee pricing study. 2 findings it uses failed their fact check, and its analysis’s input changed.</p>
+      <p class="answer" data-state="approval" data-inbox-count="1">Done needs 1 approval by a maintainer of Fee pricing study. Waits for your approval. <a href="inbox.html?state=study-approval">Open it in your inbox</a></p>
     </div>
     <div class="page-actions"><span data-time-control></span></div>
   </div>
-  <div class="split with-aside" data-state="deliverable">
+  <div class="split with-aside" data-state="deliverable approval">
     <div class="stack">
-      <div class="donebar" role="note"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="stack-sm"><b>Built on records that need a recheck</b>
+      <div class="donebar" role="note" data-state="approval"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="stack-sm"><b>Built on a record that needs a recheck</b>
+        <ul class="needs-list">
+          <li><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><span>Uses 1 finding whose source changed: <a href="item-research.html#f-de">DE fees</a>. Its page changed on Jan 7 at 14:02, after its fact check passed.</span></li>
+        </ul></div></div>
+      <div class="donebar" role="note" data-state="deliverable"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="stack-sm"><b>Built on records that need a recheck</b>
         <ul class="needs-list">
           <li><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><span>Uses 1 finding whose source changed: <a href="item-research.html#f-de">DE fees</a>.</span></li>
           <li><span class="chip mk-source-missing"><svg class="i" aria-hidden="true"><use href="#i-link-2-off"/></svg>Source missing</span><span>Uses 1 finding whose source is missing: <a href="item-research.html#f-fr">FR fees</a>.</span></li>
@@ -127,7 +133,13 @@
         <div class="panel-body reading"><p dir="auto">A 6-page report for the Payments lead: fees by country and payment method, the volume by method from sales.orders, and a recommendation for the 2027 fee table.</p></div>
       </section>
       <section class="panel" aria-labelledby="bo-title"><div class="panel-head"><h2 id="bo-title">Built on (4)</h2><a class="aside" href="trace.html?state=deliverable">Trace it</a></div>
-        <ul class="panel-body stack-sm">
+        <ul class="panel-body stack-sm" data-state="approval">
+          <li class="row"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg>Finding DE fees · Ana Ruiz <span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span></li>
+          <li class="row"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg>Finding FR fees · Ana Ruiz <span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span></li>
+          <li class="row"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg>Finding NL fees · Ana Ruiz <span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span></li>
+          <li class="row"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg>Analysis EU fee volumes, on v13 · Ben Okafor <span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span></li>
+        </ul>
+        <ul class="panel-body stack-sm" data-state="deliverable">
           <li class="row"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg>Finding DE fees · Ana Ruiz <span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span></li>
           <li class="row"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg>Finding FR fees · Ana Ruiz <span class="chip mk-source-missing"><svg class="i" aria-hidden="true"><use href="#i-link-2-off"/></svg>Source missing</span></li>
           <li class="row"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg>Finding NL fees · Ana Ruiz <span class="chip r-passed"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>Passed</span></li>
@@ -141,7 +153,8 @@
         <dt>Format</dt><dd>Word document, <code>EU fee study.docx</code></dd>
         <dt>Due</dt><dd><time datetime="2027-01-08">Jan 8</time> (in 18 days)</dd>
         <dt>Assignee</dt><dd>Ana Ruiz</dd>
-        <dt>Approval</dt><dd>1 by a maintainer of Fee pricing study. Lea Park may approve it; she wrote none of its inputs.</dd>
+        <dt>Approval</dt><dd data-state="deliverable">1 by a maintainer of Fee pricing study. Lea Park may approve it; she wrote none of its inputs.</dd><dd data-state="approval">1 by a maintainer of Fee pricing study. You may approve it; you wrote none of its inputs.</dd>
+        <dt data-state="approval">Procedure</dt><dd data-state="approval">Market and desk research, version 1 · step 8 of 8, Review and approve <span class="chip st-running"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Running</span><br><button class="btn" type="button" data-open="sheet-run" style="margin-top:8px"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg>Open the run</button></dd>
       </dl></section>
     </aside>
   </div>
@@ -165,7 +178,22 @@
     <p class="sub">For <code>RS-ii8vx2k4m9pq</code> · started by Lea Park on Dec 18, 14:10 · owner Ana Ruiz</p>
     <p class="strong" data-state="study study-unverified">3 of 6 steps done · 2 skipped · now 6. Fact check</p>
     <p class="strong" data-state="study-past">3 of 6 steps done · 2 skipped · now 6. Fact check, started at 10:05</p>
-    <ol class="steps">
+    <p class="strong" data-state="approval">5 of 6 steps done · 2 skipped · now 8. Review and approve</p>
+    <ol class="steps" data-state="approval">
+      <li><div class="stephead"><span class="n">1</span><span class="sname">Frame the question</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Lea Park · Dec 18 · approved by Omar Haddad</span></div></li>
+      <li><div class="stephead"><span class="n">2</span><span class="sname">Plan the sources</span><span class="chip st-skipped"><svg class="i" aria-hidden="true"><use href="#i-skip-forward"/></svg>Skipped</span><span class="sfact">“The corpus EU fee benchmarks was planned before the run.”</span></div></li>
+      <li><div class="stephead"><span class="n">3</span><span class="sname">Collect sources</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Ana Ruiz · Claude Code on ana-mbp · Dec 19</span></div></li>
+      <li><div class="stephead"><span class="n">4</span><span class="sname">Screen sources</span><span class="chip st-skipped"><svg class="i" aria-hidden="true"><use href="#i-skip-forward"/></svg>Skipped</span><span class="sfact">“Every corpus entry was screened when it was added.”</span></div></li>
+      <li><div class="stephead"><span class="n">5</span><span class="sname">Extract findings with citations</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Ana Ruiz · Claude Code on ana-mbp · Jan 6 · 3 findings, 2 with new sources</span></div></li>
+      <li><div class="stephead"><span class="n">6</span><span class="sname">Fact check</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Ben Okafor · Claude Cowork (connector) · Jan 6, 17:10 · 3 of 3 passed</span></div></li>
+      <li><div class="stephead"><span class="n">7</span><span class="sname">Write the report</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Ana Ruiz’s Claude Code agent · Jan 7, 11:20 · <code>EU fee study.docx</code></span></div></li>
+      <li><details open><summary><span class="stephead"><span class="n">8</span><span class="sname">Review and approve</span><span class="chip st-running"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Running</span><span class="sfact">Lea Park, who asked for it · since Jan 7, 15:31</span></span></summary>
+        <div class="sbody"><dl class="kv">
+          <dt>To start</dt><dd><ul class="needs-list"><li class="met"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span><span class="vh">Met: </span>Write the report is closed</span></li></ul></dd>
+          <dt>To close</dt><dd><ul class="needs-list"><li class="met"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg><span><span class="vh">Met: </span>A peer review of the report by someone other than its writer (Ben Okafor, Jan 7, 15:30)</span></li><li class="missing"><svg class="i" aria-hidden="true"><use href="#i-circle-x"/></svg><span><span class="vh">Missing: </span>1 approval by Lea Park. Waits for your approval. <a href="inbox.html?state=study-approval">Open it in your inbox</a></span></li></ul></dd>
+          <dt>Closes as</dt><dd>Approved, the run ends · Changes requested, back to 7. Write the report</dd></dl></div></details></li>
+    </ol>
+    <ol class="steps" data-state="study study-unverified study-past deliverable not-existed">
       <li><div class="stephead"><span class="n">1</span><span class="sname">Frame the question</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Lea Park · Dec 18 · approved by Omar Haddad</span></div></li>
       <li><div class="stephead"><span class="n">2</span><span class="sname">Plan the sources</span><span class="chip st-skipped"><svg class="i" aria-hidden="true"><use href="#i-skip-forward"/></svg>Skipped</span><span class="sfact">“The corpus EU fee benchmarks was planned before the run.”</span></div></li>
       <li><div class="stephead"><span class="n">3</span><span class="sname">Collect sources</span><span class="chip st-done"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Done</span><span class="sfact">Ana Ruiz · Claude Code on ana-mbp · Dec 19</span></div></li>

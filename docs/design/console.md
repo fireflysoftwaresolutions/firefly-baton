@@ -260,7 +260,9 @@ Show a past moment
 - The retention line follows `GET /v1/meta` and is hidden while a retention refusal shows, which says the same; under a legal hold it reads "Acme is under a legal hold, so baton keeps
   everything since Mar 3, 2025."
 - The moment goes into the URL as `as_of=2026-12-20T17:00:00+01:00` (or `as_of=1204330`), so a link opens the same
-  past. Links between the five screens keep it; every other link drops it, and that screen opens at now.
+  past. Links between the five screens keep it, the sidebar's Board, Claims map and Trace and the lockup included,
+  so a lead who reads the board as of yesterday 17:00 opens the claims map at the same moment; every other link
+  drops it, and that screen opens at now.
 
 **The banner.** While the screen shows the past, a banner fills the shell's second row, under the header and across
 the whole width (sidebar and content), sticky under the header. It is the first thing on the page and stays in view:
@@ -481,7 +483,12 @@ Ana Ruiz · Codex on ana-mbp
 ```
 
 - "Can do" lists the capabilities its member set (R46.1), sorted, joined as a sentence ("research, data and review").
-  None set: "No capabilities set: steps that need one are not offered to it."
+  None set: "No capabilities set: steps that need one are not offered to it. Set them with `baton agent set
+  --capabilities research,writing`, or ask the agent to set its own." For the agent's member and admins the command
+  to copy names the agent, because the console runs in no session:
+  `baton agent set --agent agt_01jfd2m4p6r8t0v2x4z6b8c0e2 --capabilities research,writing` [Copy]; the list replaces
+  the whole list. Others read the first sentence only (D113). An agent sets its own with the connector's
+  `baton_agent_set`, never another agent's.
 - "Runs on" lists its surfaces by their product names: Claude Code, Codex CLI, Codex cloud, Claude Code on the web,
   claude.ai, Claude Desktop, Cowork, ChatGPT.
 - On the board's session lines, where space is short, the capabilities follow the agent and device as quiet text:
@@ -592,7 +599,8 @@ again. Nobody waits for them.
 ### Fresh sign-in before actions that affect other people
 
 Removing a member, revoking another member's device or token, approving or refusing an erasure, merging a
-placeholder and approving admin rights for a terminal need a sign-in under 15 minutes old (ADR 0024, R16.9). The
+placeholder, approving admin rights for a terminal, and publishing or withdrawing an organization definition (a type,
+a template, a kind or one of Acme's playbooks, D116) need a sign-in under 15 minutes old (ADR 0024, R16.9). The
 console reads `Me.principal` and knows the sign-in time, so it asks at the moment of the action, never before the
 reader has seen the consequences:
 
@@ -966,7 +974,8 @@ advisory: baton keeps agents that ask from colliding, but it cannot stop an edit
 - **Questions, topics and deliverables** are a flat list, sorted by name; a deliverable item's lock shows its title
   and links to the item.
 - **A corpus** lists its version and entry count; corpus entries are not claimed, so the group says "no claims" and
-  links to the corpus's history.
+  links to the corpus's history, with the overview's line "Add an entry by asking your agent, or with `baton corpus
+  add`."
 - **Last touch** reads "edited 09:48 · Lea" for an edit through baton and "saved 10:36 · ana-mbp" with the
   `warning` icon for a watched save that ran into another holder's claim; a watched save with no claim in its way
   reads "saved 10:31 · ben-xps" without the icon.
@@ -1204,8 +1213,16 @@ Generated from records: 4 sources · 2 open items · 1 run · 3 findings · 1 de
   version, a corpus's version and entries. A folder is watched only on devices that ran `baton watch add`; with none:
   "Not watched on any device yet. On a computer that syncs it, run `baton watch add \"Pricing share\" <folder>`."
   with Copy.
-- No source yet: "Fee pricing study has no sources yet. Ask your agent to add the document library, folder, dataset
-  or repository you work in; the console does not add sources in v1."
+- No source yet: "Fee pricing study has no sources yet. A maintainer adds the document library, folder, dataset or
+  repository you work in with `baton source bind`. The console does not add sources in v1." Maintainers of the
+  project see the command to copy under it, `baton source bind <address> --kind documents --project acme/fee-pricing`
+  [Copy] (`--kind` is git, documents, folder, dataset, corpus or uri), and `baton source ls --project
+  acme/fee-pricing` to list what is bound; everyone else reads the sentence only (D113).
+- A corpus row adds one line under its fact: "Add an entry by asking your agent, or with `baton corpus add`." with
+  the command to copy for members who may add entries, `baton corpus add "EU fee benchmarks" <uri> --title "…"`
+  [Copy] (the retrieval time defaults to now; `--result <res_ id>` adds a document version instead of an address).
+  The agent's path is a tool of the connector, `baton_corpus_add`, so a member who works only in a chat can add one
+  too (D113).
 - A project with git and other sources shows both: the git part of the generated line ("default branch main · 3
   open pull requests") stays, and the sources list holds every source.
 
@@ -1341,7 +1358,7 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
   description's headings, in `--type-reading` at the reading measure. A required section is never empty.
 - **"Done needs"** is computed from the template and, when a run follows a playbook, from the step's requirements
   (their union, ADR 0034): each unmet requirement once, in the order criteria, checks, approvals, with counts. Examples:
-  "Done needs a fact check and 1 approval." (a document whose peer review and approval are both missing), "Done needs
+  "Done needs a peer review and 1 approval." (a document whose peer review and approval are both missing), "Done needs
   1 approval by a maintainer of Fee pricing study." (the deliverable), "Done needs a data validation of a dataset
   version." (a data item). When nothing is left: "Everything done needs is in place." in `--item-done-ink` with the
   `circle-check` icon. No reason replaces a required check or approval, so the line never offers one.
@@ -1355,7 +1372,11 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
   study.docx`), Due Jan 8; the section Contents; then "Built on" lists what it uses with every mark first: "Uses 3
   findings and 1 analysis. 1 finding's source changed (DE fees), 1 finding's source is missing (FR fees), and the
   analysis's input changed (EU fee volumes)." Its approval line names the inputs an approver wrote (D78): "Lea Park
-  may approve it; she wrote none of its inputs."
+  may approve it; she wrote none of its inputs." (to Lea herself: "You may approve it; you wrote none of its
+  inputs."). While her approval request is open (D115), the Done needs line ends,
+  for Lea only, with "Waits for your approval." and **Open it in your inbox**; others read "Waits for Lea Park's
+  approval, asked Jan 7 at 15:31." The console approves there, never on the item, so the marks and the evidence are
+  always read first.
 - **The run line** names the playbook, its pinned version and the current step, and opens the [Run](#run) sheet. An
   item without a playbook reads "Follows the research type's single-step procedure." with no link.
 - In a past moment the item is as it was: fields, findings and marks of that journal position; no composer, no
@@ -1433,9 +1454,11 @@ States:
 | Running | As above |
 | A step unverified (R52.8, AC-264) | The step open: "Unverified: Ben Okafor's Claude Cowork session ended at 10:31 before the step closed." The last checkpoint and its note. "Its claims ended with the session; only a handoff carries claims." To Ben: "Your next session in Fee pricing study names this step in its briefing. Or resume it in a session now:" `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy]. To the owner and maintainers: "Or reassign it with a reason; the new assignee starts from the checkpoint:" `baton step reassign stp_01jfc8k2m4n6p8q0r2s4t6v8w0 --to ana@acme.example --reason "…"` [Copy]. Anyone else reads both sentences without the commands |
 | A step blocked | "Blocked: waits for Lea Park's decision 'Include Italy?', due 17:00." with a link to it in Lea's inbox for Lea |
+| A step waits for an approval (D115, Jan 7) | Step 8 Running: "Met: A peer review of the report by someone other than its writer (Ben Okafor, Jan 7, 15:30)" then "Missing: 1 approval by Lea Park" under it. To Lea only, under the missing line: "Waits for your approval." with **Open it in your inbox** (a link to her approval request, `/inbox/inb_…`). Everyone else: "Waits for Lea Park's approval, asked Jan 7 at 15:31." The progress line: "5 of 6 steps done · 2 skipped · now 8. Review and approve" |
 | A step unassigned (R45.2) | "Nobody with the capability writing could take it when the run started." To the owner and maintainers: `baton step reassign stp_… --to <member or agent> --reason "…"` [Copy] |
 | Entry criteria missing | The pending step's "To start" line marked missing ("Missing: Fact check is closed"), as for step 7 |
 | A newer playbook version | "Version 2 of Market and desk research is published; this run stays on version 1." |
+| Its playbook version withdrawn (D114) | "Version 2 of Vendor due diligence was withdrawn on Dec 21 and fixed by version 3; this run keeps running on version 2." No warning color: the run is safe |
 | No playbook | "This run follows the research type's single-step procedure: its template's criteria, checks and approvals." One step |
 | Done | (Done) chip; "Done on Jan 7 at 16:12. Every step closed with its evidence."; the steps closed |
 | Orphaned | (Orphaned) chip; "Its session ended on Dec 19. Ana Ruiz, its owner, can carry it into her next session: her agent offers it at the start." |
@@ -1567,8 +1590,9 @@ the button's description (`aria-describedby`), so a screen reader hears what con
 **Reader:** every member, first thing in the morning and whenever the inbox count grows.
 **Reads:** `GET /v1/inbox`, the record behind each item (`/v1/handoffs/{id}`, `/v1/requests/{id}`,
 `/v1/decisions/{id}`, `/v1/results/{id}`). **Acts:** handoff `acknowledge` (on open), `accept`, `decline`,
-`withdraw` (sender); request `answer`, `decline`, `withdraw`; decision `decide`; result `approve`, `reject`; inbox
-`take` (team assignment), `done`.
+`withdraw` (sender); request `answer`, `decline`, `withdraw`; a step approval request `answerRequest` with
+`approve: true` and the evidence it names, or `approve: false` with the reason (D115); decision `decide`; result
+`approve`, `reject`; inbox `take` (team assignment), `done`.
 
 ```text
 Inbox                                              To you (5) | Sent by you (2) | Done
@@ -1592,7 +1616,8 @@ Inbox                                              To you (5) | Sent by you (2) 
 └───────────────────────────────────────┴──────────────────────────────────────────────────────────────┘
 ```
 
-- **List:** "Waiting for you" (handoffs, guided decisions, approvals, requests, team assignments), sorted by what
+- **List:** "Waiting for you" (handoffs, guided decisions, approvals of results and of steps, requests, team
+  assignments), sorted by what
   expires or is due first; then "For your information" (mentions, breaks of the reader's claims, sessions an admin
   ended, contention notices, saves outside baton that ran into the reader's claims, changes not applied), newest
   first. Each row: kind icon and label, who, the summary,
@@ -1606,6 +1631,7 @@ Inbox                                              To you (5) | Sent by you (2) 
 | Handoff I sent | State and receiver | **Withdraw…** (reason optional): "Withdraw your handoff to Ben Okafor? The claims come back to your session if it is live." |
 | Decision waiting for me (R37.3) | The question, options A to D with the recommended one marked "Recommended", who asks, what waits on it, due time | A radio group of the options and **Decide** → toast "Decided: B. Ben Okafor's run continues." |
 | Approval of a result (R33.6) | The result with its source chip, its checks (command, outcome, digest), who produced it | Checkboxes "Approve against these checks" (all checked by default; at least one) and **Approve** · **Reject…** with a reason. A self-approval refused (`self-approval`): "You cannot approve work done on your own behalf. Ask another maintainer." |
+| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run ("Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1"), who asks and the due time; then, in this order: every mark of what the step uses ("Uses 1 finding whose source changed: DE fees."; none: "Every record it uses is unchanged since its check."), the approver's own inputs (D78: "You wrote none of its inputs." or "You wrote 1 of its inputs: NL fees."), and the evidence it closes with, each check with its kind, author, outcome and time | Checkboxes "Approve against this evidence" (all checked by default; at least one) and **Approve** → toast "Approved step 8 of EU fee benchmarks. The run is done." (when the step leads elsewhere: "Approved step 3 of Vendor review. Step 4 starts.") · **Reject…** → dialog "Reject step 8?" with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: "Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason."; toast "Rejected step 8. The run went back to 7. Write the report." A self-approval refused (`self-approval`): "You wrote the report this step approves, so you cannot approve it. Ask another maintainer of Fee pricing study." |
 | Request: question, review, handoff request (R37.2) | Who asks, the text, due time; for a handoff request, the claim it asks for and the reader's session that holds it | **Answer** with a text field ("Cara sees it in her inbox. The request stays open until you hand it over or decline.") · **Decline…** with a reason ("You keep `src/ledger/export.py`. Cara sees your reason in her inbox.") · for a handoff request: **Hand it over…**, the primary, opens the confirm below |
 | Request: approve a plan version | The plan, its version and hash, who asks, the text, due time | The console does not approve plans in v1 (R16.3): a banner "The console does not approve plans yet. To approve version 5, run this in your terminal or ask your agent. It answers this request too." and the command to copy, `baton plan approve P-ii8hmdz02jjq --version 5` · "Read version 5" (link to the plan) · **Decline…** with a reason. No free-text Answer, which would record no approval |
 | Team assignment (R37.1) | The item and the team | **Take it** → "You took T-…; the others see it as taken." |
@@ -1637,6 +1663,8 @@ that one first.", with "Open it".
 | Expired | "This handoff expired at 02:00. Its claims went back to Ana Ruiz." (state chip Expired) |
 | A handoff of documents and questions (C32, as Ben in Fee pricing study) | **Lea Park handed you "Europe section" with 2 claims.** The detail carries Market sizing/Europe in EU fee study.docx and question:eu-fees-de as bars (advisory on the section), the context, and "Give the claims to" with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: "Accepted. Your Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now." |
 | Approved elsewhere (plan) | "You approved version 5 from your terminal at 11:02." and the request moves to Done |
+| A step approval (D115, as Lea in Fee pricing study on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: "Uses 1 finding whose source changed: DE fees." first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), "You wrote none of its inputs." and then the peer review of `EU fee study.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
+| A step approval answered elsewhere | "You approved step 8 from your Claude chat at 15:52." and the request moves to Done; the run's sheet shows step 8 Done |
 | Error | "baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds." with "Retry now" |
 | Action failed | The problem's copy in place, above the actions, the actions still there |
 | Loading | As the board |
@@ -1961,7 +1989,9 @@ people if I publish a new version? (D105, R41, R45, R48; ADR 0033, ADR 0034)
 **Reader:** Omar, the admin, adding a type the team needs or fixing a wrong template; Lea, a maintainer, publishing a
 playbook for Fee pricing study; any member checking what "Done needs" means for a type, or which steps a playbook
 has. **Reads:** `listItemTypes`, `getItemType`, `listPlaybooks`, `getPlaybook`, `listSchemas`, `listSchemaVersions`,
-`getSchemaVersion` (with `application/schema+json` for Download), `validateAgainstSchema`. **Acts:** `createItemType`,
+`getSchemaVersion` (with `application/schema+json` for Download), `validateAgainstSchema`, and for the counts of
+Who it affects, Withdraw and Hide `listItems?template=<reference>`, `listItems?type=<key>` and
+`listRuns?playbook=<reference>&state=running,blocked`, each with its `total` (ADR 0042). **Acts:** `createItemType`,
 `updateItemType` (rename, hide, or a new template version), `publishSchemaVersion` (playbooks and the other
 definition kinds), `withdrawSchemaVersion`, each with a reason (10 to 500 characters).
 
@@ -2006,7 +2036,8 @@ The prefix RS is fixed: item ids keep it forever.
   20 by Omar Haddad, fixed by version 3: 'version 2 named the field regoin by mistake.'", and still opens: records
   written under it stay valid. "Show version 2" opens it read-only.
 - **Built-in types** may be renamed or hidden, never given another prefix. A hidden type stays on its items and is
-  not offered for new items: "Hidden: not offered for new items. Its 4 items keep it."
+  not offered for new items: "Hidden: not offered for new items. Its 4 items keep it." (the `total` of
+  `listItems?type=<key>`; while it loads or when it fails: "Hidden: not offered for new items. Its items keep it.")
 
 **Publish a new version** (types through `updateItemType`, everything else through `publishSchemaVersion`). The
 console has no form builder in v1 (D106): the admin edits the JSON document, starting from the current version, and
@@ -2044,10 +2075,12 @@ Reason (kept with the version)  [ Leads asked to see the countries a study cover
   never remove them, so a removal of a template's requirement is a problem: "Step Review and approve no longer asks
   for the peer review the document type requires. A playbook can add requirements, never remove them."
 - **Who it affects** counts what keeps the old version: items of the type stay on theirs (R41.5), runs stay on
-  their playbook version (R49.2): "2 runs follow version 1 and stay on it." The counts need a read by template and playbook version
-  that the contract may not offer yet (asked of the Software architect); without it the line reads "Research items
-  keep the version they were created with until someone moves them with a reason." and "Running runs stay on the
-  version they started with."
+  their playbook version (R49.2): "The 1 research item in Acme stays on version 1 until someone moves it with a
+  reason." and "2 runs follow version 1 and stay on it." The counts are the `total` of `listItems?template=` and of
+  `listRuns?playbook=` with the states running and blocked (ADR 0042). A screen never shows a number the API did not
+  give: while a count loads, or when its read fails, the line keeps its fallback sentence, "Research items keep
+  the version they were created with until someone moves them with a reason." and "Running runs stay on the version
+  they started with.", and the review dialog uses the same sentence.
 - **Review version 2…** (primary) opens a dialog:
 
   ```text
@@ -2061,6 +2094,31 @@ Reason (kept with the version)  [ Leads asked to see the countries a study cover
   ```
 
   Toast: "Published version 2 of Research. New research items use it."
+
+  **Fresh sign-in (D116).** Publishing or withdrawing one of Acme's definitions needs a sign-in under 15 minutes old,
+  as [Fresh sign-in before actions that affect other people](#fresh-sign-in-before-actions-that-affect-other-people)
+  describes. The console asks at the moment of the action, after the reader has seen the consequences: pressing
+  "Publish version 2" (or "Withdraw version 2") with an older sign-in swaps the dialog's buttons for the panel,
+  focus on its heading:
+
+  ```text
+   ⇥ Sign in again to confirm it is you
+     baton asks for this before changes to Acme's definitions, which every new item and run follows. Your last
+     sign-in was at 08:10; this needs one from the last 15 minutes. Your document and reason are kept, and you
+     come back here.
+                                                          [Back]  [Sign in with Acme ID]
+  ```
+
+  - "Sign in with Acme ID" keeps the document (up to 64 KB), the version it starts from, the reason and the picked
+    fixed version in the session's storage, goes through `GET /auth/login?step_up=true`, and comes back to the same
+    editor with the review dialog open and a line above its buttons: "Signed in again at 10:44. Your document and
+    reason are kept; check them and publish when ready." (withdraw: "Your reason is kept; check it and withdraw
+    when ready."). The action runs only when the person presses it again, and the check runs again on the kept
+    document first.
+  - A server answer 403 `recent-sign-in-required` (the 15 minutes passed while the dialog was open) shows the same
+    panel; nothing was published or withdrawn.
+  - A maintainer publishing a playbook for their own project signs in as usual: the step-up covers what applies to
+    all of Acme.
 
 **Add a type…** opens the same editor after three fields: Name ("Market brief"), Key (filled from the name,
 "market-brief", editable: lowercase letters, digits and hyphens) and Prefix ("MB": 1 to 3 capital letters). The prefix
@@ -2084,7 +2142,29 @@ Withdraw version 2 of Market brief?
 
 "Withdraw version 2" is the danger style, enabled at 10 characters of reason. Toast: "Withdrew version 2 of Market
 brief. Writes are sent to version 3." With no newer version, the row says "To withdraw version 3, publish a fixed
-version first."
+version first." The items line is the `total` of `listItems?template=org:item-type/market-brief@2`, naming up to 3
+items and then "and 9 more"; its fallback: "Items written under version 2 stay valid and readable under it."
+
+**Withdraw a playbook version** (D114, R48.4, R49.2). Runs pinned to the withdrawn version keep running on it; only
+new starts are refused and sent to the fixed version. The dialog says so, counted, so a maintainer who withdraws a
+wrong playbook knows the runs in flight are safe:
+
+```text
+Withdraw version 2 of Vendor due diligence?
+  Fixed by  [ version 3 ▾ ]   (only newer versions)
+  • 2 runs follow version 2 and keep running on it. New runs start on version 3.
+  • Starts that name version 2 are refused and told to use version 3.
+  • Nothing is deleted, and a withdrawal cannot be undone.
+  Reason (kept with the version)  [ Step 4 asked for a legal review the vendor team does not do.  ]
+                                                       [Keep version 2]  [Withdraw version 2]
+```
+
+- The runs line is the `total` of `listRuns?playbook=org:playbook/vendor-due-diligence@2&state=running,blocked`;
+  "2 runs" links to that list. None: "No run follows version 2. New runs start on version 3." Its fallback, while
+  the count loads or when it fails: "Runs that follow version 2 keep running on it. New runs start on version 3."
+- Toast: "Withdrew version 2 of Vendor due diligence. New runs start on version 3; the 2 running keep version 2."
+- A run on a withdrawn version shows it in its sheet's header: "Vendor due diligence, version 2 · withdrawn on Dec 21
+  and fixed by version 3; this run keeps running on version 2." (no action: runs are read-only in v1).
 
 **Playbooks** list the playbooks a member may start, newest version of each: title, reference, the item type it
 serves, its steps, the capabilities its steps need, and the project for a project playbook. Answer: "7 playbooks:
@@ -2116,6 +2196,9 @@ States:
 | Unsafe or too large (422 `schema-too-expensive`, safety rules) | The check's sentence for the rule, with the line |
 | A withdrawn version | Its row: chip Withdrawn, the fix and the reason; its page: a banner "Version 2 is withdrawn: new writes go to version 3. Records written under it stay valid." |
 | Payload schemas | Read-only rows, "Built by baton from its contracts" |
+| Sign-in older than 15 minutes (D116) | Publish or Withdraw swaps the dialog's buttons for the fresh sign-in panel; after it, the dialog comes back with "Signed in again at 10:44. Your document and reason are kept; check them and publish when ready." |
+| A count loading or failed | The count's fallback sentence in its place (Who it affects, Withdraw, Hide); the dialog still opens, because the consequence holds whatever the number |
+| Withdraw a playbook version | The playbook's version row "Withdraw…" opens the dialog with "2 runs follow version 2 and keep running on it. New runs start on version 3." |
 | Loading, error | As the board; the error adds "Types and playbooks in use keep working." |
 | Phone | Tables become lists with the name first; the editor puts the check (problems, then what changes) above the document, so the problems come first; publishing works, and the dialog takes the full screen |
 
@@ -2306,19 +2389,22 @@ What NFR-12 asks, and where this design answers it:
 | `bt-finding` | a finding result with its citations and latest fact check | The finding block and its fold |
 | `bt-mark` | a computed mark and what it is on | The chip and the two sentences of the marks table |
 | `bt-source-row` | a `Source` | Kind icon, name, kind and provider, address, one fact |
-| `bt-run-sheet` | a `Run` with its steps | The Run sheet, its step list with `needs`, checkpoints and the commands to copy |
+| `bt-run-sheet` | a `Run` with its steps, the reader's open approval request | The Run sheet, its step list with `needs`, checkpoints and the commands to copy; a step waiting for the reader's approval links to it in the inbox |
 | `bt-definition-editor` | the kind, the version it starts from, its meta-schema | The JSON document field, the debounced check with problems by line, What changes and Who it affects, the review dialog |
-| `bt-version-list` | a `SchemaVersionPage` | Versions newest first, digests with Copy, withdrawn versions with their fix, the Withdraw dialog |
+| `bt-version-list` | a `SchemaVersionPage`, the counts by version | Versions newest first, digests with Copy, withdrawn versions with their fix, the Withdraw dialog (items or runs counted, with the fallback sentence while a count loads or fails) and its fresh sign-in |
+| `bt-step-approval` | an approval request whose subject is a step, its marks, the approver's inputs, the evidence checks | The inbox detail of "Approval of a step": marks first, the inputs line, the evidence checkboxes under "Approve against this evidence" and then Approve and Reject… with its consequence |
 
 The prototypes in [`prototypes/`](prototypes/) are static HTML on `brand/tokens.css` and `prototypes/proto.css`,
 with `prototypes/proto.js` for the shell and the state switcher (`?as_of=<time or position>` for a past moment with
-its banner, `?tc=open|future|old` for the time control's popover and its refusals, `?as=ben` for another reader, `?state=`, `?theme=`, `?open=<dialog id>`,
-`?capture=1`). Serve the repository root (`python3 -m http.server --bind 127.0.0.1`) and open
+its banner, `?tc=open|future|old` for the time control's popover and its refusals, `?as=ben` for another reader,
+`?state=`, `?theme=`, `?open=<dialog id>`, `?auth=old&stepup=1` for the fresh sign-in, and `?capture=1`, which lasts
+for the tab so a walked journey keeps the prototype bar hidden). Serve the repository root (`python3 -m http.server --bind 127.0.0.1`) and open
 `/docs/design/prototypes/index.html`. `prototypes/icons.js` inlines `brand/icons/sprite.svg` so the icons also show
 from the file system; after a brand build, regenerate it with the one-line Node script in its header's place:
 read the sprite, drop its comment, and write it as the argument of `document.currentScript.insertAdjacentHTML`.
 The multipurpose screens are in `prototypes/item-research.html` (the research item, the deliverable, the Run sheet and
-the past-moment states) and `prototypes/definitions.html` (types, playbooks, the registry and the publish editor); the
+the past-moment states, and on Jan 7 the deliverable waiting for Lea's approval) and `prototypes/definitions.html` (types,
+playbooks, the registry, the publish editor, withdrawing a playbook version and the fresh sign-in); the
 board, claims map, overview, trace, inbox and chat board prototypes carry Fee pricing study as states named `study…`.
 The prototypes are a reference for layout, states and copy, not code to copy: build the real components in
 `baton-ui`.
@@ -2347,6 +2433,10 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | The Run view is a read-only sheet with commands to copy (C28, D94) | A 440 px sheet over its item; steps as an ordered list; no step controls | D94 and R16.13 keep runs read-only in v1; the sheet keeps the item in view |
 | Result marks are their own token group (C27) | `tokens.states.marks`: source changed and input changed ochre, source missing red, all dashed | They need attention until a recheck clears them (dashed); a missing source failed the check (red) |
 | Publishing types, templates, playbooks and kinds (D105, D106) | A JSON editor started from the current version, checked as typed against the meta-schema, with What changes and Who it affects in words before the review dialog | A form builder for every definition kind is a large build; the editor plus a computed change summary keeps the admin's task safe (they see the consequence before publishing) and follows the API one to one |
+| Step approvals in the inbox (D115) | The inbox kind "Approval of a step" shows the marks first, the approver's inputs, then the evidence; the Run view and the deliverable link the approver there | The approver reads every mark before the button, in one place, whether the request came from a run, the item or a chat |
+| A step approval on the chat board (D117) | One line in Needs you from `baton_inbox`, read every 60 seconds, with "Open it in your inbox" and the sentence to ask Claude; no Approve button on the board | `baton_board` carries no approvals in this revision; the inbox shows the marks and the evidence an approval needs |
+| Fresh sign-in for definitions (D116, D128) | Publishing or withdrawing a type, template, kind or Acme playbook asks for a sign-in under 15 minutes old at the moment of the action; a maintainer's project playbook does not | They change what every new item and run in Acme follows; a project playbook stays inside one project, like its policy |
+| Runs on a withdrawn playbook version (D114) | They keep running on it; the Withdraw dialog counts them | A maintainer fixing a wrong playbook must not stop work in flight |
 | Run and step states are their own token groups (C28) | `tokens.states.runs` and `tokens.states.steps`, with Unverified ochre dashed (`shield-question`) | A step that lost its session needs attention and has not been acted on yet |
 
 See also: [the MCP App board](mcp-app.md), [the prototypes](prototypes/index.html), [the brand guide](../../brand/README.md), [the MCP App contract](../../contracts/mcp-app.md).

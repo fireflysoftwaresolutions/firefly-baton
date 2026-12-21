@@ -18,13 +18,14 @@
   <div class="page-head">
     <div class="titles">
       <p class="crumbs" data-state="full empty archived"><b>Payments</b> · <code>acme/payments</code></p>
-      <p class="crumbs" data-state="study"><b>Fee pricing study</b> · <code>acme/fee-pricing</code></p>
+      <p class="crumbs" data-state="study study-nosource"><b>Fee pricing study</b> · <code>acme/fee-pricing</code></p>
       <h1>Overview</h1>
       <p class="answer" data-state="full" data-label="Full">Owned by the Payments team. Milestone Relay, due Jan 30 (in 40 days). 6 sessions are live now.</p>
       <p class="answer" data-state="empty" data-label="New project, no note">Owned by the Payments team. Nothing recorded yet.</p>
       <p class="answer" data-state="archived" data-label="Archived">Archived on Dec 1 by Lea Park.</p>
+      <p class="answer" data-state="study-nosource" data-label="Fee pricing study, no source yet">Owned by the Payments team. Deliverable EU fee report, due Jan 8 (in 18 days). No sources yet, so nothing can be claimed.</p>
       <p class="answer" data-state="study" data-label="Fee pricing study (no repository)">Owned by the Payments team. Deliverable EU fee report, due Jan 8 (in 18 days). 1 session is live now · 6 claims · 1 handoff waiting · 1 run.</p>
-      <p class="row"><span class="chip j-active" data-state="full empty study"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Active</span><span class="chip j-archived" data-state="archived"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Archived</span><span class="chip neutral" data-state="full empty archived">High priority</span><span class="tag" data-state="full empty archived"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>python</span><span class="tag" data-state="full empty archived"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>pyfly</span></p>
+      <p class="row"><span class="chip j-active" data-state="full empty study study-nosource"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg>Active</span><span class="chip j-archived" data-state="archived"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg>Archived</span><span class="chip neutral" data-state="full empty archived">High priority</span><span class="tag" data-state="full empty archived"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>python</span><span class="tag" data-state="full empty archived"><svg class="i" aria-hidden="true"><use href="#i-tag"/></svg>pyfly</span></p>
     </div>
     <div class="page-actions" data-state="study"><a class="btn" href="board.html?state=study">Open the board</a><a class="btn" href="claims.html?state=study">Open the claims map</a></div>
     <div class="page-actions" data-state="full"><a class="btn" href="board.html">Open the board</a><a class="btn" href="claims.html">Open the claims map</a></div>
@@ -92,7 +93,7 @@
           <li><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><span class="sname">Pricing</span><span>SharePoint library</span><span class="what addr"><code>acme.sharepoint.com/sites/pricing/Shared Documents</code></span><span class="what">3 documents with claims or edits</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg><span class="sname">Pricing share</span><span>Folder that syncs Pricing</span><span class="what addr"><code>relative paths, mapped on each device</code></span><span class="what">Watched on ana-mbp and ben-xps</span></li>
           <li><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="sname">sales.orders</span><span>BigQuery dataset</span><span class="what addr"><code>bigquery://acme-analytics/sales.orders</code></span><span class="what">Latest v13, today 10:40, by forge, for Ana Ruiz</span></li>
-          <li><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><span class="sname">EU fee benchmarks</span><span>Research corpus</span><span class="what addr"><code>version 3</code></span><span class="what">14 entries; Ana Ruiz added 2 on Dec 19</span></li>
+          <li><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><span class="sname">EU fee benchmarks</span><span>Research corpus</span><span class="what addr"><code>version 3</code></span><span class="what">14 entries; Ana Ruiz added 2 on Dec 19</span><span class="what">Add an entry by asking your agent, or with <code>baton corpus add</code>.</span><span class="what cmd-line"><span class="cmd"><code>baton corpus add "EU fee benchmarks" &lt;uri&gt; --title "…"</code><button class="btn quiet" type="button" data-copy='baton corpus add "EU fee benchmarks" <uri> --title "…"'><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></span></span></li>
         </ul>
       </section>
       <section class="panel" aria-labelledby="st2-title">
@@ -121,6 +122,13 @@
       </section>
     </aside>
   </div>
+  <section class="panel" data-state="study-nosource" aria-labelledby="ns-title"><div class="empty">
+    <h2 id="ns-title">Fee pricing study has no sources yet</h2>
+    <p>A maintainer adds the document library, folder, dataset or repository you work in with <code>baton source bind</code>. The console does not add sources in v1.</p>
+    <p class="sub">You maintain Fee pricing study, so you can run it. <code>--kind</code> is git, documents, folder, dataset, corpus or uri.</p>
+    <div class="cmd"><code>baton source bind &lt;address&gt; --kind documents --project acme/fee-pricing</code><button class="btn quiet" type="button" data-copy="baton source bind <address> --kind documents --project acme/fee-pricing"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    <p class="sub">To list what is bound: <code>baton source ls --project acme/fee-pricing</code></p>
+  </div></section>
   <section class="panel" data-state="empty"><div class="empty">
     <h2>Payments has no handoff note yet</h2>
     <p>Ask your agent to write its purpose and current state, or import it from devkit:</p>

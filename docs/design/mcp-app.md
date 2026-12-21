@@ -61,11 +61,35 @@ Ordered by what the reader must act on, then by what they came to see (R38.9):
    as authored text, the lease, the queue, and the options.
 4. **Handoffs for you** (`my_pending_handoffs`): sender, what it carries, expiry, the current-state context folded
    to 3 lines, and the actions.
-5. **Who works here** (`sessions`, `claims`): people with their sessions and claims, the reader first ("You"), then
+5. **Approvals for you** (D115, D117): each open step approval addressed to the reader in this project, from
+   `baton_inbox` with `{kind: approval, done: false}` (requests of kind approval whose subject is a step; the board's
+   second data tool in `contracts/mcp-app.md`). `baton_board` carries no approvals, so the board reads `baton_inbox`
+   on its first load and then every 60 seconds while visible, never every 10. One line each, with
+   no Approve button: an approval needs its marks and its evidence, which the inbox shows.
+6. **Who works here** (`sessions`, `claims`): people with their sessions and claims, the reader first ("You"), then
    people with a conflict or waiter, then by name. The heading counts what the section lists ("4 people, 6
    sessions"). Inline shows 4 people; only when more exist, "Show all 7 people" follows.
 
-Sections 3 and 4 are not shown when empty; the answer sentence says "Nothing needs you."
+Sections 3, 4 and 5 are not shown when empty; the answer sentence says "Nothing needs you." An approval counts in
+the answer sentence: "1 thing needs you: approve step 8 of EU fee benchmarks."
+
+**A step approval** (Lea's board in Fee pricing study on Jan 7):
+
+```text
+│ 1 thing needs you: approve step 8 of EU fee benchmarks.                        │
+│ ── Approval for you ────────────────────────────────────────────────────────── │
+│ ✓ Step 8, Review and approve · due Jan 8                                        │
+│   Uses 1 finding whose source changed: DE fees. You wrote none of its inputs.   │
+│   Approve it in your inbox, where its evidence is, or ask Claude:               │
+│   "approve step 8 of EU fee benchmarks".             [Open it in your inbox]    │
+```
+
+- The marks line comes first, as in the inbox; with none: "Every record it uses is unchanged since its check."
+- **Open it in your inbox** is a link (it opens the console's request in the browser through the host's open-link
+  request), not a tool call, so it needs no confirmation.
+- Asking Claude makes it call `baton_answer` with the request, `approve: true`, the checks it names as `evidence` and
+  the reader's text; the host asks the member to confirm, as for every write. After it, the line leaves at the next
+  read and the answer line says "You approved step 8 at 15:52."
 
 **Documents, datasets and questions** (R43, R46.3). A chat or Cowork session claims document sections, cell ranges,
 slides, dataset partitions, questions and topics through baton, so the board shows them as the console does
@@ -213,9 +237,12 @@ next handoff's Accept button, or on the section heading when the section emptied
 | Paused | The frame is hidden (`visibilitychange`, host display mode) | No calls (D29). When visible again the header reads "Paused at 10:44 · updating…" until the immediate call answers |
 | Stale | A refresh failed | Header: "Not updated since 10:42:05" in `--warning-ink` with the warning icon, and under it: "baton did not answer. Retrying in 10 seconds." The content stays |
 | Empty project | No live session | **No one is working in Payments right now.** Under it: "Nothing needs you." and, when the reader has no session either: "Ask Claude to claim a file for you, like 'claim docs/guide.md'." |
-| Nothing needs you | No conflict, no handoff | The answer: "Nothing needs you. 4 people and 6 sessions work in Payments." |
+| Nothing needs you | No conflict, no handoff, no approval | The answer: "Nothing needs you. 4 people and 6 sessions work in Payments." |
+| A step approval for you (D115, D117) | `baton_inbox` lists an open step approval addressed to the reader in this project | The answer: "1 thing needs you: approve step 8 of EU fee benchmarks." The Approval for you section above |
+| Approvals did not load | `baton_inbox` failed while `baton_board` answered | Nothing about approvals is shown or counted; the next read is in 60 seconds. The rest of the board is unchanged |
 | Handoff, no coding session live | The reader's only live session in the project is this chat | The answer: "1 thing needs you: a handoff from Ana Ruiz." "Give the claims to" preselects "Your next coding session in Payments" ("You have no coding session live. baton parks the claims for you until 18:42."); "This chat" is the other choice |
 | Handoff of documents and questions (D93) | A handoff that carries no git path, the reader's latest live session is this Cowork session | "This Cowork session" is preselected; the line says the claims last 60 minutes after its last call (Ben's board above) |
+| After accepting a handoff of documents (Ben) | `baton_handoff_respond` answered and the next `baton_board` came back | The handoff section is gone; the answer reads "Nothing needs you. 1 person and 1 session work in Fee pricing study." with the status line "Accepted. This Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now." above Who works here; the two bars show first under This Cowork session, "new from Lea Park" after their lease; focus moves to the Who works here heading |
 | Mixed handoff, only this chat live (D96, AC-260) | A handoff with a git path and a document part | "Split them" is preselected: the git path parks for the next coding session, the part goes to this chat; "This chat" (all of them) is the other choice |
 | A project without a repository | Fee pricing study | Session lines have no branch slot; the empty state: **No one is working in Fee pricing study right now.** "Ask Claude to claim a section for you, like 'claim Market sizing/Europe in EU fee study.docx'." |
 | No project | The session has no project and none was given | **Which project?** "Ask Claude for a project's board, for example 'show the baton board for acme/payments'." |
@@ -317,7 +344,7 @@ WCAG 2.2 AA inside the frame (R38.15, NFR-12, AC-171):
 - Reuse from `baton-ui`: `bt-state-chip`, `bt-claim-bar` (dense, with the parked state), `bt-session-line` (compact
   variant), `bt-session-pick` (the accept's "Give the claims to"), `bt-attribution`, `bt-authored-text` (3-line
   fold), `bt-time`, `bt-problem`, `bt-live-announcer`. The board adds
-  `bt-needs-you` (conflict and handoff cards) and the header.
+  `bt-needs-you` (conflict, handoff and approval cards) and the header.
 - Icons inline from the sprite's symbols the board uses (about 20), not the whole sprite, to stay inside the
   250 KB gzipped budget.
 - The prototype is a static stand-in: its refresh timer and its actions change local fixture data only.

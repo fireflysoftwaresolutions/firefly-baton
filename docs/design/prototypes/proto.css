@@ -30,7 +30,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .top .lockup img{height:28px;width:auto;display:block}
 .top .lockup .dark,.top .lockup .sym{display:none}
 :root[data-theme="dark"] .top .lockup .light{display:none}
-:root[data-theme="dark"] .top .lockup .dark{display:block}
+:root[data-theme="dark"] .top .lockup .dark:not(.sym){display:block}
 .switcher{display:inline-flex;align-items:center;gap:var(--space-2);min-height:36px;padding:0 var(--space-3);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--surface);font:var(--type-button);cursor:pointer}
 .switcher code{font:var(--type-code);font-size:13px}
 .search{flex:1;max-width:420px;margin-left:var(--space-4);display:flex;align-items:center;gap:var(--space-2);min-height:36px;padding:0 var(--space-3);border:1px solid var(--field-border);border-radius:var(--radius-sm);background:var(--canvas);color:var(--muted)}
@@ -359,6 +359,7 @@ dialog::backdrop{background:var(--scrim);overflow:hidden;overscroll-behavior:con
 .dlg h1{font:var(--type-title-md)}
 .dlg .lead{color:var(--muted)}
 .dlg ul.consequences{list-style:disc;padding-left:var(--space-5);display:grid;gap:var(--space-2)}
+.dlg ul.consequences li{text-wrap:pretty}
 .dlg .warn{display:flex;gap:var(--space-2);align-items:flex-start;color:var(--warning-ink);background:var(--warning-bg);border:1px solid var(--session-stale-edge);border-radius:var(--radius-sm);padding:var(--space-3)}
 dialog.sheet{position:fixed;inset:var(--layout-header) 0 0 auto;margin:0;height:auto;max-height:none;width:440px;max-width:100vw;border-radius:0;border-width:0 0 0 1px;box-shadow:var(--shadow-2);overflow:auto;z-index:15}
 .sheet-head{position:sticky;top:0;background:var(--raised);display:flex;align-items:flex-start;gap:var(--space-3);padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--line)}
@@ -440,7 +441,7 @@ dialog.drawer .side{position:static;height:auto;border:0;background:transparent}
 @media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}}
 .skip{position:absolute;left:var(--space-3);top:-100px;z-index:60;background:var(--surface);color:var(--text);border:1px solid var(--field-border);border-radius:var(--radius-sm);padding:var(--space-2) var(--space-3)}
 .skip:focus{top:var(--space-3)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .top .lockup .light{display:none}:root:not([data-theme="light"]) .top .lockup .dark{display:block}}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .top .lockup .light{display:none}:root:not([data-theme="light"]) .top .lockup .dark:not(.sym){display:block}}
 @media (max-width:760px) and (prefers-color-scheme:dark){:root:not([data-theme="light"]) .top .lockup img.sym.light{display:none !important}:root:not([data-theme="light"]) .top .lockup img.sym.dark{display:block !important;height:24px;width:24px}}
 
 /* second round of critique fixes */
@@ -623,6 +624,8 @@ html{scroll-padding-top:calc(var(--layout-header) + var(--layout-as-of) + var(--
 .needs-list .met .i{color:var(--item-done-ink)}
 .needs-list .missing .i{color:var(--danger-ink)}
 .needs-list .i{margin-top:2px}
+/* On a phone a mark's chip takes its own line, so its sentence keeps the full width. */
+@media (max-width:480px){.needs-list li:has(> .chip){flex-wrap:wrap}}
 .kv{display:grid;grid-template-columns:6.5rem minmax(0,1fr);gap:4px var(--space-3);font:var(--type-small)}
 .kv dt{color:var(--muted)}
 .kv dd{margin:0;min-width:0}
@@ -663,4 +666,7 @@ html{scroll-padding-top:calc(var(--layout-header) + var(--layout-as-of) + var(--
 @media (max-width:760px){.person > .noses{padding-left:0}}
 .node .name.part{font:500 14px/20px var(--font-sans)}
 .claim .baton > span:first-of-type:not(:last-of-type){flex:none}
+/* The check stays beside the reason and Review while the admin scrolls the document (wide layouts only). */
+.editor-split > aside{position:sticky;top:calc(var(--layout-header) + var(--layout-as-of, 0px) + var(--space-6))}
+@media (max-width:1100px){.editor-split > aside{position:static}}
 @media (max-width:760px){.editor-split > aside{order:-1}}

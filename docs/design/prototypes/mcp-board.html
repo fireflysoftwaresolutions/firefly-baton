@@ -21,7 +21,7 @@ body{background:var(--surface)}
 .card{border:1px solid var(--border);border-radius:var(--radius-md);padding:var(--space-3);display:grid;gap:var(--space-2);background:var(--surface)}
 .card.conflict{border-color:var(--claim-conflict-edge)}
 .card .line .i{vertical-align:-3px}
-.card .line .chip{vertical-align:1px}
+.card .line .chip{vertical-align:1px;margin-inline-end:var(--space-2)}
 .bhead h1 .sym-dark{display:none}
 :root[data-theme="dark"] .bhead h1 .sym-light{display:none}
 :root[data-theme="dark"] .bhead h1 .sym-dark{display:block}
@@ -32,9 +32,9 @@ body{background:var(--surface)}
 @media (max-width:760px),(pointer:coarse){.showall,.people .btn{min-height:var(--layout-target-touch)}}
 .note-line{max-width:58ch}
 span.claim{cursor:default}
-.people li{display:grid;grid-template-columns:7.5rem minmax(0,1fr) auto;gap:2px var(--space-3);align-items:center;padding:var(--space-2) 0;border-top:1px solid var(--line)}
+.people li{display:grid;grid-template-columns:7.5rem minmax(0,1fr) auto;gap:2px var(--space-3);align-items:start;padding:var(--space-2) 0;border-top:1px solid var(--line)}
 .people li:first-child{border-top:0}
-.people .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.people .nm{font-weight:600;line-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .people .sess{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;min-width:0}
 .people .btn{min-height:28px;padding:0 10px}
 .note-line{font:var(--type-small);color:var(--muted)}
@@ -55,8 +55,10 @@ span.claim{cursor:default}
 <script src="icons.js"></script>
 <main class="board" id="main" aria-labelledby="b-title">
   <div class="bhead">
-    <h1 id="b-title"><img class="sym-light" src="../../../brand/logos/baton-symbol-color.svg" alt=""><img class="sym-dark" src="../../../brand/logos/baton-symbol-reversed.svg" alt=""><span>baton board · <code data-state="live paused stale chat-only none empty first loading error signed-out token-ended off no-project">acme/payments</code><code data-state="study study-empty">acme/fee-pricing</code></span></h1>
+    <h1 id="b-title"><img class="sym-light" src="../../../brand/logos/baton-symbol-color.svg" alt=""><img class="sym-dark" src="../../../brand/logos/baton-symbol-reversed.svg" alt=""><span>baton board · <code data-state="live paused stale chat-only none empty first loading error signed-out token-ended off no-project">acme/payments</code><code data-state="study study-accepted study-empty study-approval">acme/fee-pricing</code></span></h1>
     <span class="fresh" data-state="live chat-only none empty first study study-empty" data-label="Live, needs you">Updated <time datetime="2026-12-21T10:42:05+01:00">10:42:05</time></span>
+    <span class="fresh" data-state="study-accepted">Updated <time datetime="2026-12-21T10:42:21+01:00">10:42:21</time></span>
+    <span class="fresh" data-state="study-approval">Updated <time datetime="2027-01-07T15:40:12+01:00">15:40:12</time></span>
     <span class="fresh" data-state="loading" data-label="First load">Loading…</span>
     <span class="fresh" data-state="paused" data-label="Paused, back in view"><svg class="i" aria-hidden="true"><use href="#i-pause"/></svg>Paused at 10:44 · updating…</span>
     <span class="fresh warn" data-state="stale" data-label="Stale"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Not updated since 10:42:05</span>
@@ -68,6 +70,9 @@ span.claim{cursor:default}
   <p class="banswer" data-state="none first">Nothing needs you. 4 people and 6 sessions work in Payments.</p>
   <p class="banswer" data-state="empty">No one is working in Payments right now.</p>
   <p class="banswer" data-state="study" data-label="Ben in Cowork: a section handoff (Fee pricing study)">1 thing needs you: a handoff from Lea Park.</p>
+  <p class="banswer" data-state="study-accepted" data-label="Ben after accepting the section handoff">Nothing needs you. 1 person and 1 session work in Fee pricing study.</p>
+  <p class="out" data-state="study-accepted" role="status"><svg class="i" aria-hidden="true"><use href="#i-circle-check"/></svg>Accepted. This Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now.</p>
+  <p class="banswer" data-state="study-approval" data-label="Lea: a step approval (Fee pricing study, Jan 7)">1 thing needs you: approve step 8 of EU fee benchmarks.</p>
   <p class="banswer" data-state="study-empty" data-label="Fee pricing study, empty">No one is working in Fee pricing study right now.</p>
   <div data-state="study-empty" class="stack-sm"><p class="note-line">Nothing needs you.</p><p class="note-line">Ask Claude to claim a section for you, like “claim Market sizing/Europe in EU fee study.docx”.</p></div>
   <p class="note-line" data-state="stale" role="status">baton did not answer. Retrying in 10 seconds.</p>
@@ -126,7 +131,7 @@ span.claim{cursor:default}
           <label class="opt"><input type="radio" name="to2"><span><b>Your next session in Fee pricing study</b><span class="explain" style="display:block">baton parks them for you until 18:42.</span></span></label>
         </fieldset>
         <p class="note-line" aria-live="polite">Accepting gives Market sizing/Europe in EU fee study.docx and question:eu-fees-de to this Cowork session with new tokens. They last 60 minutes after its last call to baton: at 11:42 unless you use it again.</p>
-        <div class="actions"><button class="btn" type="button" data-toast="Decline opens its reason field.">Decline…</button><button class="btn primary" type="button" data-toast="Accepted. This Cowork session holds Market sizing/Europe in EU fee study.docx and question:eu-fees-de now.">Accept handoff</button></div>
+        <div class="actions"><button class="btn" type="button" data-toast="Decline opens its reason field.">Decline…</button><button class="btn primary" type="button" id="study-accept">Accept handoff</button></div>
       </article>
     </section>
     <section class="bsec" aria-labelledby="h-who2">
@@ -139,6 +144,37 @@ span.claim{cursor:default}
           <span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">Pricing share</span><span class="sep">›</span><span class="doc">drafts/de-interviews.md</span></span><span class="meta">advisory · until 11:41</span></span>
           <span class="note-line saved-note"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Ana Ruiz saved fee-model.xlsx at 10:36 outside baton, while you held a range of it.</span></span><span></span></li>
         <li><span class="nm">Lea Park</span><span class="sess"><span class="note-line">no live session · 2 claims in her handoff to you</span></span><span></span></li>
+      </ul>
+    </section>
+  </div>
+  <section class="bsec" aria-labelledby="h-who4" data-state="study-accepted">
+    <h2 id="h-who4" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Who works in Fee pricing study · 1 person, 1 session</h2>
+    <ul class="people dense">
+      <li><span class="nm">You</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>This Cowork session · research, data, review</span><span>Fact check (step 6 of 8)</span>
+        <span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">EU fee study.docx</span><span class="sep">›</span><span class="part">Market sizing/Europe</span></span><span class="meta">section · advisory · until 11:42, new from Lea Park</span></span>
+        <span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">question:eu-fees-de</span></span><span class="meta">question · until 11:42, new from Lea Park</span></span>
+        <span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">fee-model.xlsx</span><span class="sep">›</span><span class="doc">Summary!B2:D40</span></span><span class="meta">cell range · advisory · until 11:42</span></span>
+        <span class="claim m-shared"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span class="doc">sales.orders</span><span class="sep">›</span><span class="doc">region=eu</span></span><span class="meta">partition · advisory · until 11:42</span></span>
+        <span class="claim m-intent"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="doc">Pricing review.pptx</span><span class="sep">›</span><span class="part">EU summary</span></span><span class="meta">slide · until 11:42</span></span>
+        <span class="claim m-exclusive"><span class="baton"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="doc">Pricing share</span><span class="sep">›</span><span class="doc">drafts/de-interviews.md</span></span><span class="meta">advisory · until 11:42</span></span></span><span></span></li>
+      <li><span class="nm">Lea Park</span><span class="sess"><span class="note-line">no live session · handed you the Europe section at 10:42</span></span><span></span></li>
+    </ul>
+  </section>
+  <div class="stack" data-state="study-approval">
+    <section class="bsec" aria-labelledby="h-appr">
+      <h2 id="h-appr"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg>Approval for you</h2>
+      <article class="card">
+        <p class="line"><b>Step 8, Review and approve</b> · EU fee benchmarks · due <time datetime="2027-01-08">Jan 8</time></p>
+        <p class="line"><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span> Uses 1 finding whose source changed: DE fees. You wrote none of its inputs.</p>
+        <p class="note-line">Approve it in your inbox, where its evidence is, or ask Claude: “approve step 8 of EU fee benchmarks”.</p>
+        <div class="actions"><a class="btn" href="inbox.html?state=study-approval">Open it in your inbox</a></div>
+      </article>
+    </section>
+    <section class="bsec" aria-labelledby="h-who3">
+      <h2 id="h-who3"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Who works in Fee pricing study · 1 person, 1 session</h2>
+      <ul class="people dense">
+        <li><span class="nm">You</span><span class="sess"><span class="state active"><span class="dot" aria-hidden="true"></span>Active</span><span>This chat · no claims</span></span><span></span></li>
+        <li><span class="nm">Ana Ruiz</span><span class="sess"><span class="note-line">no live session · wrote the report at 11:20</span></span><span></span></li>
       </ul>
     </section>
   </div>
@@ -166,6 +202,12 @@ span.claim{cursor:default}
 document.getElementById('pick-chat').addEventListener('change', e => {
   for (const id of ['chat-outcome', 'chat-outcome-2']) document.getElementById(id).textContent = e.target.dataset.outcome;
   document.getElementById('chat-accept').dataset.toast = e.target.dataset.toast;
+});
+// Accepting the section handoff shows the board after it: the handoff leaves and the claims join This Cowork session.
+document.getElementById('study-accept').addEventListener('click', () => {
+  batonProto.showState('study-accepted');
+  const u = new URL(location); u.searchParams.set('state', 'study-accepted'); history.replaceState(null, '', u);
+  document.getElementById('h-who4').focus();
 });
 // Check the first choice the current state shows (the hidden one of the other state must not stay checked).
 addEventListener('load', () => {

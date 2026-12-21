@@ -68,6 +68,13 @@
   }
   const asOf = params.get('as_of');
   if (asOf) root.dataset.asOf = asOf;
+  // Links between the five past-moment screens keep the moment: the sidebar's Board, Claims map and Trace, and the
+  // lockup (the board). Every other link drops it and opens at now.
+  if (asOf) for (const a of document.querySelectorAll('.side a, a.lockup')) {
+    const href = a.getAttribute('href') || '';
+    if (!/^(board|claims|trace)\.html$/.test(href)) continue;
+    a.setAttribute('href', `${href}?as_of=${encodeURIComponent(asOf)}`);
+  }
   const pastState = states.find(x => x[0] === 'past' || x[0].endsWith('-past'));
   const initial = params.get('state') || (asOf && pastState ? pastState[0] : (states[0] && states[0][0]));
   function showState(name) {
@@ -78,6 +85,16 @@
     for (const b of document.querySelectorAll('.switcher')) b.setAttribute('aria-label', `Project: ${study ? 'acme/fee-pricing' : 'acme/payments'}. Change project`);
     for (const nav of document.querySelectorAll('.side')) { const h = nav.querySelectorAll('h2')[1]; if (h) h.textContent = study ? 'Fee pricing study' : 'Payments'; }
     for (const el of document.querySelectorAll('[data-current-in]')) { if (el.dataset.currentIn.split(' ').includes(name)) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current'); }
+    // A state that is a later moment of the fixture may name its own inbox count (data-inbox-count on a shown element).
+    const own = stateEls.find(el => !el.hidden && el.dataset.inboxCount);
+    const n = own ? own.dataset.inboxCount : String(inboxCount);
+    for (const a of document.querySelectorAll('a[href="inbox.html"]')) {
+      const c = a.querySelector('.count');
+      if (!c) continue;
+      c.textContent = n;
+      if (c.hasAttribute('aria-label')) c.setAttribute('aria-label', `${n} waiting`);
+      if (a.classList.contains('iconbtn')) a.setAttribute('aria-label', `Inbox, ${n} waiting`);
+    }
     for (const f of document.querySelectorAll('[data-readonly-in]')) for (const fs of f.querySelectorAll('fieldset')) fs.disabled = f.dataset.readonlyIn.split(' ').includes(name);
     const live = document.querySelector('[data-live]');
     if (live) {
@@ -148,7 +165,9 @@
   if (asOf) setTimeout(() => announce(`Showing ${body.dataset.asofNoun || 'Payments'} as of ${moment().label}. Actions are off.`), 0);
 
   // ------------------------------------------------------------ prototype bar
-  if (params.get('capture') !== '1') {
+  // capture=1 lasts for the tab, so a journey walked by clicking links keeps the prototype bar hidden.
+  if (params.get('capture') === '1') sessionStorage.setItem('baton-proto-capture', '1');
+  if (params.get('capture') !== '1' && sessionStorage.getItem('baton-proto-capture') !== '1') {
     const bar = document.createElement('div');
     bar.className = 'proto-bar';
     bar.setAttribute('role', 'region');

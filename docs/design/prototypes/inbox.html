@@ -20,13 +20,38 @@
     <p class="answer" data-state="empty" data-label="Nothing waiting">Nothing waits for you.</p>
     <p class="answer" data-state="loading" data-label="Loading">Loading your inbox…</p>
     <p class="answer" data-state="error" data-label="Error">Your inbox could not load.</p>
+    <p class="answer" data-state="study-approval" data-inbox-count="1" data-label="Lea: approve a step (Fee pricing study, Jan 7)">1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.</p>
     <p class="answer" data-state="study-ben" data-label="Ben: handoff of a section (Fee pricing study)">1 thing waits for you: Lea Park’s handoff of the Europe section, which expires at 01:50.</p>
   </div></div>
   <span data-state-label="handoff-none|Handoff, no live session"></span><span data-state-label="request|Handoff request (Hand it over)"></span><span data-state-label="decision|Decision open"></span><span data-state-label="approval|Approval open"></span><span data-state-label="plan|Plan approval request"></span>
 
   <nav class="tabs" aria-label="Inbox views" data-state="handoff handoff-none request decision approval plan empty loading error"><a href="#" aria-current="page">To you <span class="muted">5</span></a><a href="#">Sent by you <span class="muted">2</span></a><a href="#">Done</a></nav>
-  <nav class="tabs" aria-label="Inbox views" data-state="study-ben"><a href="#" aria-current="page">To you <span class="muted">1</span></a><a href="#">Sent by you <span class="muted">0</span></a><a href="#">Done</a></nav>
+  <nav class="tabs" aria-label="Inbox views" data-state="study-ben study-approval"><a href="#" aria-current="page">To you <span class="muted">1</span></a><a href="#">Sent by you <span class="muted">0</span></a><a href="#">Done</a></nav>
 
+  <div class="split list-first" data-state="study-approval">
+    <section class="panel" aria-label="Inbox items">
+      <div class="ilist">
+        <h2>Waiting for you</h2>
+        <ul><li><a href="#" aria-current="true"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span class="kind">Approval of a step · Fee pricing study</span><span class="due">due Jan 8</span><span class="sum">Step 8, Review and approve, of EU fee benchmarks</span></a></li></ul>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="sa-title">
+      <div class="panel-head"><h2 id="sa-title">Approve step 8 of EU fee benchmarks?</h2><span class="chip q-open"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Open</span></div>
+      <form class="panel-body stack" onsubmit="return false" data-validate>
+        <p class="sub">Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1 · asked by baton on Jan 7 at 15:31, when the peer review passed · due Jan 8 · <a href="item-research.html?state=approval&amp;open=sheet-run">Open the run</a></p>
+        <div class="donebar" role="note"><svg class="i i-20" aria-hidden="true"><use href="#i-triangle-alert"/></svg><div class="stack-sm"><b>Read this before you approve</b>
+          <ul class="needs-list">
+            <li><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg>Source changed</span><span>Uses 1 finding whose source changed: <a href="item-research.html#f-de">DE fees</a>. Its page changed on Jan 7 at 14:02, after its fact check passed.</span></li>
+          </ul></div></div>
+        <p>You wrote none of its inputs.</p>
+        <fieldset class="stack-sm" style="border:0;padding:0;margin:0"><legend class="strong" style="margin-bottom:8px">Approve against this evidence</legend>
+          <label class="check"><input type="checkbox" id="sa1" checked> <span>Peer review of <code>EU fee study.docx</code> by <b>Ben Okafor</b> · passed · Jan 7, 15:30 · digest <code>81fa…07c3</code></span></label>
+          <label class="check"><input type="checkbox" id="sa2" checked> <span>Fact checks of the 3 findings it uses by <b>Ben Okafor</b> · 3 passed · latest Jan 6, 17:10</span></label>
+        </fieldset>
+        <div class="actions"><button class="btn" type="button" data-open="dlg-step-reject">Reject…</button><button class="btn primary" type="button" data-requires="sa1" data-toast="Approved step 8 of EU fee benchmarks. The run is done.">Approve</button></div>
+      </form>
+    </section>
+  </div>
   <div class="split list-first" data-state="study-ben">
     <section class="panel" aria-label="Inbox items">
       <div class="ilist">
@@ -173,6 +198,21 @@
     </label>
     <span class="counter" id="dl-count" data-counter-for="dl-reason">10 more characters</span>
     <div class="actions"><button class="btn" type="button" data-close>Keep it</button><button class="btn danger" type="button" data-requires="dl-reason" data-toast="Declined. The claims went back to Ana Ruiz’s session.">Decline handoff</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-step-reject" aria-labelledby="sr-title">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="sr-title">Reject step 8?</h1>
+    <ul class="consequences">
+      <li>Step 8 closes as Changes requested and the run goes back to 7. Write the report.</li>
+      <li>Ana Ruiz’s Claude Code agent sees your reason when it starts step 7 again.</li>
+    </ul>
+    <label class="field" for="sr-reason">Why are you rejecting it? Ana sees this.
+      <textarea id="sr-reason" data-min="10" data-max="2000" maxlength="2000" required autofocus aria-describedby="sr-count"></textarea>
+    </label>
+    <span class="counter" id="sr-count" data-counter-for="sr-reason">10 more characters</span>
+    <div class="actions"><button class="btn" type="button" data-close>Keep it open</button><button class="btn danger" type="button" data-requires="sr-reason" data-toast="Rejected step 8. The run went back to 7. Write the report.">Reject step 8</button></div>
   </form>
 </dialog>
 
