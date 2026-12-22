@@ -12,12 +12,17 @@ from typing import Any
 from baton_protocol.ids import encode
 from baton_server.coordination.application.api import CoordinationApi, LockCause
 from baton_server.coordination.application.claims import ClaimService
+from baton_server.coordination.application.ports import ClaimFilter
+from baton_server.coordination.domain.claims import ClaimState
 from baton_server.coordination.domain.policy import CoordinationPolicy
 from baton_server.execution.adapters.web.controller import ExecutionController
+from baton_server.execution.adapters.web.playbooks import PlaybookRunController
 from baton_server.execution.application import handlers
 from baton_server.execution.application.assignments import StepAssignments
+from baton_server.execution.application.playbooks import PlaybookRuns, PlaybookSessionStops
 from baton_server.execution.application.ports import (
     ActivityRepository,
+    CheckpointRepository,
     ClientEventLog,
     CoordinationGateway,
     DecisionRepository,
@@ -29,13 +34,16 @@ from baton_server.execution.application.ports import (
     LedgerGateway,
     MessageRepository,
     NoticeQueue,
+    PlaybookRegistry,
     ProjectResolver,
     RunRepository,
     SessionLogRepository,
     SessionProject,
     SessionRepository,
+    SessionStepRuns,
     StatusRepository,
 )
+from baton_server.execution.application.procedures import Procedures
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import SessionService
 from baton_server.execution.application.views import Representations
@@ -55,14 +63,18 @@ from baton_server.integration.hooks.controller import HookController
 from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
 from baton_server.integration.hooks.service import HolderLookup, HookService
 from baton_server.journal.application.api import Journal
+from baton_server.ledger.application.api import StepEvidence
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.facts import FactBus
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.web.as_of import StateReads
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
-from packages.server.tests.unit.coordination.fakes import MemoryClaims
+from packages.server.tests.unit.coordination.fakes import MemoryClaims, MemoryPositions
 from packages.server.tests.unit.execution.fakes import (
     Activities,
+    Checkpoints,
     Decisions,
     Identity,
     Inbox,
@@ -71,6 +83,7 @@ from packages.server.tests.unit.execution.fakes import (
     MemoryExecution,
     Messages,
     Notices,
+    Playbooks,
     Projects,
     Runs,
     SessionLog,
@@ -88,8 +101,12 @@ HANDLERS: tuple[type, ...] = tuple(
 )
 EXECUTION_BEANS: tuple[type, ...] = (
     ExecutionController,
+    PlaybookRunController,
     SessionService,
     RunService,
+    PlaybookRuns,
+    PlaybookSessionStops,
+    Procedures,
     StepAssignments,
     Representations,
     handlers.RunViews,
@@ -213,6 +230,15 @@ class Approvals(LedgerGateway):
 
     def __init__(self) -> None:
         self.commits: dict[uuid.UUID, list[str]] = {}
+        self.evidence: dict[uuid.UUID, StepEvidence] = {}
+
+    async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        return self.evidence.get(step_id, StepEvidence())
+
+    async def step_marks(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> list[Mapping[str, Any]]:
+        return []
 
     async def approve_step(
         self,
@@ -293,6 +319,16 @@ class ClaimsAndLocks(CoordinationGateway):
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
         return {member_id: self._locks[member_id] for member_id in member_ids if member_id in self._locks}
 
+    async def _granted(self, principal: Principal, session_id: uuid.UUID) -> list[Any]:
+        found = ClaimFilter(session_id=session_id, states=(ClaimState.GRANTED,))
+        return list((await self._coordination.claims_of(principal.org_id, found, PageRequest.of(500, None))).items)
+
+    async def claim_kinds_of_session(self, principal: Principal, session_id: uuid.UUID) -> frozenset[str]:
+        return frozenset(claim.kind.value for claim in await self._granted(principal, session_id))
+
+    async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
+        return sorted(claim.id for claim in await self._granted(principal, session_id))
+
 
 @dataclass
 class Slice:
@@ -308,6 +344,7 @@ class Slice:
     inbox: Inbox = field(default_factory=Inbox)
     items: Items = field(default_factory=Items)
     locks: dict[uuid.UUID, list[dict[str, Any]]] = field(default_factory=dict[uuid.UUID, list[dict[str, Any]]])
+    playbooks: Playbooks = field(default_factory=Playbooks)
 
     def __post_init__(self) -> None:
         self.claims_store = MemoryClaims(self.clock, self.policy)
@@ -370,6 +407,10 @@ class Slice:
             CommitAuthors: Authors(),
             Journal: self.journal,
             DatabaseClock: self.clock,
+            PlaybookRegistry: self.playbooks,
+            CheckpointRepository: Checkpoints(self.state),
+            SessionStepRuns: Runs(self.state),
+            StateReads: StateReads(Journal(self.journal_store, self.clock, positions=MemoryPositions())),
         }
 
     def types(self) -> list[str]:

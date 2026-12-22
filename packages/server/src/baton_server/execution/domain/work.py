@@ -121,6 +121,8 @@ class StepState(StrEnum):
 
 
 GLYPHS = ("✓", "⚠", "✗")
+DONE_OUTCOME: Final = "done"
+END: Final = "end"
 # Without a calibration, the ETA's upper bound assumes the remaining estimate runs over by half.
 UNCALIBRATED_OVERRUN: Final = 1.5
 
@@ -145,6 +147,105 @@ class Evidence(ValueObject):
     glyph: str
     text: TextField | None
     results: tuple[uuid.UUID, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Performer(ValueObject):
+    """Who a playbook step names to do it: a role (``requester`` or a project role) or a capability (ADR 0034)."""
+
+    role: str | None = None
+    capability: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.role is None) == (self.capability is None):
+            raise ValueError("a performer names a role or a capability")
+
+    def body(self) -> dict[str, str]:
+        return {"role": self.role} if self.role is not None else {"capability": str(self.capability)}
+
+
+@dataclass(frozen=True, slots=True)
+class RunInput(ValueObject):
+    """One value of a playbook's inputs as the run keeps it: free text (``text``, ``long_text``, ``uri``) as stored
+    text, every other kind as its value (an id, a date or a number), never contents (data-model.md)."""
+
+    name: str
+    kind: str
+    text: TextField | None = None
+    value: str | int | float | None = None
+
+
+class CheckpointCause(StrEnum):
+    NOTE = "note"
+    RESULT = "result"
+    CLAIM = "claim"
+    RESUME_NOTE = "resume_note"
+    SESSION_ENDED = "session_ended"
+
+
+@dataclass(frozen=True, slots=True)
+class StepCheckpoint(ValueObject):
+    """The state of a running step at a moment, from which it resumes (R52.7, ADR 0037): its results and claims then,
+    and the resume note."""
+
+    org_id: uuid.UUID
+    id: uuid.UUID
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    cause: CheckpointCause
+    recorded_at: dt.datetime
+    note: TextField | None = None
+    result_ids: tuple[uuid.UUID, ...] = ()
+    claim_ids: tuple[uuid.UUID, ...] = ()
+    session_id: uuid.UUID | None = None
+
+    @classmethod
+    def record(
+        cls,
+        *,
+        org_id: uuid.UUID,
+        checkpoint_id: uuid.UUID,
+        run: ProgressRun,
+        step: Step,
+        cause: CheckpointCause,
+        now: dt.datetime,
+        note: TextField | None = None,
+        result_ids: Sequence[uuid.UUID] = (),
+        claim_ids: Sequence[uuid.UUID] = (),
+        session_id: uuid.UUID | None = None,
+    ) -> tuple[StepCheckpoint, EntryDraft]:
+        """A checkpoint of a running step, or of one its session's end stops; ``step.checkpointed`` names its cause,
+        results and claims, the note in ``texts``."""
+        if cause is not CheckpointCause.SESSION_ENDED and step.state is not StepState.RUNNING:
+            raise TransitionNotAllowed("step", step.state.value, "checkpoint", ["start"])
+        if note is not None and not 1 <= len(note.text) <= CHECKPOINT_NOTE_LIMIT:
+            raise ValidationFailed("A resume note is 1 to 2,000 characters.", errors=[("/note", "length")])
+        if len(result_ids) > CHECKPOINT_RECORDS or len(claim_ids) > CHECKPOINT_RECORDS:
+            raise ValidationFailed("A checkpoint names at most 200 results and claims.", errors=[("", "too many")])
+        checkpoint = cls(
+            org_id=org_id,
+            id=checkpoint_id,
+            run_id=run.id,
+            step_id=step.id,
+            cause=cause,
+            recorded_at=now,
+            note=note,
+            result_ids=tuple(dict.fromkeys(result_ids)),
+            claim_ids=tuple(dict.fromkeys(claim_ids)),
+            session_id=session_id,
+        )
+        entry = EntryDraft(
+            "step.checkpointed",
+            "step",
+            step.id,
+            {"cause": cause.value, "results": list(checkpoint.result_ids), "claims": list(checkpoint.claim_ids)},
+            (note,) if note is not None else (),
+        )
+        return checkpoint, entry
+
+
+CHECKPOINT_NOTE_LIMIT: Final = 2000
+CHECKPOINT_RECORDS: Final = 200
 
 
 @dataclass(slots=True, eq=False)
@@ -173,6 +274,20 @@ class Step(Entity[uuid.UUID]):
     closed_at: dt.datetime | None = None
     active_minutes: float | None = None
     version: int = 1
+    definition_key: str | None = None
+    """The playbook step it instantiates; None for a step of a run without a playbook."""
+    instance: int | None = None
+    performer: Performer | None = None
+    optional: bool = False
+    outcome: str | None = None
+    """The outcome it closed with (done, skipped); None while open."""
+    session_id: uuid.UUID | None = None
+    """The session that runs it, for resumption when that session ends (ADR 0037)."""
+
+    @property
+    def awaiting_approvals(self) -> bool:
+        """A running step that has everything but its approvals keeps the closing evidence until they are given."""
+        return self.state is StepState.RUNNING and self.evidence is not None
 
     @property
     def responsible(self) -> Holder | None:
@@ -234,6 +349,19 @@ class RunMode(StrEnum):
     GUIDED = "guided"
 
 
+@dataclass(frozen=True, slots=True)
+class PinnedProcedure(ValueObject):
+    """What a playbook run starts with (ADR 0034 decision 3): the version it pins and its digest, the item and plan
+    it serves, its inputs and the keys of the steps nobody could take at the start (R45.2)."""
+
+    ref: str
+    digest: str
+    item_id: uuid.UUID | None = None
+    plan_id: uuid.UUID | None = None
+    inputs: tuple[RunInput, ...] = ()
+    unassigned_steps: tuple[str, ...] = ()
+
+
 @dataclass(slots=True, eq=False)
 class ProgressRun(AggregateRoot[uuid.UUID]):
     """A goal with its steps (R28): each step closes only with evidence and after its dependencies, and the run ends
@@ -258,6 +386,9 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
     item_id: uuid.UUID | None = None
     plan_id: uuid.UUID | None = None
     version: int = 1
+    playbook_digest: str | None = None
+    """The hex SHA-256 of the pinned playbook version (R49.2)."""
+    inputs: tuple[RunInput, ...] = ()
 
     @classmethod
     def start(
@@ -275,9 +406,11 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         estimate_minutes: int | None = None,
         steps: Sequence[Step] = (),
         calibration_ratio: float | None = None,
+        playbook: PinnedProcedure | None = None,
     ) -> tuple[ProgressRun, list[EntryDraft]]:
         """The run at version 1 with its first steps; ``run.started`` names how many and the calibration shown.
-        ``goal`` is the stored text the run and its entry both reference."""
+        ``goal`` is the stored text the run and its entry both reference. A playbook run names its pinned version,
+        the item it serves, its inputs and the steps nobody could take at the start (R45.2, R49.2)."""
         if not 1 <= len(goal.text) <= 2000:
             raise ValidationFailed("A goal is 1 to 2,000 characters.", errors=[("/goal", "length")])
         run = cls(
@@ -292,7 +425,21 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             kind_of_work=kind_of_work,
             estimate_minutes=estimate_minutes,
         )
+        payload: dict[str, Any] = {}
+        if playbook is not None:
+            run.playbook_ref = playbook.ref
+            run.playbook_digest = playbook.digest
+            run.item_id = playbook.item_id
+            run.plan_id = playbook.plan_id
+            run.inputs = playbook.inputs
         added = run._append_steps(steps)
+        if playbook is not None:
+            payload = {
+                "playbook": playbook.ref,
+                "playbook_digest": playbook.digest,
+                "item": playbook.item_id,
+                "unassigned_steps": list(playbook.unassigned_steps),
+            }
         started = run._event(
             "run.started",
             {
@@ -303,8 +450,9 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                 "calibration_ratio_permille": round(calibration_ratio * 1000)
                 if calibration_ratio is not None
                 else None,
+                **payload,
             },
-            (run.goal,),
+            (run.goal, *(value.text for value in run.inputs if value.text is not None)),
         )
         return run, [started, *added]
 
@@ -325,11 +473,11 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             "run": self.id,
             "number": step.number,
             "state": step.state.value,
-            "outcome": None,
+            "outcome": step.outcome,
             "assignee_member": step.assignee_member_id,
             "assignee_agent": step.assignee_agent_id,
-            "definition_key": None,
-            "instance": None,
+            "definition_key": step.definition_key,
+            "instance": step.instance,
             "version": step.version,
         }
 
@@ -541,13 +689,28 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         text: TextField | None = None,
         results: tuple[uuid.UUID, ...] = (),
         reason: TextField | None = None,
+        outcome: str | None = None,
+        outcomes: Sequence[str] = (DONE_OUTCOME,),
+        transition_to: str | None = None,
+        session_id: uuid.UUID | None = None,
     ) -> list[EntryDraft]:
         """R28.2, R28.3: close only with evidence and after the dependencies; skip and reopen need a reason; a
-        reopened step flags its closed dependents for a recheck (R28.5)."""
+        reopened step flags its closed dependents for a recheck (R28.5). A close names one of the step's
+        ``outcomes`` (``done`` unless its playbook declares others, R49.4); a playbook step records it, and the
+        entry names ``transition_to``, the step key or ``end`` the run follows. ``start`` binds the step to the
+        session that runs it (ADR 0037)."""
         self._require_live(event)
         step = self.step(step_id)
         if event not in _STEP_EVENTS:
             raise ValidationFailed("Unknown step event.", errors=[("/event", "unknown")])
+        if outcome is not None and event != "close":
+            raise ValidationFailed("Only a close names an outcome.", errors=[("/outcome", "close only")])
+        chosen = outcome if outcome is not None else (DONE_OUTCOME if DONE_OUTCOME in outcomes else None)
+        if event == "close" and (chosen is None or chosen not in outcomes):
+            raise ValidationFailed(
+                f"Close the step with one of its outcomes: {', '.join(outcomes)}.",
+                errors=[("/outcome", "not an outcome of this step")],
+            )
         sources, target = _STEP_EVENTS[event]
         if step.state not in sources:
             allowed = [name for name, (froms, _) in _STEP_EVENTS.items() if step.state in froms]
@@ -585,6 +748,8 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
             flagged = self._flag_dependents(step.number)
         if event == "start":
             step.started_at = now
+            step.session_id = session_id
+        step.outcome = chosen if event == "close" and (step.definition_key is not None or outcome is not None) else None
         before = step.state
         step.state = target
         if target is StepState.DONE:
@@ -592,20 +757,16 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         step.version += 1
         self.version += 1
         texts = tuple(item for item in (text, reason) if item is not None)
-        events = [
-            self._step_event(
-                step,
-                "step.transitioned",
-                {
-                    "from": before.value,
-                    "to": target.value,
-                    "glyph": glyph if event in ("close", "unverify") else None,
-                    "results": list(results),
-                    "flagged_for_recheck": flagged,
-                },
-                texts,
-            )
-        ]
+        payload: dict[str, Any] = {
+            "from": before.value,
+            "to": target.value,
+            "glyph": glyph if event in ("close", "unverify") else None,
+            "results": list(results),
+            "flagged_for_recheck": flagged,
+        }
+        if event == "close" and step.outcome is not None:
+            payload |= {"outcome": step.outcome, "transition_to": transition_to}
+        events = [self._step_event(step, "step.transitioned", payload, texts)]
         events.extend(self._refresh_state())
         return events
 
@@ -624,6 +785,124 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
                     other.needs_recheck = True
                     flagged.append(other.id)
         return flagged
+
+    def follow(self, to: str) -> list[EntryDraft]:
+        """The run follows a closed step's transition (ADR 0034 decision 5): each closed instance of the step ``to``
+        names is pending again, its evidence and outcome cleared, and flags the closed steps that used it for a
+        recheck (R28.5); a pending or running target is simply next. ``end`` changes no step."""
+        if to == END:
+            return []
+        events: list[EntryDraft] = []
+        for target in self.steps:
+            if target.definition_key != to or not target.state.closed:
+                continue
+            before = target.state
+            target.state = StepState.PENDING
+            target.evidence = None
+            target.outcome = None
+            target.closed_at = None
+            target.started_at = None
+            target.skip_reason = None
+            target.approved = False
+            flagged = self._flag_dependents(target.number)
+            target.version += 1
+            payload: dict[str, Any] = {
+                "from": before.value,
+                "to": StepState.PENDING.value,
+                "glyph": None,
+                "results": [],
+            }
+            events.append(self._step_event(target, "step.transitioned", {**payload, "flagged_for_recheck": flagged}))
+        if events:
+            self.version += 1
+        return events
+
+    def end_by_transition(
+        self, *, now: dt.datetime, waiting_decisions: int, not_reached: TextField
+    ) -> list[EntryDraft]:
+        """The run followed ``end`` (ADR 0034 decision 5): once no step runs or is blocked and nothing waits (a
+        decision, an approval), the steps it never reached are skipped with ``not_reached`` and it ends done;
+        otherwise it goes on and ends when its owner ends it."""
+        busy = any(step.state in (StepState.RUNNING, StepState.BLOCKED) for step in self.steps)
+        if busy or waiting_decisions or self.missing_approvals():
+            return []
+        events: list[EntryDraft] = []
+        for step in self.steps:
+            if step.state is StepState.PENDING:
+                events += self.transition_step(step.id, "skip", now=now, reason=not_reached)
+        events += self.end(now=now, waiting_decisions=0, reason=None)
+        return events
+
+    def open_steps(self) -> list[int]:
+        return [
+            step.number
+            for step in self.steps
+            if step.state in (StepState.PENDING, StepState.RUNNING, StepState.BLOCKED)
+        ]
+
+    def hold_for_approvals(
+        self, step_id: uuid.UUID, *, glyph: str | None, text: TextField | None, results: tuple[uuid.UUID, ...]
+    ) -> list[EntryDraft]:
+        """A running step whose exit criteria hold but for its approvals keeps the closing evidence while it waits
+        for them (ADR 0043 decision 9); ``step.changed`` names the evidence, its text in ``texts``."""
+        self._require_live("close")
+        step = self.step(step_id)
+        if step.state is not StepState.RUNNING:
+            raise TransitionNotAllowed("step", step.state.value, "close", ["start"])
+        if glyph not in GLYPHS or (text is None and not results):
+            raise ValidationFailed(
+                "Closing a step needs a glyph and evidence text or results.", errors=[("/glyph", "evidence required")]
+            )
+        step.evidence = Evidence(glyph, text, results)
+        step.version += 1
+        self.version += 1
+        return [self._step_event(step, "step.changed", {"changed": ["evidence"]}, (text,) if text else ())]
+
+    def release_hold(self, step_id: uuid.UUID) -> list[EntryDraft]:
+        """A rejection the step has no outcome for leaves it running without the evidence it waited with."""
+        step = self.step(step_id)
+        if not step.awaiting_approvals:
+            return []
+        step.evidence = None
+        step.version += 1
+        self.version += 1
+        return [self._step_event(step, "step.changed", {"changed": ["evidence"]})]
+
+    def unverify_on_session_end(
+        self, step_id: uuid.UUID, *, session_id: uuid.UUID, checkpoint_id: uuid.UUID, now: dt.datetime
+    ) -> list[EntryDraft]:
+        """The session that runs a step ended without closing it: the step is unverified with its last checkpoint
+        (R52.8, ``step.unverified``); a step another session runs, or one not running, is left as it is."""
+        step = self.step(step_id)
+        if step.state is not StepState.RUNNING or step.session_id != session_id:
+            return []
+        step.active_minutes = step.elapsed(now)
+        step.closed_at = now
+        step.state = StepState.UNVERIFIED
+        step.version += 1
+        self.version += 1
+        return [self._step_event(step, "step.unverified", {"session": session_id, "checkpoint": checkpoint_id})]
+
+    def resume_step(
+        self, step_id: uuid.UUID, *, session_id: uuid.UUID, checkpoint_id: uuid.UUID, now: dt.datetime
+    ) -> list[EntryDraft]:
+        """An unverified step runs again in the assignee's new session from its last checkpoint (R52.8,
+        ``step.resumed``); the evidence it may have waited with is cleared, so it closes afresh."""
+        self._require_live("resume")
+        step = self.step(step_id)
+        if step.state is not StepState.UNVERIFIED:
+            allowed = [name for name, (froms, _) in _STEP_EVENTS.items() if step.state in froms]
+            raise TransitionNotAllowed("step", step.state.value, "resume", allowed)
+        step.state = StepState.RUNNING
+        step.started_at = now
+        step.closed_at = None
+        step.evidence = None
+        step.session_id = session_id
+        step.version += 1
+        self.version += 1
+        events = [self._step_event(step, "step.resumed", {"session": session_id, "checkpoint": checkpoint_id})]
+        events.extend(self._refresh_state())
+        return events
 
     def _refresh_state(self) -> list[EntryDraft]:
         blocked = any(step.state is StepState.BLOCKED for step in self.steps)

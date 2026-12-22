@@ -69,6 +69,7 @@ async def test_a_running_step_of_an_agent_with_no_live_session_counts_for_its_pe
     unattended = step(1, StepState.RUNNING, None, ANA_AGENT)
     run_with(world, unattended)
 
-    found = await world.api.team_now(ORG, [ANA])
+    found = await world.api.team_now(ORG, [ANA, BEN])
 
     assert found[ANA].steps_running == (unattended.id,)
+    assert world.identity.agent_reads == [2], "one read of the agents for the whole team"

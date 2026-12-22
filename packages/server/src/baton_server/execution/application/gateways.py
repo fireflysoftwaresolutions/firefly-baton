@@ -15,7 +15,7 @@ from typing import Any
 
 from pyfly.container import Provider, component
 
-from baton_protocol.ids import encode
+from baton_protocol.ids import decode, encode
 from baton_server.coordination.application.api import CoordinationApi, LockCause
 from baton_server.execution.application.ports import (
     CoordinationGateway,
@@ -24,10 +24,12 @@ from baton_server.execution.application.ports import (
     ItemDirectory,
     KnowledgeGateway,
     LedgerGateway,
+    PlaybookRegistry,
     ProjectResolver,
     SessionProject,
     SourceRef,
 )
+from baton_server.execution.domain.procedures import Procedure
 from baton_server.execution.domain.work import Decision, ProgressRun
 from baton_server.identity.application.api import (
     Agent,
@@ -38,10 +40,11 @@ from baton_server.identity.application.api import (
     Organization,
     TokenSecret,
 )
-from baton_server.inbox.application.api import InboxApi, InboxKind
+from baton_server.inbox.application.api import InboxApi, InboxKind, StepApprovalOpening
 from baton_server.knowledge.application.api import KnowledgeApi
-from baton_server.ledger.application.api import LedgerApi
+from baton_server.ledger.application.api import LedgerApi, StepEvidence
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.registry.application.api import PinnedPlaybook, RegistryApi
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from baton_server.work.application.api import ItemDirectory as WorkItemDirectory
@@ -93,7 +96,12 @@ class PortfolioProjects(ProjectResolver):
         return (await self._portfolio.get().roles(principal)).get(project_id)
 
     async def members_with_role(
-        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, *, among: Collection[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        role: ProjectRole,
+        *,
+        among: Collection[uuid.UUID] | None = None,
     ) -> frozenset[uuid.UUID]:
         return await self._portfolio.get().members_with_role(org_id, project_id, role, among=among)
 
@@ -209,6 +217,14 @@ class CoordinationClaims(CoordinationGateway):
             return {}
         return await self._coordination.get().member_locks(principal, list(member_ids))
 
+    async def claim_kinds_of_session(self, principal: Principal, session_id: uuid.UUID) -> frozenset[str]:
+        held = await self._coordination.get().claims_of_sessions(principal, [session_id])
+        return frozenset(str(claim["resource"]["kind"]) for claim in held.get(session_id, []))
+
+    async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
+        held = await self._coordination.get().claims_of_sessions(principal, [session_id])
+        return sorted(decode(str(claim["id"]), "clm") for claim in held.get(session_id, []))
+
 
 @component
 class LedgerApprovals(LedgerGateway):
@@ -229,14 +245,16 @@ class LedgerApprovals(LedgerGateway):
         acting_session_id: uuid.UUID | None,
     ) -> Mapping[str, Any]:
         step = run.step(step_id)
+        # The ledger computes who produced the step's results and checks; the step's own assignee may approve an
+        # approval step (D127), so no caller-named producer.
         return await self._ledger.get().approve_step(
             principal,
             step_id=step.id,
             run_id=run.id,
             project_id=run.project_id,
             kind_of_work=step.kind_of_work or run.kind_of_work,
-            producer_member_id=step.assignee_member_id or run.owner_member_id,
-            producer_session_id=run.session_id,
+            producer_member_id=None,
+            producer_session_id=None,
             evidence=evidence,
             reason=reason,
             covers_version=covers_version,
@@ -245,6 +263,14 @@ class LedgerApprovals(LedgerGateway):
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         return await self._ledger.get().commits_of_session(org_id, session_id, limit=limit)
+
+    async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        return await self._ledger.get().step_evidence(org_id, step_id, project_id)
+
+    async def step_marks(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> list[Mapping[str, Any]]:
+        return list(await self._ledger.get().step_marks(org_id, step_id, project_id))
 
 
 @component
@@ -266,6 +292,12 @@ class InboxDecisions(InboxGateway):
             summary=summary,
             project_id=decision.project_id,
         )
+
+    async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        return await self._inbox.get().open_step_approval_requests(org_id, step_id)
+
+    async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
+        return await self._inbox.get().withdraw_step_approval_requests(org_id, step_id, reason)
 
     async def notify(
         self,
@@ -341,3 +373,22 @@ class WorkItems(ItemDirectory):
             return {}
         found = await self._items.get().item_summaries(org_id, item_ids)
         return {item_id: summary.human_id for item_id, summary in found.items()}
+
+
+def procedure_of(pinned: PinnedPlaybook) -> Procedure:
+    return Procedure.of(pinned.ref, pinned.digest, pinned.document)
+
+
+@component
+class RegistryPlaybooks(PlaybookRegistry):
+    """Lazy, as the others: the registry is resolved when a run first needs its playbook."""
+
+    def __init__(self, registry: Provider[RegistryApi]) -> None:
+        self._registry = registry
+
+    async def to_start(self, org_id: uuid.UUID, *, namespace: str, name: str, version: int | None) -> Procedure:
+        found = await self._registry.get().playbook_to_start(org_id, namespace=namespace, name=name, version=version)
+        return procedure_of(found)
+
+    async def pinned(self, org_id: uuid.UUID, ref: str) -> Procedure:
+        return procedure_of(await self._registry.get().pinned_playbook(org_id, ref))

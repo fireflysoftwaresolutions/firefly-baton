@@ -236,6 +236,13 @@ class IdentityApi:
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, TeamRole]:
         return await self._organizations.teams_of(org_id, member_id)
 
+    async def team_roles(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[uuid.UUID, TeamRole]]:
+        """Each team's members with their role there (lead, member or viewer, D213); unknown teams and teams without
+        members are absent."""
+        return await self._organizations.team_roles(org_id, team_ids)
+
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False) -> list[uuid.UUID]:
         """The team's members; with ``working``, only its leads and members: a team viewer never takes team work,
         never receives the team's handoffs and is never a distribution candidate (ADR 0048)."""

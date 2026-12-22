@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
-from pyfly.container import service
+from pyfly.container import Provider, service
 from pyfly.data.transaction import after_commit
 
 from baton_protocol.ids import encode
@@ -34,6 +34,7 @@ from baton_server.execution.application.ports import (
     SessionLogRepository,
     SessionProject,
     SessionRepository,
+    SessionStepStops,
     SourceRef,
     StatusRepository,
 )
@@ -132,8 +133,11 @@ class SessionService(ConsoleSessionStarter):
         journal: Journal,
         clock: DatabaseClock,
         adoption: ParkedClaimAdoption | None = None,
+        step_stops: Provider[SessionStepStops] | None = None,
     ) -> None:
-        """``adoption`` runs P16 inside the start unit; a slice without coordination starts sessions without it."""
+        """``adoption`` runs P16 inside the start unit; a slice without coordination starts sessions without it.
+        ``step_stops`` leaves the steps a session ran unverified when it ends (ADR 0037)."""
+        self._step_stops = step_stops
         self._sessions = sessions
         self._lanes = lanes
         self._activities = activities
@@ -614,6 +618,8 @@ class SessionService(ConsoleSessionStarter):
             events.append(activity.transition("abandon", now))
             await self._activities.save(activity)
             abandoned += 1
+        if self._step_stops is not None:
+            await self._step_stops.get().stop_steps_of_session(session, attribution=attribution)
         orphaned: uuid.UUID | None = None
         run = await self._runs.live_of_session(session.org_id, session.id)
         if run is not None:

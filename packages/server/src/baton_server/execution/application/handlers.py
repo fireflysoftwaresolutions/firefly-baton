@@ -41,12 +41,16 @@ from baton_server.execution.application.commands import (
     ListRuns,
     ListSessionLog,
     ListSessions,
+    ListStepCheckpoints,
+    PostCheckpoint,
     PostRunNote,
     PostStatusBlock,
     ResolveSession,
+    ResumeStep,
     SendRunMessage,
     StartActivity,
     StartLane,
+    StartPlaybookRun,
     StartRun,
     TakeNotices,
     TouchSession,
@@ -56,6 +60,7 @@ from baton_server.execution.application.commands import (
     WithdrawDecision,
     WriteSessionLogLine,
 )
+from baton_server.execution.application.playbooks import PlaybookRuns
 from baton_server.execution.application.ports import DecisionRepository, KnowledgeGateway
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import SessionService
@@ -67,7 +72,7 @@ from baton_server.execution.application.views import (
     notice_body,
 )
 from baton_server.execution.domain.sessions import Session
-from baton_server.execution.domain.work import ProgressRun
+from baton_server.execution.domain.work import ProgressRun, Step
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
@@ -79,15 +84,26 @@ def page(items: list[Body], next_cursor: str | None) -> Body:
 
 @service
 class RunViews:
-    """A run's body needs its waiting decisions and the calibration of its kind of work."""
+    """A run's body needs its waiting decisions, the calibration of its kind of work and, for a playbook run, its
+    steps' details (what each still needs, its marks and last checkpoint)."""
 
     def __init__(
-        self, runs: RunService, decisions: DecisionRepository, views: Representations, clock: DatabaseClock
+        self,
+        runs: RunService,
+        decisions: DecisionRepository,
+        views: Representations,
+        clock: DatabaseClock,
+        playbooks: PlaybookRuns | None = None,
     ) -> None:
         self._runs = runs
         self._decisions = decisions
         self._views = views
         self._clock = clock
+        self._playbooks = playbooks
+
+    async def steps(self, principal: Principal, run: ProgressRun, steps: list[Step]) -> list[Body]:
+        details = await self._playbooks.step_details(principal, run, steps) if self._playbooks is not None else {}
+        return await self._views.steps(principal.org_id, run, steps, await self._clock.now(), details)
 
     async def bodies(self, principal: Principal, runs: list[ProgressRun]) -> list[Body]:
         waiting = {run.id: await self._decisions.waiting_of_run(principal.org_id, run.id) for run in runs if run.live}
@@ -103,7 +119,10 @@ class RunViews:
                 )
                 calibrations[key] = found.median_ratio
             ratios[run.id] = calibrations[key]
-        return await self._views.runs(principal.org_id, runs, await self._clock.now(), waiting=waiting, ratio=ratios)
+        details = await self._playbooks.details(principal, runs) if self._playbooks is not None else None
+        return await self._views.runs(
+            principal.org_id, runs, await self._clock.now(), waiting=waiting, ratio=ratios, details=details
+        )
 
     async def body(self, principal: Principal, run: ProgressRun) -> Body:
         return (await self.bodies(principal, [run]))[0]
@@ -537,39 +556,45 @@ class PostRunNoteHandler(CommandHandler[PostRunNote, None]):
 @command_handler
 @service
 class AssignStepHandler(CommandHandler[AssignStep, Body]):
-    def __init__(self, runs: RunService, views: Representations, clock: DatabaseClock) -> None:
+    def __init__(self, runs: RunService, views: RunViews) -> None:
         super().__init__()
-        self._runs, self._views, self._clock = runs, views, clock
+        self._runs, self._views = runs, views
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: AssignStep) -> Body:
         run, step, assignment = await self._runs.assign_step(
-            command.principal, command.run_id, command.step_id, command.change, base_version=command.base_version
+            command.principal,
+            command.run_id,
+            command.step_id,
+            command.change,
+            base_version=command.base_version,
+            confirmed_tool=command.confirmed_tool,
+            session_is_own_chat=command.session_is_own_chat,
         )
-        (body,) = await self._views.steps(command.principal.org_id, run, [step], await self._clock.now())
+        (body,) = await self._views.steps(command.principal, run, [step])
         return {"item": None, "step": body, "warnings": [warning.body() for warning in assignment.warnings]}
 
 
 @command_handler
 @service
 class AddStepsHandler(CommandHandler[AddSteps, list[Body]]):
-    def __init__(self, runs: RunService, views: Representations, clock: DatabaseClock) -> None:
+    def __init__(self, runs: RunService, views: RunViews) -> None:
         super().__init__()
-        self._runs, self._views, self._clock = runs, views, clock
+        self._runs, self._views = runs, views
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: AddSteps) -> list[Body]:
         steps = await self._runs.add_steps(command.principal, command.run_id, command.steps)
         run = await self._runs.run(command.principal, command.run_id)
-        return await self._views.steps(command.principal.org_id, run, steps, await self._clock.now())
+        return await self._views.steps(command.principal, run, steps)
 
 
 @command_handler
 @service
 class UpdateStepHandler(CommandHandler[UpdateStep, Body]):
-    def __init__(self, runs: RunService, views: Representations, clock: DatabaseClock) -> None:
+    def __init__(self, runs: RunService, views: RunViews) -> None:
         super().__init__()
-        self._runs, self._views, self._clock = runs, views, clock
+        self._runs, self._views = runs, views
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: UpdateStep) -> Body:
@@ -581,15 +606,15 @@ class UpdateStepHandler(CommandHandler[UpdateStep, Body]):
             base_version=command.base_version,
             why=command.why,
         )
-        return (await self._views.steps(command.principal.org_id, run, [step], await self._clock.now()))[0]
+        return (await self._views.steps(command.principal, run, [step]))[0]
 
 
 @command_handler
 @service
 class TransitionStepHandler(CommandHandler[TransitionStep, Body]):
-    def __init__(self, runs: RunService, views: Representations, clock: DatabaseClock) -> None:
+    def __init__(self, runs: RunService, views: RunViews) -> None:
         super().__init__()
-        self._runs, self._views, self._clock = runs, views, clock
+        self._runs, self._views = runs, views
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: TransitionStep) -> Body:
@@ -603,8 +628,78 @@ class TransitionStepHandler(CommandHandler[TransitionStep, Body]):
             text=command.text,
             results=command.results,
             reason=command.reason,
+            outcome=command.outcome,
         )
-        return (await self._views.steps(command.principal.org_id, run, [step], await self._clock.now()))[0]
+        return (await self._views.steps(command.principal, run, [step]))[0]
+
+
+# -- playbook runs ---------------------------------------------------------------------------------------------
+
+
+@command_handler
+@service
+class StartPlaybookRunHandler(CommandHandler[StartPlaybookRun, Body]):
+    def __init__(self, playbooks: PlaybookRuns, views: RunViews) -> None:
+        super().__init__()
+        self._playbooks, self._views = playbooks, views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: StartPlaybookRun) -> Body:
+        run = await self._playbooks.start(command.principal, command.start)
+        return await self._views.body(command.principal, run)
+
+
+@command_handler
+@service
+class PostCheckpointHandler(CommandHandler[PostCheckpoint, Body]):
+    def __init__(self, playbooks: PlaybookRuns, views: Representations) -> None:
+        super().__init__()
+        self._playbooks, self._views = playbooks, views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: PostCheckpoint) -> Body:
+        checkpoint = await self._playbooks.post_checkpoint(
+            command.principal, command.run_id, command.step_id, note=command.note, session_id=command.session_id
+        )
+        return (await self._views.checkpoints(command.principal.org_id, [checkpoint]))[0]
+
+
+@query_handler
+@service
+class ListStepCheckpointsHandler(QueryHandler[ListStepCheckpoints, Body]):
+    def __init__(self, playbooks: PlaybookRuns, views: Representations) -> None:
+        super().__init__()
+        self._playbooks, self._views = playbooks, views
+
+    @transactional(read_only=True)
+    async def do_handle(self, query: ListStepCheckpoints) -> Body:
+        found = await self._playbooks.checkpoints(
+            query.principal,
+            query.run_id,
+            query.step_id,
+            query.page,
+            before=query.moment.committed_at if query.moment is not None else None,
+        )
+        return page(await self._views.checkpoints(query.principal.org_id, list(found.items)), found.next_cursor)
+
+
+@command_handler
+@service
+class ResumeStepHandler(CommandHandler[ResumeStep, Body]):
+    def __init__(self, playbooks: PlaybookRuns, views: RunViews) -> None:
+        super().__init__()
+        self._playbooks, self._views = playbooks, views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: ResumeStep) -> Body:
+        run, step = await self._playbooks.resume(
+            command.principal,
+            command.run_id,
+            command.step_id,
+            session_id=command.session_id,
+            base_version=command.base_version,
+        )
+        return (await self._views.steps(command.principal, run, [step]))[0]
 
 
 @command_handler

@@ -48,7 +48,7 @@ from baton_server.shared.kernel.errors import (
     ValidationFailed,
     WorkInProgress,
 )
-from baton_server.shared.kernel.principal import Principal, PrincipalKind
+from baton_server.shared.kernel.principal import Principal, PrincipalKind, Surface
 from baton_server.shared.kernel.text import sanitize_inline
 
 REASON_MINIMUM: Final = 10
@@ -58,6 +58,10 @@ INFORMED_LIMIT: Final = 50
 
 # Tokens a person holds: the console session, the device CLI outside an agent session, the one-hour admin token.
 _PERSON_TOKEN_KINDS: Final = frozenset({"device", "admin"})
+# The OAuth grant of a chat connector at /mcp (claude.ai, Claude Desktop, ChatGPT): the only credential whose
+# confirmed tool calls may count as the person (C-BE-36).
+_OAUTH_TOKEN_KIND: Final = "oauth"  # noqa: S105 - a token kind, not a secret
+_CHAT_SURFACES: Final = frozenset({Surface.CLAUDE_CONNECTORS, Surface.CHATGPT_APP})
 
 
 class UnitKind(StrEnum):
@@ -218,10 +222,17 @@ def channel_of(principal: Principal, *, confirmed_tool: bool = False, session_is
     """The person's console session, device CLI and admin token act as the person; every other token (a session, a
     connector, a delegated or a service token) is one an agent holds, deny by default (R46.7). A destructive MCP tool
     the host confirms with the person counts as the person only from the person's own chat or Cowork session; from
-    any other session it answers 409 ``session-not-eligible`` (ADR 0043, ADR 0044 decision 7). At ``/mcp`` a device
+    any other session it answers 409 ``session-not-eligible`` (ADR 0043, ADR 0044 decision 7), and only through the
+    chat connector's OAuth grant (token kind ``oauth``, a chat surface, trust ``mcp_connector``): a device, session
+    or header connector token that a caller marks confirmed still answers 409 (C-BE-36). At ``/mcp`` a device
     credential (trust ``mcp_device``) is one an agent holds: it never counts as the person (D169, ADR 0047)."""
     if confirmed_tool:
-        if not session_is_own_chat:
+        chat_grant = (
+            principal.token_kind == _OAUTH_TOKEN_KIND
+            and principal.surface in _CHAT_SURFACES
+            and principal.trust is TrustLevel.MCP_CONNECTOR
+        )
+        if not session_is_own_chat or not chat_grant:
             raise Conflict(
                 ProblemType.SESSION_NOT_ELIGIBLE,
                 "This tool counts as your own answer only from your own chat or Cowork session.",
@@ -723,11 +734,13 @@ def _require_eligible(unit: Unit, change: Change, result: Assignment) -> None:
             and unit.capability not in candidate.capabilities
         )
         if missing:
-            raise ValidationFailed(
+            lacking = ValidationFailed(
                 f"This agent does not list the capability {unit.capability}.",
                 errors=[(pointer, "capability missing")],
                 slug=ProblemType.CAPABILITY_MISSING,
             )
+            lacking.extensions["capability"] = unit.capability
+            raise lacking
 
 
 def _releases_lock(actor: Actor, unit: Unit, result: Assignment) -> bool:

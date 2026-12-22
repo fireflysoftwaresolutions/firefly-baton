@@ -154,7 +154,9 @@ class ClaimHistory(Protocol):
     READ ONLY`` unit. A claim that did not exist then is None."""
 
     async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID, *, moment: AsOf) -> Claim | None: ...
-    async def many(self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: AsOf) -> dict[uuid.UUID, Claim]:
+    async def many(
+        self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> dict[uuid.UUID, Claim]:
         """These claims as they stood at ``moment``, in one read; claims that did not exist then are absent."""
         ...
 

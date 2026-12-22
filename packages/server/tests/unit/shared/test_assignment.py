@@ -466,6 +466,45 @@ def test_a_confirmed_tool_counts_as_the_person_only_from_their_own_chat() -> Non
     )
 
 
+def _held_by(token_kind: str, surface: Surface, trust: TrustLevel) -> Principal:
+    return Principal(
+        org_id=ORG,
+        kind=PrincipalKind.MEMBER,
+        scopes=frozenset({Scope.WORK}),
+        trust=trust,
+        surface=surface,
+        member_id=ANA,
+        agent_id=ANA_AGENT,
+        session_id=ANA_SESSION,
+        token_kind=token_kind,
+    )
+
+
+@pytest.mark.parametrize(
+    "agent_held",
+    [
+        _held_by("device", Surface.LOCAL, TrustLevel.MCP_DEVICE),
+        _held_by("session", Surface.LOCAL, TrustLevel.MCP_DEVICE),
+        _held_by("connector", Surface.CLAUDE_CONNECTORS, TrustLevel.MCP_CONNECTOR),
+        _held_by("oauth", Surface.LOCAL, TrustLevel.MCP_CONNECTOR),
+        _held_by("oauth", Surface.CHATGPT_APP, TrustLevel.MCP_DEVICE),
+    ],
+    ids=["device-at-mcp", "session-at-mcp", "header-connector-token", "oauth-off-chat", "oauth-device-trust"],
+)
+def test_a_confirmed_tool_never_makes_a_token_an_agent_holds_the_person(agent_held: Principal) -> None:
+    """C-BE-36: whatever a caller passes, only the chat connector's OAuth grant from the person's own chat counts as
+    the person."""
+    refused(
+        ProblemType.SESSION_NOT_ELIGIBLE,
+        lambda: channel_of(agent_held, confirmed_tool=True, session_is_own_chat=True),
+    )
+
+
+def test_a_confirmed_tool_counts_through_the_chatgpt_apps_grant_too() -> None:
+    chatgpt = _held_by("oauth", Surface.CHATGPT_APP, TrustLevel.MCP_CONNECTOR)
+    assert channel_of(chatgpt, confirmed_tool=True, session_is_own_chat=True) is Channel.CONFIRMED_CHAT
+
+
 def test_an_agents_actor_names_both_the_agent_and_its_person() -> None:
     actor = Actor.of(principal("session"), maintainer=True, team_ids=frozenset({RESEARCH}))
     assert (actor.member_id, actor.agent_id, actor.session_id, actor.channel) == (
@@ -614,9 +653,19 @@ def test_a_person_who_may_not_work_in_the_project_is_refused() -> None:
     )
 
 
+def test_a_viewer_is_never_named_accountable() -> None:
+    """A viewer of the project may not work in it (ADR 0048), so the caller reads them with ``may_work`` false and the
+    rule refuses them as accountable as it does as responsible."""
+    error = refused(
+        ProblemType.VALIDATION,
+        lambda: decide(as_person(ANA, org_admin=True), item(None), Change(accountable=person(BEN, may_work=False))),
+    )
+    assert error.extensions["errors"] == [{"pointer": "/accountable", "message": "may not work here"}]
+
+
 def test_an_agent_without_the_units_capability_is_refused_but_a_person_is_not() -> None:
     unit = item(None, capability="research")
-    refused(
+    error = refused(
         ProblemType.CAPABILITY_MISSING,
         lambda: decide(
             as_person(ANA, org_admin=True),
@@ -624,6 +673,7 @@ def test_an_agent_without_the_units_capability_is_refused_but_a_person_is_not() 
             Change(responsible=agent(BEN_AGENT, of=BEN, capabilities=frozenset({"code"}))),
         ),
     )
+    assert error.extensions["capability"] == "research"
     with_it = decide(
         as_person(ANA, org_admin=True),
         unit,

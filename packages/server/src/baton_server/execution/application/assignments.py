@@ -135,10 +135,12 @@ class StepAssignments:
         )
 
     async def unit(self, org_id: uuid.UUID, run: ProgressRun, step: Step) -> Unit:
-        """A step a live session runs is work in progress (R54.7): the run's session, while the step runs."""
+        """A step a live session runs is work in progress (R54.7): the session it was started in, else the run's,
+        while the step runs. A playbook step that names a capability is given only to an agent with it (R46.2)."""
         running = None
         if step.state is StepState.RUNNING:
-            session = (await self._sessions.many(org_id, [run.session_id])).get(run.session_id)
+            runner = step.session_id or run.session_id
+            session = (await self._sessions.many(org_id, [runner])).get(runner)
             if session is not None and session.live:
                 running = session
         return Unit(
@@ -151,6 +153,7 @@ class StepAssignments:
             accountable=run.accountable_of(step),
             consulted=step.consulted,
             informed=step.informed,
+            capability=step.performer.capability if step.performer is not None else None,
             run_owner=run.owner_member_id,
             run_session=run.session_id,
             running_session=running.id if running is not None else None,

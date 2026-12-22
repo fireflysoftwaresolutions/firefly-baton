@@ -5,6 +5,7 @@ Each method runs in the unit of work its handler opened and records one journal 
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -25,9 +26,18 @@ from baton_server.execution.application.ports import (
     RunRepository,
     samples_of,
 )
+from baton_server.execution.application.procedures import Procedures
 from baton_server.execution.application.sessions import SessionService, sees
 from baton_server.execution.domain.calibration import Calibration, calibrate
+from baton_server.execution.domain.procedures import (
+    StepDefinition,
+    entry_needs,
+    exit_needs,
+    first_criterion,
+)
 from baton_server.execution.domain.work import (
+    DONE_OUTCOME,
+    END,
     KEEP,
     Activity,
     Decision,
@@ -36,6 +46,7 @@ from baton_server.execution.domain.work import (
     RunMessage,
     RunMode,
     Step,
+    StepState,
 )
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.assignment import (
@@ -60,6 +71,11 @@ NOTE_LIMIT = 2000
 ASSIGNED_TO_YOU = "baton: a run step was assigned to you"
 TAKEN_FROM_YOU = "baton: a run step you held is now someone else's"
 HANDS_CHANGED = "baton: a run step you follow changed hands"
+NOT_REACHED = "Not reached: the run followed its end."
+STEP_LEFT_RUNNING = "step_left_running"
+STEP_APPROVED = "step_approved"
+# Need types that name what is missing in exit-criteria-unmet's ``missing``.
+MISSING_TYPES = frozenset({"result", "check", "approval"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +123,9 @@ class RunService:
         journal: Journal,
         clock: DatabaseClock,
         assignments: StepAssignments,
+        procedures: Procedures | None = None,
     ) -> None:
+        self._procedures = procedures
         self._assignments = assignments
         self._sessions = sessions
         self._activities = activities
@@ -121,9 +139,14 @@ class RunService:
         self._clock = clock
 
     async def _record(self, principal: Principal, project_id: uuid.UUID | None, events: Sequence[EntryDraft]) -> None:
+        await self._record_as(principal.org_id, principal.attribution(), project_id, events)
+
+    async def _record_as(
+        self, org_id: uuid.UUID, attribution: Attribution, project_id: uuid.UUID | None, events: Sequence[EntryDraft]
+    ) -> None:
         if events:
-            chain = ChainRef.project(project_id) if project_id else ChainRef.organization(principal.org_id)
-            await self._journal.record(principal.org_id, chain, events, principal.attribution(), project_id=project_id)
+            chain = ChainRef.project(project_id) if project_id else ChainRef.organization(org_id)
+            await self._journal.record(org_id, chain, events, attribution, project_id=project_id)
 
     async def _text(self, principal: Principal, field: str, text: str, limit: int) -> TextField:
         """A free text stored for the record that references it, so the record and its entry share one row."""
@@ -497,8 +520,13 @@ class RunService:
         text: str | None = None,
         results: tuple[uuid.UUID, ...] = (),
         reason: str | None = None,
+        outcome: str | None = None,
     ) -> tuple[ProgressRun, Step]:
-        """The assignee or the run's owner moves a step."""
+        """The assignee or the run's owner moves a step. A playbook step starts only once its entry criteria hold
+        (409 ``entry-criteria-unmet``) and closes with its forward outcome only once its exit criteria hold (409
+        ``exit-criteria-unmet``); when only its approvals are missing it keeps the evidence, stays running and its
+        approval requests are opened (ADR 0034 decision 4, ADR 0043 decision 9). A close follows the outcome's
+        transition: an earlier step reopens, ``end`` ends the run once nothing runs."""
         run = await self.run(principal, run_id)
         step = run.step(step_id)
         assignee = principal.member_id is not None and step.assignee_member_id == principal.member_id
@@ -518,19 +546,109 @@ class RunService:
             )
         if base_version is not None:
             require_version(step.version, base_version)
+        definition = await self._definition(run, step)
+        chosen = outcome
+        if definition is not None and event == "close" and outcome is None:
+            chosen = DONE_OUTCOME if DONE_OUTCOME in definition.outcomes else definition.forward
+        if definition is not None and event == "start":
+            await self._require_entry(principal, run, step, definition)
+        if definition is not None and event == "close" and step.state is not StepState.RUNNING:
+            raise Conflict(
+                ProblemType.TRANSITION_NOT_ALLOWED,
+                "A playbook step closes once it runs: start it first, so its entry criteria are checked.",
+                extensions={"allowed_transitions": ["start"]},
+            )
+        gated = definition is not None and event == "close" and chosen == definition.forward
+        waits = False
+        if gated and definition is not None:
+            waits = await self._require_exit(principal, run, step, definition)
+        now = await self._clock.now()
+        evidence = await self._text(principal, "evidence", text, NOTE_LIMIT) if text else None
         based_on = run.version
-        events = run.transition_step(
-            step_id,
-            event,
-            now=await self._clock.now(),
-            glyph=glyph,
-            text=await self._text(principal, "evidence", text, NOTE_LIMIT) if text else None,
-            results=results,
-            reason=await self._text(principal, "reason", reason, NOTE_LIMIT) if reason else None,
-        )
+        before = step.state
+        if waits:
+            events = run.hold_for_approvals(step_id, glyph=glyph, text=evidence, results=results)
+        else:
+            events = run.transition_step(
+                step_id,
+                event,
+                now=now,
+                glyph=glyph,
+                text=evidence,
+                results=results,
+                reason=await self._text(principal, "reason", reason, NOTE_LIMIT) if reason else None,
+                outcome=chosen,
+                outcomes=definition.outcomes if definition is not None else (DONE_OUTCOME,),
+                transition_to=definition.target(chosen) if definition is not None and chosen is not None else None,
+                session_id=principal.session_id
+                or (run.session_id if principal.member_id == run.owner_member_id else None),
+            )
+            if definition is not None and event == "close" and step.outcome is not None:
+                events += await self._follow(principal.org_id, run, definition.target(step.outcome), now)
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
+        left_running = before is StepState.RUNNING and step.state is not StepState.RUNNING
+        if waits:
+            await self._inbox.open_step_approval_requests(run.org_id, step.id)
+        elif definition is not None and definition.approvals and left_running:
+            await self._inbox.withdraw_step_approval_requests(run.org_id, step.id, STEP_LEFT_RUNNING)
         return run, step
+
+    async def _definition(self, run: ProgressRun, step: Step) -> StepDefinition | None:
+        return await self._procedures.definition(run, step) if self._procedures is not None else None
+
+    async def _require_entry(
+        self, principal: Principal, run: ProgressRun, step: Step, definition: StepDefinition
+    ) -> None:
+        """409 ``entry-criteria-unmet`` naming the first criterion that fails (R49.3)."""
+        assert self._procedures is not None  # noqa: S101 - a step has a definition only with procedures
+        needs = entry_needs(run, definition, await self._procedures.facts(run, step, definition, principal=principal))
+        if needs:
+            raise Conflict(
+                ProblemType.ENTRY_CRITERIA_UNMET,
+                f"Step {step.number} cannot start yet: it needs {needs[0].detail}.",
+                extensions={"criterion": first_criterion(definition, needs, entry=True)},
+            )
+
+    async def _require_exit(
+        self, principal: Principal, run: ProgressRun, step: Step, definition: StepDefinition
+    ) -> bool:
+        """409 ``exit-criteria-unmet`` naming the first criterion that fails and every result, check and approval
+        still missing (R49.4); True when only approvals are missing, so the step waits for them."""
+        assert self._procedures is not None  # noqa: S101 - a step has a definition only with procedures
+        facts = await self._procedures.facts(run, step, definition, principal=principal)
+        needs = exit_needs(run, definition, facts, attested=True)
+        if any(need.type != "approval" for need in needs):
+            raise Conflict(
+                ProblemType.EXIT_CRITERIA_UNMET,
+                f"Step {step.number} cannot close yet: it needs {needs[0].detail}.",
+                extensions={
+                    "criterion": first_criterion(definition, needs, entry=False),
+                    "missing": [need.detail for need in needs if need.type in MISSING_TYPES],
+                },
+            )
+        return bool(needs)
+
+    async def _follow(
+        self, org_id: uuid.UUID, run: ProgressRun, target: str | None, now: dt.datetime
+    ) -> list[EntryDraft]:
+        """The transition a closed step's outcome takes: the step it names is next (reopened when closed); ``end``
+        ends the run once nothing runs or waits, skipping the steps it never reached (ADR 0034 decision 5)."""
+        if target is None:
+            return []
+        if target != END:
+            return run.follow(target)
+        waiting = await self._decisions.waiting_of_run(org_id, run.id)
+        busy = any(step.state in (StepState.RUNNING, StepState.BLOCKED) for step in run.steps)
+        if busy or waiting or run.missing_approvals():
+            return []
+        unreached = any(step.state is StepState.PENDING for step in run.steps)
+        reason = (
+            await self._journal.store_text(org_id, "reason", NOT_REACHED, author_member_id=None, limit=NOTE_LIMIT)
+            if unreached
+            else TextField("reason", NOT_REACHED)
+        )
+        return run.end_by_transition(now=now, waiting_decisions=waiting, not_reached=reason)
 
     async def approve_step(
         self,
@@ -543,10 +661,20 @@ class RunService:
         covers_version: int | None,
         session_id: uuid.UUID | None,
     ) -> Mapping[str, Any]:
-        """The ledger applies its approval rules and records the approval; the step counts as approved (R28.4)."""
+        """The ledger applies its approval rules and records the approval; the step counts as approved (R28.4). A
+        playbook step whose approvals its definition names is approved while it waits for them, and the last
+        approval it needs closes it with its approved outcome in this unit (ADR 0043 decision 9)."""
         run = await self.run(principal, run_id)
         step = run.step(step_id)
-        if not step.state.closed:
+        definition = await self._definition(run, step)
+        waits_for_approvals = definition is not None and bool(definition.approvals)
+        if waits_for_approvals and not step.awaiting_approvals:
+            raise Conflict(
+                ProblemType.TRANSITION_NOT_ALLOWED,
+                "This step does not wait for its approvals yet: its assignee closes it first.",
+                extensions={"allowed_transitions": ["close"]},
+            )
+        if not waits_for_approvals and not step.state.closed:
             raise Conflict(
                 ProblemType.TRANSITION_NOT_ALLOWED,
                 "A step is approved once it is closed.",
@@ -564,7 +692,63 @@ class RunService:
             covers_version=covers_version,
             acting_session_id=acting,
         )
+        if definition is not None and waits_for_approvals:
+            await self.answered(run, step, definition, approved=True, attribution=principal.attribution())
         return approval
+
+    async def answered(
+        self,
+        run: ProgressRun,
+        step: Step,
+        definition: StepDefinition,
+        *,
+        approved: bool,
+        attribution: Attribution,
+    ) -> None:
+        """An approval or a rejection of a step that waits for its approvals, recorded in this unit: once it has the
+        approvals it needs it closes with its approved outcome; a rejection closes it with the outcome its
+        definition gives a rejection, or leaves it running without its evidence when it declares none (ADR 0043
+        decision 9). The run follows the outcome's transition; the step's other requests are withdrawn."""
+        if not step.awaiting_approvals or self._procedures is None:
+            return
+        held = step.evidence
+        assert held is not None  # noqa: S101 - a step that waits for approvals holds its evidence
+        now = await self._clock.now()
+        based_on = run.version
+        outcome = definition.approved if approved else definition.rejected
+        if approved and (await self._procedures.facts(run, step, definition)).approvals < definition.approvals_needed:
+            return
+        if outcome is None:
+            events = run.release_hold(step.id)
+        else:
+            events = run.transition_step(
+                step.id,
+                "close",
+                now=now,
+                glyph="✓" if approved else "✗",
+                text=held.text,
+                results=held.results,
+                outcome=outcome,
+                outcomes=definition.outcomes,
+                transition_to=definition.target(outcome),
+            )
+            events += await self._follow(run.org_id, run, definition.target(outcome), now)
+        await self._runs.save(run, based_on)
+        await self._record_as(run.org_id, attribution, run.project_id, events)
+        reason = STEP_APPROVED if approved else STEP_LEFT_RUNNING
+        await self._inbox.withdraw_step_approval_requests(run.org_id, step.id, reason)
+
+    async def on_step_approval_answered(
+        self, org_id: uuid.UUID, run_id: uuid.UUID, step_id: uuid.UUID, *, approved: bool, approver: Attribution
+    ) -> None:
+        """An approver answered the step's approval request in the inbox and the ledger recorded it, in this unit."""
+        run = await self._runs.get(org_id, run_id)
+        if run is None:
+            raise NotFound("run")
+        step = run.step(step_id)
+        definition = await self._definition(run, step)
+        if definition is not None:
+            await self.answered(run, step, definition, approved=approved, attribution=approver)
 
     async def end_run(
         self, principal: Principal, run_id: uuid.UUID, *, reason: str | None, base_version: int | None

@@ -1,0 +1,106 @@
+"""A playbook run's pinned procedure and the stored facts its criteria are decided from (ADR 0034).
+
+``Procedures`` reads the version a run pins from the registry (a reference never changes, so each replica keeps the
+versions it read, ADR 0038), and a step's facts from the ledger (its results, the checks on them, its approvals and
+uncited findings) and coordination (the kinds of the claims its session holds). The domain's
+``execution.domain.procedures`` decides what the step still needs from them.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Sequence
+from typing import Final
+
+from pyfly.container import service
+
+from baton_server.execution.application.ports import CoordinationGateway, LedgerGateway, PlaybookRegistry
+from baton_server.execution.domain.procedures import (
+    NO_OPEN_CLAIMS,
+    RESULTS_PRESENT,
+    CheckFact,
+    Procedure,
+    ResultFact,
+    StepDefinition,
+    StepFacts,
+)
+from baton_server.execution.domain.work import ProgressRun, Step
+from baton_server.ledger.application.api import EvidenceApproval
+from baton_server.shared.kernel.principal import Principal
+
+CACHED_VERSIONS: Final = 256
+APPROVED: Final = "approved"
+REJECTED: Final = "rejected"
+
+
+def approvals_given(approvals: Sequence[EvidenceApproval], since: dt.datetime | None) -> int:
+    """The approvals that count now: by distinct members, given since the step last started, after its newest
+    rejection (approvals come newest first)."""
+    members: set[uuid.UUID] = set()
+    for approval in approvals:
+        if since is not None and approval.at < since:
+            break
+        if approval.verdict == REJECTED:
+            break
+        if approval.verdict == APPROVED:
+            members.add(approval.member_id or approval.id)
+    return len(members)
+
+
+@service
+class Procedures:
+    def __init__(self, registry: PlaybookRegistry, ledger: LedgerGateway, coordination: CoordinationGateway) -> None:
+        self._registry = registry
+        self._ledger = ledger
+        self._coordination = coordination
+        self._versions: dict[tuple[uuid.UUID, str], Procedure] = {}
+
+    async def of(self, run: ProgressRun) -> Procedure | None:
+        """The version the run is pinned to, withdrawn or not (D114); None for a run without a playbook."""
+        if run.playbook_ref is None:
+            return None
+        key = (run.org_id, run.playbook_ref)
+        found = self._versions.get(key)
+        if found is None:
+            found = await self._registry.pinned(run.org_id, run.playbook_ref)
+            if len(self._versions) >= CACHED_VERSIONS:
+                self._versions.clear()
+            self._versions[key] = found
+        return found
+
+    async def definition(self, run: ProgressRun, step: Step) -> StepDefinition | None:
+        """The playbook step a run step instantiates; None for a step without one."""
+        if step.definition_key is None:
+            return None
+        procedure = await self.of(run)
+        return procedure.step(step.definition_key) if procedure is not None else None
+
+    async def facts(
+        self, run: ProgressRun, step: Step, definition: StepDefinition, *, principal: Principal | None = None
+    ) -> StepFacts:
+        """The step's facts: its evidence in the ledger, the results of the steps its ``results_present`` criteria
+        name, and, when a principal reads them and a criterion asks, the kinds of the claims its session holds."""
+        evidence = await self._ledger.step_evidence(run.org_id, step.id, run.project_id)
+        criteria = (*definition.entry, *definition.exit)
+        earlier: list[tuple[str, tuple[ResultFact, ...]]] = []
+        for key in dict.fromkeys(
+            str(c.get("from_step")) for c in criteria if c.type == RESULTS_PRESENT and c.get("from_step")
+        ):
+            found: list[ResultFact] = []
+            for other in run.steps:
+                if other.definition_key == key:
+                    other_evidence = await self._ledger.step_evidence(run.org_id, other.id, run.project_id)
+                    found += [ResultFact(r.id, r.kind, r.state) for r in other_evidence.results]
+            earlier.append((key, tuple(found)))
+        kinds: frozenset[str] = frozenset()
+        if principal is not None and step.session_id is not None and any(c.type == NO_OPEN_CLAIMS for c in criteria):
+            kinds = await self._coordination.claim_kinds_of_session(principal, step.session_id)
+        return StepFacts(
+            results=tuple(ResultFact(r.id, r.kind, r.state) for r in evidence.results),
+            checks=tuple(CheckFact(c.id, c.kind, c.result_id, c.passed, c.independent) for c in evidence.checks),
+            approvals=approvals_given(evidence.approvals, step.started_at),
+            open_claim_kinds=kinds,
+            uncited_findings=evidence.uncited_findings,
+            earlier=tuple(earlier),
+        )

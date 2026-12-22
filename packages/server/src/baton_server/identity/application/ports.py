@@ -91,6 +91,12 @@ class TeamRepository(Protocol):
     async def put_member(self, org_id: uuid.UUID, membership: TeamMembership) -> None: ...
     async def remove_member(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> bool: ...
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]: ...
+    async def members_of_teams(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[TeamMembership]]:
+        """Each team's memberships by member id, in one read; unknown teams and teams without members are absent."""
+        ...
+
     async def members(
         self, org_id: uuid.UUID, team_id: uuid.UUID, *, moment: AsOf | None = None
     ) -> Sequence[TeamMembership]: ...
@@ -236,7 +242,9 @@ class AgentRepository(Protocol):
     async def list(
         self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None
     ) -> Page[Agent]: ...
-    async def ids_of_members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+    async def ids_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
         """Each member's agent ids, by id, in one read; members with none are absent."""
         ...
 

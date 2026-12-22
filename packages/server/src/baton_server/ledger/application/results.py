@@ -45,7 +45,16 @@ from baton_server.ledger.application.ports import (
     TraceGraph,
     WalkQuery,
 )
-from baton_server.ledger.application.views import ApprovalView, CheckView, Contribution, ResultView
+from baton_server.ledger.application.views import (
+    ApprovalView,
+    CheckView,
+    Contribution,
+    EvidenceApproval,
+    EvidenceCheck,
+    EvidenceResult,
+    ResultView,
+    StepEvidence,
+)
 from baton_server.ledger.domain.approvals import (
     Approval,
     ApprovalRules,
@@ -56,7 +65,7 @@ from baton_server.ledger.domain.approvals import (
     self_approved,
 )
 from baton_server.ledger.domain.checks import COMMAND_KINDS, Check, CheckKind, independent_of, safe_command
-from baton_server.ledger.domain.findings import Citation, CitationCheck, fact_check_outcome, observe
+from baton_server.ledger.domain.findings import Citation, CitationCheck, CitationOutcome, fact_check_outcome, observe
 from baton_server.ledger.domain.marks import Mark, merged
 from baton_server.ledger.domain.refs import Direction, NodeRef, NodeType, Relation, check_edge
 from baton_server.ledger.domain.results import (
@@ -649,6 +658,34 @@ class ResultService:
         results = [r for r in page.items if r.state is not ResultState.SUPERSEDED]
         checks = await self._checks.for_results(org_id, [r.id for r in results])
         return results, [check for found in checks.values() for check in found]
+
+    async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """A step's live results, the checks on them, its approvals newest first, and its findings without a
+        citation whose latest fact check found the passage unchanged (``findings_cited``)."""
+        results, checks = await self.step_producers(org_id, step_id, project_id)
+        approvals = (await self._approvals.for_targets(org_id, TargetKind.STEP, [step_id])).get(step_id, [])
+        finding_ids = [r.id for r in results if r.kind is ResultKind.FINDING]
+        findings = await self._findings.get().many(org_id, finding_ids) if finding_ids else {}
+        uncited = sum(
+            1
+            for result_id in finding_ids
+            if not any(
+                citation.latest_outcome is CitationOutcome.UNCHANGED
+                for citation in (findings[result_id].citations if result_id in findings else ())
+            )
+        )
+        return StepEvidence(
+            results=tuple(EvidenceResult(r.id, r.kind.value, r.state.value) for r in results),
+            checks=tuple(
+                EvidenceCheck(c.id, c.kind, c.result_id, c.outcome is CheckOutcome.PASSED, c.independent)
+                for c in checks
+            ),
+            approvals=tuple(
+                EvidenceApproval(a.id, a.verdict.value, a.approver.member_id or a.approver.on_behalf_of, a.created_at)
+                for a in approvals
+            ),
+            uncited_findings=uncited,
+        )
 
     async def step_marks(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> list[Mark]:
         """``Step.marks`` (OQ-81): the marks of the results the step produced and of what they were derived from, as

@@ -27,6 +27,7 @@ from baton_server.execution.application.commands import (
     TouchSession,
 )
 from baton_server.execution.application.imports import SessionLogImports
+from baton_server.execution.application.playbooks import PlaybookRuns
 from baton_server.execution.application.ports import (
     ActivityRepository,
     DecisionRepository,
@@ -83,6 +84,9 @@ from baton_server.identity.domain.events import (
     DeviceRevoked,
     SessionTokensRevoked,
 )
+from baton_server.inbox.domain.events import StepApprovalAnswered
+from baton_server.journal.application.api import AsOf
+from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.assignment import Assignment, Holder
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -295,7 +299,9 @@ class ExecutionApi:
         plan_runs: PlanRuns | None = None,
         identity: IdentityGateway | None = None,
         item_runs: ItemRuns | None = None,
+        playbooks: PlaybookRuns | None = None,
     ) -> None:
+        self._playbooks = playbooks
         self._plan_runs = plan_runs
         self._identity = identity
         self._item_runs = item_runs
@@ -354,16 +360,32 @@ class ExecutionApi:
     async def on_tokens_revoked(self, fact: SessionTokensRevoked) -> None:
         await self.sessions.end_sessions(fact.org_id, fact.session_ids, EndReason.TOKEN_REVOKED)
 
+    @app_event_listener
+    async def on_step_approval_answered(self, fact: StepApprovalAnswered) -> None:
+        """An approver answered a step's approval request in the inbox: the step closes in that unit once it has its
+        approvals, or with its rejection outcome (ADR 0043 decision 9)."""
+        await self.runs.on_step_approval_answered(
+            fact.org_id, fact.run_id, fact.step_id, approved=fact.approved, approver=fact.approver
+        )
+
+    @app_event_listener
+    async def on_project_access_changed(self, fact: ProjectAccessChanged) -> None:
+        """Who may approve changed: each step of the project that waits for approvals asks those who may now
+        (R37.13)."""
+        if self._playbooks is not None:
+            await self._playbooks.reopen_approvals_in_project(fact.org_id, fact.project_id)
+
     # -- work's plans -------------------------------------------------------------------------------------------
 
-    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID) -> PlanWork:
-        """The steps of the plan's runs the caller may see, with their roles, and the ids of those runs."""
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> PlanWork:
+        """The steps of the plan's runs the caller may see, with their roles, and the ids of those runs; as of
+        ``moment``, the runs and steps as they stood then (ADR 0036)."""
         if self._plan_runs is None:
             raise RuntimeError("execution was built without the runs of a plan")
         visible = await self.sessions.visible_projects(principal)
         runs = [
             run
-            for run in await self._plan_runs.runs_of_plan(principal.org_id, plan_id)
+            for run in await self._plan_runs.runs_of_plan(principal.org_id, plan_id, moment=moment)
             if sees(principal, run.project_id, run.owner_member_id, visible)
         ]
         steps = tuple(

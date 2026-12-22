@@ -14,10 +14,12 @@ from typing import Any
 from pyfly.cqrs import Command, Query
 
 from baton_server.execution.application.assignments import RoleChange
+from baton_server.execution.application.playbooks import PlaybookStart
 from baton_server.execution.application.runs import StepChanges
 from baton_server.execution.application.sessions import SessionQuery
 from baton_server.execution.domain.sessions import EndReason, LaneOutcome, WorkPlace
 from baton_server.execution.domain.work import RunMode, Step
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 
@@ -239,13 +241,17 @@ class PostRunNote(Command[None]):
 
 @dataclass(frozen=True)
 class AssignStep(Command[Body]):
-    """``assignStep``: any RACI role of one step under the assignment rule; answers ``AssignmentResult``."""
+    """``assignStep``: any RACI role of one step under the assignment rule; answers ``AssignmentResult``.
+    ``confirmed_tool``: the host confirmed the MCP call with the person, which counts as theirs only from their own
+    chat (``session_is_own_chat``), as ``AssignItem`` (ADR 0044 decision 7)."""
 
     principal: Principal
     run_id: uuid.UUID
     step_id: uuid.UUID
     change: RoleChange
     base_version: int | None = None
+    confirmed_tool: bool = False
+    session_is_own_chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -276,6 +282,7 @@ class TransitionStep(Command[Body]):
     results: tuple[uuid.UUID, ...] = ()
     reason: str | None = None
     base_version: int | None = None
+    outcome: str | None = None
 
 
 @dataclass(frozen=True)
@@ -287,6 +294,45 @@ class ApproveStep(Command[Body]):
     reason: str | None = None
     covers_version: int | None = None
     session_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class StartPlaybookRun(Command[Body]):
+    """``startPlaybookRun``: answers the ``Run``."""
+
+    principal: Principal
+    start: PlaybookStart
+
+
+@dataclass(frozen=True)
+class PostCheckpoint(Command[Body]):
+    """``postCheckpoint``: answers the ``StepCheckpoint``."""
+
+    principal: Principal
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    note: str
+    session_id: uuid.UUID | None = None
+
+
+@dataclass(frozen=True)
+class ListStepCheckpoints(Query[Body]):
+    principal: Principal
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    page: PageRequest
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class ResumeStep(Command[Body]):
+    """``resumeStep``: answers the ``Step``."""
+
+    principal: Principal
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    session_id: uuid.UUID
+    base_version: int | None = None
 
 
 @dataclass(frozen=True)

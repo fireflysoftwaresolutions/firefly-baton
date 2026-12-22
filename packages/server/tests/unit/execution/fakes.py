@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import json
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.api import LockCause
 from baton_server.execution.application.ports import SessionFilter, SessionProject, SourceRef
+from baton_server.execution.domain.procedures import Procedure
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
 from baton_server.execution.domain.work import (
     Activity,
@@ -22,11 +25,15 @@ from baton_server.execution.domain.work import (
     ProgressRun,
     RunMessage,
     RunState,
+    StepCheckpoint,
     StepState,
 )
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
 from baton_server.identity.domain.organization import MemberStatus
 from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
+from baton_server.inbox.application.api import StepApprovalOpening
+from baton_server.journal.application.api import AsOf
+from baton_server.ledger.application.api import EvidenceApproval, StepEvidence
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -46,6 +53,8 @@ class MemoryExecution:
         self.notices: list[Notice] = []
         self.heartbeats = 0
         self.calibration_rows: list[tuple[int, float, uuid.UUID]] = []
+        self.checkpoints: list[StepCheckpoint] = []
+        self.plan_moments: list[AsOf | None] = []
 
 
 def _page[T](items: list[T], page: PageRequest) -> Page[T]:
@@ -222,9 +231,23 @@ class Runs:
                 latest[run.item_id] = run
         return latest
 
-    async def runs_of_plan(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> list[ProgressRun]:
+    async def runs_of_plan(
+        self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> list[ProgressRun]:
+        """The present runs; ``plan_moments`` records each moment asked, which the history tables would answer."""
+        self.state.plan_moments.append(moment)
         return sorted(
             (run for run in self.state.runs.values() if run.plan_id == plan_id), key=lambda r: (r.started_at, r.id)
+        )
+
+    async def running_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[ProgressRun]:
+        return sorted(
+            (
+                run
+                for run in self.state.runs.values()
+                if any(s.state is StepState.RUNNING and s.session_id == session_id for s in run.steps)
+            ),
+            key=lambda run: run.id,
         )
 
     async def running_steps_of(
@@ -319,9 +342,7 @@ class Runs:
                 for run in self.state.runs.values()
                 if run.state.value in ("running", "blocked")
                 and (project_ids is None or run.project_id in project_ids)
-                and any(
-                    step.state.value in open_states and step.assignee_member_id == member_id for step in run.steps
-                )
+                and any(step.state.value in open_states and step.assignee_member_id == member_id for step in run.steps)
             ),
             key=lambda run: run.id,
         )
@@ -478,6 +499,8 @@ class Projects:
         """Members who only view the projects (ADR 0048)."""
         self.sources: dict[uuid.UUID, SourceRef] = {}
         self.also_visible: set[uuid.UUID] = set()
+        self.members: set[uuid.UUID] = set()
+        """Who works in the project, when a read lists them all (a playbook's routing)."""
 
     async def resolve(self, principal: Principal, remote_url: str, path: str | None) -> SessionProject | None:
         return self.project
@@ -510,12 +533,20 @@ class Projects:
         return ProjectRole.MAINTAINER if principal.member_id in self.maintainers else ProjectRole.CONTRIBUTOR
 
     async def members_with_role(
-        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, *, among: Collection[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        role: ProjectRole,
+        *,
+        among: Collection[uuid.UUID] | None = None,
     ) -> frozenset[uuid.UUID]:
-        """Every member but the outsiders works in the one project; maintainers only those named."""
+        """Every member but the outsiders works in the one project, viewers only view it; maintainers only those
+        named. Without ``among``, the ``members`` of the project."""
         if self.project is None or project_id != self.project.project_id:
             return frozenset()
-        allowed = set(among) - self.outsiders
+        allowed = set(self.members if among is None else among) - self.outsiders
+        if role is not ProjectRole.VIEWER:
+            allowed -= self.viewers
         return frozenset(allowed & self.maintainers if role is ProjectRole.MAINTAINER else allowed)
 
 
@@ -637,6 +668,8 @@ class Coordination:
         self.renewed: list[tuple[uuid.UUID, str]] = []
         self.worked: list[dict[uuid.UUID, LockCause]] = []
         self.locks: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        self.claims: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {}
+        """Each session's granted claims: ``(claim id, resource kind)``."""
 
     async def end_session(
         self,
@@ -672,13 +705,38 @@ class Coordination:
     ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
         return {member: self.locks[member] for member in member_ids if member in self.locks}
 
+    async def claim_kinds_of_session(self, principal: Principal, session_id: uuid.UUID) -> frozenset[str]:
+        return frozenset(kind for _, kind in self.claims.get(session_id, []))
+
+    async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
+        return sorted(claim for claim, _ in self.claims.get(session_id, []))
+
 
 class Ledger:
-    """The ledger's approvals and commits; ``approvals`` records each approval asked."""
+    """The ledger's approvals and commits; ``approvals`` records each approval asked, ``evidence`` holds each step's
+    results and checks, to which an approval adds its verdict."""
 
     def __init__(self) -> None:
         self.commits: dict[uuid.UUID, list[str]] = {}
         self.approvals: list[tuple[uuid.UUID, uuid.UUID, tuple[uuid.UUID, ...]]] = []
+        self.evidence: dict[uuid.UUID, StepEvidence] = {}
+        self.marks: dict[uuid.UUID, list[Mapping[str, Any]]] = {}
+        self.now: Callable[[], dt.datetime] | None = None
+
+    def approve(self, step_id: uuid.UUID, member_id: uuid.UUID, at: dt.datetime, verdict: str = "approved") -> None:
+        found = self.evidence.get(step_id, StepEvidence())
+        approval = EvidenceApproval(uuid.uuid4(), verdict, member_id, at)
+        self.evidence[step_id] = StepEvidence(
+            found.results, found.checks, (approval, *found.approvals), found.uncited_findings
+        )
+
+    async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        return self.evidence.get(step_id, StepEvidence())
+
+    async def step_marks(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> list[Mapping[str, Any]]:
+        return self.marks.get(step_id, [])
 
     async def approve_step(
         self,
@@ -694,6 +752,8 @@ class Ledger:
         if acting_session_id is not None and acting_session_id == run.session_id:
             raise Forbidden("The session that produced the work cannot approve it.")
         self.approvals.append((run.id, step_id, tuple(evidence)))
+        if principal.member_id is not None and self.now is not None:
+            self.approve(step_id, principal.member_id, self.now())
         return {"target_kind": "step", "target": encode("stp", step_id), "verdict": "approved"}
 
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
@@ -704,9 +764,20 @@ class Inbox:
     def __init__(self) -> None:
         self.waiting: list[tuple[uuid.UUID | None, uuid.UUID]] = []
         self.told: list[tuple[uuid.UUID, str, str, str]] = []
+        self.opened: list[uuid.UUID] = []
+        """Steps whose approval requests were opened, in order."""
+        self.withdrawn: list[tuple[uuid.UUID, str]] = []
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None:
         self.waiting.append((decision.addressee_member_id, decision.id))
+
+    async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        self.opened.append(step_id)
+        return StepApprovalOpening()
+
+    async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
+        self.withdrawn.append((step_id, reason))
+        return 0
 
     async def notify(
         self,
@@ -753,3 +824,53 @@ class Items:
 
     async def human_ids(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {i: h for h, i in self.by_human.items() if i in item_ids}
+
+
+PLAYBOOKS = Path(__file__).resolve().parents[5] / "contracts" / "playbooks"
+
+
+class Playbooks:
+    """The built-in playbooks of contracts/playbooks, by reference; ``withdrawn`` refs refuse a new start."""
+
+    def __init__(self) -> None:
+        self.documents: dict[str, dict[str, Any]] = {}
+        for path in sorted(PLAYBOOKS.glob("*.v1.json")):
+            document = json.loads(path.read_text())
+            self.documents[document["ref"]] = document
+        self.reads: list[str] = []
+
+    async def to_start(self, org_id: uuid.UUID, *, namespace: str, name: str, version: int | None) -> Procedure:
+        ref = f"{namespace}:playbook/{name}@{version or 1}"
+        if ref not in self.documents:
+            raise NotFound("playbook")
+        return Procedure.of(ref, "ab" * 32, self.documents[ref])
+
+    async def pinned(self, org_id: uuid.UUID, ref: str) -> Procedure:
+        self.reads.append(ref)
+        return Procedure.of(ref, "ab" * 32, self.documents[ref])
+
+
+class Checkpoints:
+    def __init__(self, state: MemoryExecution) -> None:
+        self.state = state
+
+    async def add(self, checkpoint: StepCheckpoint) -> None:
+        self.state.checkpoints.append(checkpoint)
+
+    async def latest_of_steps(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StepCheckpoint]:
+        latest: dict[uuid.UUID, StepCheckpoint] = {}
+        for checkpoint in sorted(self.state.checkpoints, key=lambda c: (c.recorded_at, c.id)):
+            if checkpoint.step_id in step_ids:
+                latest[checkpoint.step_id] = checkpoint
+        return latest
+
+    async def of_step(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, before: dt.datetime | None = None
+    ) -> Page[StepCheckpoint]:
+        found = sorted(
+            (c for c in self.state.checkpoints if c.step_id == step_id and (before is None or c.recorded_at <= before)),
+            key=lambda c: (-c.recorded_at.timestamp(), c.id),
+        )
+        return _page(found, page)

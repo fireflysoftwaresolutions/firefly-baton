@@ -504,6 +504,55 @@ async def test_a_steps_marks_are_those_of_the_results_it_produced_as_the_contrac
     assert await harness.api.step_marks(principal(CARA).org_id, uuid.UUID(int=5), harness.project) == []
 
 
+async def test_a_steps_evidence_holds_its_results_their_checks_approvals_and_uncited_findings(
+    harness: Harness,
+) -> None:
+    """What a playbook step's criteria read: the finding and report the step recorded, a peer review its producer
+    ran (not independent) and one by Cara, Ben's approval, and a finding uncited until a fact check passes."""
+    finding = await record_finding(harness, step_id=STEP)
+    report = await harness.service.record_result(
+        RecordResult(
+            principal(ANA, session=ANAS_SESSION),
+            "report",
+            ResultDetails(uri="https://docs.example.com/market-study", document_version_id="v7", content_hash="7" * 64),
+            project_id=harness.project,
+            step_id=STEP,
+        )
+    )
+    own = await harness.service.record_check(
+        RecordCheck(
+            principal(ANA, session=ANAS_SESSION), report.result.id, None, "passed", kind="peer_review", evidence={}
+        )
+    )
+    peer = await harness.service.record_check(
+        RecordCheck(principal(CARA), report.result.id, None, "passed", kind="peer_review", evidence={})
+    )
+    evidence = await harness.api.step_evidence(ORG, STEP, harness.project)
+    assert {(r.id, r.kind) for r in evidence.results} == {
+        (finding.finding.id, "finding"),
+        (report.result.id, "report"),
+    }
+    assert {(c.id, c.kind, c.result_id, c.passed, c.independent) for c in evidence.checks} == {
+        (own.check.id, "peer_review", report.result.id, True, False),
+        (peer.check.id, "peer_review", report.result.id, True, True),
+    }
+    assert (evidence.approvals, evidence.uncited_findings) == ((), 1)
+    await approve(harness, BEN, BENS_SESSION, evidence=[peer.check.id])
+    moved = fact_check_of(finding, (0, "changed", {"observed_quote": "The market for heat pumps grew 9 percent."}))
+    await harness.service.record_check(
+        RecordCheck(principal(BEN), finding.finding.id, None, "failed", kind="fact_check", evidence=moved)
+    )
+    assert (await harness.api.step_evidence(ORG, STEP, harness.project)).uncited_findings == 1
+    covered = fact_check_of(finding, (0, "unchanged", {}), (1, "unchanged", {}))
+    await harness.service.record_check(
+        RecordCheck(principal(BEN), finding.finding.id, None, "passed", kind="fact_check", evidence=covered)
+    )
+    after = await harness.api.step_evidence(ORG, STEP, harness.project)
+    assert [(a.verdict, a.member_id) for a in after.approvals] == [("approved", BEN)]
+    assert after.uncited_findings == 0
+    assert await harness.api.step_evidence(ORG, uuid.UUID(int=5), harness.project) == type(evidence)()
+
+
 async def test_each_items_marks_are_those_of_its_live_results_read_once_for_the_board_page(harness: Harness) -> None:
     """The market study's item carries the finding whose statistics page is gone; an item without results has
     none."""

@@ -1,0 +1,400 @@
+"""Playbook runs through execution's services on in-memory ports and the built-in playbooks: starting a market study
+pinned to its version with its steps routed by capability, the evidence gate on start and close, a step that waits
+for its approvals and closes on the last one, outcomes that send the work back, checkpoints, a session's end and a
+resume, and the facts the inbox reads of a step's approvals (ADR 0034, ADR 0037, ADR 0043)."""
+
+import datetime as dt
+import uuid
+from typing import Any
+
+import pytest
+
+from baton_protocol.problems import ProblemType
+from baton_server.execution.application.assignments import AssigneeSpec, RoleChange
+from baton_server.execution.application.playbooks import PlaybookStart
+from baton_server.execution.application.procedures import approvals_given
+from baton_server.execution.domain.sessions import EndReason
+from baton_server.execution.domain.work import ProgressRun, RunState, StepState
+from baton_server.identity.application.api import Agent
+from baton_server.ledger.application.api import EvidenceApproval, EvidenceResult, StepEvidence
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
+from baton_server.shared.kernel.errors import Conflict, DomainError, Forbidden, ValidationFailed
+from baton_server.shared.kernel.pagination import PageRequest
+from baton_server.shared.kernel.principal import Principal
+from packages.server.tests.unit.execution.world import (
+    ANA,
+    BEN,
+    ORG,
+    PROJECT,
+    World,
+    device_principal,
+    session_principal,
+)
+from packages.server.tests.unit.shared.clock import START
+
+QUESTION = "How do small merchants react to a fee on instant payouts?"
+
+
+def agent(world: World, member: uuid.UUID, label: str, *capabilities: str) -> uuid.UUID:
+    found = Agent(
+        org_id=ORG,
+        id=uuid.uuid4(),
+        host_kind="claude-code",
+        label=label,
+        created_at=START,
+        member_id=member,
+        capabilities=capabilities,
+    )
+    world.identity.known_agents[(member, "claude-code", label)] = found
+    world.identity.member_agents.setdefault(member, []).append(found.id)
+    return found.id
+
+
+async def session_of(world: World, host: str = "host-1") -> Principal:
+    return session_principal((await world.start(host)).session.id)
+
+
+async def started(world: World, name: str = "market-research", **changes: Any) -> tuple[Principal, ProgressRun]:
+    world.identity.names.update({ANA: "Ana", BEN: "Ben"})
+    principal = changes.pop("principal", None) or await session_of(world)
+    inputs = changes.pop("inputs", {"question": QUESTION} if name == "market-research" else {})
+    start = PlaybookStart(namespace="baton", name=name, project_id=PROJECT.project_id, inputs=inputs, **changes)
+    return principal, await world.playbooks.start(principal, start)
+
+
+def step_of(run: ProgressRun, key: str) -> Any:
+    return next(step for step in run.steps if step.definition_key == key)
+
+
+def journal(world: World, kind: str) -> list[dict[str, Any]]:
+    return [
+        dict(entry.payload)
+        for entries in world.journal_store.entries_by_chain.values()
+        for entry in entries
+        if entry.type == kind
+    ]
+
+
+async def refused(slug: ProblemType, call: Any) -> DomainError:
+    with pytest.raises(DomainError) as caught:
+        await call
+    assert caught.value.slug is slug
+    return caught.value
+
+
+def results(world: World, step_id: uuid.UUID, *kinds: str) -> None:
+    world.ledger.evidence[step_id] = StepEvidence(
+        results=tuple(EvidenceResult(uuid.uuid4(), kind, "recorded") for kind in kinds)
+    )
+
+
+async def close(world: World, principal: Principal, run: ProgressRun, key: str, **changes: Any) -> Any:
+    step = step_of(run, key)
+    if step.state is StepState.PENDING:
+        await world.runs.transition_step(principal, run.id, step.id, "start")
+    _, closed = await world.runs.transition_step(
+        principal, run.id, step.id, "close", glyph="✓", text=changes.pop("text", "Checked and written"), **changes
+    )
+    return closed
+
+
+async def test_a_market_study_starts_pinned_to_its_version_with_its_steps_routed_by_capability() -> None:
+    world = World()
+    research = agent(world, ANA, "research", "research")
+    principal, run = await started(world)
+    assert run.playbook_ref == "baton:playbook/market-research@1"
+    assert len(run.steps) == 8
+    assert run.kind_of_work == "market-research"
+    assert step_of(run, "frame").assignee_member_id == ANA
+    assert step_of(run, "collect").assignee_agent_id == research
+    assert step_of(run, "synthesize").responsible is None
+    (entry,) = journal(world, "run.started")
+    assert entry["playbook"] == "baton:playbook/market-research@1"
+    assert entry["unassigned_steps"] == ["fact-check", "synthesize"]
+    (question,) = run.inputs
+    assert question.text is not None
+    assert question.text.text == QUESTION
+    assert principal.member_id == ANA
+
+
+async def test_a_step_goes_to_another_contributors_agent_when_the_starter_has_none_with_the_capability() -> None:
+    world = World()
+    world.projects.members = {ANA, BEN}
+    writer = agent(world, BEN, "writer", "writing")
+    _, run = await started(world)
+    assert step_of(run, "synthesize").assignee_agent_id == writer
+    assert "assignment" in {kind for member, kind, _, _ in world.inbox.told if member == BEN}
+
+
+async def test_an_agent_named_for_a_step_needs_its_capability() -> None:
+    world = World()
+    coder = agent(world, ANA, "coder", "code")
+    error = await refused(
+        ProblemType.CAPABILITY_MISSING, started(world, assignments={"collect": AssigneeSpec(agent_id=coder)})
+    )
+    assert error.extensions["capability"] == "research"
+
+
+async def test_a_start_names_the_playbooks_required_inputs_by_their_kinds() -> None:
+    world = World()
+    with pytest.raises(ValidationFailed) as missing:
+        await started(world, inputs={"scope": "Europe", "corpus": "not-a-source"})
+    assert {e["pointer"] for e in missing.value.extensions["errors"]} == {"/inputs/question", "/inputs/corpus"}
+
+
+async def test_a_session_starts_one_live_run() -> None:
+    world = World()
+    principal, _ = await started(world)
+    await refused(ProblemType.TRANSITION_NOT_ALLOWED, started(world, principal=principal))
+
+
+async def test_a_step_starts_once_its_entry_criteria_hold() -> None:
+    world = World()
+    principal, run = await started(world)
+    error = await refused(
+        ProblemType.ENTRY_CRITERIA_UNMET,
+        world.runs.transition_step(principal, run.id, step_of(run, "plan-sources").id, "start"),
+    )
+    assert error.extensions["criterion"] == {"type": "step_closed", "step": "frame"}
+
+
+async def test_a_playbook_step_closes_only_once_it_runs() -> None:
+    world = World()
+    principal, run = await started(world, "single-step")
+    work = step_of(run, "work")
+    error = await refused(
+        ProblemType.TRANSITION_NOT_ALLOWED,
+        world.runs.transition_step(principal, run.id, work.id, "close", glyph="✓", text="Done without starting"),
+    )
+    assert error.extensions["allowed_transitions"] == ["start"]
+    assert work.state is StepState.PENDING
+
+
+async def test_a_step_closes_once_its_required_results_are_recorded() -> None:
+    world = World()
+    principal, run = await started(
+        world, "document-analysis", inputs={"documents": "Q3 contracts", "questions": "Fees?"}
+    )
+    intake = step_of(run, "intake")
+    error = await refused(ProblemType.EXIT_CRITERIA_UNMET, close(world, principal, run, "intake"))
+    assert error.extensions["missing"] == ["1 document_version result"]
+    results(world, intake.id, "document_version")
+    closed = await close(world, principal, run, "intake")
+    assert (closed.state, closed.outcome) == (StepState.DONE, "done")
+    (transitioned,) = [e for e in journal(world, "step.transitioned") if e.get("outcome")]
+    assert transitioned["transition_to"] == "extraction-plan"
+
+
+async def test_a_step_that_needs_an_approval_waits_for_it_and_closes_on_it() -> None:
+    world = World()
+    world.projects.maintainers.add(BEN)
+    principal, run = await started(world)
+    frame = await close(world, principal, run, "frame", text="The question and its scope are written")
+    assert frame.state is StepState.RUNNING
+    assert frame.awaiting_approvals
+    assert world.inbox.opened == [frame.id]
+    state = await world.playbooks.approval_state(ORG, frame.id)
+    assert state is not None
+    assert (state.role, state.approvals_needed, state.running, state.label) == (
+        "maintainer",
+        1,
+        True,
+        "1. Frame the question",
+    )
+    await world.runs.approve_step(
+        device_principal(BEN), run.id, frame.id, evidence=(), reason=None, covers_version=None, session_id=None
+    )
+    approved = (await world.runs.run(principal, run.id)).step(frame.id)
+    assert (approved.state, approved.outcome) == (StepState.DONE, "done")
+    assert (frame.id, "step_approved") in world.inbox.withdrawn
+    later = await world.playbooks.approval_state(ORG, frame.id)
+    assert later is not None
+    assert not later.running
+
+
+async def test_a_running_step_is_approved_only_once_it_waits_for_its_approvals() -> None:
+    world = World()
+    principal, run = await started(world)
+    frame = step_of(run, "frame")
+    await world.runs.transition_step(principal, run.id, frame.id, "start")
+    await refused(
+        ProblemType.TRANSITION_NOT_ALLOWED,
+        world.runs.approve_step(
+            device_principal(BEN), run.id, frame.id, evidence=(), reason=None, covers_version=None, session_id=None
+        ),
+    )
+
+
+async def test_a_rejection_sends_a_review_back_and_a_leaving_step_withdraws_its_requests() -> None:
+    world = World()
+    principal, run = await started(world)
+    for key in ("frame", "plan-sources", "collect", "screen", "extract", "fact-check", "synthesize"):
+        step = step_of(run, key)
+        step.state = StepState.DONE
+        step.outcome = "done"
+    review = step_of(run, "review")
+    review.state, review.started_at = StepState.RUNNING, START
+    review.evidence = None
+    results(world, review.id, "report")
+    world.ledger.evidence[review.id] = StepEvidence(results=world.ledger.evidence[review.id].results)
+    world.state.runs[run.id] = run
+    with pytest.raises(Conflict) as unchecked:
+        await world.runs.transition_step(principal, run.id, review.id, "close", glyph="✓", text="Reads well")
+    assert unchecked.value.extensions["missing"][0].startswith("1 passed peer_review check")
+    _, back = await world.runs.transition_step(
+        principal,
+        run.id,
+        review.id,
+        "close",
+        glyph="✗",
+        text="The synthesis misses Europe",
+        outcome="changes_requested",
+    )
+    assert (back.state, back.outcome) == (StepState.DONE, "changes_requested")
+    assert step_of(run, "synthesize").state is StepState.PENDING
+    assert (review.id, "step_left_running") in world.inbox.withdrawn
+
+
+async def test_an_answered_rejection_closes_the_step_with_its_rejection_outcome() -> None:
+    world = World()
+    principal, run = await started(world)
+    for key in ("frame", "plan-sources", "collect", "screen", "extract", "fact-check", "synthesize"):
+        step = step_of(run, key)
+        step.state, step.outcome = StepState.DONE, "done"
+    review = step_of(run, "review")
+    run.transition_step(review.id, "start", now=START, session_id=principal.session_id)
+    run.hold_for_approvals(review.id, glyph="✓", text=None, results=(uuid.uuid4(),))
+    world.state.runs[run.id] = run
+    approver = Attribution(ORG, TrustLevel.CONSOLE, member_id=ANA)
+    await world.runs.on_step_approval_answered(ORG, run.id, review.id, approved=False, approver=approver)
+    assert (review.state, review.outcome) == (StepState.DONE, "changes_requested")
+    assert step_of(run, "synthesize").state is StepState.PENDING
+
+
+async def test_the_last_step_ends_the_run_skipping_the_steps_it_never_reached() -> None:
+    world = World()
+    principal, run = await started(world, "single-step")
+    closed = await close(world, principal, run, "work")
+    assert closed.state is StepState.DONE
+    assert (await world.runs.run(principal, run.id)).state is RunState.DONE
+
+
+async def test_a_running_step_records_a_checkpoint_with_its_results_and_claims() -> None:
+    world = World()
+    principal, run = await started(world)
+    frame = step_of(run, "frame")
+    await refused(
+        ProblemType.TRANSITION_NOT_ALLOWED,
+        world.playbooks.post_checkpoint(principal, run.id, frame.id, note="Read the brief first"),
+    )
+    await world.runs.transition_step(principal, run.id, frame.id, "start")
+    results(world, frame.id, "report")
+    claim = uuid.uuid4()
+    assert principal.session_id is not None
+    world.coordination.claims[principal.session_id] = [(claim, "doc_part")]
+    checkpoint = await world.playbooks.post_checkpoint(principal, run.id, frame.id, note="Read the brief first")
+    assert checkpoint.claim_ids == (claim,)
+    assert len(checkpoint.result_ids) == 1
+    assert checkpoint.note is not None
+    assert checkpoint.note.text == "Read the brief first"
+    (entry,) = journal(world, "step.checkpointed")
+    assert entry["cause"] == "resume_note"
+    assert entry["claims"] == [str(claim)]
+    page = await world.playbooks.checkpoints(principal, run.id, frame.id, PageRequest.of(10, None))
+    assert [found.id for found in page.items] == [checkpoint.id]
+    with pytest.raises(Forbidden):
+        await world.playbooks.post_checkpoint(device_principal(BEN), run.id, frame.id, note="Not my step")
+
+
+async def test_a_sessions_end_leaves_its_step_unverified_and_the_assignee_resumes_it_in_a_new_session() -> None:
+    world = World()
+    principal, run = await started(world, "code-change", assignments={"plan": AssigneeSpec(member_id=ANA)})
+    plan = step_of(run, "plan")
+    await world.runs.transition_step(principal, run.id, plan.id, "start")
+    session_id = principal.session_id
+    assert session_id is not None
+    ended = world.state.sessions[session_id]
+    await world.sessions.end_session(ended, reason=EndReason.HOST_END, attribution=principal.attribution())
+    stopped = (await world.runs.run(device_principal(), run.id)).step(plan.id)
+    assert stopped.state is StepState.UNVERIFIED
+    (checkpoint,) = world.state.checkpoints
+    assert checkpoint.cause.value == "session_ended"
+    assert checkpoint.session_id == session_id
+    assert journal(world, "step.unverified")[0]["checkpoint"] == str(checkpoint.id)
+    fresh = await session_of(world, "host-2")
+    await world.runs.carry_run(fresh, run.id, fresh.session_id or session_id)
+    assert fresh.session_id is not None
+    with pytest.raises(Forbidden):
+        await world.playbooks.resume(device_principal(BEN), run.id, plan.id, session_id=fresh.session_id)
+    _, resumed = await world.playbooks.resume(fresh, run.id, plan.id, session_id=fresh.session_id)
+    assert (resumed.state, resumed.session_id) == (StepState.RUNNING, fresh.session_id)
+    assert journal(world, "step.resumed")[0]["checkpoint"] == str(checkpoint.id)
+
+
+async def test_a_step_without_a_checkpoint_is_not_resumed() -> None:
+    world = World()
+    principal, run = await started(world, "code-change", assignments={"plan": AssigneeSpec(member_id=ANA)})
+    plan = step_of(run, "plan")
+    await world.runs.transition_step(principal, run.id, plan.id, "start")
+    await world.runs.transition_step(principal, run.id, plan.id, "unverify", glyph="⚠", text="Not checked yet")
+    assert principal.session_id is not None
+    await refused(
+        ProblemType.TRANSITION_NOT_ALLOWED,
+        world.playbooks.resume(principal, run.id, plan.id, session_id=principal.session_id),
+    )
+
+
+async def test_a_step_that_is_not_a_playbooks_has_no_approval_facts() -> None:
+    world = World()
+    principal, run = await started(world, "code-change")
+    assert await world.playbooks.approval_state(ORG, step_of(run, "plan").id) is None
+    assert await world.playbooks.approval_state(ORG, uuid.uuid4()) is None
+    assert principal.member_id == ANA
+
+
+async def test_a_plans_steps_are_read_as_of_the_moment_asked() -> None:
+    world = World()
+    moment: Any = object()
+    await world.api.plan_steps(device_principal(), uuid.uuid4(), moment=moment)
+    assert world.state.plan_moments == [moment]
+
+
+async def test_a_host_confirmed_step_assignment_counts_only_from_the_persons_own_chat() -> None:
+    world = World()
+    principal, run = await started(world, "code-change")
+    await refused(
+        ProblemType.SESSION_NOT_ELIGIBLE,
+        world.runs.assign_step(
+            principal,
+            run.id,
+            step_of(run, "plan").id,
+            RoleChange(responsible=AssigneeSpec(member_id=BEN)),
+            base_version=None,
+            confirmed_tool=True,
+            session_is_own_chat=False,
+        ),
+    )
+
+
+async def test_a_run_reads_its_playbook_once_per_version() -> None:
+    world = World()
+    principal, run = await started(world)
+    frame = step_of(run, "frame").id
+    await world.runs.transition_step(principal, run.id, frame, "start")
+    for _ in range(3):
+        await world.runs.transition_step(principal, run.id, frame, "block")
+        await world.runs.transition_step(principal, run.id, frame, "unblock")
+    assert world.playbooks_registry.reads == ["baton:playbook/market-research@1"]
+
+
+def test_approvals_count_by_member_since_the_step_started_and_after_the_newest_rejection() -> None:
+    def given(*approvals: tuple[str, uuid.UUID, int]) -> int:
+        found = tuple(
+            EvidenceApproval(uuid.uuid4(), verdict, member, START + dt.timedelta(minutes=minute))
+            for verdict, member, minute in approvals
+        )
+        return approvals_given(found, START + dt.timedelta(minutes=10))
+
+    assert given(("approved", BEN, 30), ("approved", BEN, 20), ("approved", ANA, 15)) == 2
+    assert given(("approved", BEN, 30), ("rejected", ANA, 20), ("approved", ANA, 15)) == 1
+    assert given(("approved", BEN, 30), ("approved", ANA, 5)) == 1

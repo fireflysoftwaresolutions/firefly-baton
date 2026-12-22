@@ -211,3 +211,46 @@ class DecideBody(Strict):
 
 class WithdrawBody(Strict):
     reason: Annotated[str, Field(min_length=10, max_length=2000)]
+
+
+class PlaybookAssigneeBody(Strict):
+    """An assignee of ``PlaybookStart.assignments``: a member or an agent."""
+
+    member: str | None = None
+    agent: str | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> PlaybookAssigneeBody:
+        if len(self.model_fields_set) != 1 or any(getattr(self, name) is None for name in self.model_fields_set):
+            raise ValueError("name a member or an agent")
+        return self
+
+
+class PlaybookStartBody(Strict):
+    """openapi ``PlaybookStart``."""
+
+    plan: Annotated[str, Field(pattern=r"^P-[0-9a-z]{11,13}$")] | None = None
+    version: Annotated[int, Field(ge=1)] | None = None
+    project: str
+    item: Annotated[str, Field(pattern=r"^[A-Z]{1,3}-[0-9a-z]{11,13}$")] | None = None
+    title: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    session: str | None = None
+    mode: Literal["auto", "guided"] = "auto"
+    inputs: dict[str, object] = {}
+    assignments: dict[str, PlaybookAssigneeBody] = {}
+    skip: list[str] = []
+    reason: Annotated[str, Field(max_length=500)] | None = None
+
+
+class CheckpointCreateBody(Strict):
+    """openapi ``CheckpointCreate``."""
+
+    note: Annotated[str, Field(min_length=1, max_length=2000)]
+    session: str | None = None
+
+
+class StepResumeBody(Strict):
+    """openapi ``StepResume``."""
+
+    session: str
+    base_version: Annotated[int, Field(ge=1)] | None = None

@@ -18,6 +18,49 @@ from baton_server.ledger.domain.results import Result
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceResult:
+    """A live result a run step recorded: its id, kind and state."""
+
+    id: uuid.UUID
+    kind: str
+    state: str
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceCheck:
+    """A check on one of the step's results: its kind, whether it passed, and whether someone other than the
+    result's producer ran it (D10)."""
+
+    id: uuid.UUID
+    kind: str
+    result_id: uuid.UUID
+    passed: bool
+    independent: bool
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceApproval:
+    """An approval or rejection of the step, by its member."""
+
+    id: uuid.UUID
+    verdict: str
+    member_id: uuid.UUID | None
+    at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class StepEvidence:
+    """What the ledger holds for a run step, as its playbook's criteria read it (ADR 0034 decision 4): its live
+    results and the checks on them, its approvals newest first, and how many of its findings have no citation whose
+    latest fact check passed."""
+
+    results: tuple[EvidenceResult, ...] = ()
+    checks: tuple[EvidenceCheck, ...] = ()
+    approvals: tuple[EvidenceApproval, ...] = ()
+    uncited_findings: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class CheckView:
     check: Check
 

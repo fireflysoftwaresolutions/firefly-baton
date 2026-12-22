@@ -5,7 +5,9 @@ import uuid
 
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.execution.application.assignments import StepAssignments
+from baton_server.execution.application.playbooks import PlaybookRuns, PlaybookSessionStops
 from baton_server.execution.application.ports import SessionProject
+from baton_server.execution.application.procedures import Procedures
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import (
     SessionService,
@@ -20,6 +22,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
 from packages.server.tests.unit.execution.fakes import (
     Activities,
+    Checkpoints,
     Coordination,
     Decisions,
     Identity,
@@ -30,6 +33,7 @@ from packages.server.tests.unit.execution.fakes import (
     MemoryExecution,
     Messages,
     Notices,
+    Playbooks,
     Projects,
     Runs,
     SessionLog,
@@ -97,6 +101,10 @@ class World:
         self.inbox = Inbox()
         self.items = Items()
         self.projects = Projects(PROJECT)
+        self.playbooks_registry = Playbooks()
+        self.ledger.now = lambda: self.clock.current
+        self.procedures = Procedures(self.playbooks_registry, self.ledger, self.coordination)
+        self.stops = _Stops()
         self.sessions = SessionService(
             Sessions(self.state),
             Lanes(self.state),
@@ -111,6 +119,7 @@ class World:
             self.ledger,
             journal,
             self.clock,
+            step_stops=self.stops,  # pyright: ignore[reportArgumentType] - a Provider's get() is all it uses
         )
         self.runs = RunService(
             self.sessions,
@@ -124,7 +133,28 @@ class World:
             journal,
             self.clock,
             StepAssignments(self.identity, self.projects, Sessions(self.state), Lanes(self.state)),
+            self.procedures,
         )
+        self.playbooks = PlaybookRuns(
+            self.runs,
+            self.sessions,
+            Runs(self.state),
+            Decisions(self.state),
+            self.playbooks_registry,
+            self.procedures,
+            StepAssignments(self.identity, self.projects, Sessions(self.state), Lanes(self.state)),
+            self.identity,
+            self.projects,
+            self.items,
+            self.ledger,
+            self.coordination,
+            self.inbox,
+            journal,
+            self.clock,
+            checkpoints=Checkpoints(self.state),
+            step_runs=Runs(self.state),
+        )
+        self.stops.playbooks = PlaybookSessionStops(_Given(self.playbooks))  # pyright: ignore[reportArgumentType]
         self.views = Representations(
             self.identity,
             self.projects,
@@ -154,6 +184,7 @@ class World:
             plan_runs=Runs(self.state),
             identity=self.identity,
             item_runs=Runs(self.state),
+            playbooks=self.playbooks,
         )
 
     def types(self) -> list[str]:
@@ -164,3 +195,23 @@ class World:
             host_kind="claude-code", host_session_id=host_session_id, remote="github.com/acme/payments", branch="main"
         )
         return await self.sessions.start(device_principal(), request)
+
+
+class _Given[T]:
+    """A ``Provider`` of one built object."""
+
+    def __init__(self, value: T) -> None:
+        self._value = value
+
+    def get(self) -> T:
+        return self._value
+
+
+class _Stops:
+    """The session service's lazy ``Provider[SessionStepStops]``: the playbook runs are built after it."""
+
+    playbooks: PlaybookSessionStops | None = None
+
+    def get(self) -> PlaybookSessionStops:
+        assert self.playbooks is not None
+        return self.playbooks

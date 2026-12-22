@@ -421,7 +421,9 @@ class MemoryClaimHistory:
         self.reads.append("get")
         return next((claim for claim in self._at(moment) if claim.id == claim_id), None)
 
-    async def many(self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: AsOf) -> dict[uuid.UUID, Claim]:
+    async def many(
+        self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> dict[uuid.UUID, Claim]:
         self.reads.append("many")
         return {claim.id: claim for claim in self._at(moment) if claim.id in claim_ids}
 

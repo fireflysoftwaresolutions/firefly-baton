@@ -560,6 +560,7 @@ class ExecutionController:
             results=body_ids(body.results, "res", "/results"),
             reason=body.reason,
             base_version=body.base_version,
+            outcome=body.outcome,
         )
         return await self._gateway.send(request, command, Answer)
 

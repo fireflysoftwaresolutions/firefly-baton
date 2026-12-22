@@ -553,6 +553,15 @@ class Teams:
         _seen(self.state, moment)
         return [m for m in self.state.memberships.values() if m.team_id == team_id]
 
+    async def members_of_teams(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[TeamMembership]]:
+        found: dict[uuid.UUID, list[TeamMembership]] = {}
+        for membership in sorted(self.state.memberships.values(), key=lambda m: m.member_id):
+            if membership.team_id in team_ids:
+                found.setdefault(membership.team_id, []).append(membership)
+        return found
+
     async def membership(self, org_id: uuid.UUID, team_id: uuid.UUID, member_id: uuid.UUID) -> TeamMembership | None:
         return self.state.memberships.get((team_id, member_id))
 
@@ -689,6 +698,15 @@ class Agents:
 
     async def get_many(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Agent]:
         return {a.id: a for a in self.state.agents.values() if a.id in agent_ids}
+
+    async def ids_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        found: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for agent in sorted(self.state.agents.values(), key=lambda a: a.id):
+            if agent.member_id is not None and agent.member_id in member_ids:
+                found.setdefault(agent.member_id, []).append(agent.id)
+        return found
 
     async def find(
         self,

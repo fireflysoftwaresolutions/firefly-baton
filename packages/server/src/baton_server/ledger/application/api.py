@@ -20,7 +20,14 @@ from baton_server.ledger.application.bodies import LedgerBodies, mark_body
 from baton_server.ledger.application.commands import RecordResult
 from baton_server.ledger.application.ports import IntervalQuery, IntervalStore, TraceEdge, TraceGraph
 from baton_server.ledger.application.results import ResultService
-from baton_server.ledger.application.views import Contribution, ResultView
+from baton_server.ledger.application.views import (
+    Contribution,
+    EvidenceApproval,
+    EvidenceCheck,
+    EvidenceResult,
+    ResultView,
+    StepEvidence,
+)
 from baton_server.ledger.domain.accounting import WorkContext, clip, figure
 from baton_server.ledger.domain.approvals import (
     ApprovalRules,
@@ -42,7 +49,10 @@ EARLIEST = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)
 __all__ = [
     "ApprovalRules",
     "Contribution",
+    "EvidenceApproval",
+    "EvidenceCheck",
     "EvidenceKind",
+    "EvidenceResult",
     "HeldClaim",
     "LedgerApi",
     "NodeRef",
@@ -51,6 +61,7 @@ __all__ = [
     "Relation",
     "ResultDetails",
     "ResultView",
+    "StepEvidence",
     "TargetKind",
     "Verdict",
     "WorkContext",
@@ -208,6 +219,12 @@ class LedgerApi:
         members = {r.member_id for r in results} | {c.ran_by_member_id for c in checks}
         sessions = {r.session_id for r in results} | {c.ran_by_session_id for c in checks}
         return frozenset(m for m in members if m is not None), frozenset(s for s in sessions if s is not None)
+
+    async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """What a run step's playbook criteria are decided from (ADR 0034 decision 4): its live results in its run's
+        project, the checks on them with whether each passed independently, its approvals newest first, and how many
+        of its findings lack a citation whose latest fact check passed."""
+        return await self._results.step_evidence(org_id, step_id, project_id)
 
     async def step_marks(
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None

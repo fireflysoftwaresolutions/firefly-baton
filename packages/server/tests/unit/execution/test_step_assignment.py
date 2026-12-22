@@ -135,6 +135,20 @@ async def test_someone_who_may_not_work_in_the_project_cannot_be_responsible() -
     await refused(ProblemType.VALIDATION, world.runs.assign_step(owner, run_id, step_id, change, base_version=None))
 
 
+async def test_a_viewer_of_the_project_is_never_named_accountable_or_responsible() -> None:
+    world = World()
+    owner, run_id, step_id = await run_of(world)
+    world.projects.viewers.add(CARLA)
+    for change in (
+        RoleChange(accountable=CARLA, reason=REASON),
+        RoleChange(responsible=AssigneeSpec(member_id=CARLA)),
+    ):
+        error = await refused(
+            ProblemType.VALIDATION, world.runs.assign_step(owner, run_id, step_id, change, base_version=None)
+        )
+        assert error.extensions["errors"][0]["message"] == "may not work here"
+
+
 async def test_a_step_keeps_one_accountable_person() -> None:
     world = World()
     owner, run_id, step_id = await run_of(world)

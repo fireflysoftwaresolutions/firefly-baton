@@ -361,3 +361,21 @@ async def test_a_teams_working_members_leave_out_its_viewers() -> None:
 
     assert set(everyone) == {ANA, BEA, CARL}
     assert set(working) == {ANA, BEA}
+
+
+async def test_team_roles_name_each_members_role_and_leave_out_unknown_teams() -> None:
+    world, team = _world()
+    world.state.memberships[(team.id, CARL)] = TeamMembership(team.id, CARL, TeamRole.VIEWER, START)
+    directory = OrganizationService(
+        Organizations(world.state),
+        Members(world.state),
+        world.teams,
+        cast("InvitationRepository", None),  # not read here
+        cast("AgentRepository", None),  # not read here
+        world.journal,
+        world.clock,
+    )
+
+    roles = await directory.team_roles(ORG, [team.id, uuid.uuid4()])
+
+    assert roles == {team.id: {ANA: TeamRole.LEAD, BEA: TeamRole.MEMBER, CARL: TeamRole.VIEWER}}

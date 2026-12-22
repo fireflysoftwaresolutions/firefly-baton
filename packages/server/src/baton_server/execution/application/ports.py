@@ -17,9 +17,13 @@ from typing import Any, Protocol
 
 from baton_server.coordination.application.api import LockCause
 from baton_server.execution.domain.calibration import CalibrationSample
+from baton_server.execution.domain.procedures import Procedure
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, SessionState, StatusBlock
-from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage
+from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage, StepCheckpoint
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
+from baton_server.inbox.application.api import StepApprovalOpening
+from baton_server.journal.application.api import AsOf
+from baton_server.ledger.application.api import StepEvidence
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
@@ -103,8 +107,43 @@ class ActivityRepository(Protocol):
 class PlanRuns(Protocol):
     """The runs of a plan in one read, with their steps (work's plans, ADR 0044)."""
 
-    async def runs_of_plan(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> list[ProgressRun]:
-        """Every run of the plan in any state, with its steps, by start time then id."""
+    async def runs_of_plan(
+        self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf | None = None
+    ) -> list[ProgressRun]:
+        """Every run of the plan in any state, with its steps, by start time then id; as of ``moment``, the runs
+        and steps as they stood then (ADR 0036)."""
+        ...
+
+
+class SessionStepRuns(Protocol):
+    """The runs whose steps a session runs (``run_steps_session_ix``), so its end stops them (ADR 0037)."""
+
+    async def running_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[ProgressRun]:
+        """The runs with a running step whose session is ``session_id``, with their steps, by id."""
+        ...
+
+
+class SessionStepStops(Protocol):
+    """What a session's end does to the steps it ran: unverified, each with its checkpoint (R52.8)."""
+
+    async def stop_steps_of_session(self, session: Session, *, attribution: Attribution) -> None: ...
+
+
+class CheckpointRepository(Protocol):
+    """``run_step_checkpoints``: append-only, kept with their runs (R52.7, ADR 0037)."""
+
+    async def add(self, checkpoint: StepCheckpoint) -> None: ...
+    async def latest_of_steps(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StepCheckpoint]:
+        """Each step's newest checkpoint (``recorded_at``, then id); steps without one are absent."""
+        ...
+
+    async def of_step(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, before: dt.datetime | None = None
+    ) -> Page[StepCheckpoint]:
+        """The step's checkpoints newest first (``recorded_at`` descending, then id), those recorded at or before
+        ``before`` when given (``run_step_checkpoints_step_ix``)."""
         ...
 
 
@@ -325,9 +364,14 @@ class ProjectResolver(Protocol):
         ...
 
     async def members_with_role(
-        self, org_id: uuid.UUID, project_id: uuid.UUID, role: ProjectRole, *, among: Collection[uuid.UUID]
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        role: ProjectRole,
+        *,
+        among: Collection[uuid.UUID] | None = None,
     ) -> frozenset[uuid.UUID]:
-        """The active members among ``among`` whose role on the project is at least ``role`` (R54.1)."""
+        """The active members, among ``among`` when given, whose role on the project is at least ``role`` (R54.1)."""
         ...
 
     async def require_contributor(self, principal: Principal, project_id: uuid.UUID) -> None:
@@ -418,6 +462,14 @@ class CoordinationGateway(Protocol):
         """Each member's live work item locks, as ``Claim`` representations (presence, R27.2)."""
         ...
 
+    async def claim_kinds_of_session(self, principal: Principal, session_id: uuid.UUID) -> frozenset[str]:
+        """The resource kinds of the granted claims the session holds (a step's ``no_open_claims``)."""
+        ...
+
+    async def claim_ids_of_session(self, principal: Principal, session_id: uuid.UUID) -> list[uuid.UUID]:
+        """The ids of the granted claims the session holds, by id (a step's checkpoint)."""
+        ...
+
 
 class LedgerGateway(Protocol):
     """What execution asks of the ledger (``LedgerApi``)."""
@@ -440,6 +492,29 @@ class LedgerGateway(Protocol):
         """The commit SHAs the session's commit results name, oldest first (the session log line, R27.1)."""
         ...
 
+    async def step_evidence(self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None) -> StepEvidence:
+        """The step's live results, the checks on them, its approvals and uncited findings (ADR 0034 decision 4)."""
+        ...
+
+    async def step_marks(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
+    ) -> list[Mapping[str, Any]]:
+        """``Step.marks``: the ``ResultMark`` bodies of the step's results (OQ-81)."""
+        ...
+
+
+class PlaybookRegistry(Protocol):
+    """The playbook versions runs pin, from the registry (``RegistryApi``, D114)."""
+
+    async def to_start(self, org_id: uuid.UUID, *, namespace: str, name: str, version: int | None) -> Procedure:
+        """The version a new run starts on: the one named (422 ``schema-withdrawn`` once withdrawn), else the newest
+        that is not withdrawn; 404 for an unknown playbook."""
+        ...
+
+    async def pinned(self, org_id: uuid.UUID, ref: str) -> Procedure:
+        """The version a running run is pinned to, withdrawn or not."""
+        ...
+
 
 class ItemDirectory(Protocol):
     """Work items as the contract names them, by human id (``T-…``), from the work context (``WorkApi``)."""
@@ -449,9 +524,19 @@ class ItemDirectory(Protocol):
 
 
 class InboxGateway(Protocol):
-    """A guided decision waits in its person's inbox (``InboxApi``, R37.3)."""
+    """A guided decision waits in its person's inbox (``InboxApi``, R37.3); a playbook step's approval requests
+    are opened and withdrawn there (D115, ADR 0043)."""
 
     async def decision_waiting(self, decision: Decision, summary: str) -> None: ...
+
+    async def open_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID) -> StepApprovalOpening:
+        """One approval request to each member who may approve the step and has none open; none, and one notice
+        to the run's owner, when nobody may (D121)."""
+        ...
+
+    async def withdraw_step_approval_requests(self, org_id: uuid.UUID, step_id: uuid.UUID, reason: str) -> int:
+        """Withdraw the step's open approval requests with ``reason`` (``step_left_running``, ``step_approved``)."""
+        ...
 
     async def notify(
         self,

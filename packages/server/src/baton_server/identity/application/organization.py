@@ -191,6 +191,19 @@ class OrganizationService:
             membership.team_id: membership.role for membership in await self._teams.memberships_of(org_id, member_id)
         }
 
+    async def team_roles(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[uuid.UUID, TeamRole]]:
+        """Each team's members with their role there (lead, member or viewer), in one read; unknown teams and teams
+        without members are absent."""
+        wanted = set(team_ids)
+        found = await self._teams.members_of_teams(org_id, wanted) if wanted else {}
+        return {
+            team_id: {membership.member_id: membership.role for membership in members}
+            for team_id, members in found.items()
+            if members
+        }
+
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False) -> list[uuid.UUID]:
         """The team's members; with ``working``, only those who do its work (leads and members, not viewers)."""
         return [
