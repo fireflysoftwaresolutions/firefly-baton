@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="592" viewBox="0 0 1440 592" role="img" aria-labelledby="dk-title dk-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1176" height="592" viewBox="0 0 1176 592" role="img" aria-labelledby="dk-title dk-desc">
 <title id="dk-title">How baton works</title>
 <desc id="dk-desc">People in the console and their agents in Claude, ChatGPT, Claude Code and Codex reach one baton server. The server decides who does what and who may change each part of the work, passes work on in handoffs, and writes every change with its journal entry to PostgreSQL in one transaction; Keycloak signs people in.</desc>
-<rect width="1440" height="592" fill="#10110F"/>
+<rect width="1176" height="592" fill="#10110F"/>
 <g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
 <circle cx="68" cy="74" r="4" fill="#FFB34A"/>
 <text x="80" y="78.5" font-size="12" font-weight="600" fill="#BFB8AB" letter-spacing="0.48">HOW BATON WORKS</text>
 <g transform="translate(64.0,136.0)">
-<rect x="512.0" y="-32.0" width="280.0" height="424.0" rx="12" fill="#1A1B17" stroke="#2E302A" stroke-width="1"/>
-<text x="528.0" y="-8.0" font-size="12" font-weight="600" fill="#BFB8AB" text-anchor="start" letter-spacing="0.48">BATON SERVER</text>
-<path d="M192.0,56.0 L504.5,56.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="512.0,56.0 504.0,60.0 504.0,52.0" fill="#BFB8AB"/>
-<rect x="320.6" y="44.0" width="62.8" height="24.0" rx="11.0" fill="#10110F"/>
-<text x="352.0" y="60.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">console</text>
-<path d="M180.0,192.0 L504.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="512.0,192.0 504.0,196.0 504.0,188.0" fill="#BFB8AB"/>
-<rect x="322.9" y="180.0" width="46.1" height="24.0" rx="11.0" fill="#10110F"/>
-<text x="346.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">MCP</text>
-<path d="M180.0,320.0 L504.5,320.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="512.0,320.0 504.0,324.0 504.0,316.0" fill="#BFB8AB"/>
-<rect x="286.7" y="308.0" width="118.7" height="24.0" rx="11.0" fill="#10110F"/>
-<text x="346.0" y="324.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">hooks, CLI, MCP</text>
-<path d="M792.0,192.0 L1112.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="1120.0,192.0 1112.0,196.0 1112.0,188.0" fill="#BFB8AB"/>
-<rect x="901.5" y="180.0" width="109.0" height="24.0" rx="11.0" fill="#10110F"/>
-<text x="956.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">one transaction</text>
-<path d="M1120.0,56.0 L799.5,56.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="792.0,56.0 800.0,52.0 800.0,60.0" fill="#BFB8AB"/>
-<rect x="902.6" y="44.0" width="106.8" height="24.0" rx="11.0" fill="#10110F"/>
-<text x="956.0" y="60.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">signs people in</text>
+<rect x="384.0" y="-32.0" width="280.0" height="424.0" rx="12" fill="#1A1B17" stroke="#2E302A" stroke-width="1"/>
+<text x="400.0" y="-8.0" font-size="12" font-weight="600" fill="#BFB8AB" text-anchor="start" letter-spacing="0.48">BATON SERVER</text>
+<path d="M192.0,56.0 L376.5,56.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="384.0,56.0 376.0,60.0 376.0,52.0" fill="#BFB8AB"/>
+<rect x="256.6" y="44.0" width="62.8" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="288.0" y="60.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">console</text>
+<path d="M180.0,192.0 L376.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="384.0,192.0 376.0,196.0 376.0,188.0" fill="#BFB8AB"/>
+<rect x="258.9" y="180.0" width="46.1" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="282.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">MCP</text>
+<path d="M180.0,320.0 L376.5,320.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="384.0,320.0 376.0,324.0 376.0,316.0" fill="#BFB8AB"/>
+<rect x="222.7" y="308.0" width="118.7" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="282.0" y="324.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">hooks, CLI, MCP</text>
+<path d="M664.0,192.0 L848.5,192.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="856.0,192.0 848.0,196.0 848.0,188.0" fill="#BFB8AB"/>
+<rect x="705.5" y="180.0" width="109.0" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="760.0" y="196.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">one transaction</text>
+<path d="M856.0,56.0 L671.5,56.0" fill="none" stroke="#BFB8AB" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="6 5" stroke-linecap="butt"/><polygon points="664.0,56.0 672.0,52.0 672.0,60.0" fill="#BFB8AB"/>
+<rect x="706.6" y="44.0" width="106.8" height="24.0" rx="11.0" fill="#10110F"/>
+<text x="760.0" y="60.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">signs people in</text>
 <circle cx="96.0" cy="12.0" r="9" fill="#1F201C" stroke="#BFB8AB" stroke-width="1.5"/><path d="M79.0,40.0 Q79.0,24.0 96.0,24.0 Q113.0,24.0 113.0,40.0 Z" fill="#1F201C" stroke="#BFB8AB" stroke-width="1.5"/>
 <text x="96.0" y="67.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">People</text>
 <text x="96.0" y="89.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">the console in a browser</text>
@@ -32,21 +32,21 @@
 <rect x="12.0" y="280.0" width="168.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
 <text x="96.0" y="314.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Coding agents</text>
 <text x="96.0" y="336.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">Claude Code, Codex</text>
-<rect x="532.0" y="16.0" width="232.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
-<text x="648.0" y="50.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Who does what</text>
-<text x="648.0" y="72.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">plans, the board, take requests</text>
-<rect x="532.0" y="152.0" width="232.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#FFB34A" stroke-width="2"/>
-<text x="648.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Claims and handoffs</text>
-<text x="648.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">sections, sheets, datasets, files</text>
-<rect x="532.0" y="280.0" width="232.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
-<text x="648.0" y="314.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Journal</text>
-<text x="648.0" y="336.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">hash-chained, every change</text>
-<path d="M1120.0,156.0 A96.0,8 0 0 1 1312.0,156.0 L1312.0,228.0 A96.0,8 0 0 1 1120.0,228.0 Z" fill="#293235" stroke="#8EA3AB" stroke-width="1.5"/><path d="M1120.0,156.0 A96.0,8 0 0 0 1312.0,156.0" fill="none" stroke="#8EA3AB" stroke-width="1.5"/>
-<text x="1216.0" y="194.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">PostgreSQL 17</text>
-<text x="1216.0" y="216.0" font-size="13" font-weight="400" fill="#A4B4B9" text-anchor="middle">state and journal</text>
-<rect x="1120.0" y="16.0" width="192.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
-<text x="1216.0" y="50.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Keycloak</text>
-<text x="1216.0" y="72.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">sign-in, connector OAuth</text>
+<rect x="412.0" y="16.0" width="232.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="528.0" y="50.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Who does what</text>
+<text x="528.0" y="72.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">plans, the board, take requests</text>
+<rect x="412.0" y="152.0" width="232.0" height="80.0" rx="6.0" fill="#FFB34A" stroke="#FFB34A" stroke-width="2"/>
+<text x="528.0" y="186.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Claims and handoffs</text>
+<text x="528.0" y="208.0" font-size="13" font-weight="400" fill="#272820" text-anchor="middle">sections, sheets, datasets, files</text>
+<rect x="412.0" y="280.0" width="232.0" height="80.0" rx="6.0" fill="#1F201C" stroke="#4C4E45" stroke-width="1.5"/>
+<text x="528.0" y="314.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Journal</text>
+<text x="528.0" y="336.0" font-size="13" font-weight="400" fill="#BFB8AB" text-anchor="middle">hash-chained, every change</text>
+<path d="M856.0,156.0 A96.0,8 0 0 1 1048.0,156.0 L1048.0,228.0 A96.0,8 0 0 1 856.0,228.0 Z" fill="#293235" stroke="#8EA3AB" stroke-width="1.5"/><path d="M856.0,156.0 A96.0,8 0 0 0 1048.0,156.0" fill="none" stroke="#8EA3AB" stroke-width="1.5"/>
+<text x="952.0" y="194.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">PostgreSQL 17</text>
+<text x="952.0" y="216.0" font-size="13" font-weight="400" fill="#A4B4B9" text-anchor="middle">state and journal</text>
+<rect x="856.0" y="16.0" width="192.0" height="80.0" rx="6.0" fill="#222726" stroke="#7C8583" stroke-width="1.5"/>
+<text x="952.0" y="50.0" font-size="16" font-weight="600" fill="#F3F1EB" text-anchor="middle">Keycloak</text>
+<text x="952.0" y="72.0" font-size="13" font-weight="400" fill="#A7AEAC" text-anchor="middle">sign-in, connector OAuth</text>
 </g>
 </g>
 </svg>
