@@ -15,7 +15,7 @@ from typing import Any, cast
 
 from baton_cli.context import NOT_FOUND, CommandError, Context
 from baton_cli.hook.files import read_json, write_json
-from baton_sdk import BatonClient
+from baton_sdk import BatonClient, BatonProblemError
 from baton_sdk.models import AssigneeWrite
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -64,16 +64,24 @@ def me(client: BatonClient) -> str:
 
 
 def member_id(client: BatonClient, given: str) -> str:
-    """``me``, an ``mbr_`` id, or a member's email."""
+    """``me``, an ``mbr_`` id, or a member's whole email (``findMemberByEmail``, only from the person's own device
+    or console)."""
     if given == "me":
         return me(client)
     if given.startswith("mbr_"):
         return given
     if _EMAIL.match(given):
-        wanted = given.casefold()
-        for member in client.iterate(client.list_members, q=given):
-            if str(member.get("email") or "").casefold() == wanted:
-                return cast(str, member["id"])
+        try:
+            found = client.find_member_by_email({"email": given})["items"]
+        except BatonProblemError as problem:
+            if problem.status != 403:
+                raise
+            raise CommandError(
+                f"{given}: baton finds members by email only for you, from your own terminal or the console; inside "
+                "an agent session, name the member by mbr_ id"
+            ) from problem
+        if found:
+            return found[0]["id"]
         raise CommandError(f"no member with the email {given}", NOT_FOUND)
     raise CommandError(f"{given}: name a member by email, by mbr_ id, or as me")
 

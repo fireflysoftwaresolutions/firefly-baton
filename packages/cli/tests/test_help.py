@@ -111,3 +111,15 @@ def test_json_written_to_a_code_page_keeps_every_character_as_an_escape() -> Non
 
     out.flush()
     assert json.loads(written.getvalue().decode("cp1252")) == {"title": "Résumé ✓ 東京"}
+
+
+@pytest.mark.parametrize("name", ["utf-8", "UTF8", "utf_8"])
+def test_json_written_to_a_utf_8_stream_keeps_every_character_as_it_is(name: str) -> None:
+    written = io.BytesIO()
+    out = io.TextIOWrapper(written, encoding=name, newline="\n")
+    context = Context({}, out=out, as_json=True)
+
+    context.emit({"title": "Résumé ✓ 東京"}, "")
+
+    out.flush()
+    assert written.getvalue().decode("utf-8") == '{\n  "title": "Résumé ✓ 東京"\n}\n'

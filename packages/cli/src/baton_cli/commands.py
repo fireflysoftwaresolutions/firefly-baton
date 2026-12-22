@@ -16,6 +16,7 @@ from baton_cli.hook.git import Repository
 from baton_cli.hook.origin import load_logins, normalize_origin
 from baton_cli.hook.outage import OutageWindow
 from baton_cli.hook.secrets import read_secret, session_item
+from baton_cli.resolve import member_id
 from baton_protocol.paths import PathRuleError, parse_pattern, to_wire_path
 from baton_sdk import BatonClient, BatonError, BatonProblemError, BatonUnavailableError
 from baton_sdk.models import (
@@ -139,6 +140,11 @@ def who(context: Context, paths: list[str], *, source: str | None = None) -> int
             result = client.check_paths(body)
     except BatonUnavailableError:
         return _offline_check(context, repository, keys)
+    except BatonProblemError as problem:
+        # The hooks take any answer of 500 or more for an outage, and so does the check a script gates edits on.
+        if problem.status < 500:
+            raise
+        return _offline_check(context, repository, keys)
     conflicted = any(item["status"] == "conflict" for item in result["results"])
     lines = [f"{item.get('path') or '-'}: {item['status']}" for item in result["results"]]
     if result.get("text"):
@@ -148,7 +154,7 @@ def who(context: Context, paths: list[str], *, source: str | None = None) -> int
 
 
 def _offline_check(context: Context, repository: Repository, keys: list[str]) -> int:
-    """baton unreachable: the cached policy decides (exit 6 when it fails closed, otherwise 5)."""
+    """baton unreachable or failing: the cached policy decides (exit 6 when it fails closed, otherwise 5)."""
     from baton_cli.hook.git_hook import RepositoryState, offline_denial
 
     policy = RepositoryState(context.data, repository).policy
@@ -230,13 +236,16 @@ def handoff(
         if stored is None or not isinstance(stored.get("fencing_token"), int):
             raise CommandError(f"{claim_id} is not a claim this device holds")
         tokens.append({"claim": claim_id, "fencing_token": stored["fencing_token"]})
-    receiver: dict[str, str] = {"kind": "next_session"} if to == "next-session" else {"kind": "member", "member": to}
-    body: dict[str, Any] = {"receiver": receiver, "claims": tokens, "items": items, "context": {}}
+    body: dict[str, Any] = {"claims": tokens, "items": items, "context": {}}
     if state:
         body["context"]["current_state"] = state
     if next_steps:
         body["context"]["next_steps"] = next_steps
     with context.client() as client:
+        # The contract takes a member by mbr_ id only: an email or "me" is found first.
+        body["receiver"] = (
+            {"kind": "next_session"} if to == "next-session" else {"kind": "member", "member": member_id(client, to)}
+        )
         body["session"] = context.session(client)
         created = client.create_handoff(cast(HandoffCreate, body))
     context.emit(created, f"Proposed handoff {created['id']} ({created['state']}) with {len(tokens)} claims.")

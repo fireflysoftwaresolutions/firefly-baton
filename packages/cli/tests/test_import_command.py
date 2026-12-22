@@ -111,8 +111,9 @@ def test_an_import_the_server_fails_says_so_and_the_same_command_resumes_it(
     assert failed == 5
     assert failed_out == ""
     assert failed_err.splitlines()[-2:] == [
-        "baton: the server failed on this request (500, request req-e1b386def67fcd17); the request changed nothing. "
-        "Run the command again; if it fails again, give your baton administrator the request id.",
+        "baton: the server failed on this request (500, request req-e1b386def67fcd17), and it may have made the "
+        "change before it failed. Check before you run the command again; if it fails again, give your baton "
+        "administrator the request id.",
         "baton: the import stopped after 0 batches; what baton took stays, and the same command resumes it.",
     ]
     first, second = api.calls("createImport")
@@ -151,3 +152,67 @@ def test_a_path_that_is_not_a_folder_is_refused(baton: Baton, tmp_path: Path) ->
 
     assert code == 2
     assert "is not a folder" in err
+
+
+BEN = "mbr_01jfb0q4z6x8n2m4k6h8g0f2d5"
+
+
+def _ben(api: ApiServer) -> None:
+    member = {
+        "id": BEN,
+        "kind": "person",
+        "status": "active",
+        "org_role": "member",
+        "display_name": "Ben",
+        "version": 1,
+    }
+    api.answer("findMemberByEmail", {"items": [member], "next_cursor": None})
+
+
+def test_a_map_to_another_member_finds_them_by_email_on_the_device_and_imports_with_the_admin_token(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    shutil.rmtree(handoff / "audit" / "ben@m-e5f6g7h8")  # no chain break, so the report is clean
+    _server(api)
+    _ben(api)
+    identity = _identity(handoff)
+
+    code, _, err = baton.with_admin_token()(
+        "import", "devkit", str(handoff), "--dry-run", "--map", f"{identity}=Ben@Acme.example"
+    )
+
+    assert code == 0, err
+    (found,) = api.calls("findMemberByEmail")
+    assert found.body == {"email": "Ben@Acme.example"}
+    assert found.headers["authorization"] == "Bearer btn_dev_secret"  # the person's own device finds members
+    (created,) = api.calls("createImport")
+    assert created.body["identity_map"] == {identity: {"member": BEN}}
+    assert created.headers["authorization"] == "Bearer btn_adm_secret"  # the map names another member (C-MG-02)
+    assert {call.headers["authorization"] for call in api.calls("importBatch")} == {"Bearer btn_adm_secret"}
+
+
+def test_a_map_to_another_member_without_an_admin_token_says_how_to_get_one_and_imports_nothing(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    _server(api)
+    _ben(api)
+
+    code, _, err = baton(
+        "import", "devkit", str(handoff), "--dry-run", "--map", f"{_identity(handoff)}=ben@acme.example"
+    )
+
+    assert code == 2
+    assert "run baton login --admin" in err
+    assert api.calls("createImport") == []
+
+
+def test_a_map_to_an_email_no_member_has_says_so(baton: Baton, api: ApiServer, handoff: Path) -> None:
+    api.answer("findMemberByEmail", {"items": [], "next_cursor": None})
+
+    code, _, err = baton(
+        "import", "devkit", str(handoff), "--dry-run", "--map", f"{_identity(handoff)}=zoe@acme.example"
+    )
+
+    assert code == 4
+    assert err == "baton: no member with the email zoe@acme.example\n"
+    assert api.calls("createImport") == []

@@ -119,8 +119,11 @@ def import_devkit(context: Context, options: argparse.Namespace) -> int:
         raise CommandError(INSTALL_HINT) from error
     plan = baton_import.plan_import(root)
     summary = plan.summary()
-    with context.client() as client:
-        mapped = _identity_map(client, options.map, plan.identities)
+    with context.client() as lookup:
+        mapped = _identity_map(lookup, options.map, plan.identities)
+        others = any(value["member"] != resolve.me(lookup) for value in mapped.values()) if mapped else False
+    # A map that names another member needs an admin who signed in again: the admin token (C-MG-02, D255).
+    with context.client(admin=others) as client:
         context.warn(_plan_text(summary, mapped, root))
         if not options.dry_run and not options.yes and not _confirm(context, "Import it now?"):
             context.warn("Nothing was imported.")

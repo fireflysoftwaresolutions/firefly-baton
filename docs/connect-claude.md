@@ -66,8 +66,11 @@ claims before it happens; and the MCP server, for everything else Claude does in
 1. Install the `baton` command from a checkout of this repository, so Claude Code can run it:
 
    ```bash
-   uv tool install ./packages/cli --with ./packages/sdk --with ./packages/protocol
+   uv tool install ./packages/cli
    ```
+
+   It installs the SDK and protocol packages with it. After you pull a newer checkout, run it again with
+   `--reinstall`: a plain repeat rebuilds only the CLI.
 
 2. Sign this device in, and approve the code in the console:
 

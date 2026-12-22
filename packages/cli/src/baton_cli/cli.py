@@ -28,7 +28,7 @@ Hooks for Claude Code, Codex and git call it for you; these commands are for you
 takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
-(fail open; run it again), 6 denied because baton is unreachable (fail closed)
+(fail open; run it again), 6 denied because baton is unreachable or failed (fail closed)
 """
 EXAMPLES = """\
 examples:
@@ -40,9 +40,9 @@ examples:
   baton import devkit ~/Development/.handoff --dry-run
 """
 UNREACHABLE_TEXT = "baton is unreachable; nothing changed."
-# What the server answers for a path or method no controller serves (baton_server.app._unmatched), unlike the
-# "No such <record>." of a record that is missing.
-UNSERVED = frozenset({(404, "No such operation."), (405, "This operation does not accept the method.")})
+# The detail of the server's 404 for a path no controller serves (baton_server.app._unmatched): its not-found type
+# is the one a missing record has too, whose detail is "No such <record>." instead.
+UNSERVED_PATH = "No such operation."
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -208,8 +208,14 @@ def run(arguments: list[str], context: Context | None = None) -> int:
 
 
 def _unserved(problem: BatonProblemError) -> bool:
-    """Whether the server has no such operation at all, rather than no such record (its fixed texts, app.py)."""
-    return (problem.status, problem.detail) in UNSERVED
+    """Whether the server has no such operation at all, rather than no such record.
+
+    A 405 says so by its status, whatever its type and detail: no operation of baton answers 405 for a record. A 404
+    shares its type with a missing record, so only the server's text tells the two apart.
+    """
+    if problem.status == 405:
+        return True
+    return problem.status == 404 and problem.detail == UNSERVED_PATH
 
 
 def _problem(ctx: Context, problem: BatonProblemError) -> int:

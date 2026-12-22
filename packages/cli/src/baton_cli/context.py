@@ -1,8 +1,8 @@
 """What every ``baton`` command shares: the server origin, its token, the SDK client, output and exit codes.
 
 Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its
-side (fail open), 6 denied because baton is unreachable (fail closed). ``--json`` prints the API's fields (R14.2);
-text is for people.
+side (fail open), 6 denied because baton is unreachable or failed (fail closed). ``--json`` prints the API's fields
+(R14.2); text is for people.
 
 Which token a command sends: the admin token for the commands that need one (``baton login --admin``); inside an
 agent session (``BATON_SESSION`` names it) that session's token, so baton applies an agent's rules to what the agent
@@ -31,6 +31,7 @@ DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
 NOT_SIGNED_IN = "not signed in: run baton login --url https://<your baton server>"
 ADMIN_NEEDED = "this needs an admin token, which lasts one hour: run baton login --admin, then run the command again"
 AGENT_MARKERS = ("BATON_SESSION", "CLAUDECODE", "CODEX_THREAD_ID")
+READS = frozenset({"GET", "HEAD"})
 
 
 class CommandError(Exception):
@@ -115,7 +116,8 @@ class Context:
     def emit(self, data: object, text: str) -> None:
         if self.as_json:
             # Escaped when the stream cannot hold every character (a Windows code page), so the data stays exact.
-            whole = str(getattr(self.out, "encoding", None) or "utf-8").lower().replace("-", "") == "utf8"
+            encoding = str(getattr(self.out, "encoding", None) or "utf-8").lower().replace("-", "").replace("_", "")
+            whole = encoding == "utf8"
             self.out.write(json.dumps(data, indent=2, ensure_ascii=not whole, sort_keys=True) + "\n")
         elif text:
             self.out.write(text.rstrip("\n") + "\n")
@@ -185,12 +187,22 @@ class Context:
 
 
 def server_failure(problem: BatonProblemError) -> str:
-    """The line for an answer of 500 or more that the transport did not retry: the server's own failure."""
+    """The line for an answer of 500 or more that the transport did not retry: the server's own failure.
+
+    A read changed nothing. A change may have been made all the same: a proxy can answer 500 after the server
+    committed, and running the command again sends a new request with a new idempotency key.
+    """
     request = problem.problem.get("instance")
     named, give = (f", request {request}", "the request id") if request else ("", "the time it failed")
+    if problem.method in READS:
+        return (
+            f"baton: the server failed on this request ({problem.status}{named}); the request changed nothing. "
+            f"Run the command again; if it fails again, give your baton administrator {give}."
+        )
     return (
-        f"baton: the server failed on this request ({problem.status}{named}); the request changed nothing. "
-        f"Run the command again; if it fails again, give your baton administrator {give}."
+        f"baton: the server failed on this request ({problem.status}{named}), and it may have made the change "
+        f"before it failed. Check before you run the command again; if it fails again, give your baton "
+        f"administrator {give}."
     )
 
 

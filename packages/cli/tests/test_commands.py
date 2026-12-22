@@ -7,9 +7,10 @@ import json
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from baton_cli_testing.cli import signed_in
 from baton_cli_testing.fake_server import FakeServer, Recorded, Reply
 
 from baton_cli.cli import run
@@ -19,7 +20,11 @@ from baton_cli.hook.origin import Login, load_logins, remember_login
 from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
 from baton_protocol.ids import encode
 
+if TYPE_CHECKING:
+    from baton_cli_testing.contract import ApiServer
+
 SESSION = "ses_01jfb0q4z6x8n2m4k6h8g0f2d4"
+ANA = "mbr_01jfb0q4z6x8n2m4k6h8g0f2d9"
 CLAIM = "clm_01jfb0q4z6x8n2m4k6h8g0f2d4"
 PROJECT = "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
 ORG = {"id": "org_01jfb0q4z6x8n2m4k6h8g0f2d4", "slug": "acme", "name": "Acme"}
@@ -420,6 +425,37 @@ def test_handoff_carries_the_held_claims_with_their_tokens(baton: Run, server: F
     }
 
 
+@pytest.mark.parametrize(
+    ("to", "lookups", "receiver"),
+    [
+        ("ana@acme.example", [{"email": "ana@acme.example"}], {"kind": "member", "member": ANA}),
+        (ANA, [], {"kind": "member", "member": ANA}),
+        ("next-session", [], {"kind": "next_session"}),
+    ],
+)
+def test_handoff_to_an_email_sends_the_member_baton_finds_for_it(
+    sandbox: dict[str, str],
+    api: ApiServer,
+    tmp_path: Path,
+    to: str,
+    lookups: list[dict[str, str]],
+    receiver: dict[str, str],
+) -> None:
+    baton = signed_in(sandbox, api.origin, tmp_path)
+    api.answer("startSession", {"session": {"id": SESSION}})
+    member = {"id": ANA, "kind": "person", "status": "active", "org_role": "member", "display_name": "Ana"}
+    api.answer("findMemberByEmail", {"items": [{**member, "version": 1}], "next_cursor": None})
+    api.answer("createHandoff", {"id": "hof_01jfb0q4z6x8n2m4k6h8g0f2d4", "state": "proposed"})
+
+    code, out, err = baton("handoff", "--to", to, "--item", "DOC-4d2kq8m1x0ab", "--next", "review chapter 2")
+
+    assert (code, err) == (0, "")
+    assert out == "Proposed handoff hof_01jfb0q4z6x8n2m4k6h8g0f2d4 (proposed) with 0 claims.\n"
+    assert [call.body for call in api.calls("findMemberByEmail")] == lookups
+    assert api.calls("createHandoff")[0].body["receiver"] == receiver
+    assert api.violations == []
+
+
 def test_a_handoff_of_a_claim_this_device_does_not_hold_is_refused(baton: Run, server: FakeServer) -> None:
     code, _, err = baton("handoff", "--to", "next-session", "--claim", CLAIM)
 
@@ -569,9 +605,8 @@ def test_task_edit_without_a_change_is_refused(baton: Run, server: FakeServer) -
     assert server.requests == []
 
 
-def test_check_while_baton_is_unreachable_exits_6_when_the_project_fails_closed(
-    baton: Run, server: FakeServer, repository: Path
-) -> None:
+def _cache_a_fail_closed_policy(baton: Run, repository: Path) -> None:
+    """What the last answer told this device: the project fails closed, and uv.lock needs no claim."""
     from baton_cli.hook.git import resolve_repository
     from baton_cli.hook.git_hook import RepositoryState
 
@@ -585,6 +620,12 @@ def test_check_while_baton_is_unreachable_exits_6_when_the_project_fails_closed(
         "fail_closed_contact": "ops@acme.example",
     }
     RepositoryState(Path(baton.environment["BATON_DATA_DIR"]), found).learn({"policy": policy})
+
+
+def test_check_while_baton_is_unreachable_exits_6_when_the_project_fails_closed(
+    baton: Run, server: FakeServer, repository: Path
+) -> None:
+    _cache_a_fail_closed_policy(baton, repository)
     server.stop()
 
     closed = baton("check", "src/api/users.py")
@@ -593,6 +634,38 @@ def test_check_while_baton_is_unreachable_exits_6_when_the_project_fails_closed(
     assert closed[0] == 6
     assert "ops@acme.example" in closed[1]
     assert exempt[0] == 5
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [("POST", "/v1/checks", 500), ("POST", "/v1/checks", 505), ("GET", "/v1/projects:resolve", 500)],
+)
+def test_check_when_the_server_fails_applies_the_cached_policy_like_an_outage(
+    baton: Run, server: FakeServer, repository: Path, method: str, path: str, status: int
+) -> None:
+    """A script gates edits on exit 6: a server failure that the transport does not retry must not open the gate."""
+    _cache_a_fail_closed_policy(baton, repository)
+    server.routes[(method, path)] = Reply(
+        status,
+        {
+            "type": "https://baton.firefly.dev/problems/unavailable",
+            "title": "Internal error",
+            "status": status,
+            "detail": "Something failed on the server; the request id names it.",
+            "instance": "req-e1b386def67fcd17",
+        },
+    )
+
+    closed = baton("check", "src/api/users.py")
+    exempt = baton("who", "uv.lock")
+
+    assert closed == (
+        6,
+        "baton is unreachable and github.com/acme/payments requires a claim; edits are paused. "
+        "Ask an admin: ops@acme.example\n",
+        "",
+    )
+    assert exempt == (5, "baton unreachable: working uncoordinated\n", "")
 
 
 SOURCE = "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
@@ -721,6 +794,23 @@ def test_a_server_failure_names_its_request_id_and_exits_5(baton: Run, server: F
     )
 
 
+def test_a_change_the_server_fails_may_have_been_made_and_says_to_check_before_running_it_again(
+    baton: Run, server: FakeServer
+) -> None:
+    """A proxy can answer 500 after the server committed, and a second run sends a new idempotency key."""
+    server.routes[("POST", f"/v1/claims/{CLAIM}:release")] = Reply(
+        500, {"type": "about:blank", "title": "Internal Server Error", "status": 500}
+    )
+
+    code, out, err = baton("release", CLAIM, "--fencing-token", "7")
+
+    assert (code, out) == (5, "")
+    assert err == (
+        "baton: the server failed on this request (500), and it may have made the change before it failed. Check "
+        "before you run the command again; if it fails again, give your baton administrator the time it failed.\n"
+    )
+
+
 @pytest.mark.parametrize(
     ("command", "method", "path"),
     [
@@ -748,6 +838,31 @@ def test_an_operation_the_server_does_not_serve_is_named_and_exits_2(
     assert err == (
         f"baton: {server.origin} does not serve {method} {path}, which this command needs: the server is older than "
         "this CLI, or that part of baton is not built yet. Nothing changed.\n"
+    )
+
+
+def test_a_method_the_operation_does_not_accept_is_named_by_its_status_whatever_the_detail_says(
+    baton: Run, server: FakeServer
+) -> None:
+    # What baton_server.app._unmatched answers for a method no controller serves: the generic bad-request detail.
+    server.routes[("POST", "/v1/journal/state-verifications")] = Reply(
+        405,
+        {
+            "type": "https://baton.firefly.dev/problems/bad-request",
+            "title": "Method Not Allowed",
+            "status": 405,
+            "detail": "The request was refused.",
+            "instance": "req-0123456789abcdef",
+            "slug": "bad-request",
+        },
+    )
+
+    code, _, err = baton("verify", "state")
+
+    assert code == 2
+    assert err == (
+        f"baton: {server.origin} does not serve POST /v1/journal/state-verifications, which this command needs: the "
+        "server is older than this CLI, or that part of baton is not built yet. Nothing changed.\n"
     )
 
 

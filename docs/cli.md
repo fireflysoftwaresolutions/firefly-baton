@@ -72,7 +72,7 @@ Hooks for Claude Code, Codex and git call it for you; these commands are for you
 takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
 exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
-(fail open; run it again), 6 denied because baton is unreachable (fail closed)
+(fail open; run it again), 6 denied because baton is unreachable or failed (fail closed)
 
 positional arguments:
   <command>

@@ -44,8 +44,11 @@ someone holds, such as releasing a claim or handing work over, so hosts confirm 
 1. Install the `baton` command from a checkout of this repository, so Codex can run it:
 
    ```bash
-   uv tool install ./packages/cli --with ./packages/sdk --with ./packages/protocol
+   uv tool install ./packages/cli
    ```
+
+   It installs the SDK and protocol packages with it. After you pull a newer checkout, run it again with
+   `--reinstall`: a plain repeat rebuilds only the CLI.
 
 2. Sign this device in, and approve the code in the console:
 
