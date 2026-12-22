@@ -255,6 +255,19 @@ class AssignStep(Command[Body]):
 
 
 @dataclass(frozen=True)
+class TakeStep(Command[Body]):
+    """``takeStep``: taken at once what the assignment rule allows, or a take request (R56); answers
+    ``TakeResult``. ``for_person``: an agent takes for its person instead of itself."""
+
+    principal: Principal
+    run_id: uuid.UUID
+    step_id: uuid.UUID
+    for_person: bool = False
+    note: str | None = None
+    based_on: int | None = None
+
+
+@dataclass(frozen=True)
 class AddSteps(Command[list[Body]]):
     principal: Principal
     run_id: uuid.UUID

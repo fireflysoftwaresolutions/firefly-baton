@@ -8,6 +8,7 @@ from collections.abc import Sequence
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.bodies import entry_body
 from baton_server.journal.application.ports import EntryQuery, SessionSubject, TextView
@@ -234,6 +235,13 @@ def test_an_erased_text_is_never_shown_even_if_a_body_was_left_behind() -> None:
     left_behind = TextView(text_id, "reason", "should be gone", BEN, erased=True)
     body = entry_body(entry, _NoBook(), {text_id: left_behind})
     assert body["texts"] == [{"field": "reason", "text": None, "commitment": "ab" * 32, "erased": True}]
+
+
+def test_an_entrys_subject_answers_as_the_typeid_of_its_type_and_any_other_subject_as_it_is() -> None:
+    entry = _an_entry()
+    assert entry_body(entry, _NoBook(), {})["subject"] == {"type": "claim", "id": encode("clm", uuid.UUID(int=1))}
+    keyed = dataclasses.replace(entry, subject_type="scope", subject_id="src:0193e2a4/payments/**")
+    assert entry_body(keyed, _NoBook(), {})["subject"] == {"type": "scope", "id": "src:0193e2a4/payments/**"}
 
 
 class _NoBook:

@@ -4,6 +4,7 @@ gateway adapters, with every filter applied."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime as dt
 import json
 import uuid
@@ -13,7 +14,7 @@ from typing import Any
 
 from baton_protocol.ids import encode
 from baton_server.coordination.application.api import LockCause
-from baton_server.execution.application.ports import SessionFilter, SessionProject, SourceRef
+from baton_server.execution.application.ports import PlanTakeFacts, SessionFilter, SessionProject, SourceRef
 from baton_server.execution.domain.procedures import Procedure
 from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine, StatusBlock
 from baton_server.execution.domain.work import (
@@ -32,8 +33,10 @@ from baton_server.identity.application.api import Agent, Device, MemberSummary, 
 from baton_server.identity.domain.organization import MemberStatus
 from baton_server.identity.domain.tokens import TokenKind, generate_token, new_token
 from baton_server.inbox.application.api import StepApprovalOpening
+from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import EvidenceApproval, StepEvidence
+from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
@@ -563,6 +566,9 @@ class Identity:
         self.names: dict[uuid.UUID, str] = {}
         self.account_names: dict[uuid.UUID, str] = {}
         self.teams: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self.team_viewers: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self.team_reads: list[list[uuid.UUID]] = []
+        """Members of a team who only view it (ADR 0048): in ``teams`` too, never working in it."""
         self.team_titles: dict[uuid.UUID, str] = {}
         self.known_devices: dict[uuid.UUID, Device] = {}
         self.issued: list[TokenSecret] = []
@@ -620,7 +626,17 @@ class Identity:
         return {agent.id: agent for agent in self.known_agents.values() if agent.id in agent_ids}
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        return frozenset(team for team, members in self.teams.items() if member_id in members)
+        return frozenset(team for team, members in self._working().items() if member_id in members)
+
+    async def working_members(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
+        self.team_reads.append(sorted(team_ids))
+        working = self._working()
+        return {team: frozenset(working[team]) for team in team_ids if team in working}
+
+    def _working(self) -> dict[uuid.UUID, set[uuid.UUID]]:
+        return {team: members - self.team_viewers.get(team, set()) for team, members in self.teams.items()}
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
         self.agent_reads.append(1)
@@ -636,7 +652,7 @@ class Identity:
         return {team: self.team_titles.get(team, "Team") for team in team_ids if team in self.teams}
 
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        return sorted(self.teams.get(team_id, set()))
+        return sorted(self._working().get(team_id, set()))
 
     async def service_account_names(
         self, org_id: uuid.UUID, account_ids: Collection[uuid.UUID]
@@ -867,10 +883,125 @@ class Checkpoints:
         return latest
 
     async def of_step(
-        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, before: dt.datetime | None = None
+        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
     ) -> Page[StepCheckpoint]:
+        before = moment.committed_at if moment is not None else None
         found = sorted(
             (c for c in self.state.checkpoints if c.step_id == step_id and (before is None or c.recorded_at <= before)),
             key=lambda c: (-c.recorded_at.timestamp(), c.id),
         )
         return _page(found, page)
+
+
+@dataclasses.dataclass
+class Addressee:
+    member_id: uuid.UUID | None
+
+
+@dataclasses.dataclass
+class OpenTake:
+    """A take request the fake inbox holds: the unit, who asked, its decider and its state."""
+
+    id: uuid.UUID
+    unit: str
+    from_member_id: uuid.UUID
+    from_agent_id: uuid.UUID | None
+    to: Addressee
+    decider: Decider
+    take_for: TakeFor
+    note: str | None
+    project_id: uuid.UUID | None
+    state: str = "open"
+
+
+@dataclasses.dataclass
+class Away:
+    away: bool
+    until: dt.date | None
+
+
+@dataclasses.dataclass
+class PersonFacts:
+    availability: Away
+
+
+class Takes:
+    """The take gateway over dicts: the runs' plans, who is away today, the organization's limits and the take
+    requests the inbox would hold (R56)."""
+
+    def __init__(self) -> None:
+        self.plans: dict[uuid.UUID, PlanTakeFacts] = {}
+        self.away: dict[uuid.UUID, dt.date | None] = {}
+        self.limits = WorkLimits(take_requests_per_person=5, take_requests_per_agent=2, distribution_units=200)
+        self.requests: list[OpenTake] = []
+        self.withdrawn: list[tuple[str, str]] = []
+
+    async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None:
+        return self.plans.get(plan_id)
+
+    async def availability(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, PersonFacts]:
+        return {member: PersonFacts(Away(member in self.away, self.away.get(member))) for member in member_ids}
+
+    async def work_limits(self, org_id: uuid.UUID) -> WorkLimits:
+        return self.limits
+
+    async def open_takes(self, org_id: uuid.UUID, unit: str) -> list[OpenTake]:
+        return [request for request in self.requests if request.unit == unit and request.state == "open"]
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> list[uuid.UUID]:
+        return [
+            request.id
+            for request in self.requests
+            if request.state == "open"
+            and request.project_id == project_id
+            and (request.from_member_id, request.from_agent_id) == (member_id, agent_id)
+        ]
+
+    async def open_take(
+        self,
+        principal: Principal,
+        *,
+        unit: str,
+        title: str,
+        project_id: uuid.UUID | None,
+        decider: Decider,
+        take_for: TakeFor,
+        note: str | None,
+    ) -> OpenTake:
+        assert principal.member_id is not None
+        request = OpenTake(
+            uuid.uuid4(),
+            unit,
+            principal.member_id,
+            principal.agent_id,
+            Addressee(decider.member_id),
+            decider,
+            take_for,
+            note,
+            project_id,
+        )
+        self.requests.append(request)
+        return request
+
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
+        found = [request for request in self.requests if request.unit == unit and request.state == "open"]
+        for request in found:
+            request.state = "withdrawn"
+        self.withdrawn.append((unit, reason))
+        return len(found)
+
+    async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[Any]) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": encode("req", request.id),
+                "kind": "take",
+                "subject": request.unit,
+                "take": {
+                    "for": request.take_for.value,
+                    "passed_over": [str(p.member_id) for p in request.decider.passed_over],
+                },
+            }
+            for request in requests
+        ]

@@ -3,6 +3,7 @@ pinned to its version with its steps routed by capability, the evidence gate on 
 for its approvals and closes on the last one, outcomes that send the work back, checkpoints, a session's end and a
 resume, and the facts the inbox reads of a step's approvals (ADR 0034, ADR 0037, ADR 0043)."""
 
+import dataclasses
 import datetime as dt
 import uuid
 from typing import Any
@@ -117,6 +118,18 @@ async def test_a_market_study_starts_pinned_to_its_version_with_its_steps_routed
     assert principal.member_id == ANA
 
 
+async def test_an_agent_without_a_session_token_routes_the_steps_of_the_session_it_names() -> None:
+    world = World()
+    research = agent(world, ANA, "research", "research")
+    chat = agent(world, ANA, "chat")
+    session = (await world.start("host-1")).session.id
+    caller = dataclasses.replace(device_principal(ANA), agent_id=chat, trust=TrustLevel.MCP_DEVICE)  # as at /mcp
+    _, run = await started(world, principal=caller, session_id=session)
+    assert run.session_id == session
+    assert step_of(run, "frame").assignee_member_id == ANA
+    assert step_of(run, "collect").assignee_agent_id == research
+
+
 async def test_a_step_goes_to_another_contributors_agent_when_the_starter_has_none_with_the_capability() -> None:
     world = World()
     world.projects.members = {ANA, BEN}
@@ -156,6 +169,22 @@ async def test_a_step_starts_once_its_entry_criteria_hold() -> None:
         world.runs.transition_step(principal, run.id, step_of(run, "plan-sources").id, "start"),
     )
     assert error.extensions["criterion"] == {"type": "step_closed", "step": "frame"}
+
+
+async def test_an_unverified_close_holds_a_later_step_until_it_is_confirmed() -> None:
+    world = World()
+    principal, run = await started(world)
+    frame, sources = step_of(run, "frame"), step_of(run, "plan-sources")
+    await world.runs.transition_step(principal, run.id, frame.id, "start")
+    await world.runs.transition_step(principal, run.id, frame.id, "unverify", glyph="⚠", text="Framed, not reviewed")
+    error = await refused(
+        ProblemType.ENTRY_CRITERIA_UNMET, world.runs.transition_step(principal, run.id, sources.id, "start")
+    )
+    assert error.extensions["criterion"] == {"type": "step_closed", "step": "frame"}
+    assert "unverified" in str(error)
+    await world.runs.transition_step(principal, run.id, frame.id, "review_pass")
+    _, started_step = await world.runs.transition_step(principal, run.id, sources.id, "start")
+    assert started_step.state is StepState.RUNNING
 
 
 async def test_a_playbook_step_closes_only_once_it_runs() -> None:

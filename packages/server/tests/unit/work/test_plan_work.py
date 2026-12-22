@@ -21,7 +21,7 @@ from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkServic
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.application.services import ItemUpdate
 from packages.server.tests.unit.work.fakes import RecordingPlanApprovals
-from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN_PROJECT, ORG, Harness, principal
+from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, CARL_IN_PROJECT, ORG, Harness, principal
 from packages.server.tests.web.support import FakeReferences, schema_named, validate
 
 DANA = CARL_IN_PROJECT
@@ -139,6 +139,18 @@ async def test_settings_have_their_own_version_and_keep_the_body_and_its_approva
     assert [e.payload["to"] for e in plans.harness.entries("plan.owner_changed")] == [str(BEN)]
 
 
+async def test_a_viewer_of_the_project_is_neither_a_plans_owner_nor_its_default_accountable(plans: Plans) -> None:
+    plan_ref = await plans.plan(by=ANA)
+    harness = plans.harness
+    await harness.portfolio.put_grant(principal(ANA), harness.project, CARL, role="viewer", reason=WHY)
+    with pytest.raises(ValidationFailed) as accountable:
+        await plans.work.update_settings(principal(ANA), plan_ref, default_accountable=CARL, based_on=1)
+    assert accountable.value.extensions["errors"][0]["pointer"] == "/default_accountable"
+    with pytest.raises(ValidationFailed) as owner:
+        await plans.work.update_settings(principal(ANA), plan_ref, owner=CARL, reason=WHY, based_on=1)
+    assert owner.value.extensions["errors"][0]["pointer"] == "/owner"
+
+
 async def test_a_superseded_plan_hands_its_open_items_to_its_successor(plans: Plans) -> None:
     old, new = await plans.plan(title="Old close"), await plans.plan(title="Q1 close")
     open_item = await plans.harness.new("Interview five distributors", by=ANA)
@@ -233,6 +245,9 @@ class _PlanRuns:
         *,
         reason: TextField | None,
         distribution_id: uuid.UUID,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+        tell: bool = True,
     ) -> Assignment:
         raise AssertionError("reading who does what never assigns a step")
 

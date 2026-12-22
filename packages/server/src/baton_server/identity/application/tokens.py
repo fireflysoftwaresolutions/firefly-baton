@@ -41,7 +41,14 @@ from baton_server.identity.domain.tokens import (
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, Unauthorized, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    Conflict,
+    DomainError,
+    Forbidden,
+    NotFound,
+    Unauthorized,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.events import ChainRef, EntryDraft, TextField
 from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
@@ -133,15 +140,7 @@ class TokenService:
         if previous.kind is TokenKind.DEVICE and previous.rotated_from_token_id is not None:
             parent = await self._tokens.get(principal.org_id, previous.rotated_from_token_id)
             if parent is None or parent.usable_at(now) is not TokenState.IN_GRACE:
-                await revoke_family(
-                    previous,
-                    now,
-                    tokens=self._tokens,
-                    notifier=self._notifier,
-                    journal=self._journal,
-                    facts=self._facts,
-                )
-                raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
+                raise self._family_revoked(previous, now)
         secret = generate_token(previous.kind)
         successor_id = uuid7()
         successor = Token(
@@ -196,14 +195,23 @@ class TokenService:
         try:
             successor, events = current.rotate(now, uuid7(), secret.token_hash)
         except TokenReuseDetected:
-            await revoke_family(
-                current, now, tokens=self._tokens, notifier=self._notifier, journal=self._journal, facts=self._facts
-            )
-            raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED) from None
+            raise self._family_revoked(current, now) from None
         await self._tokens.save(current)
         await self._tokens.add(successor)
         await self._record(principal, events)
         return TokenSecret(successor, secret.plaintext)
+
+    def _family_revoked(self, token: Token, now: dt.datetime) -> DomainError:
+        """401 ``token-revoked`` for a copied token, with the family's revocation as the refusal's aftermath: the
+        refusal rolls its own unit back, so the revocation, its entries and the device's compromise commit in a
+        unit of their own after it (C-BE-11, AB-13)."""
+
+        async def revoke() -> None:
+            await revoke_family(
+                token, now, tokens=self._tokens, notifier=self._notifier, journal=self._journal, facts=self._facts
+            )
+
+        return Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED).recording(revoke)
 
     async def revoke(
         self,

@@ -18,6 +18,9 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from baton_protocol.canonical import format_time
@@ -126,3 +129,13 @@ def json_answer(body: Any, *, status: int = 200, version: int | None = None) -> 
     """A JSON answer; a versioned record's carries ``ETag: "<version>"``."""
     headers = {"ETag": etag(version)} if version is not None else None
     return JSONResponse(body, status_code=status, headers=headers)
+
+
+async def optional_body[B: BaseModel](request: Request, model: type[B]) -> B:
+    """A JSON body the contract makes optional: none reads as the model's defaults; a malformed one is 422."""
+    raw = await request.body()
+    try:
+        return model.model_validate_json(raw) if raw.strip() else model()
+    except PydanticValidationError as invalid:
+        errors = [("/" + "/".join(str(part) for part in error["loc"]), error["msg"]) for error in invalid.errors()]
+        raise ValidationFailed("The body does not match the operation.", errors=errors) from None

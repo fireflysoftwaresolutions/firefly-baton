@@ -378,20 +378,33 @@ class RunService:
         *,
         reason: TextField | None,
         distribution_id: uuid.UUID,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+        tell: bool = True,
     ) -> Assignment:
         """A distribution's step change (R55, ADR 0044): the responsible it proposes, through the assignment rule
-        with ``via: distribution``, and ``step.assigned`` naming the distribution; ``reason`` is already stored."""
+        with ``via: distribution`` and the apply's reason (a held step changes hands only with one), and
+        ``step.assigned`` naming the distribution; ``reason`` is already stored. ``confirmed_tool`` and
+        ``session_is_own_chat`` are the apply's, as ``assignStep`` takes them (ADR 0044 decision 7); ``tell`` False
+        leaves the people to the distribution's one notice each (R55.5)."""
         run = await self.run(principal, run_id)
         step = run.step(step_id)
-        change = RoleChange(responsible=_assignee(responsible), via=Via.DISTRIBUTION)
-        assignment = await self._assignments.decide(principal, run, step, change)
+        change = RoleChange(
+            responsible=_assignee(responsible),
+            reason=reason.text if reason is not None else None,
+            via=Via.DISTRIBUTION,
+        )
+        assignment = await self._assignments.decide(
+            principal, run, step, change, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat
+        )
         if not assignment.changed:
             return assignment
         based_on = run.version
         events = run.assign_step(step_id, assignment, reason=reason, distribution=distribution_id)
         await self._runs.save(run, based_on)
         await self._record(principal, run.project_id, events)
-        await self._tell(principal, run, step, assignment)
+        if tell:
+            await self._tell(principal, run, step, assignment)
         return assignment
 
     async def hand_over_step(
@@ -452,6 +465,32 @@ class RunService:
         await self._record(principal, run.project_id, events)
         await self._tell(principal, run, step, assignment)
         return run, step, assignment
+
+    async def run_of_step(self, principal: Principal, step_id: uuid.UUID) -> ProgressRun | None:
+        """The run a step belongs to, when the reader may see it (a take request names only its step)."""
+        site = (await self._runs.step_sites(principal.org_id, [step_id])).get(step_id)
+        if site is None:
+            return None
+        return await self.run(principal, site[0])
+
+    async def apply_take(
+        self,
+        principal: Principal,
+        run: ProgressRun,
+        step: Step,
+        assignment: Assignment,
+        *,
+        request: uuid.UUID | None = None,
+    ) -> None:
+        """A take's assignment of one step (``takeStep``, an accepted take request, R56.1, R56.4): ``step.assigned``
+        names the accepted ``request``, journaled as ``principal``, and the people concerned are told."""
+        if not assignment.changed:
+            return
+        based_on = run.version
+        events = run.assign_step(step.id, assignment, reason=await self._reason(principal, assignment), request=request)
+        await self._runs.save(run, based_on)
+        await self._record(principal, run.project_id, events)
+        await self._tell(principal, run, step, assignment)
 
     async def _reason(self, principal: Principal, assignment: Assignment) -> TextField | None:
         if assignment.reason is None:

@@ -40,6 +40,9 @@ from baton_server.shared.kernel.principal import Principal, ProjectRole
 from baton_server.work.application.ports import Directory, ItemLocks, PlanRepository, WorkLoad
 from baton_server.work.domain.items import WorkItem
 
+VIEWER_ROLE = "viewer"
+"""Identity's team role of a person who only views the team's projects (ADR 0048)."""
+
 
 @dataclass(frozen=True, slots=True)
 class AssigneeSpec:
@@ -128,7 +131,8 @@ class ItemAssignments:
     async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID, *, agent_id: uuid.UUID | None) -> Actor:
         """Who accepted a handoff (R35.6): the receiving person, or their agent accepting for them, which the rule
         lets take nothing but the work handed to its person."""
-        teams = frozenset(await self._directory.teams_of(org_id, member_id))
+        roles = await self._directory.teams_of(org_id, member_id)
+        teams = frozenset(team for team, role in roles.items() if role != VIEWER_ROLE)
         channel = Channel.AGENT if agent_id is not None else Channel.PERSON
         return Actor(member_id=member_id, channel=channel, agent_id=agent_id, team_ids=teams)
 
@@ -142,11 +146,9 @@ class ItemAssignments:
     ) -> Actor:
         roles = await self._portfolio.roles(principal) if project_id is not None else {}
         role = roles.get(project_id) if project_id is not None else None
-        teams = (
-            frozenset(await self._directory.teams_of(principal.org_id, principal.member_id))
-            if principal.member_id is not None
-            else frozenset[uuid.UUID]()
-        )
+        roles = await self._directory.teams_of(principal.org_id, principal.member_id) if principal.member_id else {}
+        # A team where the person only views is not one they work in: a viewer never takes its work (ADR 0048).
+        teams = frozenset(team for team, role in roles.items() if role != VIEWER_ROLE)
         return Actor.of(
             principal,
             maintainer=role is not None and role.at_least(ProjectRole.MAINTAINER),
@@ -329,13 +331,13 @@ class ItemAssignments:
         return await self._portfolio.members_with_role(org_id, project_id, ProjectRole.CONTRIBUTOR, among=people)
 
     async def _teammates(self, org_id: uuid.UUID, actor: Actor, people: Collection[uuid.UUID]) -> frozenset[uuid.UUID]:
+        """The people who work in one of the actor's teams: one read per team of the actor, never one per person."""
         if not actor.team_ids or not people:
             return frozenset()
-        mates: set[uuid.UUID] = set()
-        for person in people:
-            if person != actor.member_id and actor.team_ids & set(await self._directory.teams_of(org_id, person)):
-                mates.add(person)
-        return frozenset(mates)
+        working: set[uuid.UUID] = set()
+        for team in sorted(actor.team_ids, key=str):
+            working.update(await self._directory.team_members(org_id, team, working=True))
+        return frozenset(person for person in people if person != actor.member_id and person in working)
 
 
 def _member_ref(member_id: uuid.UUID, name: str | None, summary: object | None) -> dict[str, object]:

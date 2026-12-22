@@ -391,9 +391,9 @@ class PlanWorkService:
                     console_path=f"/plans/{plan.human_id}",
                     command=f"baton plan set {plan.human_id} --owner <member>",
                 )
-            await self._require_reader(principal, plan, owner, "/owner")
+            await self._require_worker(principal, plan, owner, "/owner")
         if isinstance(default_accountable, uuid.UUID):
-            await self._require_reader(principal, plan, default_accountable, "/default_accountable")
+            await self._require_worker(principal, plan, default_accountable, "/default_accountable")
         if isinstance(milestone, uuid.UUID):
             if plan.project_id is None:
                 raise ValidationFailed("A milestone belongs to a project.", errors=[("/milestone", "no project")])
@@ -413,17 +413,21 @@ class PlanWorkService:
             await self._d.plan_service.record(principal, plan, events)
         return await self._d.plan_service.view(principal, plan)
 
-    async def _require_reader(self, principal: Principal, plan: Plan, member: uuid.UUID, pointer: str) -> None:
+    async def _require_worker(self, principal: Principal, plan: Plan, member: uuid.UUID, pointer: str) -> None:
+        """A plan's owner and its default accountable decide about its work, so they may work in its project: a
+        contributor or more, never a viewer (ADR 0048)."""
         if plan.project_id is None:
             known = await self._d.directory.members(principal.org_id, [member])
             if member not in known or known[member].former:
                 raise ValidationFailed("No such active member.", errors=[(pointer, "unknown member")])
             return
-        readers = await self._d.portfolio.members_with_role(
-            principal.org_id, plan.project_id, ProjectRole.VIEWER, among=[member]
+        workers = await self._d.portfolio.members_with_role(
+            principal.org_id, plan.project_id, ProjectRole.CONTRIBUTOR, among=[member]
         )
-        if member not in readers:
-            raise ValidationFailed("This member may not see the plan.", errors=[(pointer, "cannot see the plan")])
+        if member not in workers:
+            raise ValidationFailed(
+                "This member may not work in the plan's project.", errors=[(pointer, "cannot work in the project")]
+            )
 
     # -- supersede ----------------------------------------------------------------------------------------------
 

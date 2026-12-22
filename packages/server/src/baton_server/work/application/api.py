@@ -42,6 +42,7 @@ from baton_server.work.application.views import ItemView
 from baton_server.work.domain.ids import new_human_id
 from baton_server.work.domain.imports import ImportedChange
 from baton_server.work.domain.items import ItemState, WorkItem
+from baton_server.work.domain.plans import Plan
 from baton_server.work.domain.search import DocumentKind, SearchDocument
 
 OPEN_ITEMS_LIMIT = 5_000
@@ -92,6 +93,23 @@ class PlanSummary:
     project_id: uuid.UUID | None
     initiative_id: uuid.UUID | None
     version: int
+    owner_member_id: uuid.UUID | None = None
+    open_to_take: bool = False
+
+
+def _plan_summary(plan: Plan) -> PlanSummary:
+    return PlanSummary(
+        plan.id,
+        plan.human_id,
+        plan.title,
+        plan.kind.value,
+        plan.state.value if plan.state is not None else None,
+        plan.project_id,
+        plan.initiative_id,
+        plan.version,
+        owner_member_id=plan.owner_member_id,
+        open_to_take=plan.open_to_take,
+    )
 
 
 @service
@@ -129,19 +147,12 @@ class ItemDirectory:
 
     async def plans_by_human_id(self, org_id: uuid.UUID, human_ids: Collection[str]) -> Mapping[str, PlanSummary]:
         found = await self._plans.many_by_human_id(org_id, human_ids)
-        return {
-            human_id: PlanSummary(
-                plan.id,
-                plan.human_id,
-                plan.title,
-                plan.kind.value,
-                plan.state.value if plan.state is not None else None,
-                plan.project_id,
-                plan.initiative_id,
-                plan.version,
-            )
-            for human_id, plan in found.items()
-        }
+        return {human_id: _plan_summary(plan) for human_id, plan in found.items()}
+
+    async def plan_summary(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanSummary | None:
+        """One plan by its id, with its owner and whether it is open to take (a run step's take, R56)."""
+        plan = await self._plans.get(org_id, plan_id)
+        return _plan_summary(plan) if plan is not None else None
 
 
 @dataclass(frozen=True, slots=True)

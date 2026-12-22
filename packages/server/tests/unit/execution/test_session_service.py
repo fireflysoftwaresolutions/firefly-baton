@@ -15,7 +15,8 @@ from baton_server.execution.application.sessions import (
 )
 from baton_server.execution.domain.sessions import EndReason, SessionState
 from baton_server.execution.domain.work import ActivityState, RunMode, RunState
-from baton_server.identity.domain.events import DeviceRevoked
+from baton_server.identity.domain.devices import Device, DeviceKind
+from baton_server.identity.domain.events import DeviceCompromised, DeviceRevoked
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PreconditionRequired
 from baton_server.shared.kernel.pagination import PageRequest
@@ -155,6 +156,24 @@ async def test_a_revoked_device_ends_its_sessions() -> None:
     session = (await world.start()).session
     await world.api.on_device_revoked(DeviceRevoked(ORG, DEVICE, lost=True))
     assert world.state.sessions[session.id].end_reason is EndReason.DEVICE_LOST
+
+
+async def test_a_compromised_device_ends_its_sessions_and_its_member_hears_which_device() -> None:
+    world = World()
+    session = (await world.start()).session
+    world.identity.known_devices[DEVICE] = Device(
+        org_id=ORG, id=DEVICE, kind=DeviceKind.LOCAL, name="ana-mbp\n", created_at=START, member_id=ANA
+    )
+    await world.api.on_device_compromised(DeviceCompromised(org_id=ORG, device_id=DEVICE, member_id=ANA))
+    assert world.state.sessions[session.id].end_reason is EndReason.TOKEN_REVOKED
+    assert world.inbox.told == [
+        (
+            ANA,
+            "notice",
+            encode("dev", DEVICE),
+            "baton revoked the tokens of your device ana-mbp: a copied token was used. Sign in on it again.",
+        )
+    ]
 
 
 async def test_notices_are_delivered_once() -> None:

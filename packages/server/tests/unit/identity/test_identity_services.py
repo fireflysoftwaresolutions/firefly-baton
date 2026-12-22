@@ -14,11 +14,11 @@ from baton_server.identity.domain.console import ConsoleSession
 from baton_server.identity.domain.device_login import ApprovalNeedsFreshSignIn, PollAnswer
 from baton_server.identity.domain.events import DeviceCompromised, DeviceRegistered
 from baton_server.identity.domain.organization import MemberStatus, Organization
-from baton_server.identity.domain.tokens import AGENT_SCOPES, TokenKind, generate_token, new_token
+from baton_server.identity.domain.tokens import AGENT_SCOPES, RevocationReason, TokenKind, generate_token, new_token
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import Forbidden, RateLimited, Unauthorized
 from baton_server.shared.kernel.facts import FactBus
-from baton_server.shared.kernel.principal import OrgRole, Principal, Scope, Surface
+from baton_server.shared.kernel.principal import OrgRole, Principal, RefusedCaller, Scope, Surface, refused_caller_of
 from packages.server.tests.unit.identity.fakes import (
     Authorizations,
     ConsoleSessions,
@@ -204,6 +204,23 @@ async def test_a_revocation_notice_evicts_the_cache() -> None:
     assert raised.value.slug == "token-revoked"
 
 
+async def test_a_refused_token_names_its_caller_for_the_journal_and_an_unknown_one_names_nobody() -> None:
+    world = World()
+    token = await world.login()
+    principal = await world.authenticator.authenticate_bearer(token, "r1")
+    assert principal.token_id is not None
+    assert principal.device_id is not None
+    world.state.tokens[principal.token_id].revoked_at = START
+    world.authenticator.evict_tokens([principal.token_id])
+    with pytest.raises(Unauthorized) as revoked:
+        await world.authenticator.authenticate_bearer(token, "r2")
+    assert refused_caller_of(revoked.value) == RefusedCaller(ORG, ANA, principal.device_id)
+    assert not {"caller", "device", "member"} & set(revoked.value.context), "the caller is never in the answer"
+    with pytest.raises(Unauthorized) as unknown:
+        await world.authenticator.authenticate_bearer(generate_token(TokenKind.DEVICE).plaintext, "r3")
+    assert refused_caller_of(unknown.value) is None
+
+
 async def test_a_deactivated_member_cannot_authenticate() -> None:
     world = World()
     token = await world.login()
@@ -261,15 +278,42 @@ async def test_reusing_a_rotated_token_after_its_grace_revokes_the_family() -> N
     assert any(isinstance(fact, DeviceCompromised) for fact in world.published)
 
 
+def compromised(world: World) -> int:
+    return sum(1 for t in world.state.tokens.values() if t.revoked_reason is RevocationReason.COMPROMISED)
+
+
 async def test_rotating_twice_from_one_token_revokes_the_family() -> None:
     world = World()
     token = await world.login()
     principal = await world.authenticator.authenticate_bearer(token, "r1")
     world.clock.advance(days=2)
     await world.token_service.rotate_current(principal)
-    with pytest.raises(Unauthorized):
+    with pytest.raises(Unauthorized) as refused:
         await world.token_service.rotate_current(principal)
-    assert all(t.revoked_at is not None for t in world.state.tokens.values())
+    assert refused.value.slug == "token-revoked"
+    assert compromised(world) == 0, "the refused unit rolls back"
+    assert refused.value.aftermath is not None, "the revocation must commit after the rollback"
+    await refused.value.aftermath()
+    assert compromised(world) == len(world.state.tokens)
+    assert world.journaled().count("token.revoked") == len(world.state.tokens)
+    assert any(isinstance(fact, DeviceCompromised) for fact in world.published)
+
+
+async def test_replaying_a_rotation_after_the_parents_grace_revokes_the_family_after_the_rollback() -> None:
+    world = World()
+    token = await world.login()
+    principal = await world.authenticator.authenticate_bearer(token, "r1")
+    world.clock.advance(days=2)
+    rotated = await world.token_service.rotate_current(principal)
+    world.clock.advance(minutes=11)
+    with pytest.raises(Unauthorized) as refused:
+        await world.token_service.reissue(principal, rotated.token.id)
+    assert refused.value.slug == "token-revoked"
+    assert compromised(world) == 0, "the refused unit rolls back"
+    assert refused.value.aftermath is not None, "the revocation must commit after the rollback"
+    await refused.value.aftermath()
+    assert world.state.tokens[rotated.token.id].revoked_reason is RevocationReason.COMPROMISED
+    assert any(isinstance(fact, DeviceCompromised) for fact in world.published)
 
 
 async def test_session_tokens_never_carry_more_than_the_caller() -> None:

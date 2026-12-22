@@ -39,7 +39,12 @@ from starlette.responses import Response
 
 from baton_server.configuration import BatonProperties
 from baton_server.shared.kernel.errors import Forbidden, RateLimited, Unauthorized
-from baton_server.shared.kernel.principal import CallerAuthenticator, Principal
+from baton_server.shared.kernel.principal import (
+    CallerAuthenticator,
+    Principal,
+    RefusedCallRecorder,
+    refused_caller_of,
+)
 from baton_server.shared.web.principal import BatonSecurityContext, security_context_for
 from baton_server.shared.web.problems import REQUEST_ID_ATTRIBUTE, problem_response
 
@@ -49,6 +54,10 @@ AUTHENTICATION_ORDER = HIGHEST_PRECEDENCE + 500
 RATE_LIMIT_ORDER = HIGHEST_PRECEDENCE + 550
 
 MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+# Operations whose refusal at sign-in is journaled when the refused credential still names its device: a lost
+# device's replay of its outage buffer (EC-15, AB-09).
+JOURNALED_REFUSALS: dict[tuple[str, str], str] = {("POST", "/v1/replay"): "replaySession"}
 
 # The contract's operations with roles "public", as the contract writes their paths; the contract test keeps this
 # list equal to them. They pass without a baton token or a console session: the two sign-in choice operations check
@@ -172,9 +181,15 @@ class ConsoleCsrfFilter(OncePerRequestFilter):
 class BatonAuthenticationFilter(OncePerRequestFilter):
     """Resolves the caller before any controller runs and sets pyfly's security context for the rest of the chain."""
 
-    def __init__(self, authenticator: CallerAuthenticator, properties: BatonProperties) -> None:
+    def __init__(
+        self,
+        authenticator: CallerAuthenticator,
+        properties: BatonProperties,
+        refusals: RefusedCallRecorder | None = None,
+    ) -> None:
         self._authenticator = authenticator
         self._cookie = properties.cookie_name
+        self._refusals = refusals
 
     async def do_filter(self, request: Request, call_next: CallNext) -> Response:
         request_id = checked_request_id(request)
@@ -183,6 +198,7 @@ class BatonAuthenticationFilter(OncePerRequestFilter):
         try:
             principal = await self._authenticate(request, request_id)
         except (Unauthorized, Forbidden) as refused:
+            await self._journal_refusal(request, refused, request_id)
             return problem_response(refused)
         context = security_context_for(principal) if principal is not None else BatonSecurityContext()
         request.state.security_context = context
@@ -191,6 +207,15 @@ class BatonAuthenticationFilter(OncePerRequestFilter):
             request_context.security_context = context
         with SecurityContextHolder.using(context):
             return cast("Response", await call_next(request))
+
+    async def _journal_refusal(self, request: Request, refused: Unauthorized | Forbidden, request_id: str) -> None:
+        """``access.refused`` for an operation whose refusal the journal must show, when the refused credential
+        still names its caller; the refusal answers either way."""
+        operation = JOURNALED_REFUSALS.get((request.method, request.url.path))
+        caller = refused_caller_of(refused)
+        if operation is None or caller is None or self._refusals is None:
+            return
+        await self._refusals.refused(caller, operation, str(refused.code), request_id)
 
     async def _authenticate(self, request: Request, request_id: str) -> Principal | None:
         authorization = request.headers.get("authorization")

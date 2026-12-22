@@ -24,10 +24,14 @@ from baton_server.execution.application.ports import (
     ItemDirectory,
     KnowledgeGateway,
     LedgerGateway,
+    PersonAvailability,
+    PlanTakeFacts,
     PlaybookRegistry,
     ProjectResolver,
     SessionProject,
     SourceRef,
+    TakeGateway,
+    TakeRequest,
 )
 from baton_server.execution.domain.procedures import Procedure
 from baton_server.execution.domain.work import Decision, ProgressRun
@@ -38,13 +42,17 @@ from baton_server.identity.application.api import (
     IdentityApi,
     MemberSummary,
     Organization,
+    TeamRole,
     TokenSecret,
 )
 from baton_server.inbox.application.api import InboxApi, InboxKind, StepApprovalOpening
+from baton_server.inbox.application.api import Request as InboxRequest
+from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.knowledge.application.api import KnowledgeApi
 from baton_server.ledger.application.api import LedgerApi, StepEvidence
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.registry.application.api import PinnedPlaybook, RegistryApi
+from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.principal import Principal, ProjectRole
 from baton_server.work.application.api import ItemDirectory as WorkItemDirectory
@@ -134,7 +142,19 @@ class IdentityDirectory(IdentityGateway):
         return await self._identity.get().agents(org_id, agent_ids)
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        return frozenset(await self._identity.get().teams_of(org_id, member_id))
+        roles = await self._identity.get().teams_of(org_id, member_id)
+        return frozenset(team for team, role in roles.items() if role is not TeamRole.VIEWER)
+
+    async def working_members(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]:
+        if not team_ids:
+            return {}
+        roles = await self._identity.get().team_roles(org_id, team_ids)
+        return {
+            team: frozenset(member for member, role in members.items() if role is not TeamRole.VIEWER)
+            for team, members in roles.items()
+        }
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
         return await self._identity.get().agents_of(org_id, member_id)
@@ -148,7 +168,8 @@ class IdentityDirectory(IdentityGateway):
         return await self._identity.get().team_names(org_id, team_ids) if team_ids else {}
 
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        return await self._identity.get().team_members(org_id, team_id)
+        """The team's leads and members: a viewer of the team is never told of the team's work (ADR 0048)."""
+        return await self._identity.get().team_members(org_id, team_id, working=True)
 
     async def service_account_names(
         self, org_id: uuid.UUID, account_ids: Collection[uuid.UUID]
@@ -373,6 +394,68 @@ class WorkItems(ItemDirectory):
             return {}
         found = await self._items.get().item_summaries(org_id, item_ids)
         return {item_id: summary.human_id for item_id, summary in found.items()}
+
+
+SUPERSEDED_PLAN = "superseded"
+
+
+@component
+class StepTakeGateway(TakeGateway):
+    """What a step's take reads and opens: the run's plan from work, the people's availability and the take limits
+    from identity, the step's take requests from the inbox. Lazy, as the others: each of them reads execution back."""
+
+    def __init__(
+        self, items: Provider[WorkItemDirectory], identity: Provider[IdentityApi], inbox: Provider[InboxApi]
+    ) -> None:
+        self._items = items
+        self._identity = identity
+        self._inbox = inbox
+
+    async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None:
+        plan = await self._items.get().plan_summary(org_id, plan_id)
+        if plan is None:
+            return None
+        return PlanTakeFacts(
+            plan.human_id, plan.owner_member_id, plan.open_to_take, superseded=plan.state == SUPERSEDED_PLAN
+        )
+
+    async def availability(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, PersonAvailability]:
+        return await self._identity.get().work_facts(org_id, member_ids) if member_ids else {}
+
+    async def work_limits(self, org_id: uuid.UUID) -> WorkLimits:
+        return await self._identity.get().work_limits(org_id)
+
+    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[TakeRequest]:
+        return await self._inbox.get().open_takes(org_id, unit)
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[uuid.UUID]:
+        return await self._inbox.get().open_takes_of(org_id, project_id, member_id, agent_id)
+
+    async def open_take(
+        self,
+        principal: Principal,
+        *,
+        unit: str,
+        title: str,
+        project_id: uuid.UUID | None,
+        decider: Decider,
+        take_for: TakeFor,
+        note: str | None,
+    ) -> TakeRequest:
+        return await self._inbox.get().open_take(
+            principal, unit=unit, title=title, project_id=project_id, decider=decider, take_for=take_for, note=note
+        )
+
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
+        return await self._inbox.get().withdraw_takes(org_id, unit, reason=reason)
+
+    async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[TakeRequest]) -> list[dict[str, Any]]:
+        found = [request for request in requests if isinstance(request, InboxRequest)]
+        return await self._inbox.get().request_bodies(org_id, found)
 
 
 def procedure_of(pinned: PinnedPlaybook) -> Procedure:

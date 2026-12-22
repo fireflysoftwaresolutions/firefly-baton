@@ -59,6 +59,7 @@ from baton_server.integration.hooks.answers import (
     notices_line,
 )
 from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
+from baton_server.integration.hooks.refusals import replay_refusal
 from baton_server.journal.application.api import ClientInfo, Journal
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -666,12 +667,11 @@ class HookService:
 
     async def _journal_refusal(self, principal: Principal, reason: str) -> None:
         """``access.refused`` for a refused replay, in a unit of its own after the refusal rolled back (EC-15)."""
-        payload = {"operation": "replaySession", "reason": "forbidden", "target_type": "device", "detail": reason[:60]}
         target = principal.device_id or principal.org_id
         await self._journal.record(
             principal.org_id,
             ChainRef.organization(principal.org_id),
-            [EntryDraft("access.refused", "device", target, payload)],
+            [replay_refusal(target, reason)],
             principal.attribution(),
         )
 

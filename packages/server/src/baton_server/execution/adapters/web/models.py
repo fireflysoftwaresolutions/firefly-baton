@@ -254,3 +254,13 @@ class StepResumeBody(Strict):
 
     session: str
     base_version: Annotated[int, Field(ge=1)] | None = None
+
+
+class TakeRequestBody(Strict):
+    """openapi ``TakeRequestCreate``: for an agent, itself (the default) or its person; the note for the decider."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    for_: Literal["self", "person"] | None = Field(default=None, alias="for")
+    note: Annotated[str, Field(min_length=1, max_length=500)] | None = None
+    base_version: Annotated[int, Field(ge=1)] | None = None

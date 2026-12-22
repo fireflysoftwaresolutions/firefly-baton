@@ -219,3 +219,23 @@ async def test_an_open_take_request_passes_on_when_its_plan_owner_becomes_a_view
     to_viewer(harness, BEN)
     assert await harness.service.pass_on_takes(ORG) == 1
     assert (request.to.member_id, request.passed_over[-1]) == (ANA, PassedOver(BEN, PassReason.NO_ROLE))
+
+
+async def test_a_member_who_only_views_another_team_cannot_take_that_teams_item_at_once(harness: Harness) -> None:
+    harness.directory.join(BEN, OTHER_TEAM, "viewer")
+    human_id = await harness.new(assignee_team_id=OTHER_TEAM, by=ANA)
+    outcome = await harness.service.take_item(principal(BEN), human_id, for_person=False, note=None, based_on=None)
+    assert outcome.request is not None, "a viewer of the team asks for its work; only its leads and members take it"
+    item = (await harness.service.item(principal(ANA), human_id)).item
+    assert (item.assignee_team_id, item.assignee_member_id) == (OTHER_TEAM, None)
+
+
+async def test_teammates_cost_no_read_per_person_a_change_names(harness: Harness) -> None:
+    async def team_reads(*people: uuid.UUID) -> int:
+        human_id = await harness.new(by=ANA, assignee_member_id=ANA)
+        before = len(harness.directory.reads)
+        change = RoleChange(consulted_add=tuple(AssigneeSpec(member_id=person) for person in people))
+        await harness.service.assign_item(principal(ANA), human_id, change, based_on=None)
+        return harness.directory.reads[before:].count("teams_of")
+
+    assert await team_reads(BEN, DANA, CARL) == await team_reads(BEN)

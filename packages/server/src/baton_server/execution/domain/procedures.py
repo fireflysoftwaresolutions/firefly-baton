@@ -313,10 +313,17 @@ class Need(ValueObject):
 
 
 def _closed(run: ProgressRun, key: str, outcome: str | None) -> bool:
+    """Every instance of the step closed (with ``outcome`` when named). A close left unverified does not count until
+    it is confirmed (``review_pass``) or the step is closed again with its evidence (D229)."""
     instances = [step for step in run.steps if step.definition_key == key]
     return bool(instances) and all(
-        step.state.closed and (outcome is None or step.outcome == outcome) for step in instances
+        step.state.closed and step.state is not StepState.UNVERIFIED and (outcome is None or step.outcome == outcome)
+        for step in instances
     )
+
+
+def _unverified(run: ProgressRun, key: str) -> bool:
+    return any(step.definition_key == key and step.state is StepState.UNVERIFIED for step in run.steps)
 
 
 def _label(run: ProgressRun, key: str) -> str:
@@ -334,6 +341,8 @@ def _criterion_need(criterion: Criterion, run: ProgressRun, facts: StepFacts) ->
         if _closed(run, key, outcome):
             return None
         detail = f"{_label(run, key)} closed" + (f" with {outcome}" if outcome else "")
+        if _unverified(run, key):
+            detail += ", confirmed or closed again with evidence (it closed unverified)"
         return Need(kind, detail, statement)
     if kind == INPUT_PRESENT:
         name = str(criterion.get("input"))

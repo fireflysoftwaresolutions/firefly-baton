@@ -94,6 +94,7 @@ from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal
+from baton_server.shared.kernel.text import sanitize_inline
 
 __all__ = [
     "Activity",
@@ -353,8 +354,24 @@ class ExecutionApi:
 
     @app_event_listener
     async def on_device_compromised(self, fact: DeviceCompromised) -> None:
+        """A copied device token: its family is revoked, the device's sessions end, and its member hears which
+        device and what to do (C-BE-11, AB-13)."""
         ids = await self.sessions.live_of_device(fact.org_id, fact.device_id)
         await self.sessions.end_sessions(fact.org_id, ids, EndReason.TOKEN_REVOKED)
+        if fact.member_id is None or self._inbox is None:
+            return
+        devices = await self._identity.devices(fact.org_id, [fact.device_id]) if self._identity is not None else {}
+        found = devices.get(fact.device_id)
+        which = f" {sanitize_inline(found.name)}" if found is not None else ""
+        await self._inbox.notify(
+            fact.org_id,
+            member_ids=[fact.member_id],
+            kind="notice",
+            ref_type="device",
+            ref_id=encode("dev", fact.device_id),
+            summary=f"baton revoked the tokens of your device{which}: a copied token was used. Sign in on it again.",
+            project_id=None,
+        )
 
     @app_event_listener
     async def on_tokens_revoked(self, fact: SessionTokensRevoked) -> None:
@@ -451,11 +468,23 @@ class ExecutionApi:
         *,
         reason: TextField | None,
         distribution_id: uuid.UUID,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+        tell: bool = True,
     ) -> Assignment:
         """A distribution's change of one step's responsible, through the assignment rule (``via:
-        distribution``); ``step.assigned`` names the distribution."""
+        distribution``) with the apply's reason and confirmation; ``step.assigned`` names the distribution, and
+        ``tell`` False leaves the notice to the distribution's one entry per person (R55.5)."""
         return await self.runs.assign_for_distribution(
-            principal, run_id, step_id, responsible, reason=reason, distribution_id=distribution_id
+            principal,
+            run_id,
+            step_id,
+            responsible,
+            reason=reason,
+            distribution_id=distribution_id,
+            confirmed_tool=confirmed_tool,
+            session_is_own_chat=session_is_own_chat,
+            tell=tell,
         )
 
     async def open_steps_of(

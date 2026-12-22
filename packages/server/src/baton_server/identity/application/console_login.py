@@ -49,7 +49,7 @@ from baton_server.identity.domain.teams import TeamMembership, TeamRole
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
-from baton_server.shared.kernel.errors import Forbidden, NotFound, Unauthorized, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import OrgRole
@@ -285,8 +285,9 @@ class ConsoleLoginService:
 
     async def choice(self, cookie: str, slug: str) -> Choice | None:
         """In a read-only resolver unit: the active membership ``slug`` names for the pending sign-in; None when the
-        pending sign-in is gone (used or expired), 404 for an unknown organization, 403 ``membership-inactive`` for
-        one where the person is not an active member. A refusal leaves the pending sign-in for another choice."""
+        pending sign-in is gone (used or expired), else 403 ``membership-inactive`` alike for an unknown organization
+        and one where the person is not an active member, so a slug cannot be probed (D235). A refusal leaves the
+        pending sign-in for another choice."""
         pending = await self._pending.find(secret_hash(cookie))
         if pending is None:
             return None
@@ -294,8 +295,6 @@ class ConsoleLoginService:
             if membership.slug == slug:
                 organization = SignInOrganization(membership.slug, membership.name)
                 return Choice(membership.org_id, membership.member_id, organization, pending.issuer, pending.subject)
-        if await self._organizations.get_by_slug(slug) is None:
-            raise NotFound("organization")
         raise Forbidden(_INACTIVE, slug=ProblemType.MEMBERSHIP_INACTIVE)
 
     async def open_chosen(self, cookie: str, choice: Choice) -> SignedIn | None:

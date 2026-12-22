@@ -8,7 +8,7 @@ import time
 import uuid
 from typing import NewType
 
-from baton_protocol.ids import InvalidTypeIdError, decode, encode, is_human_id, is_typeid, prefix_of
+from baton_protocol.ids import PREFIXES, InvalidTypeIdError, decode, encode, is_human_id, is_typeid, prefix_of
 
 OrgId = NewType("OrgId", uuid.UUID)
 TeamId = NewType("TeamId", uuid.UUID)
@@ -71,7 +71,32 @@ def uuid7_time_ms(value: uuid.UUID) -> int:
     return value.int >> 80
 
 
+# The TypeID prefix of each journal subject type, so an entry's subject reads at the edge as the id its record has
+# there: ``claim`` and ``0193e2b0-…`` read ``clm_01jfb0…`` (ADR 0020).
+SUBJECT_PREFIXES: dict[str, str] = {
+    "claim": "clm", "session": "ses", "lane": "lan", "activity": "act", "run": "run", "step": "stp", "decision": "dec",
+    "message": "msg", "member": "mbr", "device": "dev", "token": "tok", "agent": "agt", "team": "team", "org": "org",
+    "project": "prj", "item": "itm", "plan": "pln", "handoff": "hof", "request": "req", "result": "res", "check": "chk",
+    "approval": "apr", "lesson": "lsn", "status_block": "sts", "session_log_line": "sll", "chain": "chn",
+    "delegation": "dlg", "binding": "bnd", "initiative": "ini", "comment": "cmt", "label": "lbl", "import": "imp",
+    "data_request": "dsr", "invitation": "inv", "runner_environment": "rne", "risk": "rsk", "contract": "icn",
+    "text": "txt",
+}  # fmt: skip
+
+
+def subject_typeid(kind: str, value: str | None) -> str | None:
+    """``value`` as the TypeID of ``kind`` when it is a UUID of a kind with a prefix; any other subject as it is."""
+    prefix = SUBJECT_PREFIXES.get(kind)
+    if value is None or prefix is None or prefix not in PREFIXES:
+        return value
+    try:
+        return encode(prefix, uuid.UUID(value))
+    except ValueError:
+        return value
+
+
 __all__ = [
+    "SUBJECT_PREFIXES",
     "ActivityId",
     "AgentId",
     "ChainId",
@@ -95,6 +120,7 @@ __all__ = [
     "is_human_id",
     "is_typeid",
     "prefix_of",
+    "subject_typeid",
     "uuid7",
     "uuid7_time_ms",
 ]

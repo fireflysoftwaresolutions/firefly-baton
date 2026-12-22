@@ -38,10 +38,14 @@ READ = "hasPermission('scope:read')"
 async def events(
     hub: StreamHub, subscriber: Subscriber, last_event_id: int | None, *, keep_alive: float = KEEP_ALIVE_SECONDS
 ) -> AsyncIterator[str]:
-    """The stream's frames: the replay after ``last_event_id``, then live events and keep-alives until the stream
-    closes (a revocation, a full queue, or the reader leaving)."""
+    """The stream's frames: a keep-alive at once, then the replay after ``last_event_id``, then live events and
+    keep-alives until the stream closes (a revocation, a full queue, or the reader leaving).
+
+    The first keep-alive is what sends the answer's headers: pyfly's filter chain holds a response's start until its
+    first body frame, so a quiet stream would otherwise answer nothing until the first event or keep-alive tick."""
     sent = last_event_id or 0
     try:
+        yield KEEP_ALIVE_FRAME
         if last_event_id is not None:
             async for replayed in hub.replay(subscriber, last_event_id):
                 if isinstance(replayed, str):

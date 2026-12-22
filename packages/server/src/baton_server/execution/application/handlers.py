@@ -9,6 +9,7 @@ more than one unit: the session row first, then each renewed work item lock in a
 from __future__ import annotations
 
 import uuid
+from typing import Any, cast
 
 from pyfly.container import service
 from pyfly.cqrs import CommandHandler, QueryHandler, command_handler, query_handler
@@ -53,6 +54,7 @@ from baton_server.execution.application.commands import (
     StartPlaybookRun,
     StartRun,
     TakeNotices,
+    TakeStep,
     TouchSession,
     TransitionActivity,
     TransitionStep,
@@ -64,6 +66,7 @@ from baton_server.execution.application.playbooks import PlaybookRuns
 from baton_server.execution.application.ports import DecisionRepository, KnowledgeGateway
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import SessionService
+from baton_server.execution.application.takes import StepTakes
 from baton_server.execution.application.views import (
     Representations,
     calibration_body,
@@ -577,6 +580,54 @@ class AssignStepHandler(CommandHandler[AssignStep, Body]):
 
 @command_handler
 @service
+class TakeStepHandler(CommandHandler[TakeStep, Body]):
+    def __init__(self, takes: StepTakes, views: Representations) -> None:
+        super().__init__()
+        self._takes, self._views = takes, views
+
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, command: TakeStep) -> Body:
+        outcome = await self._takes.take(
+            command.principal,
+            command.run_id,
+            command.step_id,
+            for_person=command.for_person,
+            note=command.note,
+            based_on=command.based_on,
+        )
+        org_id = command.principal.org_id
+        unit = await self._views.step_unit(
+            org_id,
+            outcome.run,
+            outcome.step,
+            plan=outcome.plan.human_id if outcome.plan is not None else None,
+            take_requests_open=outcome.take_requests_open,
+        )
+        if outcome.request is None:
+            return {
+                "outcome": "taken",
+                "unit": unit,
+                "request": None,
+                "decider": None,
+                "passed_over": [],
+                "warnings": [warning.body() for warning in outcome.warnings],
+            }
+        (request,) = await self._takes.request_bodies(org_id, [outcome.request])
+        take = request.get("take")
+        passed = take.get("passed_over", []) if isinstance(take, dict) else []
+        names = await self._views.names(org_id, members=[outcome.decider])
+        return {
+            "outcome": "requested",
+            "unit": unit,
+            "request": request,
+            "decider": names.member(outcome.decider),
+            "passed_over": list(cast("list[Any]", passed)),
+            "warnings": [],
+        }
+
+
+@command_handler
+@service
 class AddStepsHandler(CommandHandler[AddSteps, list[Body]]):
     def __init__(self, runs: RunService, views: RunViews) -> None:
         super().__init__()
@@ -678,7 +729,7 @@ class ListStepCheckpointsHandler(QueryHandler[ListStepCheckpoints, Body]):
             query.run_id,
             query.step_id,
             query.page,
-            before=query.moment.committed_at if query.moment is not None else None,
+            moment=query.moment,
         )
         return page(await self._views.checkpoints(query.principal.org_id, list(found.items)), found.next_cursor)
 

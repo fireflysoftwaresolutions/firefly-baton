@@ -395,6 +395,43 @@ class Representations:
             for step in steps
         ]
 
+    async def step_unit(
+        self, org_id: uuid.UUID, run: ProgressRun, step: Step, *, plan: str | None, take_requests_open: int
+    ) -> dict[str, Any]:
+        """A run step as the contract's ``WorkUnit`` (R26.10), as a plan's work shows it: its name and state, its
+        roles with the person first on an agent, its kind of work as its capability."""
+        members, agents, teams = _named_by([step])
+        accountable = run.accountable_of(step)
+        names = await self.names(org_id, members=[accountable, *members], agents=agents, teams=teams)
+        responsible = step.responsible
+
+        def ordered(holders: frozenset[Holder]) -> list[dict[str, Any]]:
+            return [names.holder(holder) for holder in sorted(holders, key=lambda h: (h.kind.value, str(h.id)))]
+
+        step_id = encode("stp", step.id)
+        return {
+            "unit": f"step:{step_id}",
+            "kind": "step",
+            "id": step_id,
+            "number": step.number,
+            "title": step.name,
+            "run": encode("run", run.id),
+            "project": _id("prj", run.project_id),
+            "plan": plan,
+            "state": step.state.value,
+            "responsible": names.holder(responsible) if responsible is not None else None,
+            "accountable": names.member(accountable),
+            "consulted": ordered(step.consulted),
+            "informed": ordered(step.informed),
+            "due_date": None,
+            "overdue": False,
+            "milestone": None,
+            "capability": step.kind_of_work,
+            "estimate_minutes": step.estimate_minutes,
+            "take_requests_open": take_requests_open,
+            "version": step.version,
+        }
+
     async def checkpoints(self, org_id: uuid.UUID, checkpoints: Sequence[StepCheckpoint]) -> list[dict[str, Any]]:
         names = await self.names(org_id, members=[c.note.author_member_id for c in checkpoints if c.note is not None])
         return [checkpoint_body(checkpoint, names) for checkpoint in checkpoints]

@@ -165,3 +165,35 @@ class CallerAuthenticator(Protocol):
     async def authenticate_console_cookie(
         self, cookie: str, *, csrf: str | None, mutating: bool, request_id: str
     ) -> Principal: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RefusedCaller:
+    """Whom a refused credential still names (its organization, member and device): a token that resolved but may
+    no longer be used, such as a lost device's. Carried on the refusal, never rendered in the answer."""
+
+    org_id: uuid.UUID
+    member_id: uuid.UUID | None
+    device_id: uuid.UUID | None
+
+
+_REFUSED_CALLER = "__baton_refused_caller__"
+
+
+def with_refused_caller[E: Exception](error: E, caller: RefusedCaller) -> E:
+    """Attach the caller a refusal names, so the web filter can journal a refused call that must be journaled."""
+    setattr(error, _REFUSED_CALLER, caller)
+    return error
+
+
+def refused_caller_of(error: BaseException) -> RefusedCaller | None:
+    caller = getattr(error, _REFUSED_CALLER, None)
+    return caller if isinstance(caller, RefusedCaller) else None
+
+
+@runtime_checkable
+class RefusedCallRecorder(Protocol):
+    """Journals a call refused at sign-in that the journal must show, in a unit of its own (EC-15: a lost device's
+    replay); the integration layer implements it, the authentication filter calls it."""
+
+    async def refused(self, caller: RefusedCaller, operation: str, slug: str, request_id: str) -> None: ...

@@ -42,10 +42,12 @@ from baton_server.execution.application.ports import (
     SessionRepository,
     SessionStepRuns,
     StatusRepository,
+    TakeGateway,
 )
 from baton_server.execution.application.procedures import Procedures
 from baton_server.execution.application.runs import RunService
 from baton_server.execution.application.sessions import SessionService
+from baton_server.execution.application.takes import StepTakes
 from baton_server.execution.application.views import Representations
 from baton_server.execution.domain.sessions import Session
 from baton_server.execution.domain.work import ProgressRun
@@ -61,6 +63,7 @@ from baton_server.integration.hooks.commands import (
 )
 from baton_server.integration.hooks.controller import HookController
 from baton_server.integration.hooks.ports import CommitAuthors, HookLedger
+from baton_server.integration.hooks.refusals import SignInRefusals
 from baton_server.integration.hooks.service import HolderLookup, HookService
 from baton_server.journal.application.api import Journal
 from baton_server.ledger.application.api import StepEvidence
@@ -89,6 +92,7 @@ from packages.server.tests.unit.execution.fakes import (
     SessionLog,
     Sessions,
     Statuses,
+    Takes,
 )
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
@@ -108,6 +112,7 @@ EXECUTION_BEANS: tuple[type, ...] = (
     PlaybookSessionStops,
     Procedures,
     StepAssignments,
+    StepTakes,
     Representations,
     handlers.RunViews,
     *HANDLERS,
@@ -121,6 +126,7 @@ HOOK_BEANS: tuple[type, ...] = (
     PostSessionEventHandler,
     PostGitEventHandler,
     ReplaySessionHandler,
+    SignInRefusals,
 )
 
 
@@ -345,6 +351,7 @@ class Slice:
     items: Items = field(default_factory=Items)
     locks: dict[uuid.UUID, list[dict[str, Any]]] = field(default_factory=dict[uuid.UUID, list[dict[str, Any]]])
     playbooks: Playbooks = field(default_factory=Playbooks)
+    takes: Takes = field(default_factory=Takes)
 
     def __post_init__(self) -> None:
         self.claims_store = MemoryClaims(self.clock, self.policy)
@@ -410,6 +417,7 @@ class Slice:
             PlaybookRegistry: self.playbooks,
             CheckpointRepository: Checkpoints(self.state),
             SessionStepRuns: Runs(self.state),
+            TakeGateway: self.takes,
             StateReads: StateReads(Journal(self.journal_store, self.clock, positions=MemoryPositions())),
         }
 

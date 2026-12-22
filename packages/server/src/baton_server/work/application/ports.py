@@ -803,4 +803,10 @@ class PlanRuns(Protocol):
         *,
         reason: TextField | None,
         distribution_id: uuid.UUID,
-    ) -> Assignment: ...
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+        tell: bool = True,
+    ) -> Assignment:
+        """A distribution's change of one step's responsible through execution's rule, with the apply's reason and
+        confirmation; ``tell`` False leaves the notice to the distribution's one entry per person (R55.5)."""
+        ...

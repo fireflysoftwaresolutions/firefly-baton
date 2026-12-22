@@ -18,6 +18,7 @@ from typing import Any
 
 from pyfly.container import service
 
+from baton_protocol.ids import encode
 from baton_protocol.paths import (
     InvalidPathError,
     InvalidPatternError,
@@ -448,7 +449,10 @@ class ClaimService:
         error = Conflict(
             ProblemType.CLAIM_NO_LONGER_HELD,
             "The claim is no longer held with this token.",
-            extensions={"claim_state": claim.state.value, "successor_claim": claim.successor_claim_id},
+            extensions={
+                "claim_state": claim.state.value,
+                "successor_claim": encode("clm", claim.successor_claim_id) if claim.successor_claim_id else None,
+            },
         )
         event = claim.event(
             "claim.token_rejected",

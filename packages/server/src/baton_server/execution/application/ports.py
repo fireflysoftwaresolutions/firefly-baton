@@ -22,8 +22,10 @@ from baton_server.execution.domain.sessions import Lane, Session, SessionLogLine
 from baton_server.execution.domain.work import Activity, Decision, Notice, ProgressRun, RunMessage, StepCheckpoint
 from baton_server.identity.application.api import Agent, Device, MemberSummary, Organization, TokenSecret
 from baton_server.inbox.application.api import StepApprovalOpening
+from baton_server.inbox.domain.events import Decider, TakeFor
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import StepEvidence
+from baton_server.shared.kernel.assignment import WorkLimits
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
@@ -140,10 +142,10 @@ class CheckpointRepository(Protocol):
         ...
 
     async def of_step(
-        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, before: dt.datetime | None = None
+        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, moment: AsOf | None = None
     ) -> Page[StepCheckpoint]:
-        """The step's checkpoints newest first (``recorded_at`` descending, then id), those recorded at or before
-        ``before`` when given (``run_step_checkpoints_step_ix``)."""
+        """The step's checkpoints newest first (``recorded_at`` descending, then id); as of ``moment``, those
+        recorded by its journal position (``run_step_checkpoints_step_ix``, ADR 0036)."""
         ...
 
 
@@ -393,7 +395,14 @@ class IdentityGateway(Protocol):
     ) -> Mapping[uuid.UUID, MemberSummary]: ...
     async def agents(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Agent]: ...
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        """The teams a member belongs to (a responsible moves work to their own team, R54.4)."""
+        """The teams a member works in, as a lead or a member (a responsible moves work to their own team, R54.4);
+        a team where they only view is left out: a viewer never takes the team's work (ADR 0048)."""
+        ...
+
+    async def working_members(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, frozenset[uuid.UUID]]:
+        """Each team's leads and members in one read, without its viewers (a responsible's teammates)."""
         ...
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
@@ -570,6 +579,84 @@ class KnowledgeGateway(Protocol):
         kind_of_work: str | None,
     ) -> list[Mapping[str, Any]]:
         """At most three ``LessonRecall`` bodies for a hook answer, each at most once per session an hour (R29.3)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class PlanTakeFacts:
+    """What a take of a run step reads of the plan its run belongs to (work's plans, R56.1, R56.3)."""
+
+    human_id: str
+    owner_member_id: uuid.UUID | None
+    open_to_take: bool
+    superseded: bool
+
+
+class Addressed(Protocol):
+    @property
+    def member_id(self) -> uuid.UUID | None: ...
+
+
+class TakeRequest(Protocol):
+    """The inbox's take request as execution reads it: who asked (a person, or an agent), and its current decider."""
+
+    @property
+    def id(self) -> uuid.UUID: ...
+    @property
+    def from_member_id(self) -> uuid.UUID: ...
+    @property
+    def from_agent_id(self) -> uuid.UUID | None: ...
+    @property
+    def to(self) -> Addressed: ...
+
+
+class Availability(Protocol):
+    @property
+    def away(self) -> bool: ...
+    @property
+    def until(self) -> dt.date | None: ...
+
+
+class PersonAvailability(Protocol):
+    """Identity's ``WorkFacts`` as a take reads it: whether the person is away today, and until when."""
+
+    @property
+    def availability(self) -> Availability: ...
+
+
+class TakeGateway(Protocol):
+    """What ``takeStep`` reads and opens outside execution (R56): the plan of the step's run (work), the people's
+    availability and the organization's take limits (identity), and the step's take requests (inbox, D139)."""
+
+    async def plan_facts(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> PlanTakeFacts | None: ...
+    async def availability(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, PersonAvailability]: ...
+    async def work_limits(self, org_id: uuid.UUID) -> WorkLimits: ...
+    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[TakeRequest]:
+        """The unit's open take requests, oldest first."""
+        ...
+
+    async def open_takes_of(
+        self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
+    ) -> Sequence[uuid.UUID]:
+        """The open take requests one requester (a person, or one agent) has in a project (R56.7)."""
+        ...
+
+    async def open_take(
+        self,
+        principal: Principal,
+        *,
+        unit: str,
+        title: str,
+        project_id: uuid.UUID | None,
+        decider: Decider,
+        take_for: TakeFor,
+        note: str | None,
+    ) -> TakeRequest: ...
+    async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int: ...
+    async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[TakeRequest]) -> list[dict[str, Any]]:
+        """The contract's ``Request`` bodies of these take requests, in their order."""
         ...
 
 

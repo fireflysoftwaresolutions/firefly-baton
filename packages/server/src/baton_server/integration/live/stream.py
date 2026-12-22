@@ -20,10 +20,10 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from baton_protocol.canonical import format_time
-from baton_protocol.ids import PREFIXES, InvalidTypeIdError, decode, encode
+from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_server.journal.application.api import Entry
 from baton_server.shared.kernel.errors import RateLimited, Unavailable
-from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.ids import SUBJECT_PREFIXES, subject_typeid, uuid7
 from baton_server.shared.kernel.principal import OrgRole, Principal
 from baton_server.shared.persistence.live import LiveRow
 
@@ -36,15 +36,6 @@ KEEP_ALIVE_SECONDS = 15.0
 QUEUE_SIZE = 1000
 RIGHTS_TTL_SECONDS = 30.0
 REPLAY_BATCH = 500
-_SUBJECT_PREFIX = {
-    "claim": "clm", "session": "ses", "lane": "lan", "activity": "act", "run": "run", "step": "stp", "decision": "dec",
-    "message": "msg", "member": "mbr", "device": "dev", "token": "tok", "agent": "agt", "team": "team", "org": "org",
-    "project": "prj", "item": "itm", "plan": "pln", "handoff": "hof", "request": "req", "result": "res", "check": "chk",
-    "approval": "apr", "lesson": "lsn", "status_block": "sts", "session_log_line": "sll", "chain": "chn",
-    "delegation": "dlg", "binding": "bnd", "initiative": "ini", "comment": "cmt", "label": "lbl", "import": "imp",
-    "data_request": "dsr", "invitation": "inv", "runner_environment": "rne", "risk": "rsk", "contract": "icn",
-    "text": "txt",
-}  # fmt: skip
 # Facts that concern one member only (their tokens and devices) go to that member and the admins.
 _MEMBER_ONLY = ("token.", "device.", "delegation.")
 # Facts whose ``handoff`` member only the handoff's sender, receiver and admins may read (events.md).
@@ -61,13 +52,7 @@ class LiveSource(Protocol):
 
 
 def typeid_of(kind: str, value: str | None) -> str | None:
-    prefix = _SUBJECT_PREFIX.get(kind)
-    if value is None or prefix is None or prefix not in PREFIXES:
-        return value
-    try:
-        return encode(prefix, uuid.UUID(value))
-    except ValueError:
-        return value
+    return subject_typeid(kind, value)
 
 
 def typeids(payload: Any) -> Any:
@@ -76,9 +61,9 @@ def typeids(payload: Any) -> Any:
         converted: dict[str, Any] = {}
         for key, value in cast("Mapping[object, object]", payload).items():
             kind = str(key).removesuffix("s")
-            if isinstance(value, str) and kind in _SUBJECT_PREFIX:
+            if isinstance(value, str) and kind in SUBJECT_PREFIXES:
                 converted[str(key)] = typeid_of(kind, value)
-            elif isinstance(value, list) and kind in _SUBJECT_PREFIX:
+            elif isinstance(value, list) and kind in SUBJECT_PREFIXES:
                 items = cast("list[object]", value)
                 converted[str(key)] = [
                     typeid_of(kind, item) if isinstance(item, str) else typeids(item) for item in items

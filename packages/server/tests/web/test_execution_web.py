@@ -396,6 +396,42 @@ def test_a_step_changes_hands_through_assign_step_with_its_roles(client: PyFlyTe
     assert answer(lane, "assignStep", 422)["slug"] == "validation"
 
 
+def test_an_unassigned_step_is_taken_through_take_step_as_its_work_unit(client: PyFlyTestClient) -> None:
+    session = session_of(client)
+    run = run_of(client, session, {"name": "desk research"})
+    (step,) = run["steps"]
+    path = f"/v1/runs/{run['id']}/steps/{step['id']}:take"
+    taken = answer(client.post(path, headers=bearer("ben")), "takeStep", 200)
+    assert (taken["outcome"], taken["request"], taken["decider"], taken["passed_over"]) == ("taken", None, None, [])
+    unit = taken["unit"]
+    assert (unit["unit"], unit["kind"], unit["id"], unit["run"]) == (
+        f"step:{step['id']}",
+        "step",
+        step["id"],
+        run["id"],
+    )
+    assert unit["responsible"]["member"]["id"] == encode("mbr", member("ben"))
+    assert unit["accountable"]["id"] == encode("mbr", member("ana"))
+    malformed = client.post(path, json={"for": "team"}, headers=bearer("ben"))
+    assert answer(malformed, "takeStep", 422)["slug"] == "validation"
+    unknown = client.post(f"/v1/runs/{run['id']}/steps/{encode('stp', uuid.uuid4())}:take", headers=bearer("ben"))
+    assert answer(unknown, "takeStep", 404)["slug"] == "not-found"
+
+
+def test_a_step_a_live_session_runs_answers_work_in_progress_to_a_take(client: PyFlyTestClient) -> None:
+    session = session_of(client)
+    run = run_of(client, session, {"name": "desk research"})
+    (step,) = run["steps"]
+    started = client.post(
+        f"/v1/runs/{run['id']}/steps/{step['id']}/transitions", json={"event": "start"}, headers=bearer("ana")
+    )
+    assert started.status_code == 200, started.body
+    taken = client.post(f"/v1/runs/{run['id']}/steps/{step['id']}:take", json={"for": "self"}, headers=bearer("ben"))
+    problem = answer(taken, "takeStep", 409)
+    assert problem["slug"] == "work-in-progress"
+    assert problem["session"]["id"] == session
+
+
 def test_a_session_starts_and_moves_in_a_source_part_and_reads_with_it(client: PyFlyTestClient, world: Slice) -> None:
     survey = uuid.uuid5(uuid.NAMESPACE_URL, "source:survey")
     world.projects.sources[survey] = SourceRef(survey, "documents", "Market survey 2026", frozenset({PROJECT}))

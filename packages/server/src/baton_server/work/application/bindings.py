@@ -140,9 +140,20 @@ class ExecutionPlanRuns(PlanRuns):
         *,
         reason: TextField | None,
         distribution_id: uuid.UUID,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+        tell: bool = True,
     ) -> Assignment:
         return await self._execution.get().assign_step_for_distribution(
-            principal, run_id, step_id, responsible, reason=reason, distribution_id=distribution_id
+            principal,
+            run_id,
+            step_id,
+            responsible,
+            reason=reason,
+            distribution_id=distribution_id,
+            confirmed_tool=confirmed_tool,
+            session_is_own_chat=session_is_own_chat,
+            tell=tell,
         )
 
 

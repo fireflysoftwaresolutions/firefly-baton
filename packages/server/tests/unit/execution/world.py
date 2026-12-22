@@ -14,6 +14,7 @@ from baton_server.execution.application.sessions import (
     SessionStartRequest,
     StartedSession,
 )
+from baton_server.execution.application.takes import StepTakes
 from baton_server.execution.application.views import Representations
 from baton_server.identity.domain.organization import Organization
 from baton_server.identity.domain.tokens import TokenKind
@@ -39,6 +40,7 @@ from packages.server.tests.unit.execution.fakes import (
     SessionLog,
     Sessions,
     Statuses,
+    Takes,
 )
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
@@ -153,6 +155,13 @@ class World:
             self.clock,
             checkpoints=Checkpoints(self.state),
             step_runs=Runs(self.state),
+        )
+        self.takes = Takes()
+        self.step_takes = StepTakes(
+            self.runs,
+            StepAssignments(self.identity, self.projects, Sessions(self.state), Lanes(self.state)),
+            self.projects,
+            self.takes,
         )
         self.stops.playbooks = PlaybookSessionStops(_Given(self.playbooks))  # pyright: ignore[reportArgumentType]
         self.views = Representations(

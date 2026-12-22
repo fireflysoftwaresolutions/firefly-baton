@@ -9,10 +9,9 @@ first), else leaves it unassigned and says so (R45.2). Every method runs in its 
 
 from __future__ import annotations
 
-import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from pyfly.container import Provider, component, service
@@ -59,7 +58,7 @@ from baton_server.execution.domain.work import (
     StepState,
 )
 from baton_server.inbox.application.api import StepApprovalFacts, StepApprovalState
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.shared.kernel.assignment import Actor, HolderKind, may_work_on
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -208,7 +207,10 @@ class PlaybookRuns:
             project_id=start.project_id,
             mode=start.mode,
         )
-        unassigned = await self._route(principal, draft, procedure, steps, start.assignments)
+        # The routes are decided in the run's own session, which the caller just proved it owns: an agent that names
+        # its session instead of holding the session's token (as at /mcp) routes the steps of its own run (R28.12).
+        in_session = principal if principal.session_id == owner.id else replace(principal, session_id=owner.id)
+        unassigned = await self._route(in_session, draft, procedure, steps, start.assignments)
         calibration = await self._runs.calibration(
             principal, project_id=start.project_id, kind_of_work=procedure.name or None, estimate=None
         )
@@ -433,12 +435,12 @@ class PlaybookRuns:
         step_id: uuid.UUID,
         page: PageRequest,
         *,
-        before: dt.datetime | None = None,
+        moment: AsOf | None = None,
     ) -> Page[StepCheckpoint]:
-        """``listStepCheckpoints``: newest first, those recorded by ``before`` (an ``as_of``'s commit time)."""
+        """``listStepCheckpoints``: newest first; as of ``moment``, those recorded by its journal position."""
         run = await self._runs.run(principal, run_id)
         step = run.step(step_id)
-        return await self._require_checkpoints().of_step(principal.org_id, step.id, page, before=before)
+        return await self._require_checkpoints().of_step(principal.org_id, step.id, page, moment=moment)
 
     async def latest_checkpoints(
         self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]

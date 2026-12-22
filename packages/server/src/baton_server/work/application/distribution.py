@@ -448,9 +448,18 @@ class DistributionService:
             elif unit.step is not None and self._d.runs is not None:
                 holder = (await self._d.assignments.holders(principal.org_id, [spec]))[spec]
                 step_assignment = await self._d.runs.assign_step_for_distribution(
-                    principal, unit.step.run_id, unit.step.step_id, holder, reason=why, distribution_id=distribution
+                    principal,
+                    unit.step.run_id,
+                    unit.step.step_id,
+                    holder,
+                    reason=why,
+                    distribution_id=distribution,
+                    confirmed_tool=confirmed_tool,
+                    session_is_own_chat=session_is_own_chat,
+                    tell=False,
                 )
                 steps.append(unit.step.step_id)
+                told.append((encode("stp", unit.step.step_id), step_assignment))
                 warnings += list(step_assignment.warnings)
         payload = {
             "distribution": str(distribution),

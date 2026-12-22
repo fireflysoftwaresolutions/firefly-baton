@@ -44,8 +44,10 @@ from baton_server.shared.kernel.principal import (
     OrgRole,
     Principal,
     PrincipalKind,
+    RefusedCaller,
     Scope,
     Surface,
+    with_refused_caller,
 )
 from baton_server.shared.kernel.transactions import TransactionSettings, bind_transaction_settings
 
@@ -223,8 +225,11 @@ class Authenticator(CallerAuthenticator):
                 await self._revoke_compromised_family(token, now)
                 reused.append(token)
                 return _refused_principal(token)
-            token.refuse_unless_usable(now)
-            principal = await self._principal_for(token)
+            try:
+                token.refuse_unless_usable(now)
+                principal = await self._principal_for(token)
+            except (Unauthorized, Forbidden) as refused:
+                raise with_refused_caller(refused, refused_caller(token)) from None
             if token.last_used_at is None or now - token.last_used_at >= USE_RECORD_INTERVAL:
                 token.touch(now)
                 await self._tokens.record_use(token.org_id, token.id, now, token.expires_at)
@@ -233,7 +238,8 @@ class Authenticator(CallerAuthenticator):
 
         principal = await _in_unit(settings, finish)
         if reused:
-            raise Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
+            refused = Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
+            raise with_refused_caller(refused, refused_caller(reused[0]))
         return principal
 
     async def _principal_for(self, token: Token) -> Principal:
@@ -355,6 +361,11 @@ def _refused_principal(token: Token) -> Principal:
         trust=TrustLevel.SYSTEM,
         surface=Surface.LOCAL,
     )
+
+
+def refused_caller(token: Token) -> RefusedCaller:
+    """Whom a resolved but refused token names, for a refusal the journal must show (EC-15)."""
+    return RefusedCaller(token.org_id, token.subject_member_id, token.device_id)
 
 
 async def revoke_family(

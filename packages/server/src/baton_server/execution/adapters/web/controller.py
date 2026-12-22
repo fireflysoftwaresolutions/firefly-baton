@@ -54,6 +54,7 @@ from baton_server.execution.adapters.web.models import (
     StepsAddBody,
     StepTransitionBody,
     StepUpdateBody,
+    TakeRequestBody,
     WithdrawBody,
     WorkPlaceBody,
 )
@@ -89,6 +90,7 @@ from baton_server.execution.application.commands import (
     StartActivity,
     StartLane,
     StartRun,
+    TakeStep,
     TransitionActivity,
     TransitionStep,
     UpdateStep,
@@ -110,6 +112,7 @@ from baton_server.shared.web.representation import (
     body_id,
     body_ids,
     json_answer,
+    optional_body,
     path_id,
     query_bool,
     query_id,
@@ -542,6 +545,20 @@ class ExecutionController:
             path_id(step_id, "stp", "step"),
             role_change(body),
             base_version=based_on(if_match, body.base_version),
+        )
+        return await self._gateway.send(request, command, lambda result: Answer(result, 200))
+
+    @post_mapping("/runs/{run_id}/steps/{step_id}:take")
+    @pre_authorize(INBOX)
+    async def take_step(self, request: Request, run_id: PathVar[str], step_id: PathVar[str]) -> Response:
+        body = await optional_body(request, TakeRequestBody)
+        command = TakeStep(
+            current_principal(),
+            path_id(run_id, "run", "run"),
+            path_id(step_id, "stp", "step"),
+            for_person=body.for_ == "person",
+            note=body.note,
+            based_on=body.base_version,
         )
         return await self._gateway.send(request, command, lambda result: Answer(result, 200))
 

@@ -214,3 +214,17 @@ async def test_the_owner_in_person_moves_any_step_of_their_run() -> None:
     _, run_id, step_id = await run_of(world, Step(uuid.uuid4(), 0, "interviews", assignee_member_id=BEN))
     _, step = await world.runs.transition_step(device_principal(ANA), run_id, step_id, "start")
     assert step.state.value == "running"
+
+
+async def test_teammates_are_read_once_for_every_person_a_change_names() -> None:
+    world = World()
+    team = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-000000007ea0")
+    world.identity.teams[team] = {ANA, BEN, CARLA}
+    owner, run_id, step_id = await run_of(world)
+    change = RoleChange(
+        responsible=AssigneeSpec(member_id=BEN),
+        consulted_add=(AssigneeSpec(member_id=CARLA),),
+        informed_add=(AssigneeSpec(member_id=ANA),),
+    )
+    await world.runs.assign_step(owner, run_id, step_id, change, base_version=None)
+    assert world.identity.team_reads == [[team]]

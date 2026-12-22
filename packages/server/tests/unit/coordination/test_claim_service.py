@@ -5,6 +5,7 @@ import uuid
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_server.coordination.application.claims import ClaimService, ClaimSpec, HeldToken
 from baton_server.coordination.domain.claims import ClaimState, Holder, Mode, ResourceKind
 from baton_server.coordination.domain.events import HolderNotice, ItemLockExpired
@@ -246,6 +247,31 @@ async def test_a_handoff_carries_then_transfers_with_a_new_token() -> None:
     assert accepted.accepting_session_id == ANA.session_id
     assert (new.fencing_token or 0) > (held.claim.fencing_token or 0)
     assert "claim.transferred" in world.types()
+
+
+async def test_renewing_a_transferred_claim_names_its_successor_by_its_claim_id() -> None:
+    world = World()
+    held = await world.claim(BEN, "src/**")
+    handoff = uuid.uuid4()
+    await world.service.carry(BEN, [held.claim.id], handoff, START + dt.timedelta(hours=24))
+    world.store.add_session(ANA, "claude_code")
+    accepted = await world.service.accept(
+        ORG,
+        [held.claim.id],
+        handoff,
+        member_id=ANA.member_id or uuid.uuid4(),
+        project_id=PROJECT,
+        calling_session_id=ANA.session_id,
+        named_session_id=None,
+        sender_session_id=BEN.session_id,
+        attribution=ANA.attribution(),
+    )
+    (new,) = accepted.claims
+    with pytest.raises(Conflict) as refused:
+        await world.service.renew(BEN, held.claim.id, held.claim.fencing_token or 0)
+    assert refused.value.slug == "claim-no-longer-held"
+    assert refused.value.context["successor_claim"] == encode("clm", new.id)
+    assert refused.value.context["claim_state"] == "transferred"
 
 
 async def test_a_claim_carried_by_one_handoff_cannot_be_carried_by_another() -> None:

@@ -8,9 +8,13 @@ import uuid
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Journal
+from baton_server.shared.kernel.assignment import Assignment, Holder, UnitKind, Via
 from baton_server.shared.kernel.errors import PersonRequired, StaleVersion, ValidationFailed
+from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.assignments import AssigneeSpec
 from baton_server.work.application.distribution import (
     PEOPLE_CHANGED,
@@ -20,9 +24,10 @@ from baton_server.work.application.distribution import (
     UnitInput,
     differences,
 )
+from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.services import ItemUpdate, TransitionInput
 from packages.server.tests.unit.work.fakes import MemoryPositions
-from packages.server.tests.unit.work.test_plan_work import WHY, Plans
+from packages.server.tests.unit.work.test_plan_work import WHY, Plans, _PlanRuns, _Step
 from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN_PROJECT, Harness, principal
 
 DANA = CARL_IN_PROJECT
@@ -168,6 +173,88 @@ async def test_an_apply_tells_each_person_once_with_the_units_they_got_or_lost(d
     assert sorted(dist.harness.inbox.summaries[told:]) == [
         ((BEN,), "assignment", f"{plan} distributed by Ana, you got {first}, {second}, {third}: {STAFFING}"),
         ((DANA,), "assignment", f"{plan} distributed by Ana, you lost {third}: {STAFFING}"),
+    ]
+
+
+class _StepRuns(_PlanRuns):
+    """The plan's runs with their steps, recording each step a distribution assigns and how it asked."""
+
+    def __init__(self, *steps: _Step) -> None:
+        super().__init__(*steps)
+        self.applied: list[tuple[uuid.UUID, Holder | None, bool]] = []
+
+    async def assign_step_for_distribution(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        responsible: Holder | None,
+        *,
+        reason: TextField | None,
+        distribution_id: uuid.UUID,
+        confirmed_tool: bool = False,
+        session_is_own_chat: bool = False,
+        tell: bool = True,
+    ) -> Assignment:
+        self.applied.append((step_id, responsible, tell))
+        return Assignment(UnitKind.STEP, Via.DISTRIBUTION, responsible, None, frozenset(), frozenset(), None, None)
+
+
+def with_steps(dist: Distribution, runs: _StepRuns) -> DistributionService:
+    """The distribution service over a plan whose runs have ``runs``' steps."""
+    harness = dist.harness
+    work = PlanWorkService(
+        PlanWorkDeps(
+            plans=harness.plans,
+            items=harness.items,
+            work=harness.service,
+            plan_service=dist.plans.service,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            runs=runs,
+            load=harness.load,
+            inbox=harness.inbox,
+        )
+    )
+    return DistributionService(
+        DistributionDeps(
+            plans=dist.plans.service,
+            plan_work=work,
+            work=harness.service,
+            items=harness.items,
+            assignments=harness.assignments,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            journal=Journal(harness.memory, harness.clock, positions=MemoryPositions(head=7)),
+            runs=runs,
+            load=harness.load,
+        )
+    )
+
+
+async def test_an_apply_lists_a_step_in_the_persons_one_entry_and_the_step_sends_no_notice_of_its_own(
+    dist: Distribution,
+) -> None:
+    plan, _ = await dist.plan_with()
+    step_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a041")
+    run_id = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a001")
+    runs = _StepRuns(_Step(run_id, None, step_id, 1, "Price the fee model", project_id=dist.harness.project))
+    service = with_steps(dist, runs)
+    preview = await service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    unit = f"step:{encode('stp', step_id)}"
+    told = len(dist.harness.inbox.summaries)
+    await service.apply(
+        principal(ANA),
+        plan,
+        by=("load",),
+        reassign_not_started=False,
+        inputs_sha256=preview.inputs_sha256,
+        changes=[(unit, AssigneeSpec(member_id=BEN))],
+        reason=STAFFING,
+    )
+    assert runs.applied == [(step_id, Holder.person(BEN), False)]
+    assert dist.harness.inbox.summaries[told:] == [
+        ((BEN,), "assignment", f"{plan} distributed by Ana, you got {encode('stp', step_id)}: {STAFFING}"),
     ]
 
 

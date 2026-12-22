@@ -21,11 +21,14 @@ from baton_cli.hook.buffer import BufferedEvent
 from baton_cli.hook.transport import Response
 from baton_cli.replay import _adopt_sessions, build_batch
 from baton_protocol.ids import decode, encode
+from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.claims import ClaimSpec
 from baton_server.coordination.domain.claims import Mode, ResourceKind
 from baton_server.coordination.domain.policy import CoordinationPolicy, Enforcement
 from baton_server.execution.application.ports import SourceRef
 from baton_server.execution.domain.sessions import SessionState
+from baton_server.shared.kernel.errors import Unauthorized
+from baton_server.shared.kernel.principal import CallerAuthenticator, Principal, RefusedCaller, with_refused_caller
 from packages.server.tests.unit.coordination.builders import SOURCE
 from packages.server.tests.unit.execution.slices import (
     EXECUTION_BEANS,
@@ -35,7 +38,7 @@ from packages.server.tests.unit.execution.slices import (
     Slice,
     device_caller,
 )
-from packages.server.tests.web.support import answer, bearer, web_client
+from packages.server.tests.web.support import TokenCallers, answer, bearer, web_client
 
 FIXTURES = Path(__file__).resolve().parents[3] / "cli" / "tests" / "fixtures" / "hosts" / "claude-code-2.1.353"
 CALLERS = {"ana": device_caller("ana"), "ben": device_caller("ben")}
@@ -241,6 +244,42 @@ def test_a_replay_from_another_installation_is_refused_and_journaled(client: PyF
     refused = client.post("/v1/replay", json=batch, headers=bearer("ana"))
     assert answer(refused, "replaySession", 403)["slug"] == "forbidden"
     assert "access.refused" in world.types()
+
+
+class LostDeviceCallers(TokenCallers):
+    """The test's callers, plus a lost device's token that still resolves to its device but is refused."""
+
+    def __init__(self, lost: Principal) -> None:
+        super().__init__(CALLERS)
+        self._lost = lost
+
+    async def authenticate_bearer(self, presented: str, request_id: str) -> Principal:
+        if presented == "lost":
+            refused = Unauthorized("The token was revoked.", slug=ProblemType.TOKEN_REVOKED)
+            caller = RefusedCaller(self._lost.org_id, self._lost.member_id, self._lost.device_id)
+            raise with_refused_caller(refused, caller)
+        return await super().authenticate_bearer(presented, request_id)
+
+
+async def test_a_lost_devices_replay_is_refused_at_sign_in_and_journaled_with_its_device(world: Slice) -> None:
+    lost = CALLERS["ben"]
+    overrides = {**world.overrides(), CallerAuthenticator: LostDeviceCallers(lost)}
+    async with web_client(*EXECUTION_BEANS, *HOOK_BEANS, callers=CALLERS, overrides=overrides) as client:
+        batch = {"install_id_hash": INSTALL, "sessions": []}
+        refused = client.post("/v1/replay", json=batch, headers=bearer("lost"))
+        assert answer(refused, "replaySession", 401)["slug"] == "token-revoked"
+        other = client.post("/v1/sessions", json=fixture_event("SessionStart"), headers=bearer("lost"))
+        assert other.status_code == 401
+        unknown = client.post("/v1/replay", json=batch, headers=bearer("stolen"))
+        assert unknown.status_code == 401
+    chains = world.journal_store.entries_by_chain.values()
+    entries = [entry for chain in chains for entry in chain if entry.type == "access.refused"]
+    assert len(entries) == 1, "only the lost device's replay is journaled, once"
+    (entry,) = entries
+    assert (entry.subject_type, entry.subject_id) == ("device", str(lost.device_id))
+    assert entry.payload["operation"] == "replaySession"
+    assert (entry.payload["reason"], entry.payload["target_type"]) == ("forbidden", "device")
+    assert (entry.attribution.member_id, entry.attribution.device_id) == (lost.member_id, lost.device_id)
 
 
 def test_the_heartbeat_answers_the_lease_and_the_waiting_notices(client: PyFlyTestClient, world: Slice) -> None:

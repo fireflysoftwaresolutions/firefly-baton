@@ -21,6 +21,7 @@ from baton_server.journal.application.ports import ChainSummary, TextStore, Text
 from baton_server.journal.domain.entries import MAX_TEXT_LENGTH, Entry
 from baton_server.journal.domain.verification import Checkpoint, VerificationResult
 from baton_server.shared.kernel.events import ChainKind
+from baton_server.shared.kernel.ids import subject_typeid
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.references import ReferenceBook, References
 from baton_server.shared.kernel.text import frame
@@ -95,7 +96,7 @@ def entry_body(entry: Entry, book: ReferenceBook, texts: Mapping[uuid.UUID, Text
         "type": entry.type,
         "type_version": entry.type_version,
         "recorded_at": format_time(entry.recorded_at),
-        "subject": {"type": entry.subject_type, "id": entry.subject_id},
+        "subject": {"type": entry.subject_type, "id": subject_typeid(entry.subject_type, entry.subject_id)},
         "project": _id("prj", entry.project_id),
         "attribution": book.attribution(entry.attribution, entry.recorded_at),
         "payload": dict(entry.payload),

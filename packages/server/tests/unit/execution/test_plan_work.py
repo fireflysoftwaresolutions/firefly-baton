@@ -3,6 +3,7 @@ with their roles, moving runs into or out of a plan, the runs in flight that kee
 distribution's step assignment through the one assignment rule, and each person's open steps for the hand-over
 preview."""
 
+import dataclasses
 import uuid
 from collections.abc import Iterator
 
@@ -10,9 +11,10 @@ import pytest
 
 from baton_server.execution.domain.work import ProgressRun, RunState, Step, StepState
 from baton_server.shared.kernel.assignment import Holder, Via
-from baton_server.shared.kernel.attribution import Attribution
+from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.errors import NotFound
 from baton_server.shared.kernel.events import TextField
+from baton_server.shared.kernel.principal import Surface
 from packages.server.tests.unit.execution.world import ANA, BEN, ORG, PROJECT, World, device_principal
 from packages.server.tests.unit.shared.clock import START
 from packages.server.tests.unit.shared.transactions import MemoryTransactionManager, memory_transactions
@@ -126,6 +128,72 @@ async def test_a_distribution_assigns_a_step_through_the_rule_and_names_itself_i
     entries = [e for chain in world.journal_store.entries_by_chain.values() for e in chain]
     (entry,) = [e for e in entries if e.type == "step.assigned"]
     assert (entry.payload["via"], entry.payload["distribution"]) == (Via.DISTRIBUTION.value, str(DISTRIBUTION))
+
+
+async def test_a_distribution_reassigns_a_held_step_with_the_applys_reason() -> None:
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben", CARLA: "Carla"})
+    held = step(1, StepState.PENDING, CARLA)
+    run = run_in(world, held)
+    reason = TextField("reason", "Ben has the capacity")
+
+    assignment = await world.api.assign_step_for_distribution(
+        device_principal(), run.id, held.id, Holder.person(BEN), reason=reason, distribution_id=DISTRIBUTION
+    )
+
+    assert (assignment.previous_responsible, assignment.responsible) == (Holder.person(CARLA), Holder.person(BEN))
+    entries = [e for chain in world.journal_store.entries_by_chain.values() for e in chain]
+    (entry,) = [e for e in entries if e.type == "step.assigned"]
+    assert entry.payload["from_member"] == str(CARLA)
+
+
+async def test_a_distribution_the_person_confirmed_from_their_own_chat_assigns_a_step() -> None:
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben"})
+    target = step(1)
+    run = run_in(world, target)
+    chat = dataclasses.replace(
+        device_principal(),
+        agent_id=uuid.uuid4(),
+        token_kind="oauth",  # noqa: S106 - the chat connector's token kind, not a secret
+        surface=Surface.CLAUDE_CONNECTORS,
+        trust=TrustLevel.MCP_CONNECTOR,
+    )
+    reason = TextField("reason", "Ben has the capacity")
+
+    assignment = await world.api.assign_step_for_distribution(
+        chat,
+        run.id,
+        target.id,
+        Holder.person(BEN),
+        reason=reason,
+        distribution_id=DISTRIBUTION,
+        confirmed_tool=True,
+        session_is_own_chat=True,
+    )
+
+    assert assignment.responsible == Holder.person(BEN)
+
+
+async def test_a_distribution_that_tells_once_sends_no_notice_per_step() -> None:
+    world = World()
+    world.identity.names.update({ANA: "Ana", BEN: "Ben"})
+    target = step(1)
+    run = run_in(world, target)
+    reason = TextField("reason", "Ben has the capacity")
+
+    await world.api.assign_step_for_distribution(
+        device_principal(),
+        run.id,
+        target.id,
+        Holder.person(BEN),
+        reason=reason,
+        distribution_id=DISTRIBUTION,
+        tell=False,
+    )
+
+    assert world.state.runs[run.id].step(target.id).assignee_member_id == BEN
+    assert [member for member, *_ in world.inbox.told] == []
 
 
 async def test_open_steps_per_person_cover_only_the_projects_asked_for() -> None:

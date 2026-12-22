@@ -16,7 +16,13 @@ from dataclasses import dataclass
 from pyfly.container import service
 
 from baton_protocol.ids import encode
-from baton_server.execution.application.ports import IdentityGateway, LaneRepository, ProjectResolver, SessionRepository
+from baton_server.execution.application.ports import (
+    IdentityGateway,
+    LaneRepository,
+    PlanTakeFacts,
+    ProjectResolver,
+    SessionRepository,
+)
 from baton_server.execution.application.views import session_ref
 from baton_server.execution.domain.work import ProgressRun, Step, StepState
 from baton_server.identity.application.api import MemberStatus
@@ -91,12 +97,14 @@ class StepAssignments:
         *,
         confirmed_tool: bool = False,
         session_is_own_chat: bool = False,
+        plan: PlanTakeFacts | None = None,
     ) -> Assignment:
-        """The step's roles after ``change`` by ``principal``, or the rule's refusal."""
+        """The step's roles after ``change`` by ``principal``, or the rule's refusal; ``plan`` is the run's plan when
+        the change is a take, which reads its owner and whether it is open to take (R56.1)."""
         actor = await self.actor(
             principal, run.project_id, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat
         )
-        unit = await self.unit(principal.org_id, run, step)
+        unit = await self.unit(principal.org_id, run, step, plan=plan)
         resolved = await self.change(principal, run.project_id, change, actor=actor)
         return decide(actor, unit, resolved)
 
@@ -134,9 +142,11 @@ class StepAssignments:
             session_is_own_chat=session_is_own_chat,
         )
 
-    async def unit(self, org_id: uuid.UUID, run: ProgressRun, step: Step) -> Unit:
+    async def unit(self, org_id: uuid.UUID, run: ProgressRun, step: Step, *, plan: PlanTakeFacts | None = None) -> Unit:
         """A step a live session runs is work in progress (R54.7): the session it was started in, else the run's,
-        while the step runs. A playbook step that names a capability is given only to an agent with it (R46.2)."""
+        while the step runs. A playbook step that names a capability is given only to an agent with it (R46.2).
+        An unassigned open step may be taken at once in a run of no plan or of a plan open to take, as items are
+        (R56.1); ``plan`` names the run's plan and its owner when the caller read them."""
         running = None
         if step.state is StepState.RUNNING:
             runner = step.session_id or run.session_id
@@ -154,6 +164,10 @@ class StepAssignments:
             consulted=step.consulted,
             informed=step.informed,
             capability=step.performer.capability if step.performer is not None else None,
+            plan_owner=plan.owner_member_id if plan is not None else None,
+            takeable=step.responsible is None
+            and not step.state.closed
+            and (run.plan_id is None or (plan is not None and plan.open_to_take and not plan.superseded)),
             run_owner=run.owner_member_id,
             run_session=run.session_id,
             running_session=running.id if running is not None else None,
@@ -272,8 +286,6 @@ class StepAssignments:
     async def _teammates(self, org_id: uuid.UUID, actor: Actor, people: Collection[uuid.UUID]) -> frozenset[uuid.UUID]:
         if not actor.team_ids or not people:
             return frozenset()
-        mates: set[uuid.UUID] = set()
-        for person in people:
-            if person != actor.member_id and actor.team_ids & set(await self._identity.teams_of(org_id, person)):
-                mates.add(person)
-        return frozenset(mates)
+        working = await self._identity.working_members(org_id, actor.team_ids)
+        members = {member for team in working.values() for member in team}
+        return frozenset(person for person in people if person != actor.member_id and person in members)

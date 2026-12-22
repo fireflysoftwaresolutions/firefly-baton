@@ -1,6 +1,7 @@
 """The live stream: CloudEvents of journal entries, visibility per event and per reader, stream limits, closing on
 revocation, ordered replay with reload, and the frames a stream sends (ADR 0007, C-BE-17, C-BE-18, R10.2)."""
 
+import asyncio
 import datetime as dt
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -275,14 +276,25 @@ async def test_reconnect_replays_later_events_in_order_and_reloads_when_too_old(
     assert too_old == ["reload"]
 
 
+async def test_a_quiet_stream_opens_with_a_comment_at_once_so_its_headers_reach_the_reader() -> None:
+    streams = hub()
+    subscriber = streams.open(reader(), StreamFilter())
+    frames = events(streams, subscriber, None, keep_alive=3600)
+    first = await asyncio.wait_for(anext(frames), timeout=1)
+    assert first == ": keep-alive\n\n"
+    subscriber.queue.put_nowait(None)
+    with pytest.raises(StopAsyncIteration):
+        await anext(frames)
+
+
 async def test_a_stream_sends_the_replay_then_live_events_once_each_and_keep_alives() -> None:
     rows = [row(n, f"project:{PROJECT}") for n in (10, 11, 12)]
     streams = hub(*rows)
     subscriber = streams.open(reader(), StreamFilter())
     subscriber.queue.put_nowait((rows[2], rows[2].event))
     frames = events(streams, subscriber, 10, keep_alive=0.01)
-    sent = [await anext(frames) for _ in range(3)]
-    assert [frame.split("\n", 1)[0] for frame in sent] == ["id: 11", "id: 12", ": keep-alive"]
+    sent = [await anext(frames) for _ in range(4)]
+    assert [frame.split("\n", 1)[0] for frame in sent] == [": keep-alive", "id: 11", "id: 12", ": keep-alive"]
     subscriber.queue.put_nowait(None)
     with pytest.raises(StopAsyncIteration):
         await anext(frames)

@@ -210,7 +210,8 @@ def test_an_organization_without_an_active_membership_is_refused_and_the_choice_
     refused = answer(_choose(chooser, pending, "northwind"), "chooseSignInOrganization", 403)
     assert refused["type"].endswith("/membership-inactive")
     assert chooser.world.state.console == {}
-    answer(_choose(chooser, pending, "nowhere-inc"), "chooseSignInOrganization", 404)
+    unknown = answer(_choose(chooser, pending, "nowhere-inc"), "chooseSignInOrganization", 403)
+    assert {**unknown, "instance": None} == {**refused, "instance": None}, "an unknown slug reads as a refused one"
     answer(_choose(chooser, pending, "acme"), "chooseSignInOrganization", 200)
     (session,) = chooser.world.state.console.values()
     assert session.org_id == ORG
