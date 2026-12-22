@@ -1,34 +1,57 @@
-"""Runs and their steps (contracts/mcp.md: ``baton_run``, ``baton_step``).
+"""Runs and their steps (contracts/mcp.md: ``baton_playbook_start``, ``baton_run``, ``baton_step``).
 
-``baton_run`` sends ``getRun``: the run with its playbook version and every step's state, what it still needs, its
-evidence, approvals and last checkpoint. ``baton_step`` sends ``transitionStep`` for ``start`` (entry criteria),
-``close`` (exit criteria, with its glyph, text and results), ``block`` and ``skip`` (with the reason in ``text``), on
-the step's ``base_version`` when given (R49.3, R49.4). A step is any part of the work: a literature search, a draft
-section, a data cleaning pass or a code change.
+``baton_playbook_start`` sends ``startPlaybookRun`` in the caller's session of the project (a ``prj_`` id or a project
+key): the run pinned to one playbook version, each step routed to the member or agent named in ``assignments``
+(``mbr_`` or ``agt_`` ids, decoded as the REST body's), else by capability (R45.2, R46.3). ``baton_run`` sends
+``getRun``: the run with its playbook version and every step's state, what it still needs, its evidence, approvals
+and last checkpoint. ``baton_step`` sends ``transitionStep`` for ``start`` (entry criteria), ``close`` (exit
+criteria, with its glyph, text, results and named ``outcome``), ``block`` and ``skip`` (with the reason in ``text``),
+on the step's ``base_version`` when given (R49.3, R49.4); ``checkpoint`` sends ``postCheckpoint`` with ``text`` as the
+resume note and answers the step with that checkpoint as its last; ``resume`` sends ``resumeStep`` in the caller's
+session (R52.7, R52.8). A step is any part of the work: a literature search, a draft section, a data cleaning pass or
+a code change.
 
-``checkpoint`` and ``resume`` answer 422 ``validation`` at ``/action`` until execution serves ``postCheckpoint`` and
-``resumeStep``, and a named ``outcome`` answers 422 at ``/outcome`` until ``transitionStep`` records it: an argument
-the server cannot act on is refused, never dropped.
+An argument the action cannot record (a glyph on a checkpoint, a text on a resume) is refused at its pointer, never
+dropped. Text a person or agent wrote (a checkpoint's note, a playbook's criterion) reaches the model framed.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from typing import Any, cast
 
 from pyfly.container import component
 
-from baton_server.execution.application.commands import GetRun, TransitionStep
+from baton_protocol.ids import encode
+from baton_server.execution.adapters.web.models import PlaybookStartBody
+from baton_server.execution.adapters.web.playbooks import playbook_start
+from baton_server.execution.application.commands import (
+    GetRun,
+    PostCheckpoint,
+    ResumeStep,
+    StartPlaybookRun,
+    TransitionStep,
+)
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet
 from baton_server.integration.mcp.text import Lines, member_name, name, quoted
 from baton_server.integration.mcp.tools.kit import ToolKit, position_meta
-from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.integration.mcp.tools.projects import required_project
+from baton_server.integration.mcp.tools.support import model, present
+from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 
 TRANSITIONS = {"start": "start", "close": "close", "block": "block", "skip": "skip"}
-NOT_SERVED = ("checkpoint", "resume")
 REASONED = ("block", "skip")  # their text is the transition's reason; a close's is its evidence
+# The arguments each action cannot record: given, they answer 422 at their pointer.
+UNRECORDED = {
+    "checkpoint": ("glyph", "outcome", "results", "base_version"),
+    "resume": ("text", "glyph", "outcome", "results"),
+}
+PLAYBOOK = {"display_name": "the playbook"}
+APPROVAL = "approval"
+CRITERION = "criterion"
 
 
 def assignee_name(step: Mapping[str, Any]) -> str:
@@ -63,16 +86,55 @@ def run_text(run: Mapping[str, Any], budget: int) -> str:
     lines = Lines(budget).add(
         f"Run {name(run.get('id'))} ({name(run.get('state'))}{playbook}): {len(steps)} steps, "
         f"{name(run.get('decisions_waiting') or 0)} decisions waiting, "
-        f"{name(run.get('approvals_missing') or 0)} approvals missing."
+        f"{len(cast('list[Any]', run.get('approvals_missing') or []))} approvals missing."
     )
     if run.get("goal"):
         lines.add(f"Goal: {quoted(run['goal'], 400)}")
+    unassigned = cast("list[Any]", run.get("unassigned_steps") or [])
+    if unassigned:
+        lines.add(f"No one with the capability could take: {', '.join(name(key, 60) for key in unassigned)}.")
     lines.extend(step_line(step) for step in steps)
     return lines.text()
 
 
-def step_text(step: Mapping[str, Any]) -> str:
-    return Lines(1500).add(f"Step {step_line(step).removeprefix('- ')}.").text()
+def need_label(need: Mapping[str, Any]) -> str:
+    """One thing a step still needs; a criterion's text is the playbook author's, so it is framed."""
+    kind = name(need.get("type"), 40)
+    if need.get("type") == CRITERION:
+        return f"{kind} {quoted(need.get('detail'), 300, author=PLAYBOOK)}"
+    return f"{kind} ({name(need.get('detail'), 200)})"
+
+
+def waits_for_approvals(step: Mapping[str, Any]) -> bool:
+    """A close that kept the step running because only its approvals are missing: the requests are open."""
+    needs = cast("list[Mapping[str, Any]]", step.get("needs") or [])
+    return step.get("state") == "running" and bool(needs) and all(need.get("type") == APPROVAL for need in needs)
+
+
+def step_text(step: Mapping[str, Any], *, closing: bool = False) -> str:
+    lines = Lines(1500).add(f"Step {step_line(step).removeprefix('- ')}.")
+    needs = cast("list[Mapping[str, Any]]", step.get("needs") or [])
+    if needs:
+        lines.add("Needs: " + "; ".join(need_label(need) for need in needs) + ".")
+    if closing and waits_for_approvals(step):
+        lines.add("Approval requests are open to the members who may approve it; their approval closes it.")
+    checkpoint = step.get("last_checkpoint")
+    if isinstance(checkpoint, Mapping):
+        last = cast("Mapping[str, Any]", checkpoint)
+        if last.get("note"):
+            lines.add(f"Last checkpoint: {quoted(last['note'], 400)}")
+        else:
+            lines.add(f"Last checkpoint: {name(last.get('cause'), 40)} at {name(last.get('recorded_at'), 40)}.")
+    return lines.text()
+
+
+def refuse_unrecorded(call: ToolCall, action: str) -> None:
+    given = [key for key in UNRECORDED.get(action, ()) if call.get(key) is not None]
+    if given:
+        raise ValidationFailed(
+            f"A {action} does not record {', '.join(given)}; leave {'them' if len(given) > 1 else 'it'} out.",
+            errors=[(f"/{key}", f"not recorded by a {action}") for key in given],
+        )
 
 
 @component
@@ -81,36 +143,76 @@ class RunTools(ToolSet):
         self._kit = kit
 
     def tools(self) -> Mapping[str, ToolFunction]:
-        return {"baton_run": self.run, "baton_step": self.step}
+        return {"baton_playbook_start": self.playbook_start, "baton_run": self.run, "baton_step": self.step}
+
+    async def playbook_start(self, call: ToolCall) -> ToolAnswer:
+        project_id = await required_project(self._kit, call)
+        session_id = await self._kit.session(call, project_id=project_id)
+        values = present(
+            {
+                "project": encode("prj", project_id),
+                "session": encode("ses", session_id),
+                "version": call.get("version"),
+                "item": call.get("item"),
+                "title": call.get("title"),
+                "inputs": call.get("inputs"),
+                "assignments": call.get("assignments"),
+                "skip": call.get("skip"),
+            }
+        )
+        body = model(PlaybookStartBody, values)
+        start = playbook_start(str(call.get("namespace") or "baton"), str(call.get("name")), body)
+        run = await self._kit.send(call, StartPlaybookRun(call.principal, start))
+        return ToolAnswer(run, run_text(run, call.spec.text_budget), position_meta())
 
     async def run(self, call: ToolCall) -> ToolAnswer:
         run = await self._kit.ask(GetRun(call.principal, call.required_id("run", "run")))
         return ToolAnswer(run, run_text(run, call.spec.text_budget), position_meta())
 
     async def step(self, call: ToolCall) -> ToolAnswer:
-        await self._kit.session(call)
         action = str(call.get("action"))
-        if action in NOT_SERVED:
-            raise ValidationFailed(
-                f"{action} is not served yet; start, close, block or skip the step.", errors=[("/action", "not served")]
-            )
-        if call.get("outcome") is not None:
-            raise ValidationFailed(
-                "A step's named outcome is not recorded yet; close it with its glyph and text.",
-                errors=[("/outcome", "not recorded")],
-            )
+        refuse_unrecorded(call, action)
         text = call.text("text")
-        reasoned = action in REASONED
-        command = TransitionStep(
-            call.principal,
-            call.required_id("run", "run"),
-            call.required_id("step", "stp"),
-            TRANSITIONS[action],
-            glyph=call.text("glyph"),
-            text=None if reasoned else text,
-            results=call.ids("results", "res"),
-            reason=text if reasoned else None,
-            base_version=call.get("base_version"),
+        if action == "checkpoint" and text is None:
+            raise ValidationFailed(
+                "A checkpoint records its resume note: say in text where the work stands and what comes next.",
+                errors=[("/text", "required")],
+            )
+        session_id = await self._kit.session(call)
+        run_id, step_id = call.required_id("run", "run"), call.required_id("step", "stp")
+        step: Mapping[str, Any]
+        if action == "checkpoint":
+            assert text is not None  # noqa: S101 - refused above
+            await self._kit.send(call, PostCheckpoint(call.principal, run_id, step_id, text, session_id=session_id))
+            step = await self._step_of(call, run_id, step_id)
+        elif action == "resume":
+            command = ResumeStep(call.principal, run_id, step_id, session_id, base_version=call.get("base_version"))
+            step = await self._kit.send(call, command)
+        else:
+            reasoned = action in REASONED
+            transition = TransitionStep(
+                call.principal,
+                run_id,
+                step_id,
+                TRANSITIONS[action],
+                glyph=call.text("glyph"),
+                text=None if reasoned else text,
+                results=call.ids("results", "res"),
+                reason=text if reasoned else None,
+                base_version=call.get("base_version"),
+                outcome=call.text("outcome"),
+            )
+            step = await self._kit.send(call, transition)
+        return ToolAnswer(step, step_text(step, closing=action == "close"), position_meta())
+
+    async def _step_of(self, call: ToolCall, run_id: uuid.UUID, step_id: uuid.UUID) -> Mapping[str, Any]:
+        """The step as the run reads now, with the checkpoint just posted as its last."""
+        run = cast("Mapping[str, Any]", await self._kit.ask(GetRun(call.principal, run_id)))
+        wanted = encode("stp", step_id)
+        found = next(
+            (step for step in cast("list[Mapping[str, Any]]", run.get("steps") or []) if step.get("id") == wanted),
+            None,
         )
-        step = await self._kit.send(call, command)
-        return ToolAnswer(step, step_text(step), position_meta())
+        if found is None:
+            raise NotFound("step")
+        return found

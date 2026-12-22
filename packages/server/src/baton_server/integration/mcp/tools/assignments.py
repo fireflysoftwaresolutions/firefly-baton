@@ -286,16 +286,25 @@ class AssignmentTools(ToolSet):
 
             result = await as_person_or_agent(own_chat, assign_item)
         else:
-            # A step's change is the agent's own until assignStep carries the host's confirmation: from the person's
-            # chat a change only the person may make answers person-required (it fails closed, never as the person).
             step_body = model(AssignmentChangeBody, change, "/change")
             step_id = body_id(ref, "stp", "/unit")
             assert step_id is not None  # noqa: S101 - the input schema's pattern requires the id
             run_id = await self._run_of(call, step_id)
-            command = AssignStep(
-                call.principal, run_id, step_id, step_role_change(step_body), base_version=step_body.base_version
-            )
-            result = await as_person_or_agent(False, lambda _: self._kit.send(call, command))
+            step_roles = step_role_change(step_body)
+
+            async def assign_step(confirmed: bool) -> dict[str, Any]:
+                command = AssignStep(
+                    call.principal,
+                    run_id,
+                    step_id,
+                    step_roles,
+                    base_version=step_body.base_version,
+                    confirmed_tool=confirmed,
+                    session_is_own_chat=confirmed,
+                )
+                return await self._kit.send(call, command)
+
+            result = await as_person_or_agent(own_chat, assign_step)
         return ToolAnswer(result, assignment_text(result), position_meta())
 
     async def _run_of(self, call: ToolCall, step_id: uuid.UUID) -> uuid.UUID:

@@ -15,8 +15,9 @@ from typing import Any
 
 import pytest
 
+from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
-from baton_server.execution.application.commands import GetSession
+from baton_server.execution.application.commands import AssignStep, GetSession, ListRuns
 from baton_server.inbox.application.commands import AnswerRequest, DeclineRequest, GetRequest
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.catalog import Catalog
@@ -32,6 +33,8 @@ SESSION = uuid.UUID("0193e1c0-0000-7000-8000-0000000000aa")
 REQUEST = "req_01jfb0q4z6x8n2m4k6h8g0f2d4"
 BEN = "mbr_01jfb0q4z6x8n2m4k6h8g0f2d5"
 ITEM = "RS-ihu5cyodam75"
+RUN = "run_01jfb0q4z6x8n2m4k6h8g0f2d6"
+STEP = "stp_01jfb0q4z6x8n2m4k6h8g0f2d7"
 PLAN = "P-ii8hy6i0cnzb"
 OAUTH = "oauth"
 
@@ -53,6 +56,8 @@ class Kit:
     async def ask(self, query: Any) -> dict[str, Any]:
         if isinstance(query, GetSession):
             return {"id": "ses_x", "host_kind": self.host}
+        if isinstance(query, ListRuns):
+            return {"items": [{"id": RUN}]}
         assert isinstance(query, GetRequest)
         return {"id": REQUEST, "kind": "take", "state": "open", "take": {"unit": f"item:{ITEM}"}}
 
@@ -64,6 +69,8 @@ class Kit:
             return {"id": REQUEST, "kind": "take", "state": "accepted", "take": {"unit": f"item:{ITEM}"}}
         if isinstance(command, ApplyDistribution):
             return {"distribution": "dst_x", "applied": 1, "units": [], "warnings": []}
+        if isinstance(command, AssignStep):
+            return {"item": None, "step": {"id": STEP, "name": "Size the market", "assignee": None}, "warnings": []}
         return {"item": {"id": ITEM, "title": "Fact check the DE fees", "assignee": None}, "step": None, "warnings": []}
 
 
@@ -127,6 +134,45 @@ async def test_another_persons_work_answers_session_not_eligible_outside_the_per
     with pytest.raises(Conflict) as applied:
         await tools.distribute_apply(call_of("baton_distribute_apply", device(), APPLY))
     assert applied.value.slug is ProblemType.SESSION_NOT_ELIGIBLE
+
+
+STEP_ASSIGN = {"unit": f"step:{STEP}", "change": {"responsible": {"member": BEN}, "reason": "Ben sized the DE market."}}
+
+
+@pytest.mark.asyncio
+async def test_a_step_assignment_from_the_persons_own_chat_is_the_persons_confirmed_change() -> None:
+    kit = Kit("mcp:claude-desktop")
+    await AssignmentTools(kit).assign(call_of("baton_assign", chat_connector(), STEP_ASSIGN, "claude-desktop"))  # type: ignore[arg-type]
+    [command] = kit.sent
+    assert isinstance(command, AssignStep)
+    assert (encode("run", command.run_id), encode("stp", command.step_id)) == (RUN, STEP)
+    assert (command.confirmed_tool, command.session_is_own_chat) == (True, True)
+
+
+@pytest.mark.parametrize(
+    ("principal", "host"),
+    [
+        pytest.param(device(), "mcp:claude-ai", id="device-token-calling-itself-claude-ai"),
+        pytest.param(chat_connector(), "mcp:codex", id="connector-in-a-coding-session"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_step_assignment_from_any_other_session_runs_as_the_agent(principal: Principal, host: str) -> None:
+    kit = Kit(host)
+    await AssignmentTools(kit).assign(call_of("baton_assign", principal, STEP_ASSIGN))  # type: ignore[arg-type]
+    [command] = kit.sent
+    assert isinstance(command, AssignStep)
+    assert (command.confirmed_tool, command.session_is_own_chat) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_another_persons_step_answers_session_not_eligible_outside_the_persons_own_chat() -> None:
+    rule = PersonRequired("An agent changes only its own work.", console_path=f"/runs/{RUN}")
+    kit = Kit("mcp:claude-ai", refuse=rule)
+    with pytest.raises(Conflict) as refused:
+        await AssignmentTools(kit).assign(call_of("baton_assign", device(), STEP_ASSIGN))  # type: ignore[arg-type]
+    assert refused.value.slug is ProblemType.SESSION_NOT_ELIGIBLE
+    assert refused.value.extensions["how"] == {"console_path": f"/runs/{RUN}"}
 
 
 @pytest.mark.asyncio

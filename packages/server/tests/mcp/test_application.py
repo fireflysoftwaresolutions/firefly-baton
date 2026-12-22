@@ -54,7 +54,6 @@ async def test_the_server_keeps_protocol_sessions_in_the_sql_store(
 
 # The contract's tools whose commands and queries do not exist yet, by the operation each waits for.
 WAITING_FOR_HANDLERS = {
-    "baton_playbook_start": "startPlaybookRun",
     "baton_assignments": "listAssignments",
 }
 

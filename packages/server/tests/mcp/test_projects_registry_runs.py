@@ -178,7 +178,7 @@ async def test_the_registry_lists_item_types_reads_one_version_and_the_playbooks
     assert "- baton/market-research version 1: Market and desk research (for research" in text_of(playbooks)
 
 
-async def test_a_runs_step_is_started_and_closed_and_what_is_not_served_is_refused(
+async def test_a_runs_step_is_started_and_closed(
     application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:
     token = await issue(organization)
@@ -204,13 +204,6 @@ async def test_a_runs_step_is_started_and_closed_and_what_is_not_served_is_refus
         begun = await client.call_tool(
             "baton_step", {"session": handle, "run": run, "step": step["id"], "action": "start"}
         )
-        checkpoint = await client.call_tool(
-            "baton_step", {"session": handle, "run": run, "step": step["id"], "action": "checkpoint", "text": "half"}
-        )
-        named = await client.call_tool(
-            "baton_step",
-            {"session": handle, "run": run, "step": step["id"], "action": "close", "outcome": "accepted"},
-        )
         closed = await client.call_tool(
             "baton_step",
             {"session": handle, "run": run, "step": step["id"], "action": "close", "glyph": "✓", "text": "12 papers"},
@@ -219,8 +212,6 @@ async def test_a_runs_step_is_started_and_closed_and_what_is_not_served_is_refus
     assert text_of(read).startswith(f"Run {run} (")
     assert "1. Search the databases" in text_of(read)
     assert (begun.structured_content or {})["state"] == "running"
-    assert [error["pointer"] for error in problem(checkpoint)["errors"]] == ["/action"]
-    assert [error["pointer"] for error in problem(named)["errors"]] == ["/outcome"]
     assert not closed.is_error, text_of(closed)
     assert (closed.structured_content or {})["state"] in ("done", "verified", "unverified")
 
