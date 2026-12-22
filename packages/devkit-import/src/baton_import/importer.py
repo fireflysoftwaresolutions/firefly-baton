@@ -2,15 +2,17 @@
 
 ``plan_import(root)`` reads everything and touches no server: what would be sent, what is skipped and why, the
 audit chain breaks, the secrets redacted and the identities to map. ``run_import(client, root, …)`` opens an import
-(``createImport``), sends the records in batches of at most 500 (``importBatch``, each with an idempotency key made
-of the import and the batch's records, so a retried batch applies once), and closes it (``completeImport``),
-returning the server's report. A dry run sends the same records to a dry-run import, which plans every batch and
-writes nothing but its report (R32.7).
+(``createImport``, with the chain breaks it found; ``getImport`` tells a new or resumed import from a completed
+one), sends the records in batches of at most 500 (``importBatch``, each with an idempotency key made of the import
+and the batch's records, so a retried batch applies once), and closes it (``completeImport``), returning the
+server's report. A dry run sends the same records to a dry-run import, which applies every batch as an import
+would, then undoes it, and keeps only its report (R32.7).
 """
 
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -26,6 +28,9 @@ from baton_import.secrets import Redactor
 BATCH_SIZE = 500
 # The server's limit for one batch body (C-BE-25); a batch stops short of it.
 BATCH_BYTES = 7 * 1024 * 1024
+# The audit files ``ImportCreate.chain_breaks`` names, and how many breaks it takes.
+SENT_BREAK_FILE = re.compile(r"audit/[^/]{1,200}/[0-9]{4}-[0-9]{2}\.jsonl")
+MAX_CHAIN_BREAKS = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +46,15 @@ class LocalPlan:
 
     def counts(self) -> dict[str, int]:
         return dict(sorted(Counter(record.kind for record in self.records).items()))
+
+    def sent_chain_breaks(self) -> list[dict[str, Any]]:
+        """The breaks ``ImportCreate.chain_breaks`` can name: those of an audit month file. A break in a day file or
+        a held day stays in the local summary; the importer sends no record after it either way."""
+        return [
+            {"file": b.file, "first_bad_line": b.first_bad_line, "kind": b.kind}
+            for b in self.chain_breaks
+            if SENT_BREAK_FILE.fullmatch(b.file)
+        ][:MAX_CHAIN_BREAKS]
 
     def summary(self) -> dict[str, Any]:
         """The local part of the dry-run report: what the files hold, before the server says what it would do."""
@@ -123,6 +137,25 @@ def _json(response: Any) -> dict[str, Any]:
     return body
 
 
+MAX_REOPENS = 1000
+
+
+def _open(client: ImportApi, create: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """Open the import, or resume the one an earlier run of the same repository opened and did not complete.
+
+    The key is the same for every run of the same repository, so a run that stopped resumes its import and a
+    retried batch applies once. A run after a completed import would replay that import's answers instead of
+    importing: when the import the key answers is no longer open, the next key is made of it, and a new import
+    opens. Each key still answers one import, so every call stays safe to retry."""
+    for _ in range(MAX_REOPENS):
+        opened = _json(client.request("POST", "/v1/imports", json=create, idempotency_key=key))
+        current = _json(client.request("GET", f"/v1/imports/{opened['id']}"))
+        if current.get("state") == "open":
+            return opened
+        key = _key(key, str(opened["id"]))
+    raise RuntimeError(f"no import opened after {MAX_REOPENS} completed imports of this repository")
+
+
 def run_import(
     client: ImportApi,
     root: Path,
@@ -143,16 +176,16 @@ def run_import(
     }
     if plan.source_commit:
         create["source_commit"] = plan.source_commit
-    opened = _json(
-        client.request(
-            "POST",
-            "/v1/imports",
-            json=create,
-            idempotency_key=_key(
-                plan.source_ref, plan.source_commit or "", str(dry_run), repr(sorted(create["identity_map"].items()))
-            ),
-        )
+    if sent := plan.sent_chain_breaks():
+        create["chain_breaks"] = sent
+    key = _key(
+        plan.source_ref,
+        plan.source_commit or "",
+        str(dry_run),
+        repr(sorted(create["identity_map"].items())),
+        repr(sent),
     )
+    opened = _open(client, create, key)
     import_id = str(opened["id"])
     outcome = ImportOutcome(import_id, dry_run, dict(opened.get("report") or {}), plan.summary())
     groups = batches(plan.records)

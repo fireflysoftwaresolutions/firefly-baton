@@ -20,6 +20,7 @@ from baton_server.integration.devkit.ports import History, Scope, Target
 from baton_server.knowledge.application.api import ImportHistory as KnowledgeHistory
 from baton_server.knowledge.application.api import KnowledgeApi
 from baton_server.portfolio.application.api import PortfolioApi
+from baton_server.portfolio.domain.projects import validate_commands
 from baton_server.work.application.api import ImportHistory as WorkHistory
 from baton_server.work.application.api import WorkApi
 from packages.server.tests.unit.devkit.fakes import ANA_ID, principal, provider
@@ -110,11 +111,30 @@ async def test_an_initiative_s_goal_and_scope_are_its_fields_and_the_rest_its_se
     )
 
 
-async def test_a_project_s_unnamed_commands_are_named_in_their_order() -> None:
+async def test_a_project_s_command_lines_become_named_commands_the_portfolio_accepts() -> None:
     portfolio = Calls()
-    payload = {"key": "globex/billing", "name": "billing", "commands": ["uv sync", "uv run pytest"]}
-    await targets(portfolio=portfolio).project(target(), payload)
-    assert portfolio.calls["import_project"]["commands"] == {"devkit-1": "uv sync", "devkit-2": "uv run pytest"}
+    payload = {"key": "globex/billing", "name": "billing", "commands": ["uv sync", "", "uv run pytest"]}
+    applied = await targets(portfolio=portfolio).project(target(), payload)
+    commands = portfolio.calls["import_project"]["commands"]
+    assert commands == {"devkit_1": "uv sync", "devkit_2": "uv run pytest"}
+    assert validate_commands(commands) == commands
+    assert applied.notes == ()
+
+
+async def test_command_lines_past_the_portfolio_s_limits_are_left_out_and_reported() -> None:
+    portfolio = Calls()
+    lines = [f"make step{n}" for n in range(1, 32)]
+    lines.insert(2, "x" * 1001)
+    payload = {"key": "globex/billing", "name": "billing", "commands": lines}
+    applied = await targets(portfolio=portfolio).project(target(), payload)
+    commands = portfolio.calls["import_project"]["commands"]
+    assert validate_commands(commands) == commands
+    assert list(commands.values()) == [f"make step{n}" for n in range(1, 31)]
+    assert (commands["devkit_1"], commands["devkit_30"]) == ("make step1", "make step30")
+    assert applied.notes == (
+        "the project's command 3 is longer than 1000 characters and is not kept",
+        "the project's commands after the first 30 are not kept",
+    )
 
 
 async def test_an_item_carries_its_dates_and_work_s_own_history() -> None:
@@ -167,6 +187,12 @@ async def test_a_policy_with_the_current_document_is_unchanged() -> None:
         target(), Scope(project_id=PROJECT), {"document": {"versioning": "calver"}}
     )
     assert applied.outcome == "unchanged"
+
+
+async def test_a_policy_keeps_devkit_s_version_number() -> None:
+    portfolio = Calls(answer=(PROJECT, True))
+    await targets(portfolio=portfolio).delivery_policy(target(), Scope(project_id=PROJECT), {"document": {}})
+    assert portfolio.calls["import_delivery_policy"]["source_version"] == 3
 
 
 async def test_a_session_line_of_an_initiative_is_refused() -> None:

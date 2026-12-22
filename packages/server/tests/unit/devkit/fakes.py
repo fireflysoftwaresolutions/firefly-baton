@@ -4,6 +4,7 @@ repository, so the service is tested with exactly what the client sends."""
 from __future__ import annotations
 
 import contextlib
+import copy
 import dataclasses
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -55,10 +56,17 @@ def fixture_records(root: Path = FIXTURE) -> list[dict[str, Any]]:
 
 
 class MemoryImports:
+    """``savepoint`` undoes, as the database's does, what its block wrote here and in the ``undo_with`` fakes (the
+    targets and the journal share the import's transaction)."""
+
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, ImportRow] = {}
         self.records: dict[tuple[str, int], AppliedRecord] = {}
         self.rolled_back = 0
+        self._shared: list[object] = []
+
+    def undo_with(self, *fakes: object) -> None:
+        self._shared.extend(fakes)
 
     async def open(self, new: NewImport) -> ImportRow:
         if any(row.state == "open" and row.org_id == new.org_id for row in self.rows.values()):
@@ -92,10 +100,16 @@ class MemoryImports:
 
     @contextlib.asynccontextmanager
     async def savepoint(self) -> AsyncIterator[None]:
+        records = dict(self.records)
+        states = [copy.deepcopy(vars(fake)) for fake in self._shared]
         try:
             yield
         except Exception:
             self.rolled_back += 1
+            self.records = records
+            for fake, state in zip(self._shared, states, strict=True):
+                vars(fake).clear()
+                vars(fake).update(state)
             raise
 
     async def save_report(self, org_id: uuid.UUID, import_id: uuid.UUID, report: Mapping[str, Any]) -> None:

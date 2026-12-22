@@ -6,8 +6,9 @@ items and plans, knowledge for lessons, execution for session log lines. Each is
 What devkit writes and baton keeps differ in a few places, settled here: a note's ``## `` sections become the
 note's section kinds (``other`` with its title for the ones baton has no kind for; the generated Tasks and the
 Session log are baton's own), an initiative's Goal and Scope (``- In:`` and ``- Out:`` lines) its goal and scope,
-dates ``YYYY-MM-DD`` dates, and a session line of an initiative, which baton's session log cannot hold without a
-project, a refusal the report shows.
+a project's command lines named commands (``devkit_1``, ``devkit_2``, in devkit's order), dates ``YYYY-MM-DD``
+dates, and a session line of an initiative, which baton's session log cannot hold without a project, a refusal the
+report shows.
 """
 
 from __future__ import annotations
@@ -43,6 +44,9 @@ NOTE_SECTIONS = {
 INITIATIVE_SECTIONS = {"Current state": "current_state"}
 GENERATED_SECTIONS = frozenset({"Tasks", "Session log"})
 MAX_SECTIONS = 30
+# The portfolio's limits on a project's commands (``validate_commands``).
+MAX_COMMANDS = 30
+MAX_COMMAND_LENGTH = 1000
 
 
 def _date(value: Any) -> dt.date | None:
@@ -85,9 +89,26 @@ def _history[H](
     return [kind(h.version, h.original_time, h.original_member, h.change, h.why) for h in target.history]
 
 
-def _commands(commands: Sequence[str]) -> dict[str, str]:
-    """devkit's unnamed project commands as baton's named ones, in their order."""
-    return {f"devkit-{n}": command for n, command in enumerate(commands, 1)}
+def commands_of(lines: Sequence[Any]) -> tuple[dict[str, str], tuple[str, ...]]:
+    """devkit's project commands are command lines without names (``uv sync``); baton's are named, with names of
+    lowercase letters, digits and ``_`` (the portfolio's rule). Each line keeps its text and is named ``devkit_<n>``
+    in devkit's order; empty lines are dropped, and lines past the portfolio's limits (its number of commands, a
+    command's length) are left out with a note for the report."""
+    commands: dict[str, str] = {}
+    notes: list[str] = []
+    for number, line in enumerate(lines, 1):
+        if not isinstance(line, str) or not line.strip():
+            continue
+        if len(line) > MAX_COMMAND_LENGTH:
+            notes.append(
+                f"the project's command {number} is longer than {MAX_COMMAND_LENGTH} characters and is not kept"
+            )
+            continue
+        if len(commands) == MAX_COMMANDS:
+            notes.append(f"the project's commands after the first {MAX_COMMANDS} are not kept")
+            break
+        commands[f"devkit_{len(commands) + 1}"] = line
+    return commands, tuple(notes)
 
 
 @component
@@ -126,6 +147,7 @@ class ContextImports(ImportTargets):
         return await self._portfolio.get().initiative_ids_by_slug(principal, slugs)
 
     async def project(self, target: Target, payload: Mapping[str, Any]) -> Applied:
+        commands, notes = commands_of(list(payload.get("commands") or []))
         project_id = await self._portfolio.get().import_project(
             target.principal,
             key=str(payload["key"]),
@@ -133,12 +155,12 @@ class ContextImports(ImportTargets):
             remote_url=payload.get("remote_url") or None,
             default_branch=payload.get("default_branch") or None,
             stack=list(payload.get("stack") or []),
-            commands=_commands(list(payload.get("commands") or [])),
+            commands=commands,
             tags=list(payload.get("tags") or []),
             original_time=target.original_time,
             original_member=target.original_member,
         )
-        return Applied("created", project_id)
+        return Applied("created", project_id, notes=notes)
 
     async def note(self, target: Target, project_id: uuid.UUID, payload: Mapping[str, Any]) -> Applied:
         front = dict(payload.get("front") or {})
@@ -261,6 +283,7 @@ class ContextImports(ImportTargets):
             original_time=target.original_time,
             original_member=target.original_member,
             history=_history(PortfolioHistory, target),
+            source_version=target.source_version,
         )
         return Applied("created" if written else "unchanged", version_id)
 

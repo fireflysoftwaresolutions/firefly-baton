@@ -47,7 +47,7 @@ def imported(acme: Acme, tmp_path_factory: pytest.TempPathFactory) -> Imported:
     before = ana.api.call("getItem", path={"itemId": "T-iabc00aaaaaa"}).status
     first = import_fixture(ana.api, root, identity_map=own)
     second = import_fixture(ana.api, root, identity_map=own)
-    project = ana.api.call("resolveProject", query={"key": "globex/billing"}).expect(200).json()
+    project = ana.api.call("resolveProject", query={"key": "globex/billing"}).expect(200).json()["project"]
     return Imported(ana.api, ana.id, dry, before, first, second, project)
 
 
@@ -70,8 +70,23 @@ def test_a_dry_run_reports_every_record_and_writes_nothing(imported: Imported) -
 
 
 def test_every_record_of_the_repository_is_created_once(imported: Imported) -> None:
-    assert created(imported.first) == plan_import(FIXTURE).counts()
-    assert imported.first.report["problems"] == []
+    local = plan_import(FIXTURE)
+    initiative_line = next(
+        r.source_id for r in local.records if r.kind == "session_line" and "initiative" in r.payload["scope"]
+    )
+    # baton keeps session log lines per project, so the initiative's line is refused and reported (ADR 0015).
+    assert created(imported.first) == {**local.counts(), "session_line": local.counts()["session_line"] - 1}
+    not_kept = ("Workstreams", "Decisions and gotchas", "Risks and open questions")
+    assert imported.first.report["problems"] == [
+        *(
+            {"source_id": "initiative:checkout-revamp", "message": f"the initiative section “{title}” is not kept yet"}
+            for title in not_kept
+        ),
+        {
+            "source_id": initiative_line,
+            "message": "baton keeps session log lines per project; this line belongs to an initiative",
+        },
+    ]
 
 
 def test_a_second_import_of_the_same_repository_changes_nothing(imported: Imported) -> None:
@@ -86,7 +101,7 @@ def test_the_project_and_its_note_are_served_as_the_files_hold_them(imported: Im
     assert project["remote_url"] == "https://github.com/globex/billing.git"
     assert project["stack"] == ["python", "postgres"]
     note = read(imported.api, "getNote", projectId=project["id"])
-    sections = {s["section"]: s["text"]["body"] for s in note["sections"]}
+    sections = {s["section"]: s["text"]["text"] for s in note["sections"]}
     assert sections["purpose"] == "Card and bank payments for the shop."
     assert sections["decisions_gotchas"] == "- Refunds are idempotent by the order id."
 
@@ -96,7 +111,7 @@ def test_a_work_item_keeps_its_id_state_and_history_without_a_live_lock(imported
     assert (item["id"], item["title"], item["state"]) == ("T-iabc00aaaaaa", "[API] Refund endpoint", "in_progress")
     assert (item["bucket"], item["priority"], item["version"], item["imported"]) == ("now", "high", 3, True)
     assert item["lock"] is None
-    changelog = every(imported.api, "listItemChangelog", itemId="T-iabc00aaaaaa")
+    changelog = every(imported.api, "listItemChangelog", path={"itemId": "T-iabc00aaaaaa"})
     originals = sorted(moment(e["original_time"]) for e in changelog if e.get("original_time"))
     assert originals == [moment("2026-11-19T08:00:00Z"), moment("2026-11-19T10:00:00Z"), moment("2026-11-20T09:00:00Z")]
 
@@ -117,7 +132,7 @@ def test_plans_keep_their_id_kind_state_and_version(imported: Imported) -> None:
         "approved",
         2,
     )
-    assert "Cards refund through the provider" in plan["body"]
+    assert "Cards refund through the provider" in plan["body"]["text"]
     initiative = next(i for i in every(imported.api, "listInitiatives") if i["slug"] == "checkout-revamp")
     docs = every(imported.api, "listPlans", initiative=initiative["id"], kind="doc")
     assert sorted(d["title"] for d in docs) == ["Migration", "Source", "The checkout flow"]
@@ -166,6 +181,29 @@ def test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in(acme:
     ).expect(201)
     import_id = opened.json()["id"]
     refused = ana.api.call("importBatch", path={"importId": import_id}, body={"records": forged})
+    assert (refused.status, refused.problem) == (409, "import-chain-broken")
+    ana.api.call("completeImport", path={"importId": import_id}).expect(200)
+
+
+def test_the_report_shows_the_chain_breaks_the_importer_found(imported: Imported) -> None:
+    breaks = [{"file": "audit/ben@m-e5f6g7h8/2026-11.jsonl", "first_bad_line": 2, "kind": "edited"}]
+    assert imported.dry_run.report["chain_breaks"] == breaks
+    assert imported.first.report["chain_breaks"] == breaks
+
+
+@pytest.mark.criteria("AB-65")
+def test_an_audit_record_past_a_reported_break_gets_nothing_in(acme: Acme, tmp_path: Path) -> None:
+    ana = acme.members["ana"]
+    month = "audit/ben@m-e5f6g7h8/2026-11.jsonl"
+    records = [r.wire() for r in plan_import(copy_fixture(tmp_path / ".handoff")).records if r.source_file == month]
+    body = {
+        "source_system": "devkit",
+        "source_ref": "devkit:past-a-break",
+        "dry_run": False,
+        "chain_breaks": [{"file": month, "first_bad_line": 1, "kind": "unlinked"}],
+    }
+    import_id = ana.api.call("createImport", body=body).expect(201).json()["id"]
+    refused = ana.api.call("importBatch", path={"importId": import_id}, body={"records": records})
     assert (refused.status, refused.problem) == (409, "import-chain-broken")
     ana.api.call("completeImport", path={"importId": import_id}).expect(200)
 

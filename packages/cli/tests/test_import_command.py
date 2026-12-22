@@ -40,6 +40,7 @@ def _identity(handoff: Path) -> str:
 def _server(api: ApiServer, **report: object) -> None:
     api.answer("getMe", {"member": {"id": MEMBER, "display_name": "Ana Ruiz"}})
     api.answer("createImport", {"id": IMPORT})
+    api.answer("getImport", {"id": IMPORT, "state": "open"})
     api.answer("importBatch", {})
     api.answer(
         "completeImport",

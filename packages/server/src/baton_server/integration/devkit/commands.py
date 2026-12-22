@@ -84,6 +84,7 @@ class CreateImportHandler(CommandHandler[CreateImport, Body]):
             source_commit=body.get("source_commit"),
             dry_run=bool(body["dry_run"]),
             identity_map=body.get("identity_map") or {},
+            chain_breaks=body.get("chain_breaks") or [],
         )
         return import_body(row)
 

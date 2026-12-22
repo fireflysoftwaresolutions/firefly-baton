@@ -5,9 +5,10 @@ counted with the importer's own redactions), and the devkit audit chain (``chain
 refuses the batch). Then each record is compared with the highest version of its source id the organization
 applied (``import_records``): the same content is ``unchanged``, an older version is ``skipped``, anything else is
 applied by its kind's applier in a savepoint and recorded, so a second import of the same repository changes nothing
-(R32.5) and a refused record undoes only itself. A dry run plans the same way and writes nothing but its report
-(R32.7). The report's counts are per kind; its private ``_state`` (each audit chain's last checked record, the
-lessons confirmed) is never answered.
+(R32.5) and a refused record undoes only itself. A dry run applies its batch the same way inside a savepoint it
+always rolls back, so it meets every refusal the import would, and keeps nothing but its report (R32.7). The
+report's counts are per kind; its private ``_state`` (each audit chain's last checked record, the lessons confirmed,
+the projects and initiatives a dry run applied) is never answered.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -74,8 +76,17 @@ PREFIXES = {
     "operation": "operation:",
 }
 MAX_PROBLEMS = 1000
+MAX_BREAKS = 2000
+AUDIT_FILE = re.compile(r"audit/[^/]{1,200}/[0-9]{4}-[0-9]{2}\.jsonl")
+BREAK_KINDS = ("edited", "unlinked", "unreadable")
 MAX_BATCH = 500
 OUTCOMES = ("created", "updated", "unchanged", "skipped")
+# What the records of a dry run's later batches resolve by key: applied again at the start of each of its batches.
+REPLAYED = frozenset({"project", "initiative"})
+
+
+class _DryRunUndoneError(Exception):
+    """Ends a dry-run batch's savepoint, so that everything the batch wrote rolls back."""
 
 
 def content_sha256(record: Mapping[str, Any]) -> bytes:
@@ -95,7 +106,7 @@ def empty_report() -> dict[str, Any]:
         "chain_breaks": [],
         "older_than_retention": 0,
         "problems": [],
-        "_state": {"chains": {}, "lessons": {"confirmed": 0, "unconfirmed": 0}},
+        "_state": {"chains": {}, "lessons": {"confirmed": 0, "unconfirmed": 0}, "planned": []},
     }
 
 
@@ -161,11 +172,15 @@ class ImportService:
         source_commit: str | None,
         dry_run: bool,
         identity_map: Mapping[str, Mapping[str, str]],
+        chain_breaks: Sequence[Mapping[str, Any]] = (),
     ) -> ImportRow:
         """Admins import anyone's history, after a recent sign-in (the identity map in the body is the approval,
-        C-MG-02); a member without admin imports their own data, every identity mapped to themself."""
+        C-MG-02); a member without admin imports their own data, every identity mapped to themself. The chain
+        breaks the importer found are the report's from the start (ADR 0047), and hold every batch to them."""
         member_id = self._require_scope(principal)
         _check_map(identity_map)
+        report = empty_report()
+        report["chain_breaks"] = _breaks(chain_breaks)
         others = [identity for identity, target in identity_map.items() if _member_of(target) != member_id]
         if others and not (principal.is_admin() and principal.stepped_up(await self._clock.now())):
             raise Forbidden(
@@ -175,9 +190,9 @@ class ImportService:
         row = await self._store.open(
             NewImport(principal.org_id, uuid7(), source_ref, source_commit, dry_run, dict(identity_map), member_id)
         )
-        await self._store.save_report(principal.org_id, row.id, empty_report())
+        await self._store.save_report(principal.org_id, row.id, report)
         await self._journal.started(_imported(principal), row.id, dry_run=dry_run, map_sha256=map_sha256(identity_map))
-        return dataclasses.replace(row, report=empty_report())
+        return dataclasses.replace(row, report=report)
 
     async def get(self, principal: Principal, import_id: uuid.UUID) -> ImportRow:
         return await self._own(principal, import_id)
@@ -202,18 +217,48 @@ class ImportService:
         checked: list[dict[str, Any]] = []
         for index, record in enumerate(records):
             checked.append(_check_record(index, record, redactor, report))
+        first_bad = {b["file"]: b["first_bad_line"] for b in reversed(report["chain_breaks"])}
         for record in checked:
             if record["kind"] == "audit_record":
+                _before_break(record, first_bad)
                 chain.verify(record["source_id"], record["payload"], state["chains"])
         report["secrets_redacted"] += redactor.total
         identities = sorted(set().union(*(identities_of(record) for record in checked)))
-        resolved = await self._identities(principal, row, identities)
         unmapped = set(report["unmapped_identities"]) | {i for i in identities if i not in row.identity_map}
         report["unmapped_identities"] = sorted(unmapped)
+        if not row.dry_run:
+            await self._write(principal, row, checked, report)
+        else:
+            # A dry run writes exactly what the import would, every check of every target included, then undoes it:
+            # only its report is kept (R32.7).
+            try:
+                async with self._store.savepoint():
+                    await self._write(principal, row, checked, report)
+                    raise _DryRunUndoneError
+            except _DryRunUndoneError:
+                pass
+        await self._store.save_report(principal.org_id, import_id, report)
+        return public(report)
+
+    async def _write(
+        self, principal: Principal, row: ImportRow, checked: Sequence[dict[str, Any]], report: dict[str, Any]
+    ) -> None:
+        """Apply a checked batch and count each record's outcome in ``report``. A dry run's earlier batches were
+        undone, so it first applies again, uncounted, the projects and initiatives they applied: the records of
+        this batch then resolve them as in an import."""
+        planned: list[dict[str, Any]] = report["_state"]["planned"] if row.dry_run else []
+        identities = sorted(set().union(*(identities_of(record) for record in [*planned, *checked])))
+        resolved = await self._identities(principal, row, identities)
         latest = await self._store.latest(principal.org_id, "devkit", sorted({r["source_id"] for r in checked}))
         now = await self._clock.now()
         cutoff = _months_before(now, await self._targets.retention_months(principal.org_id))
-        batch = Batch(_imported(principal), import_id, self._targets, self._journal, resolved)
+        batch = Batch(_imported(principal), row.id, self._targets, self._journal, resolved)
+        for record in list(planned):
+            try:
+                async with self._store.savepoint():
+                    await APPLIERS[record["kind"]](batch, record)
+            except (RefusedError, DomainError):
+                pass  # it applied when the dry run first met it, and was counted then
         applied: list[AppliedRecord] = []
         audit: list[tuple[dict[str, Any], bytes]] = []
         seen: dict[str, tuple[int, bytes]] = {}
@@ -222,9 +267,11 @@ class ImportService:
             _count(report, record["kind"], outcome)
             if outcome in ("created", "updated"):
                 report["older_than_retention"] += _older(record, cutoff)
+                if row.dry_run and record["kind"] in REPLAYED:
+                    planned.append(record)
         if audit:
             entry_ids = await self._journal.audit_records(
-                batch.principal, import_id, [audit_entry(batch, record) for record, _ in audit]
+                batch.principal, row.id, [audit_entry(batch, record) for record, _ in audit]
             )
             applied += [
                 AppliedRecord(
@@ -234,13 +281,11 @@ class ImportService:
             ]
         if applied:
             await self._store.add_records(applied)
-        await self._store.save_report(principal.org_id, import_id, report)
-        return public(report)
 
     async def _identities(
         self, principal: Principal, row: ImportRow, identities: Sequence[str]
     ) -> Mapping[str, Identity]:
-        if row.dry_run or not identities:
+        if not identities:
             return {}
         return await self._targets.identities(_imported(principal), identities, row.identity_map)
 
@@ -266,8 +311,6 @@ class ImportService:
             return "skipped"
         outcome = "updated" if known is not None else "created"
         seen[source_id] = (version, sha)
-        if row.dry_run:
-            return outcome
         if record["kind"] == "audit_record":
             audit.append((record, sha))
             return outcome
@@ -329,6 +372,42 @@ def _check_map(identity_map: Mapping[str, Any]) -> None:
             raise ValidationFailed("An identity map key is user@machine.", errors=[("/identity_map", "key")])
         if not isinstance(target, Mapping) or not isinstance(target.get("member"), str):
             raise ValidationFailed("Each identity maps to {member, device_name}.", errors=[("/identity_map", "value")])
+
+
+def _breaks(breaks: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The chain breaks as ``ImportCreate.chain_breaks`` allows them, in file order, then line order."""
+    if len(breaks) > MAX_BREAKS:
+        raise ValidationFailed(f"At most {MAX_BREAKS} chain breaks.", errors=[("/chain_breaks", "size")])
+    kept: list[dict[str, Any]] = []
+    for index, found in enumerate(breaks):
+        pointer = f"/chain_breaks/{index}"
+        file, line, kind = found.get("file"), found.get("first_bad_line"), found.get("kind")
+        if not isinstance(file, str) or not AUDIT_FILE.fullmatch(file):
+            raise ValidationFailed("A chain break names an audit month file.", errors=[(f"{pointer}/file", "pattern")])
+        if not isinstance(line, int) or isinstance(line, bool) or line < 0:
+            raise ValidationFailed(
+                "A chain break's line is 0 or more.", errors=[(f"{pointer}/first_bad_line", "range")]
+            )
+        if kind not in BREAK_KINDS:
+            raise ValidationFailed("A chain break's kind is unknown.", errors=[(f"{pointer}/kind", "unknown")])
+        kept.append({"file": file, "first_bad_line": line, "kind": kind})
+    return sorted(kept, key=lambda found: (found["file"], found["first_bad_line"]))
+
+
+def _before_break(record: Mapping[str, Any], first_bad: Mapping[str, int]) -> None:
+    """An audit record of a file with a reported break must come before the break's first bad line: the report
+    and the records agree (ADR 0047). A record whose line is unknown cannot show that."""
+    file = record["source_file"]
+    if file not in first_bad:
+        return
+    line = record["payload"].get("line")
+    if isinstance(line, int) and not isinstance(line, bool) and line < first_bad[file]:
+        return
+    raise Conflict(
+        ProblemType.IMPORT_CHAIN_BROKEN,
+        "An audit record lies at or after the first bad line its import reported for its file.",
+        extensions={"source_id": record["source_id"], "file": file, "first_bad_line": first_bad[file]},
+    )
 
 
 def _working(report: Mapping[str, Any]) -> dict[str, Any]:

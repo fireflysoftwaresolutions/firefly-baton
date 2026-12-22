@@ -14,7 +14,7 @@ import pytest
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.integration.devkit.service import ImportService, public
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 from packages.server.tests.unit.devkit.fakes import (
     ANA_ID,
@@ -37,6 +37,7 @@ class World:
         self.store = MemoryImports()
         self.targets = RecordingTargets({ANA: ANA_ID})
         self.journal = RecordingJournal()
+        self.store.undo_with(self.targets, self.journal)
         self.service = ImportService(self.store, provider(self.targets), self.journal, FixedClock())
 
     async def run(
@@ -46,14 +47,15 @@ class World:
         dry_run: bool = False,
         who: Any = None,
         identity_map: dict[str, dict[str, str]] | None = None,
+        size: int = 500,
     ) -> dict[str, Any]:
         caller = who or principal()
         row = await self.service.create(
             caller, source_ref="devkit:abc", source_commit=None, dry_run=dry_run, identity_map=identity_map or {}
         )
         report: dict[str, Any] = {}
-        for start in range(0, len(records), 500):
-            report = await self.service.batch(caller, row.id, records[start : start + 500])
+        for start in range(0, len(records), size):
+            report = await self.service.batch(caller, row.id, records[start : start + size])
         await self.service.complete(caller, row.id)
         return report
 
@@ -117,6 +119,33 @@ async def test_a_dry_run_plans_every_record_and_writes_nothing_but_its_report(wo
     assert world.store.records == {}
     assert world.journal.of_type("imported.audit_record") == []
     assert report["unmapped_identities"] == [ANA, BEN]
+
+
+async def test_a_dry_run_reports_the_refusals_the_import_meets() -> None:
+    dry, real = World(), World()
+    for world in (dry, real):
+        world.targets.refuse.add("project:globex/billing")
+    planned = await dry.run(fixture_records(), dry_run=True)
+    done = await real.run(fixture_records())
+    assert planned["counts"] == done["counts"]
+    assert planned["problems"] == done["problems"]
+    assert done["counts"]["project"]["skipped"] == 1
+    assert dry.targets.calls == []
+    assert dry.store.records == {}
+
+
+async def test_a_dry_run_in_many_batches_resolves_the_projects_an_earlier_batch_planned() -> None:
+    dry, real = World(), World()
+    for world in (dry, real):
+        world.targets.refuse.add("lesson:L-iabc00gggggg")
+    planned = await dry.run(fixture_records(), dry_run=True, size=2)
+    done = await real.run(fixture_records(), size=2)
+    assert planned["counts"] == done["counts"]
+    assert planned["problems"] == done["problems"]
+    assert [p["source_id"] for p in done["problems"]] == ["lesson:L-iabc00gggggg"]
+    assert (planned["counts"]["item"]["created"], planned["counts"]["note"]["created"]) == (4, 3)
+    assert dry.targets.calls == []
+    assert dry.targets.placeholders == {}
 
 
 async def test_changelog_actors_become_member_ids_and_unmapped_ones_placeholders(world: World) -> None:
@@ -264,3 +293,54 @@ async def test_a_second_open_import_is_refused(world: World) -> None:
 
 def _page() -> PageRequest:
     return PageRequest.of(None, None)
+
+
+ANA_MONTH = "audit/ana@m-a1b2c3d4/2026-11.jsonl"
+BEN_MONTH = "audit/ben@m-e5f6g7h8/2026-11.jsonl"
+
+
+async def open_with_breaks(world: World, breaks: list[dict[str, Any]], *, dry_run: bool = False) -> Any:
+    return await world.service.create(
+        principal(), source_ref="devkit:abc", source_commit=None, dry_run=dry_run, identity_map={}, chain_breaks=breaks
+    )
+
+
+async def test_the_report_keeps_the_chain_breaks_the_importer_sent_in_file_order(world: World) -> None:
+    breaks = [
+        {"file": BEN_MONTH, "first_bad_line": 2, "kind": "edited"},
+        {"file": ANA_MONTH, "first_bad_line": 0, "kind": "unreadable"},
+    ]
+    row = await open_with_breaks(world, breaks)
+    report = await world.service.batch(principal(), row.id, [r for r in fixture_records() if r["kind"] == "project"])
+    assert report["chain_breaks"] == [breaks[1], breaks[0]]
+    assert public((await world.service.complete(principal(), row.id)).report)["chain_breaks"] == [breaks[1], breaks[0]]
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_an_audit_record_at_or_after_a_reported_break_refuses_its_batch(world: World, dry_run: bool) -> None:
+    audit = [r for r in fixture_records() if r["source_file"] == ANA_MONTH]
+    assert [r["payload"]["line"] for r in audit] == [1, 3]
+    row = await open_with_breaks(world, [{"file": ANA_MONTH, "first_bad_line": 3, "kind": "unlinked"}], dry_run=dry_run)
+    with pytest.raises(Conflict) as refused:
+        await world.service.batch(principal(), row.id, audit)
+    assert refused.value.slug is ProblemType.IMPORT_CHAIN_BROKEN
+    assert refused.value.extensions == {"source_id": audit[1]["source_id"], "file": ANA_MONTH, "first_bad_line": 3}
+    report = await world.service.batch(principal(), row.id, audit[:1])
+    assert report["counts"]["audit_record"]["created"] == 1
+
+
+async def test_an_unreadable_file_refuses_every_audit_record_of_it_and_no_other(world: World) -> None:
+    records = fixture_records()
+    row = await open_with_breaks(world, [{"file": ANA_MONTH, "first_bad_line": 0, "kind": "unreadable"}])
+    first = next(r for r in records if r["source_file"] == ANA_MONTH)
+    with pytest.raises(Conflict):
+        await world.service.batch(principal(), row.id, [first])
+    report = await world.service.batch(principal(), row.id, [r for r in records if r["source_file"] == BEN_MONTH])
+    assert report["counts"]["audit_record"]["created"] == 1
+
+
+async def test_a_chain_break_that_names_no_audit_month_file_is_refused(world: World) -> None:
+    with pytest.raises(ValidationFailed):
+        await open_with_breaks(world, [{"file": "items/T-1.md", "first_bad_line": 1, "kind": "edited"}])
+    with pytest.raises(ValidationFailed):
+        await open_with_breaks(world, [{"file": ANA_MONTH, "first_bad_line": 1, "kind": "lost"}])

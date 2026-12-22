@@ -24,7 +24,9 @@ class ContractClient:
         self.answers: list[Answer] = []
 
     def request(self, method: str, path: str, *, json: object = None, idempotency_key: str | None = None) -> Answer:
-        if path == "/v1/imports":
+        if method == "GET" and path.startswith("/v1/imports/"):
+            answer = self.api.call("getImport", path={"importId": path.split("/")[3]})
+        elif path == "/v1/imports":
             answer = self.api.call("createImport", body=json, idempotency_key=idempotency_key)
         elif path.endswith("/batches"):
             import_id = path.split("/")[3]
@@ -56,11 +58,16 @@ def read(api: Api, operation_id: str, **path: str) -> dict[str, Any]:
     return api.call(operation_id, path=path).expect(200).json()
 
 
-def every(api: Api, operation_id: str, **query: Any) -> list[dict[str, Any]]:
+def every(api: Api, operation_id: str, *, path: Mapping[str, str] | None = None, **query: Any) -> list[dict[str, Any]]:
+    """Every item of a paged list, following its cursor; ``path`` holds the operation's path parameters."""
     items: list[dict[str, Any]] = []
     cursor: str | None = None
     while True:
-        page = api.call(operation_id, query={**query, "cursor": cursor, "limit": 200}).expect(200).json()
+        page = (
+            api.call(operation_id, path=dict(path or {}), query={**query, "cursor": cursor, "limit": 200})
+            .expect(200)
+            .json()
+        )
         items.extend(page["items"])
         cursor = page["next_cursor"]
         if cursor is None:

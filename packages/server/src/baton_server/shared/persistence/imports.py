@@ -28,9 +28,13 @@ from baton_protocol.problems import ProblemType
 from baton_server.integration.devkit.ports import AppliedRecord, ImportRow, ImportStore, NewImport, RecordVersion
 from baton_server.shared.kernel.errors import Conflict
 from baton_server.shared.kernel.pagination import Page, PageRequest
+from baton_server.shared.persistence.live import _BUFFER as LIVE_BUFFER
 from baton_server.shared.persistence.models import ImportModel, ImportRecordModel
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import _JOURNALED as JOURNALED
 from baton_server.shared.persistence.retryable import sqlstate
+from baton_server.shared.persistence.synchronization import _CALLBACKS as BEFORE_COMMIT
+from baton_server.shared.persistence.synchronization import open_unit
 
 OPEN = "open"
 
@@ -125,13 +129,29 @@ class SqlImports(Repository[ImportModel, tuple[uuid.UUID, uuid.UUID]], ImportSto
 
     def savepoint(self) -> AbstractAsyncContextManager[None]:
         """A savepoint in the open unit: an exception inside rolls back what the block wrote and propagates, and the
-        unit goes on (one refused record does not undo its batch)."""
+        unit goes on (one refused record does not undo its batch). What the block wrote includes what its journal
+        entries left in the unit for its commit: their buffered live events, and the journal position they asked
+        for (``baton_commit_position()`` refuses a unit with no entry). Both are taken back with the block."""
         return self._savepoint()
 
     @contextlib.asynccontextmanager
     async def _savepoint(self) -> AsyncIterator[None]:
-        async with self._require_session().begin_nested():
-            yield
+        attributes = open_unit().attributes
+        buffered = len(attributes.get(LIVE_BUFFER, ()))
+        callbacks = set(attributes.get(BEFORE_COMMIT, {}))
+        journaled = JOURNALED in attributes
+        try:
+            async with self._require_session().begin_nested():
+                yield
+        except BaseException:
+            if LIVE_BUFFER in attributes:
+                del attributes[LIVE_BUFFER][buffered:]
+            pending: dict[str, object] = attributes.get(BEFORE_COMMIT, {})
+            for key in set(pending) - callbacks:
+                del pending[key]
+            if not journaled:
+                attributes.pop(JOURNALED, None)
+            raise
 
     async def save_report(self, org_id: uuid.UUID, import_id: uuid.UUID, report: Mapping[str, Any]) -> None:
         result = await self._require_session().execute(

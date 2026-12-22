@@ -19,12 +19,19 @@ class Strict(BaseModel):
         return self.model_dump(mode="json", exclude_unset=True)
 
 
+class ChainBreakBody(Strict):
+    file: Annotated[str, StringConstraints(pattern=r"^audit/[^/]{1,200}/[0-9]{4}-[0-9]{2}\.jsonl$")]
+    first_bad_line: Annotated[int, Field(ge=0)]
+    kind: Literal["edited", "unlinked", "unreadable"]
+
+
 class ImportCreateBody(Strict):
     source_system: Literal["devkit"]
     source_ref: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     source_commit: Commit | None = None
     dry_run: bool
     identity_map: dict[str, dict[str, str]] = Field(default_factory=dict[str, dict[str, str]])
+    chain_breaks: Annotated[list[ChainBreakBody], Field(max_length=2000)] = Field(default_factory=list[ChainBreakBody])
 
 
 class ChangelogLineBody(Strict):

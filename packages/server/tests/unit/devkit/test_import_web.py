@@ -135,3 +135,32 @@ async def test_a_batch_over_500_records_is_refused_by_the_contract(web: Web) -> 
         headers=bearer("ana", **{"Idempotency-Key": "big"}),
     )
     answer(response, "importBatch", 422)
+
+
+async def test_chain_breaks_sent_with_the_import_are_its_report_s_and_hold_its_batches(web: Web) -> None:
+    month = "audit/ana@m-a1b2c3d4/2026-11.jsonl"
+    breaks = [{"file": month, "first_bad_line": 3, "kind": "unlinked"}]
+    created = answer(
+        web.client.post(
+            "/v1/imports", json={**OPEN, "chain_breaks": breaks}, headers=bearer("ana", **{"Idempotency-Key": "cb"})
+        ),
+        "createImport",
+        201,
+    )
+    assert created["report"]["chain_breaks"] == breaks
+    audit = [r for r in fixture_records() if r["source_file"] == month]
+    response = web.client.post(
+        f"/v1/imports/{created['id']}/batches",
+        json={"records": audit},
+        headers=bearer("ana", **{"Idempotency-Key": "cb-1"}),
+    )
+    problem = answer(response, "importBatch", 409)
+    assert problem["type"].endswith("/import-chain-broken")
+
+
+async def test_a_chain_break_in_a_file_the_contract_does_not_name_is_refused(web: Web) -> None:
+    breaks = [{"file": "audit/ana@m-a1b2c3d4/2026-11/2026-11-22.jsonl", "first_bad_line": 1, "kind": "edited"}]
+    response = web.client.post(
+        "/v1/imports", json={**OPEN, "chain_breaks": breaks}, headers=bearer("ana", **{"Idempotency-Key": "day"})
+    )
+    answer(response, "createImport", 422)
