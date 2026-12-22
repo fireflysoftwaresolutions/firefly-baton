@@ -4633,6 +4633,8 @@ class WorkItemLock(TypedDict):
 
 
 class WorkItemDescription(TypedDict):
+    """The item's sections, as ItemDescription takes them: the ten listed names and every section the item's templat..."""
+
     context: NotRequired[AuthoredText]
     why: NotRequired[AuthoredText]
     scope: NotRequired[AuthoredText]

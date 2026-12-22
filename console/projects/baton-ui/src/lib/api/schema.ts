@@ -9449,6 +9449,7 @@ export interface components {
             } | null;
             /** Format: date */
             due_date?: string | null;
+            /** @description The item's sections, as ItemDescription takes them: the ten listed names and every section the item's template version names (ItemType.sections), such as research's sources_to_use; each as authored text. */
             description?: {
                 context?: components["schemas"]["AuthoredText"];
                 why?: components["schemas"]["AuthoredText"];
@@ -9460,6 +9461,8 @@ export interface components {
                 environment?: components["schemas"]["AuthoredText"];
                 question?: components["schemas"]["AuthoredText"];
                 timebox?: components["schemas"]["AuthoredText"];
+            } & {
+                [key: string]: components["schemas"]["AuthoredText"];
             };
             criteria: components["schemas"]["Criterion"][];
             estimate_minutes?: number | null;

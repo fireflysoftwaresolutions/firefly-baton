@@ -21239,7 +21239,12 @@ components:
             environment: {$ref: '#/components/schemas/AuthoredText'}
             question: {$ref: '#/components/schemas/AuthoredText'}
             timebox: {$ref: '#/components/schemas/AuthoredText'}
-          additionalProperties: false
+          propertyNames: {pattern: '^[a-z][a-z0-9_]{0,39}$'}
+          additionalProperties: {$ref: '#/components/schemas/AuthoredText'}
+          maxProperties: 12
+          description: 'The item''s sections, as ItemDescription takes them: the ten listed names and every section the
+            item''s template version names (ItemType.sections), such as research''s sources_to_use; each as authored
+            text.'
         criteria:
           type: array
           items: {$ref: '#/components/schemas/Criterion'}
