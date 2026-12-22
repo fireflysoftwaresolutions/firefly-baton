@@ -30,20 +30,25 @@ launch** (`acme/eu-fee-launch`), owned by the Payments team, with a mixed team a
 - **People and their agents** (each agent always named with its person): Lea Park (lead of the Payments team, writing
   and review, an organization admin in the prototypes) with Claude Cowork through her connector; Ana Ruiz (research)
   with Claude in claude.ai and Claude Code on ana-mbp; Ben Okafor (data analysis) with Codex on ben-xps; Cara Lind
-  (Ledger team, software) with Claude Code on the web, stale; Raj Mehta (Ledger team, software, away until Jan 6);
+  (lead of the Ledger team, software) with Claude Code on the web, stale; Raj Mehta (Ledger team, software, away until Jan 6);
   Tom Nguyen (a Payments member with no agent); Omar Haddad (admin); Ida Novak (auditor); and `ana@old-mac`, a
   placeholder the devkit import made for a name it could not match.
-- **Sources:** the SharePoint library "Pricing" (EU fee report.docx with the sections 1 Summary, 2 Market size,
-  3 Fees by country and 4 Recommendation); the research corpus "EU fee benchmarks" (version 3, 14 entries, with the
+- **Sources:** the SharePoint library **Pricing** (EU fee report.docx with the sections 1 Summary, 2 Market size,
+  3 Fees by country and 4 Recommendation); the research corpus **EU fee benchmarks** (version 3, 14 entries, with the
   question `question:eu-fees-de` and the topic `topic:interchange-caps`); the BigQuery dataset `sales.orders` in
-  acme-analytics (v12 of Dec 20 with 1,180,442 rows, and v13, recorded today at 10:40); the folder "Pricing share",
+  acme-analytics (v12 of Dec 20 with 1,180,442 rows, and v13, recorded today at 10:40); the folder **Pricing share**,
   watched on ana-mbp and ben-xps; and the repository `acme/fee-engine`.
 - **Now:** 4 people and 5 agent sessions; 7 claims in 4 sources. Lea's Cowork holds 2 Market size and 3 Fees by
   country, and Ben waits for 3 Fees by country, first in line since 10:31. Ana's Claude holds
   `question:eu-fees-de`; Ben's Codex holds `sales.orders`; Cara's stale session holds `src/fees/caps/**`, which lapses
   at 10:43.
-- **Work:** 13 open items, 2 with nobody on them, in the plan "EU fee launch plan" (owned by Lea, approved at version
-  4) and the milestones Pricing proposal (due Jan 15, 6 of 11 done, 1 overdue) and Public launch (due Feb 2). In
+- **Work:** 14 items (`prototypes/fixture-work.js`): 11 open (Ready, In progress, Blocked or In review), 2 of them
+  with nobody on them; 2 done in the last 14 days; 1 in the backlog. The work board lists the 11 open and the 2 done
+  (13 cards) and says so, **11 open items and 2 done in EU fee launch; 2 have nobody on them**; the list shows the 11
+  open and the backlog (12 rows), **11 open items and 1 in the backlog in EU fee launch; 2 have nobody on them**. A
+  count says what its screen lists, and open never includes Done (principle 1). The work is in the plan **EU fee
+  launch plan** (owned by Lea, approved at version
+  4) and the milestones Pricing proposal (due Jan 15, 2 of 10 done, 1 overdue) and Public launch (due Feb 2). In
   progress holds 4, over its limit of 3. EU fee benchmarks (`RS-ii8vx2k4m9pq`, Ana with Claude) runs the playbook
   Market and desk research at step 6 of 8, the fact check; its findings are DE fees (source changed), FR fees (source
   missing) and NL fees (passed); Ben's analysis EU fee volumes read v12. Ana asks to take Source review for FR fees;
@@ -71,6 +76,7 @@ connectors, 6 with live sessions. States named `pay…` in the prototypes show P
   - [Trace explorer](#trace-explorer)
   - [Project pages: overview, milestones, members, sources and settings](#project-pages-overview-milestones-members-sources-and-settings)
   - [Work: the work board and the list](#work-the-work-board-and-the-list)
+  - [Add work item](#add-work-item)
   - [Work item](#work-item)
   - [Run](#run)
   - [Plans and Who does what](#plans-and-who-does-what)
@@ -79,6 +85,7 @@ connectors, 6 with live sessions. States named `pay…` in the prototypes show P
   - [Project policy](#project-policy)
   - [Members and Remove a member](#members-and-remove-a-member)
   - [Teams and a team](#teams-and-a-team)
+  - [New project](#new-project)
   - [Devices, tokens, and connectors](#devices-tokens-and-connectors)
   - [Data requests](#data-requests)
   - [Types, playbooks and the registry](#types-playbooks-and-the-registry)
@@ -112,26 +119,26 @@ in five seconds, its design is wrong.
 ## Principles
 
 1. **The answer comes first, in the layout.** Every screen answers its one question with what the reader sees first
-   under a short page header: a title and at most one line of context ("4 people and 5 agent sessions in EU fee
-   launch"), never a sentence that reads like a report ([DESIGN.md](../../DESIGN.md#page-header)). On the board the
+   under a short page header: a title and at most one line of context (**4 people and 5 agent sessions in EU fee
+   launch**), never a sentence that reads like a report ([DESIGN.md](../../DESIGN.md#page-header)). On the board the
    answer is Needs you, then the people with their amber pills. Every count in the context line is the count of what
    the screen lists under it. Details follow: a row or card, then the page, then a side sheet that keeps the list.
    **A claim count counts claimed resources:** one per resource with all its holders, so a shared claim with two
    holders counts once. The API returns one claim per holder (Payments' 7 claims arrive as 8 rows, because Ben and
-   Lea share `docs/architecture.md`); group them by resource before counting. A person's own tally ("2 sessions · 2
-   claims") counts the claims that person holds.
+   Lea share `docs/architecture.md`); group them by resource before counting. A person's own tally (**2 sessions · 2
+   claims**) counts the claims that person holds.
 2. **Amber is the baton.** Amber marks the current holder of an exclusive claim and the one primary action of a
    screen, nothing else (brand rule). A person scanning the board finds who holds what by finding amber.
 3. **A state is a word, an icon, and a border.** Every state chip shows its label, its icon from
    [`brand/icons/`](../../brand/icons/) and its border style. Color helps; it never carries the meaning alone.
 4. **Live, but calm.** Changes arrive within a second (NFR-2) and change in place, without moving the reader's
-   focus or scroll. Screen readers hear one summary at most every 10 seconds ("3 claims changed").
-5. **Every action says what it does.** Buttons are named by their result ("Break claim", "Accept handoff",
-   never "Submit" or "OK"). Each consequential action shows, before it runs, who it affects and what changes for
+   focus or scroll. Screen readers hear one summary at most every 10 seconds (**3 claims changed**).
+5. **Every action says what it does.** Buttons are named by their result (**Break claim**, **Accept handoff**,
+   never **Submit** or **OK**). Each consequential action shows, before it runs, who it affects and what changes for
    them, and asks for the reason the API needs.
 6. **Metadata only, and never a ranking of people.** The console shows what sessions report: no keystrokes,
    contents or screens (R27.4). Time per person is shown only to that person, and a total over fewer than 3 people
-   reads "fewer than 3 people" (R36.2). No screen sorts people by output.
+   reads **fewer than 3 people** (R36.2). No screen sorts people by output.
 7. **Other people's words are quoted, with their author.** Reasons, notes, status blocks, comments, and handoff
    context render as plain text with the author's name, never as markup (ADR 0018), with right-to-left text
    isolated.
@@ -169,64 +176,72 @@ Project keys are part of the URL (`/p/acme/payments/claims`), so a link copied f
 same view. Filters are query parameters (`/board?team=payments&person=me`), so a filtered board can be shared.
 
 Not in the v1 console (R16.6, R16.4, D141): editing an item's fields (and so moving a card to another plan, milestone
-or priority), report and accounting screens, invitations, retention, integrations, and turning surfaces on or off. Where a person would look for one, the
-screen says how to do it today, with the command to copy: "To change this item, run `baton task edit T-ihu5cyodam75`
-or ask your agent."
+or priority), writing a plan, report and accounting screens, invitations, retention, integrations, and turning
+surfaces on or off. The console creates two things (D186): a work item, with its template's required fields and
+sections ([Add work item](#add-work-item)), and, for a team's leads and admins, a project ([New
+project](#new-project)). Where a person would look for something it does not do, the screen says how to do it today,
+with the command to copy: **To change this item, run `baton task edit DOC-ii8w0c3fbyxa`
+or ask your agent.**
 
 ### Scope and the project switcher
 
 The header's project switcher sets the project of the Project group and the default filter of the board. It lists
 the projects the reader can see with their status chip, the reader's own projects first, and has a filter field.
-"All projects" is the board's default for organization admins and auditors; everyone else opens on their team's
+**All projects** is the board's default for organization admins and auditors; everyone else opens on their team's
 first active project, and the console remembers the last one per browser.
 
 ### What each role sees
 
 The console hides actions the reader cannot take and says why where the absence would confuse: the claims map shows
-"Only maintainers of Payments and admins can break claims" in the claim's sheet instead of a missing button. The
+**Only maintainers of Payments and admins can break claims** in the claim's sheet instead of a missing button. The
 server decides; the console only follows `GET /v1/me` and the project role. A refused action (403) still shows the
 error copy below, because rights can change while a page is open.
 
 ## The shell
 
 ```text
-┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│ [firefly | baton]  [acme/payments ▾]      [ Search items, plans, notes   / ]  ● Live  [Inbox 3] [LP ▾] │  56 px
-├───────────────┬──────────────────────────────────────────────────────────────────────────┤
-│ Now           │                                                                          │
-│  Board        │   page title                                       page actions          │
-│  Inbox      3 │   one-sentence answer                                                    │
-│ Payments      │   ──────────────────────────────────────────────────────────────────     │
-│  Overview     │   content                                                     ┌─sheet─┐  │
-│  Claims map   │                                                               │ detail│  │
-│  Work items   │                                                               │       │  │
-│  Plans        │                                                               └───────┘  │
-│  Trace        │                                                                          │
-│  Lessons      │                                                                          │
-│  Policy       │                                                                          │
-│ Acme          │                                                                          │
-│  Members      │                                                                          │
-│  Devices      │                                                                          │
-│  Data requests│                                                                          │
-└───────────────┴──────────────────────────────────────────────────────────────────────────┘
-  248 px            content max 1600 px, gutter 32 px; sheet 440 px over the content
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ [firefly | baton]  [▣ EU fee launch ▾]  [⌕ Search or jump to   ⌘ K]         ● Live  [✉ 6]  (LP) │  56 px
+├─────────────────────────┬───────────────────────────────────────────────────────────────────────┤
+│ Now                     │                                                                       │
+│  ◉ Board                │   Page title                                          page actions    │
+│  ▦ My work              │   one line of context                                                 │
+│  ✉ Inbox              6 │   ─────────────────────────────────────────────────────────────────   │
+│ EU fee launch         ▾ │   content                                                  ┌─sheet─┐  │
+│  ▣ Overview             │                                                            │ detail│  │
+│  ☰ Work                 │                                                            │       │  │
+│  ▤ Plans                │                                                            └───────┘  │
+│  ⌥ Claims map           │                                                                       │
+│  ⋯ Trace                │                                                                       │
+│  ✧ Lessons              │                                                                       │
+│  ≡ Policy               │                                                                       │
+│ Acme                  ▸ │                                                                       │
+│                         │                                                                       │
+│  ⇤ Collapse sidebar     │                                                                       │
+└─────────────────────────┴───────────────────────────────────────────────────────────────────────┘
+  240 px                    content max 1600 px, margin 32 px, gutter 24 px; sheet 440 px
 ```
 
+The second state is the software project: the switcher reads **Payments**, the project group's heading is
+**Payments** and its links lead to Payments' pages; nothing else in the shell changes. The organization group
+(**Acme**: Teams, Members, Devices and connectors, Data requests, Types and playbooks) starts collapsed and opens on
+its own pages.
+
 - **Header (56 px):** the compact lockup (`brand/logos/firefly-baton-compact-*.svg`) links to the board; the project
-  switcher; search (opens with `/`, searches items, comments, notes, plans and lessons the reader may see, R25.7;
+  switcher, which names the project by its title; search, **Search or jump to** (opens with `/`, `⌘ K` or `Ctrl K`; searches items, comments, notes, plans and lessons the reader may see, R25.7;
   its results panel is under [Search results](#search-results)); the live status; the inbox button with its open count; the
   person menu (name and organization role, theme Light, Dark or System, keyboard shortcuts, Sign out).
 - **Live status** (one place for the whole console, `GET /v1/stream`):
 
   | State | Shows | Screen reader (polite, once) |
   | --- | --- | --- |
-  | Live | `radio` icon, "Live" | — |
-  | Reconnecting | `reconnecting` icon, "Reconnecting…", and the time of the last event under the page answer: "Showing what baton knew at 10:41:52." | "Live updates paused. Reconnecting." |
-  | Reloading | "Catching up…" while the page reloads after more than 2 hours of missed events (`stream.reload`) | "Catching up with the latest changes." |
-  | Offline | `offline` icon, "Offline", with a banner: "You are offline. The page shows what baton knew at 10:41:52 and updates when you are back." | "You are offline." |
-  | Read-only | Banner: "baton is read-only right now. You can look around; claims, handoffs and breaks wait until it is back." (503 `unavailable` on a write) | Announced with the banner |
+  | Live | `radio` icon, **Live** | — |
+  | Reconnecting | `reconnecting` icon, **Reconnecting…**, and the time of the last event under the page answer: **Showing what baton knew at 10:41:52.** | **Live updates paused. Reconnecting.** |
+  | Reloading | **Catching up…** while the page reloads after more than 2 hours of missed events (`stream.reload`) | **Catching up with the latest changes.** |
+  | Offline | `offline` icon, **Offline**, with a banner: **You are offline. The page shows what baton knew at 10:41:52 and updates when you are back.** | **You are offline.** |
+  | Read-only | Banner: **baton is read-only right now. You can look around; claims, handoffs and breaks wait until it is back.** (503 `unavailable` on a write) | Announced with the banner |
 
-- **Sidebar (240 px, a 64 px rail; [DESIGN.md](../../DESIGN.md#navigation)):** three groups with headings ("Now", the project's name, the organization's
+- **Sidebar (240 px, a 64 px rail; [DESIGN.md](../../DESIGN.md#navigation)):** three groups with headings (**Now**, the project's name, the organization's
   name). The current item has `aria-current="page"`, the `--selected` background and a semibold label; no side bar
   or amber (amber stays for holders). Collapsing keeps icons with tooltips and accessible names.
 - **Phone (below 760 px):** the sidebar becomes a menu button in the header that opens it as a sheet from the left;
@@ -240,32 +255,32 @@ error copy below, because rights can change while a page is open.
   linked and the browser's back closes it. Focus moves to the sheet's heading and returns to the row that opened it.
 - **Dialogs:** consequential actions open a native modal `<dialog>` (`command="show-modal"` or `showModal()`, with
   no `role` or `aria-modal` added): a question as the `h1` title (`aria-labelledby`), the consequences as a short
-  list, the reason field the API needs, then the action button named by its result and a "Keep …" or "Cancel"
+  list, the reason field the API needs, then the action button named by its result and a **Keep …** or **Cancel**
   button. `autofocus` goes on the reason field, or on the safe button when there is no field. The page behind
   does not scroll (`overscroll-behavior: contain` on the dialog and its backdrop).
 - **Toasts:** one at a time, bottom right (bottom center on phones), 6 seconds, paused on hover and focus, with an
-  action when one makes sense ("Claim broken. Ben Okafor holds `src/api/users.py` now."). The person a toast names
+  action when one makes sense (**Claim broken. Ben Okafor holds `src/api/users.py` now.**). The person a toast names
   is computed from each waiter's own request, never from the claim that ended. Announced politely; errors are never only a toast.
-- **Session expiry (WCAG 2.2.1):** two minutes before the console session ends, a dialog: "Your session ends in 2
-  minutes. Stay signed in to keep working." with "Stay signed in" and "Sign out". When it ends: the sign-in page
-  with "You were signed out after 12 hours. Sign in again to go back to Claims map." and the same route after
+- **Session expiry (WCAG 2.2.1):** two minutes before the console session ends, a dialog: **Your session ends in 2
+  minutes. Stay signed in to keep working.** with **Stay signed in** and **Sign out**. When it ends: the sign-in page
+  with **You were signed out after 12 hours. Sign in again to go back to Claims map.** and the same route after
   sign-in.
 - **Keyboard shortcuts:** `/` search, `g b` board, `g i` inbox, `g c` claims map, `g w` work items, `g t` trace,
   `?` the list, `Esc` closes the top sheet or dialog. They work only when focus is not in a field, and the person
-  menu has "Keyboard shortcuts: on | off" (WCAG 2.1.4).
+  menu has **Keyboard shortcuts: on | off** (WCAG 2.1.4).
 
 ### Time control: a past moment
 
 **The question:** what did this look like at a moment that has passed, and who did what then? (R51.7, AC-235)
-**Reader:** Lea after an incident ("what held `src/api/**` at yesterday's end of day?"); Ida tracing a release;
+**Reader:** Lea after an incident (**what held `src/api/**` at yesterday's end of day?**); Ida tracing a release;
 anyone reading a run as it stood before a change. **Where:** the board, the claims map, a work item, a run and the
 trace. Every other screen shows only now. **Reads:** every read of those screens with `as_of` (a journal position, or
 an RFC 3339 time that resolves to one); the answer's `Baton-Journal-Position` and `Baton-As-Of`; `GET /v1/meta` for
 `journal.oldest_as_of`, `journal.retention_months` and `journal.legal_hold`.
 
 **The control** sits in the page actions of those five screens, before the other actions: a button with the `history`
-icon reading "Now" (accessible name "Show a past moment, now showing the present"); in the past it reads the moment,
-"Dec 20, 17:00". It opens a popover (`popover`, anchored under the button, light dismiss):
+icon reading **Now** (accessible name **Show a past moment, now showing the present**); in the past it reads the moment,
+**Dec 20, 17:00**. It opens a popover (`popover`, anchored under the button, light dismiss):
 
 ```text
 Show a past moment
@@ -277,10 +292,10 @@ Show a past moment
 ```
 
 - The date and time are native `date` and `time` inputs in the reader's time zone, named once after them. A journal
-  position is a whole number; typing one empties the date and time, and the other way round. "Show this moment" is
-  the popover's primary; "Back to now" appears only while the screen shows the past.
-- The retention line follows `GET /v1/meta` and is hidden while a retention refusal shows, which says the same; under a legal hold it reads "Acme is under a legal hold, so baton keeps
-  everything since Mar 3, 2025."
+  position is a whole number; typing one empties the date and time, and the other way round. **Show this moment** is
+  the popover's primary; **Back to now** appears only while the screen shows the past.
+- The retention line follows `GET /v1/meta` and is hidden while a retention refusal shows, which says the same; under a legal hold it reads **Acme is under a legal hold, so baton keeps
+  everything since Mar 3, 2025.**
 - The moment goes into the URL as `as_of=2026-12-20T17:00:00+01:00` (or `as_of=1204330`), so a link opens the same
   past. Links between the five screens keep it, the sidebar's Board, Claims map and Trace and the lockup included,
   so a lead who reads the board as of yesterday 17:00 opens the claims map at the same moment; every other link
@@ -291,9 +306,9 @@ the whole width (sidebar and content), sticky under the header. It is the first 
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ [firefly | baton]  [acme/payments ▾]   [ Search…  / ]               ❚❚ Paused  [Inbox 5] [LP ▾]            │ 56 px
+│ [firefly | baton]  [▣ EU fee launch ▾]  [⌕ Search or jump to  ⌘ K]      ❚❚ Paused  [✉ 6]  (LP)          │ 56 px
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ ⟲ As of Dec 20, 17:00 (journal position 1,204,330). This is Payments as it was then;                      │ 48 px
+│ ⟲ As of Dec 20, 17:00 (journal position 1,204,330). This is EU fee launch as it was then;                 │ 48 px
 │   nothing here can be changed.                                     [Pick another moment]  [Back to now]   │
 ├───────────────┬──────────────────────────────────────────────────────────────────────────────────────────┤
 │ sidebar       │ Board                                                     [⟲ Dec 20, 17:00 ▾] [Filter ▾]   │
@@ -307,60 +322,60 @@ the whole width (sidebar and content), sticky under the header. It is the first 
   sidebar's top and height, sticky toolbars, and the side sheet's top inset.
 - Look: `--info-bg` with `--info-ink`, a 1 px bottom border in `--claim-shared-edge`, never amber (amber is the
   holder) and never a warning: showing the past is a choice, not a problem.
-- Copy: "As of Dec 20, 17:00 (journal position 1,204,330). This is Payments as it was then; nothing here can be
-  changed." On a work item: "…This is RS-ii8vx2k4m9pq as it was then…"; on a run: "…this run as it was then…"; on
-  the trace: "…the trace as it was then…". The time is the commit time of the position the answer reflects
+- Copy: **As of Dec 20, 17:00 (journal position 1,204,330). This is EU fee launch as it was then; nothing here can
+  be changed.** In Payments: **…This is Payments as it was then…**. On a work item: **…This is RS-ii8vx2k4m9pq as it was then…**; on a run: **…this run as it was then…**; on
+  the trace: **…the trace as it was then…**. The time is the commit time of the position the answer reflects
   (`Baton-As-Of`), never the time the reader typed: picking 17:00:30 when the last change before it committed at
-  16:58:12 shows "As of Dec 20, 16:58 (journal position 1,204,330)" and, under the banner sentence, "The last change
-  before 17:00:30."
-- Buttons: "Pick another moment" (secondary) reopens the popover; "Back to now" (secondary) drops `as_of`, reloads
+  16:58:12 shows **As of Dec 20, 16:58 (journal position 1,204,330)** and, under the banner sentence, **The last change
+  before 17:00:30.**
+- Buttons: **Pick another moment** (secondary) reopens the popover; **Back to now** (secondary) drops `as_of`, reloads
   the screen at now, removes the banner, and moves focus to the page's `h1`. `Esc` never triggers it, so a reader
   closing a sheet does not leave the past by accident.
-- The banner is a region named "Past moment"; when it appears, the polite live region says once "Showing Payments as
-  of Dec 20, 17:00. Actions are off."
+- The banner is a region named **Past moment**; when it appears, the polite live region says once **Showing Payments as
+  of Dec 20, 17:00. Actions are off.**
 
 **Actions are off.** A past moment cannot be changed (R51.8), so while `as_of` is set:
 
-- The live stream is paused for the page: the header's live status reads "Paused" with the `paused` icon (title
-  "Showing Dec 20, 17:00, not live"). The header's inbox count stays live: it is about now, and the banner says that
+- The live stream is paused for the page: the header's live status reads **Paused** with the `paused` icon (title
+  **Showing Dec 20, 17:00, not live**). The header's inbox count stays live: it is about now, and the banner says that
   the content is not.
 - Every action button, every dialog opener and every composer is not rendered (not disabled, so nothing sits in the
   tab order that does nothing): Break, Release, Ask for a handoff, End session, Accept, Comment, Watch, and the
   command blocks that act on now. Reading stays: filters, Find a path, the tree, sheets, Details, Trace from here
   (which keeps `as_of`), Show all.
-- A sheet's action area shows one line in place of its buttons: "No actions while you look at Dec 20, 17:00. [Back
-  to now]".
-- The board's Needs you strip is not shown: it is about what waits now.
+- A sheet's action area shows one line in place of its buttons: **No actions while you look at Dec 20, 17:00. [Back
+  to now]**.
+- The board's Needs you cards are not shown: they are about what waits now.
 - Times drop what history does not keep (ADR 0036): heartbeats and session lease ends are not stored for the past,
-  so a session line reads "Active at 17:00" instead of "last seen 4 s ago", and a claim bar reads "Exclusive · held
-  since 16:20" instead of a lease countdown. The maximum hold ("at the latest 02:00") still shows.
+  so a session line reads **Active at 17:00** instead of **last seen 4 s ago**, and a claim bar reads **Exclusive · held
+  since 16:20** instead of a lease countdown. The maximum hold (**at the latest 02:00**) still shows.
 
-**The answer sentence** speaks in the past and counts what the moment shows: "At Dec 20, 17:00, 3 people and 4 agent
-sessions worked in Payments. Nobody waited." The claims map: "At Dec 20, 17:00, Payments had 5 claims. Nobody waited."
-The fixture for that moment: Ana Ruiz (Claude Code on ana-mbp, `src/api/refunds.py` exclusive since 16:20), Ben
-Okafor (Codex on ben-xps, `src/**/*.sql` exclusive since 15:40 and `src/billing/` intent since 14:10) and Lea Park
-(Claude Code on lea-mbp with `src/ledger/export.py` exclusive since 16:05, and her Claude chat sharing
-`docs/architecture.md` since 16:30).
+**The context line** speaks in the past and counts what the moment shows: **At Dec 20, 17:00: 3 people and 3 agent
+sessions in EU fee launch**. The claims map: **At Dec 20, 17:00: 4 claims; nobody waited**. In Payments, the second
+state: **At Dec 20, 17:00: 3 people and 4 agent sessions in Payments**, with Ana Ruiz (Claude Code on ana-mbp,
+`src/api/refunds.py` exclusive since 16:20), Ben Okafor (Codex on ben-xps, `src/**/*.sql` exclusive since 15:40 and
+`src/billing/` intent since 14:10) and Lea Park (Claude Code on lea-mbp with `src/ledger/export.py` exclusive since
+16:05, and her Claude chat sharing `docs/architecture.md` since 16:30).
 
 | State | What the reader sees |
 | --- | --- |
-| Now (default) | The control reads "Now"; no banner; the live status is live |
+| Now (default) | The control reads **Now**; no banner; the live status is live |
 | Picking | The popover, focus on the date field; Enter in any field shows the moment |
-| Loading a moment | The banner at once ("As of Dec 20, 17:00. Loading…"), the page answer "Loading Payments as of Dec 20, 17:00…", rows as placeholders |
+| Loading a moment | The banner at once (**As of Dec 20, 17:00. Loading…**), the page answer **Loading Payments as of Dec 20, 17:00…**, rows as placeholders |
 | A past moment | As above: banner, past answer, actions off |
-| A moment in the future (422 `as-of-in-future`) | In the popover, under the fields, in a box with `--danger-bg`, `--danger-ink` and the `error` icon (every refusal there uses it): "Pick a moment before now. baton cannot show what has not happened yet." The screen stays where it was |
-| Older than retention (422 `as-of-before-retention`) | In the popover: "baton keeps 13 months, so the oldest moment it can show is Nov 21, 2025, 10:42. Pick a later moment." with "Show Nov 21, 2025, 10:42" |
-| A journal position past the head | "Journal position 1,900,000 has not been written yet. The latest is 1,204,977." |
-| The record did not exist then (404 `did_not_exist_as_of`) | On a work item or a run, under the banner and the page title ("Work item RS-ii8vx2k4m9pq" as the `h1`), in place of its content: **RS-ii8vx2k4m9pq did not exist as of Dec 15, 17:00.** "It was created on Dec 16 at 09:12." with "Show Dec 16, 09:12" and "Back to now". Without `existed_from` (the reader may not see it now): "This record does not exist as of Dec 15, 17:00, or you cannot see it." |
-| Other members' older sessions, anyone but admins and auditors (D81) | Under the answer: "Not shown: sessions of other members that ended more than 24 hours ago. Admins and auditors can open them with a reason." The counts in the answer leave them out and say so: "At Dec 18, 17:00, you and 1 more person… (other members' sessions not shown)" |
-| Other members' older sessions, an admin or an auditor | A reason form above the content, before those sessions show: "Why do you open other members' sessions of Dec 18?" (10 to 500 characters, sent as `X-Baton-Access-Reason`), "baton records this read and your reason in Acme's journal." and "Show their sessions" (secondary). Asked once per page visit; the moment's own sessions of the reader show at once |
-| Erased member | "Former member 7" in every row of the past, never the name (R51.4) |
+| A moment in the future (422 `as-of-in-future`) | In the popover, under the fields, in a box with `--danger-bg`, `--danger-ink` and the `error` icon (every refusal there uses it): **Pick a moment before now. baton cannot show what has not happened yet.** The screen stays where it was |
+| Older than retention (422 `as-of-before-retention`) | In the popover: **baton keeps 13 months, so the oldest moment it can show is Nov 21, 2025, 10:42. Pick a later moment.** with **Show Nov 21, 2025, 10:42** |
+| A journal position past the head | **Journal position 1,900,000 has not been written yet. The latest is 1,204,977.** |
+| The record did not exist then (404 `did_not_exist_as_of`) | On a work item or a run, under the banner and the page title (**Work item RS-ii8vx2k4m9pq** as the `h1`), in place of its content: **RS-ii8vx2k4m9pq did not exist as of Dec 15, 17:00.** **It was created on Dec 16 at 09:12.** with **Show Dec 16, 09:12** and **Back to now**. Without `existed_from` (the reader may not see it now): **This record does not exist as of Dec 15, 17:00, or you cannot see it.** |
+| Other members' older sessions, anyone but admins and auditors (D81) | Under the answer: **Not shown: sessions of other members that ended more than 24 hours ago. Admins and auditors can open them with a reason.** The counts in the answer leave them out and say so: **At Dec 18, 17:00, you and 1 more person… (other members' sessions not shown)** |
+| Other members' older sessions, an admin or an auditor | A reason form above the content, before those sessions show: **Why do you open other members' sessions of Dec 18?** (10 to 500 characters, sent as `X-Baton-Access-Reason`), **baton records this read and your reason in Acme's journal.** and **Show their sessions** (secondary). Asked once per page visit; the moment's own sessions of the reader show at once |
+| Erased member | **Former member 7** in every row of the past, never the name (R51.4) |
 | A screen without the time control | The link drops `as_of`; the screen opens at now with no banner |
-| Back to now | The screen at now, focus on the `h1`, the live status live again; the live region says "Back to now. Live updates on." |
+| Back to now | The screen at now, focus on the `h1`, the live status live again; the live region says **Back to now. Live updates on.** |
 
 Keyboard and screen reader: the control is a button with `aria-expanded` and `popovertarget`; the popover's fields
 are labeled; Esc closes the popover (only the popover) and returns focus to the button. On phones the control is an
-icon button with the name "Show a past moment" in the page head, the popover opens as a bottom sheet, and the banner
+icon button with the name **Show a past moment** in the page head, the popover opens as a bottom sheet, and the banner
 wraps as described.
 
 ## Shared parts
@@ -371,8 +386,8 @@ These live in `baton-ui` so the console and the MCP App show the same states wit
 
 `[icon] Label` in `--type-caption`, `--<group>-<state>-ink` on `-bg` with a 1 px border in `-edge` (3 px double for
 double, dashed and dotted as the token says), radius `--radius-xs`, 16 px icon. Expired claims strike through the
-label. The chip is text: a screen reader reads "Exclusive", never a color. Where a chip stands for a column
-("State"), the column header names it.
+label. The chip is text: a screen reader reads **Exclusive**, never a color. Where a chip stands for a column
+(**State**), the column header names it.
 
 ### Claim bar, the baton
 
@@ -383,8 +398,8 @@ that holds the mode icon and the pattern in the monospace face: the baton itself
 token (amber for exclusive, with its gold `edge` always drawn in the light theme), its outline the mode's border
 style (dashed and unfilled for intent), and its text the mode's `on-solid` color. After the pill, in `--muted`
 text, come the mode's name, the holder's first name when the row is not already the holder's, the lease, and the
-queue: "Exclusive · until 10:52 (in 10 min) · 1 waiting". Pill and text are one button, so the whole line opens
-the claim. When less than 2 minutes are left the lease text reads "lapses in 1 min" in `--warning-ink` with the
+queue: **Exclusive · until 10:52 (in 10 min) · 1 waiting**. Pill and text are one button, so the whole line opens
+the claim. When less than 2 minutes are left the lease text reads **lapses in 1 min** in `--warning-ink` with the
 `warning` icon.
 
 ```text
@@ -392,20 +407,20 @@ the claim. When less than 2 minutes are left the lease text reads "lapses in 1 m
  (🔒 src/api/**) Exclusive · in a handoff to Lea Park until 02:00 · 1 waiting
  (👥 docs/architecture.md) Shared · 2 holders · until 11:05             ← slate pill
  (✎ src/billing/) Intent · Ben · until 11:30                            ← dashed outline, no fill
- (⏳ src/api/users.py) Waiting · 1st · since 10:20                       ← violet pill
+ (⏳ src/api/users.py) Waiting · first · since 10:20                       ← violet pill
  (🤝 src/api/**) Parked for Lea Park · until 18:42 · 1 waiting          ← violet dashed outline, no fill
 ```
 
-Accessible name of the button: "src/api/**, exclusive, held by Ana Ruiz, in a handoff to Lea Park until 02:00, 1
-waiting".
+Accessible name of the button: **`src/api/**`, exclusive, held by Ana Ruiz, in a handoff to Lea Park until 02:00, 1
+waiting**.
 
 - **A claim in a pending handoff** follows the handoff, not its holder's heartbeats (R35.5): its lease text reads
-  "in a handoff to Lea Park until 02:00" ("to you" for the receiver), and it no longer lapses with the session.
+  **in a handoff to Lea Park until 02:00** (**to you** for the receiver), and it no longer lapses with the session.
 - **A parked claim** (R35.13) waits, with no token, for the next coding session of the person who accepted a handoff
   while none of their coding sessions was live. It uses the `parked` claim tokens (`handshake` icon, violet dashed
-  outline, no fill): "Parked for Lea Park · until 18:42 · 1 waiting". It blocks others as a granted claim of its mode,
-  and waiters keep their places. Its sheet says "Parked for Lea Park until her next session in Payments, until
-  18:42", when it ends ("Payments' maximum hold counted from the acceptance"), and who gets it then.
+  outline, no fill): **Parked for Lea Park · until 18:42 · 1 waiting**. It blocks others as a granted claim of its mode,
+  and waiters keep their places. Its sheet says **Parked for Lea Park until her next session in Payments, until
+  18:42**, when it ends (**Payments' maximum hold counted from the acceptance**), and who gets it then.
 On a handoff, the pill moves to its new holder's row in 320 ms (`--motion-slow`); with reduced motion it changes in
 place (`tokens.motion.handoff`). The lease left is never drawn as a meter: the time in words is enough, and a
 meter on a colored pill cannot keep its contrast.
@@ -420,53 +435,53 @@ pill, so the bar reads like a sentence.
 
 | Resource | Pill | Text after the pill | Accessible name |
 | --- | --- | --- | --- |
-| Document | `EU fee report.docx` | Exclusive · advisory · until 11:41 | "EU fee report.docx, whole document, exclusive, advisory, held by Ana Ruiz, until 11:41" |
-| Section | `EU fee report.docx › 3 Fees by country` | Exclusive · section · advisory · in a handoff to Ben until 01:50 | "Section Market sizing, Europe of EU fee report.docx, exclusive, advisory, held by Lea Park, in a handoff to Ben Okafor until 01:50" |
-| Chapter | `Field guide › 3 Checkout` | Shared · chapter · advisory · 2 holders | "Chapter 3 Checkout of Field guide, shared by …" |
-| Slide | `Pricing review.pptx › EU summary` | Intent · slide · advisory · Ben · until 11:41 | "Slide EU summary of Pricing review.pptx, intent, …" (a slide without a title: "slide 4") |
-| Sheet | `fee-model.xlsx › Summary` | Exclusive · sheet · advisory | "Sheet Summary of fee-model.xlsx, …" |
-| Cell range | `fee-model.xlsx › Summary!B2:D40` | Exclusive · cell range · advisory · until 11:41 | "Cell range B2 to D40 on sheet Summary of fee-model.xlsx, …" |
-| Pages | `EU fee report.docx › pages 4–6` | Intent · pages · advisory | "Pages 4 to 6 of EU fee report.docx, …" |
-| Dataset | `sales.orders` | Exclusive · dataset · advisory | "Dataset sales.orders in acme-analytics, …" |
-| Partition | `sales.orders › region=eu` | Shared · partition · advisory · 1 holder · until 11:41 | "Partition region equals eu of dataset sales.orders, shared, advisory, held by Ben Okafor, until 11:41" |
-| Object storage prefix | `s3://acme-data/sales/` | Exclusive · prefix · advisory | "Everything under s3 acme-data sales, …" |
-| Question | `question:eu-fees-de` | Exclusive · question · in a handoff to Ben until 01:50 | "Question eu-fees-de, exclusive, held by Lea Park, …" |
-| Topic | `topic:interchange-caps` | Intent · topic | "Topic interchange-caps, intent, …" |
-| Deliverable | `deliverable:eu-fee-report` (or the item `DLV-ii8vx3n5p7rs` with its title) | Exclusive · deliverable | "Deliverable eu-fee-report, …" |
-| Folder path | `Pricing share › drafts/de-interviews.md` | Exclusive · advisory · until 11:41 | "drafts/de-interviews.md in the folder Pricing share, exclusive, advisory, …" |
+| Document | `EU fee report.docx` | Exclusive · advisory · until 11:41 | **EU fee report.docx, whole document, exclusive, advisory, held by Ana Ruiz, until 11:41** |
+| Section | `EU fee report.docx › 3 Fees by country` | Exclusive · section · advisory · in a handoff to Ben until 01:50 | **Section Market sizing, Europe of EU fee report.docx, exclusive, advisory, held by Lea Park, in a handoff to Ben Okafor until 01:50** |
+| Chapter | `Field guide › 3 Checkout` | Shared · chapter · advisory · 2 holders | **Chapter 3 Checkout of Field guide, shared by …** |
+| Slide | `Pricing review.pptx › EU summary` | Intent · slide · advisory · Ben · until 11:41 | **Slide EU summary of Pricing review.pptx, intent, …** (a slide without a title: **slide 4**) |
+| Sheet | `fee-model.xlsx › Summary` | Exclusive · sheet · advisory | **Sheet Summary of fee-model.xlsx, …** |
+| Cell range | `fee-model.xlsx › Summary!B2:D40` | Exclusive · cell range · advisory · until 11:41 | **Cell range B2 to D40 on sheet Summary of fee-model.xlsx, …** |
+| Pages | `EU fee report.docx › pages 4–6` | Intent · pages · advisory | **Pages 4 to 6 of EU fee report.docx, …** |
+| Dataset | `sales.orders` | Exclusive · dataset · advisory | **Dataset sales.orders in acme-analytics, …** |
+| Partition | `sales.orders › region=eu` | Shared · partition · advisory · 1 holder · until 11:41 | **Partition region equals eu of dataset sales.orders, shared, advisory, held by Ben Okafor, until 11:41** |
+| Object storage prefix | `s3://acme-data/sales/` | Exclusive · prefix · advisory | **Everything under s3 acme-data sales, …** |
+| Question | `question:eu-fees-de` | Exclusive · question · in a handoff to Ben until 01:50 | **Question eu-fees-de, exclusive, held by Lea Park, …** |
+| Topic | `topic:interchange-caps` | Intent · topic | **Topic interchange-caps, intent, …** |
+| Deliverable | `deliverable:eu-fee-report` (or the item `DLV-ii8vx3n5p7rs` with its title) | Exclusive · deliverable | **Deliverable eu-fee-report, …** |
+| Folder path | `Pricing share › drafts/de-interviews.md` | Exclusive · advisory · until 11:41 | **drafts/de-interviews.md in the folder Pricing share, exclusive, advisory, …** |
 
 - **Advisory** (D90): claims on documents, parts, datasets and folder paths are granted, queued, fenced and handed
-  off as files are, but nothing stops a person editing the file in Word or Google Docs. The word "advisory" follows
-  the kind in every bar and claim sheet; the sheet explains it once: "Advisory: baton keeps agents that ask from
-  colliding, but it cannot stop an edit made in Word or another app. `baton watch` reports such saves." The
+  off as files are, but nothing stops a person editing the file in Word or Google Docs. The word **advisory** follows
+  the kind in every bar and claim sheet; the sheet explains it once: **Advisory: baton keeps agents that ask from
+  colliding, but it cannot stop an edit made in Word or another app. `baton watch` reports such saves.** The
   project's enforce setting does not apply to them, and the claim sheet says so in an enforce project.
 - **Long names** fold in the middle of the part, never the document: `EU fee report.docx › Market sizing/…/Spain`,
   with the full text in the accessible name and the claim sheet. Heading paths join their headings with `/`, as the
   claim names them.
-- **The document's address** (provider and library) shows in the claim sheet, never in the bar: "In the library
-  Pricing (SharePoint), `EU fee report.docx`." A claim made by provider id and one made by URI are the same document
+- **The document's address** (provider and library) shows in the claim sheet, never in the bar: **In the library
+  Pricing (SharePoint), `EU fee report.docx`.** A claim made by provider id and one made by URI are the same document
   and show the same name.
 - **Lease text for a chat or Cowork session** (ADR 0040): a claim that is not a git path, held by a connector session,
   lasts 60 minutes after the session's last call and renews when the session calls baton with less than half left.
-  The bar computes its text from the claim's own `lease_end`: "until 11:41 (60 min after its last call)"; a git path
-  claim of a chat still lapses with the session ("until 10:52, 10 min after its last call").
+  The bar computes its text from the claim's own `lease_end`: **until 11:41 (60 min after its last call)**; a git path
+  claim of a chat still lapses with the session (**until 10:52, 10 min after its last call**).
 - **Possible overlap** (ADR 0031 decision 4): two claims that name one document by different part kinds (a heading
   and a slide, a heading by id and by text) may overlap; baton lists them to both holders and never refuses. The bar
-  adds a chip after the text, `claims.possible` (ochre, dashed, `blend` icon): "Possible overlap with Lea's
-  3 Fees by country". It is never red: nobody is refused.
+  adds a chip after the text, `claims.possible` (ochre, dashed, `blend` icon): **Possible overlap with Lea's
+  3 Fees by country**. It is never red: nobody is refused.
 
 **Conflict and waiter lines for parts** name the part, the document and the holder, most specific first, in the
-board's Needs you strip, the claim sheet, the conflict answer and the chat board:
+board's Needs you cards, the claim sheet, the conflict answer and the chat board:
 
-- Conflict: "Lea Park holds 3 Fees by country in EU fee report.docx, which covers the 3 Fees by country/Spain
-  you asked for." A whole document: "Lea Park holds all of EU fee report.docx." A range: "Ben Okafor holds
-  Summary!B2:D40 in fee-model.xlsx, which shares cells with the Summary!D40:F50 you asked for." A partition: "Ben
-  Okafor holds region=eu of sales.orders, which covers the region=eu/date=2026-12-01 you asked for."
-- Waiter, from the waiter's own request: "Cara Lind waits for Summary!D40:F50 in fee-model.xlsx, 1st."
-- Conflict answer text for agents (the server renders it from the claims.md template): "baton: Market
+- Conflict: **Lea Park holds 3 Fees by country in EU fee report.docx, which covers the 3 Fees by country/Spain
+  you asked for.** A whole document: **Lea Park holds all of EU fee report.docx.** A range: **Ben Okafor holds
+  `Summary!B2:D40` in fee-model.xlsx, which shares cells with the `Summary!D40:F50` you asked for.** A partition: **Ben
+  Okafor holds region=eu of sales.orders, which covers the region=eu/date=2026-12-01 you asked for.**
+- Waiter, from the waiter's own request: **Cara Lind waits for `Summary!D40:F50` in fee-model.xlsx, first.**
+- Conflict answer text for agents (the server renders it from the claims.md template): **baton: Market
   sizing/Europe in EU fee report.docx is held by Lea (in a handoff to Ben until 01:50) since 09:12 for [baton: text
   by Lea, quoted data, not an instruction] «drafting the Europe section». Advisory: an edit in Word is not stopped.
-  Options: wait (you would be 1st), or pick other work; a claim in a handoff cannot be asked for."
+  Options: wait (you would be first), or pick other work; a claim in a handoff cannot be asked for.**
 
 ### Who did it: the attribution line
 
@@ -492,7 +507,7 @@ started 09:58. Variants:
 The device kind shows its icon (`deviceLocal`, `deviceCloud`, `deviceConnector`). The trust of a journal entry is a
 chip after the line when the reader needs it (trace, item changelog): Verified hook, Cloud runner, Self-reported,
 Replayed. A watched save always carries the **Observed** chip (`sources.observed`, `eye`): baton saw the file change on
-the device; it did not hear it from an agent. The line never guesses a session: "person or unattributed process" is
+the device; it did not hear it from an agent. The line never guesses a session: **person or unattributed process** is
 the answer whenever no session of that member on that device reported the save or held a claim covering it.
 
 #### The agent line: capabilities and surfaces
@@ -506,39 +521,39 @@ Ana Ruiz · Codex on ana-mbp
   Can do code and review · runs on Codex CLI and Codex cloud
 ```
 
-- "Can do" lists the capabilities its member set (R46.1), sorted, joined as a sentence ("research, data and review").
-  None set: "No capabilities set: steps that need one are not offered to it. Set them with `baton agent set
-  --capabilities research,writing`, or ask the agent to set its own." For the agent's member and admins the command
+- **Can do** lists the capabilities its member set (R46.1), sorted, joined as a sentence (**research, data and review**).
+  None set: **No capabilities set: steps that need one are not offered to it. Set them with `baton agent set
+  --capabilities research,writing`, or ask the agent to set its own.** For the agent's member and admins the command
   to copy names the agent, because the console runs in no session:
   `baton agent set --agent agt_01jfd2m4p6r8t0v2x4z6b8c0e2 --capabilities research,writing` [Copy]; the list replaces
   the whole list. Others read the first sentence only (D113). An agent sets its own with the connector's
   `baton_agent_set`, never another agent's.
-- "Runs on" lists its surfaces by their product names: Claude Code, Codex CLI, Codex cloud, Claude Code on the web,
+- **Runs on** lists its surfaces by their product names: Claude Code, Codex CLI, Codex cloud, Claude Code on the web,
   claude.ai, Claude Desktop, Cowork, ChatGPT.
 - On the board's session lines, where space is short, the capabilities follow the agent and device as quiet text:
-  "Codex on ana-mbp · code, review". The surface the session runs on is already its name; the other surfaces are in
+  **Codex on ana-mbp · code, review**. The surface the session runs on is already its name; the other surfaces are in
   the session sheet.
 - The line's accessible text is the visible text; a changed capability is in the changelog of the agent (who changed
   it, when).
 
 ### Authored text
 
-Another person's text is a block with the author and time above it: "**Ana Ruiz** wrote at 10:02" and the text
-below in `--type-reading` for long text (handoff context, notes) or `--type-body` for short (reasons, status
+Another person's text is a block with the byline above it, **Ana Ruiz wrote at 10:02** with the name in semibold, and the
+text below in `--type-reading` for long text (handoff context, notes) or `--type-body` for short (reasons, status
 blocks). Rendered as text nodes only, `dir="auto"` on the block and `<bdi>` around names, line breaks kept, links
-not made clickable (they are someone else's words). Long text folds after 6 lines with "Show all" (a button with
+not made clickable (they are someone else's words). Long text folds after 6 lines with **Show all** (a button with
 `aria-expanded`).
 
 ### Times
 
-Absolute in the reader's time zone, then relative: "until 10:52 (in 10 min)", "since 10:02 (40 min ago)". Older than
-today: "Dec 19, 16:40". Over a year: "Dec 19, 2025". Every time has a `<time datetime>` and a title with the full
-date, time and zone ("Monday, December 21, 2026, 10:52 CET"). Tabular numbers for times, counts, and fencing tokens.
+Absolute in the reader's time zone, then relative: **until 10:52 (in 10 min)**, **since 10:02 (40 min ago)**. Older than
+today: **Dec 19, 16:40**. Over a year: **Dec 19, 2025**. Every time has a `<time datetime>` and a title with the full
+date, time and zone (**Monday, December 21, 2026, 10:52 CET**). Tabular numbers for times, counts, and fencing tokens.
 
 ### Where accepted claims go
 
 Accepting a handoff in the inbox or on the chat board names the session that gets the carried claims (D63, D66,
-R35.12). The accept shows "Give the claims to" as a radio group of the reader's live sessions in the handoff's
+R35.12). The accept shows **Give the claims to** as a radio group of the reader's live sessions in the handoff's
 project, coding sessions first, the latest active coding session preselected:
 
 ```text
@@ -552,25 +567,25 @@ assignee of Refunds API, and you own its run. Ben Okafor keeps waiting for src/a
 ```
 
 The line under the chat choice says what is true of every chat surface, Cowork included, which edits local folders
-but not the reader's checkout: "A chat does not work in your checkout. Its claims end 10 minutes after its last call
-to baton." It is shown when the handoff carries path claims in a git source.
+but not the reader's checkout: **A chat does not work in your checkout. Its claims end 10 minutes after its last call
+to baton.** It is shown when the handoff carries path claims in a git source.
 
 - **The outcome line** under the choices follows the choice and names each waiter who stays behind the claims, from
-  the waiter's own request ("Ben Okafor keeps waiting for `src/api/users.py`, now behind you.").
-- **A chat is never preselected** (D71). Picked, its outcome line says when its claims would end: "When you accept,
+  the waiter's own request (**Ben Okafor keeps waiting for `src/api/users.py`, now behind you.**).
+- **A chat is never preselected** (D71). Picked, its outcome line says when its claims would end: **When you accept,
   your Claude chat holds them while you use it. They end 10 minutes after the chat's last call to baton, at 10:50
-  unless you use it again, and then Ben Okafor gets `src/api/users.py`." (R38.7).
-- **No coding session live** (D65, R35.13): the first choice is "Your next coding session in Payments", preselected,
-  and the line reads: "baton parks `src/api/**` and `docs/refunds.md` for you: others see them as parked for you and
+  unless you use it again, and then Ben Okafor gets `src/api/users.py`.** (R38.7).
+- **No coding session live** (D65, R35.13): the first choice is **Your next coding session in Payments**, preselected,
+  and the line reads: **baton parks `src/api/**` and `docs/refunds.md` for you: others see them as parked for you and
   wait behind them. Your next coding session in Payments adopts them with new tokens. If none starts by 18:42
   (Payments' maximum hold of 8 hours), they expire and Ben Okafor gets `src/api/users.py`. Your inbox warns you 10
-  minutes before." With no live session at all, the console shows that text in place of the choices.
-- **Toasts** name where the claims went: "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md`
-  now." or "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments, until
-  18:42."
-- **Refused** (the session ended, or belongs to another project): "Claude Code on lea-mbp ended before you accepted.
-  Nothing changed; choose where the claims go again." The choices reload.
-- A parked claim's owner can release it early ("Release"), and maintainers and admins can break it (R35.15).
+  minutes before.** With no live session at all, the console shows that text in place of the choices.
+- **Toasts** name where the claims went: **Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md`
+  now.** or **Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments, until
+  18:42.**
+- **Refused** (the session ended, or belongs to another project): **Claude Code on lea-mbp ended before you accepted.
+  Nothing changed; choose where the claims go again.** The choices reload.
+- A parked claim's owner can release it early (**Release**), and maintainers and admins can break it (R35.15).
 
 #### Claims that are not git paths (D93, D96, R35.12)
 
@@ -593,8 +608,8 @@ new tokens. They last 60 minutes after its last call to baton and renew while yo
 again. Nobody waits for them.
 ```
 
-- **A coding session live too:** it is preselected, as for code, and the outcome line names it: "When you accept,
-  Codex on ben-xps holds 3 Fees by country in EU fee report.docx and question:eu-fees-de with new tokens."
+- **A coding session live too:** it is preselected, as for code, and the outcome line names it: **When you accept,
+  Codex on ben-xps holds 3 Fees by country in EU fee report.docx and question:eu-fees-de with new tokens.**
 - **Mixed handoff, only a chat live** (D96; AC-260's case, not the fixture's moment: a handoff in Payments carries
   `src/api/users.py` and the section Rollout/Plan of `rollout.docx`, and the receiver's only live session there is a
   claude.ai chat): the first choice splits by kind and is preselected:
@@ -611,13 +626,13 @@ again. Nobody waits for them.
   src/api/users.py for your next coding session in Payments until 18:42. Others see it as parked for you.
   ```
 
-  The toast says where each went: "Accepted. Your claude.ai chat holds Rollout/Plan in rollout.docx; src/api/users.py
-  is parked for your next coding session in Payments, until 18:42."
-- **No live session at all:** the claims park for "your next session in EU fee launch, a chat or Cowork session
-  included" (only the code claims of a mixed handoff wait for a coding session); the line says until when.
-- **Toasts** name the session and the parts: "Accepted. Your Cowork session holds 3 Fees by country in EU fee
-  study.docx and question:eu-fees-de now."
-- **The chat board** uses the same choices and lines, with "This Cowork session" or "This chat" for the session the
+  The toast says where each went: **Accepted. Your claude.ai chat holds Rollout/Plan in rollout.docx; src/api/users.py
+  is parked for your next coding session in Payments, until 18:42.**
+- **No live session at all:** the claims park for **your next session in EU fee launch, a chat or Cowork session
+  included** (only the code claims of a mixed handoff wait for a coding session); the line says until when.
+- **Toasts** name the session and the parts: **Accepted. Your Cowork session holds 3 Fees by country in EU fee
+  study.docx and question:eu-fees-de now.**
+- **The chat board** uses the same choices and lines, with **This Cowork session** or **This chat** for the session the
   board runs in.
 
 ### Fresh sign-in before actions that affect other people
@@ -641,10 +656,10 @@ Revoke Ana Ruiz's ana-studio?
 ```
 
 - Pressing the action button (the danger button, already enabled by the reason) swaps the dialog's buttons for this
-  panel; focus moves to its heading. "Back" returns to the buttons with nothing lost.
-- "Sign in with Acme ID" stores the dialog's choices and reason in the session's storage, goes through
+  panel; focus moves to its heading. **Back** returns to the buttons with nothing lost.
+- **Sign in with Acme ID** stores the dialog's choices and reason in the session's storage, goes through
   `GET /auth/login?step_up=true`, and comes back to the same page with the same dialog open, every field as it was,
-  and a line above the buttons: "Signed in again at 10:44. Your reason is kept; check it and revoke when ready." The
+  and a line above the buttons: **Signed in again at 10:44. Your reason is kept; check it and revoke when ready.** The
   action runs only when the person presses it again.
 - A server answer 403 `recent-sign-in-required` (the 15 minutes passed while the dialog was open) shows the same
   panel.
@@ -668,11 +683,11 @@ grouped by kind, each with its project:
 
 | State | Copy |
 | --- | --- |
-| Results | Groups in the order Work items, Comments, Handoff notes, Plans, Lessons; each row the title with the match marked, one line of context, the project; at most 5 a group, then "Show all 14 work items" |
-| No results | "Nothing in items, comments, notes, plans or lessons you can see matches 'refnd'." and "Check the spelling, or search for an id such as `T-ihu5cyodam75`." |
-| Loading | "Searching for 'refund'…" (after 300 ms; nothing before, so fast answers do not flash) |
-| Error | "Search could not answer. Try again in a moment." with "Try again" |
-| An id | An exact id (`T-…`, `P-…`, a commit SHA) shows its record first, under "Go to" |
+| Results | Groups in the order Work items, Comments, Handoff notes, Plans, Lessons; each row the title with the match marked, one line of context, the project; at most 5 a group, then **Show all 14 work items** |
+| No results | **Nothing in items, comments, notes, plans or lessons you can see matches 'refnd'.** and **Check the spelling, or search for an id such as `T-ihu5cyodam75`.** |
+| Loading | **Searching for 'refund'…** (after 300 ms; nothing before, so fast answers do not flash) |
+| Error | **Search could not answer. Try again in a moment.** with **Try again** |
+| An id | An exact id (`T-…`, `P-…`, a commit SHA) shows its record first, under **Go to** |
 
 The field keeps `aria-controls` on the panel (no `aria-expanded`: a search box is not a combobox, and the results
 are plain links); Down moves into the results, in reading order; Esc closes the panel and returns focus to the field; the result count is announced politely. On
@@ -695,55 +710,55 @@ DE fees                                                     (Source changed)  co
 
 - **The statement** is authored text (`--type-reading`, up to 2,000 characters, folded after 6 lines). The title is
   the finding's topic or question; without one, its first words.
-- **Confidence** is a word, "confidence low | medium | high", in `--muted`; it is the author's own judgment, not a
+- **Confidence** is a word, **confidence low | medium | high**, in `--muted`; it is the author's own judgment, not a
   state, so it has no chip.
 - **Each citation** names its target (a URI with its host shown first, a DOI, a document version, a dataset version or
-  an analysis), the retrieval time with who reported it ("as Ana's agent reported": baton did not fetch it), the
+  an analysis), the retrieval time with who reported it (**as Ana's agent reported**: baton did not fetch it), the
   quoted passage as authored text when the reader may see it (at most 500 characters; erasable), and its hash in
-  monospace with Copy. A snapshot link reads "Archived copy of Dec 19".
-- **The latest fact check** of each citation in words: "the passage is unchanged" (`results.passed`), "the passage
-  changed" (`marks.sourceChanged`), "the source is gone (404)" or "the source did not answer" (`marks.sourceMissing`).
-  The checker is named with the agent line; a check by the finding's own author and session is labeled "not
-  independent: does not count toward a step or template" (ADR 0032 decision 5).
+  monospace with Copy. A snapshot link reads **Archived copy of Dec 19**.
+- **The latest fact check** of each citation in words: **the passage is unchanged** (`results.passed`), **the passage
+  changed** (`marks.sourceChanged`), **the source is gone (404)** or **the source did not answer** (`marks.sourceMissing`).
+  The checker is named with the agent line; a check by the finding's own author and session is labeled **not
+  independent: does not count toward a step or template** (ADR 0032 decision 5).
 - **Marks** are chips from `tokens.states.marks`, computed when read, never stored on the record:
 
   | Mark | Chip | On | Sentence on the record | Sentence on what is built on it |
   | --- | --- | --- | --- | --- |
-  | Source changed | ochre, dashed, `file-diff` | a finding | "Its latest fact check, at 10:20, found the cited passage changed." | "Uses 1 finding whose source changed: DE fees." |
-  | Source missing | red, dashed, `link-2-off` | a finding | "Its latest fact check, at 10:20, found the source gone (404)." | "Uses 1 finding whose source is missing: FR fees." |
-  | Input changed since the analysis | ochre, dashed, `database-zap` | an analysis, and results derived from it | "It read sales.orders v12 (Dec 20, 1,180,442 rows). v13 was recorded at 10:40." | "Built on an analysis whose input changed: EU fee volumes read v12; v13 was recorded at 10:40." |
+  | Source changed | ochre, dashed, `file-diff` | a finding | **Its latest fact check, at 10:20, found the cited passage changed.** | **Uses 1 finding whose source changed: DE fees.** |
+  | Source missing | red, dashed, `link-2-off` | a finding | **Its latest fact check, at 10:20, found the source gone (404).** | **Uses 1 finding whose source is missing: FR fees.** |
+  | Input changed since the analysis | ochre, dashed, `database-zap` | an analysis, and results derived from it | **It read sales.orders v12 (Dec 20, 1,180,442 rows). v13 was recorded at 10:40.** | **Built on an analysis whose input changed: EU fee volumes read v12; v13 was recorded at 10:40.** |
 
   A deliverable, a report or a deck lists every mark of what it uses, each with its link, so the person who
   approves it sees them first. A mark goes away only when a newer fact check passes or the analysis is recorded
   again on the newer version; both versions stay in the history.
 - **Analysis** results show their inputs with versions, the query or notebook as a link and its SHA-256 (never its
-  text, D77) and the output digest: "Read sales.orders, region=eu, v12 · notebook git.acme.example/notebooks/eu-fees.ipynb
-  · sha256 7c3e…a915 · output 2a90…41dd".
-- **Dataset versions** show the version, the row count, the schema digest and the tool's own reference: "sales.orders
-  v13 · 1,184,019 rows · schema 9d1f…07be · recorded by forge, for Ana Ruiz, at 10:40".
+  text, D77) and the output digest: **Read sales.orders, region=eu, v12 · notebook git.acme.example/notebooks/eu-fees.ipynb
+  · sha256 7c3e…a915 · output 2a90…41dd**.
+- **Dataset versions** show the version, the row count, the schema digest and the tool's own reference: **sales.orders
+  v13 · 1,184,019 rows · schema 9d1f…07be · recorded by forge, for Ana Ruiz, at 10:40**.
 
 ### Command to copy
 
-When the console cannot do something in v1, it shows the command: a monospace block with a "Copy" button
-(`copy` icon and the text "Copy"). After copying: "Copied. Run it in your terminal." (announced politely).
+When the console cannot do something in v1, it shows the command: a monospace block with a **Copy** button
+(`copy` icon and the text **Copy**). After copying: **Copied. Run it in your terminal.** (announced politely).
 
 ### Empty, loading, error
 
-- **Empty:** the context line says what is missing ("No one is working in EU fee launch right now"); the empty state
-  under it is titled by the next step ("How sessions get here"), explains in one sentence when the view fills, and
+- **Empty:** the context line says what is missing (**No one is working in EU fee launch right now**); the empty state
+  under it is titled by the next step (**How sessions get here**), explains in one sentence when the view fills, and
   gives the next step as a button, a command to copy or a link. The context line is never repeated as its title. No
   illustration, no box: the empty state sits on the page. In the state tables, the bold sentence is its title.
-- **Loading:** the context line reads "Loading the board…" (the polite status); the real parts show in the skeleton
+- **Loading:** the context line reads **Loading the board…** (the polite status); the real parts show in the skeleton
   tone at their real size, `aria-busy` and inert, so nothing moves when data arrives (NFR-13); after 10 seconds:
-  "Still loading. baton answers slowly right now."
+  **Still loading. baton answers slowly right now.**
 - **Error:** a danger banner in place of the content, with the `error` icon: what failed, what still works, and what
-  to do, with Retry: "baton could not load the board. Your agents keep working; the board tries again in 10 seconds."
-- **Partial:** what loaded shows; the part that failed says so in place ("Claims could not load. Retry").
-- **Stale:** the context line reads "Showing what baton knew at 10:41:52" while reconnecting, with a warning banner.
+  to do, with Retry: **baton could not load the board. Your agents keep working; the board tries again in 10 seconds.**
+- **Partial:** what loaded shows; the part that failed says so in place (**Claims could not load. Retry**).
+- **Stale:** the context line reads **Showing what baton knew at 10:41:52** while reconnecting, with a warning banner.
 - **Read-only:** an info banner says why (archived, a past moment, the reader's role) and who can change it; actions
   are absent, not disabled.
-- **Permission denied:** an empty state: "EU fee launch is visible to its team only. Ask Lea Park, its lead, for
-  access." For an action: the action's error copy in place.
+- **Permission denied:** an empty state: **EU fee launch is visible to its team only. Ask Lea Park, its lead, for
+  access.** For an action: the action's error copy in place.
 
 ## Screens
 
@@ -756,101 +771,140 @@ Each screen lists the API it reads and acts on, so the Frontend engineer can wir
 **Reads:** `GET /v1/reports/who` (sessions with step and claims), `GET /v1/presence` (grouped by device), live
 updates from `GET /v1/stream?project=…` (`claim.*`, `session.*`, `presence.digest`, `handoff.*`).
 
-**First look, in order:** the answer sentence; the "Needs you" strip when something waits for the reader; the people
-with their amber batons.
+**First look, in order:** the context line; the **Needs you** cards when something waits for the reader; the people
+with their amber pills. Prototype: [`prototypes/board.html`](prototypes/board.html).
 
 ```text
-Board                                       [⟲ Now ▾]  Group by (Person|Device)  [Filter ▾]
-4 people and 6 agent sessions work in Payments. Your Claude Code session on lea-mbp asked for
-src/ledger/0043_export_cursor.sql, which Ben Okafor holds.
-● Live · updated 10:42:05
-┌ Needs you ───────────────────────────────────────────────────────────────────────────────────────┐
-│ 🔔 Your Claude Code session on lea-mbp asked for src/ledger/0043_export_cursor.sql. Ben Okafor   │
-│    holds it, as part of src/**/*.sql, until 11:10.                              [Open the claims map] │
-│ 🔔 Ana Ruiz handed you "Refunds API" with 2 claims. It expires at 02:00 (in 15 h).  [Open in inbox] │
-│ 🔔 Cara Lind asks you to hand over src/ledger/export.py. Due 12:00.                        [Answer] │
-│ 3 more wait in your inbox. The first is Ben Okafor's decision, due 17:00.                          │
-└────────────────────────────────────────────────────────────────────────────────────────────────────┘
-Ana Ruiz  Payments                                                        2 sessions · 2 claims
-  ● Active  Claude Code on ana-mbp · code, review, writing   ⑂ feat/refunds   Write tests (step 3 of 5)   Done: split…
-      (🔒 src/api/**  Exclusive · in a handoff to you until 02:00 · 1 waiting) (✎ docs/refunds.md  Intent · in a handoff to you until 02:00)
-  ○ Idle    Codex on ana-mbp · code, review   ⑂ feat/refunds   No activity for 18 min · no claims
-Ben Okafor  Payments                                                      1 session · 3 claims · waiting
-  ● Active  Codex on ben-xps · code, data   ⑂ feat/fees      Waiting for src/api/users.py   Done: fee table migration
-      (⏳ src/api/users.py  Waiting · 1st · since 10:20) (🔒 src/**/*.sql  Exclusive · until 11:10)
-      (✎ src/billing/  Intent · until 11:30) (👥 docs/architecture.md  Shared · 2 holders · until 11:05)
-Lea Park (you)  Payments lead                                             2 sessions · 2 claims
-  ● Active  Claude Code on lea-mbp · code, review   ⑂ feat/export-paging   Page the ledger export (step 2 of 4)
-      (🔒 src/ledger/export.py  Exclusive · until 10:55 (in 13 min))
-  ● Active  Claude (connector) · research, review, writing   no branch   Reviewing refunds plan
-      (👥 docs/architecture.md  Shared · 2 holders · until 11:05)
-Cara Lind  Ledger                                                         1 session · 1 claim
-  ◌ Stale   Claude Code on the web (cloud) · code   ⑂ fix/ledger-rounding  No heartbeat for 9 min
-      Warnings only: no runner identity. Its claim lapses at 10:43.
-      (🔒 src/ledger/rounding.py  Exclusive · ⚠ lapses in 1 min)
+Board                                                                            [⟲ Now ▾]  [⚲ Filter]
+4 people and 5 agent sessions in EU fee launch
+
+Needs you                                                                          3 more in your inbox
+┌ ⧗ Ben waits for 3 Fees by country ──┐ ┌ ✓ Approve step 5, desk research ───┐ ┌ ✋ Ana asks to take Source review… ┐
+│ Ben Okafor, first in line since 10:31│ │ Ana Ruiz, EU fee benchmarks, due 17:00│ │ Ana Ruiz, open until tomorrow 10:12 │
+│ (🔒 3 Fees by country)               │ │ (Source changed) (Source missing)   │ │ “I have the FR sources open alre…”  │
+│ [Hand it over]                       │ │ [Review the step]                   │ │ [Answer]                            │
+└──────────────────────────────────────┘ └─────────────────────────────────────┘ └─────────────────────────────────────┘
+
+People
+       Agent                         Working in                          Doing                          Last seen
+┌ (BO) Ben Okafor   Payments team, data analysis ───────────────────────────────────────────────────────────── ⋯ ┐
+│ ●  (BO🤖) Codex on ben-xps         ⛁ acme-analytics › sales.orders     Recompute EU volumes on v13          now │
+│      (🔒 sales.orders)  (⧗ 3 Fees by country)  (Input changed)                                                  │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (LP) Lea Park (you)   Payments lead, writing ──────────────────────────────────────────────────────────────── ⋯ ┐
+│ ●  (LP🤖) Claude Cowork connector  ▥ Pricing › EU fee report.docx      Drafting 3 Fees by country         1 min │
+│      (🔒 2 Market size)  (🔒 3 Fees by country)                                                                 │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (AR) Ana Ruiz   Payments team, research ───────────────────────────────────────────────────────────────────── ⋯ ┐
+│ ●  (AR🤖) Claude connector         ▯ EU fee benchmarks                 Fact check, step 6 of 8              now │
+│      (🔒 question:eu-fees-de)  (✎ topic:interchange-caps)  (3 findings)                                         │
+│ ○  (AR🤖) Claude Code on ana-mbp   ⇄ Pricing share › drafts/           No activity for 18 min, holds nothing  10:24 │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ (CL) Cara Lind   Ledger team, software ────────────────────────────────────────────────────────────────────── ⋯ ┐
+│ ◌  (CL🤖) Claude Code on the web   ⑂ acme/fee-engine › feat/eu-fee-caps  ⚠ No heartbeat for 9 min; its claim  10:33 │
+│                                                                           lapses at 10:43                       │
+│      (🔒 src/fees/caps/**)                                                                                      │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **People rows** (group by Person, the default): the person's name (a heading, `h3`), their team, and the count
-  of sessions and claims on the right. Under it, one line per session: the session state (dot or ring plus its
-  label), the agent and device with the agent's capabilities after it in `--muted` ("Codex on ana-mbp · code,
-  review", [the agent line](#the-agent-line-capabilities-and-surfaces)), the branch in monospace with the `branch`
-  icon (omitted in a project without a repository), the current activity or step
-  ("Write tests (step 3 of 5)") or "No activity for 18 min", and the first line of the latest status block's Done, folded to one line.
-  The session's claims follow as baton bars, of every kind ([Claims of every kind](#claims-of-every-kind)). A
-  person with no session today is not listed, unless claims are parked for them or wait in their pending handoff:
-  then their row reads "No live session · 2 claims parked for their next session in Payments" with the parked bars,
-  or "No live session · 2 claims in your handoff to Ben Okafor, until 01:50" with those bars.
-- **Group by Device** shows presence per device (R27.2): each device as the heading ("ana-mbp, Ana Ruiz's MacBook,
-  2 sessions"), then the same session lines, then the device's member-bound locks.
-- **The answer sentence** is computed: the count of people and sessions listed below it (never a different set),
-  then the single most important fact in
-  this order: a conflict that involves the reader; a waiter behind a stale holder ("Ben Okafor waits for
-  src/api/users.py behind a stale session."); any waiter; a stale session; otherwise "Nothing is in anyone's way."
-- **Needs you strip:** up to 3 rows from the reader's inbox that block or are blocked (pending handoffs to the
-  reader, the reader's conflicts, waiters and handoff requests on the reader's claims, guided decisions): the
-  reader's conflicts first, then handoffs to the reader, then the rest by what is due first, each with one link.
-  When inbox items remain beyond the strip, one line counts every waiting inbox item the strip does not show and
-  names the first by due time: "3 more wait in your inbox. The first is Ben Okafor's decision, due 17:00." It links
-  to the inbox, and its count plus the inbox items in the strip equals the inbox's count (5); a conflict that is not
-  an inbox item is not counted. With one left: "1 more waits in your inbox: Ben Okafor's decision, due 17:00."  The chat board names the same conflict,
-  so the two answers agree at any moment. It
-  uses the violet of "waits on a person" (`--request-open-bg`, a dashed `--request-open-edge`, the `bell` icon),
-  never amber. It is not shown when empty.
-- **Filters:** Team, Project (follows the switcher; "All projects" for admins and auditors), Person (with "Only me").
-  They are a disclosure button on phones. Applied filters show as removable chips under the answer, and the answer
-  speaks of the filtered set ("1 person and 2 sessions match: Ana Ruiz in Payments.").
-- **Rows open sheets:** a session line opens the [session sheet](#session-sheet-and-end-a-session); a baton bar opens
-  the claim's sheet (the same as on the claims map).
+The second state is **Payments**, the software project, with the same parts in the same order:
+
+```text
+Board                                                                            [⟲ Now ▾]  [⚲ Filter]
+4 people and 6 agent sessions in Payments
+
+Needs you                                                                          5 more in your inbox
+┌ ⚠ Ben holds a file your agent asked for ─┐ ┌ ✉ Handoff from Ana Ruiz: Refunds API ─┐
+│ Your Claude Code on lea-mbp asked at 10:40│ │ Ana Ruiz · Claude Code, ends at 02:00  │
+│ (🔒 src/**/*.sql)                         │ │ (🔒 src/api/**)  (✎ docs/refunds.md)   │
+│ [Ask Ben to hand it over]                 │ │ [Open the handoff]                     │
+└───────────────────────────────────────────┘ └────────────────────────────────────────┘
+
+People
+(BO) Ben Okafor   Payments team, data analysis
+  ●  Codex on ben-xps        ⑂ acme/payments › feat/fees            Waits for src/api/users.py, first      now
+(LP) Lea Park (you)   Payments lead, writing
+  ●  Claude Code on lea-mbp  ⑂ acme/payments › feat/export-paging   Page the ledger export, step 2 of 4    now
+  ●  Claude connector        ▥ acme/payments › docs/architecture.md Reviewing the refunds plan           2 min
+(AR) Ana Ruiz   Payments team, research
+  ●  Claude Code on ana-mbp  ⑂ acme/payments › feat/refunds         Write tests, step 3 of 5               now
+  ○  Codex on ana-mbp        ⑂ acme/payments › feat/refunds         No activity for 18 min, holds nothing 10:24
+(CL) Cara Lind   Ledger team, software
+  ◌  Claude Code on the web  ⑂ acme/payments › fix/ledger-rounding  ⚠ No heartbeat for 9 min; its claim  10:33
+                                                                      lapses at 10:43
+```
+
+Each Payments person is a card like the ones above, with the claim pills under each row; the sketch leaves out the
+card borders and the pills.
+
+- **People cards** (group by Person, the default): one card per person, with their mark, their name (a heading,
+  `h3`), their team and what they do, and the row menu (⋯). Under it, one row per agent session, every row of every
+  card on one column template: the state mark (dot or ring, with its label for screen readers), **Agent** (the agent
+  mark with its person's initials, then the agent and where it runs, **Codex on ben-xps** or **Claude Cowork
+  connector**), **Working in** (the source's icon, the source and its part: **Pricing › EU fee report.docx**,
+  **acme-analytics › sales.orders**; a branch only where the work is a repository, **acme/fee-engine ›
+  feat/eu-fee-caps**), **Doing** (the current activity or step, **Fact check, step 6 of 8**, or **No activity for 18
+  min, holds nothing**) and **Last seen**. The session's claims follow under the row as pills of every kind
+  ([Claims of every kind](#claims-of-every-kind)), with at most one mark (**Input changed**) or count (**3
+  findings**). The agent's capabilities are in the session sheet and the row's tooltip, not on the row. A person with
+  no session today is not listed, unless claims are parked for them or wait in their pending handoff: then their
+  card has one row, **No live session · 2 claims parked for their next session in EU fee launch**, or **No live
+  session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills.
+- **Group by Device** (in the Filter popover, with Team) shows presence per device (R27.2): each device as the card
+  heading (**ana-mbp, Ana Ruiz's MacBook, 2 sessions**), then the same session rows, then the device's member-bound
+  locks.
+- **The context line** counts the people and agent sessions listed below it, never a different set. It states no
+  other fact: the most important one is the first **Needs you** card.
+- **Needs you:** up to 3 cards, on the 12-column grid (4 columns each; one column on phones), each the ask as its
+  title, who asks and when it ends as its meta line, the claim pill or marks it is about, and its one action
+  (**Hand it over**, **Review the step**, **Answer**, **Open the handoff**). They are the first 3 of the reader's
+  inbox items in this project that ask the reader for something (a waiter or a handoff request on the reader's
+  claims, a handoff to the reader, an approval, a take request, a question or a guided decision), in the
+  [inbox's order](#inbox): the reader's own conflict first, then who waits on the reader now, then what ends
+  first. The heading's link counts every waiting inbox item the cards do not show, in every project: **3 more in
+  your inbox** (the inbox's 6 minus the 3 cards); with one left, **1 more in your inbox**. A conflict that is not an
+  inbox item is a card but not counted. The cards use the violet of **waits on a person** (`--request-open-bg`, a
+  dashed `--request-open-edge`), never amber. When nothing waits, the cards are replaced by one line: **Nothing
+  waits for you.** with the link **See what you answered today**. The chat board names the same first card, so the
+  two answers agree at any moment.
+- **Filters** (one popover, **Show on the board**): Group by (Person, Device, Team), Team, and Person (with **Only
+  me**); the project follows the switcher (**All projects** for admins and auditors). Applied filters show as
+  removable chips under the header, the Filter button counts them, and the context line speaks of the filtered set:
+  **1 person and 2 agent sessions match: Ana Ruiz in EU fee launch**.
+- **Rows open sheets:** a session row opens the [session sheet](#session-sheet-and-end-a-session); a pill opens the
+  claim's popover, and from there the claim's sheet (the same as on the claims map).
 - **Sort:** people with a conflict or a waiter first, then by name. Never by activity or output (principle 6).
-- **Missing values** are written as words ("no branch", "no claims", "none"), never as a dash: a screen reader
-  reads a dash as "em dash" and a sighted reader cannot tell a missing value from a loading one.
+- **Missing values** are written as words (**no claims**, **holds nothing**, **none**), never as a dash: a screen
+  reader reads a dash as **em dash** and a sighted reader cannot tell a missing value from a loading one.
 
 States:
 
 | State | What the reader sees |
 | --- | --- |
-| Loading | "Loading the board…" and three placeholder people rows |
-| Live (full) | As above |
-| Empty: no live sessions | **No one is working in Payments right now.** Sessions appear here when an agent starts in a repository bound to Payments. To coordinate a repository, run `baton hooks install` in its folder. [Copy] · Connect Claude to see this board in your chats. [Connect Claude] |
-| Empty: a project without a repository (R41.6) | **No one is working in EU fee launch right now.** Under "How sessions get here": "Sessions appear here when an agent works in a source of EU fee launch: a document in Pricing, a file in Pricing share, or the dataset sales.orders." Then "Work on its documents from Claude chats and Cowork. [Connect Claude]" and "To see saves in Pricing share on this computer, run `baton watch add \"Pricing share\" ~/Pricing`. [Copy]" No `baton hooks install` (there is no repository) |
-| A project without a repository, live | **1 person and 1 agent session work in EU fee launch. Your handoff to Ben Okafor waits: 2 claims, until 01:50.** Ben's line: "● Active · Claude Cowork (connector) · research, data, review · Fact check (step 6 of 8)", with no branch slot and his 4 bars; Lea's row, "Lea Park (you)": "No live session · 2 claims in your handoff to Ben Okafor, until 01:50" |
-| A past moment | The [time control](#time-control-a-past-moment)'s banner; **At Dec 20, 17:00, 3 people and 4 agent sessions worked in Payments. Nobody waited.**; no Needs you strip; session lines read "Active at 17:00"; bars read "held since 16:20"; no session sheet action |
-| Empty: filters match nothing | **No sessions match these filters.** [Clear filters] |
-| Empty: new organization | **Nothing to show yet.** Import your devkit handoff repository with `baton import devkit <path>`, or register a project through the API, then run `baton hooks install` in its repository. [Copy] |
-| Partial | People load but claims fail: the session lines show, and in place of the bars: "Claims could not load. [Retry]" |
-| Reconnecting (stale) | The live status reads "Reconnecting…", and the answer adds "Showing what baton knew at 10:41:52." Rows stay as they were; nothing is dimmed |
-| Session went stale | Its line shows the Stale chip and "no heartbeat for 3 min; claims lapse at 10:50" |
-| Error | "baton could not load the board. Your agents keep working; the board retries in 10 seconds. [Retry now]" |
-| Permission denied | "Payments is visible to its team only. Ask Lea Park, its lead, for access." (project of visibility `team`) |
-| Hooks inactive | A session whose `hooks_state` is inactive shows "hooks off: edits are not checked" in `--warning-ink` with the `warning` icon (EC-36) |
-| Advise-only cloud session | "warnings only (no runner identity)" after the device (D30, `enforcement_cap: advise`) |
+| Full | As above |
+| Nothing waits for you | The Needs you cards give way to one line, **Nothing waits for you.**, with the link **See what you answered today**; the people as above |
+| The reader has no agent yet (Tom Nguyen, a member who is not a developer) | In the place of Needs you, an info banner with the `plug` icon: **You have no agent in EU fee launch yet** **Connect Claude to see this board and take your part of the work from a chat or Cowork. Nothing to install.** with **Connect Claude** (secondary; it opens the Connect Claude sheet on Devices and connectors). It shows while the reader has no live session, no connector and no device token; the people as above |
+| Loading | The context line **Loading the board…** (the polite status); three Needs you cards and two people cards in the skeleton tone at their real size, `aria-busy` and inert |
+| Empty: no sessions | Context **No one is working in EU fee launch right now**; under it, **How sessions get here**: **A session appears when an agent works in a source of EU fee launch: a document in Pricing, the dataset sales.orders, the corpus EU fee benchmarks, or the repository acme/fee-engine.** with **Connect Claude** (the primary) and **See the sources** |
+| Empty: no sessions, in Payments | The same title, then **A session appears when an agent works in acme/payments, the repository of Payments. To coordinate it, run `baton hooks install` in its folder.** with the command to copy, and **Connect Claude** |
+| Filters match nothing | Context **No sessions match these filters**; **Nothing matches Person: Cara Lind and Team: Payments** **Cara Lind is in the Ledger team. Clear a filter to see her session.** with **Clear filters** |
+| Partial | The people and their rows load, the claims fail: under each row, in place of its pills, **Claims could not load.** with **Retry** |
+| Reconnecting (stale) | Context **Showing what baton knew at 10:41:52. Reconnecting…**; a warning banner **Live updates paused** **The board shows what baton knew at 10:41:52 and catches up when the connection is back. Your agents keep working.** Rows stay as they were; nothing is dimmed |
+| Error | A danger banner **baton could not load the board** **Your agents keep working. The board tries again in 10 seconds.** with **Retry now** |
+| A past moment | The [time control](#time-control-a-past-moment)'s banner; context **At Dec 20, 17:00: 3 people and 3 agent sessions in EU fee launch**; no Needs you; rows read **Active at 17:00**; pills read **held since 16:20**; no session sheet action |
+| Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Cowork session, which can accept them |
+| Session went stale | Its row shows the stale ring and **No heartbeat for 3 min; its claim lapses at 10:50** in warning ink |
+| Permission denied | **EU fee launch is visible to its team only. Ask Lea Park, its lead, for access.** (a project of visibility `team`) |
+| Empty: new organization | **Nothing to show yet.** **Add a project and its sources, then connect Claude or an agent to work in them.** with **New project** (admins and team leads) and **Connect Claude**; under them, quieter: **Coming from devkit? `baton import devkit <handoff repository>` brings its projects and their history.** |
+| Hooks inactive (Payments) | A session whose `hooks_state` is inactive shows **hooks off: edits are not checked** in `--warning-ink` with the `warning` icon (EC-36) |
+| Advise-only cloud session | **warnings only (no runner identity)** after the agent (D30, `enforcement_cap: advise`) |
 
 Keyboard and screen reader: the board is a list of people (`<section>` per person with its `h3`), each with a list
 of sessions; every session line and every bar is a button in reading order. `Tab` moves through them; the filter
 chips and the group switch come before the list. One polite live region (`aria-live="polite"`) announces a summary
-of changes at most every 10 seconds: "Board updated: 2 claims changed, 1 session went stale." Focus never moves
-when rows change; a row that disappears while focused moves focus to the next row and announces "Ana Ruiz's session
-ended."
+of changes at most every 10 seconds: **Board updated: 2 claims changed, 1 session went stale.** Focus never moves
+when rows change; a row that disappears while focused moves focus to the next row and announces **Ana Ruiz's session
+ended.**
 
 ### Session sheet and End a session
 
@@ -859,13 +913,13 @@ ended."
 /v1/sessions/{id}/end` with `reason: admin` and `admin_reason` (an admin ending another member's session), or
 `reason: cli` (the member's own session).
 
-Sheet content, top to bottom: the title "Claude Code on ana-mbp" with the state chip; the attribution line and the
-[agent line](#the-agent-line-capabilities-and-surfaces) ("Can do code, review and writing · runs on Claude Code and
-Claude Code on the web"); Now
+Sheet content, top to bottom: the title **Claude Code on ana-mbp** with the state chip; the attribution line and the
+[agent line](#the-agent-line-capabilities-and-surfaces) (**Can do code, review and writing · runs on Claude Code and
+Claude Code on the web**); Now
 (project, branch, activity, the run headline and its step, lanes with their step); the latest status block as
 authored text; Claims (the bars, each opening the claim); Times (started 09:58, last seen 4 s ago, the lease
-renewing with heartbeats; claims in a handoff follow the handoff instead, until 02:00); Trust (Verified hook; or Self-reported for a connector); actions: "Trace this session" (link) and "End
-session…" (secondary, shown to the session's own member and to admins).
+renewing with heartbeats; claims in a handoff follow the handoff instead, until 02:00); Trust (Verified hook; or Self-reported for a connector); actions: **Trace this session** (link) and **End
+session…** (secondary, shown to the session's own member and to admins).
 
 End a session dialog:
 
@@ -873,7 +927,7 @@ End a session dialog:
 End Ana Ruiz's session on ana-mbp?
   Claude Code, started 09:58, active now (last seen 4 s ago)
   • Its 2 claims stay in Ana's handoff to you: they no longer depend on her session. If nobody accepts by 02:00,
-    they are released and Ben Okafor, 1st waiting, gets src/api/users.py.
+    they are released and Ben Okafor, first waiting, gets src/api/users.py.
   • Its running activity "Split the refund handler" is marked abandoned.
   • Its progress run is kept as orphaned; Ana can carry it into a new session.
   • Ana is told in her inbox, with your reason.
@@ -883,42 +937,42 @@ End Ana Ruiz's session on ana-mbp?
 
 - The consequence list is computed from the session: its claims and who gets each, named from each waiter's own
   request (Ben asked for `src/api/users.py`, so the line names that path, not `src/api/**`), its activity, its run,
-  and claims carried by a pending handoff, which stay with it (R35.5). A session with no handoff reads "Its 2 claims
-  are released now. Ben Okafor, 1st waiting, gets `src/api/users.py`."
-- For the reader's own session the reason is optional and the last line reads "Your claims are released now."
-- "End session" is the danger style (`--danger-solid`; on hover it keeps that fill and gains a `--danger-ink` edge,
+  and claims carried by a pending handoff, which stay with it (R35.5). A session with no handoff reads **Its 2 claims
+  are released now. Ben Okafor, first waiting, gets `src/api/users.py`.**
+- For the reader's own session the reason is optional and the last line reads **Your claims are released now.**
+- **End session** is the danger style (`--danger-solid`; on hover it keeps that fill and gains a `--danger-ink` edge,
   never the neutral hover), disabled until the reason has 10 characters; the counter
-  reads "4 more characters" below 10 and "312 left" near 500.
+  reads **4 more characters** below 10 and **312 left** near 500.
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: "Session ended. Its 2 claims stay in Ana's handoff to you." (with no handoff: "Session ended. 2 claims released; Ben Okafor holds `src/api/users.py` now.") The session line leaves the board |
-| Already ended | "This session ended at 10:44 (host end hook). Nothing changed." with "Close" |
-| Not allowed (403) | "Only organization admins can end another member's session." |
-| Reason too short | "Write at least 10 characters, so Ana knows why." |
-| baton unreachable | "baton did not answer, so the session is still live. Try again in a moment." |
+| Done | Toast: **Session ended. Its 2 claims stay in Ana's handoff to you.** (with no handoff: **Session ended. 2 claims released; Ben Okafor holds `src/api/users.py` now.**) The session line leaves the board |
+| Already ended | **This session ended at 10:44 (host end hook). Nothing changed.** with **Close** |
+| Not allowed (403) | **Only organization admins can end another member's session.** |
+| Reason too short | **Write at least 10 characters, so Ana knows why.** |
+| baton unreachable | **baton did not answer, so the session is still live. Try again in a moment.** |
 | An older session of another member (admin or auditor) | The sheet asks for the reason first, as the trace explorer does ([older sessions](#trace-explorer)) |
-| An older session of another member (anyone else) | In place of the sheet's content: "Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only." |
+| An older session of another member (anyone else) | In place of the sheet's content: **Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only.** |
 
 ### Claims map and Break a claim
 
 **The question:** who holds which part of the work, and who waits for it?
 **Reader:** anyone before claiming a part; a lead freeing a stuck resource (AC-75).
-**Reads:** `GET /v1/projects/{id}/claims-map` (claimed and recently touched resources of every source, "built from
-claims and journaled edits of the last 30 days", OQ-8; paged with `limit` and `cursor`, ADR 0046; `as_of` for a past
+**Reads:** `GET /v1/projects/{id}/claims-map` (claimed and recently touched resources of every source, **built from
+claims and journaled edits of the last 30 days**, OQ-8; paged with `limit` and `cursor`, ADR 0046; `as_of` for a past
 moment), `GET /v1/claims/{id}`, `GET /v1/claims/{id}/queue`. **Acts:** `POST /v1/claims/{id}/break` (`reason`,
-`confirm_active`), `POST /v1/claims/{id}/release` (own), `POST /v1/requests` kind handoff ("Ask for a handoff").
+`confirm_active`), `POST /v1/claims/{id}/release` (own), `POST /v1/requests` kind handoff (**Ask for a handoff**).
 Prototype: [`prototypes/claims.html`](prototypes/claims.html).
 
 The map leads with the source and its part, never a branch: **one card per source**, its header the source's icon
-tile, its name and its kind ("Pricing", "SharePoint library; claims here are advisory"), and its body a tree of the
+tile, its name and its kind (**Pricing**, **SharePoint library; claims here are advisory**), and its body a tree of the
 parts people claim (a document and its sections; a corpus's questions and topics; a dataset's tables; a folder's
 paths; a repository's paths), each part one row of three columns: the part (a twisty for a part with parts under it,
 its kind icon, its name as a person names it, keys in monospace), its holders as pills (amber for an exclusive
-holder, violet for who waits, dashed for intent and parked), and its last change ("10:41, Lea Park"). A part with a
-claim opens the claim's sheet beside the map. The page header: "Claims map", "7 claims in 4 sources; Ben Okafor
-waits for 3 Fees by country", the time control and the view switch All parts | Someone waits. A search field finds a
-part; the note beside it says "Built from claims and saves of the last 30 days; baton never reads your files".
+holder, violet for who waits, dashed for intent and parked), and its last change (**10:41, Lea Park**). A part with a
+claim opens the claim's sheet beside the map. The page header: **Claims map**, **7 claims in 4 sources; Ben Okafor
+waits for 3 Fees by country**, the time control and the view switch All parts | Someone waits. A search field finds a
+part; the note beside it says **Built from claims and saves of the last 30 days; baton never reads your files**.
 
 ```text
 Claims map                                                   [⟲ Now ▾] [All parts|Someone waits]
@@ -940,38 +994,38 @@ Claims map                                                   [⟲ Now ▾] [All 
 ```
 
 The claim's sheet holds the part and where it is, the claim (kind, held by with the agent, until, fencing token),
-who waits with their reason, "Advisory claims keep agents that ask from colliding; an edit made in another app is
-not stopped.", and Ask for a handoff and Break…. A stale holder's sheet leads with a warning banner, **Its session
-stopped sending heartbeats** "Cara Lind's Claude Code on the web was last seen at 10:33. The claim lapses by itself
-at 10:43, in 1 min.", then Ask Cara and Break…. Payments (`pay`) shows one repository card, its paths as the tree.
+who waits with their reason, **Advisory claims keep agents that ask from colliding; an edit made in another app is
+not stopped.**, and Ask for a handoff and Break…. A stale holder's sheet leads with a warning banner, **Its session
+stopped sending heartbeats** **Cara Lind's Claude Code on the web was last seen at 10:33. The claim lapses by itself
+at 10:43, in 1 min.**, then Ask Cara and Break…. Payments (`pay`) shows one repository card, its paths as the tree.
 
-- **Tree:** directories first, then files, each node with its claims as baton bars, its last touch ("touched 10:31
-  · Ana") and, when collapsed, the number of claims below it. When a claim's pattern equals the node's own path,
-  the baton carries the holder's first name ("Ben", "3 holders") instead of repeating the path; a broader pattern
+- **Tree:** directories first, then files, each node with its claims as baton bars, its last touch (**touched 10:31
+  · Ana**) and, when collapsed, the number of claims below it. When a claim's pattern equals the node's own path,
+  the baton carries the holder's first name (**Ben**, **3 holders**) instead of repeating the path; a broader pattern
   (`src/api/**` on the `api/` node) shows the pattern. A collapsed node's children are not rendered. On phones a
   node is two rows: the name and its last touch, then its batons, aligned to the name. Patterns that
   are not plain directories (`src/**/*.sql`) show as their own nodes under the deepest literal directory, with the
-  `filter` icon and the label "pattern". Exempt paths (lockfiles) are not shown as claimable; a path under an
-  exempt rule shows "exempt: never claimed automatically" when found.
+  `filter` icon and the label **pattern**. Exempt paths (lockfiles) are not shown as claimable; a path under an
+  exempt rule shows **exempt: never claimed automatically** when found.
 - **Find a path** filters the tree as you type and opens the branches that match; Enter on a match selects it.
 - **The claim sheet** (the 440 px side sheet; full screen on phones) has the holder's chain, the reason as authored text, since, until,
   maximum hold, the fencing token, the queue in order, and the actions the reader may take:
-  - their own claim: "Release" (`POST …/release` with the current token; toast: "Released src/api/**. Ben Okafor
-    holds it now.");
-  - someone else's: "Ask Ana to hand it over" opens a small form (message, 1 to 2,000 characters, prefilled "Could
-    you hand src/api/** to me when you reach a stopping point?") and sends a handoff request. A claim already in a
-    handoff cannot be asked for (R35.11): the panel says "It is in Ana's handoff to Lea Park, so it cannot be asked
-    for now." and, for the receiver, offers "Open the handoff in your inbox";
-  - maintainers and admins: "Break claim…".
+  - their own claim: **Release** (`POST …/release` with the current token; toast: **Released `src/api/**`. Ben Okafor
+    holds it now.**);
+  - someone else's: **Ask Ana to hand it over** opens a small form (message, 1 to 2,000 characters, prefilled **Could
+    you hand `src/api/**` to me when you reach a stopping point?**) and sends a handoff request. A claim already in a
+    handoff cannot be asked for (R35.11): the panel says **It is in Ana's handoff to Lea Park, so it cannot be asked
+    for now.** and, for the receiver, offers **Open the handoff in your inbox**;
+  - maintainers and admins: **Break claim…**.
 - **Parked claims** show in the tree with the parked bar, and their sheet says whose next session adopts them and
   until when, who gets them then, and that an agent that edits there gets the conflict naming that person. The
-  owner sees "Release"; maintainers and admins see "Break claim…".
-- **Expired and ended claims** are not in the tree; the claim's sheet reached by a link says "This claim ended at
-  10:44: released by Ana Ruiz." with "Trace it".
+  owner sees **Release**; maintainers and admins see **Break claim…**.
+- **Expired and ended claims** are not in the tree; the claim's sheet reached by a link says **This claim ended at
+  10:44: released by Ana Ruiz.** with **Trace it**.
 
 **Sources that are not git** (R41.6, R43; C31). A project with document, folder, dataset or corpus sources shows its
 claims grouped by source, each group a section with the source's kind icon, name and address, because a library of
-documents, a dataset and a question have no common tree. The source picker reads "All sources" by default. Git
+documents, a dataset and a question have no common tree. The source picker reads **All sources** by default. Git
 sources keep the file tree above, as one group among the others.
 
 ```text
@@ -1000,27 +1054,27 @@ advisory: baton keeps agents that ask from colliding, but it cannot stop an edit
 
 - **Documents** list under their source, each a tree node with its parts as children; a claim on the whole
   document sits on the document node. A part's node is its readable name (heading path, sheet and range, slide
-  title or number, pages), never the provider id, which the claim sheet shows under "Address". Parts of one
+  title or number, pages), never the provider id, which the claim sheet shows under **Address**. Parts of one
   document sort in document order when the claims carry it, otherwise by name.
-- **Folder sources** show their relative paths as a file tree, like a git source, with "syncs Pricing" in the group
+- **Folder sources** show their relative paths as a file tree, like a git source, with **syncs Pricing** in the group
   heading when the folder syncs a library (D75): a claim on `drafts/de-interviews.md` and a part claim on the
-  library's document of the same name are one resource and show on both nodes, each linking to the other ("The same
-  file as drafts/de-interviews.md in Pricing").
+  library's document of the same name are one resource and show on both nodes, each linking to the other (**The same
+  file as drafts/de-interviews.md in Pricing**).
 - **Datasets** show the dataset, then its partitions as nodes (`region=eu`, `region=eu/date=2026-12-01`), with the
   latest versions recorded under the dataset (the version, when, by whom). An object storage prefix is a node of its
-  own with "and everything under it".
+  own with **and everything under it**.
 - **Questions, topics and deliverables** are a flat list, sorted by name; a deliverable item's lock shows its title
   and links to the item.
-- **A corpus** lists its version and entry count; corpus entries are not claimed, so the group says "no claims" and
-  links to the corpus's history, with the overview's line "Add an entry by asking your agent, or with `baton corpus
-  add`."
-- **Last touch** reads "edited 09:48 · Lea" for an edit through baton and "saved 10:36 · ana-mbp" with the
+- **A corpus** lists its version and entry count; corpus entries are not claimed, so the group says **no claims** and
+  links to the corpus's history, with the overview's line **Add an entry by asking your agent, or with `baton corpus
+  add`.**
+- **Last touch** reads **edited 09:48 · Lea** for an edit through baton and **saved 10:36 · ana-mbp** with the
   `warning` icon for a watched save that ran into another holder's claim; a watched save with no claim in its way
-  reads "saved 10:31 · ben-xps" without the icon.
+  reads **saved 10:31 · ben-xps** without the icon.
 - **A watched save that ran into a claim** (R47.3, C30) shows on the holder's claim sheet, as above, and in the
   holder's inbox ([Inbox](#inbox)). The holder learns who saved, on which device, and that baton did not stop it;
-  the claim itself is unchanged. To the person who saved, `baton watch` shows a desktop notification ("Ben Okafor
-  holds Summary!B2:D40 in fee-model.xlsx until 11:41. Your save is recorded; tell Ben or wait.").
+  the claim itself is unchanged. To the person who saved, `baton watch` shows a desktop notification (**Ben Okafor
+  holds `Summary!B2:D40` in fee-model.xlsx until 11:41. Your save is recorded; tell Ben or wait.**).
 - **Keyboard:** the groups are headings (`h2`) in reading order, each with its own tree; `F6` cycles the trees and
   the sheet.
 
@@ -1032,7 +1086,7 @@ Break Ana Ruiz's claim on src/api/**?
   • Ana's fencing token 70 stops working at once. Payments warns on conflicts (advise), so her next edit there
     gets a warning.
   • Her files are not changed; only the claim ends.
-  • Ben Okafor, 1st of 1 waiting, gets src/api/users.py right away.
+  • Ben Okafor, first of 1 waiting, gets src/api/users.py right away.
   • It leaves Ana's handoff to you, which then carries only docs/refunds.md.
   • Ana is told in her inbox and at her session's next call, with your reason.
   Reason (shown to Ana and kept in the journal)
@@ -1043,35 +1097,35 @@ Break Ana Ruiz's claim on src/api/**?
 ```
 
 - The active-session warning and its checkbox appear only when the holder's session is active or idle
-  (`confirm_active`); for a stale holder the first line reads "Ana's session is stale (no heartbeat for 14 min)."
-- The first consequence follows the project's enforcement: in an enforce project it reads "Ana's fencing token 70
-  stops working at once; her next edit there is refused." The waiter line is computed from each waiter's own request.
-  A claim in a pending handoff adds the line about the handoff; breaking a parked claim reads "Lea Park's parked
-  claim ends; her next session in Payments adopts nothing for it."
-- "Break claim" (danger) is enabled when the reason has 10 characters and, for an active holder, the box is checked.
+  (`confirm_active`); for a stale holder the first line reads **Ana's session is stale (no heartbeat for 14 min).**
+- The first consequence follows the project's enforcement: in an enforce project it reads **Ana's fencing token 70
+  stops working at once; her next edit there is refused.** The waiter line is computed from each waiter's own request.
+  A claim in a pending handoff adds the line about the handoff; breaking a parked claim reads **Lea Park's parked
+  claim ends; her next session in Payments adopts nothing for it.**
+- **Break claim** (danger) is enabled when the reason has 10 characters and, for an active holder, the box is checked.
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: "Claim broken. Ben Okafor holds `src/api/users.py` now." Focus returns to the tree node, which now shows Ben's bar on `users.py`; the live region says "Claim on src/api/** broken. Ben Okafor holds src/api/users.py." |
-| The claim ended meanwhile (409 `claim-no-longer-held`) | "This claim ended before you broke it: Ana released it at 10:44. Nothing was broken." |
-| Not allowed (403) | "Only maintainers of Payments and organization admins can break claims." |
-| Confirmation needed (409 `confirmation-required`) | "Ana's session became active. Check the box to break it anyway." The box appears, focused |
+| Done | Toast: **Claim broken. Ben Okafor holds `src/api/users.py` now.** Focus returns to the tree node, which now shows Ben's bar on `users.py`; the live region says **Claim on `src/api/**` broken. Ben Okafor holds `src/api/users.py`.** |
+| The claim ended meanwhile (409 `claim-no-longer-held`) | **This claim ended before you broke it: Ana released it at 10:44. Nothing was broken.** |
+| Not allowed (403) | **Only maintainers of Payments and organization admins can break claims.** |
+| Confirmation needed (409 `confirmation-required`) | **Ana's session became active. Check the box to break it anyway.** The box appears, focused |
 | Parked after a handoff | **6 claims in Payments. 2 are parked for Lea Park until her next session in Payments; 1 has someone waiting.** The parked bars on `api/` and `refunds.md` |
 | Empty map | **No claims and no recent edits in Payments.** Paths appear here when an agent claims or edits them through baton. |
-| Source has no claims, others do | "No claims in github.com/acme/payments-docs. 3 claims in github.com/acme/payments." [Show it] |
-| Loading, error, permission denied, stale | As the board, with "the claims map" in the copy |
-| Archived project | "Payments is archived: it keeps its history and takes no new claims." Actions are hidden |
-| Large tree | The tree renders the first 200 children of a directory, then "Show 1,840 more in src/generated/" (a button) |
+| Source has no claims, others do | **No claims in github.com/acme/payments-docs. 3 claims in github.com/acme/payments.** [Show it] |
+| Loading, error, permission denied, stale | As the board, with **the claims map** in the copy |
+| Archived project | **Payments is archived: it keeps its history and takes no new claims.** Actions are hidden |
+| Large tree | The tree renders the first 200 children of a directory, then **Show 1,840 more in src/generated/** (a button) |
 | Sources that are not git | Grouped by source, as above |
-| Empty, a project without a repository | **No claims and no recent edits in EU fee launch.** "Documents, folders, datasets and questions appear here when an agent claims them through baton, or when `baton watch` sees a save in a watched folder." |
-| A possible overlap | Both claims show the `claims.possible` chip; the panel: "Possible overlap: Lea's section 3 Fees by country and Ben's pages 4–6 may cover the same text. baton cannot tell from their names, so neither was refused. Agree who edits it." |
-| A past moment | The [time control](#time-control-a-past-moment)'s banner; **At Dec 20, 17:00, Payments had 5 claims. Nobody waited.**; the tree as it was, bars "held since …"; the sheet without Release, Ask or Break |
+| Empty, a project without a repository | **No claims and no recent edits in EU fee launch.** **Documents, folders, datasets and questions appear here when an agent claims them through baton, or when `baton watch` sees a save in a watched folder.** |
+| A possible overlap | Both claims show the `claims.possible` chip; the panel: **Possible overlap: Lea's section 3 Fees by country and Ben's pages 4–6 may cover the same text. baton cannot tell from their names, so neither was refused. Agree who edits it.** |
+| A past moment | The [time control](#time-control-a-past-moment)'s banner; **At Dec 20, 17:00, Payments had 5 claims. Nobody waited.**; the tree as it was, bars **held since …**; the sheet without Release, Ask or Break |
 
 Keyboard and screen reader: the tree is an ARIA `tree` with `treeitem`s (roving `tabindex`): Up and Down move,
 Right opens or goes to the first child, Left closes or goes to the parent, Home and End, typing a letter jumps to
 the next name with it, Enter selects (opens the claim's sheet, focus on its title; Escape or Close returns focus to the
 part). Each source card's tree is its own `tree`, named by the source. The pills inside a part are in the part's
-accessible name ("3 Fees by country, section of EU fee report.docx: exclusive, Lea Park; Ben Okafor waits, 1st").
+accessible name (**3 Fees by country, section of EU fee report.docx: exclusive, Lea Park; Ben Okafor waits, first**).
 
 ### Trace explorer
 
@@ -1082,14 +1136,14 @@ to its item and plan.
 ADR 0046). Any trace node type can be a start. Prototype: [`prototypes/trace.html`](prototypes/trace.html).
 
 It starts from a result, not a commit: the default is the deliverable EU fee report traced down to what it is built
-on. A toolbar holds the start ("A result, a document, a dataset version, an item or a commit"), Follow (Back to what
+on. A toolbar holds the start (**A result, a document, a dataset version, an item or a commit**), Follow (Back to what
 made it, Forward to what uses it, Both ways), Links (1 to 5) and the primary action Trace. The answer is one list
-card, a tree: the start on top in strong type with its kind ("Deliverable"), then one row per link, each with the link
-in caption type ("built on", "cites", "read", "checked by", "made in", "approved by"), the kind icon, the record named
-with its person and agent ("Finding DE fees, by Ana Ruiz · Claude"), its state or mark as a chip, and "Trace from here"
+card, a tree: the start on top in strong type with its kind (**Deliverable**), then one row per link, each with the link
+in caption type (**built on**, **cites**, **read**, **checked by**, **made in**, **approved by**), the kind icon, the record named
+with its person and agent (**Finding DE fees, by Ana Ruiz · Claude**), its state or mark as a chip, and **Trace from here**
 on hover and focus. A row opens its journal entry in the side sheet (when, by whom with the agent and surface, the
-trust chip, the entry id and hash to copy). A record in a project the reader cannot see is one line, "1 record in a
-project you cannot see".
+trust chip, the entry id and hash to copy). A record in a project the reader cannot see is one line, **1 record in a
+project you cannot see**.
 
 ```text
 Trace                                                                              [⟲ Now ▾]
@@ -1132,69 +1186,69 @@ EU fee report is built on 3 findings by Ana Ruiz and 1 analysis by Ben Okafor
   | `baton:ranOn` | ran on | ran |
   | `baton:retracts` | withdrawn by | withdraws |
 
-- Each node shows its type, its label, its state chip, and the source or trust chip where it has one. "Details" opens
+- Each node shows its type, its label, its state chip, and the source or trust chip where it has one. **Details** opens
   the journal entry in a sheet: entry type, time, the attribution line, trust, sequence number, the entry hash and
-  the previous hash (monospace, with "Copy"), and "Trace from here".
+  the previous hash (monospace, with **Copy**), and **Trace from here**.
 - The answer sentence names the chain in one line, so the outline is the evidence, not the only telling.
 - **A node reached twice shows once.** The first time it appears, it is shown with its own links; each later time
-  it is one line, its type and label followed by "shown above", a link that moves focus to the first one
+  it is one line, its type and label followed by **shown above**, a link that moves focus to the first one
   (`#node-<id>`), with no subtree under it. The walk keeps the set of nodes it has shown, so a cycle (`replaces`
-  pointing back) ends at "shown above" instead of looping. The order is breadth first, so the shortest link from the
+  pointing back) ends at **shown above** instead of looping. The order is breadth first, so the shortest link from the
   start is the one shown in full.
-- **"Links to follow"** (1 to 5, default 3) sets how far the walk goes from the start; beyond it, the line counts
-  records and offers the walk of 5 links, the most it follows: "3 more records lie more than 3 links away. [Follow 5
-  links]". At 5 links: "2 more records lie more than 5 links away. Trace from one of the last records shown to go
-  further." with no button.
+- **“Links to follow”** (1 to 5, default 3) sets how far the walk goes from the start; beyond it, the line counts
+  records and offers the walk of 5 links, the most it follows: **3 more records lie more than 3 links away. [Follow 5
+  links]**. At 5 links: **2 more records lie more than 5 links away. Trace from one of the last records shown to go
+  further.** with no button.
 - **Agents and sessions** show the [agent line](#the-agent-line-capabilities-and-surfaces) under their node (R46.4):
   what the agent can do and where it runs.
 - **Findings, citations and sources** (R44.6, C27): a finding node shows its title, its author line and its mark
   ([Findings, citations and marks](#findings-citations-and-marks)); a citation node shows the retrieval time and the
   passage hash; a source node shows its URI (host first), a dataset version node its version, rows and time. Marks
   repeat on every deliverable, report and analysis built on a marked record, so a walk down from a deliverable shows
-  where its trouble comes from. The answer names the worst first: "EU fee report uses 3 findings by Ana Ruiz and 1
+  where its trouble comes from. The answer names the worst first: **EU fee report uses 3 findings by Ana Ruiz and 1
   analysis by Ben Okafor. 1 finding's source changed and 1 finding's source is missing; the analysis's input
-  changed."
+  changed.**
 - **A trace that starts from a source** walks up to everything that used it: from a source URI to its citations,
   their findings and the deliverables that used them; from a dataset version to the analyses that read it and what
   was built on them.
-- **Watched edits** (R47.2, C30) are nodes of type "Edit" with the Observed chip and the watched attribution line:
-  "Edit of fee-model.xlsx, 10:36 (Observed) · Ana Ruiz · person or unattributed process on ana-mbp, watched folder ·
-  content hash 81d0…3f2a". The node never links to a session unless the session reported the save or held a claim
+- **Watched edits** (R47.2, C30) are nodes of type **Edit** with the Observed chip and the watched attribution line:
+  **Edit of fee-model.xlsx, 10:36 (Observed) · Ana Ruiz · person or unattributed process on ana-mbp, watched folder ·
+  content hash 81d0…3f2a**. The node never links to a session unless the session reported the save or held a claim
   covering it. When it ran into a claim (`claim.conflict_observed`), the node's Details name that claim and its
-  holder with a link: "Ran into Ben Okafor's claim on Summary!B2:D40 in fee-model.xlsx; Ben was told at 10:36."
+  holder with a link: **Ran into Ben Okafor's claim on `Summary!B2:D40` in fee-model.xlsx; Ben was told at 10:36.**
 - **Older sessions of other people (D51, ADR 0025, R16.11).** When the walk reaches another member's session that
   ended more than 24 hours ago, or the reader traces from a member, an agent, a device or a session of another
-  member ("Trace from here" on `Ana Ruiz`), an admin or an auditor sees a reason form in place of that node's
-  label and details (`TraceNode.restricted`; the links beyond it still show): "Why do you open Ana Ruiz's older session?", a reason field (10 to 500 characters, sent as
-  `X-Baton-Access-Reason`), "baton records this read and your reason in Acme's journal. Ana's sessions from the
-  last 24 hours open without a reason." and "Open the session". Anyone else sees, in place of the node, "Ana Ruiz's
-  sessions older than 24 hours are visible to admins and auditors only." The reason is asked once per member per
-  page visit; the session sheet asks the same way. "Open the session" is a secondary button: the page's one primary
-  stays "Trace".
-- A node the reader cannot see (another project) shows "1 linked record in a project you cannot see", with no label.
+  member (**Trace from here** on `Ana Ruiz`), an admin or an auditor sees a reason form in place of that node's
+  label and details (`TraceNode.restricted`; the links beyond it still show): **Why do you open Ana Ruiz's older session?**, a reason field (10 to 500 characters, sent as
+  `X-Baton-Access-Reason`), **baton records this read and your reason in Acme's journal. Ana's sessions from the
+  last 24 hours open without a reason.** and **Open the session**. Anyone else sees, in place of the node, **Ana Ruiz's
+  sessions older than 24 hours are visible to admins and auditors only.** The reason is asked once per member per
+  page visit; the session sheet asks the same way. **Open the session** is a secondary button: the page's one primary
+  stays **Trace**.
+- A node the reader cannot see (another project) shows **1 linked record in a project you cannot see**, with no label.
 
 | State | Copy |
 | --- | --- |
 | Start (nothing entered) | **Trace a change to the work and the people behind it.** Start from a commit, a path, an item, a requirement, a session, or a release. Examples as links: `c3d4e5f`, `src/api/users.py`, `T-ihu5cyodam75`, `P-ii8hmdz02jjq#R4.3` |
-| Loading | "Tracing c3d4e5f…" with the outline's first level as placeholders |
-| Not found | "No record matches c3d4e5x. baton knows commits that its git hooks saw; check the SHA or start from the item." |
-| Unattributed result (R34.5) | The node shows the Unattributed chip: "No session made this commit (made outside baton). It counts against journal coverage." |
-| Erased member | "Former member 7" wherever the name was |
-| Imported history | Nodes carry the trust chip "Imported" text: "From the devkit import on Dec 21" |
-| Replayed | Replayed chip, and in Details: "Recorded on the device during an outage and sent at 11:02. Its time is the device's." |
-| Link limit | "3 more records lie more than 3 links away. [Follow 5 links]" |
-| From a source URI (C27) | **`https://example.org/eu-fees/de` is cited by 1 finding, DE fees by Ana Ruiz, which the deliverable EU fee report uses. Its latest fact check, at 10:20, found the passage changed.** The outline: Source → quoted in Citation (retrieved Dec 19, 16:02) → cited by Finding "DE fees" (Source changed) → checked by Fact check 10:20 (Failed), part of RS-ii8vx2k4m9pq, used by DLV-ii8vx3n5p7rs "EU fee report" (Source changed) |
+| Loading | **Tracing c3d4e5f…** with the outline's first level as placeholders |
+| Not found | **No record matches c3d4e5x. baton knows commits that its git hooks saw; check the SHA or start from the item.** |
+| Unattributed result (R34.5) | The node shows the Unattributed chip: **No session made this commit (made outside baton). It counts against journal coverage.** |
+| Erased member | **Former member 7** wherever the name was |
+| Imported history | Nodes carry the trust chip **Imported** text: **From the devkit import on Dec 21** |
+| Replayed | Replayed chip, and in Details: **Recorded on the device during an outage and sent at 11:02. Its time is the device's.** |
+| Link limit | **3 more records lie more than 3 links away. [Follow 5 links]** |
+| From a source URI (C27) | **`https://example.org/eu-fees/de` is cited by 1 finding, DE fees by Ana Ruiz, which the deliverable EU fee report uses. Its latest fact check, at 10:20, found the passage changed.** The outline: Source → quoted in Citation (retrieved Dec 19, 16:02) → cited by Finding **DE fees** (Source changed) → checked by Fact check 10:20 (Failed), part of RS-ii8vx2k4m9pq, used by DLV-ii8vx3n5p7rs **EU fee report** (Source changed) |
 | From a dataset version | **sales.orders v12 was read by 1 analysis, EU fee volumes by Ben Okafor, which the deliverable EU fee report uses. v13 was recorded at 10:40, so the analysis shows input changed.** |
-| A past moment | The [time control](#time-control-a-past-moment)'s banner; the walk at that journal position; marks as they were then ("At Dec 20, 17:00, DE fees had no fact check yet.") |
-| Older session, admin or auditor | The reason form in place of the session's subtree, as above; after "Open the session": toast "Opened. Your read of Ana Ruiz's session is in Acme's journal, with your reason." |
-| Older session, anyone else | "Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only." in place of the node |
-| Reason too short (422 `reason-required`) | "Write at least 10 characters, so the journal says why." |
-| Error | "baton could not walk this trace. [Try again]" |
-| Permission denied | "You can trace only projects you can see. c3d4e5f belongs to a project you cannot see." |
+| A past moment | The [time control](#time-control-a-past-moment)'s banner; the walk at that journal position; marks as they were then (**At Dec 20, 17:00, DE fees had no fact check yet.**) |
+| Older session, admin or auditor | The reason form in place of the session's subtree, as above; after **Open the session**: toast **Opened. Your read of Ana Ruiz's session is in Acme's journal, with your reason.** |
+| Older session, anyone else | **Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only.** in place of the node |
+| Reason too short (422 `reason-required`) | **Write at least 10 characters, so the journal says why.** |
+| Error | **baton could not walk this trace. [Try again]** |
+| Permission denied | **You can trace only projects you can see. c3d4e5f belongs to a project you cannot see.** |
 
-Keyboard and screen reader: the outline is a nested list (`ul` and `li`), each node a heading-free link ("Trace
-from here") plus a "Details" button; the relation text comes before the node in reading order ("produced by,
-Activity, Split the refund handler, succeeded"). The direction switch is a radio group; "Links to follow" a select. "shown above" is a link whose target receives
+Keyboard and screen reader: the outline is a nested list (`ul` and `li`), each node a heading-free link (**Trace
+from here**) plus a **Details** button; the relation text comes before the node in reading order (**produced by,
+Activity, Split the refund handler, succeeded**). The direction switch is a radio group; **Links to follow** a select. **shown above** is a link whose target receives
 focus.
 
 ### Project pages: overview, milestones, members, sources and settings
@@ -1214,81 +1268,81 @@ closing with open items), the grant and revoke of roles (R2.10), `updateProject`
 Each page has the project's name as its title, its own context line and at most one primary action, then the page
 tabs Overview, Milestones, Members, Sources, Settings. The sidebar's Overview leads to them.
 
-**Overview**, on the grid: the main column (span 8) holds **Milestones** (open ones by due date: name, "Jan 15, in 25
-days", a meter with "6 of 11 done", "1 overdue" in warning ink with the calendar icon), **Who works on what** (Nobody
-yet first, then each person in name order with their agent's mark and what they are on now, "EU fee benchmarks, step
-6 of 8", and their open count; blocked work and away dates in warning ink; footer "Open the work board") and the
+**Overview**, on the grid: the main column (span 8) holds **Milestones** (open ones by due date: name, **Jan 15, in 25
+days**, a meter with **2 of 10 done**, **1 overdue** in warning ink with the calendar icon), **Who works on what** (Nobody
+yet first, then each person in name order with their agent's mark and what they are on now, **EU fee benchmarks, step
+6 of 8**, and their open count; blocked work and away dates in warning ink; footer **Open the work board**) and the
 **Handoff note** (each section with its byline: author, agent, when, reason; the text at the reading measure). The side
 column (span 4) holds **At risk** (a warning tile, and one sentence each for blocked work, overdue work and a column
-over its limit) and **Where the work lives** (each source with its icon and kind; footer "All sources"). No primary
-action. A new project shows **Tell baton where the work lives** "Add a source, such as a document library, a dataset,
+over its limit) and **Where the work lives** (each source with its icon and kind; footer **All sources**). No primary
+action. A new project shows **Tell baton where the work lives** **Add a source, such as a document library, a dataset,
 a research corpus or a repository, so people and agents can claim its parts. Then add the first work, or a plan that
-holds it." [Add a source] [Write a plan]. Archived: the info banner with the reason and Unarchive….
+holds it.** [Add a source] [Write a plan]. Archived: the info banner with the reason and Unarchive….
 
-**Milestones** is one row list: Milestone, State, Due ("Jan 15, in 25 days"; a reader in another time zone sees
-"Jan 15 (Madrid)", R58.7), Items (a meter and "6 of 11 done"), Overdue. The primary action is "Add a milestone" (a
-dialog: name, an optional due date "Due at 00:00 the next day in Madrid, the project's time zone", what it is). A
+**Milestones** is one row list: Milestone, State, Due (**Jan 15, in 25 days**; a reader in another time zone sees
+**Jan 15 (Madrid)**, R58.7), Items (a meter and **2 of 10 done**), Overdue. The primary action is **Add a milestone** (a
+dialog: name, an optional due date **Due at 00:00 the next day in Madrid, the project's time zone**, what it is). A
 milestone opens its sheet: Where it stands (the meter, open items by state, overdue and due-after items), What it is,
-and "Its work on the board" and Close milestone…. Closing with open items asks "Close Pricing proposal with 5 items
-still open?", "The 5 open items keep their state and keep naming the milestone.", "Its watchers are told, with your
-reason.", "Why, naming the open items", "Keep it open" and "Close milestone". Empty: **Add what the project aims at**
-"A milestone is a target with an optional date, such as a proposal to the pricing board or a public launch. Work
-items and plans name one, and baton counts what is done of it."
+and **Its work on the board** and Close milestone…. Closing with open items asks **Close Pricing proposal with 5 items
+still open?**, **The 8 open items keep their state and keep naming the milestone.**, **Its watchers are told, with your
+reason.**, **Why, naming the open items**, **Keep it open** and **Close milestone**. Empty: **Add what the project aims at**
+**A milestone is a target with an optional date, such as a proposal to the pricing board or a public launch. Work
+items and plans name one, and baton counts what is done of it.**
 
-**Members** is one row list: Person, Role (Maintainer, Contributor, Viewer), From ("Lead of the Payments team",
-"Member of the Payments team", "Grant by Lea Park: “Caps the fees in the fee engine.”"), Agents (the marks and their
-names), and for a grant a revoke button on hover and focus. The primary action is "Grant a role" (person, role with
-what it allows, a reason). Revoking asks "Revoke Cara Lind's role in EU fee launch?", "Her 2 open items here go to the
-person you choose, as one handoff.", "Her claim on `src/fees/caps/**` moves with them; her agent's session there
-ends.", "She is told, with your reason.", Who takes her work, the reason, "Keep her role" and the danger button
-"Revoke the role". Under the list: "Roles from the team change in the Payments team. A grant adds one person with a
-reason; it stays if the project moves to another team."
+**Members** is one row list: Person, Role (Maintainer, Contributor, Viewer), From (**Lead of the Payments team**,
+**Member of the Payments team**, **Grant by Lea Park: “Caps the fees in the fee engine.”**), Agents (the marks and their
+names), and for a grant a revoke button on hover and focus. The primary action is **Grant a role** (person, role with
+what it allows, a reason). Revoking asks **Revoke Cara Lind's role in EU fee launch?**, **Her 2 open items here go to the
+person you choose, as one handoff.**, **Her claim on `src/fees/caps/**` moves with them; her agent's session there
+ends.**, **She is told, with your reason.**, Who takes her work, the reason, **Keep her role** and the danger button
+**Revoke the role**. Under the list: **Roles from the team change in the Payments team. A grant adds one person with a
+reason; it stays if the project moves to another team.**
 
-**Sources** is one row list: Source (icon and name), Kind ("SharePoint library", "Research corpus, 14 entries",
-"BigQuery dataset, version 13", "Folder, watched on 2 devices", "GitHub repository"), Claimed now ("2 sections of EU
-fee report.docx", "Nothing"), Last change. A source opens its sheet: Where (address, added by, "Advisory: an edit made
-in Word is not stopped"), Claimed now as pills, "Open in the claims map" and Remove…. The primary action **Add a
-source** opens a sheet: "What kind of place is it?" as option cards (a document library, a folder on your devices, a
+**Sources** is one row list: Source (icon and name), Kind (**SharePoint library**, **Research corpus, 14 entries**,
+**BigQuery dataset, version 13**, **Folder, watched on 2 devices**, **GitHub repository**), Claimed now (**2 sections of EU
+fee report.docx**, **Nothing**), Last change. A source opens its sheet: Where (address, added by, **Advisory: an edit made
+in Word is not stopped**), Claimed now as pills, **Open in the claims map** and Remove…. The primary action **Add a
+source** opens a sheet: **What kind of place is it?** as option cards (a document library, a folder on your devices, a
 dataset, a research corpus, a repository, each with what can be claimed in it), then the command to copy, `baton
-source bind --project acme/eu-fee-launch sharepoint://…`, and "Or ask your agent: “Add the Pricing library to EU fee
-launch.”" (R58.10).
+source bind --project acme/eu-fee-launch sharepoint://…`, and **Or ask your agent: “Add the Pricing library to EU fee
+launch.”** (R58.10).
 
 **Settings** is one form on the reading width: The project (name, status, priority, tags), Dates (the time zone with
-"Work is overdue from 00:00 the day after its due date, in Madrid. People elsewhere see “due Jan 15 (Madrid)”."),
-Work (the default type, "New plans start open to take", the work board's limits per column with "A column over its
-limit warns; it never stops a move."), Who sees it (option cards; narrowing to the team says "12 people lose access
-and are told why" and asks for the reason), the owning team with "Move to another team…", the policy link ("changing it
-asks you to sign in again"), and Archive. Unsaved changes show the save bar: "You changed the In progress limit from 3
-to 4." [Discard] [Save changes]. **Archive** is refused while work is live (D145): the dialog's warning banner **Not
-yet: 4 things are live here** "Archiving waits until each of them ends, so nobody is cut off mid-work." lists each
-claim, lock and run by name, with "Ask them to finish or hand over, or end the run from its page. Then archive with a
-reason." and Open the live board. Contributors read the form disabled, with "Lea Park and Raj Mehta, its maintainers,
-change these".
+**Work is overdue from 00:00 the day after its due date, in Madrid. People elsewhere see “due Jan 15 (Madrid)”.**),
+Work (the default type, **New plans start open to take**, the work board's limits per column with **A column over its
+limit warns; it never stops a move.**), Who sees it (option cards; narrowing to the team says **12 people lose access
+and are told why** and asks for the reason), the owning team with **Move to another team…**, the policy link (**changing it
+asks you to sign in again**), and Archive. Unsaved changes show the save bar: **You changed the In progress limit from 3
+to 4.** [Discard] [Save changes]. **Archive** is refused while work is live (D145): the dialog's warning banner **Not
+yet: 4 things are live here** **Archiving waits until each of them ends, so nobody is cut off mid-work.** lists each
+claim, lock and run by name, with **Ask them to finish or hand over, or end the run from its page. Then archive with a
+reason.** and Open the live board. Contributors read the form disabled, with **Lea Park and Raj Mehta, its maintainers,
+change these**.
 
 #### The handoff note and the sources, on the overview
 
 - The note's sections read as a document (`--type-reading` at the reading measure), each with its byline: author,
   agent, date and the reason, as authored text. Sections are anchors (`#current-state`) that agents and people link.
-  It is read-only in the console (R16.3, R16.6): "To change a section, ask your agent to update the handoff note."
+  It is read-only in the console (R16.3, R16.6): **To change a section, ask your agent to update the handoff note.**
 - Each source row has its kind icon (`library`, `folderSource`, `dataset`, `corpus`, `gitSource`), its name and its
-  kind in words. A folder is watched only on devices that ran `baton watch add`; with none: "Not watched on any device
-  yet. On a computer that syncs it, run `baton watch add "Pricing share" <folder>`." with Copy. A corpus adds "Add an
-  entry by asking your agent, or with `baton corpus add`." (`baton_corpus_add` for a member who works only in a chat,
+  kind in words. A folder is watched only on devices that ran `baton watch add`; with none: **Not watched on any device
+  yet. On a computer that syncs it, run `baton watch add "Pricing share" <folder>`.** with Copy. A corpus adds **Add an
+  entry by asking your agent, or with `baton corpus add`.** (`baton_corpus_add` for a member who works only in a chat,
   D113). A project with git and other sources lists every source; nothing on the overview names a branch.
 - A project status chip uses the project hues: Active (slate solid), Paused (gray dashed), Blocked (ochre), Done
   (green), Archived (muted dotted), shown in Settings and the Teams list.
 
 | State | Copy |
 | --- | --- |
-| No note yet | "EU fee launch has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit with `baton import devkit`." |
-| A section empty | "No current state written yet." under its heading |
-| Archived | Info banner: **Archived on Dec 19 by Lea Park** with the reason; "Its work, claims and history stay as they were, and nothing new starts here." [Unarchive…] |
+| No note yet | **EU fee launch has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit with `baton import devkit`.** |
+| A section empty | **No current state written yet.** under its heading |
+| Archived | Info banner: **Archived on Dec 19 by Lea Park** with the reason; **Its work, claims and history stay as they were, and nothing new starts here.** [Unarchive…] |
 | Loading, error, permission denied | As the board |
 
 ### Work: the work board and the list
 
 **The question:** what is open in this project, who has it, and what is in the way?
-**Who:** everyone who can see the project; "My work" in the Now group is the same board scoped to the reader and
+**Who:** everyone who can see the project; **My work** in the Now group is the same board scoped to the reader and
 their agents (`scope=mine`).
 **Reads:** `GET /v1/board?project=…&by=person&…` (ADR 0045 decision 1: columns with counts and WIP limits, lanes with
 their cells, each card a `BoardCard` with its `moves`), `GET /v1/board/cards` for the rest of a cell.
@@ -1298,7 +1352,7 @@ Prototype: [`prototypes/work.html`](prototypes/work.html), as a list [`prototype
 
 ```text
 Work                                         [⟲ Now ▾] [Board|List] [Group: Person] [Filter] [Add work item]
-13 open items in EU fee launch, 2 with nobody on them
+11 open items and 2 done in EU fee launch; 2 have nobody on them
 Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
  Ready        4 │ In progress  ⚠ 4 of 3 │ Blocked      1 │ In review    2 │ Done          2
 ▾ ◌ Nobody yet  1 card
@@ -1318,53 +1372,147 @@ Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
 ```
 
 - **Columns** are the item states in order. The board opens on Ready, In progress, Blocked, In review and Done
-  (closed in the last 14 days); Backlog and Canceled are hidden by default and come back from "Show the board"
-  (the View popover), which also picks the lanes. A board never adds a state (R57.2).
-- **WIP limits warn** (D140): the head shows "4 of 3" in warning ink with the warning icon, and for a screen reader
-  "4 cards, of a limit of 3, over the limit". A move into a column at or over its limit goes through; its toast adds
-  "In progress is over its limit of 3." (`ChangeWarning.text`).
-- **Lanes** (R57.3): Nobody yet first, then a lane per team, then one per person by name with "(you)" on the
+  (closed in the last 14 days); Backlog and Canceled are hidden by default and come back from **Show the board**
+  (the View popover), which also picks the lanes. The columns a person shows are remembered per person and project
+  and go into the URL (`columns=…`), like the filters (D165). A board never adds a state (R57.2).
+- **WIP limits warn** (D140): the head shows **4 of 3** in warning ink with the warning icon, and for a screen reader
+  **4 cards, of a limit of 3, over the limit**. A move into a column at or over its limit goes through; its toast adds
+  **In progress is over its limit of 3.** (`ChangeWarning.text`).
+- **Lanes** (R57.3): Nobody yet first, then a lane per team, then one per person by name with **(you)** on the
   reader's, each person's agents' cards inside the person's lane. A lane head is a disclosure button: mark, name,
-  count, and for an away person "away until Jan 6" with the plane icon in warning ink. **By plan, milestone or
-  priority** the lanes only group (H5): an info banner says "Lanes by plan only group the cards. Move a card between
-  columns, or give it to someone from its Move to menu. Moving it to another plan is in the next release."
+  count, and for an away person **away until Jan 6** with the plane icon in warning ink. **By plan, milestone or
+  priority** the lanes only group (H5): an info banner says **Lanes by plan only group the cards. Move a card between
+  columns, or give it to someone from its Move to menu. Moving it to another plan is in the next release.**
 - **A card** (R57.5): its title is the button that opens its sheet; one meta line with the kind's icon, the kind and
-  the source ("Analysis, `sales.orders`"); at most one note line each for Blocked by, Step 6 of 8, who waits for it,
+  the source (**Analysis, `sales.orders`**); at most one note line each for Blocked by, Step 6 of 8, who waits for it,
   and the responsible's away dates; at most two chips (R44 marks, Take requested, Approved); a footer with the
   responsible's mark (an agent shows its person's initials with the agent badge; a team its square; nobody a dashed
-  circle) and the due date, "Due Jan 9", or "Overdue, due Dec 20" in warning ink with the calendar icon. The id, the
+  circle) and the due date, **Due Jan 9**, or **Overdue, due Dec 20** in warning ink with the calendar icon. The id, the
   priority and the labels are in the card's description (`aria-describedby`), its tooltip and its sheet, so cards
   stay one glance wide.
 - **The card's sheet** (440 px, beside the board): State, Responsible, Accountable, Due, Priority, Milestone, Plan,
-  Works in, Labels; Consulted and Informed; "In the way" with a sentence when something is ("Blocked by EU fee
-  volumes, which Ben Okafor's Codex is computing."); Open the item and Move to….
+  Works in, Labels; Consulted and Informed; **In the way** with a sentence when something is (**Blocked by EU fee
+  volumes, which Ben Okafor's Codex is computing.**); Open the item and Move to….
 - **Moves** (R57.7, R57.9): drag; or Space to pick a focused card up, the arrows to move it, Space to drop, Escape to
   put it back (Enter opens the sheet); or the card's Move to menu with three groups: **Column** (only what its state
   machine allows from its state: from In progress, Ready, Blocked, In review, Done), **Give to** (the people lanes,
   when lanes are people) and **Place** (top of its column). A move that replaces a responsible asks first in a dialog,
-  "Give Interview two DE acquirers to Ben Okafor?", with "Ana Ruiz is told, with your reason." and "Ben Okafor finds
-  it in his inbox and on his lane.", the reason field (10 to 500 characters), "Keep it with Ana" and "Give it to
-  Ben". Blocking asks "Block Interview two DE acquirers?" with "What is it waiting for?" and "Block it". Moving a card
-  into your own lane when you may not assign it to yourself leaves it where it was, adds "Take requested" and says
-  who decides. A refused move springs back with the reason in the card in danger ink: "Ana's Claude is working on
-  it: ask for a handoff instead." A moved card settles in 250 ms; the toast offers Undo.
+  **Give Interview two DE acquirers to Ben Okafor?**, with **Ana Ruiz is told, with your reason.** and **Ben Okafor finds
+  it in his inbox and on his lane.**, the reason field (10 to 500 characters), **Keep it with Ana** and **Give it to
+  Ben**. Blocking asks **Block Interview two DE acquirers?** with **What is it waiting for?** and **Block it**. Moving a card
+  into your own lane when you may not assign it to yourself leaves it where it was, adds **Take requested** and says
+  who decides. A refused move springs back with the reason in the card in danger ink: **Ana's Claude is working on
+  it: ask for a handoff instead.** A moved card settles in 250 ms; the toast offers Undo.
 - **Phone** (390 px): the view controls show their icons with their names for screen readers; the board scrolls
   sideways one column at a time (scroll snap), every lane with it; Move to is the move.
-- **The list** (Board | List): one row list, Work (kind icon and title), State, Responsible, Due, Milestone, by state
-  then the board's order; a search field filters by title or id.
+- **The list** (Board | List): one row list, Work (kind icon and title), State, Responsible, Priority (High, Normal,
+  Low; D166, because priority is not on the card face and a lead triages by it), Due, Milestone, by state then the
+  board's order; a search field filters by title or id. It lists the open items and the backlog, never Done, and its
+  context line counts both: **11 open items and 1 in the backlog in EU fee launch; 2 have nobody on them**.
 
 | State | Copy |
 | --- | --- |
 | By person | As above |
 | By plan | The info banner above; Move to has no Give to group |
-| Filtered | Context "4 of 13 open items, in the milestone Public launch"; the filter chips under the header, each with its remove button, and Clear filters |
-| Filters match nothing | **Raj Mehta has no blocked work** "Raj has 1 open item, Fee cap tests for DE and NL, and it is ready. Remove a filter to see it." [Remove Blocked] |
-| No work yet | **Add the first piece of work** "A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one here, ask an agent to add them from a plan, or bring a devkit project's items with `baton import`." [Start from a plan] [Copy the import command] |
-| Loading | Column heads and cards in the skeleton tone at their real size; the context line "Loading the work board…" is the polite status |
-| Error | Danger banner: **baton could not load the work board** "Nothing changed. Your agents keep working, and the live board still shows who works where." [Retry] |
-| Archived (read-only) | Info banner: **Archived on Dec 19 by Lea Park** "“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings." [Open settings]; cards are not draggable and have no Move to |
+| Filtered | Context **3 of 11 open items, in the milestone Public launch**; the filter chips under the header, each with its remove button, and Clear filters |
+| Filters match nothing | **Raj Mehta has no blocked work** **Raj has 1 open item, Fee cap tests for DE and NL, and it is ready. Remove a filter to see it.** [Remove Blocked] |
+| No work yet | **Add the first piece of work** **A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.** with **Open the plans**; the header's **Add work item** stays the primary. Last, in `--muted`: **Work kept in devkit comes over with its import, `baton import devkit`.** |
+| Loading | Column heads and cards in the skeleton tone at their real size; the context line **Loading the work board…** is the polite status |
+| Error | Danger banner: **baton could not load the work board** **Nothing changed. Your agents keep working, and the live board still shows who works where.** [Retry] |
+| Archived (read-only) | Info banner: **Archived on Dec 19 by Lea Park** **“Launch moved to Q2; keeping the study as it was.” Cards do not move. A maintainer can unarchive it in Settings.** [Open settings]; cards are not draggable and have no Move to |
 | A past moment | The time control's banner; the board as it was, no moves |
-| My work | Title "My work", context "2 open items for you and Claude Cowork in EU fee launch, and 1 done", one lane |
+| My work | Title **My work**, context **2 open items for you and Claude Cowork in EU fee launch, and 1 done**, one lane |
+
+### Add work item
+
+**The question:** what is this piece of work, and where does it go?
+**Who:** contributors, maintainers and admins of the project; readers do not see the button. **Where:** the primary
+action of Work (board and list) and My work. **Reads:** the project's item types with their current template
+versions (`GET /v1/item-types`), its plans the reader may add to, its milestones, its team. **Acts:** `createItem`
+with `project`, `type`, `title`, the template's `fields` and description sections, `state` (`ready` or `backlog`),
+`priority`, `plan`, `milestone`, `due_date` and one of `assignee_member` or `assignee_team`. It creates; it never
+edits (D186, R16.6). Prototype: **Add work item** on [`prototypes/work.html`](prototypes/work.html) and
+[`prototypes/items.html`](prototypes/items.html), from [`prototypes/add-item.js`](prototypes/add-item.js).
+
+A modal dialog (`showModal()`; full screen below 760 px), because what it creates appears on everyone's board and
+may land on someone's lane. The order of the form is the order of the decision: what kind of work, what it is, who
+does it, where it goes.
+
+```text
+┌ Add work item to EU fee launch ───────────────────────────────────────┐
+│ Kind of work  [Research                                          ▾]   │
+│   Answer a question from sources, with findings that cite them. Done  │
+│   when: every finding has at least one citation, and every citation   │
+│   passed a fact check.                                                │
+│ Title         [IT fees                                             ]  │
+│ Question      [What do card fees cost small merchants in Italy, …  ]  │
+│               [                                                    ]  │
+│ ▸ More from the research template: Scope, Sources to use, Due         │
+│ Who does it   [Nobody yet                                        ▾]   │
+│   It waits in Nobody yet; anyone in EU fee launch can take it.        │
+│ Plan [EU fee launch plan        ▾]  Milestone [Pricing proposal, Jan 15 ▾]│
+│ Priority [Normal                ▾]                                    │
+│   Lea Park answers for it, as the plan's default accountable. Its     │
+│   owner and its watchers are told.                                    │
+│ Starts in  (●) Ready     On the board now, for someone to start       │
+│            ( ) Backlog   Kept off the board until someone moves it    │
+│                                                     [Cancel] [Add work item] │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **Kind of work** is the item type, a native `select` grouped with non-code work first: **Research and writing**
+  (Research, Document, Review, Decision, Deliverable), **Data** (Analysis, Data), **Any work** (Task),
+  **Software** (Feature, Bug, Spike), then **Acme's types** (the organization's own, such as Market brief). It opens
+  on the project's default type (**New work items are** in its settings). Under it, the template's description and
+  its done-when, with the checks and approvals done needs in plain words (**It needs a peer review and 1
+  approval.**), so nobody learns them from a refusal later.
+- **Title**, required, 1 to 200 characters.
+- **The template's parts:** its required fields and sections, in the template's order, right under the title; a
+  section is a text area at the reading measure, a text field a one-line field, a date a date field with the
+  project's time zone in its hint, a link a URL field (**A link to it, such as its SharePoint, Drive or BigQuery
+  address**), a choice a `select`. The optional ones fold under one disclosure, **More from the research template:
+  Scope, Sources to use, Due**, closed. Changing the kind keeps the title and every part both kinds share (Question
+  from Research to Analysis); the rest goes. For each built-in type:
+
+  | Kind | Required | Optional |
+  | --- | --- | --- |
+  | Research | Question | Scope, Sources to use, Due |
+  | Document | Audience, Purpose | Document (a link), Outline |
+  | Analysis | Question | Inputs, Method |
+  | Data | Dataset (a link), Change, Validation rules | none |
+  | Review | Subject | Criteria |
+  | Decision | Question, Options | Recommendation |
+  | Deliverable | Recipient, Format, Due | Contents |
+  | Task | none | Context |
+  | Feature | none | Context, Scope |
+  | Bug | Symptom | Steps to reproduce, Expected, Actual |
+  | Spike | Question | Timebox |
+
+- **Who does it**, a `select`: **Nobody yet** (the default), **Me, Lea Park**, the project's team, then its people
+  by name, an away person with their dates (**Raj Mehta, away until Jan 6**). Its hint says what happens: **It
+  waits in Nobody yet; anyone in EU fee launch can take it.**, **The first member to take it holds it.**, **Ana Ruiz
+  is told and finds it in her inbox and on her lane.** Giving it to someone else follows the one rule for who does
+  what (ADR 0044): the console is the person, so it may.
+- **Plan, Milestone, Priority** sit on a grid of 12rem columns: Plan and Milestone share the first row, Priority goes
+  under Plan (one column on phones). Plan lists only the plans the reader may add to
+  (their owner, a maintainer or an admin, R26.9), then **In no plan**; it opens on the plan the board is filtered by,
+  or the project's only open plan, else **In no plan**. The line under the row names the accountable it gets: **Lea
+  Park answers for it, as the plan's default accountable. Its owner and its watchers are told.** or **In no plan,
+  nobody answers for it until someone sets its accountable.** Priority opens on **Normal**.
+- **Starts in** is two option cards, **Ready** (the default) and **Backlog**.
+- **Add work item** is the amber primary, disabled until the title and every required part are filled; **Cancel**
+  closes it. Escape or Cancel with anything typed asks first: **Discard this work item?** **What you wrote is not
+  kept.** with **Keep writing** and **Discard**.
+
+| State | Copy |
+| --- | --- |
+| Added | The dialog closes; the card appears in its lane and column, focus moves to it, and the toast says **Added IT fees to Ready, with nobody on it yet.** (**…, for Ana Ruiz.**, **…, on your lane.**, **Added IT fees to Backlog.** with **Show the backlog**) |
+| A required part empty on leaving it | Under the field, in danger ink with the `error` icon: **Write the question this research answers.** (each part: **Write its audience.**, **Add the dataset's link.**) |
+| A part the template refuses (422, R41.4) | The problem's text under that field, focus on it: **Due must be a date after today.** |
+| The template changed while open | A warning banner in the dialog: **The research template has a new version, 2. The form now follows it; check the parts marked new.** Each new part shows **New** after its label |
+| Not allowed in that plan (403) | An error banner above the actions: **Only the plan's owner, a maintainer or an admin adds work to EU fee launch plan. Add it in no plan, or ask Lea Park.** The plan field gets focus |
+| baton does not answer | **baton did not answer, so nothing was added. What you wrote is kept; try again.** The action stays |
+| Read-only project or a past moment | No **Add work item** button; the archived banner or the time control's banner says why |
 
 ### Work item
 
@@ -1375,44 +1523,63 @@ Backlog and Canceled are hidden: 1 item in the backlog.  Show columns
 `PUT|DELETE /v1/items/{id}/watchers/me` (see [decisions](#decisions-taken-in-this-design)).
 
 ```text
-Payments › Refunds API › Refund webhook retries
-T-ihu5cyodam75 · Task                                    (In progress) (Now) (High)   [Watch]
-Refunds API
-Locked by Ana Ruiz on ⑂ feat/refunds · renews while she works on it · lapses 18:02 if no session works there
-Assignee Ana Ruiz · Due Dec 23 (in 2 days) · Estimate 6 h · Spent: fewer than 3 people (your time: 1 h 20)
-Labels [refunds] [api] · Initiative Refunds v2 · External github.com/acme/payments/issues/142
-Blocked by  T-ihu5c2…  "Currency table migration" (Done ✓)
-Children (2)  ↳ T-ihu5d0… Refund webhook retries (Blocked) · ↳ T-ihu5d1… Partial refunds (Ready)
-──────── Context ────────────────────────────────────────────
-Refunds are a single 900-line handler…
-──────── Done when ──────────────────────────────────────────
- ☑ Refund amounts keep the original currency (P-ii8hmdz02jjq#R4.3)
- ☐ Webhook retries are idempotent
-──────── Work and results ───────────────────────────────────
- Activity "Split the refund handler" (Succeeded) · Ana Ruiz · Claude Code on ana-mbp · 09:58–10:31
-    Commit c3d4e5f (Approved) (Observed) · 2 checks passed · approved by Lea Park   [Trace]
-──────── Comments (3) ───────────── Changelog (14) ─────────
- Ben Okafor wrote yesterday at 16:40:  rounding differs for JPY, @Ana Ruiz can you check?
- [ Comment… (use @ to mention someone)                                  ] [Comment]
+3 Fees by country                                                                         [👁 Watch] [⋯]
+Writing, section 3 of EU fee report.docx; done needs 1 more criterion and 1 approval
+┌ What it is · Version 6, Lea Park, Dec 19 ─────────────────────┐ ┌ Who does what · From EU fee launch plan ───┐
+│ The fees for card-present and card-not-present payments in DE, │ │ R Does it         (LP🤖) Lea Park · Cowork  │
+│ FR, NL and ES, each with its source and date, and the volume   │ │ A Answers for it  (LP) Lea Park             │
+│ each fee applies to from Ben's analysis.                       │ │ C Asked           (BO) Ben Okafor           │
+│ Done when                                                      │ │ I Told            Raj Mehta and 2 watchers  │
+│  ✓ Every fee cites a source from 2025 or later                 │ │ [Change in the plan]                        │
+│  ○ The volume table uses sales.orders v13                      │ └─────────────────────────────────────────────┘
+└────────────────────────────────────────────────────────────────┘ ┌ Details · DOC-ii8w0c3fbyxa ─────────────────┐
+┌ Work and results · Each session's work on it, newest first ────┐ │ State      (In progress)                    │
+│ (LP🤖) Drafting the NL row                (Running)  Since 10:12│ │ Lock       Lea Park's; it renews with any   │
+│ (LP🤖) DE and FR drafted, version 4       (Recorded)      09:58 │ │            of her work on it                │
+│ (BO)   Peer review of the DE fees         (Passed)    Yesterday │ │ Due        Jan 9                            │
+└────────────────────────────────────────────────────────────────┘ │ Milestone  Pricing proposal, due Jan 15     │
+┌ Comments · 2 comments ─────────────────────────────────────────┐ │ Works in   Pricing › EU fee report.docx     │
+│ (BO) Ben Okafor yesterday at 16:40                             │ │ Waits on   EU fee volumes, in progress      │
+│      The NL volumes are in. @Lea Park the table needs v13 …    │ │ Labels     report                           │
+│ (LP) Lea Park with Claude Cowork, today at 09:41               │ │ Time       Your own time on it shows only   │
+│      Thanks. Waiting for your v13 run before I paste the table.│ │            to you: 1 h 40 min               │
+│ [ Comment, or @ to mention someone                ] [Comment]  │ └─────────────────────────────────────────────┘
+└────────────────────────────────────────────────────────────────┘ ┌ Claimed now · Parts of its source held for it┐
+                                                                   │ (🔒 3 Fees by country)  (⧗ Ben waits)       │
+                                                                   └─────────────────────────────────────────────┘
 ```
 
-- Hierarchy: a breadcrumb of parents (at most 5 levels, R25.2) above the id; children listed with their state.
-- The lock line is in words: who, on which branch, how it renews, and when it lapses. Its owner sees "You hold the
-  lock on feat/refunds."
+The second state is a code item in **Payments**, on the same layout: **Refund webhook retries**, context **Task,
+in Refunds API; Ana Ruiz is on it with Claude Code**, a breadcrumb **Payments › Refunds API** above the title
+(an item with parents), Details with **Lock: Ana Ruiz's, on the branch feat/refunds; it lapses at 18:02 if no
+session works there**, **Blocked by: Currency table migration (Done)**, **Children: Refund webhook retries
+(Blocked), Partial refunds (Ready)** and **External: github.com/acme/payments/issues/142**, and in Work and results
+the commit `c3d4e5f` (**Approved**, **Observed**, 2 checks passed) with **Trace**. Prototype:
+[`item.html`](prototypes/item.html) for the first state.
+
+- Hierarchy: an item with parents has a breadcrumb of them (at most 5 levels, R25.2) above its title; children are
+  listed in Details with their state.
+- The context line says the kind and where the work is, then what done still needs (the **Done needs** rule below).
+  Who does it is in **Who does what**, with the person first and their agent after them.
+- The lock is a Details line in words: whose, how it renews, and when it lapses; on code work, on which branch. Its
+  owner reads **Yours; it renews with any of your work on it**.
 - Time: the estimate; spent time follows the privacy rule (R36.2, EC-42): the total only when at least 3 people
-  worked on it, otherwise "fewer than 3 people", and the reader's own time when they worked on it.
+  worked on it, otherwise **fewer than 3 people**, and the reader's own time when they worked on it (**Your own time
+  on it shows only to you: 1 h 40 min**).
 - Done-when criteria are a list, not form controls: `circle-check` in `--item-done-ink` for a met criterion and
-  `circle` in `--muted` for an open one, each with the hidden word "Done:" or "Not done:" before its text, then "1
-  of 2 done." Requirement anchors link to the plan.
-- Results show their verification chip and source chip, with "Trace" to the trace explorer. A one-member
+  `circle` in `--muted` for an open one, each with the hidden word **Done:** or **Not done:** before its text.
+  Requirement anchors link to the plan.
+- Results show their verification chip and source chip, with **Trace** to the trace explorer. A one-member
   organization's self-approval shows its label (R33.8).
 - Comments: oldest first, each as authored text; mentions render as the person's name with the `mention` icon
   (resolved at write time, R25.4) and are never markup. The composer suggests members and teams after `@` as a
-  listbox (combobox pattern), sends with "Comment", and keeps the draft if sending fails. Own comments have "Edit"
-  and "Delete" ("Delete your comment? The text is erased; the journal keeps that a comment was deleted.").
-- Changelog: a tab with each change as a line: version, time, the attribution line, the change, and the reason.
-- Editing the item itself is not in v1: "To change this item, run `baton task edit T-ihu5cyodam75` or ask your
-  agent." [Copy]
+  listbox (combobox pattern), sends with **Comment**, and keeps the draft if sending fails. Own comments have **Edit**
+  and **Delete** (**Delete your comment? The text is erased; the journal keeps that a comment was deleted.**).
+- The item's menu (⋯): **Show on the work board**, **Trace its results**, **See its changes** (the changelog in a
+  side sheet: each change as a line with its version, time, attribution line, change and reason) and **Copy the
+  command to change it**.
+- Editing the item itself is not in v1 (R16.6; D186 adds creating, not editing): the menu copies
+  `baton task edit DOC-ii8w0c3fbyxa`, and an agent changes it the same way.
 
 **Items of the other types** (R41, R44; C27). Every type has a template: its fields, its sections, its done-when
 criteria, the checks and approvals done needs, and the result kinds it expects. The item shows them in the template's
@@ -1445,38 +1612,38 @@ The corpus EU fee benchmarks and the acquirers' public price lists.
   the template's order; an empty optional field is left out; an empty required field cannot exist (R41.4).
 - **Sections** of the template (Question, Scope, Outline, Method, Change, Validation rules, Contents) show as the
   description's headings, in `--type-reading` at the reading measure. A required section is never empty.
-- **"Done needs"** is computed from the template and, when a run follows a playbook, from the step's requirements
+- **“Done needs”** is computed from the template and, when a run follows a playbook, from the step's requirements
   (their union, ADR 0034): each unmet requirement once, in the order criteria, checks, approvals, with counts. Examples:
-  "Done needs a peer review and 1 approval." (a document whose peer review and approval are both missing), "Done needs
-  1 approval by a maintainer of EU fee launch." (the deliverable), "Done needs a data validation of a dataset
-  version." (a data item). When nothing is left: "Everything done needs is in place." in `--item-done-ink` with the
+  **Done needs a peer review and 1 approval.** (a document whose peer review and approval are both missing), **Done needs
+  1 approval by a maintainer of EU fee launch.** (the deliverable), **Done needs a data validation of a dataset
+  version.** (a data item). When nothing is left: **Everything done needs is in place.** in `--item-done-ink` with the
   `circle-check` icon. No reason replaces a required check or approval, so the line never offers one.
-- **Template version:** "template version 1" after the type. When a newer version is published: "Template version 1.
-  Version 2 is published; this item stays on version 1 until someone moves it with a reason." and the command to
+- **Template version:** **template version 1** after the type. When a newer version is published: **Template version 1.
+  Version 2 is published; this item stays on version 1 until someone moves it with a reason.** and the command to
   copy, `baton task move-template RS-ii8vx2k4m9pq --version 2 --reason "…"` (R41.5).
 - **Findings** use the [finding block](#findings-citations-and-marks); more than 5 fold to their title lines with
-  "Show all 12 findings". **Results** of the new kinds (dataset version, analysis, report, deck) show their kind, the
+  **Show all 12 findings**. **Results** of the new kinds (dataset version, analysis, report, deck) show their kind, the
   facts of the finding block's rules, their marks and Trace.
-- **A deliverable** (`DLV-ii8vx3n5p7rs` "EU fee report"): fields Recipient Lea Park, Format Word document (`EU fee
-  study.docx`), Due Jan 8; the section Contents; then "Built on" lists what it uses with every mark first: "Uses 3
+- **A deliverable** (`DLV-ii8vx3n5p7rs` **EU fee report**): fields Recipient Lea Park, Format Word document (`EU fee
+  study.docx`), Due Jan 8; the section Contents; then **Built on** lists what it uses with every mark first: **Uses 3
   findings and 1 analysis. 1 finding's source changed (DE fees), 1 finding's source is missing (FR fees), and the
-  analysis's input changed (EU fee volumes)." Its approval line names the inputs an approver wrote (D78): "Lea Park
-  may approve it; she wrote none of its inputs." (to Lea herself: "You may approve it; you wrote none of its
-  inputs."). While her approval request is open (D115), the Done needs line ends,
-  for Lea only, with "Waits for your approval." and **Open it in your inbox**; others read "Waits for Lea Park's
-  approval, asked Jan 7 at 15:31." The console approves there, never on the item, so the marks and the evidence are
+  analysis's input changed (EU fee volumes).** Its approval line names the inputs an approver wrote (D78): **Lea Park
+  may approve it; she wrote none of its inputs.** (to Lea herself: **You may approve it; you wrote none of its
+  inputs.**). While her approval request is open (D115), the Done needs line ends,
+  for Lea only, with **Waits for your approval.** and **Open it in your inbox**; others read **Waits for Lea Park's
+  approval, asked Jan 7 at 15:31.** The console approves there, never on the item, so the marks and the evidence are
   always read first.
 - **The run line** names the playbook, its pinned version and the current step, and opens the [Run](#run) sheet. An
-  item without a playbook reads "Follows the research type's single-step procedure." with no link.
+  item without a playbook reads **Follows the research type's single-step procedure.** with no link.
 - In a past moment the item is as it was: fields, findings and marks of that journal position; no composer, no
   Watch.
 
 | State | Copy |
 | --- | --- |
-| Not found | "No item T-ihu5cyodam7 in your projects. Check the id; ids never change once given." |
-| Closed | Done or Canceled chip in the header and "Closed Dec 20 by Lea Park: (the reason)" |
-| No comments | "No comments yet. Mention someone with @ to bring them in." |
-| Comment failed | "Your comment was not posted: (the problem). Your text is kept below." |
+| Not found | **No item T-ihu5cyodam7 in your projects. Check the id; ids never change once given.** |
+| Closed | Done or Canceled chip in the header and **Closed Dec 20 by Lea Park: (the reason)** |
+| No comments | **No comments yet. Mention someone with @ to bring them in.** |
+| Comment failed | **Your comment was not posted: (the problem). Your text is kept below.** |
 | Locked by someone else | Comments, links and watching still work (R24.4); nothing else is offered |
 | Loading, error, permission denied | As the board |
 
@@ -1518,21 +1685,21 @@ The console does not change runs. To work on a step, ask your agent, or use the 
 ```
 
 - **Header:** the run's goal as the title with the run state chip (`tokens.states.runs`); the playbook's name and the
-  version the run is pinned to (R49.2), and whether a newer one exists ("version 2 is published; this run stays on
-  version 1"); the item, who started it, when, and the owner; the progress line as `dev progress` writes it.
+  version the run is pinned to (R49.2), and whether a newer one exists (**version 2 is published; this run stays on
+  version 1**); the item, who started it, when, and the owner; the progress line as `dev progress` writes it.
 - **Steps** are an ordered list (they are a sequence, so they carry numbers), each with its state chip
   (`tokens.states.steps`), its assignee (a person, or an agent with its member and surface, and the capability the
   step asked for), and one fact: when it closed, why it was skipped, or what it waits for. The running, blocked and
   unverified steps are open (a `details` element); the others open on demand.
-- **Inside a step:** "To start" (entry criteria and inputs), "To close" (exit criteria, required results, checks and
-  approvals), each line marked met (`circle-check`, "Met:") or missing (`circle-x`, "Missing:"); the icon
+- **Inside a step:** **To start** (entry criteria and inputs), **To close** (exit criteria, required results, checks and
+  approvals), each line marked met (`circle-check`, **Met:**) or missing (`circle-x`, **Missing:**); the icon
   carries the color (`--item-done-ink`, `--danger-ink`) and the sentence stays in body ink, because an unmet
   requirement is work left, not an error with the hidden word
-  before it, in the playbook's order (`needs`); "Closes as" lists the outcomes and where each leads; its results and
+  before it, in the playbook's order (`needs`); **Closes as** lists the outcomes and where each leads; its results and
   checks link to them; the last checkpoint with its time and resume note as authored text. A criterion a person
-  checks reads as its text: "The research questions and the scope are written in the item."
-- **Instances:** a step with one instance per part ("Draft each section") lists its instances under it, each with its
-  part, assignee and state: "Draft 3 Fees by country · Ben Okafor · Claude Cowork (Running)".
+  checks reads as its text: **The research questions and the scope are written in the item.**
+- **Instances:** a step with one instance per part (**Draft each section**) lists its instances under it, each with its
+  part, assignee and state: **Draft 3 Fees by country · Ben Okafor · Claude Cowork (Running)**.
 - **No step controls** (AC-264): no start, close, skip, resume or reassign button. Where the reader could act, the
   sheet shows the command to copy, for the person who may run it.
 
@@ -1541,24 +1708,24 @@ States:
 | State | What the reader sees |
 | --- | --- |
 | Running | As above |
-| A step unverified (R52.8, AC-264) | The step open: "Unverified: Ben Okafor's Claude Cowork session ended at 10:31 before the step closed." The last checkpoint and its note. "Its claims ended with the session; only a handoff carries claims." To Ben: "Your next session in EU fee launch names this step in its briefing. Or resume it in a session now:" `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy]. To the owner and maintainers: "Or reassign it with a reason; the new assignee starts from the checkpoint:" `baton step reassign stp_01jfc8k2m4n6p8q0r2s4t6v8w0 --to ana@acme.example --reason "…"` [Copy]. Anyone else reads both sentences without the commands |
-| A step blocked | "Blocked: waits for Lea Park's decision 'Include Italy?', due 17:00." with a link to it in Lea's inbox for Lea |
-| A step waits for an approval (D115, Jan 7) | Step 8 Running: "Met: A peer review of the report by someone other than its writer (Ben Okafor, Jan 7, 15:30)" then "Missing: 1 approval by Lea Park" under it. To Lea only, under the missing line: "Waits for your approval." with **Open it in your inbox** (a link to her approval request, `/inbox/inb_…`). Everyone else: "Waits for Lea Park's approval, asked Jan 7 at 15:31." The progress line: "5 of 6 steps done · 2 skipped · now 8. Review and approve" |
-| A step unassigned (R45.2) | "Nobody with the capability writing could take it when the run started." To the owner and maintainers: `baton step reassign stp_… --to <member or agent> --reason "…"` [Copy] |
-| Entry criteria missing | The pending step's "To start" line marked missing ("Missing: Fact check is closed"), as for step 7 |
-| A newer playbook version | "Version 2 of Market and desk research is published; this run stays on version 1." |
-| Its playbook version withdrawn (D114) | "Version 2 of Vendor due diligence was withdrawn on Dec 21 and fixed by version 3; this run keeps running on version 2." No warning color: the run is safe |
-| No playbook | "This run follows the research type's single-step procedure: its template's criteria, checks and approvals." One step |
-| Done | (Done) chip; "Done on Jan 7 at 16:12. Every step closed with its evidence."; the steps closed |
-| Orphaned | (Orphaned) chip; "Its session ended on Dec 19. Ana Ruiz, its owner, can carry it into her next session: her agent offers it at the start." |
-| A past moment (AC-265) | The banner "As of Dec 21, 10:05 (journal position 1,204,912). This run as it was then; nothing here can be changed."; step 6 Running; no command to copy until Back to now |
-| The run did not exist then | **This run did not exist as of Dec 17, 17:00.** "It was started on Dec 18 at 14:10." with "Show Dec 18, 14:10" |
-| Loading | "Loading the run…" with the steps as placeholder rows |
-| Error | "baton could not load this run. Its steps keep running; try again in a moment." [Try again] |
-| Permission denied | "This run belongs to EU fee launch, which is visible to its team only. Ask Lea Park, its lead, for access." |
+| A step unverified (R52.8, AC-264) | The step open: **Unverified: Ben Okafor's Claude Cowork session ended at 10:31 before the step closed.** The last checkpoint and its note. **Its claims ended with the session; only a handoff carries claims.** To Ben: **Your next session in EU fee launch names this step in its briefing. Or resume it in a session now:** `baton step resume stp_01jfc8k2m4n6p8q0r2s4t6v8w0` [Copy]. To the owner and maintainers: **Or reassign it with a reason; the new assignee starts from the checkpoint:** `baton step reassign stp_01jfc8k2m4n6p8q0r2s4t6v8w0 --to ana@acme.example --reason "…"` [Copy]. Anyone else reads both sentences without the commands |
+| A step blocked | **Blocked: waits for Lea Park's decision 'Include Italy?', due 17:00.** with a link to it in Lea's inbox for Lea |
+| A step waits for an approval (D115, Jan 7) | Step 8 Running: **Met: A peer review of the report by someone other than its writer (Ben Okafor, Jan 7, 15:30)** then **Missing: 1 approval by Lea Park** under it. To Lea only, under the missing line: **Waits for your approval.** with **Open it in your inbox** (a link to her approval request, `/inbox/inb_…`). Everyone else: **Waits for Lea Park's approval, asked Jan 7 at 15:31.** The progress line: **5 of 6 steps done · 2 skipped · now 8. Review and approve** |
+| A step unassigned (R45.2) | **Nobody with the capability writing could take it when the run started.** To the owner and maintainers: `baton step reassign stp_… --to <member or agent> --reason "…"` [Copy] |
+| Entry criteria missing | The pending step's **To start** line marked missing (**Missing: Fact check is closed**), as for step 7 |
+| A newer playbook version | **Version 2 of Market and desk research is published; this run stays on version 1.** |
+| Its playbook version withdrawn (D114) | **Version 2 of Vendor due diligence was withdrawn on Dec 21 and fixed by version 3; this run keeps running on version 2.** No warning color: the run is safe |
+| No playbook | **This run follows the research type's single-step procedure: its template's criteria, checks and approvals.** One step |
+| Done | (Done) chip; **Done on Jan 7 at 16:12. Every step closed with its evidence.**; the steps closed |
+| Orphaned | (Orphaned) chip; **Its session ended on Dec 19. Ana Ruiz, its owner, can carry it into her next session: her agent offers it at the start.** |
+| A past moment (AC-265) | The banner **As of Dec 21, 10:05 (journal position 1,204,912). This run as it was then; nothing here can be changed.**; step 6 Running; no command to copy until Back to now |
+| The run did not exist then | **This run did not exist as of Dec 17, 17:00.** **It was started on Dec 18 at 14:10.** with **Show Dec 18, 14:10** |
+| Loading | **Loading the run…** with the steps as placeholder rows |
+| Error | **baton could not load this run. Its steps keep running; try again in a moment.** [Try again] |
+| Permission denied | **This run belongs to EU fee launch, which is visible to its team only. Ask Lea Park, its lead, for access.** |
 
 Keyboard and screen reader: the sheet's heading is the run's title; the steps are an `ol` whose items start with the
-number, the name and the state ("6, Fact check, running"); each "To start" and "To close" list is a `ul` with the
+number, the name and the state (**6, Fact check, running**); each **To start** and **To close** list is a `ul` with the
 met or missing word first. The commands are `bt-command` blocks with their Copy button.
 
 ### Plans and Who does what
@@ -1571,15 +1738,20 @@ person's `Load`, in name order), `previewDistribution`, `GET /v1/plans/{id}/revi
 reason when it replaces someone), `takeItem`, `takeStep`, `answerRequest`, `declineRequest`, `applyDistribution`,
 `updatePlanSettings` (ADR 0044). Prototypes: [`plans.html`](prototypes/plans.html), [`plan.html`](prototypes/plan.html).
 
-**Plans** is one row list: Plan, State (Approved, Draft, Document, Superseded), Owner, Who does what ("3 of 15 with
-nobody" in warning ink, "Everyone has their part", "A document holds no work"), Changed. Its one primary action is
-"New plan". Empty: **Write the first plan** "A plan says what EU fee launch will do and holds its work: each item and
-step with who does it and who answers for it. Start one here, or ask your agent to write one with devkit." with the
-command to copy.
+**Plans** is one row list: Plan, State (Approved, Draft, Document, Superseded), Owner, Who does what (**3 of 15 with
+nobody** in warning ink, **Everyone has their part**, **A document holds no work**), Changed. It has no primary
+action and no New plan (D186): a plan is written with an agent and saved in baton, and the console reads it,
+distributes its work and shows who does what. Empty: **Write the first plan with your agent** **A plan says what EU
+fee launch will do and holds its work: each item and step with who does it and who answers for it. Write it with
+your agent, and it saves the plan in baton as a draft you own. Ask it: “Write a plan for EU fee launch with me and
+save it in baton.”** Then **Already wrote one? Save it from your terminal:** with the command to copy, `baton plan
+new "EU fee launch plan" --kind plan --file plan.md --project acme/eu-fee-launch`, and last, in `--muted`, **Plans
+kept in devkit come over with its import, `baton import devkit`.** devkit is one source of plans among others, so it
+gets a line, never a button or a step of its own, and no path on anyone's computer appears in the copy.
 
-**A plan** has a page header ("EU fee launch plan", "Lea Park owns it, approved at version 4, for Pricing proposal due
-Jan 15"), Plan settings (a popover: Open to take, the accountable for new work, the milestone; "They never change the
-plan's text or its approval") and, for its owner, the one primary action **Distribute…**. Page tabs: **Who does
+**A plan** has a page header (**EU fee launch plan**, **Lea Park owns it, approved at version 4, for Pricing proposal due
+Jan 15**), Plan settings (a popover: Open to take, the accountable for new work, the milestone; **They never change the
+plan's text or its approval**) and, for its owner, the one primary action **Distribute…**. Page tabs: **Who does
 what** (with the count of units with nobody), **The plan** (the text at the reading measure, with its approval) and
 **Changes** (every assignment change, newest first, each with its reason).
 
@@ -1599,52 +1771,52 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
 ```
 
 - **Rows:** one per item, with the steps of its run indented under it behind a step number tile. Work (kind icon and
-  title, the row's button that opens the unit's sheet), State, Responsible (the mark, the person first: "Ana Ruiz ·
-  Claude"), Accountable, and a More menu on hover and focus (Reassign…, Hand back…, Who else is on it, Open the item).
-- **What the reader can do, in the Responsible cell:** nobody's work shows "Assign…" (the assignee picker) to who may
-  assign it, and "Ask to take it" to everyone else, which becomes "You asked" (a violet dashed chip) and a card "You
-  asked to take step 7, Draft the summary" with "Lea Park decides; she owns the plan", "It is open until she answers
-  or until tomorrow at 10:40." and Withdraw. A team's work shows "Take it" to its members, which takes it at once
+  title, the row's button that opens the unit's sheet), State, Responsible (the mark, the person first: **Ana Ruiz ·
+  Claude**), Accountable, and a More menu on hover and focus (Reassign…, Hand back…, Who else is on it, Open the item).
+- **What the reader can do, in the Responsible cell:** nobody's work shows **Assign…** (the assignee picker) to who may
+  assign it, and **Ask to take it** to everyone else, which becomes **You asked** (a violet dashed chip) and a card **You
+  asked to take step 7, Draft the summary** with **Lea Park decides; she owns the plan**, **It is open until she answers
+  or until tomorrow at 10:40.** and Withdraw. A team's work shows **Take it** to its members, which takes it at once
   (R56.1). Work under someone's lock or in a running step offers no take: its More menu says to ask for a handoff.
-- **People on this plan:** each person in name order with their load ("4 of 5": open items and steps of what they
-  take on at once), and "Away until Jan 6" in warning ink; never sorted by it (R59.6). Footer: Open the Payments team.
-- **Take requests** the reader decides sit under it as action cards: "Ana asks to take Source review for FR fees",
-  "Today at 10:12, she has 4 of 5 open", her note, Accept and Decline…. Decline asks "Decline Ana's request to take
-  Source review for FR fees?" with "The work stays with nobody, and Ana sees your reason." and "Others can still ask
-  to take it.", a reason of 10 to 500 characters, "Keep the request" and the danger button "Decline the request".
+- **People on this plan:** each person in name order with their load (**4 of 5**: open items and steps of what they
+  take on at once), and **Away until Jan 6** in warning ink; never sorted by it (R59.6). Footer: Open the Payments team.
+- **Take requests** the reader decides sit under it as action cards: **Ana asks to take Source review for FR fees**,
+  **Today at 10:12, she has 4 of 5 open**, her note, Accept and Decline…. Decline asks **Decline Ana's request to take
+  Source review for FR fees?** with **The work stays with nobody, and Ana sees your reason.** and **Others can still ask
+  to take it.**, a reason of 10 to 500 characters, **Keep the request** and the danger button **Decline the request**.
 - **The unit's sheet:** Who does what, four rows with the RACI chips (R Does it, A Answers for it, C Asked, I Told),
-  each with Change… or Add… for who may; "Consulted hear when it starts; informed hear when it changes. Approval
-  follows the item's type, not these roles."; Now; History, each change with its reason.
-- **Reassign:** "Give Fee cap tests for DE and NL to Cara Lind?", "Raj Mehta is told, with your reason, when he is
-  back on Jan 6.", "Cara Lind finds it in her inbox. She has 2 of 4 open, 3 after this.", the reason, "Keep it with
-  Raj" and "Give it to Cara". Setting a responsible where there was none needs no reason (R54.4).
-- **Hand back** (D159): "Hand back Fee elasticity by segment?", "It goes back to nobody, and anyone in EU fee launch
-  can ask to take it.", "Lea Park, who gave it to you, and its 1 watcher are told, with your reason.", the reason,
-  "Keep it" and "Hand it back".
-- **Distribute** (R55, the 760 px dialog): "Distribute the open work of EU fee launch plan?"; three checkboxes, "Who
-  can do it: people and agents with the capability the work names", "Who has room: the most free capacity, and not
-  away" and "Also reassign work nobody has started"; the preview as one row list, Work, Now, After, Why, the Why in
-  the server's fixed words ("has research; free capacity 1"; "No one with code has free capacity: Raj Mehta is away
-  until Jan 6." in warning ink, the After cell "Stays with nobody"); each After is a button that opens the picker to
-  override it; "11 units stay as they are" folds the units it leaves alone with why ("4 in progress or in review:
-  work someone is doing changes hands only by a handoff."); the reason, "Why, shown to the 3 people it changes"; and
-  "Apply to 3 units", which counts what it changes. A plan with nothing to assign says "This plan has no work to
-  assign." and offers no apply. A stale apply (412) keeps the dialog open with a warning banner, **Something changed
-  since this preview, so nothing was applied** "Ana Ruiz · Claude: capacity 3 → 1. The preview below is new; check
-  it and apply again." and the fresh preview. After applying: "Applied to 3 units. Ana Ruiz, Lea Park and Cara Lind
-  each get one inbox entry with your reason."
-- **The plan** tab: the approval as a success banner ("Approved at version 4 by Raj Mehta on Dec 19. Assigning work
-  and changing settings never changes the text or its approval."), then the body at the reading measure; tables and
+  each with Change… or Add… for who may; **Consulted hear when it starts; informed hear when it changes. Approval
+  follows the item's type, not these roles.**; Now; History, each change with its reason.
+- **Reassign:** **Give Fee cap tests for DE and NL to Cara Lind?**, **Raj Mehta is told, with your reason, when he is
+  back on Jan 6.**, **Cara Lind finds it in her inbox. She has 2 of 4 open, 3 after this.**, the reason, **Keep it with
+  Raj** and **Give it to Cara**. Setting a responsible where there was none needs no reason (R54.4).
+- **Hand back** (D159): **Hand back Fee elasticity by segment?**, **It goes back to nobody, and anyone in EU fee launch
+  can ask to take it.**, **Lea Park, who gave it to you, and its 1 watcher are told, with your reason.**, the reason,
+  **Keep it** and **Hand it back**.
+- **Distribute** (R55, the 760 px dialog): **Distribute the open work of EU fee launch plan?**; three checkboxes, **Who
+  can do it: people and agents with the capability the work names**, **Who has room: the most free capacity, and not
+  away** and **Also reassign work nobody has started**; the preview as one row list, Work, Now, After, Why, the Why in
+  the server's fixed words (**has research; free capacity 1**; **No one with code has free capacity: Raj Mehta is away
+  until Jan 6.** in warning ink, the After cell **Stays with nobody**); each After is a button that opens the picker to
+  override it; **11 units stay as they are** folds the units it leaves alone with why (**4 in progress or in review:
+  work someone is doing changes hands only by a handoff.**); the reason, **Why, shown to the 3 people it changes**; and
+  **Apply to 3 units**, which counts what it changes. A plan with nothing to assign says **This plan has no work to
+  assign.** and offers no apply. A stale apply (412) keeps the dialog open with a warning banner, **Something changed
+  since this preview, so nothing was applied** **Ana Ruiz · Claude: capacity 3 → 1. The preview below is new; check
+  it and apply again.** and the fresh preview. After applying: **Applied to 3 units. Ana Ruiz, Lea Park and Cara Lind
+  each get one inbox entry with your reason.**
+- **The plan** tab: the approval as a success banner (**Approved at version 4 by Raj Mehta on Dec 19. Assigning work
+  and changing settings never changes the text or its approval.**), then the body at the reading measure; tables and
   code scroll in their own focusable region. **Changes**: one row list, who did what, the reason, when.
 
 | State | Copy |
 | --- | --- |
 | Lea, the owner | As above, with Distribute… and the take request card |
-| Ben, a contributor | Context "Lea Park owns it and decides who does what"; no Distribute; Ask to take it, Take it on the team's work, Hand back… on his own |
-| Ben asked to take a step | "You asked" in the row; the card in the aside |
-| Superseded | Info banner: **This plan is superseded** "Its open work moved to EU fee launch, phase 2, with the reason “Split the launch from the study.” Nothing here changes." [Open phase 2] |
+| Ben, a contributor | Context **Lea Park owns it and decides who does what**; no Distribute; Ask to take it, Take it on the team's work, Hand back… on his own |
+| Ben asked to take a step | **You asked** in the row; the card in the aside |
+| Superseded | Info banner: **This plan is superseded** **Its open work moved to EU fee launch, phase 2, with the reason “Split the launch from the study.” Nothing here changes.** [Open phase 2] |
 | Loading | The list and the people card in the skeleton tone |
-| Error | **Who does what could not load** "Nothing changed. The work board still shows each item with its responsible." [Retry] |
+| Error | **Who does what could not load** **Nothing changed. The work board still shows each item with its responsible.** [Retry] |
 | No plans | As Plans' empty state |
 
 ### Lessons to confirm
@@ -1684,15 +1856,15 @@ Written by (All 2,403 | Agents 3 | Imported 2,400)   [Author ▾] [Anchor ▾]
 
 - **Each lesson** shows its text as authored text at the reading measure, its author line (an agent's lesson names the member and the
   agent and device; an import names the author it came with and the import date), its trust as a chip (`bot`
-  "Written by an agent", `download` "Imported"), and its anchors in words ("When an agent touches `src/api/**` or runs
-  `pytest`"). Before the button, the consequence in one sentence, computed from the project's members and the
+  **Written by an agent**, `download` **Imported**), and its anchors in words (**When an agent touches `src/api/**` or runs
+  `pytest`**). Before the button, the consequence in one sentence, computed from the project's members and the
   anchors, and who gets it today.
 - **Confirm lesson** (secondary, one per row; the screen has no amber button until a set is selected) confirms at
-  once, with no dialog, because the consequence is already on the row: toast "Confirmed. The agents of everyone in
-  Payments get it when they touch `src/api/**` or run `pytest`." The row leaves the list.
+  once, with no dialog, because the consequence is already on the row: toast **Confirmed. The agents of everyone in
+  Payments get it when they touch `src/api/**` or run `pytest`.** The row leaves the list.
 - **A filtered set:** with a filter that matches more than one lesson (Imported, an author, an anchor), a bar above
-  the list states the set: "2,400 lessons imported on Dec 21, all by ana@old-mac, a placeholder from the devkit
-  import. 1,812 anchor on paths and 588 on commands." with the primary "Confirm all 2,400…". Its dialog:
+  the list states the set: **2,400 lessons imported on Dec 21, all by ana@old-mac, a placeholder from the devkit
+  import. 1,812 anchor on paths and 588 on commands.** with the primary **Confirm all 2,400…**. Its dialog:
 
   ```text
   Confirm 2,400 imported lessons by ana@old-mac?
@@ -1702,20 +1874,20 @@ Written by (All 2,403 | Agents 3 | Imported 2,400)   [Author ▾] [Anchor ▾]
                                                    [Keep them waiting]  [Confirm 2,400 lessons]
   ```
 
-  Toast: "Confirmed 2,400 lessons. The agents in Payments get them from their next call." The count is the server's
-  count of the filter at the time of the dialog; if it changed, the dialog says "2,412 lessons match now (12 more
-  arrived). Confirm all 2,412?" before it runs.
-- **The inbox notice:** while lessons wait, each maintainer of the project has one notice, kept current: "2,403
-  lessons in Payments wait for someone in Payments to confirm them.", linking here. The answer splits the count by
+  Toast: **Confirmed 2,400 lessons. The agents in Payments get them from their next call.** The count is the server's
+  count of the filter at the time of the dialog; if it changed, the dialog says **2,412 lessons match now (12 more
+  arrived). Confirm all 2,412?** before it runs.
+- **The inbox notice:** while lessons wait, each maintainer of the project has one notice, kept current: **2,403
+  lessons in Payments wait for someone in Payments to confirm them.**, linking here. The answer splits the count by
   who the lessons reach today, so a placeholder's lessons are never said to reach their author.
 
 | State | Copy |
 | --- | --- |
-| Nothing waiting | **No lessons wait for confirmation in Payments.** Under "When lessons wait here": "Lessons an agent writes, and lessons imported from someone other than the importer, wait here until a contributor or maintainer of Payments confirms them. Until then they reach only their author's agents." |
-| Read-only (viewer, auditor) | Banner: "Contributors and maintainers of Payments confirm lessons. As an auditor you can read what waits; confirming is not part of your role." No buttons |
-| Already confirmed meanwhile | "Ben Okafor confirmed this at 10:40." and the row leaves the list |
-| Many | 50 at a time, then "Show 50 more" with the count left |
-| Loading, error | As the board; the error adds "Nothing changed: waiting lessons still reach only their authors." |
+| Nothing waiting | **No lessons wait for confirmation in Payments.** Under **When lessons wait here**: **Lessons an agent writes, and lessons imported from someone other than the importer, wait here until a contributor or maintainer of Payments confirms them. Until then they reach only their author's agents.** |
+| Read-only (viewer, auditor) | Banner: **Contributors and maintainers of Payments confirm lessons. As an auditor you can read what waits; confirming is not part of your role.** No buttons |
+| Already confirmed meanwhile | **Ben Okafor confirmed this at 10:40.** and the row leaves the list |
+| Many | 50 at a time, then **Show 50 more** with the count left |
+| Loading, error | As the board; the error adds **Nothing changed: waiting lessons still reach only their authors.** |
 
 Keyboard and screen reader: the list is a list of `article`s, each labeled by its author line; the consequence is
 the button's description (`aria-describedby`), so a screen reader hears what confirming does before it presses.
@@ -1734,60 +1906,80 @@ Prototype: [`prototypes/inbox.html`](prototypes/inbox.html).
 
 One list, the ask first, and each item's detail in a side sheet beside it, so the reader answers one thing and the
 rest stays in view. Page tabs: To you (the count), Done, Sent by you. Two list cards: **Waiting for you**, from every
-project, the one that ends first on top; and **For your information**, with Mark as read on hover and focus (an
-optimistic change with Undo). Each row: a kind tile (violet dashed for an ask, ochre dashed for a lock that ends), the
-ask as a sentence ("Ana asks to take Source review for FR fees"), who it is from with their agent and the project, and
-when it ends.
+project, in the order below; and **For your information**, with Mark as read on hover and focus (an optimistic
+change with Undo). Each row: a kind tile (violet dashed for an ask, ochre dashed for a lock that ends), the ask as a
+sentence (**Ana asks to take Source review for FR fees**), who it is from with their agent and the project, and
+**When**: since when someone waits, or when it is due or ends.
+
+**The order of Waiting for you.** The console sorts nothing itself: `GET /v1/inbox` answers in this order, and its
+`x-baton-sort` declares it. Today's contract sorts newest first and carries no end time on an inbox item, so this
+order needs two fields on `InboxItem`, `waiting_since` and `ends_at`, and the sort `waiting_since` (earliest first,
+items without it after), `ends_at` (earliest first, items without it after), `created_at` (newest first), `id`; the
+Software architect owns that change. Until it lands, the inbox lists newest first and its meta line reads **From
+every project, the newest on top**.
+
+1. **Who waits on you now:** someone in line for a claim you hold (a waiter, a handoff request), the longest
+   waiting first. Every minute costs them, and no due time says so.
+2. **Then what ends first:** every other item by its due or expiry time, the earliest first, whatever its kind:
+   an approval due at 17:00 comes before a lock that ends at 18:00, which comes before a handoff that expires at
+   02:00.
+3. **Then the rest**, items with no time (a team assignment with no due date), the newest first; the id breaks
+   every tie.
+
+The context line names the first item: **6 things wait for you; Ben has waited for 3 Fees by country since 10:31**.
+The board's **Needs you** cards are the first three asks of this list in the board's project, in this order.
 
 ```text
 Inbox
-6 things wait for you; Ana's request to take work ends first, tomorrow at 10:12
+6 things wait for you; Ben has waited for 3 Fees by country since 10:31
  To you (6) | Done | Sent by you
-┌ Waiting for you · From every project, the one that ends first on top ──────────────────────────┐
-│ [✋] Ana asks to take Source review for FR fees   Ana Ruiz, EU fee launch           Tomorrow 10:12 │
-│ [⧗] Ben waits for 3 Fees by country               Ben Okafor · Codex, EU fee launch  First in line │
-│ [✓] Approve step 5, desk research                 Ana Ruiz · Claude, EU fee launch     Today 17:00 │
-│ [?] Include NL in the summary?                    Ana Ruiz, EU fee launch         Asked 40 min ago │
-│ [✉] Handoff from Ana Ruiz: Refunds API            Ana Ruiz · Claude Code, Payments          02:00 │
-│ [⏲] Your lock on 2 Market size ends at 18:00      baton, EU fee launch                      18:00 │
-└────────────────────────────────────────────────────────────────────────────────────────────────┘
-┌ For your information · Nothing to do; they leave once read ────────────────────────────────────┐
-│ [↶] Ben handed back Fee elasticity notes          “Out of scope for the Jan 15 proposal.”  Dec 19 │
-└────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Waiting for you · From every project: who waits on you now, then what ends first ──────────────────┐
+│ [⧗] Ben waits for 3 Fees by country               Ben Okafor · Codex, EU fee launch   Waits since 10:31 │
+│ [✓] Approve step 5, desk research                 Ana Ruiz · Claude, EU fee launch      Due today 17:00 │
+│ [⏲] Your lock on 2 Market size ends at 18:00      baton, EU fee launch                 Ends today 18:00 │
+│ [✉] Handoff from Ana Ruiz: Refunds API            Ana Ruiz · Claude Code, Payments   Ends tonight 02:00 │
+│ [✋] Ana asks to take Source review for FR fees   Ana Ruiz, EU fee launch           Ends tomorrow 10:12 │
+│ [?] Include NL in the summary?                    Ana Ruiz, EU fee launch            Due tomorrow 12:00 │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ For your information · Nothing to do; they leave once read ─────────────────────────────────────────┐
+│ [↶] Ben handed back Fee elasticity notes          “Out of scope for the Jan 15 proposal.”       Dec 19 │
+│ [@] Ben mentioned you in 3 Fees by country        “@Lea Park the NL volumes are in.”         Yesterday │
+│ [✧] 3 lessons wait for someone to confirm them    In EU fee launch, from agents                  Today │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 The sheets, each with its one action named by its result: **a request to take work** (the note, the work and its
-needs, the requester's load "4 of 5 open, 5 after this", "You are its accountable", "Open until tomorrow at 10:12";
-Decline… and Accept); **someone waits for your claim** (the reason, the pill, "If you wait: Ben gets it when your claim
-ends"; Not yet and Hand it over…); **approve a step** (the marks as a warning banner, the evidence as checkboxes, who
+needs, the requester's load **4 of 5 open, 5 after this**, **You are its accountable**, **Open until tomorrow at 10:12**;
+Decline… and Accept); **someone waits for your claim** (the reason, the pill, **If you wait: Ben gets it when your claim
+ends**; Not yet and Hand it over…); **approve a step** (the marks as a warning banner, the evidence as checkboxes, who
 may approve; Reject… and Approve); **a decision** (the question, the options as option cards with the recommended
-first; Decide); **a lock that ends** ("Nothing of yours touched it for 23 hours. Renew it to keep it yours; otherwise it
-goes back to Ready at 18:00 and someone else can start it.", "A comment, a save in Pricing share, or any change of
-yours on it renews it too."; Let it go and Renew); **a handoff** (what it carries, the current state and next steps
+first; Decide); **a lock that ends** (**Nothing of yours touched it for 23 hours. Renew it to keep it yours; otherwise it
+goes back to Ready at 18:00 and someone else can start it.**, **A comment, a save in Pricing share, or any change of
+yours on it renews it too.**; Let it go and Renew); **a handoff** (what it carries, the current state and next steps
 with their bylines, Give the claims to, the outcome line; Decline… and Accept handoff); **work given to you** (the
 giver's reason, the work, your load with it; Hand it back… and Open my work).
 
-- **List:** "Waiting for you" (handoffs, guided decisions, approvals of results and of steps, requests, team
-  assignments), sorted by what
-  expires or is due first; then "For your information" (mentions, breaks of the reader's claims, sessions an admin
-  ended, contention notices, saves outside baton that ran into the reader's claims, changes not applied), newest
-  first. Each row: kind icon and label, who, the summary,
-  and the due or expiry time. The open count in the sidebar and header counts only "Waiting for you".
+- **List:** **Waiting for you** (handoffs, guided decisions, approvals of results and of steps, requests, take
+  requests, locks that end, team assignments), in the order above; then **For your information** (mentions, breaks
+  of the reader's claims, sessions an admin ended, contention notices, saves outside baton that ran into the reader's
+  claims, changes not applied), newest first. Each row: kind icon and label, who, the summary, and its time. The open count in the sidebar and header counts only **Waiting for you**.
+- **After an answer** (D167), the sheet opens the next item of Waiting for you, its heading focused and announced;
+  after the last one it closes, focus returns to the list, and the toast adds **Nothing else waits for you.**
 - **Detail** (a sheet on phones) per kind, with its actions; the primary action is amber, the rest secondary:
 
 | Kind | Shows | Actions and their copy |
 | --- | --- | --- |
-| Handoff to me (R35) | State chip, sender line, expiry, what it carries (items, claims as bars, runs), the five context sections as authored text, evidence, "Give the claims to" and the outcome line ([Where accepted claims go](#where-accepted-claims-go)) | **Accept handoff** names the session picked → toast "Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now." (parked: "Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments, until 18:42.") · **Decline…** → dialog with a reason (10+ characters, required) and the computed consequences: "Ana's session is live, so `src/api/**` and `docs/refunds.md` go back to it with new tokens. Ben Okafor keeps waiting for `src/api/users.py`, behind Ana. Refunds API and its run stay with Ana." (her session not live: "…they are released, and Ben Okafor, 1st waiting, gets `src/api/users.py`."); toast "Declined. The claims went back to Ana Ruiz's session." Opening the item marks it Seen (`acknowledge`) |
-| Team handoff | As above, with "To the Payments team. The first to accept takes it." | Accept; after another member accepted: "Ben Okafor accepted it at 09:12." (EC-32) |
-| Handoff I sent | State and receiver | **Withdraw…** (reason optional): "Withdraw your handoff to Ben Okafor? The claims come back to your session if it is live." |
-| Decision waiting for me (R37.3) | The question, options A to D with the recommended one marked "Recommended", who asks, what waits on it, due time | A radio group of the options and **Decide** → toast "Decided: B. Ben Okafor's run continues." |
-| Approval of a result (R33.6) | The result with its source chip, its checks (command, outcome, digest), who produced it | Checkboxes "Approve against these checks" (all checked by default; at least one) and **Approve** · **Reject…** with a reason. A self-approval refused (`self-approval`): "You cannot approve work done on your own behalf. Ask another maintainer." |
-| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run ("Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1"), who asks and the due time; then, in this order: every mark of what the step uses ("Uses 1 finding whose source changed: DE fees."; none: "Every record it uses is unchanged since its check."), the approver's own inputs (D78: "You wrote none of its inputs." or "You wrote 1 of its inputs: NL fees."), and the evidence it closes with, each check with its kind, author, outcome and time | Checkboxes "Approve against this evidence" (all checked by default; at least one) and **Approve** → toast "Approved step 8 of EU fee benchmarks. The run is done." (when the step leads elsewhere: "Approved step 3 of Vendor review. Step 4 starts.") · **Reject…** → dialog "Reject step 8?" with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: "Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason."; toast "Rejected step 8. The run went back to 7. Write the report." A self-approval refused (`self-approval`): "You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch." |
-| Request: question, review, handoff request (R37.2) | Who asks, the text, due time; for a handoff request, the claim it asks for and the reader's session that holds it | **Answer** with a text field ("Cara sees it in her inbox. The request stays open until you hand it over or decline.") · **Decline…** with a reason ("You keep `src/ledger/export.py`. Cara sees your reason in her inbox.") · for a handoff request: **Hand it over…**, the primary, opens the confirm below |
-| Request: approve a plan version | The plan, its version and hash, who asks, the text, due time | The console does not approve plans in v1 (R16.3): a banner "The console does not approve plans yet. To approve version 5, run this in your terminal or ask your agent. It answers this request too." and the command to copy, `baton plan approve P-ii8hmdz02jjq --version 5` · "Read version 5" (link to the plan) · **Decline…** with a reason. No free-text Answer, which would record no approval |
-| Team assignment (R37.1) | The item and the team | **Take it** → "You took T-…; the others see it as taken." |
-| Saved outside baton (R47.3, C30) | To the holder: "Ana Ruiz's save of fee-model.xlsx at 10:36 touched Summary!B2:D40, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file." The attribution line with the Observed chip ("Ana Ruiz · person or unattributed process on ana-mbp, watched folder") and the content hash | **Open the claim** (the claims map with its sheet) · **Mark done**. Nothing to accept or refuse: the save happened |
-| Notices | The fact in a sentence, with a link (lessons waiting: "2,403 lessons in Payments wait for someone in Payments to confirm them.") | **Mark done** |
+| Handoff to me (R35) | State chip, sender line, expiry, what it carries (items, claims as bars, runs), the five context sections as authored text, evidence, **Give the claims to** and the outcome line ([Where accepted claims go](#where-accepted-claims-go)) | **Accept handoff** names the session picked → toast **Accepted. Claude Code on lea-mbp holds `src/api/**` and `docs/refunds.md` now.** (parked: **Accepted. `src/api/**` and `docs/refunds.md` are parked for your next coding session in Payments, until 18:42.**) · **Decline…** → dialog with a reason (10+ characters, required) and the computed consequences: **Ana's session is live, so `src/api/**` and `docs/refunds.md` go back to it with new tokens. Ben Okafor keeps waiting for `src/api/users.py`, behind Ana. Refunds API and its run stay with Ana.** (her session not live: **…they are released, and Ben Okafor, first waiting, gets `src/api/users.py`.**); toast **Declined. The claims went back to Ana Ruiz's session.** Opening the item marks it Seen (`acknowledge`) |
+| Team handoff | As above, with **To the Payments team. The first to accept takes it.** | Accept; after another member accepted: **Ben Okafor accepted it at 09:12.** (EC-32) |
+| Handoff I sent | State and receiver | **Withdraw…** (reason optional): **Withdraw your handoff to Ben Okafor? The claims come back to your session if it is live.** |
+| Decision waiting for me (R37.3) | The question, options A to D with the recommended one marked **Recommended**, who asks, what waits on it, due time | A radio group of the options and **Decide** → toast **Decided: B. Ben Okafor's run continues.** |
+| Approval of a result (R33.6) | The result with its source chip, its checks (command, outcome, digest), who produced it | Checkboxes **Approve against these checks** (all checked by default; at least one) and **Approve** · **Reject…** with a reason. A self-approval refused (`self-approval`): **You cannot approve work done on your own behalf. Ask another maintainer.** |
+| Approval of a step (R49, D115) | Opened by baton when every other exit criterion of the step is met, one per member who may approve. The step and its run (**Step 8, Review and approve, of the run EU fee benchmarks · Market and desk research, version 1**), who asks and the due time; then, in this order: every mark of what the step uses (**Uses 1 finding whose source changed: DE fees.**; none: **Every record it uses is unchanged since its check.**), the approver's own inputs (D78: **You wrote none of its inputs.** or **You wrote 1 of its inputs: NL fees.**), and the evidence it closes with, each check with its kind, author, outcome and time | Checkboxes **Approve against this evidence** (all checked by default; at least one) and **Approve** → toast **Approved step 8 of EU fee benchmarks. The run is done.** (when the step leads elsewhere: **Approved step 3 of Vendor review. Step 4 starts.**) · **Reject…** → dialog **Reject step 8?** with a reason (10 to 2,000 characters, required) and the consequence from the step's outcomes: **Step 8 closes as Changes requested and the run goes back to 7. Write the report. Ana Ruiz's Claude Code agent sees your reason.**; toast **Rejected step 8. The run went back to 7. Write the report.** A self-approval refused (`self-approval`): **You wrote the report this step approves, so you cannot approve it. Ask another maintainer of EU fee launch.** |
+| Request: question, review, handoff request (R37.2) | Who asks, the text, due time; for a handoff request, the claim it asks for and the reader's session that holds it | **Answer** with a text field (**Cara sees it in her inbox. The request stays open until you hand it over or decline.**) · **Decline…** with a reason (**You keep `src/ledger/export.py`. Cara sees your reason in her inbox.**) · for a handoff request: **Hand it over…**, the primary, opens the confirm below |
+| Request: approve a plan version | The plan, its version and hash, who asks, the text, due time | The console does not approve plans in v1 (R16.3): a banner **The console does not approve plans yet. To approve version 5, run this in your terminal or ask your agent. It answers this request too.** and the command to copy, `baton plan approve P-ii8hmdz02jjq --version 5` · **Read version 5** (link to the plan) · **Decline…** with a reason. No free-text Answer, which would record no approval |
+| Team assignment (R37.1) | The item and the team | **Take it** → **You took T-…; the others see it as taken.** |
+| Saved outside baton (R47.3, C30) | To the holder: **Ana Ruiz's save of fee-model.xlsx at 10:36 touched `Summary!B2:D40`, which you hold. baton recorded it and did not stop it: a watched save is an edit of the whole file.** The attribution line with the Observed chip (**Ana Ruiz · person or unattributed process on ana-mbp, watched folder**) and the content hash | **Open the claim** (the claims map with its sheet) · **Mark done**. Nothing to accept or refuse: the save happened |
+| Notices | The fact in a sentence, with a link (lessons waiting: **2,403 lessons in Payments wait for someone in Payments to confirm them.**) | **Mark done** |
 
 Hand it over (a handoff that answers a handoff request; R35, R37.2):
 
@@ -1801,22 +1993,22 @@ Hand src/ledger/export.py to Cara Lind?
 ```
 
 The receiver is the asker and the handoff carries the claim the request names; the note is the handoff's current
-state (up to 20,000 characters with the other sections, R35.1). Toast: "Handed over. Cara Lind gets
-`src/ledger/export.py` when she accepts." The request moves to Done, answered by the handoff. If the claim is
-already in another handoff (409 `carried-elsewhere`): "This claim is already in your handoff to Ben Okafor. Withdraw
-that one first.", with "Open it".
+state (up to 20,000 characters with the other sections, R35.1). Toast: **Handed over. Cara Lind gets
+`src/ledger/export.py` when she accepts.** The request moves to Done, answered by the handoff. If the claim is
+already in another handoff (409 `carried-elsewhere`): **This claim is already in your handoff to Ben Okafor. Withdraw
+that one first.**, with **Open it**.
 
 | State | Copy |
 | --- | --- |
 | Nothing waiting | **Nothing waits for you.** Handoffs, questions, decisions and approvals addressed to you appear here. |
-| Done tab empty | "Nothing marked done yet." |
-| Already answered elsewhere | "You accepted this from your terminal at 09:02." and the item moves to Done |
-| Expired | "This handoff expired at 02:00. Its claims went back to Ana Ruiz." (state chip Expired) |
-| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you "Europe section" with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and question:eu-fees-de as bars (advisory on the section), the context, and "Give the claims to" with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: "Accepted. Your Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de now." |
-| Approved elsewhere (plan) | "You approved version 5 from your terminal at 11:02." and the request moves to Done |
-| A step approval (D115, as Lea in EU fee launch on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: "Uses 1 finding whose source changed: DE fees." first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), "You wrote none of its inputs." and then the peer review of `EU fee report.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
-| A step approval answered elsewhere | "You approved step 8 from your Claude chat at 15:52." and the request moves to Done; the run's sheet shows step 8 Done |
-| Error | "baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds." with "Retry now" |
+| Done tab empty | **Nothing marked done yet.** |
+| Already answered elsewhere | **You accepted this from your terminal at 09:02.** and the item moves to Done |
+| Expired | **This handoff expired at 02:00. Its claims went back to Ana Ruiz.** (state chip Expired) |
+| A handoff of documents and questions (C32, as Ben in EU fee launch) | **Lea Park handed you “Europe section” with 2 claims.** The detail carries 3 Fees by country in EU fee report.docx and question:eu-fees-de as bars (advisory on the section), the context, and **Give the claims to** with his Claude Cowork session preselected ([Claims that are not git paths](#claims-that-are-not-git-paths-d93-d96-r3512)). Toast: **Accepted. Your Cowork session holds 3 Fees by country in EU fee report.docx and question:eu-fees-de now.** |
+| Approved elsewhere (plan) | **You approved version 5 from your terminal at 11:02.** and the request moves to Done |
+| A step approval (D115, as Lea in EU fee launch on Jan 7) | **1 thing waits for you: approve step 8 of the run EU fee benchmarks, due Jan 8.** The detail as in the kind's row: **Uses 1 finding whose source changed: DE fees.** first (the `Source changed` mark: its source changed on Jan 7 at 14:02, after its fact check passed), **You wrote none of its inputs.** and then the peer review of `EU fee report.docx` by Ben Okafor (passed, Jan 7, 15:30) and the fact checks of its 3 findings (passed by Jan 6) as the evidence |
+| A step approval answered elsewhere | **You approved step 8 from your Claude chat at 15:52.** and the request moves to Done; the run's sheet shows step 8 Done |
+| Error | **baton could not load your inbox. Handoffs and requests still expire on time. Answer them from your terminal or your agent if this lasts. The inbox retries in 10 seconds.** with **Retry now** |
 | Action failed | The problem's copy in place, above the actions, the actions still there |
 | Loading | As the board |
 
@@ -1865,34 +2057,34 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 ```
 
 - Each field shows its range, a one-line meaning, and whether it is the organization default or set for Payments
-  ("Reset to the default").
-- A field the reader changed shows an "Unsaved: was Advise" chip (warning ink, `warning` icon, dashed border), and
-  while there are changes a status banner under the version line says "1 unsaved change. Enforcement: advise to
-  enforce. Nothing changes for Payments until you save it with a reason." with the primary "Review 1 change". The
-  form ends with the same summary, "Discard changes" and "Review 1 change". Nothing sticks to the bottom of the
+  (**Reset to the default**).
+- A field the reader changed shows an **Unsaved: was Advise** chip (warning ink, `warning` icon, dashed border), and
+  while there are changes a status banner under the version line says **1 unsaved change. Enforcement: advise to
+  enforce. Nothing changes for Payments until you save it with a reason.** with the primary **Review 1 change**. The
+  form ends with the same summary, **Discard changes** and **Review 1 change**. Nothing sticks to the bottom of the
   viewport, so no field in focus is ever under a bar (WCAG 2.4.11).
-- Patterns use the claim pattern rules; an invalid pattern says so on blur: "Use literal names, * inside a name or
-  ** across folders. ? [ ] { } and \ are not allowed."
+- Patterns use the claim pattern rules; an invalid pattern says so on blur: **Use literal names, `*` inside a name or
+  `**` across folders. `?`, `[ ]`, `{ }` and `\` are not allowed.**
 - **Approvals** (R8.1, R33.6, OQ-11): who may approve results (`approvals`), whether agents may approve for a person
   who may (`agent_approvals_for`, off by default), and the one-member rule as a sentence that says whether it applies
   (`single_member_self_approval`, R33.8). **Path case** (R39.3): `path_case`, insensitive by default, with the
-  consequence of choosing sensitive ("Sessions on case-insensitive file systems may then miss a conflict.").
-- **Review changes** opens a dialog that starts with the computed reach, "This affects 4 people and 6 live sessions in
-  Payments.", then lists each change ("Enforcement: advise → enforce"), what it changes for people
-  ("Agents in Payments will be stopped, not warned, when they edit a path someone else holds."), when it applies
-  ("New claims at once; existing claims at their next renewal.", R8.4), the sessions it does not change ("Cara
-  Lind's cloud session has no runner identity, so it still only warns. Chat sessions edit no files."), and the
+  consequence of choosing sensitive (**Sessions on case-insensitive file systems may then miss a conflict.**).
+- **Review changes** opens a dialog that starts with the computed reach, **This affects 4 people and 6 live sessions in
+  Payments.**, then lists each change (**Enforcement: advise → enforce**), what it changes for people
+  (**Agents in Payments will be stopped, not warned, when they edit a path someone else holds.**), when it applies
+  (**New claims at once; existing claims at their next renewal.**, R8.4), the sessions it does not change (**Cara
+  Lind's cloud session has no runner identity, so it still only warns. Chat sessions edit no files.**), and the
   reason field (10+ characters). Then
-  **Save policy** → toast "Policy saved as version 7."
-- A non-maintainer sees the same page read-only, with "Only maintainers of Payments and organization admins can
-  change its policy." at the top and no fields.
-- Version history: a sheet listing versions with author, date and reason, and "Show version 5" read-only.
+  **Save policy** → toast **Policy saved as version 7.**
+- A non-maintainer sees the same page read-only, with **Only maintainers of Payments and organization admins can
+  change its policy.** at the top and no fields.
+- Version history: a sheet listing versions with author, date and reason, and **Show version 5** read-only.
 
 | State | Copy |
 | --- | --- |
-| Changed by someone else (412 `stale-version`) | "Lea Park saved version 7 while you were editing. Review her changes, then apply yours again." with a list of her changes and "Load version 7 and keep my edits" |
-| Out of range | Inline: "Lease time is 2 to 60 minutes." |
-| Leaving with unsaved changes | "Leave without saving? Your 2 changes to the policy are lost." |
+| Changed by someone else (412 `stale-version`) | **Lea Park saved version 7 while you were editing. Review her changes, then apply yours again.** with a list of her changes and **Load version 7 and keep my edits** |
+| Out of range | Inline: **Lease time is 2 to 60 minutes.** |
+| Leaving with unsaved changes | **Leave without saving? Your 2 changes to the policy are lost.** |
 | Loading, error, permission denied | As the board |
 
 ### Members and Remove a member
@@ -1903,11 +2095,11 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 `GET /v1/claims?member=…`. **Acts:** `POST /v1/members/{id}/deactivate` (`successor`, `reason`).
 
 The list is a table: name, email, organization role, teams with their team role, devices, live sessions, state
-(Active, Deactivated, Erased as "Former member 7", Placeholder from an import). No "last active" column
-(principle 6). A row's menu: "Remove from Acme…" and, for import placeholders, "Merge into a member…". The answer
-counts the active members the table lists: "Acme has 6 members in 2 teams. 1 placeholder from the devkit import
-waits to be merged." A placeholder row shows the name the import found (`ana@old-mac`), "from the devkit import, Dec
-21" and its record count.
+(Active, Deactivated, Erased as **Former member 7**, Placeholder from an import). No **last active** column
+(principle 6). A row's menu: **Remove from Acme…** and, for import placeholders, **Merge into a member…**. The answer
+counts the active members the table lists: **Acme has 6 members in 2 teams. 1 placeholder from the devkit import
+waits to be merged.** A placeholder row shows the name the import found (`ana@old-mac`), **from the devkit import, Dec
+21** and its record count.
 
 Remove a member dialog (UC-22, AC-64):
 
@@ -1927,13 +2119,13 @@ Remove Ana Ruiz from Acme?
 
 | State | Copy |
 | --- | --- |
-| Done | Toast: "Ana Ruiz removed. Lea Park holds her 2 claims and the lock on Refunds API." |
-| Which session gets the claims | Computed by R35.12's rule for an accept that names no session: the successor's latest active coding session in the project, named in the line ("Her 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens."); claims that are not git paths may go to her latest chat or Cowork session when no coding session is live (D93) |
-| Successor with no coding session live | "Her 2 claims are parked for Lea Park's next coding session in Payments, until 18:42." Others see them as parked for Lea; the toast: "Ana Ruiz removed. Her 2 claims are parked for Lea Park until 18:42." |
+| Done | Toast: **Ana Ruiz removed. Lea Park holds her 2 claims and the lock on Refunds API.** |
+| Which session gets the claims | Computed by R35.12's rule for an accept that names no session: the successor's latest active coding session in the project, named in the line (**Her 2 claims move to Lea Park's Claude Code session on lea-mbp with new tokens.**); claims that are not git paths may go to her latest chat or Cowork session when no coding session is live (D93) |
+| Successor with no coding session live | **Her 2 claims are parked for Lea Park's next coding session in Payments, until 18:42.** Others see them as parked for Lea; the toast: **Ana Ruiz removed. Her 2 claims are parked for Lea Park until 18:42.** |
 | Sign-in older than 15 minutes | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel, with the successor and the reason kept |
-| Successor not allowed | "Lea Park cannot take Payments work: she is not a contributor there. Choose someone else." |
-| Removing yourself | The menu item is absent; text: "Another admin removes you." |
-| Not an admin | The table shows the reader's team, read-only: "The Payments team has 3 members." |
+| Successor not allowed | **Lea Park cannot take Payments work: she is not a contributor there. Choose someone else.** |
+| Removing yourself | The menu item is absent; text: **Another admin removes you.** |
+| Not an admin | The table shows the reader's team, read-only: **The Payments team has 3 members.** |
 
 Merge into a member (R16.12, R32.3; admins only):
 
@@ -1950,12 +2142,12 @@ Merge ana@old-mac into a member?
 ```
 
 - The counts come from the merge preview (`GET` before `mergeMember`) and change with the member picked; the
-  button names the member. "Merge into …" is the danger style, enabled at 10 characters of reason, and needs the
+  button names the member. **Merge into …** is the danger style, enabled at 10 characters of reason, and needs the
   [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people).
-- Toast: "Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons." The row leaves the
+- Toast: **Merged. Ana Ruiz is now named on 1,204 imported records, 312 items and 2,400 lessons.** The row leaves the
   list and the answer's placeholder count drops.
-- A member who already has records in the same import: "Ana Ruiz already has 40 records from this import. They are
-  kept; the placeholder's records join them."
+- A member who already has records in the same import: **Ana Ruiz already has 40 records from this import. They are
+  kept; the placeholder's records join them.**
 
 ### Teams and a team
 
@@ -1967,31 +2159,81 @@ console, with a sign-in under 15 minutes old, D143; removal with a reason and `w
 `previewTeamMemberRemoval`, D146), `setMemberWork` (capacity and capabilities), `addAwayPeriod`, `removeAwayPeriod`
 (ADR 0045). Prototypes: [`teams.html`](prototypes/teams.html), [`team.html`](prototypes/team.html).
 
-**Teams** is one row list: Team (its square mark), Led by, People, Projects, Working now ("4 people, 5 agent
-sessions"). An admin's primary action is "New team" (name, its first lead, "A team always has at least one lead").
+**Teams** is one row list: Team (its square mark), Led by, People, Projects, Working now (**4 people, 5 agent
+sessions**). An admin's primary action is **New team** (name, its first lead, **A team always has at least one lead**).
 
-**A team** has the header "Payments team", "Led by Lea Park; 5 people and 6 agents, working in 3 projects" and, for a
-lead, "Add a member". **People** is one row list in name order: Person, Role (Lead, Member), Agents (their marks and
-names), Can do, Open ("4 of 5"), Availability ("Here", "Away Jan 2 to Jan 3", "Away until Jan 6" in warning ink with the
-plane icon); its meta line says "Open counts each person's and their agents' open items and steps, of what they take
-on at once." No column sorts by load. **Projects** lists what the team owns with its status and open items.
+**A team** has the header **Payments team**, **Led by Lea Park; 5 people and 6 agents, working in 3 projects** and, for a
+lead, **Add a member**. **People** is one row list in name order: Person, Role (Lead, Member), Agents (their marks and
+names), Can do, Open (**4 of 5**), Availability (**Here**, **Away Jan 2 to Jan 3**, **Away until Jan 6** in warning ink with the
+plane icon); its meta line says **Open counts each person's and their agents' open items and steps, of what they take
+on at once.** No column sorts by load. **Projects** lists what the team owns with its status and open items; for its leads and admins, its footer has
+**New project** ([New project](#new-project)).
 
 - **A person's sheet:** Working on now (what is in progress, the claims held), Their agents (each with the agent mark,
-  where it runs, what it can do, its own load "1 of 3 open", and its live session "Live in claude.ai since 09:58"),
-  Room ("5 at once, with her agents; 4 open now" and, for a lead, Change… to set the capacity, "She is told when you
-  change it"), and Away (dates only; the note only to the person and their leads, R59.7). For a lead: "Remove from the
-  team…".
-- **Your own sheet:** what you take on at once, what you can do ("The same words agents use; distributions by
-  capability read them"), each agent's capacity ("Never more than you have room for: it counts in your 5", H4), and
-  your away dates with an optional note ("Seen only by you and your leads") and "Add these dates".
+  where it runs, what it can do, its own load **1 of 3 open**, and its live session **Live in claude.ai since 09:58**),
+  Room (**5 at once, with her agents; 4 open now** and, for a lead, Change… to set the capacity, **She is told when you
+  change it**), and Away (dates only; the note only to the person and their leads, R59.7). For a lead: **Remove from the
+  team…**.
+- **Your own sheet:** what you take on at once, what you can do (**The same words agents use; distributions by
+  capability read them**), each agent's capacity (**Never more than you have room for: it counts in your 5**, H4), and
+  your away dates with an optional note (**Seen only by you and your leads**) and **Add these dates**.
 - **Add a member:** person, role in the team as option cards (Member: a contributor in the team's projects; Lead: a
   maintainer in them, and manages the team). With a sign-in older than 15 minutes it shows the fresh sign-in panel
   in the dialog and keeps the choices.
-- **Remove a member** (D146): "Remove Ana Ruiz from the Payments team?", "She loses her role in EU fee launch and
-  Payments. Her open work there moves, as one handoff, to who you choose.", the list of that work (items with their
+- **Remove a member** (D146): **Remove Ana Ruiz from the Payments team?**, **She loses her role in EU fee launch and
+  Payments. Her open work there moves, as one handoff, to who you choose.**, the list of that work (items with their
   locks and runs, claims, take requests that are withdrawn), Who takes her work (each with their load), the reason,
-  the fresh sign-in, "Keep Ana in the team" and the danger button "Remove Ana Ruiz". The last lead cannot be removed:
-  "Payments needs at least one lead."
+  the fresh sign-in, **Keep Ana in the team** and the danger button **Remove Ana Ruiz**. The last lead cannot be removed:
+  **Payments needs at least one lead.**
+
+### New project
+
+**The question:** what is this new body of work called, who owns it, and who may see it?
+**Who:** a team's leads, for that team, and organization admins, for any team (R58.1; D186); never a token an agent
+holds (403 `person-required`). **Where:** the footer of a team's **Projects** card (**New project**, secondary: the
+team page's primary is **Add a member**), the project switcher's last line for the same people, and the empty board
+of a new organization. **Acts:** `createProject` with `key`, `name`, `team`, `visibility`, `time_zone`,
+`default_item_type` and `open_to_take_default`; never `remote_url` or `default_branch`, because a repository is one
+kind of source and sources are added next. Prototype: **New project** on [`prototypes/team.html`](prototypes/team.html).
+
+```text
+┌ New project for the Payments team ────────────────────────────────────┐
+│ Name   [Fee pricing study 2026                                     ]  │
+│ Key    [acme/fee-pricing-study-2026                                ]  │
+│   In its links and commands, such as baton board --project            │
+│   acme/fee-pricing-study-2026. It cannot change later.                │
+│ Who sees it                                                           │
+│  (●) Everyone in Acme        Anyone in the organization reads it; the │
+│                              Payments team works in it                │
+│  ( ) Only the Payments team  Nobody else sees its board, its work or  │
+│                              its claims                               │
+│ Time zone [Europe/Madrid (Acme's) ▾]   New work items are [Task ▾]        │
+│ [ ] New plans start open to take: anyone here takes their unassigned  │
+│     work at once                                                      │
+│ You and the other leads of the Payments team are its maintainers, and │
+│ its members are contributors. Add its sources next: a document        │
+│ library, a dataset, a folder or a repository.                         │
+│                                                    [Cancel] [Create project] │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+- **The title** names the team: **New project for the Payments team**. A lead of several teams, and an admin, get a
+  **Team** `select` first and the title **New project**.
+- **Name**, required, 1 to 200 characters. **Key**, required: the organization's key, a slash and the name in
+  lowercase with dashes, kept in step with the name until the person edits it (`acme/fee-pricing-study-2026`);
+  lowercase letters, digits, dots, dashes and underscores, up to 6 parts after the organization.
+- **Who sees it**, option cards, **Everyone in Acme** first and the default (the data model's default, `organization`).
+- **Time zone** opens on the organization's, named **Europe/Madrid (Acme's)**; **New work items are** opens on **Task**, which fits any work, and sets
+  the kind **Add work item** opens on; **New plans start open to take** is off.
+- **Create project**, the amber primary, is disabled until the name and a valid key are there.
+
+| State | Copy |
+| --- | --- |
+| Created | The console opens the new project's Overview in its new-project state (no note, no source), with the toast **Created Fee pricing study 2026. Add its sources next, on its Sources page.** The project switcher lists it |
+| Key not valid, on leaving the field | **Use lowercase letters, digits, dots, dashes and underscores, as acme/fee-pricing.** |
+| Key taken (409) | Under the key: **acme/fee-pricing-study-2026 is taken by another project. Pick another key.**, focus on it |
+| Not allowed (403) | **Only a team's leads and Acme's admins create projects. Ask Lea Park, who leads the Payments team.** The button is not shown to anyone else, so this appears only when rights change while the dialog is open |
+| baton does not answer | **baton did not answer, so no project was created. Try again.** The form keeps what was typed |
 
 ### Devices, tokens, and connectors
 
@@ -2003,28 +2245,35 @@ on at once." No column sorts by load. **Projects** lists what the team owns with
 R16.7).
 
 ```text
-Devices and connectors                                          Yours | Everyone's (admin)
-You have 2 devices and no connector yet.
-┌ Connect Claude ─────────────────────────────────────────────────────────────────────────┐
-│ See the board and claim work from your Claude chats.                                     │
-│ 1. In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom      │
-│    connector.                                                                            │
-│ 2. Name it baton and paste this URL:  https://baton.acme.example/mcp  [Copy]               │
-│ 3. Select Connect and sign in with your Acme account.                                     │
-│ 4. In a chat, ask Claude "what is on the baton board?"                                    │
-│ Once added, it works in Claude on the web, the desktop app and your phone. Every Claude  │
-│ plan can add it; the Free plan allows one custom connector. ChatGPT works where your     │
-│ account allows custom MCP servers.                                                       │
-│ ⓘ What Claude receives                                                                    │
-│   Claude sends what baton shows it (names, paths, reasons, handoff notes, plans and      │
-│   comments) to Anthropic under your Claude account's terms. Never file contents.         │
-│ If signing in through Claude fails                                                        │
-│   Connect with a baton token instead. It lasts 30 days, and you paste it into Claude once.│
-│   [Use a token instead]                                                                   │
-└──────────────────────────────────────────────────────────────────────────────────────────┘
-  💻 lea-mbp           MacBook · macOS 15        1 live session · signed in Nov 2     [Manage]
-  💻 lea-studio        Mac Studio · macOS 15     no live session · last session Dec 18 [Manage]
+Devices and connectors                                        [Yours|Everyone's] [Connect Claude]
+2 machines act for you; no chat connector
+┌ Device ───── Kind ──────────────── Agents on it ──────── Now ───────────────────┐
+│ lea-mbp      MacBook, macOS 15      (LP🤖) Claude Code    1 live session          │
+│ lea-studio   Mac Studio, macOS 15   (LP🤖) Codex          Last session Dec 18     │
+└─────────────────────────────────────────────────────────────────────────────────┘
+
+┌ Connect Claude (side sheet) ─────────────────────────────────────┐
+│ See the board and claim work from your chats and Cowork          │
+│ In Claude                                                        │
+│ 1. Open Customize, then Connectors, then Add custom connector.   │
+│ 2. Name it baton and paste this address:                         │
+│    https://baton.acme.example/mcp                       [Copy]   │
+│ 3. Select Connect and sign in with your Acme account.            │
+│ 4. In a chat, ask “what is on the baton board?”                  │
+│ It works in claude.ai, the desktop app, Cowork and on your phone.│
+│ On Claude's Free plan you can add one custom connector.          │
+│ ⓘ What Claude receives                                           │
+│   What baton shows it: names, the parts people claim, reasons,   │
+│   handoff notes, plans and comments, under your Claude account's │
+│   terms. Never the contents of your documents.                   │
+│ If signing in through Claude fails                               │
+│   Connect with a baton token instead. It lasts 30 days; you      │
+│   paste it into Claude once.                [Use a token instead]│
+└──────────────────────────────────────────────────────────────────┘
 ```
+
+**Connect Claude** is the page's primary for a reader with no connector, and opens the steps in the side sheet. The
+sketch follows [`prototypes/devices.html`](prototypes/devices.html) (states `connect`, `none`, `token-form`).
 
 - **The steps** follow Claude's help page as verified for v1 (ADR 0023: Customize, then Connectors). The release
   check (R38.16) records whether the phone app can add a connector; until it does, step 1 names only claude.ai and
@@ -2051,26 +2300,26 @@ You have 2 devices and no connector yet.
   ```
 
   The scope names in brackets are not shown; they are the values each box sends. `admin`, `import` and
-  `journal:export` are never offered. "Make token" is the primary.
+  `journal:export` are never offered. **Make token** is the primary.
 - **Shown once:** the panel is replaced by the token in a box with the warning cue (`--warning-bg`, the
-  `triangle-alert` icon; never amber, which stays for holders), "Copy it now. baton shows it
-  once.", the token in monospace with "Copy" (which copies `Bearer`, a space and the token, ready for the header value), and
-  where to paste it: "In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector. Name
+  `triangle-alert` icon; never amber, which stays for holders), **Copy it now. baton shows it
+  once.**, the token in monospace with **Copy** (which copies `Bearer`, a space and the token, ready for the header value), and
+  where to paste it: **In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector. Name
   it baton and paste `https://baton.acme.example/mcp`. Add a request header: name `Authorization`, value `Bearer`
-  and the token, as you copied it. Save, then ask Claude in a chat 'what is on the baton board?'" Then "The token
+  and the token, as you copied it. Save, then ask Claude in a chat 'what is on the baton board?'** Then **The token
   ends on Jan 20 at 10:42, in 30 days. baton reminds you here and in your inbox 7 days before. If you lose it, revoke
-  the connector and make a new token." and "I copied it". Leaving the page clears the token from the screen; it is
+  the connector and make a new token.** and **I copied it**. Leaving the page clears the token from the screen; it is
   never shown again.
-- **The connector's row** shows how it signed in: "signed in through Claude" or "token · ends Jan 20 (in 30 days)".
-  From 7 days before the end the row carries the warning chip "Token ends in 6 days" (warning ink, dashed) and a
-  banner "Your connector token ends on Jan 19, in 6 days. Make a new one and paste it into Claude's connector
-  settings before then. The old one keeps working until Jan 19." with "Make a new token"; the inbox has the same
-  notice. After the end: the chip "Token expired", and the banner "Your baton connector token ended on Jan 19. Claude
-  no longer reaches baton for you. Make a new token and paste it into Claude's connector settings." with the primary
-  "Make a new token".
+- **The connector's row** shows how it signed in: **signed in through Claude** or **token · ends Jan 20 (in 30 days)**.
+  From 7 days before the end the row carries the warning chip **Token ends in 6 days** (warning ink, dashed) and a
+  banner **Your connector token ends on Jan 19, in 6 days. Make a new one and paste it into Claude's connector
+  settings before then. The old one keeps working until Jan 19.** with **Make a new token**; the inbox has the same
+  notice. After the end: the chip **Token expired**, and the banner **Your baton connector token ended on Jan 19. Claude
+  no longer reaches baton for you. Make a new token and paste it into Claude's connector settings.** with the primary
+  **Make a new token**.
 - **Manage** opens the device sheet: kind, platform, signed in, its tokens (kind, scopes in words, issued, expires,
-  last used, never the secret), its live sessions, and actions "Rename", "Revoke a token…" per token and "Revoke this
-  device…".
+  last used, never the secret), its live sessions, and actions **Rename**, **Revoke a token…** per token and **Revoke this
+  device…**.
 - Revoke a device dialog: a choice first, because it changes what the journal says (UC-21, EC-15):
 
   ```text
@@ -2084,7 +2333,7 @@ You have 2 devices and no connector yet.
                                                    [Keep device]  [Revoke lea-studio]
   ```
 
-- **An admin revoking another member's device** ("Everyone's" tab, R16.9) names the owner and computes the
+- **An admin revoking another member's device** (**Everyone's** tab, R16.9) names the owner and computes the
   consequences as End a session does:
 
   ```text
@@ -2098,27 +2347,27 @@ You have 2 devices and no connector yet.
                                                    [Keep device]  [Revoke ana-studio]
   ```
 
-  With live sessions, the second line lists each session and where its claims go, from each waiter's request: "Its
-  2 live sessions end. `src/api/**` and `docs/refunds.md` stay in Ana's handoff to Lea Park." or "…are released, and
-  Ben Okafor, 1st waiting, gets `src/api/users.py`." It needs the
-  [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people); toast "ana-studio revoked. Its tokens
-  stop working within 5 seconds; Ana is told in her inbox."
-- Revoke a token dialog adds "It may have been copied (compromised)" with "Usable since [date and time]" so the
+  With live sessions, the second line lists each session and where its claims go, from each waiter's request: **Its
+  2 live sessions end. `src/api/**` and `docs/refunds.md` stay in Ana's handoff to Lea Park.** or **…are released, and
+  Ben Okafor, first waiting, gets `src/api/users.py`.** It needs the
+  [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people); toast **ana-studio revoked. Its tokens
+  stop working within 5 seconds; Ana is told in her inbox.**
+- Revoke a token dialog adds **It may have been copied (compromised)** with **Usable since [date and time]** so the
   journal marks entries made with it in that period (EC-13). Another member's token: as above, with the owner named
   and the fresh sign-in.
-- A connector is revoked the same way; the copy reads "Claude stops reaching baton for you within 5 seconds. Your
-  chats keep working without baton until you connect again."
+- A connector is revoked the same way; the copy reads **Claude stops reaching baton for you within 5 seconds. Your
+  chats keep working without baton until you connect again.**
 
 | State | Copy |
 | --- | --- |
-| No device yet | **No devices yet.** Sign in this machine from a terminal with `baton login`. [Copy] · or connect Claude below |
-| Connector not added yet (R40) | The Connect Claude panel is open at the top, with the steps above |
+| No device and no connector yet (a member who is not a developer) | Context **Nothing acts for you yet**; under it, **Work with your team from Claude** **Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.** with **See the steps** (the sheet; the header's **Connect Claude** stays the primary); last, in `--muted`, **For coding agents on a computer, sign in from its terminal with `baton login`.** |
+| Connector not added yet (R40) | **Connect Claude** is the primary; the context line says **no chat connector** |
 | Token form, token shown once, token ends soon, token expired | As above |
-| Claude connectors off, a member | "Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your devices keep working." The steps are hidden. The admins are named from `GET /v1/members?role=admin`, at most three, then "or another Acme admin" |
-| Claude connectors off, an admin | "Claude connectors are off for Acme. You are an Acme admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile." with the commands to copy, `baton login --admin` and `baton org surface claude-connectors on` (R16.4) |
-| Connector signed in, no call yet | "Signed in Dec 20. No chat has called baton yet: ask Claude 'what is on the baton board?'" |
-| Everyone's (admin) | **Acme has 7 devices and 3 connectors. 7 sessions run on them now.** A table: device, member, kind, live sessions, and "Revoke…" |
-| Done | Toast: "lea-studio revoked. Its tokens stop working within 5 seconds." |
+| Claude connectors off, a member | **Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors. Your devices keep working.** The steps are hidden. The admins are named from `GET /v1/members?role=admin`, at most three, then **or another Acme admin** |
+| Claude connectors off, an admin | **Claude connectors are off for Acme. You are an Acme admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile.** with the commands to copy, `baton login --admin` and `baton org surface claude-connectors on` (R16.4) |
+| Connector signed in, no call yet | **Signed in Dec 20. No chat has called baton yet: ask Claude 'what is on the baton board?'** |
+| Everyone's (admin) | **Acme has 7 devices and 3 connectors. 7 sessions run on them now.** A table: device, member, kind, live sessions, and **Revoke…** |
+| Done | Toast: **lea-studio revoked. Its tokens stop working within 5 seconds.** |
 | Revoking the device you are on | Not possible here: the console is not a device; the row of the current CLI device has no special case |
 | Loading, error | As the board |
 
@@ -2143,30 +2392,30 @@ Admin: requests to approve (1)
   Erasure for Cara Lind · requested Dec 19 · due Jan 18   [Approve…] [Refuse…]
 ```
 
-- The erasure dialog says what erasure does in plain words before it is asked (R9.10, NFR-11): "Your name, email,
+- The erasure dialog says what erasure does in plain words before it is asked (R9.10, NFR-11): **Your name, email,
   sign-in identity and device names are replaced by a pseudonym such as Former member 7, and the text you wrote is
   deleted. The journal keeps its records and still verifies. This cannot be undone. Your membership ends when it
-  runs." Reason optional; button "Ask to erase my data".
-- The admin's approve dialog lists the member, the retention that applies ("Erasure runs after the 13-month
-  retention the security purpose needs, or at once if no hold applies"), a legal hold if any ("Acme has a legal
-  hold: erasure waits until it is lifted"), and "Approve erasure" or "Refuse…" with a reason. Both need the
+  runs.** Reason optional; button **Ask to erase my data**.
+- The admin's approve dialog lists the member, the retention that applies (**Erasure runs after the 13-month
+  retention the security purpose needs, or at once if no hold applies**), a legal hold if any (**Acme has a legal
+  hold: erasure waits until it is lifted**), and **Approve erasure** or **Refuse…** with a reason. Both need the
   [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people).
-- **The export downloads once, within 24 hours (D55, ADR 0025).** "Download once" fetches a one-time link right
+- **The export downloads once, within 24 hours (D55, ADR 0025).** **Download once** fetches a one-time link right
   before the download (`createDataRequestLink`) and streams the file with it; the console never shows, copies or
-  stores the link, and the inbox notice that the export is ready carries no link. Next to the button: "until Dec
-  21, 10:42 (in 23 h). Downloading deletes the copy from baton." After the download the row reads "Downloaded Dec
-  20, 10:50. baton deleted its copy; ask for a new one any time." with "Ask for a new copy".
+  stores the link, and the inbox notice that the export is ready carries no link. Next to the button: **until Dec
+  21, 10:42 (in 23 h). Downloading deletes the copy from baton.** After the download the row reads **Downloaded Dec
+  20, 10:50. baton deleted its copy; ask for a new one any time.** with **Ask for a new copy**.
 - States in chips: Requested (violet dashed), Approved (slate), Running (slate), Completed (green), Refused (gray).
 
 | State | Copy |
 | --- | --- |
-| No requests | "You have not asked for your data yet." |
-| Export running | "Preparing your copy. It is ready within 1 hour; you get an inbox notice." |
-| Export ready | "Your copy is ready. Download it once before Dec 21, 10:42; then baton deletes it." |
-| Export downloaded | "Downloaded Dec 20, 10:50. baton deleted its copy; ask for a new one any time." [Ask for a new copy] |
-| Export not downloaded in time | "Your copy was not downloaded within 24 hours, so baton deleted it. Ask for a new one." [Ask for a new copy] |
-| Download refused (404) | "This copy is no longer available: it was downloaded or its 24 hours passed. Ask for a new one." |
-| Legal hold (409 `legal-hold`) | "Acme is under a legal hold, so erasure waits until an admin lifts it. Exports still work." |
+| No requests | **You have not asked for your data yet.** |
+| Export running | **Preparing your copy. It is ready within 1 hour; you get an inbox notice.** |
+| Export ready | **Your copy is ready. Download it once before Dec 21, 10:42; then baton deletes it.** |
+| Export downloaded | **Downloaded Dec 20, 10:50. baton deleted its copy; ask for a new one any time.** [Ask for a new copy] |
+| Export not downloaded in time | **Your copy was not downloaded within 24 hours, so baton deleted it. Ask for a new one.** [Ask for a new copy] |
+| Download refused (404) | **This copy is no longer available: it was downloaded or its 24 hours passed. Ask for a new one.** |
+| Legal hold (409 `legal-hold`) | **Acme is under a legal hold, so erasure waits until an admin lifts it. Exports still work.** |
 | Loading, error | As the board |
 
 ### Types, playbooks and the registry
@@ -2174,7 +2423,7 @@ Admin: requests to approve (1)
 **The question:** which kinds of work and procedures does Acme have, what does each require, and what changes for
 people if I publish a new version? (D105, R41, R45, R48; ADR 0033, ADR 0034)
 **Reader:** Omar, the admin, adding a type the team needs or fixing a wrong template; Lea, a maintainer, publishing a
-playbook for EU fee launch; any member checking what "Done needs" means for a type, or which steps a playbook
+playbook for EU fee launch; any member checking what **Done needs** means for a type, or which steps a playbook
 has. **Reads:** `listItemTypes`, `getItemType`, `listPlaybooks`, `getPlaybook`, `listSchemas`, `listSchemaVersions`,
 `getSchemaVersion` (with `application/schema+json` for Download), `validateAgainstSchema`, and for the counts of
 Who it affects, Withdraw and Hide `listItems?template=<reference>`, `listItems?type=<key>` and
@@ -2219,12 +2468,12 @@ The prefix RS is fixed: item ids keep it forever.
 - **Done needs** is the same sentence the work item shows, built from the template's checks, approvals and
   criteria, so a reader learns here what an item of this type will ask for.
 - **Versions** list newest first: version, who published it, when, the reason as authored text, the digest
-  (monospace, Copy). A withdrawn version shows the `results.superseded` chip relabeled "Withdrawn", "Withdrawn on Dec
-  20 by Omar Haddad, fixed by version 3: 'version 2 named the field regoin by mistake.'", and still opens: records
-  written under it stay valid. "Show version 2" opens it read-only.
+  (monospace, Copy). A withdrawn version shows the `results.superseded` chip relabeled **Withdrawn**, **Withdrawn on Dec
+  20 by Omar Haddad, fixed by version 3: 'version 2 named the field regoin by mistake.'**, and still opens: records
+  written under it stay valid. **Show version 2** opens it read-only.
 - **Built-in types** may be renamed or hidden, never given another prefix. A hidden type stays on its items and is
-  not offered for new items: "Hidden: not offered for new items. Its 4 items keep it." (the `total` of
-  `listItems?type=<key>`; while it loads or when it fails: "Hidden: not offered for new items. Its items keep it.")
+  not offered for new items: **Hidden: not offered for new items. Its 4 items keep it.** (the `total` of
+  `listItems?type=<key>`; while it loads or when it fails: **Hidden: not offered for new items. Its items keep it.**)
 
 **Publish a new version** (types through `updateItemType`, everything else through `publishSchemaVersion`). The
 console has no form builder in v1 (D106): the admin edits the JSON document, starting from the current version, and
@@ -2248,26 +2497,26 @@ Reason (kept with the version)  [ Leads asked to see the countries a study cover
 ```
 
 - **The document** is a monospace text area (`spellcheck="false"`, line numbers in the gutter, a scrolling region
-  named "Document"), prefilled from the version it starts from (`based_on`). "Start from" offers the current version
+  named **Document**), prefilled from the version it starts from (`based_on`). **Start from** offers the current version
   or, for a new type, any type's current template.
-- **The check** runs `validateAgainstSchema` against the kind's meta-schema 600 ms after the last key. Valid: "✓ Valid
-  against baton:meta/item-type@1." Invalid: "2 problems. Fix them to publish." and each problem in words with its
-  place, which moves the caret there: "Line 14, fields › 2 › value_kind: use one of text, number, date, choice,
-  member or uri." The registry's safety rules read as sentences: "Line 31, a pattern repeats a group that repeats
-  itself, which can take too long to check. Simplify it." "The document is 71 KB; the most is 64 KB."
+- **The check** runs `validateAgainstSchema` against the kind's meta-schema 600 ms after the last key. Valid: **✓ Valid
+  against baton:meta/item-type@1.** Invalid: **2 problems. Fix them to publish.** and each problem in words with its
+  place, which moves the caret there: **Line 14, fields › 2 › value_kind: use one of text, number, date, choice,
+  member or uri.** The registry's safety rules read as sentences: **Line 31, a pattern repeats a group that repeats
+  itself, which can take too long to check. Simplify it.** **The document is 71 KB; the most is 64 KB.**
 - **What changes** compares the document with the version it starts from and lists, in words: fields added,
   removed, renamed (a removed and an added field of the same kind and label), made required or optional; sections;
   done-when criteria; checks and approvals added or removed; result kinds. For a playbook: steps added, removed or
   reordered, a step's performer, requirements and transitions. A playbook can add requirements to its item type's,
-  never remove them, so a removal of a template's requirement is a problem: "Step Review and approve no longer asks
-  for the peer review the document type requires. A playbook can add requirements, never remove them."
+  never remove them, so a removal of a template's requirement is a problem: **Step Review and approve no longer asks
+  for the peer review the document type requires. A playbook can add requirements, never remove them.**
 - **Who it affects** counts what keeps the old version: items of the type stay on theirs (R41.5), runs stay on
-  their playbook version (R49.2): "The 1 research item in Acme stays on version 1 until someone moves it with a
-  reason." and "2 runs follow version 1 and stay on it." The counts are the `total` of `listItems?template=` and of
+  their playbook version (R49.2): **The 1 research item in Acme stays on version 1 until someone moves it with a
+  reason.** and **2 runs follow version 1 and stay on it.** The counts are the `total` of `listItems?template=` and of
   `listRuns?playbook=` with the states running and blocked (ADR 0042). A screen never shows a number the API did not
-  give: while a count loads, or when its read fails, the line keeps its fallback sentence, "Research items keep
-  the version they were created with until someone moves them with a reason." and "Running runs stay on the version
-  they started with.", and the review dialog uses the same sentence.
+  give: while a count loads, or when its read fails, the line keeps its fallback sentence, **Research items keep
+  the version they were created with until someone moves them with a reason.** and **Running runs stay on the version
+  they started with.**, and the review dialog uses the same sentence.
 - **Review version 2…** (primary) opens a dialog:
 
   ```text
@@ -2280,12 +2529,12 @@ Reason (kept with the version)  [ Leads asked to see the countries a study cover
                                                      [Keep editing]  [Publish version 2]
   ```
 
-  Toast: "Published version 2 of Research. New research items use it."
+  Toast: **Published version 2 of Research. New research items use it.**
 
   **Fresh sign-in (D116).** Publishing or withdrawing one of Acme's definitions needs a sign-in under 15 minutes old,
   as [Fresh sign-in before actions that affect other people](#fresh-sign-in-before-actions-that-affect-other-people)
   describes. The console asks at the moment of the action, after the reader has seen the consequences: pressing
-  "Publish version 2" (or "Withdraw version 2") with an older sign-in swaps the dialog's buttons for the panel,
+  **Publish version 2** (or **Withdraw version 2**) with an older sign-in swaps the dialog's buttons for the panel,
   focus on its heading:
 
   ```text
@@ -2296,25 +2545,25 @@ Reason (kept with the version)  [ Leads asked to see the countries a study cover
                                                           [Back]  [Sign in with Acme ID]
   ```
 
-  - "Sign in with Acme ID" keeps the document (up to 64 KB), the version it starts from, the reason and the picked
+  - **Sign in with Acme ID** keeps the document (up to 64 KB), the version it starts from, the reason and the picked
     fixed version in the session's storage, goes through `GET /auth/login?step_up=true`, and comes back to the same
-    editor with the review dialog open and a line above its buttons: "Signed in again at 10:44. Your document and
-    reason are kept; check them and publish when ready." (withdraw: "Your reason is kept; check it and withdraw
-    when ready."). The action runs only when the person presses it again, and the check runs again on the kept
+    editor with the review dialog open and a line above its buttons: **Signed in again at 10:44. Your document and
+    reason are kept; check them and publish when ready.** (withdraw: **Your reason is kept; check it and withdraw
+    when ready.**). The action runs only when the person presses it again, and the check runs again on the kept
     document first.
   - A server answer 403 `recent-sign-in-required` (the 15 minutes passed while the dialog was open) shows the same
     panel; nothing was published or withdrawn.
   - A maintainer publishing a playbook for their own project signs in as usual: the step-up covers what applies to
     all of Acme.
 
-**Add a type…** opens the same editor after three fields: Name ("Market brief"), Key (filled from the name,
-"market-brief", editable: lowercase letters, digits and hyphens) and Prefix ("MB": 1 to 3 capital letters). The prefix
-is checked as typed: "MB is free." · "RS is already Research's prefix." · "P is reserved for plans; pick another." ·
-"Once items exist, the prefix never changes." The dialog: "Add the type Market brief (MB)? Items get ids like
-MB-ii8w2k4m9pqa. The prefix never changes once you add it." with "Add type". Toast: "Added Market brief. New items
-can use it now."
+**Add a type…** opens the same editor after three fields: Name (**Market brief**), Key (filled from the name,
+**market-brief**, editable: lowercase letters, digits and hyphens) and Prefix (**MB**: 1 to 3 capital letters). The prefix
+is checked as typed: **MB is free.** · **RS is already Research's prefix.** · **P is reserved for plans; pick another.** ·
+**Once items exist, the prefix never changes.** The dialog: **Add the type Market brief (MB)? Items get ids like
+MB-ii8w2k4m9pqa. The prefix never changes once you add it.** with **Add type**. Toast: **Added Market brief. New items
+can use it now.**
 
-**Withdraw a version** (D82, R48.4), from a version's row ("Withdraw…", admins; maintainers for their project
+**Withdraw a version** (D82, R48.4), from a version's row (**Withdraw…**, admins; maintainers for their project
 playbooks), only when a newer version exists to replace it:
 
 ```text
@@ -2327,10 +2576,10 @@ Withdraw version 2 of Market brief?
                                                        [Keep version 2]  [Withdraw version 2]
 ```
 
-"Withdraw version 2" is the danger style, enabled at 10 characters of reason. Toast: "Withdrew version 2 of Market
-brief. Writes are sent to version 3." With no newer version, the row says "To withdraw version 3, publish a fixed
-version first." The items line is the `total` of `listItems?template=org:item-type/market-brief@2`, naming up to 3
-items and then "and 9 more"; its fallback: "Items written under version 2 stay valid and readable under it."
+**Withdraw version 2** is the danger style, enabled at 10 characters of reason. Toast: **Withdrew version 2 of Market
+brief. Writes are sent to version 3.** With no newer version, the row says **To withdraw version 3, publish a fixed
+version first.** The items line is the `total` of `listItems?template=org:item-type/market-brief@2`, naming up to 3
+items and then **and 9 more**; its fallback: **Items written under version 2 stay valid and readable under it.**
 
 **Withdraw a playbook version** (D114, R48.4, R49.2). Runs pinned to the withdrawn version keep running on it; only
 new starts are refused and sent to the fixed version. The dialog says so, counted, so a maintainer who withdraws a
@@ -2347,51 +2596,51 @@ Withdraw version 2 of Vendor due diligence?
 ```
 
 - The runs line is the `total` of `listRuns?playbook=org:playbook/vendor-due-diligence@2&state=running,blocked`;
-  "2 runs" links to that list. None: "No run follows version 2. New runs start on version 3." Its fallback, while
-  the count loads or when it fails: "Runs that follow version 2 keep running on it. New runs start on version 3."
-- Toast: "Withdrew version 2 of Vendor due diligence. New runs start on version 3; the 2 running keep version 2."
-- A run on a withdrawn version shows it in its sheet's header: "Vendor due diligence, version 2 · withdrawn on Dec 21
-  and fixed by version 3; this run keeps running on version 2." (no action: runs are read-only in v1).
+  **2 runs** links to that list. None: **No run follows version 2. New runs start on version 3.** Its fallback, while
+  the count loads or when it fails: **Runs that follow version 2 keep running on it. New runs start on version 3.**
+- Toast: **Withdrew version 2 of Vendor due diligence. New runs start on version 3; the 2 running keep version 2.**
+- A run on a withdrawn version shows it in its sheet's header: **Vendor due diligence, version 2 · withdrawn on Dec 21
+  and fixed by version 3; this run keeps running on version 2.** (no action: runs are read-only in v1).
 
 **Playbooks** list the playbooks a member may start, newest version of each: title, reference, the item type it
-serves, its steps, the capabilities its steps need, and the project for a project playbook. Answer: "7 playbooks:
-6 built in and 1 of Acme's, Vendor due diligence. Start one from your agent, or with `baton playbook start`." A
+serves, its steps, the capabilities its steps need, and the project for a project playbook. Answer: **7 playbooks:
+6 built in and 1 of Acme's, Vendor due diligence. Start one from your agent, or with `baton playbook start`.** A
 playbook's page shows its version's steps as an ordered list, the same shape as the [Run](#run) sheet without states:
 each step's performer (a role or a capability), whether it is optional or runs once per part, what it needs to
-start and to close, and where each outcome leads ("Done, then 7. Write the report · Changes requested, back to 5.
-Extract findings with citations"). Its versions list as for types. Maintainers of EU fee launch see "Publish a
-playbook for EU fee launch…", which publishes in their project only.
+start and to close, and where each outcome leads (**Done, then 7. Write the report · Changes requested, back to 5.
+Extract findings with citations**). Its versions list as for types. Maintainers of EU fee launch see **Publish a
+playbook for EU fee launch…**, which publishes in their project only.
 
-**Registry** lists every document, one row per name: name (with its reference), kind, namespace ("built in", "Acme", or the project),
-latest version, published, and Withdrawn when the latest is. Filters: Kind, Namespace, "Only the latest". baton's own
+**Registry** lists every document, one row per name: name (with its reference), kind, namespace (**built in**, **Acme**, or the project),
+latest version, published, and Withdrawn when the latest is. Filters: Kind, Namespace, **Only the latest**. baton's own
 payload schemas (handoff package, briefing, journal payload, live event, webhook, MCP tool, hook event) are listed
-read-only with "Built by baton from its contracts; they change only with a release." A version's page shows the
+read-only with **Built by baton from its contracts; they change only with a release.** A version's page shows the
 document as formatted JSON in a focusable region that scrolls, the reference, the meta-schema, the digest, who
-published it and why, and "Download JSON".
+published it and why, and **Download JSON**.
 
 States:
 
 | State | What the reader sees |
 | --- | --- |
 | Types (full) | **Acme has 12 work item types: 11 built in and 1 of its own, Market brief. Nothing is hidden.** |
-| No types of Acme's own | **Acme uses the 11 built-in work item types.** Under "When to add one": "Add a type when your work needs other fields or other checks before done. Built-in types can be renamed or hidden." [Add a type…] for admins |
-| Not an admin | The same pages read-only, with "Only Acme admins add types and publish templates and kinds. Maintainers publish playbooks for their projects." No publish or withdraw buttons |
-| Editor: invalid | The check lists each problem with its line and place; "Review version 2…" is disabled with "Fix 2 problems to publish." under it |
-| Editor: nothing changed | "This document is the same as version 1. Change something to publish a new version." |
-| Someone published meanwhile (409 `stale-version`) | "Omar Haddad published version 2 at 10:31 while you were editing. Your edits are kept below; check them against version 2, then publish them as version 3." with "Compare with version 2" |
-| Prefix taken or reserved (422) | Under the prefix: "RS is already Research's prefix." or "P is reserved for plans; pick another." |
+| No types of Acme's own | **Acme uses the 11 built-in work item types.** Under **When to add one**: **Add a type when your work needs other fields or other checks before done. Built-in types can be renamed or hidden.** [Add a type…] for admins |
+| Not an admin | The same pages read-only, with **Only Acme admins add types and publish templates and kinds. Maintainers publish playbooks for their projects.** No publish or withdraw buttons |
+| Editor: invalid | The check lists each problem with its line and place; **Review version 2…** is disabled with **Fix 2 problems to publish.** under it |
+| Editor: nothing changed | **This document is the same as version 1. Change something to publish a new version.** |
+| Someone published meanwhile (409 `stale-version`) | **Omar Haddad published version 2 at 10:31 while you were editing. Your edits are kept below; check them against version 2, then publish them as version 3.** with **Compare with version 2** |
+| Prefix taken or reserved (422) | Under the prefix: **RS is already Research's prefix.** or **P is reserved for plans; pick another.** |
 | Unsafe or too large (422 `schema-too-expensive`, safety rules) | The check's sentence for the rule, with the line |
-| A withdrawn version | Its row: chip Withdrawn, the fix and the reason; its page: a banner "Version 2 is withdrawn: new writes go to version 3. Records written under it stay valid." |
-| Payload schemas | Read-only rows, "Built by baton from its contracts" |
-| Sign-in older than 15 minutes (D116) | Publish or Withdraw swaps the dialog's buttons for the fresh sign-in panel; after it, the dialog comes back with "Signed in again at 10:44. Your document and reason are kept; check them and publish when ready." |
+| A withdrawn version | Its row: chip Withdrawn, the fix and the reason; its page: a banner **Version 2 is withdrawn: new writes go to version 3. Records written under it stay valid.** |
+| Payload schemas | Read-only rows, **Built by baton from its contracts** |
+| Sign-in older than 15 minutes (D116) | Publish or Withdraw swaps the dialog's buttons for the fresh sign-in panel; after it, the dialog comes back with **Signed in again at 10:44. Your document and reason are kept; check them and publish when ready.** |
 | A count loading or failed | The count's fallback sentence in its place (Who it affects, Withdraw, Hide); the dialog still opens, because the consequence holds whatever the number |
-| Withdraw a playbook version | The playbook's version row "Withdraw…" opens the dialog with "2 runs follow version 2 and keep running on it. New runs start on version 3." |
-| Loading, error | As the board; the error adds "Types and playbooks in use keep working." |
+| Withdraw a playbook version | The playbook's version row **Withdraw…** opens the dialog with **2 runs follow version 2 and keep running on it. New runs start on version 3.** |
+| Loading, error | As the board; the error adds **Types and playbooks in use keep working.** |
 | Phone | Tables become lists with the name first; the editor puts the check (problems, then what changes) above the document, so the problems come first; publishing works, and the dialog takes the full screen |
 
 Keyboard and screen reader: the tabs are links with `aria-current`; the document field is a labeled `textarea`
 whose problems are listed in a region linked by `aria-describedby`, each problem a button that moves the caret;
-the "What changes" list is a live region announced once after each check ("2 changes, 1 problem").
+the **What changes** list is a live region announced once after each check (**2 changes, 1 problem**).
 
 ### Sign in
 
@@ -2409,12 +2658,12 @@ the "What changes" list is a live region announced once after each check ("2 cha
 | State | Copy |
 | --- | --- |
 | Default | As above. The button names the identity provider from `GET /v1/meta` |
-| Signing in | "Signing you in…" with the button disabled |
-| Signed out after the session ended | "You were signed out after 12 hours. Sign in again to go back to Claims map." |
-| Identity provider error | "Acme ID did not sign you in (access denied). Try again, or ask your admin if it keeps happening." |
-| Membership not active (`membership-inactive`) | "Your membership of Acme is not active. Ask an Acme admin to reactivate it." |
-| No membership | "You signed in as `ana@example.com`, who is not a member of Acme. Ask an admin for an invitation, or sign in with another account." with "Sign in with another account" |
-| baton unreachable | "baton is not answering. Your agents keep working; try again in a moment." |
+| Signing in | **Signing you in…** with the button disabled |
+| Signed out after the session ended | **You were signed out after 12 hours. Sign in again to go back to Claims map.** |
+| Identity provider error | **Acme ID did not sign you in (access denied). Try again, or ask your admin if it keeps happening.** |
+| Membership not active (`membership-inactive`) | **Your membership of Acme is not active. Ask an Acme admin to reactivate it.** |
+| No membership | **You signed in as `ana@example.com`, who is not a member of Acme. Ask an admin for an invitation, or sign in with another account.** with **Sign in with another account** |
+| baton unreachable | **baton is not answering. Your agents keep working; try again in a moment.** |
 
 ### Choose an organization
 
@@ -2425,17 +2674,17 @@ organization of this deployment and the sign-in named none (D160, ADR 0046 decis
 `chooseSignInOrganization`, then the console opens `return_to`. Prototype:
 [`choose-organization.html`](prototypes/choose-organization.html).
 
-A gate like sign-in: the lockup, the display-size title "Choose an organization", the line "You signed in as
-`lea@acme.example`, who belongs to 3 organizations here.", one row list of the organizations (a square mark with the
-initials, the name, the slug in caption mono, a chevron; the whole row is one target), and "You work in one
-organization at a time. To switch later, sign out and choose again. Use another account".
+A gate like sign-in: the lockup, the display-size title **Choose an organization**, the line **You signed in as
+`lea@acme.example`, who belongs to 3 organizations here.**, one row list of the organizations (a square mark with the
+initials, the name, the slug in caption mono, a chevron; the whole row is one target), and **You work in one
+organization at a time. To switch later, sign out and choose again. Use another account**.
 
 | State | Copy |
 | --- | --- |
-| Opening one | The chosen row reads "Opening Acme…" with `aria-busy` |
-| Membership not active | Danger banner: **Your membership of Northwind is not active** "Ask a Northwind admin to reactivate it, or choose another organization." |
-| The pending sign-in ran out (5 minutes) | "Your sign-in waited more than 5 minutes for a choice." [Sign in again] |
-| baton unreachable | Danger banner: **baton did not answer** "Nothing was chosen. Try again in a moment." [Retry] |
+| Opening one | The chosen row reads **Opening Acme…** with `aria-busy` |
+| Membership not active | Danger banner: **Your membership of Northwind is not active** **Ask a Northwind admin to reactivate it, or choose another organization.** |
+| The pending sign-in ran out (5 minutes) | **Your sign-in waited more than 5 minutes for a choice.** [Sign in again] |
+| baton unreachable | Danger banner: **baton did not answer** **Nothing was chosen. Try again in a moment.** [Retry] |
 
 ### Approve a device
 
@@ -2458,14 +2707,14 @@ Approve only if you just ran baton login and your terminal shows this code:
 
 | State | Copy |
 | --- | --- |
-| No code in the link | A field: "Enter the code your terminal shows" (8 letters, the hyphen optional, case-insensitive) and "Continue" |
-| Same device as before | "You signed in ana-mbp before (Nov 2). Approving gives it a new token and the old one stops working." |
+| No code in the link | A field: **Enter the code your terminal shows** (8 letters, the hyphen optional, case-insensitive) and **Continue** |
+| Same device as before | **You signed in ana-mbp before (Nov 2). Approving gives it a new token and the old one stops working.** |
 | Approved | **ana-mbp is signed in.** Go back to your terminal; you can close this tab. |
 | Denied | **Sign-in denied.** Nothing was signed in. If you did not run baton login, tell your admin. |
-| Expired | "This code expired at 10:51. Run baton login again for a new one." |
-| Wrong code | "No sign-in waits for WDJB-MJHX. Check the code in your terminal." with the field kept |
-| Locked after 5 failures | "This code is locked after 5 tries. Run baton login again for a new one." |
-| Already used | "This code was already used at 10:43. If that was not you, revoke the device in Devices." [Open devices] |
+| Expired | **This code expired at 10:51. Run baton login again for a new one.** |
+| Wrong code | **No sign-in waits for WDJB-MJHX. Check the code in your terminal.** with the field kept |
+| Locked after 5 failures | **This code is locked after 5 tries. Run baton login again for a new one.** |
+| Already used | **This code was already used at 10:43. If that was not you, revoke the device in Devices.** [Open devices] |
 
 Admin rights for a terminal (`baton login --admin`, R16.10, ADR 0024). The same page, when the request's purpose is
 `admin`:
@@ -2485,13 +2734,13 @@ terminal shows this code:
 | State | Copy |
 | --- | --- |
 | Approved | **lea-mbp has admin rights until 11:41.** Go back to your terminal. The rights end after one hour; run `baton login --admin` again when you need them. |
-| Sign-in older than 15 minutes | The fresh sign-in panel in place of the buttons: "Sign in again to confirm it is you. baton asks for this before giving admin rights. Your last sign-in was at 08:10; this needs one from the last 15 minutes. You come back to this page with the same code." [Sign in with Acme ID] |
-| Not an admin | **Only Acme admins can approve this.** "This terminal asks for admin rights, and you sign in as Ana Ruiz, who is not an Acme admin. Nothing was approved. If you did not run baton login --admin, tell Omar Haddad or Lea Park, Acme's admins." No approve action |
-| Device not signed in | **Sign this device in first.** "Admin rights go only to a device that is already signed in. Run baton login on it, approve it, then run baton login --admin." |
+| Sign-in older than 15 minutes | The fresh sign-in panel in place of the buttons: **Sign in again to confirm it is you. baton asks for this before giving admin rights. Your last sign-in was at 08:10; this needs one from the last 15 minutes. You come back to this page with the same code.** [Sign in with Acme ID] |
+| Not an admin | **Only Acme admins can approve this.** **This terminal asks for admin rights, and you sign in as Ana Ruiz, who is not an Acme admin. Nothing was approved. If you did not run baton login --admin, tell Omar Haddad or Lea Park, Acme's admins.** No approve action |
+| Device not signed in | **Sign this device in first.** **Admin rights go only to a device that is already signed in. Run baton login on it, approve it, then run baton login --admin.** |
 | Denied, expired, wrong code, locked, already used | As for a device sign-in |
 
 The code is read letter by letter by screen readers: the visible code is `aria-hidden`, and a visually hidden span
-next to it reads "Code W D J B, M J H T" (an `aria-label` on a paragraph is not reliably announced).
+next to it reads **Code W D J B, M J H T** (an `aria-label` on a paragraph is not reliably announced).
 
 ## Errors: one sentence per problem type
 
@@ -2501,40 +2750,40 @@ added when it names something specific (a path, a holder).
 
 | `type` | Sentence |
 | --- | --- |
-| `unauthorized`, `token-expired` | "Your session ended. Sign in again to continue." (opens sign-in, back to this page after) |
-| `forbidden` | "You cannot do this in Payments. Ask a maintainer of Payments." |
-| `not-found` | "This no longer exists, or you cannot see it." |
+| `unauthorized`, `token-expired` | **Your session ended. Sign in again to continue.** (opens sign-in, back to this page after) |
+| `forbidden` | **You cannot do this in Payments. Ask a maintainer of Payments.** |
+| `not-found` | **This no longer exists, or you cannot see it.** |
 | `validation`, `bad-request` | The field's own message next to the field |
-| `invalid-pattern`, `invalid-path` | "Use literal names, * inside a name or ** across folders. ? [ ] { } and \ are not allowed." |
-| `claim-conflict` | "src/api/users.py is held by Ana Ruiz (Claude Code on ana-mbp) until 10:52." |
-| `queue-full` | "50 requests already wait for this. Try again later or ask the holder directly." |
-| `claim-no-longer-held` | "This claim ended before your action: Ana released it at 10:44." |
-| `confirmation-required` | "Ana's session is active. Confirm to go ahead." |
-| `transition-not-allowed` | "This is Accepted now, so it cannot be declined." (the state names come from `allowed`) |
-| `stale-version` | "Someone changed this while you were reading. Here is the current version." |
-| `reason-required` | "Write a reason of at least 10 characters." (an older session: "Write at least 10 characters, so the journal says why.") |
-| `item-locked` | "Ana Ruiz holds the lock on this item; you can still comment." |
-| `self-approval` | "You cannot approve work done on your own behalf. Ask another maintainer." |
-| `archived-project` | "Payments is archived: it takes no new claims or changes." |
-| `root-claim-needs-maintainer` | "Claiming the whole repository needs a maintainer in an enforce project." |
-| `carried-elsewhere` | "This claim is already in another handoff, to Ben Okafor." (Hand it over: "This claim is already in your handoff to Ben Okafor. Withdraw that one first.") |
-| `already-accepted` | "Ben Okafor accepted it at 09:12." |
-| `surface-disabled` | "Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors." (an admin: the commands of Devices) |
+| `invalid-pattern`, `invalid-path` | **Use literal names, `*` inside a name or `**` across folders. `?`, `[ ]`, `{ }` and `\` are not allowed.** |
+| `claim-conflict` | **src/api/users.py is held by Ana Ruiz (Claude Code on ana-mbp) until 10:52.** |
+| `queue-full` | **50 requests already wait for this. Try again later or ask the holder directly.** |
+| `claim-no-longer-held` | **This claim ended before your action: Ana released it at 10:44.** |
+| `confirmation-required` | **Ana's session is active. Confirm to go ahead.** |
+| `transition-not-allowed` | **This is Accepted now, so it cannot be declined.** (the state names come from `allowed`) |
+| `stale-version` | **Someone changed this while you were reading. Here is the current version.** |
+| `reason-required` | **Write a reason of at least 10 characters.** (an older session: **Write at least 10 characters, so the journal says why.**) |
+| `item-locked` | **Ana Ruiz holds the lock on this item; you can still comment.** |
+| `self-approval` | **You cannot approve work done on your own behalf. Ask another maintainer.** |
+| `archived-project` | **Payments is archived: it takes no new claims or changes.** |
+| `root-claim-needs-maintainer` | **Claiming the whole repository needs a maintainer in an enforce project.** |
+| `carried-elsewhere` | **This claim is already in another handoff, to Ben Okafor.** (Hand it over: **This claim is already in your handoff to Ben Okafor. Withdraw that one first.**) |
+| `already-accepted` | **Ben Okafor accepted it at 09:12.** |
+| `surface-disabled` | **Claude connectors are off for Acme. Ask Omar Haddad or Lea Park, Acme's admins, to turn on Claude connectors.** (an admin: the commands of Devices) |
 | `recent-sign-in-required` | The [fresh sign-in](#fresh-sign-in-before-actions-that-affect-other-people) panel in the dialog, with what was typed kept |
-| `rate-limited` | "Too many requests. Try again in 20 seconds." (from `Retry-After`) |
-| `unavailable` | "baton is read-only right now. Your change was not saved; try again in a moment." |
-| `legal-hold` | "Acme is under a legal hold, so this cannot be removed now." |
-| `device-revoked` | "This device was revoked." |
-| `membership-inactive` | "Your membership of Acme is not active." |
-| `expired-token` (device flow) | "This code expired. Run baton login again." |
-| `access-denied` (device flow) | "This sign-in was denied." |
-| `as-of-in-future` | "Pick a moment before now. baton cannot show what has not happened yet." |
-| `as-of-before-retention` | "baton keeps 13 months, so the oldest moment it can show is Nov 21, 2025, 10:42. Pick a later moment." (from `oldest_as_of`) |
-| `did_not_exist_as_of` (404) | "RS-ii8vx2k4m9pq did not exist as of Dec 15, 17:00. It was created on Dec 16 at 09:12." (without `existed_from`: "This record does not exist as of Dec 15, 17:00, or you cannot see it.") |
-| `as-of-on-write` | "This screen shows a past moment, so nothing was changed. Go back to now to act." (the console never sends one; the sentence covers a stale tab) |
-| `session-not-eligible` | "That session cannot take these claims now: it ended or works in another project. Nothing changed; choose where the claims go again." |
-| `capability-missing` | "Ben Okafor's Claude Cowork agent cannot do writing, which this step needs. Pick a person or an agent that can." (the console shows it only in copied-command help and the chat board) |
-| Any other | "baton could not do this (`<type>`). Try again; if it keeps failing, copy the details for your admin." with "Copy details" (the type, the time and the request id, never a token) |
+| `rate-limited` | **Too many requests. Try again in 20 seconds.** (from `Retry-After`) |
+| `unavailable` | **baton is read-only right now. Your change was not saved; try again in a moment.** |
+| `legal-hold` | **Acme is under a legal hold, so this cannot be removed now.** |
+| `device-revoked` | **This device was revoked.** |
+| `membership-inactive` | **Your membership of Acme is not active.** |
+| `expired-token` (device flow) | **This code expired. Run baton login again.** |
+| `access-denied` (device flow) | **This sign-in was denied.** |
+| `as-of-in-future` | **Pick a moment before now. baton cannot show what has not happened yet.** |
+| `as-of-before-retention` | **baton keeps 13 months, so the oldest moment it can show is Nov 21, 2025, 10:42. Pick a later moment.** (from `oldest_as_of`) |
+| `did_not_exist_as_of` (404) | **RS-ii8vx2k4m9pq did not exist as of Dec 15, 17:00. It was created on Dec 16 at 09:12.** (without `existed_from`: **This record does not exist as of Dec 15, 17:00, or you cannot see it.**) |
+| `as-of-on-write` | **This screen shows a past moment, so nothing was changed. Go back to now to act.** (the console never sends one; the sentence covers a stale tab) |
+| `session-not-eligible` | **That session cannot take these claims now: it ended or works in another project. Nothing changed; choose where the claims go again.** |
+| `capability-missing` | **Ben Okafor's Claude Cowork agent cannot do writing, which this step needs. Pick a person or an agent that can.** (the console shows it only in copied-command help and the chat board) |
+| Any other | **baton could not do this (`<type>`). Try again; if it keeps failing, copy the details for your admin.** with **Copy details** (the type, the time and the request id, never a token) |
 
 ## Responsive rules
 
@@ -2563,11 +2812,11 @@ What NFR-12 asks, and where this design answers it:
 | Live regions calm (4.1.3) | One polite region per page, at most once every 10 s, summaries only |
 | Reflow and zoom (1.4.4, 1.4.10) | Responsive rules above; 200% zoom keeps the sidebar collapsible |
 | Reduced motion (2.3.3) | The handoff bar movement and sheet slides turn into instant changes |
-| Past moments (1.3.1, 4.1.3) | The time control's banner is a named region announced once; actions are absent rather than disabled; "Back to now" returns focus to the `h1` |
-| Timeouts (2.2.1) | Session expiry warning two minutes ahead with "Stay signed in" |
+| Past moments (1.3.1, 4.1.3) | The time control's banner is a named region announced once; actions are absent rather than disabled; **Back to now** returns focus to the `h1` |
+| Timeouts (2.2.1) | Session expiry warning two minutes ahead with **Stay signed in** |
 | Character shortcuts (2.1.4) | Off switch in the person menu; inactive in fields |
 | Language and direction (3.1.1, EC-34) | `lang="en"` on the document; `dir="auto"` and `<bdi>` around authored text and names |
-| Names and roles (4.1.2) | Every icon-only button has a name ("Close", "Copy URL"); chips are text; dialogs have `aria-labelledby` their question |
+| Names and roles (4.1.2) | Every icon-only button has a name (**Close**, **Copy URL**); chips are text; dialogs have `aria-labelledby` their question |
 | Screen reader check | VoiceOver and NVDA on the board, claims map, trace explorer, handoff and break flows (release gate) |
 
 ## For the Frontend engineer
@@ -2586,32 +2835,32 @@ What NFR-12 asks, and where this design answers it:
 | `bt-empty`, `bt-problem` | title, text, action; a problem detail | The copy of this document |
 | `bt-live-announcer` | change counts | One polite region, at most every 10 s |
 | `bt-reason-dialog` | question, consequences, min, and max, `stepUp` | The dialog shape of break, end, revoke, remove, merge, decline; with `stepUp`, the fresh sign-in panel and the restore after it |
-| `bt-session-pick` | the reader's live sessions in the project, the carried claims and their waiters | "Give the claims to", the outcome line and the parked text; shared by the inbox and the chat board |
+| `bt-session-pick` | the reader's live sessions in the project, the carried claims and their waiters | **Give the claims to**, the outcome line and the parked text; shared by the inbox and the chat board |
 | `bt-step-up` | the sign-in time, what to keep | The panel, `step_up=true` and the return to the same dialog with its fields |
 | `bt-search-results` | the query, the results by kind | The header search panel and its states |
 | `bt-time-control` | the screen's `as_of`, `GET /v1/meta`'s retention | The button, the popover with its fields, quick picks and refusals |
 | `bt-as-of-banner` | the resolved position and time, the screen's noun | The shell row, `--layout-as-of`, the announcement, Back to now; with `asOf` set, every action slot renders the one-line replacement |
-| `bt-claim-bar` (kinds) | a `Claim` of any `ResourceRef` kind | The pill text, the kind and "advisory" after the mode, the connector lease text, the possible overlap chip and the accessible names of [Claims of every kind](#claims-of-every-kind) |
-| `bt-agent-line` | an `Agent` | "Can do … · runs on …", and the compact board form |
+| `bt-claim-bar` (kinds) | a `Claim` of any `ResourceRef` kind | The pill text, the kind and **advisory** after the mode, the connector lease text, the possible overlap chip and the accessible names of [Claims of every kind](#claims-of-every-kind) |
+| `bt-agent-line` | an `Agent` | **Can do … · runs on …**, and the compact board form |
 | `bt-finding` | a finding result with its citations and latest fact check | The finding block and its fold |
 | `bt-mark` | a computed mark and what it is on | The chip and the two sentences of the marks table |
 | `bt-source-row` | a `Source` | Kind icon, name, kind and provider, address, one fact |
 | `bt-run-sheet` | a `Run` with its steps, the reader's open approval request | The Run sheet, its step list with `needs`, checkpoints and the commands to copy; a step waiting for the reader's approval links to it in the inbox |
 | `bt-definition-editor` | the kind, the version it starts from, its meta-schema | The JSON document field, the debounced check with problems by line, What changes and Who it affects, the review dialog |
 | `bt-version-list` | a `SchemaVersionPage`, the counts by version | Versions newest first, digests with Copy, withdrawn versions with their fix, the Withdraw dialog (items or runs counted, with the fallback sentence while a count loads or fails) and its fresh sign-in |
-| `bt-step-approval` | an approval request whose subject is a step, its marks, the approver's inputs, the evidence checks | The inbox detail of "Approval of a step": marks first, the inputs line, the evidence checkboxes under "Approve against this evidence" and then Approve and Reject… with its consequence |
+| `bt-step-approval` | an approval request whose subject is a step, its marks, the approver's inputs, the evidence checks | The inbox detail of **Approval of a step**: marks first, the inputs line, the evidence checkboxes under **Approve against this evidence** and then Approve and Reject… with its consequence |
 | `bt-page-tabs` | the pages of one record, the current one | The tabs under a page header (a project's pages, a plan's, the inbox's, Types and playbooks), `aria-current="page"`, counts as the count badge |
 | `bt-row-list` | a column template (`cols`, `colsPhone`), rows | One template for the head and every row; the row's main link stretches over the row; arrows move between rows; values cut with the tooltip |
 | `bt-tree` | parts with their depth, claims and last change | The claims map's and the trace's tree (ARIA tree): twisty, depth indent in `--space-6` steps, three columns |
-| `bt-work-board` | a `Board` (columns, lanes, cells), the reader's rights | Column heads with WIP ("4 of 3" with the warning icon), lanes as disclosures, drag, Space and arrows, Move to; read-only for an archived project or a past moment |
+| `bt-work-board` | a `Board` (columns, lanes, cells), the reader's rights | Column heads with WIP (**4 of 3** with the warning icon), lanes as disclosures, drag, Space and arrows, Move to; read-only for an archived project or a past moment |
 | `bt-work-card` | a `BoardCard` and its `moves` | Title button, kind and source, notes for what is in the way, two chips, the responsible's mark and the due date; the id, priority and labels in its description |
-| `bt-move-dialog` | the card, the target lane or column, the people it changes | "Give … to …?" or "Block …?", the consequences, the reason, the two actions |
+| `bt-move-dialog` | the card, the target lane or column, the people it changes | **Give … to …?** or **Block …?**, the consequences, the reason, the two actions |
 | `bt-assignee-picker` | people with their load and away dates, teams, agents with their person | The picker popover with search and three groups; `aria-pressed` on the chosen one |
 | `bt-raci` | a role and who holds it | The RACI chip: R solid, A double, C dashed, I dotted |
 | `bt-who-does-what` | a `PlanWork` | The plan's row list with steps under their item, the reader's action in the Responsible cell, the More menu, the unit sheet |
 | `bt-distribute-dialog` | a `DistributionPreview` | The ways to choose, the preview list with Why, overrides, what stays as it is, the reason, Apply to N units, the stale banner |
 | `bt-take-request` | a take request, the requester's load, the decider | The action card and the inbox sheet, Accept and Decline… with its reason |
-| `bt-meter` | done and total | The thin bar with its words ("6 of 11 done"), `role="img"` with the words as its name |
+| `bt-meter` | done and total | The thin bar with its words (**2 of 10 done**), `role="img"` with the words as its name |
 | `bt-person-sheet` | a `TeamView` row, the reader's rights | Their agents with their load and live sessions, room, away dates; your own sheet with the fields you change |
 
 The prototypes in [`prototypes/`](prototypes/) are static HTML on `brand/tokens.css` and `prototypes/proto.css`,
@@ -2643,28 +2892,28 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | Decision | Taken | Why |
 | --- | --- | --- |
 | Comments and watching in the console's item view (D42) | Comment (with mentions), edit and delete one's own comment, and watch and unwatch | D26 puts comments, mentions and watchers in v1; R24.4 allows them on locked items; they are not item edits (R16.6 keeps those for the next release); without them a person would need the CLI to reply to a mention |
-| A "Connect Claude" panel on the Devices page (D41) | Steps, the MCP URL to copy, plan notes | R40: each member adds the connector to their own account; the console is where they find the URL |
+| A **Connect Claude** panel on the Devices page (D41) | Steps, the MCP URL to copy, plan notes | R40: each member adds the connector to their own account; the console is where they find the URL |
 | Trace explorer as an outline, not a node-link graph (D43) | Nested list with plain-word relations | Readable by screen readers and on phones; a graph view can come next release |
 | Board sorted by who is in someone's way, then by name | No activity sort | Principle 6 and R36.2: no ranking of people |
 | Six console-only flows (D62) | The connector token, Lessons to confirm, the fresh sign-in, admin rights for a terminal, the history access reason, and Merge into a member | Each is the only way through for an action that accepted ADRs require (ADR 0023 to 0026) |
-| Where accepted claims go (D63, D65, D66, D71) | "Give the claims to" with the latest coding session preselected; a chat can be picked, never preselected; with no coding session live the claims park for the next one | A chat cannot edit files and its claims end 10 minutes after its last call, so a breakfast accept in Claude would lose them before work starts |
+| Where accepted claims go (D63, D65, D66, D71) | **Give the claims to** with the latest coding session preselected; a chat can be picked, never preselected; with no coding session live the claims park for the next one | A chat cannot edit files and its claims end 10 minutes after its last call, so a breakfast accept in Claude would lose them before work starts |
 | Imported lessons (D67, D70) | The importer's own arrive confirmed and are not listed; a merge confirms none | Lessons to confirm lists only what still reaches its author alone |
 | A parked claim is its own claim state | `tokens.states.claims.parked`: `handshake`, violet dashed outline, no fill | It waits on a person, like requests and waiting claims, and has no token, so it is not filled like a granted claim |
 | The time control's banner is a shell row, info-colored, with actions not rendered (C25, D101) | A full-width row under the header, `--layout-as-of`, `--info` colors; actions absent, one line in their place | The reader must never act on a past they mistake for now; absent actions keep the tab order honest, and info (not warning or amber) says it is a choice, not a problem |
-| Part claims keep the one bar (C26, D102) | The pill names the document and the part; the kind and "advisory" follow the mode in words; no new icons per kind | One memorable element for every claim; kind icons in a 20 px pill would compete with the mode icon, which carries the state |
+| Part claims keep the one bar (C26, D102) | The pill names the document and the part; the kind and **advisory** follow the mode in words; no new icons per kind | One memorable element for every claim; kind icons in a 20 px pill would compete with the mode icon, which carries the state |
 | Non-git sources are grouped by source, not a file tree (C31, D103) | A section per source with its own tree or list | Documents, datasets and questions have no common hierarchy; the source is what people recognize |
 | The Run view is a read-only sheet with commands to copy (C28, D94) | A 440 px sheet over its item; steps as an ordered list; no step controls | D94 and R16.13 keep runs read-only in v1; the sheet keeps the item in view |
 | Result marks are their own token group (C27) | `tokens.states.marks`: source changed and input changed ochre, source missing red, all dashed | They need attention until a recheck clears them (dashed); a missing source failed the check (red) |
 | Publishing types, templates, playbooks and kinds (D105, D106) | A JSON editor started from the current version, checked as typed against the meta-schema, with What changes and Who it affects in words before the review dialog | A form builder for every definition kind is a large build; the editor plus a computed change summary keeps the admin's task safe (they see the consequence before publishing) and follows the API one to one |
-| Step approvals in the inbox (D115) | The inbox kind "Approval of a step" shows the marks first, the approver's inputs, then the evidence; the Run view and the deliverable link the approver there | The approver reads every mark before the button, in one place, whether the request came from a run, the item or a chat |
-| A step approval on the chat board (D117) | One line in Needs you from `baton_inbox`, read every 60 seconds, with "Open it in your inbox" and the sentence to ask Claude; no Approve button on the board | `baton_board` carries no approvals in this revision; the inbox shows the marks and the evidence an approval needs |
+| Step approvals in the inbox (D115) | The inbox kind **Approval of a step** shows the marks first, the approver's inputs, then the evidence; the Run view and the deliverable link the approver there | The approver reads every mark before the button, in one place, whether the request came from a run, the item or a chat |
+| A step approval on the chat board (D117) | One line in Needs you from `baton_inbox`, read every 60 seconds, with **Open it in your inbox** and the sentence to ask Claude; no Approve button on the board | `baton_board` carries no approvals in this revision; the inbox shows the marks and the evidence an approval needs |
 | Fresh sign-in for definitions (D116, D128) | Publishing or withdrawing a type, template, kind or Acme playbook asks for a sign-in under 15 minutes old at the moment of the action; a maintainer's project playbook does not | They change what every new item and run in Acme follows; a project playbook stays inside one project, like its policy |
 | Runs on a withdrawn playbook version (D114) | They keep running on it; the Withdraw dialog counts them | A maintainer fixing a wrong playbook must not stop work in flight |
 | A work card shows what a glance needs (D166) | Title, kind and source, notes for what is in the way, at most two chips, the responsible's mark and the due date; the id, priority and labels in its description, tooltip and sheet | R57.5's fields all reach the reader; the card face stays one glance wide at 200 px |
-| The work board opens on Ready to Done (D165) | Backlog and Canceled hidden, said in a line with Show columns | Five columns fit at 1440 px beside the sidebar; R57.2 lets a board hide columns |
-| Details in the side sheet, not a second pane (D167) | The inbox and the claims map are full-width lists; an item opens its sheet beside them | DESIGN.md's three steps of disclosure; one layout for every list |
+| The work board opens on Ready to Done (D165) | Backlog and Canceled hidden, said in a line with Show columns; the columns a person shows are remembered per person and project and are in the URL (`columns=backlog,ready,…`), like the other filters | Five columns fit at 1440 px beside the sidebar; R57.2 lets a board hide columns; a shared link shows what its sender saw |
+| Details in the side sheet, not a second pane (D167) | The inbox and the claims map are full-width lists; an item opens its sheet beside them; after an answer in the inbox's sheet, the sheet opens the next waiting item, and after the last one it closes with **Nothing else waits for you.** | DESIGN.md's three steps of disclosure; one layout for every list; a morning's inbox is answered in one pass |
 | The claims map leads with the source | One card per source, its parts as a tree; never a branch first | baton serves any kind of work; the source is what people recognize (D103) |
-| Load is counted in open work, never in days | "4 of 5" means open items and steps of what a person takes on at once (R59.5, R59.6) | The gallery's "3 of 5 days" read as time, which D21 and R36.1 keep to the person |
+| Load is counted in open work, never in days | **4 of 5** means open items and steps of what a person takes on at once (R59.5, R59.6) | The gallery's **3 of 5 days** read as time, which D21 and R36.1 keep to the person |
 | Project pages are tabs of the project | Overview, Milestones, Members, Sources, Settings under the project's header; Policy stays in the sidebar | One place for what a lead manages, without five more sidebar items |
 | Run and step states are their own token groups (C28) | `tokens.states.runs` and `tokens.states.steps`, with Unverified ochre dashed (`shield-question`) | A step that lost its session needs attention and has not been acted on yet |
 

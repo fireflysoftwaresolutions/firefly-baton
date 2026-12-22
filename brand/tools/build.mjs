@@ -140,7 +140,7 @@ const need =(theme, what, fg, bg, min) => pairs.push({theme, what, fg, bg, ratio
 const TEXT = tokens.contrast.text, UI = tokens.contrast.nonText;
 for (const [name, t] of Object.entries(tokens.themes)) {
   const grounds = ['canvas', 'surface', 'raised', 'sunken', 'hover', 'selected'];
-  for (const role of ['text', 'muted', 'subtle', 'link']) for (const g of grounds) need(name, `${role} on ${g}`, t[role], t[g], TEXT);
+  for (const role of ['text', 'muted', 'link']) for (const g of grounds) need(name, `${role} on ${g}`, t[role], t[g], TEXT);
   need(name, 'onAccent on accent', t.onAccent, t.accent, TEXT);
   need(name, 'onAccent on accentHover', t.onAccent, t.accentHover, TEXT);
   need(name, 'disabledInk on disabledBg', t.disabledInk, t.disabledBg, TEXT);
@@ -393,15 +393,7 @@ const shared = [
   // Breakpoints and column counts are numbers for media queries and grids; every other layout value is a length.
   ...Object.entries(tokens.layout).filter(([k]) => !/^(breakpoint|columns)/.test(k)).map(([k, v]) => `--layout-${kebab(k)}: ${v}px;`),
   ...Object.entries(tokens.layout).filter(([k]) => /^columns/.test(k)).map(([k, v]) => `--layout-${kebab(k)}: ${v};`),
-  // Names from before the design system point at the role that replaced them (tokens.json "legacy").
-  ...Object.entries(ty.legacy).filter(([k]) => k !== 'note').map(([k, v]) => `--type-${kebab(k)}: var(--type-${kebab(v)});`),
-  ...Object.entries(tokens.spacing.legacy).filter(([k]) => k !== 'note').map(([k, v]) => `--space-${k}: var(--space-${v});`),
-  ...Object.entries(tokens.radius.legacy).map(([k, v]) => `--radius-${k}: var(--radius-${v});`),
 ];
-// Every legacy name must point at a token that exists, or a screen would silently lose its style.
-for (const [k, v] of Object.entries(ty.legacy)) if (k !== 'note' && !ty.scale[v]) throw new Error(`typography.legacy.${k} points at a missing role ${v}`);
-for (const [k, v] of Object.entries(tokens.spacing.legacy)) if (k !== 'note' && !tokens.spacing.scale[v]) throw new Error(`spacing.legacy.${k} points at a missing step ${v}`);
-for (const [k, v] of Object.entries(tokens.radius.legacy)) if (typeof tokens.radius[v] !== 'number') throw new Error(`radius.legacy.${k} points at a missing radius ${v}`);
 const css = `/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
    firefly baton console tokens ${tokens.version}, generated from brand/tokens.json by brand/tools/build.mjs.
    Light by default, dark from the system setting, and data-theme on <html> wins over both. */

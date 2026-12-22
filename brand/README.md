@@ -103,7 +103,7 @@ the system setting, and `data-theme="light|dark"` on `<html>` wins over both. Co
 | Group | Tokens |
 | --- | --- |
 | Surfaces | canvas, sunken, surface, raised, hover, selected, disabledBg |
-| Text | text, muted, subtle, link, disabledInk, onAccent |
+| Text | text, muted, link, disabledInk, onAccent |
 | Action | accent (amber), accentHover, accentPress, accentEdge, focus |
 | Lines | line (decorative), border (cards), fieldBorder (inputs, 3:1) |
 | Status | success, info, warning, and danger, each with ink and bg |
@@ -280,14 +280,12 @@ one is missing. `tokens.icons.ui` names the interface icons by role, for example
 
 ### Contrast
 
-The build checks 1,020 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
+The build checks 1,008 color pairs against WCAG 2.2 AA (4.5:1 for text, 3:1 for borders, bars and focus) and stops
 if one fails. It also stops when a state has no label, no border or shape, or an icon another state of its group
 uses, or a bucket icon that an item or project state uses (a bucket is a place, not a state). `contrast.json`
 lists every pair. The lowest is the light theme's muted text on the selected background, 4.51:1.
 
-The build also stops when `tokens.json` repeats a key in one object (JSON would keep the last one silently), and when a legacy name in `tokens.json` (`typography.legacy`, `spacing.legacy`, `radius.legacy`)
-points at a role or step that does not exist. Those names keep the screens built before the design system working
-on the new scale until console-redesign moves them onto the roles.
+The build also stops when `tokens.json` repeats a key in one object (JSON would keep the last one silently).
 
 ## Rebuild
 

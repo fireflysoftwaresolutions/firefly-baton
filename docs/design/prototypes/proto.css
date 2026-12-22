@@ -171,6 +171,7 @@ button.chip:hover > span{text-decoration:underline;text-underline-offset:2px}
 /* The claim pill is the baton: the mode's fill and border, the mode icon, and the resource as a person names it. */
 .pill{position:relative;display:inline-flex;align-items:center;gap:var(--space-1);height:var(--layout-chip);max-width:100%;min-width:0;padding:0 var(--space-2);border:1px solid transparent;border-radius:var(--radius-pill);background:transparent;font:var(--type-label);white-space:nowrap;cursor:pointer;vertical-align:middle}
 .pill .i{width:14px;height:14px}
+a.pill{text-decoration:none}
 .pill .lbl{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .pill .lbl.key{font:var(--type-code-sm)}
 span.pill{cursor:default}
@@ -578,6 +579,14 @@ dialog.drawer .side{display:flex;position:static;height:auto;border:0;background
 .dlg .actions,.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--space-2)}
 .dlg .warn{display:flex;align-items:flex-start;gap:var(--space-2);padding:var(--space-3);border:1px solid var(--session-stale-edge);border-radius:var(--radius-sm);background:var(--warning-bg);color:var(--warning-ink)}
 .dlg .x-close{position:absolute;top:var(--space-4);right:var(--space-4)}
+/* A create dialog: the template's parts stack like the other fields; plan, milestone and priority share a row. */
+.dlg .ai-parts{display:grid;gap:var(--space-4)}
+.dlg .ai-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:var(--space-4) var(--space-3)}
+.dlg details[hidden]{display:none}
+.dlg details > summary{font:var(--type-label)}
+.dlg details[open] > summary{margin-bottom:var(--space-4)}
+.dlg details > summary .tw{transition:transform var(--motion-fast) var(--motion-easing)}
+.dlg details[open] > summary .tw{transform:rotate(90deg)}
 dialog.wide{max-width:min(760px,calc(100vw - 32px))}
 .counter{justify-self:end;font:var(--type-caption);color:var(--muted)}
 .counter[data-short="true"]{color:var(--warning-ink)}
@@ -596,6 +605,7 @@ dialog.wide{max-width:min(760px,calc(100vw - 32px))}
   dialog:modal{max-width:100vw;width:100vw;max-height:100dvh;height:100dvh;margin:0;border:0;border-radius:0}
   .dlg{padding:var(--space-4)}
   .dlg .actions .btn{flex:1}
+  .dlg .ai-row{grid-template-columns:minmax(0,1fr)}
 }
 
 /* ------------------------------------------------------------ the tree: a source's parts, its claims beside each */
@@ -729,7 +739,7 @@ mark{padding:0;border-radius:var(--radius-xs);background:var(--claim-exclusive-b
 .wcard > footer{justify-content:space-between}
 .wcard > footer .due{display:inline-flex;align-items:center;gap:var(--space-1)}
 .wcard > footer .due .i{width:14px;height:14px}
-.work-list{--cols:minmax(0,2fr) 8.5rem minmax(0,1.6fr) 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr)}
+.work-list{--cols:minmax(0,2fr) 8.5rem minmax(0,1.6fr) 5.5rem 7rem minmax(0,1fr);--cols-phone:minmax(0,1fr)}
 .tabs [aria-current="true"]{color:var(--text);border-bottom-color:var(--text)}
 
 /* ------------------------------------------------------------ plans: Who does what */
@@ -869,6 +879,9 @@ aside .raci-row > span:empty{display:none}
 .devices-list{--cols:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) 6rem;--cols-phone:minmax(0,1fr)}
 .steps-ol{display:grid;gap:var(--space-3);padding-left:var(--space-6);list-style:decimal}
 .steps-ol .cmd{margin-top:var(--space-2)}
+.steps-ol li{text-wrap:pretty}
+.steps-ol + .meta{margin-top:var(--space-4)}
+.sheet-head .context{white-space:normal}
 .data-list{--cols:minmax(0,1.6fr) 7rem 8rem 9rem 8rem;--cols-phone:minmax(0,1fr) auto}
 
 /* ------------------------------------------------------------ types and playbooks */

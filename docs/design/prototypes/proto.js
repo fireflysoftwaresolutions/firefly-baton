@@ -25,16 +25,16 @@
   // The sidebar in three groups, in the order of a working day. The project and organization groups collapse; the
   // group of the current page always opens.
   const nav = [
-    ['now', 'Now', [['board', 'Board', 'radio', 'board.html'], ['mine', 'My work', 'square-kanban', 'work.html?scope=mine'], ['inbox', 'Inbox', 'inbox', 'inbox.html', {ben: 1}[params.get('as') || body.dataset.reader] ?? 5]]],
+    ['now', 'Now', [['board', 'Board', 'radio', 'board.html'], ['mine', 'My work', 'square-kanban', 'work.html?scope=mine'], ['inbox', 'Inbox', 'inbox', 'inbox.html', {ben: 1, tom: 0}[params.get('as') || body.dataset.reader] ?? 6]]],
     ['project', '', [['project', 'Overview', 'folder-kanban', 'project.html'], ['work', 'Work', 'list-checks', 'work.html'], ['plans', 'Plans', 'file-text', 'plans.html'],
       ['claims', 'Claims map', 'folder-tree', 'claims.html'], ['trace', 'Trace', 'waypoints', 'trace.html'], ['lessons', 'Lessons', 'lightbulb', 'lessons.html'], ['policy', 'Policy', 'sliders-horizontal', 'policy.html']]],
     ['org', 'Acme', [['teams', 'Teams', 'users-round', 'teams.html'], ['members', 'Members', 'users', 'members.html'], ['devices', 'Devices and connectors', 'laptop', 'devices.html'],
       ['data', 'Data requests', 'file-lock', 'data-requests.html'], ['definitions', 'Types and playbooks', 'layers', 'definitions.html']]],
   ];
   const here = body.dataset.nav === 'work' && params.get('scope') === 'mine' ? 'mine' : body.dataset.nav;
-  const readers = {lea: ['LP', 'Lea Park'], ana: ['AR', 'Ana Ruiz'], ben: ['BO', 'Ben Okafor'], omar: ['OH', 'Omar Haddad'], ida: ['IN', 'Ida Novak']};
+  const readers = {lea: ['LP', 'Lea Park'], ana: ['AR', 'Ana Ruiz'], ben: ['BO', 'Ben Okafor'], tom: ['TN', 'Tom Nguyen'], omar: ['OH', 'Omar Haddad'], ida: ['IN', 'Ida Novak']};
   const [initials, readerName] = readers[params.get('as') || body.dataset.reader || 'lea'] || readers.lea;
-  const inboxCount = {ben: 1}[params.get('as') || body.dataset.reader] ?? 5;
+  const inboxCount = {ben: 1, tom: 0}[params.get('as') || body.dataset.reader] ?? 6;
   if (params.get('auth') === 'old') root.dataset.auth = 'old';
   const openGroups = JSON.parse(localStorage.getItem('baton-proto-groups') || '{"now":true,"project":true,"org":false}');
   const sideHtml = (id) => nav.map(([gid, group, items]) => {
@@ -57,7 +57,7 @@
       <span class="spacer"></span>
       <button class="iconbtn find-icon" type="button" data-palette aria-label="Search or jump to">${icon('search', 'i i-20')}</button>
       <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Live</span></span>
-      <a class="iconbtn" href="inbox.html" aria-label="Inbox, ${inboxCount} waiting" data-tip="Inbox">${icon('inbox', 'i i-20')}<span class="count" aria-hidden="true">${inboxCount}</span></a>
+      <a class="iconbtn" href="inbox.html" aria-label="Inbox, ${inboxCount ? `${inboxCount} waiting` : 'nothing waiting'}" data-tip="Inbox">${icon('inbox', 'i i-20')}${inboxCount ? `<span class="count" aria-hidden="true">${inboxCount}</span>` : ''}</a>
       <button class="avatar-btn" type="button" aria-haspopup="menu"><span class="avatar" aria-hidden="true">${initials}</span><span class="vh">Person menu, ${readerName}</span></button>`;
   }
   const side = document.querySelector('[data-shell-side]');

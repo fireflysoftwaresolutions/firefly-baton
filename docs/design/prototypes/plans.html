@@ -26,7 +26,6 @@
       <p class="context" data-state="none">EU fee launch has no plans yet</p>
       <p class="context" data-state="loading" role="status">Loading the plans…</p>
     </div>
-    <div class="page-actions"><button class="btn primary" type="button" data-state="full pay none" data-toast="A new plan opens as a draft you own.">New plan</button></div>
   </header>
 
   <section class="card list plans" aria-label="Plans" data-state="full">
@@ -53,10 +52,14 @@
     <div class="row-item"><span class="cell"><span class="trunc">A plan’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Who does what</span></span><span class="cell"><span class="trunc">Dec 20</span></span></div>
   </div></section>
 
+  <!-- No New plan here (D186): a plan is written with an agent and saved in baton; the console reads it, distributes
+       its work and shows who does what. -->
   <section class="empty" data-state="none" aria-labelledby="none-t">
-    <h2 id="none-t">Write the first plan</h2>
-    <p>A plan says what EU fee launch will do and holds its work: each item and step with who does it and who answers for it. Start one here, or ask your agent to write one with devkit.</p>
-    <div class="cmd"><code>baton plan new "EU fee launch plan" --project acme/eu-fee-launch</code><button class="btn quiet" type="button" data-copy="baton plan new &quot;EU fee launch plan&quot; --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    <h2 id="none-t">Write the first plan with your agent</h2>
+    <p>A plan says what EU fee launch will do and holds its work: each item and step with who does it and who answers for it. Write it with your agent, and it saves the plan in baton as a draft you own. Ask it: “Write a plan for EU fee launch with me and save it in baton.”</p>
+    <p>Already wrote one? Save it from your terminal:</p>
+    <div class="cmd"><code>baton plan new "EU fee launch plan" --kind plan --file plan.md --project acme/eu-fee-launch</code><button class="btn quiet" type="button" data-copy="baton plan new &quot;EU fee launch plan&quot; --kind plan --file plan.md --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    <p class="muted">Plans kept in devkit come over with its import, <span class="key">baton import devkit</span>.</p>
   </section>
 </main>
 </div>

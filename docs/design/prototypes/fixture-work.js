@@ -54,5 +54,14 @@ window.WORK = (() => {
     const p = people[who.person], a = agentOf(who);
     return a ? `${p.name} · ${a.name} (${a.where.replace(/^on /, '')})` : p.name;
   };
-  return {people, kinds, items, columns, mark, name, agentOf};
+  // Counts are of what a screen lists (principle 1). Open means started or not yet started: Ready, In progress,
+  // Blocked and In review. Done and Backlog are counted apart, because the board lists Done and hides Backlog.
+  const isOpen = it => ['ready', 'doing', 'blocked', 'review'].includes(it.state);
+  const count = (list = items) => ({
+    open: list.filter(isOpen).length,
+    done: list.filter(it => it.state === 'done').length,
+    backlog: list.filter(it => it.state === 'backlog').length,
+    nobody: list.filter(it => isOpen(it) && !it.who.person).length,
+  });
+  return {people, kinds, items, columns, mark, name, agentOf, isOpen, count};
 })();

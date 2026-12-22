@@ -61,9 +61,10 @@
   </section>
 
   <section class="empty" data-state="none" aria-labelledby="none-t">
-    <h2 id="none-t">Let your agents work through baton</h2>
-    <p>Sign in a machine from its terminal so its coding agents claim and record work for you, or connect Claude so your chats and Cowork do.</p>
-    <div class="cmd"><code>baton login</code><button class="btn quiet" type="button" data-copy="baton login"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+    <h2 id="none-t">Work with your team from Claude</h2>
+    <p>Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.</p>
+    <div class="page-actions"><button class="btn" type="button" data-open="sheet-connect">See the steps</button></div>
+    <p class="muted">For coding agents on a computer, sign in from its terminal with <span class="key">baton login</span>.</p>
   </section>
 </main>
 </div>
@@ -74,7 +75,7 @@
   <div class="sheet-body">
     <section data-state="full connect token-soon token-ended none off off-member everyone"><h3>In Claude</h3>
       <ol class="steps-ol"><li>Open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li><li>Name it baton and paste this address:<div class="cmd"><code>https://baton.acme.example/mcp</code><button class="btn quiet" type="button" data-copy="https://baton.acme.example/mcp" aria-label="Copy the connector address"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span></button></div></li><li>Select <b>Connect</b> and sign in with your Acme account.</li><li>In a chat, ask “what is on the baton board?”</li></ol>
-      <p class="meta">It works in claude.ai, the desktop app, Cowork and your phone, on every plan.</p>
+      <p class="meta">It works in claude.ai, the desktop app, Cowork and on your phone. On Claude’s Free plan you can add one custom connector.</p>
     </section>
     <div class="banner info" role="note" data-state="full connect token-soon token-ended none off off-member everyone"><svg class="i i-20" aria-hidden="true"><use href="#i-info"/></svg><div class="grow"><b>What Claude receives</b><span>What baton shows it: names, the parts people claim, reasons, handoff notes, plans and comments, under your Claude account’s terms. Never the contents of your documents.</span></div></div>
     <section data-state="full connect token-soon token-ended none off off-member everyone"><h3>If signing in through Claude fails</h3><p>Connect with a baton token instead. It lasts 30 days; you paste it into Claude once.</p><div style="margin-top:var(--space-3)"><a class="btn" href="devices.html?state=token-form&amp;open=sheet-connect"><svg class="i" aria-hidden="true"><use href="#i-key-round"/></svg>Use a token instead</a></div></section>

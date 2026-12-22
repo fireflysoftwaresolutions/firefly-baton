@@ -15,14 +15,15 @@
 <header data-shell-top></header>
 <nav data-shell-side></nav>
 <main id="main">
-  <span data-state-label="full|Full"></span><span data-state-label="calm|Nothing waits for you"></span><span data-state-label="loading|Loading"></span><span data-state-label="empty|Empty: no sessions"></span><span data-state-label="filtered|Empty: filters match nothing"></span><span data-state-label="partial|Partial: claims failed"></span><span data-state-label="reconnecting|Reconnecting"></span><span data-state-label="error|Error"></span><span data-state-label="past|A past moment (Dec 20, 17:00)"></span>
+  <span data-state-label="full|Full"></span><span data-state-label="calm|Nothing waits for you"></span><span data-state-label="noagent|Tom, a member with no agent yet (as=tom)"></span><span data-state-label="loading|Loading"></span><span data-state-label="empty|Empty: no sessions"></span><span data-state-label="filtered|Empty: filters match nothing"></span><span data-state-label="partial|Partial: claims failed"></span><span data-state-label="reconnecting|Reconnecting"></span><span data-state-label="error|Error"></span><span data-state-label="past|A past moment (Dec 20, 17:00)"></span><span data-state-label="pay|Payments (software)"></span>
 
   <!-- Page header: a short title, one line of context, the page's controls. The board has no amber button: its
        actions are the Needs you cards, and amber on this page means a holder. -->
   <header class="page-head">
     <div class="titles">
       <h1>Board</h1>
-      <p class="context" data-state="full calm partial">4 people and 5 agent sessions in EU fee launch</p>
+      <p class="context" data-state="full calm partial noagent">4 people and 5 agent sessions in EU fee launch</p>
+      <p class="context" data-state="pay">4 people and 6 agent sessions in Payments</p>
       <p class="context" data-state="reconnecting">Showing what baton knew at <time datetime="2026-12-21T10:41:52+01:00">10:41:52</time>. Reconnecting…</p>
       <p class="context" data-state="loading" role="status">Loading the board…</p>
       <p class="context" data-state="empty">No one is working in EU fee launch right now</p>
@@ -51,10 +52,10 @@
   <!-- Needs you: at most three action cards, each with one action, on the 12-column grid. Their header, body and
        footer rows line up through subgrid, so every action sits on one line. -->
   <section class="region" aria-labelledby="needs-t" data-state="full partial reconnecting" data-action>
-    <div class="region-head"><h2 id="needs-t">Needs you</h2><a class="aside" href="inbox.html">2 more in your inbox</a></div>
+    <div class="region-head"><h2 id="needs-t">Needs you</h2><a class="aside" href="inbox.html">3 more in your inbox</a></div>
     <div class="grid queue">
       <article class="card span-4" aria-labelledby="n1-t">
-        <header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg></span><div class="t"><h3 id="n1-t">Ben waits for 3 Fees by country</h3><p class="meta">Ben Okafor, 1st in line since <time datetime="2026-12-21T10:31:00+01:00">10:31</time></p></div></header>
+        <header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg></span><div class="t"><h3 id="n1-t">Ben waits for 3 Fees by country</h3><p class="meta">Ben Okafor, first in line since <time datetime="2026-12-21T10:31:00+01:00">10:31</time></p></div></header>
         <div class="chips"><button class="pill m-exclusive" type="button" popovertarget="pc-lea-3" aria-label="3 Fees by country, section of EU fee report.docx, exclusive, advisory, held by you, 1 waiting"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></button></div>
         <footer><a class="btn" href="inbox.html?open=sheet-request">Hand it over</a></footer>
       </article>
@@ -64,17 +65,18 @@
         <footer><a class="btn" href="inbox.html?open=sheet-step">Review the step</a></footer>
       </article>
       <article class="card span-4" aria-labelledby="n3-t">
-        <header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg></span><div class="t"><h3 id="n3-t">Include NL in the summary?</h3><p class="meta">Ana Ruiz asks, due tomorrow at <time datetime="2026-12-22T12:00:00+01:00">12:00</time></p></div></header>
-        <p class="clamp-2" dir="auto">“NL fees passed the fact check, but its source is from 2024.”</p>
-        <footer><a class="btn" href="inbox.html?open=sheet-decision">Answer</a></footer>
+        <header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-hand"/></svg></span><div class="t"><h3 id="n3-t">Ana asks to take Source review for FR fees</h3><p class="meta">Ana Ruiz, open until tomorrow at <time datetime="2026-12-22T10:12:00+01:00">10:12</time></p></div></header>
+        <p class="clamp-2" dir="auto">“I have the FR sources open already from the benchmarks.”</p>
+        <footer><a class="btn" href="inbox.html?open=sheet-take">Answer</a></footer>
       </article>
     </div>
   </section>
 
+  <div class="banner info region" role="note" data-state="noagent"><svg class="i i-20" aria-hidden="true"><use href="#i-plug"/></svg><div class="grow"><b>You have no agent in EU fee launch yet</b><span>Connect Claude to see this board and take your part of the work from a chat or Cowork. Nothing to install.</span></div><a class="btn" href="devices.html?state=none&amp;as=tom&amp;open=sheet-connect">Connect Claude</a></div>
   <p class="region muted" data-state="calm">Nothing waits for you. <a href="inbox.html?state=done">See what you answered today</a></p>
 
   <!-- People: one card per person, one row per agent session, the same columns in every card. -->
-  <section class="region sessions" aria-labelledby="people-t" data-state="full calm partial reconnecting past">
+  <section class="region sessions" aria-labelledby="people-t" data-state="full calm partial reconnecting past noagent">
     <div class="region-head"><h2 id="people-t">People</h2></div>
     <div class="row-head" aria-hidden="true"><span></span><span>Agent</span><span>Working in</span><span>Doing</span><span class="end">Last seen</span></div>
     <div class="people" data-rows>
@@ -92,9 +94,9 @@
             <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="trunc"><span class="key">acme-analytics</span> › <span class="key">sales.orders</span></span></span>
             <span class="cell c-doing"><span class="trunc">Recompute EU volumes on v13</span></span>
             <span class="cell c-last"><time datetime="2026-12-21T10:42:01+01:00">now</time></span>
-            <div class="under chips" data-state="full calm reconnecting past">
+            <div class="under chips" data-state="full calm reconnecting past noagent">
               <button class="pill m-exclusive" type="button" popovertarget="pc-ben-orders" aria-label="Dataset sales.orders in acme-analytics, exclusive, advisory, held by Ben Okafor, until 11:41"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">sales.orders</span></button>
-              <button class="pill m-waiting" type="button" popovertarget="pc-ben-wait" aria-label="3 Fees by country, section of EU fee report.docx, Ben Okafor waits, 1st, since 10:31"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">3 Fees by country</span></button>
+              <button class="pill m-waiting" type="button" popovertarget="pc-ben-wait" aria-label="3 Fees by country, section of EU fee report.docx, Ben Okafor waits, first, since 10:31"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">3 Fees by country</span></button>
               <button class="chip mk-input-changed" type="button" popovertarget="pr-ben" aria-label="Input changed since the analysis EU fee volumes"><svg class="i" aria-hidden="true"><use href="#i-database-zap"/></svg><span>Input changed</span></button>
             </div>
             <p class="under muted" data-state="partial" role="status">Claims could not load. <button class="btn quiet" type="button">Retry</button></p>
@@ -105,7 +107,7 @@
       <article class="card list person" aria-labelledby="p-lea">
         <header>
           <span class="avatar" data-status="active" aria-hidden="true">LP</span>
-          <div class="t"><h3 id="p-lea">Lea Park <span class="muted">(you)</span></h3><p class="meta">Payments lead, writing</p></div>
+          <div class="t"><h3 id="p-lea">Lea Park <span class="muted" data-state="full calm partial reconnecting past">(you)</span></h3><p class="meta">Payments lead, writing</p></div>
           <button class="btn quiet icon reveal" type="button" popovertarget="pm-ben" aria-label="More for Lea Park" data-tip="More for Lea Park"><svg class="i" aria-hidden="true"><use href="#i-ellipsis"/></svg></button>
         </header>
         <div class="row-list">
@@ -115,7 +117,7 @@
             <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><span class="trunc">Pricing › EU fee report.docx</span></span>
             <span class="cell c-doing"><span class="trunc">Drafting 3 Fees by country</span></span>
             <span class="cell c-last"><time datetime="2026-12-21T10:41:00+01:00">1 min</time></span>
-            <div class="under chips" data-state="full calm reconnecting past">
+            <div class="under chips" data-state="full calm reconnecting past noagent">
               <button class="pill m-exclusive" type="button" popovertarget="pc-lea-2" aria-label="2 Market size, section of EU fee report.docx, exclusive, advisory, held by you, until 11:41"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">2 Market size</span></button>
               <button class="pill m-exclusive" type="button" popovertarget="pc-lea-3" aria-label="3 Fees by country, section of EU fee report.docx, exclusive, advisory, held by you, 1 waiting"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></button>
             </div>
@@ -137,14 +139,14 @@
             <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><span class="trunc">EU fee benchmarks</span></span>
             <span class="cell c-doing"><span class="trunc">Fact check, step 6 of 8</span></span>
             <span class="cell c-last"><time datetime="2026-12-21T10:42:04+01:00">now</time></span>
-            <div class="under chips" data-state="full calm reconnecting past">
+            <div class="under chips" data-state="full calm reconnecting past noagent">
               <button class="pill m-exclusive" type="button" popovertarget="pc-ana-q" aria-label="Question eu-fees-de, exclusive, held by Ana Ruiz, until 11:30"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">question:eu-fees-de</span></button>
               <button class="pill m-intent" type="button" popovertarget="pc-ana-t" aria-label="Topic interchange-caps, intent, Ana Ruiz, until 12:00"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl key">topic:interchange-caps</span></button>
               <button class="chip" type="button" popovertarget="pr-ana" aria-label="3 findings, 2 need a recheck"><svg class="i" aria-hidden="true"><use href="#i-text-quote"/></svg><span>3 findings</span></button>
             </div>
             <p class="under muted" data-state="partial">Claims could not load. <button class="btn quiet" type="button">Retry</button></p>
           </div>
-          <div class="row-item" data-person="Ana Ruiz" data-agent="Claude Code on ana-mbp" data-state-word="Idle" data-place="Pricing share › drafts/" data-doing="No activity for 18 min" data-caps="Can do code, writing and review · runs on Claude Code" data-state="full calm partial reconnecting">
+          <div class="row-item" data-person="Ana Ruiz" data-agent="Claude Code on ana-mbp" data-state-word="Idle" data-place="Pricing share › drafts/" data-doing="No activity for 18 min" data-caps="Can do code, writing and review · runs on Claude Code" data-state="full calm partial reconnecting noagent">
             <span class="cell c-mark"><span class="mark idle" role="img" aria-label="Idle"></span></span>
             <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Claude Code, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Claude Code <span class="muted">on ana-mbp</span></button></span>
             <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg><span class="trunc">Pricing share › <span class="key">drafts/</span></span></span>
@@ -167,7 +169,7 @@
             <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/fee-engine</span> › <span class="key">feat/eu-fee-caps</span></span></span>
             <span class="cell c-doing warn-text"><svg class="i" aria-hidden="true" style="color:inherit"><use href="#i-unplug"/></svg><span class="trunc">No heartbeat for 9 min; its claim lapses at 10:43</span></span>
             <span class="cell c-last"><time datetime="2026-12-21T10:33:00+01:00">10:33</time></span>
-            <div class="under chips" data-state="full calm reconnecting past">
+            <div class="under chips" data-state="full calm reconnecting past noagent">
               <button class="pill m-exclusive" type="button" popovertarget="pc-cara" aria-label="src/fees/caps/** in acme/fee-engine, exclusive, held by Cara Lind, lapses in 1 min"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/fees/caps/**</span></button>
             </div>
             <p class="under muted" data-state="partial">Claims could not load. <button class="btn quiet" type="button">Retry</button></p>
@@ -177,6 +179,95 @@
     </div>
   </section>
 
+  <!-- Payments, the software project: the same parts in the same order, with repositories and paths. -->
+  <section class="region" aria-labelledby="pay-needs-t" data-state="pay" data-action>
+    <div class="region-head"><h2 id="pay-needs-t">Needs you</h2><a class="aside" href="inbox.html">5 more in your inbox</a></div>
+    <div class="grid queue">
+      <article class="card span-4" aria-labelledby="pn1-t">
+        <header><span class="kind conflict-tile"><svg class="i" aria-hidden="true"><use href="#i-triangle-alert"/></svg></span><div class="t"><h3 id="pn1-t">Ben holds a file your agent asked for</h3><p class="meta">Your Claude Code on lea-mbp asked at <time datetime="2026-12-21T10:40:00+01:00">10:40</time></p></div></header>
+        <div class="chips"><a class="pill m-exclusive" href="claims.html" aria-label="src/**/*.sql in acme/payments, exclusive, held by Ben Okafor, until 11:10"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/**/*.sql</span></a></div>
+        <footer><a class="btn" href="inbox.html?open=sheet-request">Ask Ben to hand it over</a></footer>
+      </article>
+      <article class="card span-4" aria-labelledby="pn2-t">
+        <header><span class="kind asks"><svg class="i" aria-hidden="true"><use href="#i-send"/></svg></span><div class="t"><h3 id="pn2-t">Handoff from Ana Ruiz: Refunds API</h3><p class="meta">Ana Ruiz · Claude Code, ends at <time datetime="2026-12-22T02:00:00+01:00">02:00</time></p></div></header>
+        <div class="chips"><a class="pill m-exclusive" href="claims.html" aria-label="src/api/** in acme/payments, exclusive, in a handoff to you until 02:00"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/api/**</span></a><a class="pill m-intent" href="claims.html" aria-label="docs/refunds.md in acme/payments, intent, in a handoff to you until 02:00"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl key">docs/refunds.md</span></a></div>
+        <footer><a class="btn" href="inbox.html?open=sheet-handoff">Open the handoff</a></footer>
+      </article>
+    </div>
+  </section>
+  <section class="region sessions" aria-labelledby="pay-people-t" data-state="pay">
+    <div class="region-head"><h2 id="pay-people-t">People</h2></div>
+    <div class="row-head" aria-hidden="true"><span></span><span>Agent</span><span>Working in</span><span>Doing</span><span class="end">Last seen</span></div>
+    <div class="people" data-rows>
+      <article class="card list person" aria-labelledby="pp-ben">
+        <header><span class="avatar" data-status="active" aria-hidden="true">BO</span><div class="t"><h3 id="pp-ben">Ben Okafor</h3><p class="meta">Payments team, data analysis</p></div></header>
+        <div class="row-list">
+          <div class="row-item" data-person="Ben Okafor" data-agent="Codex on ben-xps" data-state-word="Active" data-place="acme/payments › feat/fees" data-doing="Waits for src/api/users.py, first in line" data-caps="Can do data, code and review · runs on Codex CLI">
+            <span class="cell c-mark"><span class="mark active" role="img" aria-label="Active"></span></span>
+            <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Codex, working for Ben Okafor"><span class="avatar sm" aria-hidden="true">BO</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Codex <span class="muted">on ben-xps</span></button></span>
+            <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/payments</span> › <span class="key">feat/fees</span></span></span>
+            <span class="cell c-doing"><span class="trunc">Waits for <span class="key">src/api/users.py</span>, first</span></span>
+            <span class="cell c-last"><time datetime="2026-12-21T10:42:01+01:00">now</time></span>
+            <div class="under chips"><a class="pill m-waiting" href="claims.html" aria-label="src/api/users.py in acme/payments, Ben Okafor waits, first, since 10:20"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl key">src/api/users.py</span></a><a class="pill m-exclusive" href="claims.html" aria-label="src/**/*.sql in acme/payments, exclusive, held by Ben Okafor, until 11:10"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/**/*.sql</span></a><a class="pill m-shared" href="claims.html" aria-label="docs/architecture.md in acme/payments, shared, 2 holders, until 11:05"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span class="lbl key">docs/architecture.md</span></a></div>
+          </div>
+        </div>
+      </article>
+      <article class="card list person" aria-labelledby="pp-lea">
+        <header><span class="avatar" data-status="active" aria-hidden="true">LP</span><div class="t"><h3 id="pp-lea">Lea Park <span class="muted">(you)</span></h3><p class="meta">Payments lead, writing</p></div></header>
+        <div class="row-list">
+          <div class="row-item" data-person="Lea Park" data-agent="Claude Code on lea-mbp" data-state-word="Active" data-place="acme/payments › feat/export-paging" data-doing="Page the ledger export, step 2 of 4" data-caps="Can do code and review · runs on Claude Code">
+            <span class="cell c-mark"><span class="mark active" role="img" aria-label="Active"></span></span>
+            <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Claude Code, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Claude Code <span class="muted">on lea-mbp</span></button></span>
+            <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/payments</span> › <span class="key">feat/export-paging</span></span></span>
+            <span class="cell c-doing"><span class="trunc">Page the ledger export, step 2 of 4</span></span>
+            <span class="cell c-last"><time datetime="2026-12-21T10:42:03+01:00">now</time></span>
+            <div class="under chips"><a class="pill m-exclusive" href="claims.html" aria-label="src/ledger/export.py in acme/payments, exclusive, held by you, until 10:55"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/ledger/export.py</span></a></div>
+          </div>
+          <div class="row-item" data-person="Lea Park" data-agent="Claude (connector)" data-state-word="Active" data-place="acme/payments › docs/architecture.md" data-doing="Reviewing the refunds plan" data-caps="Can do research, review and writing · runs on claude.ai and Claude Desktop">
+            <span class="cell c-mark"><span class="mark active" role="img" aria-label="Active"></span></span>
+            <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Claude, working for Lea Park"><span class="avatar sm" aria-hidden="true">LP</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Claude <span class="muted">connector</span></button></span>
+            <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/payments</span> › <span class="key">docs/architecture.md</span></span></span>
+            <span class="cell c-doing"><span class="trunc">Reviewing the refunds plan</span></span>
+            <span class="cell c-last"><time datetime="2026-12-21T10:40:00+01:00">2 min</time></span>
+            <div class="under chips"><a class="pill m-shared" href="claims.html" aria-label="docs/architecture.md in acme/payments, shared, 2 holders, until 11:05"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg><span class="lbl key">docs/architecture.md</span></a></div>
+          </div>
+        </div>
+      </article>
+      <article class="card list person" aria-labelledby="pp-ana">
+        <header><span class="avatar" data-status="active" aria-hidden="true">AR</span><div class="t"><h3 id="pp-ana">Ana Ruiz</h3><p class="meta">Payments team, research</p></div></header>
+        <div class="row-list">
+          <div class="row-item" data-person="Ana Ruiz" data-agent="Claude Code on ana-mbp" data-state-word="Active" data-place="acme/payments › feat/refunds" data-doing="Write tests, step 3 of 5" data-caps="Can do code, writing and review · runs on Claude Code">
+            <span class="cell c-mark"><span class="mark active" role="img" aria-label="Active"></span></span>
+            <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Claude Code, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Claude Code <span class="muted">on ana-mbp</span></button></span>
+            <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/payments</span> › <span class="key">feat/refunds</span></span></span>
+            <span class="cell c-doing"><span class="trunc">Write tests, step 3 of 5</span></span>
+            <span class="cell c-last"><time datetime="2026-12-21T10:42:04+01:00">now</time></span>
+            <div class="under chips"><a class="pill m-exclusive" href="claims.html" aria-label="src/api/** in acme/payments, exclusive, held by Ana Ruiz, in a handoff to you until 02:00, 1 waiting"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/api/**</span></a><a class="pill m-intent" href="claims.html" aria-label="docs/refunds.md in acme/payments, intent, in a handoff to you until 02:00"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl key">docs/refunds.md</span></a></div>
+          </div>
+          <div class="row-item" data-person="Ana Ruiz" data-agent="Codex on ana-mbp" data-state-word="Idle" data-place="acme/payments › feat/refunds" data-doing="No activity for 18 min" data-caps="Can do code and review · runs on Codex CLI">
+            <span class="cell c-mark"><span class="mark idle" role="img" aria-label="Idle"></span></span>
+            <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Codex, working for Ana Ruiz"><span class="avatar sm" aria-hidden="true">AR</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Codex <span class="muted">on ana-mbp</span></button></span>
+            <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/payments</span> › <span class="key">feat/refunds</span></span></span>
+            <span class="cell c-doing quiet"><span class="trunc">No activity for 18 min, holds nothing</span></span>
+            <span class="cell c-last"><time datetime="2026-12-21T10:24:00+01:00">10:24</time></span>
+          </div>
+        </div>
+      </article>
+      <article class="card list person" aria-labelledby="pp-cara">
+        <header><span class="avatar" data-status="stale" aria-hidden="true">CL</span><div class="t"><h3 id="pp-cara">Cara Lind</h3><p class="meta">Ledger team, software</p></div></header>
+        <div class="row-list">
+          <div class="row-item" data-person="Cara Lind" data-agent="Claude Code on the web (cloud)" data-state-word="Stale" data-place="acme/payments › fix/ledger-rounding" data-doing="No heartbeat for 9 min; its claim lapses at 10:43" data-caps="Can do code · runs on Claude Code on the web">
+            <span class="cell c-mark"><span class="mark stale" role="img" aria-label="Stale"></span></span>
+            <span class="cell c-agent"><span class="agent-mark" role="img" aria-label="Claude Code, working for Cara Lind"><span class="avatar sm" aria-hidden="true">CL</span><svg class="badge" aria-hidden="true"><use href="#i-bot"/></svg></span><button class="row-link" type="button" data-open="sheet-session">Claude Code <span class="muted">on the web</span></button></span>
+            <span class="cell c-place"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="trunc"><span class="key">acme/payments</span> › <span class="key">fix/ledger-rounding</span></span></span>
+            <span class="cell c-doing warn-text"><svg class="i" aria-hidden="true" style="color:inherit"><use href="#i-unplug"/></svg><span class="trunc">No heartbeat for 9 min; its claim lapses at 10:43</span></span>
+            <span class="cell c-last"><time datetime="2026-12-21T10:33:00+01:00">10:33</time></span>
+            <div class="under chips"><a class="pill m-exclusive" href="claims.html" aria-label="src/ledger/rounding.py in acme/payments, exclusive, held by Cara Lind, lapses in 1 min"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/ledger/rounding.py</span></a></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </section>
   <!-- Loading: the real parts at their real size, in the skeleton look, so nothing moves when the data arrives. -->
   <div data-state="loading">
     <section class="region skeleton" aria-busy="true" inert aria-hidden="true">
@@ -225,7 +316,7 @@
     <dt>Claim</dt><dd><span class="chip c-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Exclusive</span></span> advisory</dd>
     <dt>Held by</dt><dd>You, with Claude Cowork</dd>
     <dt>Until</dt><dd><time datetime="2026-12-21T11:41:00+01:00">11:41</time> (in 59 min), 60 min after its last call</dd>
-    <dt>Waiting</dt><dd>Ben Okafor, 1st, since 10:31</dd>
+    <dt>Waiting</dt><dd>Ben Okafor, first, since 10:31</dd>
   </dl>
   <p class="meta">Advisory: baton keeps agents that ask from colliding; an edit made in Word is not stopped.</p>
   <footer><a class="btn" href="claims.html">Open in the claims map</a></footer>
@@ -242,7 +333,7 @@
 </div>
 <div id="pc-ben-wait" class="pop" popover role="dialog" aria-labelledby="pc-ben-wait-t">
   <header><svg class="i i-20" aria-hidden="true"><use href="#i-file-type"/></svg><div class="t"><h3 id="pc-ben-wait-t">3 Fees by country</h3><p class="meta">Section of EU fee report.docx</p></div></header>
-  <dl class="facts"><dt>Request</dt><dd><span class="chip c-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span>Waiting</span></span> 1st in line</dd><dt>Since</dt><dd>10:31 (11 min ago)</dd><dt>Held by</dt><dd>Lea Park, until 11:41</dd><dt>Why</dt><dd>“Paste the EU volumes table into the fees section.”</dd></dl>
+  <dl class="facts"><dt>Request</dt><dd><span class="chip c-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span>Waiting</span></span> first in line</dd><dt>Since</dt><dd>10:31 (11 min ago)</dd><dt>Held by</dt><dd>Lea Park, until 11:41</dd><dt>Why</dt><dd>“Paste the EU volumes table into the fees section.”</dd></dl>
   <footer><a class="btn" href="claims.html">Open in the claims map</a></footer>
 </div>
 <div id="pc-ana-q" class="pop" popover role="dialog" aria-labelledby="pc-ana-q-t">

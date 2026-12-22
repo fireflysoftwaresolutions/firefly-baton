@@ -23,22 +23,22 @@
     <div class="titles">
       <h1 data-state="full by-plan by-none filtered nomatch loading empty error archived past">Work</h1>
       <h1 data-state="mine">My work</h1>
-      <p class="context" data-state="full by-plan by-none">13 open items in EU fee launch, 2 with nobody on them</p>
-      <p class="context" data-state="mine">2 open items for you and Claude Cowork in EU fee launch, and 1 done</p>
-      <p class="context" data-state="filtered">4 of 13 open items, in the milestone Public launch</p>
+      <p class="context" data-state="full by-plan by-none" data-count="board">11 open items and 2 done in EU fee launch; 2 have nobody on them</p>
+      <p class="context" data-state="mine" data-count="mine">2 open items for you and Claude Cowork in EU fee launch, and 1 done</p>
+      <p class="context" data-state="filtered" data-count="filtered">3 of 11 open items, in the milestone Public launch</p>
       <p class="context" data-state="nomatch">No open item matches these filters</p>
       <p class="context" data-state="loading" role="status">Loading the work board…</p>
       <p class="context" data-state="empty">EU fee launch has no work items yet</p>
       <p class="context" data-state="error">The work board could not load</p>
       <p class="context" data-state="archived">EU fee launch is archived: its board is read-only</p>
-      <p class="context" data-state="past">At Dec 20, 17:00: 11 open items in EU fee launch</p>
+      <p class="context" data-state="past" data-count="past">At Dec 20, 17:00: 11 open items and 2 done in EU fee launch</p>
     </div>
     <div class="page-actions">
       <span data-time-control></span>
       <nav class="seg" aria-label="View"><a href="work.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-square-kanban"/></svg><span class="btn-text">Board</span></a><a href="items.html"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span class="btn-text">List</span></a></nav>
       <button class="btn" type="button" popovertarget="pop-view"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="btn-text" data-group-label>Group: Person</span></button>
       <button class="btn" type="button" popovertarget="pop-filter"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg><span class="btn-text">Filter</span><span class="count" data-state="filtered nomatch" aria-label="1 filter on">1</span></button>
-      <button class="btn primary" type="button" data-action data-state="full by-plan by-none mine filtered nomatch empty" data-toast="The new work item opens in its own page in the console.">Add work item</button>
+      <button class="btn primary" type="button" data-action data-state="full by-plan by-none mine filtered nomatch empty" data-open="dlg-item">Add work item</button>
     </div>
   </header>
 
@@ -71,8 +71,9 @@
 
   <section class="empty" data-state="empty" aria-labelledby="empty-t">
     <h2 id="empty-t">Add the first piece of work</h2>
-    <p>A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one here, ask an agent to add them from a plan, or bring a devkit project’s items with <code>baton import</code>.</p>
-    <div class="page-actions"><button class="btn" type="button" data-toast="Plans open in Plans.">Start from a plan</button><button class="btn quiet" type="button" data-copy="baton import ~/Development/.handoff --project acme/eu-fee-launch"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy</span> the import command</button></div>
+    <p>A work item is anything someone does in EU fee launch: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.</p>
+    <div class="page-actions"><a class="btn" href="plans.html">Open the plans</a></div>
+    <p class="muted">Work kept in devkit comes over with its import, <span class="key">baton import devkit</span>.</p>
   </section>
   <section class="empty" data-state="nomatch" aria-labelledby="nomatch-t">
     <h2 id="nomatch-t">Raj Mehta has no blocked work</h2>
@@ -147,6 +148,8 @@
 (() => {
   const W = window.WORK, P = W.people;
   const params = new URLSearchParams(location.search);
+  // My work is the reader's: Lea by default, another person with as= (as=ana for Ana Ruiz).
+  const reader = W.people[params.get('as')] ? params.get('as') : 'lea';
   const cols = W.columns.filter(([k]) => k !== 'backlog');
   const icon = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
   const stateChip = {backlog: ['t-backlog', 'circle-dashed', 'Backlog'], ready: ['t-ready', 'circle', 'Ready'], doing: ['t-in-progress', 'circle-play', 'In progress'], blocked: ['t-blocked', 'octagon-alert', 'Blocked'], review: ['t-in-review', 'scan-eye', 'In review'], done: ['t-done', 'circle-check', 'Done']};
@@ -179,7 +182,7 @@
     if (state === 'by-plan') return [['plan', 'EU fee launch plan', '<span class="kind-tile">' + icon('file-text') + '</span>', open.filter(i => i.milestone === 'Pricing proposal')], ['noplan', 'In no plan', '<span class="kind-tile">' + icon('file-text') + '</span>', open.filter(i => i.milestone !== 'Pricing proposal')]];
     let items = open;
     if (state === 'filtered') items = open.filter(i => i.milestone === 'Public launch');
-    if (state === 'mine') items = open.filter(i => i.who.person === 'lea');
+    if (state === 'mine') items = open.filter(i => i.who.person === reader);
     const lanes = [];
     const none = items.filter(i => !i.who.person && !i.who.team);
     if (state !== 'mine' && (none.length || state === 'full')) lanes.push(['none', 'Nobody yet', '<span class="nobody" aria-hidden="true"></span>', none]);
@@ -187,7 +190,7 @@
     if (state !== 'mine' && team.length) lanes.push(['payments', 'Payments team', '<span class="team-mark" aria-hidden="true">PA</span>', team, 'The first member to take it holds it']);
     for (const [k, p] of Object.entries(P).sort((a, b) => a[1].name.localeCompare(b[1].name))) {
       const mine = items.filter(i => i.who.person === k);
-      if (state === 'mine' && k !== 'lea') continue;
+      if (state === 'mine' && k !== reader) continue;
       if (!mine.length && state !== 'full') continue;
       lanes.push([k, p.name + (p.you ? ' (you)' : ''), `<span class="avatar sm" aria-hidden="true">${p.ini}</span>`, mine, p.away ? `away until ${p.away}` : '']);
     }
@@ -211,6 +214,18 @@
     window.batonProto?.refreshBoards();
     document.querySelector('[data-group-label]').textContent = {full: 'Group: Person', 'by-plan': 'Group: Plan', 'by-none': 'Group: None', mine: 'Group: None'}[state] || 'Group: Person';
   }
+  // The context lines count what the board lists, from the same fixture.
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const c = W.count(), pub = W.count(W.items.filter(i => i.milestone === 'Public launch')), mine = W.count(W.items.filter(i => i.who.person === reader));
+  const lines = {
+    board: `${plural(c.open, 'open item', 'open items')} and ${c.done} done in EU fee launch; ${c.nobody} ${c.nobody === 1 ? 'has nobody on it' : 'have nobody on them'}`,
+    filtered: `${pub.open} of ${plural(c.open, 'open item', 'open items')}, in the milestone Public launch`,
+    past: `At Dec 20, 17:00: ${plural(c.open, 'open item', 'open items')} and ${c.done} done in EU fee launch`,
+    mine: `${plural(mine.open, 'open item', 'open items')} for you and ${P[reader].agents.map(a => a.name).join(' and ')} in EU fee launch, and ${mine.done} done`,
+  };
+  for (const el of document.querySelectorAll('[data-count]')) el.textContent = lines[el.dataset.count];
+  const note = document.querySelector('[data-hidden-note]');
+  if (note) note.textContent = `Backlog and Canceled are hidden: ${plural(c.backlog, 'item', 'items')} in the backlog.`;
   window.batonWorkRender = render;
   const first = params.get('scope') === 'mine' ? 'mine' : (params.get('state') || (params.get('as_of') ? 'past' : 'full'));
   render(first);
@@ -278,6 +293,7 @@
   new MutationObserver(() => render(document.body.dataset.current)).observe(document.body, {attributes: true, attributeFilter: ['data-current']});
 })();
 </script>
+<script src="add-item.js"></script>
 <script src="proto.js"></script>
 <script>
 // My work opens in its own state; a card's sheet can open on load (captures).

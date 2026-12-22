@@ -41,10 +41,11 @@
   <section class="card list region team-projects" aria-labelledby="tp-t" data-state="full member">
     <header><div class="t"><h2 class="title" id="tp-t">Projects</h2><p class="meta">Members are contributors in these, and leads are maintainers</p></div></header>
     <div class="row-list lined" data-rows>
-      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html">EU fee launch</a></span><span class="cell quiet"><span class="trunc">Active, next milestone Jan 15</span></span><span class="cell end"><span class="trunc">13 open items</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html">EU fee launch</a></span><span class="cell quiet"><span class="trunc">Active, next milestone Jan 15</span></span><span class="cell end"><span class="trunc">11 open items</span></span></div>
       <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html?state=pay">Payments</a></span><span class="cell quiet"><span class="trunc">Active, next milestone Jan 30</span></span><span class="cell end"><span class="trunc">17 open items</span></span></div>
       <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-kanban"/></svg><a class="row-link" href="project.html?state=archived">Fee pricing study 2025</a></span><span class="cell quiet"><span class="trunc">Archived</span></span><span class="cell end"><span class="trunc">Read-only</span></span></div>
     </div>
+    <footer data-state="full"><button class="btn" type="button" data-open="dlg-project"><svg class="i" aria-hidden="true"><use href="#i-folder-plus"/></svg>New project</button></footer>
   </section>
 
   <section class="card list team-list skeleton" aria-busy="true" inert aria-hidden="true" data-state="loading">
@@ -112,6 +113,26 @@
   <div class="sheet-foot"><button class="btn" type="button" data-close data-toast="Saved. You take on 5 at once.">Save</button></div>
 </dialog>
 
+<!-- New project (D186): a team's leads and the admins. The work's sources come next, on the project's Sources page,
+     so the form asks nothing about repositories. -->
+<dialog id="dlg-project" aria-labelledby="np-t">
+  <form class="dlg" method="dialog" data-validate>
+    <h1 id="np-t">New project for the Payments team</h1>
+    <label class="field">Name<input type="text" id="np-name" data-min="1" data-max="200" value="Fee pricing study 2026"></label>
+    <label class="field">Key<input type="text" id="np-key" data-min="5" data-max="200" value="acme/fee-pricing-study-2026" spellcheck="false" autocapitalize="off"><span class="hint">In its links and commands, such as <span class="key">baton board --project acme/fee-pricing-study-2026</span>. It cannot change later.</span></label>
+    <fieldset class="choice"><legend>Who sees it</legend>
+      <label class="opt"><input type="radio" name="np-vis" checked><span>Everyone in Acme</span><span class="explain">Anyone in the organization reads it; the Payments team works in it</span></label>
+      <label class="opt"><input type="radio" name="np-vis"><span>Only the Payments team</span><span class="explain">Nobody else sees its board, its work or its claims</span></label>
+    </fieldset>
+    <div class="ai-row">
+      <label class="field">Time zone<select><option>Europe/Madrid (Acme’s)</option><option>Europe/Berlin</option><option>America/New_York</option><option>UTC</option></select></label>
+      <label class="field">New work items are<select><option>Task</option><option>Research</option><option>Document</option><option>Analysis</option><option>Data</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox">New plans start open to take: anyone here takes their unassigned work at once</label>
+    <p class="hint">You and the other leads of the Payments team are its maintainers, and its members are contributors. Add its sources next: a document library, a dataset, a folder or a repository.</p>
+    <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="go" data-requires="np-name np-key" data-toast="Created Fee pricing study 2026. Add its sources next, on its Sources page.">Create project</button></div>
+  </form>
+</dialog>
 <dialog id="dlg-add" aria-labelledby="ad-t">
   <form class="dlg" method="dialog" data-validate>
     <h1 id="ad-t">Add a member to the Payments team</h1>
@@ -156,6 +177,15 @@ document.addEventListener('click', e => {
   const d = document.getElementById('sheet-me'); d.returnFocusTo = b;
   if (matchMedia('(max-width: 1099px)').matches) d.showModal(); else { d.show(); document.body.classList.add('sheet-open'); d.addEventListener('close', () => document.body.classList.remove('sheet-open'), {once: true}); }
 }, true);
+</script>
+<script>
+// The key follows the name until the lead edits the key.
+(() => {
+  const name = document.getElementById('np-name'), key = document.getElementById('np-key');
+  let edited = false;
+  key.addEventListener('input', () => { edited = true; });
+  name.addEventListener('input', () => { if (!edited) key.value = 'acme/' + name.value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); });
+})();
 </script>
 <script src="proto.js"></script>
 </body>

@@ -1,19 +1,11 @@
 {
   "standard": "WCAG 2.2 AA",
   "tokensVersion": "0.3.0",
-  "checked": 1020,
+  "checked": 1008,
   "lowest": [
     {
       "theme": "light",
       "what": "muted on selected",
-      "fg": "#62645b",
-      "bg": "#e3dfd4",
-      "ratio": 4.51,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on selected",
       "fg": "#62645b",
       "bg": "#e3dfd4",
       "ratio": 4.51,
@@ -36,14 +28,6 @@
       "min": 4.5
     },
     {
-      "theme": "dark",
-      "what": "subtle on selected",
-      "fg": "#9d9c97",
-      "bg": "#2f302b",
-      "ratio": 4.84,
-      "min": 4.5
-    },
-    {
       "theme": "light",
       "what": "muted on sunken",
       "fg": "#62645b",
@@ -61,11 +45,27 @@
     },
     {
       "theme": "light",
-      "what": "subtle on sunken",
-      "fg": "#62645b",
-      "bg": "#ebe8e0",
+      "what": "claims.shared onSolid on solid",
+      "fg": "#ffffff",
+      "bg": "#557587",
       "ratio": 4.91,
       "min": 4.5
+    },
+    {
+      "theme": "light",
+      "what": "claims.intent edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
+    },
+    {
+      "theme": "light",
+      "what": "claims.expired edge on canvas",
+      "fg": "#858580",
+      "bg": "#f3f1eb",
+      "ratio": 3.28,
+      "min": 3
     }
   ],
   "pairs": [
@@ -160,54 +160,6 @@
     {
       "theme": "light",
       "what": "muted on selected",
-      "fg": "#62645b",
-      "bg": "#e3dfd4",
-      "ratio": 4.51,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on canvas",
-      "fg": "#62645b",
-      "bg": "#f3f1eb",
-      "ratio": 5.32,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on surface",
-      "fg": "#62645b",
-      "bg": "#ffffff",
-      "ratio": 6.01,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on raised",
-      "fg": "#62645b",
-      "bg": "#ffffff",
-      "ratio": 6.01,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on sunken",
-      "fg": "#62645b",
-      "bg": "#ebe8e0",
-      "ratio": 4.91,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on hover",
-      "fg": "#62645b",
-      "bg": "#ebe8e0",
-      "ratio": 4.91,
-      "min": 4.5
-    },
-    {
-      "theme": "light",
-      "what": "subtle on selected",
       "fg": "#62645b",
       "bg": "#e3dfd4",
       "ratio": 4.51,
@@ -4203,54 +4155,6 @@
       "fg": "#bfb8ab",
       "bg": "#2f302b",
       "ratio": 6.75,
-      "min": 4.5
-    },
-    {
-      "theme": "dark",
-      "what": "subtle on canvas",
-      "fg": "#9d9c97",
-      "bg": "#10110f",
-      "ratio": 6.88,
-      "min": 4.5
-    },
-    {
-      "theme": "dark",
-      "what": "subtle on surface",
-      "fg": "#9d9c97",
-      "bg": "#1a1b17",
-      "ratio": 6.29,
-      "min": 4.5
-    },
-    {
-      "theme": "dark",
-      "what": "subtle on raised",
-      "fg": "#9d9c97",
-      "bg": "#1f201c",
-      "ratio": 5.96,
-      "min": 4.5
-    },
-    {
-      "theme": "dark",
-      "what": "subtle on sunken",
-      "fg": "#9d9c97",
-      "bg": "#131412",
-      "ratio": 6.72,
-      "min": 4.5
-    },
-    {
-      "theme": "dark",
-      "what": "subtle on hover",
-      "fg": "#9d9c97",
-      "bg": "#272725",
-      "ratio": 5.44,
-      "min": 4.5
-    },
-    {
-      "theme": "dark",
-      "what": "subtle on selected",
-      "fg": "#9d9c97",
-      "bg": "#2f302b",
-      "ratio": 4.84,
       "min": 4.5
     },
     {

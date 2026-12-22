@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "sha256": "d55b9a594ba70a8578c49c7aa5eba3afc08e948cca6d680d2326333fc856c0c2",
-      "bytes": 19950
+      "sha256": "13bb39ab62fc1902e5dbea7249fdeeec8d7d4fd4e2f172a653ea7b74de212373",
+      "bytes": 19664
     },
     {
       "path": "contrast.json",
-      "sha256": "38abd629733e19903b18cfedb0f8198105f0036f04f775eb96bab1dce1a5f286",
-      "bytes": 171214
+      "sha256": "7c459b0e81dfe3439fa2998df957c8f5343e5835aca8c3f91d2b2afff8129366",
+      "bytes": 169388
     },
     {
       "path": "exports/baton-symbol-color-128.png",
@@ -930,8 +930,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "bbb70c098ad601a39cc82a5c87481e111b9f9b161afbc7405135850cbeda0321",
-      "bytes": 166413
+      "sha256": "ab1b86eea5c6196a9716f8e99bbd35dd28a21a4118b320ad3d8c97e4ccaf329c",
+      "bytes": 166367
     },
     {
       "path": "logos/baton-symbol-color.svg",
@@ -1050,13 +1050,13 @@
     },
     {
       "path": "tokens.css",
-      "sha256": "58c6e2a5cfd095785e77e5d589c1231241d4f84dd127920a3942c00d68c20a04",
-      "bytes": 28835
+      "sha256": "123eca8da290d8dcc7eb4580b55b9f283300b63df025b05edc3009f7cd6cc89a",
+      "bytes": 28464
     },
     {
       "path": "tokens.json",
-      "sha256": "aec9971eeddd976e23456fbfebd308df1e2ff9019b66dc4bb3cb8b7411a964a5",
-      "bytes": 40374
+      "sha256": "6f70f77ebb7da92663a2824b646fee53b87f0de6cfc990c045a5a29ea5280181",
+      "bytes": 39793
     },
     {
       "path": "tools/.gitignore",
@@ -1065,8 +1065,8 @@
     },
     {
       "path": "tools/build.mjs",
-      "sha256": "f92e854f91e246fe24eb0ca8074d78bdda01c8bf2008ef089ee220d21a430252",
-      "bytes": 42822
+      "sha256": "33925275dbb8eeae8412270be4ab51473544f83748002bb5da2802b9e44e2128",
+      "bytes": 41759
     },
     {
       "path": "tools/package-lock.json",

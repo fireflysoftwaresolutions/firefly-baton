@@ -162,8 +162,7 @@ Paper and charcoal neutrals carry the page; state hues come only with a label, a
 - **Sunken** (#ebe8e0, #131412): the sidebar, work board lanes, inline key blocks.
 - **Selected** (#e3dfd4, #2f302b): the current navigation item and a chosen row, with a semibold label. Neutral, so
   amber keeps one meaning.
-- **Text** (#272820, #f3f1eb) and **Muted** (#62645b, #bfb8ab): the only two text colors. `--subtle` stays in the
-  tokens only for the built console until it moves to `--muted`; no prototype uses it.
+- **Text** (#272820, #f3f1eb) and **Muted** (#62645b, #bfb8ab): the only two text colors.
 - **Line** (#d8d4ca, #2e2f2a): card edges and dividers. **Field border** (#7a7b74, #767672): buttons and fields, 3:1.
 
 ### Primary
@@ -185,7 +184,7 @@ person scanning a board finds who holds what by finding amber.
 session's state is a filled dot, a ring or a dashed ring.
 
 State colors are not repeated in the front matter: use them by role name from `tokens.states` (`--claim-exclusive-solid`,
-`--request-open-edge`, `--mark-source-changed-ink`). The brand build checks 1,020 color pairs against WCAG 2.2 AA (4.5:1 text, 3:1 borders and focus) and stops on a
+`--request-open-edge`, `--mark-source-changed-ink`). The brand build checks 1,008 color pairs against WCAG 2.2 AA (4.5:1 text, 3:1 borders and focus) and stops on a
 failure. The lowest pair is muted text on the selected background, 4.51:1.
 
 ## Typography
@@ -424,8 +423,8 @@ For any kind of work: research items, document sections, analyses and software, 
 
 - **Columns** are the item states in their order (Backlog, Ready, In progress, Blocked, In review, Done, Canceled),
   each head with the state's name and its count. The board opens on Ready to Done; Backlog and Canceled are hidden,
-  said in a line above the board ("Backlog and Canceled are hidden: 1 item in the backlog.") with "Show columns". A WIP
-  limit shows as "4 of 3" in warning ink with the warning icon when over. It warns and never blocks; the move's toast
+  said in a line above the board (**Backlog and Canceled are hidden: 1 item in the backlog.**) with **Show columns**. A WIP
+  limit shows as **4 of 3** in warning ink with the warning icon when over. It warns and never blocks; the move's toast
   says "In progress is over its limit of 3." and its journal entry records it.
 - **Swimlanes**: Nobody yet first, then a lane per team, then one per person by name, each person's agents' cards in
   the person's lane with the agent's mark on the card. A lane head is a disclosure button with the lane's mark, name
