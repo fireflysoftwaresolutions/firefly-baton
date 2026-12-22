@@ -19,7 +19,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from baton_server.work.application.api import ItemDirectory
-from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments
+from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments, RoleChange
 from baton_server.work.application.services import (
     ItemFilters,
     ItemUpdate,
@@ -272,6 +272,22 @@ async def test_delegating_releases_the_lock_and_puts_the_item_in_the_teammates_i
     )
     assert (view.item.assignee_member_id, view.item.state, view.lock) == (ANA, ItemState.READY, None)
     assert {"members": [ANA], "kind": "delegated_item", "ref": human_id, "group": None} in harness.inbox.notified
+
+
+async def test_replacing_a_responsible_tells_each_person_involved_who_changed_it_and_why(harness: Harness) -> None:
+    human_id = await harness.new(by=ANA, assignee_member_id=BEN)  # Ana, who created it, answers for it
+    informed = RoleChange(informed_add=(AssigneeSpec(member_id=CARL),))
+    await harness.service.assign_item(principal(ANA), human_id, informed, based_on=None)
+    told = len(harness.inbox.summaries)
+    change = RoleChange(responsible=AssigneeSpec(member_id=CARL_IN_PROJECT), reason=WHY)
+    await harness.service.assign_item(principal(ANA), human_id, change, based_on=None)
+    assert sorted(harness.inbox.summaries[told:]) == sorted(
+        [
+            ((CARL_IN_PROJECT,), "assignment", f"{human_id} assigned to you by Ana: {WHY}"),
+            ((BEN,), "assignment", f"{human_id} is no longer yours, changed by Ana: {WHY}"),
+            ((CARL,), "assignment", f"{human_id} has a new responsible, changed by Ana: {WHY}"),
+        ]
+    )
 
 
 async def test_delegating_to_someone_who_cannot_see_the_project_is_refused() -> None:
@@ -638,6 +654,7 @@ async def test_a_handoff_assigns_through_the_rule_and_carries_the_senders_lock(h
     assert (after.assignee_member_id, after.state) == (ANA, item.state)
     (entry,) = [e for e in harness.entries("item.assigned") if e.payload["to_member"] == str(ANA)]
     assert (entry.payload["via"], entry.payload["from_member"]) == ("handoff", str(BEN))
+    assert entry.payload["handoff"] == str(uuid.UUID(int=6))  # the handoff it came from (ADR 0048)
     assert harness.locks.released == []  # the handoff carries the lock to its receiver
 
 

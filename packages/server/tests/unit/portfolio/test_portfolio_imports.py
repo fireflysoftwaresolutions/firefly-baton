@@ -14,15 +14,22 @@ from baton_server.portfolio.domain.notes import SectionName
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainKind
-from baton_server.shared.kernel.principal import Principal, Scope
-from packages.server.tests.unit.portfolio.test_portfolio_services import ANA, BEN, PAYMENTS_TEAM, Harness, principal
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from packages.server.tests.unit.portfolio.test_portfolio_services import (
+    ANA,
+    BEN,
+    CARL,
+    PAYMENTS_TEAM,
+    Harness,
+    principal,
+)
 
 WHEN = dt.datetime(2026, 11, 7, 19, 53, 1, tzinfo=dt.UTC)
 WHEN_TEXT = "2026-11-07T19:53:01.000000Z"
 
 
-def importer(*, scopes: frozenset[Scope] = frozenset({Scope.IMPORT})) -> Principal:
-    return dataclasses.replace(principal(ANA, scopes=scopes), trust=TrustLevel.IMPORTED)
+def importer(*, scopes: frozenset[Scope] = frozenset({Scope.IMPORT}), member: uuid.UUID = ANA) -> Principal:
+    return dataclasses.replace(principal(member, scopes=scopes), trust=TrustLevel.IMPORTED)
 
 
 @pytest.fixture
@@ -35,7 +42,7 @@ def api(harness: Harness) -> PortfolioApi:
     return PortfolioApi(harness.service)
 
 
-async def project(api: PortfolioApi, **changes: Any) -> uuid.UUID:
+async def project(api: PortfolioApi, by: uuid.UUID = ANA, **changes: Any) -> uuid.UUID:
     fields: dict[str, Any] = {
         "key": "acme/payments",
         "name": "Payments",
@@ -48,7 +55,7 @@ async def project(api: PortfolioApi, **changes: Any) -> uuid.UUID:
         "original_member": BEN,
     }
     fields.update(changes)
-    return await api.import_project(importer(), **fields)
+    return await api.import_project(importer(member=by), **fields)
 
 
 # -- projects --------------------------------------------------------------------------------------------------------
@@ -69,6 +76,25 @@ async def test_an_imported_project_is_created_in_the_default_team_with_its_prove
     (entry,) = harness.entries("project.registered")
     assert entry.attribution.trust is TrustLevel.IMPORTED
     assert (entry.payload["original_time"], entry.payload["original_member"]) == (WHEN_TEXT, str(BEN))
+
+
+async def test_the_member_who_imports_a_project_maintains_it_and_an_import_again_grants_nothing_more(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api, by=CARL)  # Carl leads another team, so the default team gives him nothing
+    await project(api, by=CARL)
+    own = await project(api, by=ANA, key="acme/ledger", name="Ledger")  # Ana leads the default team already
+    roles = await api.roles(principal(CARL))
+    assert (roles[project_id], (await api.roles(principal(ANA)))[own]) == (ProjectRole.MAINTAINER,) * 2
+    (granted,) = harness.entries("project.grant_set")
+    assert (granted.payload["member"], granted.payload["role"], granted.payload["original_member"]) == (
+        str(CARL),
+        "maintainer",
+        str(BEN),
+    )
+    [stored] = await harness.service.grants(principal(CARL), project_id)
+    assert stored.reason is not None
+    assert stored.reason.text == "Imported from a devkit handoff repository."
 
 
 async def test_importing_a_project_again_updates_it_in_place_and_only_when_it_changed(
@@ -337,6 +363,24 @@ async def test_a_delivery_policy_is_a_new_version_only_when_its_document_changed
     assert [(e.payload["version"], e.payload["original_member"]) for e in entries] == [(1, str(BEN)), (2, str(BEN))]
     latest = harness.delivery.rows[-1]
     assert (latest.imported, latest.reason and latest.reason.text) == (True, "SemVer for the SDK consumers.")
+
+
+async def test_an_imported_delivery_policy_keeps_its_devkit_version_and_never_goes_back(
+    harness: Harness, api: PortfolioApi
+) -> None:
+    project_id = await project(api)
+
+    async def imported(document: dict[str, str], version: int) -> None:
+        await api.import_delivery_policy(
+            importer(), document, project_id=project_id, original_time=WHEN, original_member=BEN, source_version=version
+        )
+
+    await imported({"versioning": "calver"}, 2)
+    await imported({"versioning": "semver"}, 5)
+    await imported({"versioning": "calver", "test_gate": "full"}, 3)  # an older devkit version comes after
+    assert [policy.version for policy in harness.delivery.rows] == [2, 5, 6]
+    entries = harness.entries("delivery_policy.revised")
+    assert [entry.payload["version"] for entry in entries] == [2, 5, 6]
 
 
 # -- operations ------------------------------------------------------------------------------------------------------

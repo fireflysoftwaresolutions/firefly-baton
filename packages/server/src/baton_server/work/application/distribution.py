@@ -29,7 +29,7 @@ from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
-from baton_server.shared.kernel.assignment import Channel, Holder, HolderKind, Via, channel_of
+from baton_server.shared.kernel.assignment import Assignment, Channel, Holder, HolderKind, Via, channel_of
 from baton_server.shared.kernel.errors import (
     DomainError,
     Forbidden,
@@ -149,9 +149,12 @@ class DistributionService:
         self._d = deps
 
     async def _may_apply(self, principal: Principal, plan: Plan) -> bool:
+        """The plan's owner, a maintainer or an admin, in person; never someone who only views the project."""
         if channel_of(principal) is Channel.AGENT:
             return False
         role = await self._d.plans.role_on(principal, plan, needed=ProjectRole.VIEWER, scope=Scope.READ)
+        if not role.at_least(ProjectRole.CONTRIBUTOR):
+            return False
         owner = principal.member_id is not None and principal.member_id == plan.owner_member_id
         return owner or role.at_least(ProjectRole.MAINTAINER) or principal.is_admin()
 
@@ -397,6 +400,7 @@ class DistributionService:
                 console_path=f"/plans/{plan.human_id}/work",
                 command=f'baton plan distribute {plan.human_id} --apply --reason "…"',
             )
+        await self._d.plans.role_on(principal, plan, needed=ProjectRole.CONTRIBUTOR, scope=Scope.WORK)
         if channel is Channel.PERSON and not await self._may_apply(principal, plan):
             raise Forbidden("The plan's owner, a maintainer or an admin applies a distribution.")
         text = reason.strip()
@@ -418,6 +422,7 @@ class DistributionService:
         views: list[ItemView] = []
         steps: list[uuid.UUID] = []
         warnings: list[Any] = []
+        told: list[tuple[str, Assignment]] = []
         roles = dict(await self._d.portfolio.roles(principal))
         for unit_key, spec in changes:
             proposal = offered.get(unit_key)
@@ -434,8 +439,11 @@ class DistributionService:
                     session_is_own_chat=session_is_own_chat,
                 )
                 role = roles.get(item.project_id, ProjectRole.VIEWER) if item.project_id else ProjectRole.VIEWER
-                view = await self._d.work.apply_assignment(principal, item, role, assignment, distribution=distribution)
+                view = await self._d.work.apply_assignment(
+                    principal, item, role, assignment, distribution=distribution, tell=False
+                )
                 views.append(view)
+                told.append((item.human_id, assignment))
                 warnings += list(assignment.warnings)
             elif unit.step is not None and self._d.runs is not None:
                 holder = (await self._d.assignments.holders(principal.org_id, [spec]))[spec]
@@ -454,6 +462,9 @@ class DistributionService:
         }
         await self._d.plans.record(
             principal, plan, [DomainEvent("distribution.applied", "plan", plan.id, payload, (why,))]
+        )
+        await self._d.work.tell_distribution(
+            principal, plan=plan.human_id, project_id=plan.project_id, changes=told, reason=text
         )
         return Applied(distribution, views, steps, tuple(warnings))
 

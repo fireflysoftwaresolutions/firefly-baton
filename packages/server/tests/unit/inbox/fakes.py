@@ -104,6 +104,19 @@ class MemoryRequests:
         found = [r for r in self.rows.values() if r.state.value == "open" and r.subject_ref == subject_ref]
         return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
 
+    async def open_takes_by(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[Request]:
+        found = [
+            r
+            for r in self.rows.values()
+            if r.is_take
+            and r.state.value == "open"
+            and r.from_member_id == member_id
+            and (project_ids is None or r.project_id in project_ids)
+        ]
+        return [copy.deepcopy(r) for r in sorted(found, key=lambda r: (r.created_at, r.id))]
+
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
     ) -> Sequence[Request]:

@@ -68,7 +68,8 @@ class ProjectAccess:
         if project is None:
             return frozenset()
         grants = {grant.member_id: grant.role for grant in await self._grants.for_project(org_id, project_id)}
-        candidates = set(await self._directory.team_members(org_id, project.team_id)) | set(grants)
+        in_team = (await self._directory.team_roles(org_id, [project.team_id])).get(project.team_id, {})
+        candidates = set(in_team) | set(grants)
         if among is not None:
             candidates &= set(among)
         people = await self._directory.members(org_id, candidates)
@@ -77,7 +78,7 @@ class ProjectAccess:
             person = people.get(member_id)
             if person is None or person.former:
                 continue
-            team_role = (await self._directory.teams_of(org_id, member_id)).get(project.team_id)
+            team_role = in_team.get(member_id)
             found = project_role(
                 org_role=None,
                 team_role=TeamRole(team_role) if team_role is not None else None,
@@ -130,7 +131,12 @@ class ProjectAccess:
         if scope is not None:
             require_scope(principal, scope)
         if not role.at_least(needed):
-            raise Forbidden(f"This needs the {needed.value} role on the project.", extensions={"role": role.value})
+            detail = (
+                "You view this project, so you cannot change it."
+                if role is ProjectRole.VIEWER
+                else f"This needs the {needed.value} role on the project."
+            )
+            raise Forbidden(detail, extensions={"role": role.value})
         return project, role
 
     @staticmethod
@@ -153,7 +159,7 @@ class ProjectAccess:
         )
 
 
-def require_person(principal: Principal, *, console_path: str, command: str) -> None:
+def require_person(principal: Principal, *, console_path: str, command: str | None = None) -> None:
     """Project, milestone and settings writes have no agent path (ADR 0045): a token an agent holds answers 403
     ``person-required`` naming how the person makes the change."""
     if channel_of(principal) is Channel.AGENT:

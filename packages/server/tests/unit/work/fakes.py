@@ -504,6 +504,8 @@ class RecordingInbox:
     def __init__(self, handles: Mapping[str, uuid.UUID]) -> None:
         self.handles = dict(handles)
         self.notified: list[dict[str, object]] = []
+        self.summaries: list[tuple[tuple[uuid.UUID, ...], str, str]] = []
+        """``(members, kind, summary)`` of each notice, in order."""
         self.mentions: list[dict[str, object]] = []
 
     async def mention(
@@ -541,6 +543,7 @@ class RecordingInbox:
                 "group": group_key,
             }
         )
+        self.summaries.append((tuple(sorted(m for m in member_ids if m != exclude)), kind, summary))
 
 
 @dataclasses.dataclass

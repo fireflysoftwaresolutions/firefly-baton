@@ -116,8 +116,19 @@ class DocumentAliasCreate(BaseModel):
 class ProjectGrantPut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    role: Literal["contributor", "maintainer"]
+    role: Literal["viewer", "contributor", "maintainer"]
     reason: ScopeReason
+    work_to: MemberId | None = None
+
+
+class ProjectGrantRevoke(BaseModel):
+    """``ProjectGrantRevoke``: the reason's length is the rule's (422 ``reason-required`` outside 10 to 500)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Annotated[str, StringConstraints(max_length=2_000)]
+    work_to: MemberId | None = None
+    keep_viewer: bool = False
 
 
 class NoteSectionUpdate(BaseModel):

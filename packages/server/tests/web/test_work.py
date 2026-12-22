@@ -100,6 +100,7 @@ async def web() -> AsyncIterator[Web]:
             clock=harness.clock,
             limits=harness.board_limits,
             load=harness.load,
+            locks=harness.board_limits,
         )
     )
     distribution = DistributionService(
@@ -440,6 +441,19 @@ def test_assigning_changes_any_role_through_the_rule_and_answers_the_warnings(we
     back = {"responsible": None, "reason": "I cannot take this one on"}
     handed = answer(web.client.post(path, headers=bearer("ben"), json=back), "assignItem", 200)
     assert handed["item"]["assignee"] is None
+    changelog = web.client.get(f"/v1/items/{created['id']}/changelog", headers=bearer("carl"))
+    changes = [
+        e["change"] for e in answer(changelog, "listItemChangelog", 200)["items"] if e["type"] == "item.assigned"
+    ]
+
+    def who(ref: dict[str, Any] | None) -> tuple[str, str] | None:
+        return (ref["kind"], ref["member"]["display_name"]) if ref is not None else None
+
+    assert [(c["via"], who(c["assignee_from"]), who(c["assignee_to"])) for c in changes] == [
+        ("hand_back", ("person", "Ben"), None),
+        ("assign", None, ("person", "Ben")),
+    ]
+    assert changes[1]["to_member"] == str(BEN)  # the payload's own ids stay as the journal recorded them
 
 
 def test_taking_unassigned_work_in_no_plan_takes_it_at_once(web: Web) -> None:
@@ -508,6 +522,19 @@ def test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transitio
     assert over["warnings"] == [{"code": "over_wip_limit", "text": "In progress is over its limit of 1."}]
     transitioned = [e for e in web.harness.entries("item.transitioned") if e.payload.get("wip")]
     assert transitioned[-1].payload["wip"] == {"limit": 1, "count": 2}
+
+
+def test_the_board_by_person_shows_unassigned_first_then_each_person_by_name(web: Web) -> None:
+    project = encode("prj", web.harness.project)
+    answer(create(web, who="ana", title="Glossary"), "createItem", 201)
+    for member, title in ((DANA, "Survey"), (BEN, "Interviews")):
+        answer(create(web, who="ana", title=title, assignee_member=encode("mbr", member)), "createItem", 201)
+    board = answer(web.client.get(f"/v1/board?project={project}&by=person", headers=bearer("ana")), "getBoard", 200)
+    assert [(lane["kind"], lane["label"]) for lane in board["lanes"]] == [
+        ("unassigned", "Unassigned"),
+        ("person", "Ben"),
+        ("person", "Dana"),
+    ]
 
 
 def test_the_board_as_of_a_moment_shows_the_cards_then_read_only(web: Web) -> None:

@@ -62,6 +62,7 @@ from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
+from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments, RoleChange
 from baton_server.work.application.ports import (
     CommentRepository,
@@ -124,6 +125,7 @@ from baton_server.work.domain.values import UNSET, Unset, parse_enum
 
 REASON_LIMIT = 2_000
 SEARCH_WINDOW = 100
+_SUMMARY_LIMIT = 300  # the inbox's limit on an entry's summary
 
 
 def _member_id(value: object) -> uuid.UUID | None:
@@ -514,7 +516,15 @@ class WorkService:
         if self._d.inbox is None:
             return
         if item.assignee_team_id is not None:
-            members = await self._d.directory.team_members(item.org_id, item.assignee_team_id)
+            # A team viewer never takes the team's work (ADR 0048): only its leads and members who may work in the
+            # project are told, since a team that does not own the project may hold members who only view it.
+            members: Collection[uuid.UUID] = await self._d.directory.team_members(
+                item.org_id, item.assignee_team_id, working=True
+            )
+            if item.project_id is not None:
+                members = await self._d.portfolio.members_with_role(
+                    item.org_id, item.project_id, ProjectRole.CONTRIBUTOR, among=members
+                )
             await self._d.inbox.notify(
                 item.org_id,
                 member_ids=members,
@@ -1191,7 +1201,7 @@ class WorkService:
         """``assignItem``: any role of the item through the one rule; the responsible handing their own work back
         to nobody is a hand-back (D159), which tells whoever assigned it, the accountable and the informed."""
         item = await self.resolve_item(principal.org_id, ref)
-        role = await self._item_role(principal, item, ProjectRole.VIEWER, Scope.WORK, writable=True)
+        role = await self._item_role(principal, item, ProjectRole.CONTRIBUTOR, Scope.WORK, writable=True)
         if change.responsible is None and self._own_work(principal, item):
             change = dataclasses.replace(change, via=Via.HAND_BACK)
         assignment = await self._d.assignments.decide(
@@ -1208,9 +1218,54 @@ class WorkService:
         assignment: Assignment,
         *,
         distribution: uuid.UUID | None = None,
+        tell: bool = True,
     ) -> ItemView:
-        """A decided assignment of another path (a distribution's change, ``via`` distribution)."""
-        return await self._apply_assignment(principal, item, role, assignment, based_on=None, distribution=distribution)
+        """A decided assignment of another path (a distribution's change, ``via`` distribution); without ``tell``
+        nobody hears of it here, because the path tells everyone once for all its changes (R55.5)."""
+        return await self._apply_assignment(
+            principal, item, role, assignment, based_on=None, distribution=distribution, tell=tell
+        )
+
+    async def tell_distribution(
+        self,
+        principal: Principal,
+        *,
+        plan: str,
+        project_id: uuid.UUID | None,
+        changes: Sequence[tuple[str, Assignment]],
+        reason: str,
+    ) -> None:
+        """R55.5: each person whose work a distribution changed gets one inbox entry about the plan, listing the
+        units they or their agents got or lost, with who applied it and the reason (sanitized inline, D221). The
+        person who applied it is not told."""
+        if self._d.inbox is None:
+            return
+        got: dict[uuid.UUID, list[str]] = {}
+        lost: dict[uuid.UUID, list[str]] = {}
+        for ref, assignment in changes:
+            if not assignment.responsible_changed:
+                continue
+            after, before = assignment.responsible, assignment.previous_responsible
+            if after is not None and (member := _person(after)) is not None:
+                got.setdefault(member, []).append(ref)
+            if before is not None and (member := _person(before)) is not None:
+                lost.setdefault(member, []).append(ref)
+        actor = principal.member_id
+        who = await self._name_of(principal.org_id, actor)
+        head = f"{plan} distributed" + (f" by {who}" if who else "")
+        why = sanitize_inline(reason)
+        for member in sorted(got.keys() | lost.keys(), key=str):
+            if member == actor:
+                continue
+            await self._d.inbox.notify(
+                principal.org_id,
+                member_ids=[member],
+                kind="assignment",
+                ref_type="plan",
+                ref_id=plan,
+                summary=_distributed(head, got.get(member, []), lost.get(member, []), why),
+                project_id=project_id,
+            )
 
     async def _apply_assignment(
         self,
@@ -1223,9 +1278,10 @@ class WorkService:
         distribution: uuid.UUID | None = None,
         request: uuid.UUID | None = None,
         attribution: Attribution | None = None,
+        tell: bool = True,
     ) -> ItemView:
         """Store and journal a decided assignment, release the lock when the work changed hands under it, and tell
-        the people the change concerns (R54.6)."""
+        the people the change concerns (R54.6) unless the caller tells them itself."""
         stored = item.version
         reason = await self._reason(principal, assignment.reason)
         outcome = item.assign(
@@ -1244,7 +1300,8 @@ class WorkService:
         await self._record(principal, item, outcome.events, attribution=attribution)
         if outcome.lock is None:
             await self._renew(principal, item)
-        await self._tell_assignment(principal, item, assignment)
+        if tell:
+            await self._tell_assignment(principal, item, assignment)
         return await self._view(principal, item, role)
 
     def _own_work(self, principal: Principal, item: WorkItem) -> bool:
@@ -1260,14 +1317,21 @@ class WorkService:
     async def _tell_assignment(
         self, principal: Principal | None, item: WorkItem, assignment: Assignment, *, actor: uuid.UUID | None = None
     ) -> None:
-        """The new and the previous responsible, a new accountable, and the people newly consulted or informed
-        hear of it (R54.6); a hand-back tells whoever assigned it, the accountable and the informed (D159). The
+        """The new and the previous responsible, the accountable and the informed, and a new accountable and the
+        people newly consulted or informed hear of it (R54.6); a hand-back tells whoever assigned it, the accountable
+        and the informed (D159). A change of responsible says who made it and why, each sanitized inline (D221). The
         actor (the caller's person, else ``actor``) is never told of their own change."""
         if self._d.inbox is None:
             return
         org_id = item.org_id
         actor = principal.member_id if principal is not None else actor
         told: set[uuid.UUID] = set()
+        who = await self._name_of(org_id, actor) if principal is not None else None
+        why = sanitize_inline(assignment.reason) if assignment.reason else None
+
+        def said(text: str, by: str) -> str:
+            """``text``, who made the change (``by`` before the name) and the reason."""
+            return text + (f"{by}{who}" if who else "") + (f": {why}" if why else "")
 
         async def tell(members: Collection[uuid.UUID | None], kind: str, summary: str) -> None:
             chosen = [m for m in dict.fromkeys(members) if m is not None and m != actor and m not in told]
@@ -1291,15 +1355,22 @@ class WorkService:
             elif after is not None and assignment.via is Via.DELEGATE:
                 await tell([after.member_id], "delegated_item", f"{item.human_id} delegated to you")
             elif after is not None:
-                await tell([after.member_id], "assignment", f"{item.human_id} assigned to you")
+                await tell([after.member_id], "assignment", said(f"{item.human_id} assigned to you", " by "))
             if before is not None and before.member_id is not None:
-                await tell([before.member_id], "assignment", f"{item.human_id} is no longer yours")
+                gone = said(f"{item.human_id} is no longer yours", ", changed by ")
+                await tell([before.member_id], "assignment", gone)
             if assignment.via is Via.HAND_BACK:
                 people = [_person(h) for h in assignment.informed]
                 await tell(
                     [await self._last_assigner(item), assignment.accountable, *people],
                     "assignment",
                     f"{item.human_id} was handed back",
+                )
+            else:
+                kept = [_person(h) for h in assignment.informed if h not in assignment.informed_added]
+                answers = None if assignment.accountable_changed else assignment.accountable
+                await tell(
+                    [answers, *kept], "assignment", said(f"{item.human_id} has a new responsible", ", changed by ")
                 )
         if assignment.accountable_changed and assignment.accountable is not None:
             await tell([assignment.accountable], "assignment", f"You answer for {item.human_id}")
@@ -1310,6 +1381,13 @@ class WorkService:
             await tell(
                 [_person(h) for h in assignment.informed_added], "informed", f"You are informed of {item.human_id}"
             )
+
+    async def _name_of(self, org_id: uuid.UUID, member_id: uuid.UUID | None) -> str | None:
+        """A member's display name for a summary, sanitized inline (D221); None when there is no such member."""
+        if member_id is None:
+            return None
+        found = (await self._d.directory.members(org_id, [member_id])).get(member_id)
+        return sanitize_inline(found.display_name) if found is not None else None
 
     async def _last_assigner(self, item: WorkItem) -> uuid.UUID | None:
         """Who last gave the item to someone (the newest ``item.assigned`` entry with a person)."""
@@ -1330,7 +1408,7 @@ class WorkService:
         team's work for one of its members), else a take request to the decider baton chooses (R56.3), within the
         organization's limits (R56.7). Work under another member's lock opens nothing (409, R56.6)."""
         item = await self.resolve_item(principal.org_id, ref)
-        role = await self._item_role(principal, item, ProjectRole.VIEWER, Scope.INBOX, writable=True)
+        role = await self._item_role(principal, item, ProjectRole.CONTRIBUTOR, Scope.INBOX, writable=True)
         if principal.member_id is None:
             raise ValidationFailed("A member, or an agent for its member, takes work.", errors=[("", "no member")])
         if not item.state.open:
@@ -1422,8 +1500,9 @@ class WorkService:
         self, item: WorkItem, plan: Plan | None, *, requester: uuid.UUID
     ) -> tuple[Decider | None, dict[uuid.UUID, PassedOver]]:
         """The first of the item's accountable, its plan's owner and the project's maintainers (member id order) who
-        holds a role on the project and is not away today (R56.3), and why each person of the chain who cannot decide
-        is passed over; the requester never decides their own request."""
+        may work in the project (a contributor or more: a viewer never decides, ADR 0048) and is not away today
+        (R56.3), and why each person of the chain who cannot decide is passed over; the requester never decides their
+        own request."""
         org_id, project_id = item.org_id, item.project_id
         if project_id is None:
             return None, {}
@@ -1435,7 +1514,7 @@ class WorkService:
             chain.append((DeciderBasis.PLAN_OWNER, plan.owner_member_id))
         chain += [(DeciderBasis.MAINTAINER, m) for m in sorted(maintainers, key=str)]
         people = {m for _, m in chain}
-        with_role = await self._d.portfolio.members_with_role(org_id, project_id, ProjectRole.VIEWER, among=people)
+        with_role = await self._d.portfolio.members_with_role(org_id, project_id, ProjectRole.CONTRIBUTOR, among=people)
         facts = await self._d.directory.work_facts(org_id, people)
         away = {m: f.availability.until for m, f in facts.items() if f.availability.away}
         unable = {m: PassedOver(m, PassReason.NO_ROLE) for m in people if m not in with_role}
@@ -1560,11 +1639,19 @@ class WorkService:
         )
         reason_ids = [text_id for entry in page.items for name, text_id, _ in entry.text_refs if name == "reason"]
         texts = await self._d.journal.texts(principal.org_id, reason_ids) if reason_ids else {}
+        holders = {
+            entry.id: (_holder_of(entry.payload, "from"), _holder_of(entry.payload, "to"))
+            for entry in page.items
+            if entry.type in _ASSIGNMENTS
+        }
+        teams = {holder.team_id for pair in holders.values() for holder in pair if holder and holder.team_id}
+        team_names = await self._d.directory.team_names(principal.org_id, teams) if teams else {}
         lines: list[ChangelogLine] = []
         for entry in page.items:
             reason_id = next((text_id for name, text_id, _ in entry.text_refs if name == "reason"), None)
             text = texts.get(reason_id) if reason_id else None
             payload = dict(entry.payload)
+            before, after = holders.get(entry.id, (None, None))
             lines.append(
                 ChangelogLine(
                     entry.id,
@@ -1577,6 +1664,9 @@ class WorkService:
                     text.author_member_id if text else None,
                     payload.get("original_time"),
                     _member_id(payload.get("original_member")),
+                    assignee_from=before,
+                    assignee_to=after,
+                    team_names=team_names,
                 )
             )
         return Page(lines, page.next_cursor)
@@ -1685,7 +1775,7 @@ class WorkService:
         item = items.get(comment.item_id)
         if item is None:
             raise NotFound("comment")
-        role = await self._item_role(principal, item, ProjectRole.VIEWER, Scope.WORK, writable=True)
+        role = await self._item_role(principal, item, ProjectRole.CONTRIBUTOR, Scope.WORK, writable=True)
         return comment, item, role
 
     async def edit_comment(
@@ -1906,7 +1996,8 @@ class WorkService:
 
     async def on_team_assignment_taken(self, fact: TeamAssignmentTaken) -> None:
         """A member took a team assignment in the inbox (R37.1): the item becomes theirs, or their agent's when an
-        agent took it for itself (D151), through the one rule; a refusal undoes the take."""
+        agent took it for itself (D151), through the one rule; a refusal undoes the take. Only the team's leads and
+        members take its work: a team viewer gets 403 even with a role of their own in the project (ADR 0048)."""
         if fact.ref_type != "item":
             return
         item = await self._d.items.get_by_human_id(fact.org_id, fact.ref_id)
@@ -1919,7 +2010,9 @@ class WorkService:
         )
         if fact.principal is None:
             raise ValidationFailed("A team take names who took it.", errors=[("/inbox", "no taker")])
-        role = await self._item_role(fact.principal, item, ProjectRole.VIEWER, Scope.INBOX)
+        role = await self._item_role(fact.principal, item, ProjectRole.CONTRIBUTOR, Scope.INBOX)
+        if fact.member_id not in await self._d.directory.team_members(fact.org_id, item.assignee_team_id, working=True):
+            raise Forbidden("Only the team's leads and members take the team's work.")
         assignment = await self._d.assignments.decide(
             fact.principal, item, RoleChange(responsible=taker, via=Via.TEAM_TAKE)
         )
@@ -1940,7 +2033,7 @@ class WorkService:
                 continue
             assignment = await self._d.assignments.decide_as(fact.org_id, actor, item, change)
             stored = item.version
-            outcome = item.assign(assignment, based_on=stored, now=now)
+            outcome = item.assign(assignment, based_on=stored, now=now, handoff=fact.handoff_id)
             if not outcome.events:
                 continue
             await self._d.items.save(item, based_on=stored)
@@ -1995,6 +2088,20 @@ def item_unit(item: WorkItem) -> str:
     return f"{ITEM_UNIT}{item.human_id}"
 
 
+_ASSIGNMENTS = frozenset({"item.assigned", "item.delegated"})
+
+
+def _holder_of(payload: Mapping[str, Any], side: str) -> Holder | None:
+    """The responsible an assignment entry names on one side (``to``, ``from``): its agent with the agent's person,
+    its team or its person, as ``item.assigned`` records them; None when nobody was."""
+    member, team, agent = (_member_id(payload.get(f"{side}_{kind}")) for kind in ("member", "team", "agent"))
+    if agent is not None:
+        return Holder.agent(agent, person=member)
+    if team is not None:
+        return Holder.team(team)
+    return Holder.person(member) if member is not None else None
+
+
 def _first_spec(agent: uuid.UUID | None, team: uuid.UUID | None, member: uuid.UUID | None) -> AssigneeSpec | None:
     """The deprecated assignee fields of a new item as one responsible: an agent, else a team, else a member."""
     if agent is not None:
@@ -2004,6 +2111,25 @@ def _first_spec(agent: uuid.UUID | None, team: uuid.UUID | None, member: uuid.UU
     if member is not None:
         return AssigneeSpec(member_id=member)
     return None
+
+
+def _distributed(head: str, got: Sequence[str], lost: Sequence[str], why: str) -> str:
+    """``<plan> distributed by <name>, you got A, B; you lost C: <reason>``, listing in each part the units that
+    fit in the inbox's summary and then how many more (R55.5)."""
+    parts = [(label, refs) for label, refs in (("you got", got), ("you lost", lost)) if refs]
+    fixed = len(head) + len(", ") + len("; ") * (len(parts) - 1) + sum(len(label) + 1 for label, _ in parts)
+    room = (_SUMMARY_LIMIT - fixed - len(f": {why}")) // len(parts)
+    return f"{head}, " + "; ".join(f"{label} {_listed(refs, room)}" for label, refs in parts) + f": {why}"
+
+
+def _listed(refs: Sequence[str], room: int) -> str:
+    """As many of ``refs`` as fit in ``room`` characters, then how many more."""
+    for count in range(len(refs), 0, -1):
+        more = len(refs) - count
+        text = ", ".join(refs[:count]) + (f" and {more} more" if more else "")
+        if len(text) <= room:
+            return text
+    return f"{len(refs)} units"
 
 
 def _person(holder: Holder) -> uuid.UUID | None:

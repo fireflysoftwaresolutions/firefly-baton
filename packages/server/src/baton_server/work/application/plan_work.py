@@ -164,8 +164,9 @@ class PlanWorkService:
         return await self._d.plan_service.role_on(principal, plan, needed=needed, scope=scope)
 
     async def _require_manager(self, principal: Principal, plan: Plan, *, how: str) -> ProjectRole:
-        """The plan's owner, a maintainer of its project or an admin; an agent only for its own person's plan."""
-        role = await self._role(principal, plan, ProjectRole.VIEWER, Scope.PLANS)
+        """The plan's owner, a maintainer of its project or an admin; an agent only for its own person's plan. An
+        owner who only views the project changes nothing in it (ADR 0048)."""
+        role = await self._role(principal, plan, ProjectRole.CONTRIBUTOR, Scope.PLANS)
         owner = principal.member_id is not None and principal.member_id == plan.owner_member_id
         if channel_of(principal) is Channel.AGENT and not owner:
             raise PersonRequired(

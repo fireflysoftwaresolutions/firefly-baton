@@ -43,7 +43,7 @@ from baton_server.portfolio.application.ports import (
     SourceRepository,
     WorkInFlight,
 )
-from baton_server.portfolio.domain.access import ProjectGrant
+from baton_server.portfolio.domain.access import ProjectGrant, TeamRole, loses_right_to_work, project_role
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
 from baton_server.portfolio.domain.events import (
     BindingChanged,
@@ -51,6 +51,7 @@ from baton_server.portfolio.domain.events import (
     ProjectAccessChanged,
     ProjectArchived,
     ProjectTeamChanged,
+    ProjectWorkRightLost,
 )
 from baton_server.portfolio.domain.initiatives import (
     LONG_TEXT_LIMIT,
@@ -191,6 +192,11 @@ class PortfolioDeps:
     bus: FactPublisher = field(default_factory=FactBus)
     in_flight: WorkInFlight | None = None
     project_history: ProjectHistory | None = None
+
+
+def _members_page(project: Project) -> str:
+    """The console page where a maintainer changes the project's members and grants."""
+    return f"/projects/{project.key}/members"
 
 
 def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list[DomainEvent]:
@@ -563,8 +569,19 @@ class PortfolioService:
         return await self._d.grants.for_project(principal.org_id, project_id)
 
     async def put_grant(
-        self, principal: Principal, project_id: uuid.UUID, member_id: uuid.UUID, *, role: str, reason: str
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        role: str,
+        reason: str,
+        work_to: uuid.UUID | None = None,
     ) -> ProjectGrant:
+        """``putProjectGrant``: viewer, contributor or maintainer rights for a member outside the owning team, with
+        the reason kept on the grant. A change to viewer that takes the member's right to work in the project hands
+        their open work there to ``work_to`` (the caller by default) as one handoff, which the handoffs context
+        builds from ``ProjectWorkRightLost`` (D201); such a change is never made through a token an agent holds."""
         project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
         if member_id not in await self._d.directory.members(principal.org_id, [member_id]):
             raise NotFound("member")
@@ -575,22 +592,80 @@ class PortfolioService:
             )
         if principal.member_id is None:
             raise Forbidden("A person grants project rights.")
+        chosen = parse_enum(ProjectRole, role, "/role")
+        previous = await self._d.grants.get(principal.org_id, project_id, member_id)
+        before = previous.role if previous is not None else None
+        handover = await self._handover(principal, project, member_id, before, chosen, work_to)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         grant, events = ProjectGrant.give(
             org_id=principal.org_id,
             project_id=project_id,
             member_id=member_id,
-            role=role,
+            role=chosen,
             granted_by=principal.member_id,
             reason=why,
             now=await self._d.clock.now(),
+            previous_role=before,
+            handoff=handover[1] if handover is not None else None,
         )
         await self._d.grants.put(grant)
         await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
-        await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project_id))
+        await self._grant_changed(principal, project_id, member_id, handover)
         return grant
 
+    async def revoke_grant(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        *,
+        reason: str,
+        work_to: uuid.UUID | None,
+        keep_viewer: bool,
+    ) -> None:
+        """``revokeProjectGrant``: a maintainer in person, with a reason of 10 to 500 characters. When the member
+        keeps no right to work in the project, their open work there moves to ``work_to`` (the caller by default)
+        as one handoff, as a removal from a team does (D201); ``keep_viewer`` leaves them a viewer grant with this
+        reason."""
+        project, _ = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
+        require_person(principal, console_path=_members_page(project))
+        if reason is None or not 10 <= len(reason.strip()) <= 500:
+            raise ValidationFailed(
+                "Revoking a grant needs a reason of 10 to 500 characters.",
+                errors=[("/reason", "10 to 500 characters")],
+                slug=ProblemType.REASON_REQUIRED,
+            )
+        grant = await self._d.grants.get(principal.org_id, project_id, member_id)
+        if grant is None:
+            raise NotFound("grant")
+        if principal.member_id is None:
+            raise Forbidden("A person revokes project rights.")
+        after = ProjectRole.VIEWER if keep_viewer else None
+        handover = await self._handover(principal, project, member_id, grant.role, after, work_to)
+        handoff = handover[1] if handover is not None else None
+        why = await self._text(principal, "reason", reason, 500)
+        if keep_viewer:
+            kept, events = ProjectGrant.give(
+                org_id=principal.org_id,
+                project_id=project_id,
+                member_id=member_id,
+                role=ProjectRole.VIEWER,
+                granted_by=principal.member_id,
+                reason=why,
+                now=await self._d.clock.now(),
+                previous_role=grant.role,
+                handoff=handoff,
+            )
+            await self._d.grants.put(kept)
+        else:
+            events = grant.removal(why, handoff=handoff)
+            await self._d.grants.remove(principal.org_id, project_id, member_id)
+        await self._record(principal, ChainRef.project(project_id), events, project_id=project_id)
+        await self._grant_changed(principal, project_id, member_id, handover)
+
     async def delete_grant(self, principal: Principal, project_id: uuid.UUID, member_id: uuid.UUID) -> None:
+        """The grant goes, with no reason and no handover: ``deleteProjectGrant`` reaches it only once
+        ``ProjectMoves.delete_grant`` found no open work it would leave behind."""
         await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
         grant = await self._d.grants.get(principal.org_id, project_id, member_id)
         if grant is None:
@@ -598,6 +673,74 @@ class PortfolioService:
         await self._d.grants.remove(principal.org_id, project_id, member_id)
         await self._record(principal, ChainRef.project(project_id), grant.removal(), project_id=project_id)
         await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project_id))
+
+    async def grant_takes_right_to_work(
+        self,
+        org_id: uuid.UUID,
+        project: Project,
+        member_id: uuid.UUID,
+        before: ProjectRole | None,
+        after: ProjectRole | None,
+    ) -> bool:
+        """Whether changing the member's grant from ``before`` to ``after`` (None: no grant) takes their right to work
+        in the project: their role through the owning team, the grant and the visibility (never the admin role, as
+        ``members_with_role`` counts it) goes from contributor or more to viewer or none."""
+        team_role = (await self._d.directory.teams_of(org_id, member_id)).get(project.team_id)
+        team = TeamRole(team_role) if team_role is not None else None
+
+        def held(grant: ProjectRole | None) -> ProjectRole | None:
+            return project_role(org_role=None, team_role=team, grant=grant, visibility=project.visibility)
+
+        return loses_right_to_work(held(before), held(after))
+
+    async def _handover(
+        self,
+        principal: Principal,
+        project: Project,
+        member_id: uuid.UUID,
+        before: ProjectRole | None,
+        after: ProjectRole | None,
+        work_to: uuid.UUID | None,
+    ) -> tuple[uuid.UUID, uuid.UUID] | None:
+        """``(receiver, handoff id)`` when the grant change takes the member's right to work in the project, else
+        None. Moving work is never done through a token an agent holds (403 ``person-required``); the receiver is
+        an active person who may work in the project and is not the member (422 on ``/work_to``)."""
+        if not await self.grant_takes_right_to_work(principal.org_id, project, member_id, before, after):
+            return None
+        require_person(principal, console_path=_members_page(project))
+        chosen = work_to if work_to is not None else principal.member_id
+        if chosen is None:
+            raise ValidationFailed("Name who takes the member's open work.", errors=[("/work_to", "required")])
+        if chosen == member_id:
+            raise ValidationFailed(
+                "The open work goes to someone other than the member.", errors=[("/work_to", "the member")]
+            )
+        found = (await self._d.directory.members(principal.org_id, [chosen])).get(chosen)
+        if found is None or found.former:
+            raise ValidationFailed(
+                "The open work goes to an active person.", errors=[("/work_to", "not an active person")]
+            )
+        if chosen not in await self.access.members_with_role(
+            principal.org_id, project.id, ProjectRole.CONTRIBUTOR, [chosen]
+        ):
+            raise ValidationFailed(
+                "The open work goes to someone who may work in the project.",
+                errors=[("/work_to", "may not work here")],
+            )
+        return chosen, uuid7()
+
+    async def _grant_changed(
+        self,
+        principal: Principal,
+        project_id: uuid.UUID,
+        member_id: uuid.UUID,
+        handover: tuple[uuid.UUID, uuid.UUID] | None,
+    ) -> None:
+        """Rights on the project changed: caches evict, and work the member may no longer do moves (D201)."""
+        await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project_id))
+        if handover is not None:
+            receiver, handoff = handover
+            await self._d.bus.publish(ProjectWorkRightLost(principal.org_id, project_id, member_id, receiver, handoff))
 
     # -- notes ---------------------------------------------------------------------------------------------------
 
@@ -868,18 +1011,14 @@ class PortfolioService:
         return [ProjectView(p, roles[p.id], names.get(p.team_id)) for p in found.values()]
 
     async def team_leads(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
-        """The leads of each team, by member id: the maintainers of its projects through the team (R58.8)."""
-        leads: dict[uuid.UUID, list[uuid.UUID]] = {}
-        roles: dict[uuid.UUID, Mapping[uuid.UUID, Any]] = {}
-        for team_id in sorted(set(team_ids), key=str):
-            found: list[uuid.UUID] = []
-            for member_id in await self._d.directory.team_members(org_id, team_id):
-                if member_id not in roles:
-                    roles[member_id] = await self._d.directory.teams_of(org_id, member_id)
-                if roles[member_id].get(team_id) == "lead":
-                    found.append(member_id)
-            leads[team_id] = sorted(set(found), key=str)
-        return leads
+        """The leads of each team, by member id: the maintainers of its projects through the team (R58.8), from one
+        read of the teams' members."""
+        wanted = set(team_ids)
+        roles = await self._d.directory.team_roles(org_id, wanted) if wanted else {}
+        return {
+            team_id: sorted((m for m, role in roles.get(team_id, {}).items() if role == TeamRole.LEAD), key=str)
+            for team_id in sorted(wanted, key=str)
+        }
 
     async def projects_by_id(
         self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]
@@ -1232,7 +1371,7 @@ class PortfolioService:
                 if await self._d.projects.get(principal.org_id, project_id) is None:
                     raise NotFound("project")
             else:
-                await self.access.require(principal, project_id, ProjectRole.VIEWER)
+                await self.access.require(principal, project_id, ProjectRole.CONTRIBUTOR)
         payload = {
             "kind": bounded_text(kind, pointer="/kind", minimum=1, maximum=60),
             "target": bounded_text(target, pointer="/target", minimum=1, maximum=300) if target else None,

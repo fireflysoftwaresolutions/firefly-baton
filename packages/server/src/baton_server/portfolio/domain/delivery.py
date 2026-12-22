@@ -65,8 +65,11 @@ class DeliveryPolicy:
         now: dt.datetime,
         version_id: uuid.UUID,
         imported: bool = False,
+        source_version: int | None = None,
     ) -> tuple[DeliveryPolicy, list[DomainEvent]]:
-        """The first version needs no base version; every later one names the version it revises."""
+        """The first version needs no base version; every later one names the version it revises. An imported
+        version keeps devkit's number (``source_version``, R32.1) when it is above the current one; otherwise it is
+        the next version, so versions never go back."""
         if (project_id is None) == (initiative_id is None):
             raise ValueError("a delivery policy belongs to exactly one project or initiative")
         require_reason(reason)
@@ -77,6 +80,8 @@ class DeliveryPolicy:
         version = (
             1 if current is None and based_on is None else require_version(current.version if current else 0, based_on)
         )
+        if source_version is not None and source_version > (current.version if current is not None else 0):
+            version = source_version
         policy = cls(
             version_id,
             org_id,

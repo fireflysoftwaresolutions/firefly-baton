@@ -1,8 +1,8 @@
 """The work context's ports bound to the contexts that answer them.
 
-Identity answers ``Directory``, coordination ``ItemLocks``, the inbox ``Inbox`` and the ledger ``MergeEvidence`` and
-``SpentTime`` as they are; execution's session facts give a session's branch. The ledger and execution read work
-through their own bindings, so they are looked up when first used (``Provider``).
+Identity answers ``Directory``, coordination ``ItemLocks``, the inbox ``Inbox`` and the ledger ``MergeEvidence``,
+``SpentTime`` and ``PlanApprovals`` as they are; execution's session facts give a session's branch. The ledger and
+execution read work through their own bindings, so they are looked up when first used (``Provider``).
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from baton_server.inbox.application.api import InboxApi
 from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import LedgerApi
 from baton_server.shared.kernel.assignment import Assignment, Holder
-from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
+from baton_server.work.application.plans import PlanApprovals
 from baton_server.work.application.ports import (
     Directory,
     Inbox,
@@ -82,6 +82,21 @@ class LedgerMergeEvidence(MergeEvidence):
 
 
 @component
+class LedgerPlanApprovals(PlanApprovals):
+    """A plan's approval recorded in the ledger (R33), which ``plan.approved`` names; an imported approval too."""
+
+    def __init__(self, ledger: Provider[LedgerApi]) -> None:
+        self._ledger = ledger
+
+    async def record_plan_approval(
+        self, principal: Principal, *, plan_id: uuid.UUID, human_id: str, version: int, project_id: uuid.UUID | None
+    ) -> uuid.UUID:
+        return await self._ledger.get().record_plan_approval(
+            principal, plan_id=plan_id, human_id=human_id, version=version, project_id=project_id
+        )
+
+
+@component
 class LedgerSpentTime(SpentTime):
     def __init__(self, ledger: Provider[LedgerApi]) -> None:
         self._ledger = ledger
@@ -109,12 +124,7 @@ class ExecutionPlanRuns(PlanRuns):
         self._execution = execution
 
     async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> RunWork:
-        if moment is not None:
-            raise ValidationFailed(
-                "as_of is not answered for a plan's steps yet; read the present.",
-                errors=[("/query/as_of", "not kept")],
-            )
-        return await self._execution.get().plan_steps(principal, plan_id)
+        return await self._execution.get().plan_steps(principal, plan_id, moment=moment)
 
     async def move_runs_to_plan(
         self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField

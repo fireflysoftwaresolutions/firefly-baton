@@ -297,6 +297,8 @@ class PlanService:
         why = await self._text(principal, "reason", why_text, REASON_LIMIT) if why_text else None
         provenance = original(created_at, original_member)
         if found is None:
+            # Every revision whose body changed keeps a reason (plan_revisions_reason_ck), the first one too.
+            why = why or await self._text(principal, "reason", f"devkit version {version}", REASON_LIMIT)
             plan, revision, events = Plan.create(
                 id=uuid7(),
                 org_id=org_id,

@@ -365,8 +365,10 @@ class FakeDirectory:
 
     def __init__(self) -> None:
         self.people: dict[uuid.UUID, Person] = {}
-        self.team_roles: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+        self.memberships: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
         self.teams: dict[uuid.UUID, str] = {}
+        self.reads: list[str] = []
+        """The name of each read of members' teams (``teams_of``, ``team_roles``), in order."""
         self.default: uuid.UUID | None = None
         self.agent_rows: dict[uuid.UUID, AgentRow] = {}
         self.capacities: dict[uuid.UUID, int] = {}
@@ -379,16 +381,35 @@ class FakeDirectory:
         self.people[member_id] = Person(member_id, name, name.lower())
 
     def join(self, member_id: uuid.UUID, team_id: uuid.UUID, role: str) -> None:
-        self.team_roles.setdefault(member_id, {})[team_id] = role
+        self.memberships.setdefault(member_id, {})[team_id] = role
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Person]:
         return {mid: self.people[mid] for mid in member_ids if mid in self.people}
 
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
-        return dict(self.team_roles.get(member_id, {}))
+        self.reads.append("teams_of")
+        return dict(self.memberships.get(member_id, {}))
 
-    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        return [mid for mid, teams in self.team_roles.items() if team_id in teams]
+    async def team_members(
+        self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False
+    ) -> Sequence[uuid.UUID]:
+        """With ``working``, only the leads and members: a team viewer does none of the team's work."""
+        return [
+            mid
+            for mid, teams in self.memberships.items()
+            if team_id in teams and not (working and teams[team_id] == "viewer")
+        ]
+
+    async def team_roles(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Mapping[uuid.UUID, str]]:
+        self.reads.append("team_roles")
+        found: dict[uuid.UUID, dict[uuid.UUID, str]] = {}
+        for member_id, teams in self.memberships.items():
+            for team_id, role in teams.items():
+                if team_id in team_ids:
+                    found.setdefault(team_id, {})[member_id] = role
+        return found
 
     async def default_team(self, org_id: uuid.UUID) -> uuid.UUID:
         assert self.default is not None

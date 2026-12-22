@@ -154,7 +154,9 @@ class Lesson(AggregateRoot[uuid.UUID]):
     title: str
     kind: str
     severity: Severity
-    prevention: TextField
+    prevention: TextField | None
+    """The prevention as a text; None only for an imported lesson whose prevention is a kind, with its reference when
+    devkit has one (D223, D228)."""
     first_seen: dt.date
     last_seen: dt.date
     created_at: dt.datetime
@@ -190,7 +192,7 @@ class Lesson(AggregateRoot[uuid.UUID]):
         title: str,
         kind: str,
         severity: Severity | str,
-        prevention: TextField,
+        prevention: TextField | None,
         happened: TextField | None,
         cause: TextField | None,
         fix: TextField | None,
@@ -211,7 +213,9 @@ class Lesson(AggregateRoot[uuid.UUID]):
             )
         if scope is ScopeKind.GLOBAL and (project_id or initiative_id):
             raise ValidationFailed("A global lesson names no project or initiative.", errors=[("/scope", "global")])
-        if not 1 <= len(prevention.text) <= TEXT_LIMIT:
+        if prevention is None and not imported:
+            raise ValidationFailed("A lesson states its prevention.", errors=[("/prevention", "required")])
+        if prevention is not None and not 1 <= len(prevention.text) <= TEXT_LIMIT:
             raise ValidationFailed("A prevention is 1 to 10,000 characters.", errors=[("/prevention", "length")])
         today = now.date()
         lesson = cls(
@@ -259,7 +263,7 @@ class Lesson(AggregateRoot[uuid.UUID]):
         project_id: uuid.UUID | None,
         initiative_id: uuid.UUID | None,
         state: ImportedLesson,
-        prevention: TextField,
+        prevention: TextField | None,
         happened: TextField | None,
         cause: TextField | None,
         fix: TextField | None,
@@ -268,7 +272,9 @@ class Lesson(AggregateRoot[uuid.UUID]):
         now: dt.datetime,
     ) -> tuple[Lesson, list[DomainEvent]]:
         """A devkit lesson met for the first time: recorded with trust ``imported`` under its devkit id, in the
-        state its repository has (status, occurrences, dates, prevention), with one ``lesson.recorded`` entry."""
+        state its repository has (status, occurrences, dates, prevention), with one ``lesson.recorded`` entry. Its
+        prevention is a text, or a kind with its reference when devkit has one, and no text (D223, D228)."""
+        _require_prevention(prevention, state.prevention_kind)
         lesson, events = cls.record(
             id=id,
             org_id=org_id,
@@ -431,8 +437,7 @@ class Lesson(AggregateRoot[uuid.UUID]):
         for name in _TEXTS:
             if name in texts:
                 updates[name] = texts[name]
-        if updates.get("prevention", self.prevention) is None:
-            raise ValidationFailed("A lesson states its prevention.", errors=[("/prevention", "required")])
+        _require_prevention(updates.get("prevention", self.prevention), updates["prevention_kind"])
         return updates
 
     def retire(self, reason: TextField) -> list[DomainEvent]:
@@ -462,3 +467,9 @@ class Lesson(AggregateRoot[uuid.UUID]):
             self.merged_into_lesson_id = by
         self.version += 1
         return [DomainEvent(event_type, "lesson", self.id, {"by": str(by)}, (reason,))]
+
+
+def _require_prevention(text: TextField | None, kind: str | None) -> None:
+    """A lesson states its prevention: as a text, or, for an imported one, as a kind (D223, D228)."""
+    if text is None and not kind:
+        raise ValidationFailed("A lesson states its prevention.", errors=[("/prevention", "required")])

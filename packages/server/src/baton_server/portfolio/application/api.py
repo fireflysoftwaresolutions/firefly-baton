@@ -448,6 +448,7 @@ class PortfolioApi:
         original_time: dt.datetime | None,
         original_member: uuid.UUID | None,
         history: Sequence[ImportHistory] = (),
+        source_version: int | None = None,
     ) -> tuple[uuid.UUID, bool]:
         return await self._imports.import_delivery_policy(
             principal,
@@ -457,6 +458,7 @@ class PortfolioApi:
             original_time=original_time,
             original_member=original_member,
             history=history,
+            source_version=source_version,
         )
 
     async def report_operation(

@@ -275,10 +275,17 @@ class Directory(Protocol):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, MemberSummary]: ...
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
-        """The member's teams and its role in each (``lead`` or ``member``)."""
+        """The member's teams and its role in each (``lead``, ``member`` or ``viewer``)."""
         ...
 
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def team_roles(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Mapping[uuid.UUID, str]]:
+        """Each team's members with their role there, in one read; unknown teams and teams without members are
+        absent."""
+        ...
+
     async def default_team(self, org_id: uuid.UUID) -> uuid.UUID: ...
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         """Team names for the ``team`` objects of projects and assignees; unknown ids are left out."""
@@ -462,9 +469,9 @@ class HeldClaims:
 
 
 class HandOverSources(Protocol):
-    """What a member's removal or a project's move hands over, from the contexts that hold it (R58.3, R59.4, D190):
-    the work context's open items, coordination's claims, execution's steps in other people's runs and the inbox's
-    take requests; each in the projects given, by id."""
+    """What a member's removal, a project's move or a revoked grant hands over, from the contexts that hold it
+    (R58.3, R59.4, D190, D201): the work context's open items, coordination's claims, execution's runs and steps in
+    other people's runs and the inbox's take requests; each in the projects given, by id."""
 
     async def open_items(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
@@ -485,4 +492,10 @@ class HandOverSources(Protocol):
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
     ) -> Sequence[uuid.UUID]:
         """The open take requests the member or one of their agents sent."""
+        ...
+
+    async def runs_owned(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        """The member's running and blocked runs, which move with the handoff."""
         ...

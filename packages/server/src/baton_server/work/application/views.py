@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.work.application.ports import DependencyRow, ItemLock
@@ -64,6 +65,9 @@ class Dependencies:
 
 @dataclass(frozen=True, slots=True)
 class ChangelogLine:
+    """One journal entry of an item; for an assignment, the responsible before and after as holders (ids), which
+    the answer names as the reader may see them (``ChangelogChange.assignee_from``, ``assignee_to``)."""
+
     entry_id: uuid.UUID
     type: str
     at: dt.datetime
@@ -74,6 +78,9 @@ class ChangelogLine:
     reason_author: uuid.UUID | None
     original_time: str | None
     original_member: uuid.UUID | None
+    assignee_from: Holder | None = None
+    assignee_to: Holder | None = None
+    team_names: Mapping[uuid.UUID, str] = field(default_factory=dict[uuid.UUID, str])
 
 
 @dataclass(frozen=True, slots=True)

@@ -253,6 +253,7 @@ def _step_unit(step: OpenStep, book: ReferenceBook) -> Body:
         "unit": f"step:{step_id}",
         "kind": "step",
         "id": step_id,
+        "number": step.number,
         "title": step.name,
         "run": encode("run", step.run_id),
         "project": encode("prj", step.project_id) if step.project_id is not None else None,

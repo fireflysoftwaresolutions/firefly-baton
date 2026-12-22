@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from baton_protocol.problems import ProblemType
-from baton_server.portfolio.domain.access import TeamRole, project_role
+from baton_server.portfolio.domain.access import ProjectGrant, TeamRole, loses_right_to_work, project_role
 from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
 from baton_server.portfolio.domain.initiatives import Initiative, InitiativeChanges, InitiativeStatus, Workstream
 from baton_server.portfolio.domain.notes import NoteSection, OtherSection, SectionName, other_key, section_key
@@ -179,9 +179,15 @@ def test_archiving_twice_is_not_a_transition() -> None:
         (OrgRole.MEMBER, None, ProjectRole.CONTRIBUTOR, Visibility.TEAM, ProjectRole.CONTRIBUTOR),
         (OrgRole.MEMBER, None, None, Visibility.ORGANIZATION, ProjectRole.VIEWER),
         (OrgRole.MEMBER, None, None, Visibility.TEAM, None),
+        (OrgRole.MEMBER, TeamRole.VIEWER, None, Visibility.TEAM, ProjectRole.VIEWER),
+        (OrgRole.MEMBER, TeamRole.VIEWER, ProjectRole.CONTRIBUTOR, Visibility.TEAM, ProjectRole.CONTRIBUTOR),
+        (OrgRole.MEMBER, None, ProjectRole.VIEWER, Visibility.TEAM, ProjectRole.VIEWER),
+        (OrgRole.MEMBER, TeamRole.MEMBER, ProjectRole.VIEWER, Visibility.TEAM, ProjectRole.CONTRIBUTOR),
+        (OrgRole.MEMBER, TeamRole.LEAD, ProjectRole.VIEWER, Visibility.ORGANIZATION, ProjectRole.MAINTAINER),
+        (OrgRole.MEMBER, None, ProjectRole.CONTRIBUTOR, Visibility.ORGANIZATION, ProjectRole.CONTRIBUTOR),
     ],
 )
-def test_project_roles_derive_from_the_owning_team_and_grants(
+def test_project_roles_are_the_highest_of_the_owning_team_the_grant_and_the_visibility(
     org_role: OrgRole,
     team_role: TeamRole | None,
     grant: ProjectRole | None,
@@ -189,6 +195,66 @@ def test_project_roles_derive_from_the_owning_team_and_grants(
     expected: ProjectRole | None,
 ) -> None:
     assert project_role(org_role=org_role, team_role=team_role, grant=grant, visibility=visibility) is expected
+
+
+def test_a_viewer_grant_keeps_its_reason_and_names_the_role_it_replaces() -> None:
+    reason = TextField("reason", "follows the launch for the board", uuid.uuid4(), text_id=uuid.uuid4())
+    member, project_id, handoff = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    grant, events = ProjectGrant.give(
+        org_id=ORG,
+        project_id=project_id,
+        member_id=member,
+        role="viewer",
+        granted_by=uuid.uuid4(),
+        reason=reason,
+        now=NOW,
+        previous_role=ProjectRole.CONTRIBUTOR,
+        handoff=handoff,
+    )
+    assert (grant.role, grant.reason) == (ProjectRole.VIEWER, reason)
+    assert [(e.type, dict(e.payload), e.texts) for e in events] == [
+        (
+            "project.grant_set",
+            {"member": str(member), "role": "viewer", "previous_role": "contributor", "handoff": str(handoff)},
+            (reason,),
+        )
+    ]
+
+
+def test_a_revoked_grant_names_its_role_and_the_handoff_that_moved_the_work() -> None:
+    reason = TextField("reason", "left the launch to the web team", uuid.uuid4())
+    grant, _ = ProjectGrant.give(
+        org_id=ORG,
+        project_id=uuid.uuid4(),
+        member_id=uuid.uuid4(),
+        role="maintainer",
+        granted_by=uuid.uuid4(),
+        reason=TextField("reason", "leads the research for the launch"),
+        now=NOW,
+    )
+    handoff = uuid.uuid4()
+    [removed] = grant.removal(reason, handoff=handoff)
+    assert (removed.type, dict(removed.payload), removed.texts) == (
+        "project.grant_removed",
+        {"member": str(grant.member_id), "role": None, "previous_role": "maintainer", "handoff": str(handoff)},
+        (reason,),
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "loses"),
+    [
+        (ProjectRole.CONTRIBUTOR, ProjectRole.VIEWER, True),
+        (ProjectRole.MAINTAINER, None, True),
+        (ProjectRole.MAINTAINER, ProjectRole.CONTRIBUTOR, False),
+        (ProjectRole.VIEWER, None, False),
+        (None, ProjectRole.VIEWER, False),
+    ],
+)
+def test_only_a_change_from_a_working_role_to_viewer_or_none_takes_the_right_to_work(
+    before: ProjectRole | None, after: ProjectRole | None, loses: bool
+) -> None:
+    assert loses_right_to_work(before, after) is loses
 
 
 # Sources and bindings ----------------------------------------------------------------------------------------------

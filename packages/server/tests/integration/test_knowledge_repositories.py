@@ -113,6 +113,25 @@ async def test_a_lesson_keeps_its_texts_and_anchors_and_a_stale_save_is_refused(
     assert names == {made.id: made.human_id}
 
 
+async def test_an_imported_lesson_prevented_by_a_kind_and_a_reference_is_kept_without_a_text(
+    knowledge: Any, organization: Any
+) -> None:
+    async def make() -> Lesson:
+        lesson = await lesson_of(
+            organization, 2, prevention=None, prevention_kind="check", prevention_ref="tests/test_migrations.py"
+        )
+        await lessons.add(lesson)
+        return lesson
+
+    made = await run(organization, make)
+    found = await run(organization, lambda: lessons.get(organization.id, made.id))
+    assert (found.prevention, found.prevention_kind, found.prevention_ref) == (
+        None,
+        "check",
+        "tests/test_migrations.py",
+    )
+
+
 async def test_lessons_are_listed_newest_first_within_reach_filtered_counted_and_recalled(
     baton: Any, knowledge: Any, organization: Any
 ) -> None:

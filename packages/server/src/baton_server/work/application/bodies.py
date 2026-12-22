@@ -93,6 +93,24 @@ def assignee_ref(holder: Holder, book: ReferenceBook, team_names: Mapping[uuid.U
     }
 
 
+_TYPED_NOT_NULL = ("event", "from", "to", "changed", "over_capacity", "wip")
+"""``ChangelogChange`` fields a payload may record as null that the contract types without null: left out."""
+
+
+def _changelog_change(line: ChangelogLine, book: ReferenceBook) -> Body:
+    """``ChangelogChange``: the payload as the journal recorded it, without the nulls of fields typed otherwise, and
+    for an assignment the responsible before and after (null when nobody was)."""
+    change = {key: value for key, value in line.change.items() if value is not None or key not in _TYPED_NOT_NULL}
+    if line.type in ("item.assigned", "item.delegated"):
+        change["assignee_from"] = (
+            assignee_ref(line.assignee_from, book, line.team_names) if line.assignee_from is not None else None
+        )
+        change["assignee_to"] = (
+            assignee_ref(line.assignee_to, book, line.team_names) if line.assignee_to is not None else None
+        )
+    return change
+
+
 def _ordered(holders: Iterable[Holder]) -> list[Holder]:
     """Roles in a stable order: by kind, then id."""
     return sorted(holders, key=lambda holder: (holder.kind.value, str(holder.id)))
@@ -219,6 +237,7 @@ class WorkBodies:
             "unit": f"item:{item.human_id}",
             "kind": "item",
             "id": item.human_id,
+            "number": None,
             "title": item.title,
             "run": None,
             "project": encode("prj", item.project_id) if item.project_id is not None else None,
@@ -605,13 +624,18 @@ class WorkBodies:
         return {"items": await self.comments(org_id, page.items), "next_cursor": page.next_cursor}
 
     async def changelog_page(self, org_id: uuid.UUID, page: Page[ChangelogLine]) -> Body:
+        """``ChangelogEntryPage``: each entry's payload as ``ChangelogChange``, an assignment's responsible before
+        and after resolved now as the reader may see them, the person first (ADR 0048)."""
+        holders = [h for line in page.items for h in (line.assignee_from, line.assignee_to) if h is not None]
         book = await self._references.book(
             org_id,
             attributions=[line.attribution for line in page.items],
             members=[
                 *(line.reason_author for line in page.items if line.reason_author is not None),
                 *(line.original_member for line in page.items if line.original_member is not None),
+                *(holder.member_id for holder in holders if holder.member_id is not None),
             ],
+            agents=[holder.agent_id for holder in holders if holder.agent_id is not None],
         )
         items: list[Body] = []
         for line in page.items:
@@ -624,7 +648,7 @@ class WorkBodies:
                     "at": format_time(line.at),
                     "attribution": book.attribution(line.attribution, line.at),
                     "type": line.type,
-                    "change": dict(line.change),
+                    "change": _changelog_change(line, book),
                     "reason": reason,
                     "original_time": line.original_time,
                     "original_actor": _original_actor(book, line.original_member),
@@ -778,6 +802,7 @@ def _step_unit(step: RunStep, plan: str, book: ReferenceBook, teams: Mapping[uui
         "unit": f"step:{step_id}",
         "kind": "step",
         "id": step_id,
+        "number": step.number,
         "title": step.name,
         "run": encode("run", step.run_id),
         "project": encode("prj", step.project_id) if step.project_id is not None else None,

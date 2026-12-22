@@ -181,6 +181,13 @@ class LessonService:
             raise NotFound("lesson")
         return lesson
 
+    async def writable_lesson(self, principal: Principal, ref: str) -> Lesson:
+        """A lesson the caller may see and change: of a project they may work in, or of an initiative they are a
+        member of; a viewer, and their agents, get 403 (ADR 0048). An organization's lessons take no project role."""
+        lesson = await self.resolve_lesson(principal, ref)
+        await self._scope(principal, lesson.scope_kind.value, lesson.project_id, lesson.initiative_id)
+        return lesson
+
     async def _visible(self, principal: Principal, lesson: Lesson) -> bool:
         if lesson.project_id is not None:
             return lesson.project_id in await self._d.portfolio.visible_projects(principal)
@@ -191,11 +198,13 @@ class LessonService:
     async def _scope(
         self, principal: Principal, scope_kind: str, project_id: uuid.UUID | None, initiative_id: uuid.UUID | None
     ) -> ScopeKind:
+        """The lesson's scope, after the right to write in it: a project's needs contributor (writable), an
+        initiative's a member project the caller contributes to."""
         kind = parse_enum(ScopeKind, scope_kind, "/scope/kind")
         if kind is ScopeKind.PROJECT and project_id is not None:
-            await self._d.portfolio.require_project(principal, project_id, ProjectRole.VIEWER, writable=True)
+            await self._d.portfolio.require_project(principal, project_id, ProjectRole.CONTRIBUTOR, writable=True)
         if kind is ScopeKind.INITIATIVE and initiative_id is not None:
-            await self._d.portfolio.require_initiative(principal, initiative_id, write=False)
+            await self._d.portfolio.require_initiative(principal, initiative_id, write=True)
         return kind
 
     # -- use cases -----------------------------------------------------------------------------------------------
@@ -304,7 +313,7 @@ class LessonService:
         anchors: LessonAnchors | Unset = UNSET,
     ) -> Lesson:
         require_scope(principal, Scope.WORK)
-        lesson = await self.resolve_lesson(principal, ref)
+        lesson = await self.writable_lesson(principal, ref)
 
         async def text(field_name: str, value: str | None, current: TextField | None) -> TextField | Unset | None:
             if value is None:
@@ -342,7 +351,7 @@ class LessonService:
     ) -> Lesson:
         """A repeat counts an occurrence on the known lesson instead of a second lesson (R29.2)."""
         require_scope(principal, Scope.WORK)
-        lesson = await self.resolve_lesson(principal, ref)
+        lesson = await self.writable_lesson(principal, ref)
         proof = await self._text(principal, "evidence", evidence, REASON_LIMIT)
         stored = lesson.version
         events = lesson.recur(proof, session_id=session_id, today=(await self._d.clock.now()).date())
@@ -353,7 +362,7 @@ class LessonService:
 
     async def supersede_lesson(self, principal: Principal, ref: str, *, by: str, reason: str) -> Lesson:
         require_scope(principal, Scope.WORK)
-        lesson = await self.resolve_lesson(principal, ref)
+        lesson = await self.writable_lesson(principal, ref)
         successor = await self.resolve_lesson(principal, by)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         stored = lesson.version
@@ -365,7 +374,7 @@ class LessonService:
 
     async def retire_lesson(self, principal: Principal, ref: str, *, reason: str) -> Lesson:
         require_scope(principal, Scope.WORK)
-        lesson = await self.resolve_lesson(principal, ref)
+        lesson = await self.writable_lesson(principal, ref)
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         stored = lesson.version
         events = lesson.retire(why)
@@ -377,11 +386,11 @@ class LessonService:
     async def merge_lessons(self, principal: Principal, *, keep: str, merge: Sequence[str], reason: str) -> Lesson:
         """Recur on the kept lesson once per merged one, and end the others (OQ-25)."""
         require_scope(principal, Scope.WORK)
-        kept = await self.resolve_lesson(principal, keep)
+        kept = await self.writable_lesson(principal, keep)
+        merged = [await self.writable_lesson(principal, ref) for ref in dict.fromkeys(merge)]
         why = await self._text(principal, "reason", reason, REASON_LIMIT)
         today = (await self._d.clock.now()).date()
-        for ref in dict.fromkeys(merge):
-            other = await self.resolve_lesson(principal, ref)
+        for other in merged:
             stored = other.version
             events = other.merge_into(keep=kept.id, reason=why)
             await self._d.lessons.save(other, based_on=stored)
@@ -399,7 +408,7 @@ class LessonService:
         require_scope(principal, Scope.WORK)
         if principal.trust is not TrustLevel.CONSOLE or principal.member_id is None:
             raise Forbidden("A person confirms a lesson in the console.")
-        lesson = await self.resolve_lesson(principal, ref)
+        lesson = await self.writable_lesson(principal, ref)
         if lesson.shared:
             return lesson
         require_version(lesson.version, based_on)
@@ -607,8 +616,9 @@ class LessonService:
         author: uuid.UUID | None,
         now: dt.datetime,
     ) -> tuple[Lesson, list[DomainEvent]]:
-        prevention = wanted.get("prevention")
-        if not prevention:
+        if not wanted.get("prevention") and not state.prevention_kind:
+            # A prevention that is a kind (with its reference when devkit has one) needs no text; baton invents none
+            # (D223, D228).
             raise ValidationFailed("A lesson states its prevention.", errors=[("/sections/Prevention", "required")])
 
         async def stored(field: str) -> TextField | None:
@@ -619,8 +629,6 @@ class LessonService:
                 principal.org_id, field, value, author_member_id=author, limit=TEXT_LIMIT
             )
 
-        prevention_text = await stored("prevention")
-        assert prevention_text is not None  # noqa: S101 - checked above
         return Lesson.import_new(
             id=uuid7(),
             org_id=principal.org_id,
@@ -629,7 +637,7 @@ class LessonService:
             project_id=project_id,
             initiative_id=initiative_id,
             state=state,
-            prevention=prevention_text,
+            prevention=await stored("prevention"),
             happened=await stored("happened"),
             cause=await stored("cause"),
             fix=await stored("fix"),

@@ -77,6 +77,7 @@ class PutProjectGrant(Command[Body]):
     member_id: uuid.UUID
     role: str
     reason: str
+    work_to: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,18 @@ class DeleteProjectGrant(Command[None]):
     principal: Principal
     project_id: uuid.UUID
     member_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class RevokeProjectGrant(Command[None]):
+    """``revokeProjectGrant``: the grant goes (or stays as viewer) and the member's open work moves to ``work_to``."""
+
+    principal: Principal
+    project_id: uuid.UUID
+    member_id: uuid.UUID
+    reason: str
+    work_to: uuid.UUID | None = None
+    keep_viewer: bool = False
 
 
 @dataclass(frozen=True)
@@ -159,6 +172,16 @@ class PreviewProjectMove(Query[Body]):
     principal: Principal
     project_id: uuid.UUID
     team_id: uuid.UUID
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class PreviewProjectGrantRevoke(Query[Body]):
+    """``previewProjectGrantRevoke``: the member's open work that moves if their grant is revoked."""
+
+    principal: Principal
+    project_id: uuid.UUID
+    member_id: uuid.UUID
     moment: AsOf | None = None
 
 

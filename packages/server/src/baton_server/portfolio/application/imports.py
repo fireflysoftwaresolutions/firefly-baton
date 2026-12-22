@@ -23,6 +23,7 @@ from typing import Any, Final
 from baton_protocol.canonical import format_time
 from baton_server.portfolio.application.access import require_scope
 from baton_server.portfolio.application.services import REASON_LIMIT, PortfolioDeps, PortfolioService
+from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha256
 from baton_server.portfolio.domain.initiatives import (
     LONG_TEXT_LIMIT,
@@ -44,7 +45,7 @@ from baton_server.portfolio.domain.values import SCOPE_REASON_MINIMUM, UNSET, Un
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, DomainEvent, TextField
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.principal import Principal, Scope
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 
 IMPORT_REASON: Final = "Imported from a devkit handoff repository."
 _FRONT: Final = ("status", "priority", "milestone", "due")
@@ -164,7 +165,8 @@ class PortfolioImports:
         original_time: dt.datetime | None,
         original_member: uuid.UUID | None,
     ) -> uuid.UUID:
-        """A devkit project by its key, in the organization's default team."""
+        """A devkit project by its key, in the organization's default team; the member who imports it maintains it
+        (D222)."""
         require_scope(principal, Scope.IMPORT)
         origin = provenance(original_time, original_member)
         existing = await self._d.projects.get_by_key(principal.org_id, key)
@@ -196,7 +198,28 @@ class PortfolioImports:
         )
         await self._d.projects.add(project)
         await self._record(principal, ChainRef.project(project.id), events, origin, project_id=project.id)
+        await self._maintain(principal, project, origin)
         return project.id
+
+    async def _maintain(self, principal: Principal, project: Project, origin: Mapping[str, Any]) -> None:
+        """The importer maintains the project they imported (D222): outside its team through a maintainer grant
+        with the import's reason; a member of the team keeps the role the team gives, since grants are for members
+        outside it."""
+        member = principal.member_id
+        if member is None or project.team_id in await self._d.directory.teams_of(principal.org_id, member):
+            return
+        reason = await self._text(principal, "reason", IMPORT_REASON, REASON_LIMIT, None)
+        grant, events = ProjectGrant.give(
+            org_id=principal.org_id,
+            project_id=project.id,
+            member_id=member,
+            role=ProjectRole.MAINTAINER,
+            granted_by=member,
+            reason=reason,
+            now=await self._d.clock.now(),
+        )
+        await self._d.grants.put(grant)
+        await self._record(principal, ChainRef.project(project.id), events, origin, project_id=project.id)
 
     async def import_note(
         self,
@@ -442,6 +465,7 @@ class PortfolioImports:
         original_time: dt.datetime | None,
         original_member: uuid.UUID | None,
         history: Sequence[ImportHistory] = (),
+        source_version: int | None = None,
     ) -> tuple[uuid.UUID, bool]:
         """A new version of the project's or initiative's delivery policy, unless the document's SHA-256 equals the
         current version's: then that version and False. The reason is the newest changelog entry's."""
@@ -473,6 +497,7 @@ class PortfolioImports:
             now=await self._d.clock.now(),
             version_id=uuid7(),
             imported=True,
+            source_version=source_version,
         )
         await self._d.delivery.add(policy)
         await self._record(principal, chain, events, provenance(original_time, original_member), project_id=project_id)

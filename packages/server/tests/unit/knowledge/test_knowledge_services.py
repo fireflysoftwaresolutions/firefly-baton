@@ -408,7 +408,7 @@ async def test_the_briefing_frames_hostile_text_in_every_list_and_stays_within_i
     assert "more" in text
     assert briefing.counts["pending_handoffs"] == 2
     assert briefing.counts["locked_by_others"] == 2
-    assert [r.lesson.prevention.text for r in briefing.lessons] == [HOSTILE]
+    assert [r.lesson.prevention.text if r.lesson.prevention else None for r in briefing.lessons] == [HOSTILE]
 
 
 async def test_an_unbound_repository_gets_a_one_line_briefing(harness: Harness) -> None:
@@ -634,12 +634,37 @@ async def test_an_archived_lesson_is_retired_and_recalled_no_more(harness: Harne
     assert await harness.recall(ANA, ANA_SESSION) == []
 
 
+@pytest.mark.parametrize(("kind", "ref"), [("check", "tests/test_migrations.py"), ("ci", None)])
+async def test_an_imported_lesson_prevented_by_a_kind_is_kept_without_a_text(
+    harness: Harness, kind: str, ref: str | None
+) -> None:
+    lesson_id, _ = await harness.import_lesson(
+        importing(), author=ANA, prevention=kind, prevention_ref=ref, sections={"What happened": "Two heads."}
+    )
+    stored = harness.lessons_repo.rows[lesson_id]
+    assert (stored.prevention, stored.prevention_kind, stored.prevention_ref) == (None, kind, ref)
+    assert await harness.recall(ANA, ANA_SESSION) == [stored.human_id]
+
+
+async def test_the_briefing_names_a_lessons_prevention_reference_when_it_has_no_text(harness: Harness) -> None:
+    await harness.import_lesson(
+        importing(),
+        author=ANA,
+        prevention="check",
+        prevention_ref="tests/test_migrations.py",
+        sections={"What happened": "Two heads."},
+        anchors={"stack": ["Python"]},
+    )
+    briefing = await harness.briefing.compose(principal(BEN, session=BEN_SESSION), BEN_SESSION)
+    assert "- L-i1jk00abcdef Pin the migration order (prevention: check, tests/test_migrations.py)" in briefing.text
+
+
 @pytest.mark.parametrize(
     ("changes", "pointer"),
     [
         ({"human_id": "T-ihu5cyodam75"}, "/human_id"),
         ({"sections": {"Prevention": "x", "Context": "elsewhere"}}, "/sections/Context"),
-        ({"sections": {"What happened": "Two heads."}}, "/sections/Prevention"),
+        ({"prevention": None, "sections": {"What happened": "Two heads."}}, "/sections/Prevention"),
         ({"anchors": {"paths": ["x"]}}, "/anchors/paths"),
     ],
 )

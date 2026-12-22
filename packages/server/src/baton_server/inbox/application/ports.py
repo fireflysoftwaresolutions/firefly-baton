@@ -80,6 +80,13 @@ class RequestRepository(Protocol):
         (``requests_take_requester_ix``), oldest first."""
         ...
 
+    async def open_takes_by(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[Request]:
+        """The open take requests the member, or one of their agents, sent in ``project_ids`` (every project when
+        None; none for an empty collection), oldest first, in one read: what a removal withdraws (D190)."""
+        ...
+
     async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
         """Every open take request of a project, oldest first (an archive withdraws them)."""
         ...
@@ -156,6 +163,23 @@ class MemberSummary(Protocol):
     def display_name(self) -> str: ...
     @property
     def former(self) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PersonLoad:
+    """A person's open work over the projects the reader may see, and their capacity (``Load``, R59.6)."""
+
+    open: int
+    capacity: int
+
+
+class RequesterLoads(Protocol):
+    """The load of the people who ask to take work, as the reader may see it (R56.9): the work context counts their
+    open work over the reader's projects and the identity context gives their capacity."""
+
+    async def loads(self, reader: Principal, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonLoad]:
+        """Each active person's load; people baton does not know as active are absent."""
+        ...
 
 
 class Directory(Protocol):

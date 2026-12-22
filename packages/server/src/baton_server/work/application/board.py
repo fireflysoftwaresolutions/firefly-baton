@@ -202,9 +202,11 @@ class BoardDeps:
     portfolio: PortfolioApi
     directory: Directory
     clock: DatabaseClock
+    locks: BoardLocks
+    """The board row's lock a limits write takes before it checks the version it replaces (two writes at once
+    never both pass the check)."""
     limits: BoardLimitRepository | None = None
     load: WorkLoad | None = None
-    locks: BoardLocks | None = None
 
 
 @service
@@ -700,6 +702,7 @@ class BoardService:
             plan = await self._d.plans.plan_by_id(org_id, scope_id)
             if plan is None or (principal.member_id != plan.owner_member_id and not principal.is_admin()):
                 raise Forbidden("The plan's owner sets its board's limits.")
+            await self._d.plans.role_on(principal, plan, needed=ProjectRole.CONTRIBUTOR, scope=Scope.WORK)
         else:
             teams = await self._d.directory.teams_of(org_id, principal.member_id) if principal.member_id else {}
             role = teams.get(scope_id)
@@ -708,8 +711,7 @@ class BoardService:
         states = [limit.state for limit in limits]
         if len(set(states)) != len(states) or ItemState.CANCELED in states:
             raise ValidationFailed("One limit per column, never canceled.", errors=[("/columns", "unique states")])
-        if self._d.locks is not None:
-            await self._d.locks.lock(org_id, kind, scope_id)  # the version checked below stays the one replaced
+        await self._d.locks.lock(org_id, kind, scope_id)  # the version checked below stays the one replaced
         current = await self._d.limits.limits(org_id, kind, scope_id)
         version = max((limit.version for limit in current), default=0)
         if based_on is not None and current and based_on != version:
@@ -804,7 +806,7 @@ def _holder_prefix(by: LaneBy) -> str:
 
 
 def _lane_order(lane: LaneView, by: LaneBy) -> tuple[int, str, str]:
-    """Lanes in R57.3's order: priority high to low; otherwise by name, with unassigned last."""
+    """Lanes in R57.3's order: priority high to low; otherwise unassigned first, then the rest by name."""
     if by is LaneBy.PRIORITY:
         return ({"high": 0, "normal": 1, "low": 2}.get(lane.key, 3), "", lane.key)
-    return (1 if lane.key == "unassigned" else 0, lane.label.casefold(), lane.key)
+    return (0 if lane.key == "unassigned" else 1, lane.label.casefold(), lane.key)

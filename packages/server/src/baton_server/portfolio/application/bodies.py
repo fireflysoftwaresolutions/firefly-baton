@@ -282,15 +282,22 @@ class PortfolioBodies:
         return [binding_body(item) for item in bound]
 
     async def grants(self, org_id: uuid.UUID, grants: Sequence[ProjectGrant]) -> list[Body]:
+        """``ProjectGrant`` bodies with the reason of each grant's latest change (null when none was kept)."""
         book = await self._references.book(
-            org_id, members=[g.member_id for g in grants] + [g.granted_by for g in grants]
+            org_id,
+            members=[g.member_id for g in grants] + [g.granted_by for g in grants] + _authors(g.reason for g in grants),
         )
         bodies: list[Body] = []
         for grant in grants:
             member = book.member(grant.member_id)
             if member is None:
                 continue
-            body: Body = {"member": member, "role": grant.role.value, "granted_at": format_time(grant.granted_at)}
+            body: Body = {
+                "member": member,
+                "role": grant.role.value,
+                "granted_at": format_time(grant.granted_at),
+                "reason": _authored(grant.reason, book),
+            }
             granted_by = book.member(grant.granted_by)
             if granted_by is not None:
                 body["granted_by"] = granted_by

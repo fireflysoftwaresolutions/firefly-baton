@@ -61,6 +61,11 @@ class Sources:
     ) -> Sequence[uuid.UUID]:
         return [TAKE] if member_id == BEN else []
 
+    async def runs_owned(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        return []
+
 
 class Facts:
     def __init__(self) -> None:

@@ -19,7 +19,16 @@ from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import RequestState
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, RateLimited, ValidationFailed
-from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, ORG, Harness, principal
+from packages.server.tests.unit.inbox.test_inbox_services import (
+    ANA,
+    BEN,
+    BENS_AGENT,
+    CARL,
+    ORG,
+    Harness,
+    chat,
+    principal,
+)
 
 UNIT = "item:T-ihu5cyodam75"
 OTHER_PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000ff0e1")
@@ -110,11 +119,16 @@ async def test_only_the_current_decider_answers_and_an_agent_needs_the_confirmed
     assert stale.value.code == ProblemType.TRANSITION_NOT_ALLOWED.value
     with pytest.raises(Forbidden):
         await harness.takes.accept(principal(ANA, agent=BENS_AGENT), request, note=None)
-    with pytest.raises(Conflict) as chat:
+    with pytest.raises(Conflict) as elsewhere:
         await harness.takes.accept(principal(ANA, agent=BENS_AGENT), request, note=None, confirmed_tool=True)
-    assert chat.value.code == ProblemType.SESSION_NOT_ELIGIBLE.value
+    assert elsewhere.value.code == ProblemType.SESSION_NOT_ELIGIBLE.value
+    with pytest.raises(Conflict) as cli:
+        await harness.takes.accept(
+            principal(ANA, agent=BENS_AGENT), request, note=None, confirmed_tool=True, session_is_own_chat=True
+        )
+    assert cli.value.code == ProblemType.SESSION_NOT_ELIGIBLE.value
     view = await harness.takes.accept(
-        principal(ANA, agent=BENS_AGENT), request, note=None, confirmed_tool=True, session_is_own_chat=True
+        chat(ANA, agent=BENS_AGENT), request, note=None, confirmed_tool=True, session_is_own_chat=True
     )
     assert view.request.accepted is True
 
@@ -226,3 +240,25 @@ async def test_a_take_request_as_of_a_moment_is_read_as_it_was_by_its_parties(ha
     with pytest.raises(NotFound) as unknown:
         await harness.service.request(principal(CARL), later, moment=then)
     assert "did_not_exist_as_of" in unknown.value.extensions
+
+
+async def test_a_removal_withdraws_the_members_open_take_requests_in_the_projects_it_concerns_only(
+    harness: Harness,
+) -> None:
+    here = await _asked(harness)
+    elsewhere = await harness.api.open_take(
+        principal(BEN),
+        unit="item:T-ihu5cyodam76",
+        title="Size the market",
+        project_id=OTHER_PROJECT,
+        decider=Decider(ANA, DeciderBasis.MAINTAINER),
+        take_for=TakeFor.PERSON,
+        note=None,
+    )
+    assert await harness.takes.withdraw_of(ORG, BEN, [], reason="member_removed") == 0
+    assert await harness.takes.withdraw_of(ORG, BEN, [harness.project], reason="member_removed") == 1
+    assert (harness.requests.rows[here].state, harness.requests.rows[elsewhere.id].state) == (
+        RequestState.WITHDRAWN,
+        RequestState.OPEN,
+    )
+    assert [r.id for r in await harness.takes.open_by(ORG, BEN, None)] == [elsewhere.id]

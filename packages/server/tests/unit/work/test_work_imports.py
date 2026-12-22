@@ -15,13 +15,14 @@ from baton_protocol.problems import ProblemType
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, ValidationFailed
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, Scope
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.domain.imports import ImportedChange, edited_fields, history_events, link_of, op_of
 from baton_server.work.domain.items import ItemState, LinkKind
 from baton_server.work.domain.plans import PlanState
 from packages.server.tests.unit.work.fakes import MemoryPlans, RecordingPlanApprovals
-from packages.server.tests.unit.work.test_work_services import ANA, BEN, Harness, principal
+from packages.server.tests.unit.work.test_work_services import ANA, BEN, ORG, Harness, principal
 
 ITEM = "T-ihu5cyodam7"  # an 11-character id as devkit writes it
 AT = dt.datetime(2026, 11, 19, 8, 0, tzinfo=dt.UTC)
@@ -243,6 +244,19 @@ async def test_a_plan_imports_version_by_version_and_its_approval(
         "original_time": "2026-11-19T08:00:00.000000Z",
         "original_member": str(BEN),
     }
+
+
+async def test_a_plan_first_imported_without_a_why_keeps_its_devkit_version_as_the_reason(
+    harness: Harness, plans: tuple[PlanService, MemoryPlans, RecordingPlanApprovals]
+) -> None:
+    service, store, _ = plans
+    plan_id = await import_plan(service, harness, 1)  # no changelog entry gives a why for version 1
+    [first] = (await store.revisions(ORG, plan_id, PageRequest(limit=5))).items
+    assert (first.version, first.body_changed, first.reason.text if first.reason else None) == (
+        1,
+        True,
+        "devkit version 1",
+    )
 
 
 async def test_an_unversioned_file_is_found_again_by_its_path(

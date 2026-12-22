@@ -128,7 +128,7 @@ async def test_the_project_overview_counts_open_work_who_holds_it_what_waits_and
     assert (overview.take_requests_waiting, overview.runs_active, overview.live_sessions) == ([(REQUEST, 5)], [RUN], 2)
     body = await ReportBodies(harness.references, harness.portfolio_api).project_overview(principal(ANA), overview)
     validate(body, schema_named("ProjectOverview"))
-    assert [unit["kind"] for unit in body["needs_new_responsible"]] == ["item", "step"]
+    assert [(unit["kind"], unit["number"]) for unit in body["needs_new_responsible"]] == [("item", None), ("step", 2)]
     assert body["take_requests_waiting"] == [{"request": encode("req", REQUEST), "age_hours": 5}]
     assert "- Nobody holds: 1 items, 1 steps" in project_overview_markdown(overview)
     with pytest.raises(NotFound):

@@ -228,7 +228,14 @@ class BriefingService:
             author = names.get(lesson.recorded_by_member_id) if lesson.recorded_by_member_id else None
             who = author or lesson.author_label or "a teammate"
             role = f"lesson, {lesson.recorded_trust.value}"
-            lesson_entries.append(("{} {}", (lesson.human_id, lesson.title), (lesson.prevention.text, who, role)))
+            if lesson.prevention is not None:
+                lesson_entries.append(("{} {}", (lesson.human_id, lesson.title), (lesson.prevention.text, who, role)))
+            elif lesson.prevention_ref:  # a kind and its reference, with no text of its own (D223)
+                reference = (lesson.human_id, lesson.title, lesson.prevention_kind or "", lesson.prevention_ref)
+                lesson_entries.append(("{} {} (prevention: {}, {})", reference, None))
+            else:  # a kind alone (D228)
+                kind = (lesson.human_id, lesson.title, lesson.prevention_kind or "")
+                lesson_entries.append(("{} {} (prevention: {})", kind, None))
         sections.append(BriefingSection("Lessons", lesson_entries, 0))
 
         def decision_entry(record: Mapping[str, Any]) -> Entry:

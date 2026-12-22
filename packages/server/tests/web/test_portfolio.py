@@ -223,6 +223,39 @@ def test_a_grant_gives_an_outsider_a_role_and_is_removed(web: Web) -> None:
     assert answer(web.client.delete(path, headers=bearer("ana")), "deleteProjectGrant", 204) is None
 
 
+def test_a_viewer_grant_answers_its_reason_and_a_revoke_needs_one_and_can_keep_the_viewer(web: Web) -> None:
+    created = answer(register(web, visibility="team"), "createProject", 201)
+    path = f"/v1/projects/{created['id']}/grants/{encode('mbr', CARL)}"
+    viewer = answer(
+        web.client.put(path, headers=bearer("ana"), json={"role": "viewer", "reason": REASON}), "putProjectGrant", 200
+    )
+    assert (viewer["role"], viewer["reason"]["text"], viewer["reason"]["author"]["display_name"]) == (
+        "viewer",
+        REASON,
+        "Ana",
+    )
+    seen = answer(web.client.get(f"/v1/projects/{created['id']}", headers=bearer("carl")), "getProject", 200)
+    assert seen["your_role"] == "viewer"
+    web.client.put(path, headers=bearer("ana"), json={"role": "contributor", "reason": REASON})
+    preview = web.client.get(f"{path}:revoke-preview", headers=bearer("ana"))
+    assert answer(preview, "previewProjectGrantRevoke", 200) == {"people": []}
+    assert "baton-journal-position" in preview.headers
+    past = web.client.get(f"{path}:revoke-preview?as_of=1", headers=bearer("ana"))
+    assert answer(past, "previewProjectGrantRevoke", 422)["slug"] == "validation"
+    refused = web.client.get(f"{path}:revoke-preview", headers=bearer("ben"))
+    assert answer(refused, "previewProjectGrantRevoke", 403)["slug"] == "forbidden"
+    short = web.client.post(f"{path}:revoke", headers=bearer("ana"), json={"reason": "too short"})
+    assert answer(short, "revokeProjectGrant", 422)["slug"] == "reason-required"
+    revoked = web.client.post(
+        f"{path}:revoke", headers=bearer("ana"), json={"reason": "moved to the web launch", "keep_viewer": True}
+    )
+    assert answer(revoked, "revokeProjectGrant", 204) is None
+    grants = answer(
+        web.client.get(f"/v1/projects/{created['id']}/grants", headers=bearer("ana")), "listProjectGrants", 200
+    )
+    assert [(g["role"], g["reason"]["text"]) for g in grants] == [("viewer", "moved to the web launch")]
+
+
 def test_the_note_keeps_each_sections_writer_and_version(web: Web) -> None:
     created = answer(register(web), "createProject", 201)
     path = f"/v1/projects/{created['id']}/note/sections/current_state"

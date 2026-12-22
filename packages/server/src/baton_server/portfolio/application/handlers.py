@@ -36,6 +36,7 @@ from baton_server.portfolio.application.commands import (
     ListPolicyVersions,
     ListProjectGrants,
     ListProjects,
+    PreviewProjectGrantRevoke,
     PreviewProjectMove,
     PutDeliveryPolicy,
     PutPolicyDefaults,
@@ -46,6 +47,7 @@ from baton_server.portfolio.application.commands import (
     ReportDocumentAlias,
     ReportOperation,
     ResolveProject,
+    RevokeProjectGrant,
     TransitionMilestone,
     UnbindSource,
     UpdateInitiative,
@@ -179,20 +181,32 @@ class UnbindSourceHandler(_PortfolioHandler, CommandHandler[UnbindSource, None])
 class PutProjectGrantHandler(_PortfolioHandler, CommandHandler[PutProjectGrant, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: PutProjectGrant) -> Body:
-        return (
-            await self._bodies.grants(
-                m.principal.org_id,
-                [await self._p.put_grant(m.principal, m.project_id, m.member_id, role=m.role, reason=m.reason)],
-            )
-        )[0]
+        grant = await self._p.put_grant(
+            m.principal, m.project_id, m.member_id, role=m.role, reason=m.reason, work_to=m.work_to
+        )
+        return (await self._bodies.grants(m.principal.org_id, [grant]))[0]
 
 
 @command_handler
 @service
-class DeleteProjectGrantHandler(_PortfolioHandler, CommandHandler[DeleteProjectGrant, None]):
+class DeleteProjectGrantHandler(CommandHandler[DeleteProjectGrant, None]):
+    def __init__(self, moves: ProjectMoves) -> None:
+        super().__init__()
+        self._moves = moves
+
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: DeleteProjectGrant) -> None:
-        await self._p.delete_grant(m.principal, m.project_id, m.member_id)
+        await self._moves.delete_grant(m.principal, m.project_id, m.member_id)
+
+
+@command_handler
+@service
+class RevokeProjectGrantHandler(_PortfolioHandler, CommandHandler[RevokeProjectGrant, None]):
+    @transactional(isolation=Isolation.READ_COMMITTED)
+    async def do_handle(self, m: RevokeProjectGrant) -> None:
+        await self._p.revoke_grant(
+            m.principal, m.project_id, m.member_id, reason=m.reason, work_to=m.work_to, keep_viewer=m.keep_viewer
+        )
 
 
 @command_handler
@@ -385,6 +399,25 @@ class PreviewProjectMoveHandler(QueryHandler[PreviewProjectMove, Body]):
                 errors=[("/query/as_of", "not kept for this read")],
             )
         people = await self._moves.preview_move(m.principal, m.project_id, m.team_id)
+        return await self._bodies.work_to_hand_over(m.principal.org_id, people)
+
+
+@query_handler
+@service
+class PreviewProjectGrantRevokeHandler(QueryHandler[PreviewProjectGrantRevoke, Body]):
+    def __init__(self, moves: ProjectMoves, bodies: PortfolioBodies) -> None:
+        super().__init__()
+        self._moves = moves
+        self._bodies = bodies
+
+    @transactional(read_only=True)
+    async def do_handle(self, m: PreviewProjectGrantRevoke) -> Body:
+        if m.moment is not None:
+            raise ValidationFailed(
+                "A revoke is previewed at the present; as_of is not kept for it.",
+                errors=[("/query/as_of", "not kept for this read")],
+            )
+        people = await self._moves.preview_revoke(m.principal, m.project_id, m.member_id)
         return await self._bodies.work_to_hand_over(m.principal.org_id, people)
 
 

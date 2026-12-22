@@ -26,7 +26,7 @@ from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
-from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
+from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
 
 ACTIVE = tuple(status.value for status in LessonStatus if status is not LessonStatus.RETIRED)
 TEXTS = ("happened", "cause", "fix", "prevention", "detection")
@@ -48,9 +48,6 @@ def _lesson(row: LessonModel, texts: Mapping[uuid.UUID, TextField]) -> Lesson:
         found = getattr(row, f"{name}_text_id")
         return texts[found] if found is not None else None
 
-    prevention = text("prevention")
-    if prevention is None:
-        raise ValueError(f"lesson {row.human_id} has no prevention text")
     return Lesson(
         id=row.id,
         org_id=row.org_id,
@@ -61,7 +58,7 @@ def _lesson(row: LessonModel, texts: Mapping[uuid.UUID, TextField]) -> Lesson:
         title=row.title,
         kind=row.kind,
         severity=Severity(row.severity),
-        prevention=prevention,
+        prevention=text("prevention"),  # None for a lesson prevented by a kind and a reference (D223)
         first_seen=row.first_seen,
         last_seen=row.last_seen,
         created_at=row.created_at,
@@ -108,7 +105,7 @@ def _values(lesson: Lesson) -> dict[str, Any]:
         "happened_text_id": text_id(lesson.happened, "lessons.happened_text_id"),
         "cause_text_id": text_id(lesson.cause, "lessons.cause_text_id"),
         "fix_text_id": text_id(lesson.fix, "lessons.fix_text_id"),
-        "prevention_text_id": required_text_id(lesson.prevention, "lessons.prevention_text_id"),
+        "prevention_text_id": text_id(lesson.prevention, "lessons.prevention_text_id"),
         "detection_text_id": text_id(lesson.detection, "lessons.detection_text_id"),
         "prevention_kind": lesson.prevention_kind,
         "prevention_ref": lesson.prevention_ref,

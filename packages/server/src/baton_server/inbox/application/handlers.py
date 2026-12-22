@@ -52,7 +52,7 @@ class CreateRequestHandler(CommandHandler[CreateRequest, Body]):
             due_hours=command.due_hours,
             session_id=command.session_id,
         )
-        return await self._bodies.request(view)
+        return await self._bodies.request(view, command.principal)
 
 
 @command_handler
@@ -86,7 +86,7 @@ class AnswerRequestHandler(CommandHandler[AnswerRequest, Body]):
                 confirmed_tool=command.confirmed_tool,
                 session_is_own_chat=command.session_is_own_chat,
             )
-            return await self._bodies.request(view)
+            return await self._bodies.request(view, command.principal)
         if command.accept is not None:
             raise ValidationFailed("accept answers a take request.", errors=[("/accept", "not for this request")])
         if request.is_step_approval:
@@ -100,7 +100,7 @@ class AnswerRequestHandler(CommandHandler[AnswerRequest, Body]):
                 confirmed_tool=command.confirmed_tool,
                 session_is_own_chat=command.session_is_own_chat,
             )
-            return await self._bodies.request(view)
+            return await self._bodies.request(view, command.principal)
         if command.approve is not None or command.evidence:
             raise ValidationFailed(
                 "approve and evidence answer a run step's approval request; answer this one with text.",
@@ -110,7 +110,7 @@ class AnswerRequestHandler(CommandHandler[AnswerRequest, Body]):
         if not command.text:
             raise ValidationFailed("This request is answered with text.", errors=[("/text", "required")])
         view = await self._inbox.answer_request(command.principal, command.request_id, text=command.text)
-        return await self._bodies.request(view)
+        return await self._bodies.request(view, command.principal)
 
 
 @command_handler
@@ -133,9 +133,9 @@ class DeclineRequestHandler(CommandHandler[DeclineRequest, Body]):
                 confirmed_tool=command.confirmed_tool,
                 session_is_own_chat=command.session_is_own_chat,
             )
-            return await self._bodies.request(view)
+            return await self._bodies.request(view, command.principal)
         view = await self._inbox.decline_request(command.principal, command.request_id, reason=command.reason)
-        return await self._bodies.request(view)
+        return await self._bodies.request(view, command.principal)
 
 
 @command_handler
@@ -149,7 +149,7 @@ class WithdrawRequestHandler(CommandHandler[WithdrawRequest, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: WithdrawRequest) -> Body:
         view = await self._inbox.withdraw_request(command.principal, command.request_id)
-        return await self._bodies.request(view)
+        return await self._bodies.request(view, command.principal)
 
 
 @command_handler
@@ -189,7 +189,7 @@ class GetRequestHandler(QueryHandler[GetRequest, Body]):
     @transactional(read_only=True)
     async def do_handle(self, query: GetRequest) -> Body:
         return await self._bodies.request(
-            await self._inbox.request(query.principal, query.request_id, moment=query.moment)
+            await self._inbox.request(query.principal, query.request_id, moment=query.moment), query.principal
         )
 
 
@@ -212,7 +212,7 @@ class ListRequestsHandler(QueryHandler[ListRequests, Body]):
             project_id=query.project_id,
             moment=query.moment,
         )
-        return await self._bodies.request_page(query.principal.org_id, page)
+        return await self._bodies.request_page(query.principal.org_id, page, query.principal)
 
 
 @query_handler

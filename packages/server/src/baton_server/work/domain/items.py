@@ -828,11 +828,13 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         reason: TextField | None = None,
         distribution: uuid.UUID | None = None,
         request: uuid.UUID | None = None,
+        handoff: uuid.UUID | None = None,
     ) -> TransitionOutcome:
         """Apply who does the item as the assignment rule decided it (``assignItem`` and every other path): the
-        responsible in ``item.assigned`` (``item.delegated`` for a delegation), the other roles in
-        ``item.roles_changed``, the reason in ``texts``. When the work changes hands under its holder's lock, the
-        lock goes and an item in progress returns to ready (R24.5, R54.7). A closed item is reopened first."""
+        responsible in ``item.assigned`` (``item.delegated`` for a delegation, with the ``handoff`` it came from for an
+        accepted handoff), the other roles in ``item.roles_changed``, the reason in ``texts``. When the work changes
+        hands under its holder's lock, the lock goes and an item in progress returns to ready (R24.5, R54.7). A closed
+        item is reopened first."""
         if not assignment.changed:
             return TransitionOutcome([])
         if assignment.responsible_changed and not self.state.open:
@@ -851,7 +853,9 @@ class WorkItem(AggregateRoot[uuid.UUID]):
         events: list[DomainEvent] = []
         if assignment.responsible_changed:
             kind = "item.delegated" if assignment.via is Via.DELEGATE else "item.assigned"
-            payload = assignment.assigned_payload(version=self.version, distribution=distribution, request=request)
+            payload = assignment.assigned_payload(
+                version=self.version, distribution=distribution, request=request, handoff=handoff
+            )
             events.append(DomainEvent(kind, "item", self.id, payload, texts))
         roles = assignment.roles_payload(version=self.version, distribution=distribution)
         if roles is not None:

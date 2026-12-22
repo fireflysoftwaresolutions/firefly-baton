@@ -20,7 +20,7 @@ from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Conflict, TransitionNotAllowed, ValidationFailed
 from baton_server.shared.kernel.principal import Principal, Surface
-from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, Harness, principal
+from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, Harness, chat, principal
 
 STEP = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-57e900000006")
 RUN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-2a0000000001")
@@ -176,9 +176,20 @@ async def test_only_the_console_or_the_approvers_own_chat_through_the_confirmed_
             coding, asked.id, text=None, approve=True, evidence=[CHECK], confirmed_tool=True, session_is_own_chat=False
         )
     assert other_session.value.slug is ProblemType.SESSION_NOT_ELIGIBLE
+    with pytest.raises(Conflict) as device_chat:
+        await harness.steps.answer(
+            coding, asked.id, text=None, approve=True, evidence=[CHECK], confirmed_tool=True, session_is_own_chat=True
+        )
+    assert device_chat.value.slug is ProblemType.SESSION_NOT_ELIGIBLE
     assert harness.requests.rows[asked.id].state is RequestState.OPEN
     view = await harness.steps.answer(
-        coding, asked.id, text=None, approve=True, evidence=[CHECK], confirmed_tool=True, session_is_own_chat=True
+        chat(ANA, agent=BENS_AGENT),
+        asked.id,
+        text=None,
+        approve=True,
+        evidence=[CHECK],
+        confirmed_tool=True,
+        session_is_own_chat=True,
     )
     assert view.request.answered_by_agent_id == BENS_AGENT
     assert harness.ledger.approvals[0]["as_person"] is True

@@ -1,19 +1,22 @@
-"""The inbox's ports bound to the contexts that answer them: identity answers ``Directory`` as it is, and the ledger
+"""The inbox's ports bound to the contexts that answer them: identity answers ``Directory`` as it is, the ledger
 records a run step's approval (``StepLedger``), looked up when first used because the ledger reads the inbox's
-neighbours. ``StepApprovalFacts`` is answered by the execution context's playbook runs, which bind it."""
+neighbours, and the work context counts a requester's load with identity's capacity (``RequesterLoads``), looked up
+when first used because the work context builds on the inbox. ``StepApprovalFacts`` is answered by the execution
+context's playbook runs, which bind it."""
 
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from pyfly.container import Provider, bean, component, configuration
 
 from baton_server.identity.application.api import IdentityApi
-from baton_server.inbox.application.ports import Directory, StepLedger
+from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads, StepLedger
 from baton_server.ledger.application.api import EvidenceKind, LedgerApi, Verdict
 from baton_server.shared.kernel.principal import Principal
+from baton_server.work.application.api import WorkApi
 
 
 @configuration
@@ -21,6 +24,25 @@ class InboxBindings:
     @bean
     def inbox_directory(self, identity: IdentityApi) -> Directory:
         return identity
+
+
+@component
+class WorkRequesterLoads(RequesterLoads):
+    def __init__(self, work: Provider[WorkApi], identity: IdentityApi) -> None:
+        self._work = work
+        self._identity = identity
+
+    async def loads(self, reader: Principal, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonLoad]:
+        """Each active person's open items and steps over the projects the reader may see, and their capacity; a
+        person with nothing open has a load of 0."""
+        if not member_ids:
+            return {}
+        facts = await self._identity.work_facts(reader.org_id, member_ids)
+        counts = await self._work.get().load(reader, list(facts)) if facts else {}
+        return {
+            member: PersonLoad(counts[member].open if member in counts else 0, fact.capacity)
+            for member, fact in facts.items()
+        }
 
 
 @component

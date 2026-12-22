@@ -19,7 +19,7 @@ from typing import Final
 from pyfly.container import service
 
 from baton_protocol.ids import encode
-from baton_server.inbox.application.ports import Direction, DuplicateTakeRequest, RequestQuery
+from baton_server.inbox.application.ports import DuplicateTakeRequest
 from baton_server.inbox.application.services import InboxDeps, InboxService, RequestView
 from baton_server.inbox.domain.events import TakeAccepted
 from baton_server.inbox.domain.inbox import InboxKind
@@ -29,7 +29,6 @@ from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import NotFound, RateLimited
 from baton_server.shared.kernel.ids import uuid7
-from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import sanitize_inline
 
@@ -142,18 +141,8 @@ class TakeRequests:
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
     ) -> list[Request]:
         """Every open take request the member, or one of their agents, sent in the projects (every project when
-        None), oldest first."""
-        found: dict[uuid.UUID, Request] = {}
-        for project_id in sorted(set(project_ids), key=str) if project_ids is not None else [None]:
-            query = RequestQuery(member_id, Direction.SENT, state=RequestState.OPEN, project_id=project_id)
-            page = PageRequest(limit=PAGE)
-            while True:
-                batch = await self._d.requests.list(org_id, query, page)
-                found.update((request.id, request) for request in batch.items if request.is_take)
-                if batch.next_cursor is None:
-                    break
-                page = PageRequest.of(PAGE, batch.next_cursor)
-        return sorted(found.values(), key=lambda r: (r.created_at, r.id))
+        None; none for an empty collection), oldest first."""
+        return list(await self._d.requests.open_takes_by(org_id, member_id, project_ids))
 
     async def withdraw_of(
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None, *, reason: str
@@ -211,6 +200,7 @@ class TakeRequests:
         stored = request.version
         now = await self._d.clock.now()
         events = request.accept_take(text, by=principal.attribution(), as_person=as_person, now=now)
+        await self._inbox.require_working(principal, request.project_id)
         await self._d.requests.save(request, based_on=stored)
         await self._inbox.record_request(request, events, principal.attribution())
         await self._inbox.close_copies(request, now)

@@ -29,6 +29,7 @@ DANA = CARL_IN_PROJECT
 BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000b0b")
 TODAY = dt.date(2026, 12, 21)
 AGENT_SESSION_KIND = "session"  # the kind of token an agent's session holds
+STAFFING = "first pass of the Q1 close"
 
 
 class Distribution:
@@ -146,6 +147,50 @@ async def test_applying_changes_exactly_the_previewed_units_as_one_change_set(di
     assert {p["distribution"] for p in assigned} == {str(applied.distribution)}
     [entry] = dist.harness.entries("distribution.applied")
     assert (entry.payload["units"], entry.payload["inputs_sha256"]) == (2, preview.inputs_sha256)
+
+
+async def test_an_apply_tells_each_person_once_with_the_units_they_got_or_lost(dist: Distribution) -> None:
+    plan, (first, second, third) = await dist.plan_with("Collect sources", "Screen sources", "Price the fee model")
+    await dist.harness.service.update_item(
+        principal(ANA), third, ItemUpdate(assignee_member_id=DANA), based_on=1, reason=None
+    )
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=True)
+    told = len(dist.harness.inbox.summaries)
+    await dist.service.apply(
+        principal(ANA),
+        plan,
+        by=("load",),
+        reassign_not_started=True,
+        inputs_sha256=preview.inputs_sha256,
+        changes=[(f"item:{item}", AssigneeSpec(member_id=BEN)) for item in (first, second, third)],
+        reason=STAFFING,
+    )
+    assert sorted(dist.harness.inbox.summaries[told:]) == [
+        ((BEN,), "assignment", f"{plan} distributed by Ana, you got {first}, {second}, {third}: {STAFFING}"),
+        ((DANA,), "assignment", f"{plan} distributed by Ana, you lost {third}: {STAFFING}"),
+    ]
+
+
+async def test_a_large_apply_lists_what_fits_in_one_inbox_entry_and_counts_the_rest(dist: Distribution) -> None:
+    dist.harness.directory.capacities[BEN] = 40
+    plan, items = await dist.plan_with(*(f"Review chapter {n}" for n in range(1, 31)))
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    told = len(dist.harness.inbox.summaries)
+    await dist.service.apply(
+        principal(ANA),
+        plan,
+        by=("load",),
+        reassign_not_started=False,
+        inputs_sha256=preview.inputs_sha256,
+        changes=[(f"item:{item}", AssigneeSpec(member_id=BEN)) for item in items],
+        reason=STAFFING,
+    )
+    [(members, _, summary)] = dist.harness.inbox.summaries[told:]
+    listed = summary.removeprefix(f"{plan} distributed by Ana, you got ").removesuffix(f": {STAFFING}")
+    shown, _, more = listed.partition(" and ")
+    assert (members, len(summary) <= 300) == ((BEN,), True)
+    assert shown.split(", ") == items[: len(shown.split(", "))]
+    assert more == f"{len(items) - len(shown.split(', '))} more"
 
 
 async def test_an_apply_over_changed_inputs_answers_412_with_a_fresh_preview_and_changes_nothing(

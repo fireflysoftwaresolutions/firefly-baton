@@ -3,7 +3,7 @@ every answer validates against contracts/openapi.yaml, idempotency keys replay, 
 who sees a request) answer as the contract's problems."""
 
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -12,6 +12,7 @@ from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
 from baton_server.inbox.adapters.web.controller import InboxController
+from baton_server.inbox.application.api import Decider, DeciderBasis, TakeFor
 from baton_server.inbox.application.bodies import InboxBodies
 from baton_server.inbox.application.handlers import (
     AnswerRequestHandler,
@@ -25,6 +26,7 @@ from baton_server.inbox.application.handlers import (
     WithdrawRequestHandler,
 )
 from baton_server.inbox.application.ports import Directory as DirectoryPort
+from baton_server.inbox.application.ports import PersonLoad, RequesterLoads
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
@@ -85,11 +87,24 @@ CALLERS = {
 }
 
 
+class FakeLoads(RequesterLoads):
+    """Loads as the work and identity contexts answer them, with whose view each read was computed for."""
+
+    def __init__(self) -> None:
+        self.found: dict[uuid.UUID, PersonLoad] = {}
+        self.readers: list[uuid.UUID | None] = []
+
+    async def loads(self, reader: Principal, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonLoad]:
+        self.readers.append(reader.member_id)
+        return {member: self.found[member] for member in member_ids if member in self.found}
+
+
 @dataclass
 class Web:
     client: PyFlyTestClient
     harness: Harness
     references: FakeReferences
+    loads: FakeLoads
 
 
 @pytest.fixture
@@ -100,7 +115,9 @@ async def web() -> AsyncIterator[Web]:
     for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
         references.person(member, name)
     references.agents[BENS_AGENT] = "claude-code"
+    loads = FakeLoads()
     overrides = {
+        RequesterLoads: loads,
         InboxService: harness.service,
         StepApprovalService: harness.steps,
         TakeRequests: harness.takes,
@@ -109,7 +126,7 @@ async def web() -> AsyncIterator[Web]:
         StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*CONTROLLER_BEANS, callers=CALLERS, overrides=overrides) as client:
-        yield Web(client, harness, references)
+        yield Web(client, harness, references, loads)
 
 
 def ask(web: Web, who: str = "ana", key: str | None = None, **body: object) -> TestResponse:
@@ -248,6 +265,24 @@ def test_a_page_reads_its_references_once(web: Web) -> None:
     assert len(page["items"]) == 2
     assert page["next_cursor"] is not None
     assert web.references.reads == before + 1
+
+
+async def test_a_take_request_shows_the_requesters_load_as_the_reader_may_see_it(web: Web) -> None:
+    web.loads.found[BEN] = PersonLoad(open=2, capacity=5)
+    request = await web.harness.api.open_take(
+        CALLERS["ben"],
+        unit="item:T-ihu5cyodam75",
+        title="Interview five distributors",
+        project_id=web.harness.project,
+        decider=Decider(ANA, DeciderBasis.ACCOUNTABLE),
+        take_for=TakeFor.PERSON,
+        note="I know the region",
+    )
+    path = f"/v1/requests/{encode('req', request.id)}"
+    shown = answer(web.client.get(path, headers=bearer("ana")), "getRequest", 200)
+    assert (shown["take"]["requester_load"], web.loads.readers) == ({"open": 2, "capacity": 5}, [ANA])
+    listed = answer(web.client.get("/v1/requests?direction=received", headers=bearer("ana")), "listRequests", 200)
+    assert [item["take"]["requester_load"] for item in listed["items"]] == [{"open": 2, "capacity": 5}]
 
 
 async def test_a_step_approval_request_is_approved_from_the_console_and_refused_to_a_coding_session(web: Web) -> None:

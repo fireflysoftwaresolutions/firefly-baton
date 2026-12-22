@@ -5,19 +5,24 @@ its approval alone, and the open work a superseded plan hands to its successor."
 import dataclasses
 import datetime as dt
 import uuid
+from collections.abc import Sequence
 
 import pytest
 
 from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.domain.projects import ProjectChanges
+from baton_server.shared.kernel.assignment import Assignment, Holder
 from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
+from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.plans import PlanDeps, PlanService
 from baton_server.work.application.services import ItemUpdate
 from packages.server.tests.unit.work.fakes import RecordingPlanApprovals
 from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN_PROJECT, ORG, Harness, principal
+from packages.server.tests.web.support import FakeReferences, schema_named, validate
 
 DANA = CARL_IN_PROJECT
 START = dt.datetime(2026, 12, 1, 9, 3, tzinfo=dt.UTC)  # journal position 3 of the positions fake
@@ -179,3 +184,90 @@ async def test_who_does_what_as_of_a_moment_answers_the_plan_as_it_was_then(plan
     with pytest.raises(NotFound) as unknown:
         await plans.work.work(principal(BEN), later, limit=None, cursor=None, moment=moment)
     assert unknown.value.extensions["did_not_exist_as_of"] == "2026-12-01T09:03:00.000000Z"
+
+
+@dataclasses.dataclass(frozen=True)
+class _Step:
+    """A step of one of the plan's runs, as execution's ``PlanStep`` answers it."""
+
+    run_id: uuid.UUID
+    item_id: uuid.UUID | None
+    step_id: uuid.UUID
+    number: int
+    name: str
+    state: str = "pending"
+    kind_of_work: str | None = None
+    estimate_minutes: int | None = None
+    version: int = 1
+    responsible: None = None
+    accountable: uuid.UUID | None = None
+    consulted: frozenset[Holder] = frozenset()
+    informed: frozenset[Holder] = frozenset()
+    project_id: uuid.UUID | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class _RunWork:
+    steps: tuple[_Step, ...]
+    run_ids: tuple[uuid.UUID, ...]
+
+
+class _PlanRuns:
+    def __init__(self, *steps: _Step) -> None:
+        self.found = _RunWork(steps, tuple(dict.fromkeys(step.run_id for step in steps)))
+
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> _RunWork:
+        return self.found
+
+    async def move_runs_to_plan(
+        self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
+    ) -> Sequence[uuid.UUID]:
+        raise AssertionError("reading who does what never moves a run")
+
+    async def assign_step_for_distribution(
+        self,
+        principal: Principal,
+        run_id: uuid.UUID,
+        step_id: uuid.UUID,
+        responsible: Holder | None,
+        *,
+        reason: TextField | None,
+        distribution_id: uuid.UUID,
+    ) -> Assignment:
+        raise AssertionError("reading who does what never assigns a step")
+
+
+async def test_who_does_what_answers_each_steps_number_in_its_run_and_none_for_an_item(plans: Plans) -> None:
+    plan = await plans.plan()
+    item = await plans.harness.new("Interview five distributors", by=ANA)
+    await plans.work.add_work(principal(ANA), plan, items=[item], runs=[], reason=WHY)
+    run = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000a001")
+    steps = (
+        _Step(run, None, uuid.UUID(int=31), 1, "Draft the survey", project_id=plans.harness.project),
+        _Step(run, None, uuid.UUID(int=32), 2, "Review the survey", project_id=plans.harness.project),
+    )
+    harness = plans.harness
+    work = PlanWorkService(
+        PlanWorkDeps(
+            plans=harness.plans,
+            items=harness.items,
+            work=harness.service,
+            plan_service=plans.service,
+            portfolio=harness.portfolio_api,
+            directory=harness.directory,
+            runs=_PlanRuns(*steps),
+            load=harness.load,
+            inbox=harness.inbox,
+        )
+    )
+    found = await work.work(principal(ANA), plan, limit=None, cursor=None)
+    references = FakeReferences()
+    references.person(ANA, "Ana")
+    bodies = WorkBodies(references, plans.harness.clock, plans.harness.items)
+    body = await bodies.plan_work(ORG, found)
+    validate(body, schema_named("PlanWork"))
+    assert [(unit["kind"], unit["title"], unit["number"]) for unit in body["units"]] == [
+        ("item", "Interview five distributors", None),
+        ("step", "Draft the survey", 1),
+        ("step", "Review the survey", 2),
+    ]

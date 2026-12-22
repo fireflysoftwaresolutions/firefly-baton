@@ -306,6 +306,7 @@ class InboxService:
         item = await self._own(principal, item_id)
         if principal.member_id is None:
             raise NotFound("inbox item")
+        await self.require_working(principal, item.project_id)
         if for_person and principal.agent_id is None:
             raise ValidationFailed(
                 "A person takes work for themself.", errors=[("/for", "a person takes for themself")]
@@ -376,8 +377,7 @@ class InboxService:
         if principal.member_id is None:
             raise Forbidden("A member or an agent on its member's behalf sends a request.")
         org_id = principal.org_id
-        if project_id is not None:
-            await self._d.portfolio.require_project(principal, project_id, ProjectRole.VIEWER)
+        await self.require_working(principal, project_id)
         to = Addressee(member_id=to_member_id, team_id=to_team_id, agent_id=to_agent_id)
         if to.member_id is not None and to.member_id not in await self._d.directory.members(org_id, [to.member_id]):
             raise NotFound("member")
@@ -428,6 +428,12 @@ class InboxService:
                 "as_of is not answered for requests yet; read the present.", errors=[("/query/as_of", "not kept")]
             )
         return self._d.history
+
+    async def require_working(self, principal: Principal, project_id: uuid.UUID | None) -> None:
+        """A request about a project, or a team's work in it, is sent, answered or taken only by someone who may work
+        there: a viewer, and their agents, get 403 (ADR 0048). Nothing to check without a project."""
+        if project_id is not None:
+            await self._d.portfolio.require_project(principal, project_id, ProjectRole.CONTRIBUTOR)
 
     async def readable(self, principal: Principal, request_id: uuid.UUID) -> Request:
         request = await self._d.requests.get(principal.org_id, request_id)
@@ -506,6 +512,7 @@ class InboxService:
     async def answer_request(self, principal: Principal, request_id: uuid.UUID, *, text: str) -> RequestView:
         require_scope(principal, Scope.INBOX)
         request = await self.readable(principal, request_id)
+        await self.require_working(principal, request.project_id)
         answer = await self._d.journal.store_text(
             principal.org_id, "answer", text, author_member_id=principal.member_id, limit=TEXT_LIMIT
         )

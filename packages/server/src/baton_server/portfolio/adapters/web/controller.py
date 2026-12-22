@@ -50,6 +50,7 @@ from baton_server.portfolio.adapters.web.models import (
     PolicyPut,
     ProjectCreate,
     ProjectGrantPut,
+    ProjectGrantRevoke,
     ProjectUpdate,
     RiskWrite,
     SourceBind,
@@ -80,6 +81,7 @@ from baton_server.portfolio.application.commands import (
     ListPolicyVersions,
     ListProjectGrants,
     ListProjects,
+    PreviewProjectGrantRevoke,
     PreviewProjectMove,
     PutDeliveryPolicy,
     PutPolicyDefaults,
@@ -90,6 +92,7 @@ from baton_server.portfolio.application.commands import (
     ReportDocumentAlias,
     ReportOperation,
     ResolveProject,
+    RevokeProjectGrant,
     TransitionMilestone,
     UnbindSource,
     UpdateInitiative,
@@ -448,8 +451,44 @@ class PortfolioController:
             path_id(member_id, "mbr", "member"),
             body.role,
             body.reason,
+            body_id(body.work_to, "mbr", "/work_to"),
         )
         return await self._gateway.send(request, command, Answer)
+
+    @post_mapping("/projects/{project_id}/grants/{member_id:typeid}:revoke")
+    @pre_authorize(WORK)
+    async def revoke_project_grant(
+        self,
+        request: Request,
+        project_id: PathVar[str],
+        member_id: PathVar[str],
+        body: Valid[Body[ProjectGrantRevoke]],
+    ) -> Response:
+        command = RevokeProjectGrant(
+            current_principal(),
+            path_id(project_id, "prj", "project"),
+            path_id(member_id, "mbr", "member"),
+            body.reason,
+            body_id(body.work_to, "mbr", "/work_to"),
+            body.keep_viewer,
+        )
+        return await self._gateway.send(request, command, _no_content)
+
+    @get_mapping("/projects/{project_id}/grants/{member_id:typeid}:revoke-preview")
+    @pre_authorize(READ)
+    async def preview_project_grant_revoke(
+        self, project_id: PathVar[str], member_id: PathVar[str], as_of: QueryParam[str | None] = None
+    ) -> Response:
+        principal = current_principal()
+        project, member = path_id(project_id, "prj", "project"), path_id(member_id, "mbr", "member")
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(PreviewProjectGrantRevoke(principal, project, member, moment)),
+        )
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
 
     @delete_mapping("/projects/{project_id}/grants/{member_id}")
     @pre_authorize(WORK)

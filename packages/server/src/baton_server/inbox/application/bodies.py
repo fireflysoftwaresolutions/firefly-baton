@@ -16,11 +16,12 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
-from baton_server.inbox.application.ports import Directory
+from baton_server.inbox.application.ports import Directory, PersonLoad, RequesterLoads
 from baton_server.inbox.application.services import InboxItemView, RequestView
 from baton_server.inbox.domain.requests import TEXT_LIMIT, DeciderBasis, Request, TakeFor
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
+from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.references import ReferenceBook, References
 from baton_server.shared.kernel.text import frame
 
@@ -43,15 +44,22 @@ def authored(text: TextField, book: ReferenceBook, limit: int) -> Body:
 
 @service
 class InboxBodies:
-    def __init__(self, references: References, directory: Directory) -> None:
+    def __init__(self, references: References, directory: Directory, loads: RequesterLoads | None = None) -> None:
         self._references = references
         self._directory = directory
+        self._loads = loads
 
-    async def request(self, view: RequestView) -> Body:
-        return (await self.requests(view.request.org_id, [view]))[0]
+    async def request(self, view: RequestView, reader: Principal | None = None) -> Body:
+        return (await self.requests(view.request.org_id, [view], reader))[0]
 
-    async def requests(self, org_id: uuid.UUID, views: Sequence[RequestView]) -> list[Body]:
+    async def requests(
+        self, org_id: uuid.UUID, views: Sequence[RequestView], reader: Principal | None = None
+    ) -> list[Body]:
+        """The requests of one page; a take request shows its requester's load as ``reader`` may see it (R56.9),
+        in one read for the page, and null without a reader."""
         requests = [view.request for view in views]
+        takers = {r.from_member_id for r in requests if r.is_take}
+        loads = await self._loads.loads(reader, takers) if reader and self._loads is not None and takers else {}
         attributions = [r.sender for r in requests] + [r.answered_by for r in requests if r.answered_by is not None]
         book = await self._references.book(
             org_id,
@@ -89,13 +97,13 @@ class InboxBodies:
                     "answered_at": _time(request.answered_at),
                     "created_at": format_time(request.created_at),
                     "version": request.version,
-                    "take": _take(request, book) if request.is_take else None,
+                    "take": _take(request, book, loads.get(request.from_member_id)) if request.is_take else None,
                 }
             )
         return bodies
 
-    async def request_page(self, org_id: uuid.UUID, page: Page[RequestView]) -> Body:
-        return {"items": await self.requests(org_id, page.items), "next_cursor": page.next_cursor}
+    async def request_page(self, org_id: uuid.UUID, page: Page[RequestView], reader: Principal | None = None) -> Body:
+        return {"items": await self.requests(org_id, page.items, reader), "next_cursor": page.next_cursor}
 
     async def inbox_items(self, org_id: uuid.UUID, views: Sequence[InboxItemView]) -> list[Body]:
         book = await self._references.book(
@@ -125,8 +133,9 @@ class InboxBodies:
         return {"items": await self.inbox_items(org_id, page.items), "next_cursor": page.next_cursor}
 
 
-def _take(request: Request, book: ReferenceBook) -> Body:
-    """A take request's unit, for whom, why baton chose its decider and whom it passed over (R56)."""
+def _take(request: Request, book: ReferenceBook, load: PersonLoad | None) -> Body:
+    """A take request's unit, for whom, the requester's load, why baton chose its decider and whom it passed over
+    (R56)."""
     passed = []
     for over in request.passed_over:
         member = book.member(over.member_id)
@@ -135,6 +144,7 @@ def _take(request: Request, book: ReferenceBook) -> Body:
     return {
         "unit": request.subject_ref or "",
         "for": (request.take_for or TakeFor.PERSON).value,
+        "requester_load": {"open": load.open, "capacity": load.capacity} if load is not None else None,
         "decider_basis": (request.decider_basis or DeciderBasis.MAINTAINER).value,
         "passed_over": passed,
     }

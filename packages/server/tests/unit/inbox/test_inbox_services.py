@@ -1,5 +1,6 @@
 """Inbox use cases: requests to members, teams and agents; one inbox; team assignments; mentions; expiry."""
 
+import dataclasses
 import datetime as dt
 import uuid
 from typing import cast
@@ -79,6 +80,20 @@ def principal(member: uuid.UUID, *, agent: uuid.UUID | None = None) -> Principal
         member_id=member,
         org_role=OrgRole.MEMBER,
         agent_id=agent,
+    )
+
+
+OAUTH_KIND = "oauth"  # the kind of token the chat connector's grant holds, not a secret
+
+
+def chat(member: uuid.UUID, *, agent: uuid.UUID) -> Principal:
+    """The person's own chat through the chat connector's OAuth grant: the one caller a confirmed tool counts as the
+    person for (C-BE-36)."""
+    return dataclasses.replace(
+        principal(member, agent=agent),
+        trust=TrustLevel.MCP_CONNECTOR,
+        surface=Surface.CLAUDE_CONNECTORS,
+        token_kind=OAUTH_KIND,
     )
 
 

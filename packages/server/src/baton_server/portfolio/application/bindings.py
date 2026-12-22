@@ -211,3 +211,8 @@ class ContextHandOverSources(HandOverSources):
         self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
     ) -> Sequence[uuid.UUID]:
         return [request.id for request in await self._inbox.get().open_takes_by(org_id, member_id, project_ids)]
+
+    async def runs_owned(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        return await self._execution.get().live_runs_of_member(org_id, member_id, project_ids)

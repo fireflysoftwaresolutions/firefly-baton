@@ -320,6 +320,34 @@ async def test_the_holders_of_a_project_role_are_its_teams_people_and_its_grants
     assert await api.members_with_role(ORG, uuid.UUID(int=1), ProjectRole.VIEWER) == frozenset()
 
 
+async def test_a_team_viewer_and_a_viewer_grant_view_a_team_project_and_never_work_in_it(harness: Harness) -> None:
+    project_id = await harness.register(visibility="team")
+    dana = uuid.UUID(int=0xD)
+    harness.directory.person(dana, "Dana")
+    harness.directory.join(dana, PAYMENTS_TEAM, "viewer")
+    await harness.service.put_grant(principal(ANA), project_id, CARL, role="viewer", reason=REASON)
+    assert (await harness.service.project(principal(dana), project_id)).role is ProjectRole.VIEWER
+    assert (await harness.service.project(principal(CARL), project_id)).role is ProjectRole.VIEWER
+    api = PortfolioApi(harness.service)
+    assert await api.members_with_role(ORG, project_id, ProjectRole.VIEWER) == {ANA, BEN, CARL, dana}
+    assert await api.members_with_role(ORG, project_id, ProjectRole.CONTRIBUTOR) == {ANA, BEN}
+
+
+async def test_the_leads_and_the_role_holders_of_teams_come_from_one_read_of_their_members(harness: Harness) -> None:
+    project_id = await harness.register(visibility="team")
+    harness.directory.join(CARL, PAYMENTS_TEAM, "lead")
+    harness.directory.reads.clear()
+    leads = await harness.service.team_leads(ORG, [PAYMENTS_TEAM, WEB_TEAM, uuid.UUID(int=9)])
+    assert leads == {PAYMENTS_TEAM: sorted([ANA, CARL], key=str), WEB_TEAM: [CARL], uuid.UUID(int=9): []}
+    assert harness.directory.reads == ["team_roles"]
+    harness.directory.reads.clear()
+    assert await PortfolioApi(harness.service).members_with_role(ORG, project_id, ProjectRole.MAINTAINER) == {
+        ANA,
+        CARL,
+    }
+    assert harness.directory.reads == ["team_roles"]
+
+
 async def test_a_teams_projects_are_the_ones_it_owns_by_key_archived_included(harness: Harness) -> None:
     web = await harness.register("acme/web", team=WEB_TEAM, by=CARL)
     refunds = await harness.register("acme/refunds")
@@ -572,6 +600,19 @@ async def test_a_reported_operation_lands_on_the_organization_chain(harness: Har
     (entry,) = harness.entries("operation.reported")
     assert harness.memory.chain_refs[entry.chain_id].kind is ChainKind.ORGANIZATION
     assert entry.payload == {"kind": "worktree_removed", "target": "feat/x", "original_member": None}
+
+
+async def test_a_viewer_reports_no_operation_in_the_project(harness: Harness) -> None:
+    project_id = await harness.register()
+    with pytest.raises(Forbidden) as refused:
+        await harness.service.report_operation(principal(CARL), kind="cleanup", target=None, project_id=project_id)
+    assert (refused.value.detail, refused.value.extensions["role"]) == (
+        "You view this project, so you cannot change it.",
+        "viewer",
+    )
+    assert harness.entries("operation.reported") == []
+    await harness.service.report_operation(principal(BEN), kind="cleanup", target=None, project_id=project_id)
+    assert [entry.project_id for entry in harness.entries("operation.reported")] == [project_id]
 
 
 def test_the_generated_part_names_each_place_once_and_a_session_without_one_adds_nothing() -> None:
