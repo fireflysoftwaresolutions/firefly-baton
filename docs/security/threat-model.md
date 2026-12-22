@@ -6,8 +6,9 @@ with abuse cases, the ranked risks, and the control and owning component for eac
 implementer must build are in [controls.md](controls.md). The cases the end-to-end suite and the red team must run
 are in [abuse-cases.md](abuse-cases.md).
 
-Author: Security engineer (The Keymaker). Reviewer: Code reviewer (Seraph). Status: design baseline, to be refreshed
-after the `mcp-oauth` step and before the release security review.
+Author: Security engineer (The Keymaker). Reviewer: Code reviewer (Seraph). Status: design baseline, refreshed after
+the `mcp-oauth` step, the claims map review and the security re-check of 2026-12-22; refreshed again before the
+release security review.
 
 ## Contents
 
@@ -124,8 +125,8 @@ Every entry point of the design. Each maps to the STRIDE elements below (column 
 | EP-7 | Git events `POST /v1/git-events` | Device or session token | E6 |
 | EP-8 | Outage replay `POST /v1/replay` | Device token | E6 |
 | EP-9 | Token exchange `POST /v1/auth/token` (runner tokens, RFC 8693) | A workload JWT from a mapped environment | E12 |
-| EP-10 | MCP `/mcp` (both protocol versions) | Keycloak JWT (audience checked) or a baton token through a header helper or a vendor header-token connector | E8 |
-| EP-11 | Protected resource metadata `/.well-known/oauth-protected-resource[/mcp]` | None (public) | E8 |
+| EP-10 | MCP `/mcp` and the full tool set's `/mcp/all` (D209), both protocol versions | Keycloak JWT (audience checked) or a baton token through a header helper or a vendor header-token connector | E8 |
+| EP-11 | Protected resource metadata `/.well-known/oauth-protected-resource[/mcp]` and `/.well-known/oauth-protected-resource/mcp/all` | None (public) | E8 |
 | EP-12 | Keycloak authorization, token, and anonymous dynamic client registration endpoints | None (registration), the person (authorization) | E11 |
 | EP-13 | MCP App `ui://baton/board` and its app-only tool `baton_board` | Through the host, as the signed-in member | E9 |
 | EP-14 | SSE `GET /v1/stream` with `Last-Event-ID` | Bearer token or console cookie | E10 |
@@ -209,7 +210,7 @@ refer to [controls.md](controls.md).
 | D | One token floods mutations and holds the global live-event lock | Token-bucket rate limits per principal and per IP (C-BE-20) | Backend | added |
 | I | Tokens in query strings end up in access logs | Tokens accepted only in the `Authorization` header (C-BE-22) | Backend | added |
 | T | `X-Baton-Confirmation` reused for another change, another device, after it was used, or after it expired (D169) | The write takes the confirmation row `FOR UPDATE` in its own transaction and checks approved, unused, `expires_at > now()`, same member, device, operation, method, path and RFC 8785 body digest, then sets it `used`; anything else answers 403 `person-confirmation-required` with a new confirmation. The refused call stores nothing under its `Idempotency-Key` (the write's unit rolls back; the confirmation commits in its own unit), so the retry with the same key runs the write; the header is ignored with any other credential | Backend | added |
-| T | An approval for one target is used for another: `putBoardLimits` names its target in the query (`project`, `plan_board`, `team`), and the confirmation binds the path without the query, so the agent approves a limit for one board and sends the same body for another | Gap: bind the canonical query string (pairs sorted, percent-encoded as RFC 3986) with the path, in `person_confirmations` and the check; until then a confirmed operation whose target is in the query is not confirmable | Architect, Database, Backend | gap |
+| T | An approval for one target is used for another: `putBoardLimits` names its target in the query (`project`, `plan_board`, `team`), and the confirmation binds the path without the query, so the agent approves a limit for one board and sends the same body for another | The confirmation binds the SHA-256 of the query string sorted by name then value with the path (`person_confirmations.query_sha256`, ADR 0047, data-model.md), so the same body for another board needs its own approval (C-BE-35) | Architect, Database, Backend | added: in the contract since e1672b9; built with C-BE-35 |
 | I | `getPersonConfirmation` shows what a person changes to someone else | Its member only, from the console or the device token of the device that asked; 404 for anyone else, the same answer as an unknown id | Backend | added |
 | D | An agent floods the person with confirmations | At most 5 pending and unexpired per member, counted under the member row's lock (429 `rate-limited`); each journaled `person_confirmation.requested`; the device that asked can decline its own, so an agent can also cancel the person's pending ones, which changes nothing and is journaled | Backend | added |
 | R | A person denies having approved a write, or a write is made with no trace of its confirmation | `person_confirmation.requested`, `.approved`, `.declined` and `.used` journaled with the operation and the device (the digest and the summary stay out of the payload) | Backend | added |
@@ -250,7 +251,12 @@ refer to [controls.md](controls.md).
 | S | A JWT sent where a baton token is expected, or the reverse, skips a check because the API filter and the MCP filter each assume the other one ran | `McpAuthenticationFilter` runs before `BatonAuthenticationFilter` and covers exactly the `/mcp` prefix that filter leaves out; console cookies are not credentials at `/mcp`; admin tokens answer 403 there (C-SE-02, ADR 0024) | Security engineer | built; unit tests of the prefix, the cookie, and the admin token |
 | E | A tool called with a token whose OAuth scopes do not grant it, discovered only inside the transport | The filter reads the tool from `Mcp-Name` or the bounded body, answers 403 `insufficient_scope` with the step-up challenge, and replays the body to the transport; the dispatcher checks again (C-SE-03) | Security engineer, AI | built |
 | T | A registered client's redirect URIs change its vendor, and so its surface switch, after its connector device exists | The vendor is read from Keycloak once, when the device is created, and stored as the device's `connector_host`; later calls use the device's host; a client whose redirect hosts are not exactly one vendor's is refused | Security engineer | built |
-| E | A device token sent to `/mcp` (through a header helper) makes a person-only write there, where no confirmation flow exists | At `/mcp` whoever calls is an agent: a device token never counts as the person for such a write, and the tool answers `person-required` (D169, ADR 0047) | AI | added |
+| E | A device token sent to `/mcp` (through a header helper) makes a person-only write there, where no confirmation flow exists | At `/mcp` whoever calls is an agent: a device or session token gets trust `mcp_device`, never counts as the person for such a write, and the tool answers `person-required`; its facts are source reported (D169, D203, ADR 0047) | AI | built: `oauth/filter.py`; MCP tests: a device token whose client calls itself `claude-ai` stays the agent, on both protocol versions |
+| E | `baton_assign`, `baton_distribute_apply` or `baton_take_answer` counts as the person from a session that is not the person's own chat, so a coding agent reassigns a colleague's work, applies a distribution or answers a take request | `own_chat_session`: the credential is an OAuth grant to a chat connector (token kind `oauth`, a chat surface) and the session runs on claude.ai, Claude Desktop or ChatGPT; otherwise the call runs as the agent and the rule's `person-required` answers 409 `session-not-eligible`; `baton_take_answer` always asks as the person, so it is refused outside the person's chat; a step's assignment always runs as the agent and fails closed (ADR 0043, ADR 0044) | AI | built: `tools/assignments.py`, `tools/chat.py`; unit and PostgreSQL tests: another person's item stays theirs, the accountable is not named, a distribution changes nothing and a take request stays open from a coding session |
+| E | The assignment rule (`channel_of`) returns the confirmed chat channel for any principal whose caller passes `confirmed_tool` and `session_is_own_chat`: only the MCP adapter's check stands between a token an agent holds and the person's rights, so the next caller that sets the two flags (the person-confirmation service, a REST path, a new tool) grants them to a device, session or header connector token | The rule checks the principal itself: the confirmed chat channel only for token kind `oauth` on a chat surface with trust `mcp_connector`, else 409 `session-not-eligible` (C-BE-36) | Backend | gap: a probe of the re-check gets `confirmed_chat` for a device, a session and a header connector token |
+| S | Any client whose name contains `claude` (`Claude Code` with a space, `claude-agent-sdk`, any bot) is recorded as host `mcp:claude-ai`: its sessions show as chat sessions, get the chat tool profile and pass the session half of `own_chat_session` | `host_of` matches the chat hosts' exact client names; any other name is `other` (C-AI-10) | AI | gap: a probe of the re-check finds four such names |
+| E | A coding agent reaches the person's chat connector grant through the vendor (a coding host that uses the connectors of the signed-in vendor account): the credential is the chat connector's, so only the client name the vendor reports tells the session apart from the person's chat | Verify on real accounts what `clientInfo.name` such a call carries and record it in the connector release check; until then the call is covered by the residual risk of D170 | Security engineer, developer | unverified |
+| I | `/mcp/all` (D209) lists every tool to a chat host and changes who can call what | The profile only shortens `tools/list`; `tools/call` checks the same scopes for every tool on both paths; a token for either resource is accepted at both, since they are one server with one scope check; Keycloak's audience mapper names `/mcp`, and a resource with a query never counts | AI, Security engineer | built: `profiles.py`, `server.py`, `oauth/tokens.py`; tests of the profiles, the full set's metadata and both audiences |
 | E | Any process of the member's user account, the coding agent in a shell included, reads Claude Desktop's stored connector tokens and calls `baton_step_approve`, `baton_assign`, `baton_take_answer` or `baton_distribute_apply` as the person without the host's confirmation | Accepted (D170), see [Accepted residual risks](#accepted-residual-risks): `/mcp` only, the consented scopes, never `admin`; each call journaled with the connector device; revocation ends it at baton within 5 s and then at Keycloak (C-SE-04) | AI, Security engineer | accepted |
 | S | `baton_session.place` names a source the session's member cannot see, to learn that it exists or to work under it | The source must be visible to the member and bound to the session's project; an unknown or invisible source answers the same 422 `validation`, as `startSession` already checks (ADR 0047) | AI, Backend | added |
 
@@ -363,6 +369,9 @@ R40 leaves only Claude Code self-hosted environments with a runner identity; Cod
 | T | A third-party action or `npx --yes` fetches changed code in CI | Actions pinned by SHA, `permissions: contents: read`, zizmor; CLI tools as locked dev dependencies, not `npx --yes` (C-CI-05) | Release engineer | added |
 | T | The weekly "latest Claude Code and Codex" job runs vendor installers with a write token | Capture job with no secrets and `contents: read`; a separate job with `issues: write` consumes only a validated artifact (C-CI-06) | Release engineer | added |
 | S | Name squatting of the five `firefly-baton-*` names on PyPI before the first release | Reserve the names with trusted publishing before announcing (C-CI-02) | Release engineer | added |
+| T | A pull request's code reaches a token or a secret in CI | `pull_request` and `push` to `main` only; `permissions: {}` at the top and `contents: read` per job; `persist-credentials: false` on all 12 checkouts; no secrets used; no `${{ }}` of event data in any `run:` | Release engineer | built: `.github/workflows/ci.yml` (26821a6); zizmor clean |
+| T | A changed action, image or scanner runs in CI | Every action pinned by SHA with its version; gitleaks and trivy images pinned by digest; semgrep and zizmor by exact version through `uvx`; Dependabot updates uv, actions, npm, the image, compose and pre-commit weekly, grouped, with a 14-day cooldown that security updates skip, and never moves pyfly | Release engineer | built; residual: `uvx` and `npx --yes @redocly/cli@2.97.0` resolve their own dependencies without a lockfile (C-CI-05) |
+| E | A required check passes without running | `ci passed` needs every job and fails on any result but success; a draft skips it, and a draft cannot merge | Release engineer | built |
 
 ## Ranked risks
 
@@ -387,18 +396,19 @@ residual level once the **added** controls ship. Abuse case ids refer to [abuse-
 | 14 | TM-14 | Invitation takeover through an unverified email; group-based auto-join; runner `email` claim | Medium | Low | `email_verified`, issuer-bound invitations, admin-managed groups, `sub` mapping | Backend, Security engineer | AB-19 |
 | 15 | TM-15 | Header-token connectors (R40): a long-lived baton token stored in the vendor's cloud, with no defined token kind | Medium | Low (needs contract) | A connector token kind: 30 days, no rotation, one connector device, chosen scopes, never `admin`, `import` or `journal:export`, under the Claude connectors switch | Architect, Backend | AB-25 |
 | 16 | TM-28 | An agent with a shell makes its person's own writes (capacity, away periods, others' work, plans, projects, board limits): through the device token (D169) or through Claude Desktop's stored connector tokens (D170) | Medium | Medium | Person confirmations bound to one exact request and approved in the console; `person-required` at `/mcp`; the browser-automation and Claude Desktop paths accepted (D182, D170); DPoP next release | Backend, DevEx, Frontend, AI | none yet: the Red team tester adds them to abuse-cases.md |
-| 17 | TM-16 | Privileged operations reachable with agent-held tokens | Medium | Low | C-BE-08 | Backend | AB-26 |
-| 18 | TM-17 | Supply chain: mutable tags, unpinned client installs, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06 | Release engineer, DevEx | AB-70 |
-| 19 | TM-18 | Secrets and contents in logs: `Authorization`, OAuth codes in callback query strings, hook payload contents, debug logs | Medium | Low | Log redaction filter, header and query scrubbing, payload allowlist | Backend, DevEx, Release engineer | AB-61 |
-| 20 | TM-20 | Commit author email SHA-256 inside hashed journal content: personal data that survives erasure and is reversible by guessing | Medium | Low (needs contract) | Map to a member id or a keyed hash outside hashed content | Architect, Backend | AB-62 |
-| 21 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups | Medium | Low | C-DB-08, C-DB-09 | Database | AB-63 |
-| 22 | TM-19 | Live stream exhaustion and stale authorization on open streams | Medium | Low | C-BE-17, C-BE-18 | Backend | AB-36, AB-37 |
-| 23 | TM-22 | Console XSS through markdown and clickjacking of approval buttons | Medium | Low | C-FE-01, C-FE-02 | Frontend | AB-64 |
-| 24 | TM-23 | Claim and handoff tools not marked destructive, so Claude does not confirm them | Medium | Low | C-AI-04 | AI | AB-27 |
-| 25 | TM-24 | Forged import history and identity mapping | Medium | Low | C-MG-01, C-MG-02 | Migration engineer | AB-65 |
-| 26 | TM-25 | Runner exchange replay, SSRF through `jwks_uri`, lifetime inconsistency | Low | Low | C-BE-10 | Backend | AB-28 |
-| 27 | TM-26 | Floods of unauthenticated endpoints: device codes, registration, discovery, `initialize` | Low | Low | C-BE-20, C-SE-06, C-AI-05 | Backend, Security engineer, AI | AB-38 |
-| 28 | TM-27 | Caches keyed without the organization (multi-tenant readiness) | Low | Low | C-BE-21 | Backend | AB-52 |
+| 17 | TM-29 | A person-only write at `/mcp` counted as the person from a session that is not the person's own chat: a kernel rule that trusts its caller's flags, a client name taken for a chat host, a chat grant reached through the vendor from a coding host | Medium | Low | `own_chat_session` (built); the rule checks the principal (C-BE-36); exact chat host names (C-AI-10); the vendor path verified in the connector release check | AI, Backend, Security engineer | none yet: the Red team tester adds them to abuse-cases.md |
+| 18 | TM-16 | Privileged operations reachable with agent-held tokens | Medium | Low | C-BE-08 | Backend | AB-26 |
+| 19 | TM-17 | Supply chain: mutable tags, unpinned client installs, `npx --yes`, third-party actions, marketplace tags | Medium | Low | C-CI-01 to C-CI-06 | Release engineer, DevEx | AB-70 |
+| 20 | TM-18 | Secrets and contents in logs: `Authorization`, OAuth codes in callback query strings, hook payload contents, debug logs | Medium | Low | Log redaction filter, header and query scrubbing, payload allowlist | Backend, DevEx, Release engineer | AB-61 |
+| 21 | TM-20 | Commit author email SHA-256 inside hashed journal content: personal data that survives erasure and is reversible by guessing | Medium | Low (needs contract) | Map to a member id or a keyed hash outside hashed content | Architect, Backend | AB-62 |
+| 22 | TM-21 | Erasure misses copies (idempotency bodies, notices, inbox, identity maps) and backups | Medium | Low | C-DB-08, C-DB-09 | Database | AB-63 |
+| 23 | TM-19 | Live stream exhaustion and stale authorization on open streams | Medium | Low | C-BE-17, C-BE-18 | Backend | AB-36, AB-37 |
+| 24 | TM-22 | Console XSS through markdown and clickjacking of approval buttons | Medium | Low | C-FE-01, C-FE-02 | Frontend | AB-64 |
+| 25 | TM-23 | Claim and handoff tools not marked destructive, so Claude does not confirm them | Medium | Low | C-AI-04 | AI | AB-27 |
+| 26 | TM-24 | Forged import history and identity mapping | Medium | Low | C-MG-01, C-MG-02 | Migration engineer | AB-65 |
+| 27 | TM-25 | Runner exchange replay, SSRF through `jwks_uri`, lifetime inconsistency | Low | Low | C-BE-10 | Backend | AB-28 |
+| 28 | TM-26 | Floods of unauthenticated endpoints: device codes, registration, discovery, `initialize` | Low | Low | C-BE-20, C-SE-06, C-AI-05 | Backend, Security engineer, AI | AB-38 |
+| 29 | TM-27 | Caches keyed without the organization (multi-tenant readiness) | Low | Low | C-BE-21 | Backend | AB-52 |
 
 ## Analyses by topic
 
@@ -472,6 +482,37 @@ erasure.
 | I | Notes reach the hash chain | `member.away_added` carries the period id and dates; the note is a `texts` commitment, erased with the member by `baton_erase_member_history` |
 | D | A flood of away periods | At most 20 that have not ended and none ending more than a year ahead, counted under the member row's lock |
 | I | Erasure leaves personal data in history | One unit: the member and devices pseudonymized, away periods, capabilities and invitations deleted, texts erased, then `baton_erase_member_history`; `member.erased` attributed to `system` |
+
+### Claims map, claim queues and past reads of handoffs (as built)
+
+Entry points: `getClaimsMap` (with `as_of`), `getClaimQueue`, `getHandoff` and `listHandoffs` (with `as_of`), and the
+handoff a removal, a deactivation, a lowering to viewer or a revoked grant makes. Two projects can share one source,
+so a reader of one must learn nothing of the other's claims and people. Re-checked on 2026-12-22 after the Backend
+engineer's fixes; each row has a test in the repository and the re-check's probe passes against the working tree.
+
+| STRIDE | Threat | Control as built | Proof |
+| --- | --- | --- | --- |
+| I | The map shows a granted claim of another project on the same source | Claims are read only in the projects the reader may see | `test_a_granted_claim_of_another_project_is_not_on_the_map` |
+| I | Queue lengths on the map, or the claim's queue, count or list another project's waiters | Queue lengths and queue entries filtered to the reader's projects (D185) | `test_queue_lengths_count_only_the_waiters_the_reader_can_see`, `test_the_claim_queue_does_not_list_another_projects_waiters` |
+| I | A past read of the map names who touched a path more than 24 hours before the read | The 24-hour rule of D51 holds for `as_of` reads: older activity of others needs an admin or auditor and a reason | `test_a_past_read_more_than_a_day_old_does_not_name_who_else_touched_a_path`, `test_a_past_read_within_a_day_still_names_who_touched_a_path` |
+| I | `did_not_exist_as_of` tells a party who lost the project that the handoff exists | The hint reaches only a reader who may see the handoff now | `test_a_party_who_lost_the_project_gets_no_hint_that_the_handoff_existed` |
+| I | A removal handoff spans projects and shows each reader every claim and item it carries | The handoff's claims and items are filtered per reader to the projects they may see | `test_a_removal_handoff_shows_each_reader_only_the_claims_and_items_of_projects_they_may_see` |
+| T | Work handed to a receiver who cannot do it (a viewer, or no role) | The receiver needs the right to work in every project of the claims and items (422 at the field that named them) | `unit/handoffs/test_member_removal.py`, `unit/handoffs/test_work_rights.py` |
+| I | A past read of a handoff shows its claims as they are now, not as they stood | The handoff's claims are read as of the moment, and its stored record names the claims the handover carried under the scope locks | `test_a_past_read_shows_the_handoffs_claims_as_they_stood_then`, `test_the_handoff_records_the_claims_the_removal_carried_under_the_scope_locks` |
+
+### Viewers and revoking a grant (ADR 0048, reviewed)
+
+The rows of [ADR 0048](../adr/0048-viewers-and-revoking-a-grant.md#threats) were modeled without the Security
+engineer; reviewed on 2026-12-22, they hold, with four additions. As built: team viewers receive none of the team's
+handoffs and are never receivers of a removal's work; the permission evaluator's `viewer` value per operation and its
+contract test are not built yet (the Security engineer's next step), so the **refused** rows are designed, not built.
+
+| STRIDE | Threat | Control | Status |
+| --- | --- | --- | --- |
+| E | A viewer named accountable approves a step or an item's result, which is a write | The assignment rule refuses a viewer as accountable as it refuses one as responsible (422 `validation` naming the person); the approval operations are `refused` for viewers anyway, so an accountable who became a viewer leaves the approval to the plan's owner | gap: ADR 0048 names only the responsible |
+| E | A member made viewer keeps working through a live session or a cached principal (a session token lasts 12 hours) | The project role is read per operation from current grants and team roles, never from the session or the token (C-BE-02); the 2-second principal cache holds no project role | designed: the ADR's "the session carries the member's role" must mean the member, not a stored role |
+| E | A device token lowers a colleague to viewer, or revokes their grant, to take their work | `person-required` covers tokens agents hold; until the person confirmation gate (C-BE-35) is built, the device CLI counts as the person (TM-28) | gap until C-BE-35 |
+| I | `revokeProjectGrant`'s default `work_to` (the caller) hands work to an admin or maintainer who reads it in the receiver's inbox | `work_to`, default included, must be a person who may work in the project, as the handover checks | built in the handover; the revoke operation is not built yet |
 
 ### Cross-tenant access
 
@@ -740,6 +781,12 @@ The Software architect owns the contracts; these need a change there (sent to th
     canonical query string with the path, because `putBoardLimits` names its target in the query; the summary names
     every field the write changes; the refused call stores nothing under its `Idempotency-Key`; hooks.md: the CLI
     prints the summary next to the link (D169, ADR 0047).
+13. ADR 0048 and the assignment rule's text in ADR 0044: a viewer is never made accountable either (422 `validation`
+    naming the person); "the session carries the member's role" reads as the member, with the role read per
+    operation.
+14. mcp-auth.md ("Token validation") already names both resources; [connector-release-check.md](connector-release-check.md)
+    gains one check: the `clientInfo.name` a call carries when a coding host uses the connectors of the signed-in
+    vendor account, and the session's host baton records for it (TM-29).
 
 ## Scans
 
@@ -779,6 +826,20 @@ handoff and the ADR 0047 threats, on the working tree with every crew member's c
 | `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
 | `dev ci audit` | INFO `runner-latest`; LOW `no-path-filters`, `no-coverage` | The Release engineer's pipeline items; no workflow changed |
 | Supply chain | no dependency added or changed by the reviewed work | No action |
+
+Run again on 2026-12-22 for the security re-check of the person-only MCP writes, the tool profiles and `/mcp/all`,
+the claims map fixes, the D169 sign-in filter at `/mcp`, the CI pipeline with its Dependabot change (26821a6) and
+ADR 0048's threats, on the working tree with every crew member's changes:
+
+| Scan | Result | Decision |
+| --- | --- | --- |
+| `dev sec scan`, secrets (gitleaks) | none found (10 in git-ignored files skipped) | clean |
+| `dev sec scan`, dependencies (osv-scanner) | no known vulnerabilities | clean |
+| `dev sec scan`, code (Semgrep `p/default`) | incomplete: 7 partial parses (Angular templates, `brand/tools/build.mjs`, `console/scripts/sync-brand.mjs`, the console API index). New: `sqlalchemy-execute-raw-query` and `formatted-sql-query` in `packages/server/migrations/baton_ddl.py` lines 40, 254 and 262. Still: `hook/files.py` line 45, `hook/transport.py` lines 130 and 137, the design prototype. The `e2e/harness/postgres.py` findings are gone | The migration helper runs DDL scripts and index names written in the migration files, never request input, and identifiers cannot be bound parameters: no finding. The Database engineer checks each identifier against `^[a-z_][a-z0-9_]{0,62}$` in `ConcurrentIndex` so a later caller cannot pass one through. The decisions of the earlier runs stand for the rest |
+| `dev sec scan`, filesystem and IaC (Trivy) | no HIGH or CRITICAL findings | clean |
+| `dev sec scan`, GitHub Actions (zizmor) | no findings | clean |
+| `dev ci audit` | actionlint and zizmor 0 findings; INFO `runner-latest`; LOW `no-path-filters`, `no-coverage` | The Release engineer's pipeline items; nothing of security weight |
+| Supply chain | no dependency changed since e1672b9 (only the console's `build` script); Dependabot now covers every manifest of the repository | No action |
 
 The scans run again in the release security review.
 
