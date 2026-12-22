@@ -42,6 +42,7 @@ the REST answer of its operation (R11.3).
 4. Re-run the checks above and record the change in the ADR it touches.
 5. A registry document is immutable once released: change it by adding `<name>.v<n+1>.json`, never by editing a
    released version (R48.3).
-6. Every new list operation declares `x-baton-sort` with the id last; every new read of state takes `AsOf` and
+6. Every new list operation declares `x-baton-sort` with the id last, and a key that can be null says where nulls go
+   (`nulls: last`, as `listInbox`); every new read of state takes `AsOf` and
    `MinPosition` and answers `Baton-Journal-Position`; every new mutating operation takes `Idempotency-Key` or says
    why not in `x-baton-idempotency` (ADR 0035, ADR 0036).

@@ -185,3 +185,9 @@ could not verify it, so the plain digest stays, on the advice of the Security en
   `crew/` as skipped.
 
 > **Amended by [ADR 0047](0047-places-person-confirmations-and-chain-breaks.md)** (2026-12-21): decision 5's chain breaks travel with `createImport` (`ImportCreate.chain_breaks`: file, first bad line and kind); the server keeps them in the report as sent and refuses a batch with an audit record of a reported file at or after its first bad line (`import-chain-broken`).
+>
+> **Amended** (2026-12-22, D220): one machine's month is one chain across its files: the month file
+> `audit/<user>@<machine>/YYYY-MM.jsonl`, then its day files `YYYY-MM/YYYY-MM-DD.jsonl` and held days
+> `YYYY-MM/YYYY-MM-DD.held.json`, in that string order. `ImportCreate.chain_breaks[].file` names any of the three (a
+> held day with `first_bad_line` 0), and a record past a break is one of that file at or after its first bad line or
+> of a later file of the same chain.

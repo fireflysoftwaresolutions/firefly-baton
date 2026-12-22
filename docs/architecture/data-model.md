@@ -330,7 +330,7 @@ CREATE TABLE invitations (
   oidc_subject text CHECK (char_length(oidc_subject) <= 255),      -- instead of an email
   org_role    text NOT NULL DEFAULT 'member' CHECK (org_role IN ('admin', 'auditor', 'member')),
   team_id     uuid,
-  team_role   text CHECK (team_role IN ('lead', 'member')),
+  team_role   text CHECK (team_role IN ('lead', 'member', 'viewer')),     -- viewer: 0042 (ADR 0048)
   invited_by  uuid,                                               -- null only for the bootstrap admin binding (C-BE-09)
   expires_at  timestamptz NOT NULL,
   accepted_at timestamptz,
@@ -581,6 +581,24 @@ CREATE TABLE console_login_attempts (                               -- no RLS: p
 CREATE INDEX console_login_attempts_age_ix ON console_login_attempts (created_at);
 -- rows live 10 minutes; /auth/callback takes its row with DELETE … RETURNING (single use); at most 1,000 rows,
 -- enforced in the insert; hourly cleanup
+
+CREATE TABLE console_pending_sign_ins (       -- no RLS: the person has not chosen an organization yet (D160)
+  id_hash      bytea PRIMARY KEY CHECK (octet_length(id_hash) = 32),       -- SHA-256 of the __Host-baton_signin value
+  oidc_issuer  text NOT NULL CHECK (char_length(oidc_issuer) BETWEEN 1 AND 2000),
+  oidc_subject text NOT NULL CHECK (char_length(oidc_subject) BETWEEN 1 AND 255),
+  email        text CONSTRAINT console_pending_sign_ins_email_ck
+                 CHECK (email IS NULL OR char_length(email) BETWEEN 3 AND 320),   -- the provider's verified email, for
+                                                       -- the organization chooser (0041, D181, D208); null when unverified
+  auth_time    timestamptz NOT NULL,                 -- the provider's authentication time
+  return_to    text CHECK (char_length(return_to) <= 2000 AND return_to ~ '^/([^/\\]|$)'),   -- a console path only
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL,
+  CONSTRAINT console_pending_sign_ins_expiry_ck CHECK (expires_at <= created_at + interval '5 minutes')
+);
+CREATE INDEX console_pending_sign_ins_age_ix ON console_pending_sign_ins (expires_at);
+-- a sign-in that has its identity but no organization yet (0033): the choice takes its row with DELETE … RETURNING
+-- (single use); at most 1,000 rows, counted under hashtextextended('baton:console-pending-sign-ins', 0); cleaned with
+-- the attempts, so the email is gone with its row within five minutes of its end
 
 CREATE TABLE console_sessions (
   org_id           uuid NOT NULL REFERENCES organizations (id),
@@ -1037,13 +1055,16 @@ CREATE TABLE plan_revisions (
   body_text_id   uuid NOT NULL,
   body_sha256    bytea NOT NULL CHECK (octet_length(body_sha256) = 32),
   body_changed   boolean NOT NULL,
-  reason_text_id uuid,                       -- null only for the revision approvePlan writes (same body) without a reason
+  reason_text_id uuid,                       -- null for the revision approvePlan writes (same body) without a reason,
+                                             -- and for a first version createPlan wrote without one (D233)
   approval_covered_version integer,          -- set when this revision reset an approval (R26.4)
   created_at     timestamptz NOT NULL DEFAULT now(),
   member_id      uuid, agent_id uuid, device_id uuid, session_id uuid,
   PRIMARY KEY (org_id, plan_id, version),
   FOREIGN KEY (org_id, plan_id) REFERENCES plans (org_id, id),
-  CHECK (reason_text_id IS NOT NULL OR NOT body_changed)   -- a changed body always has its reason
+  CONSTRAINT plan_revisions_reason_ck
+    CHECK (reason_text_id IS NOT NULL OR NOT body_changed OR version = 1)   -- a later changed body always has its
+                                                                            -- reason (0044)
 );
 
 CREATE TABLE plan_anchors (
@@ -1219,6 +1240,8 @@ CREATE UNIQUE INDEX progress_runs_live_uq ON progress_runs (org_id, session_id) 
 CREATE INDEX progress_runs_calibration_ix ON progress_runs (org_id, project_id, kind_of_work, ended_at DESC) WHERE state = 'done';
 -- listRuns?playbook= with its total: the runs pinned to a playbook version (ADR 0042)
 CREATE INDEX progress_runs_playbook_ix ON progress_runs (org_id, playbook_ref, started_at DESC, id) WHERE playbook_ref IS NOT NULL;
+CREATE INDEX progress_runs_item_ix ON progress_runs (org_id, item_id, started_at DESC, id DESC) WHERE item_id IS NOT NULL;
+                                             -- the latest run of each board card (ItemRuns), built concurrently (0040)
 
 CREATE TABLE run_steps (
   org_id          uuid NOT NULL,
@@ -1724,6 +1747,16 @@ CREATE TABLE inbox_items (
 CREATE INDEX inbox_items_open_ix ON inbox_items (org_id, member_id, created_at DESC) WHERE done_at IS NULL;
 CREATE INDEX inbox_items_group_ix ON inbox_items (org_id, group_key) WHERE group_key IS NOT NULL AND done_at IS NULL;
 CREATE INDEX inbox_items_member_ix ON inbox_items (org_id, member_id, created_at DESC, id);   -- listInbox, done or all
+
+-- listInbox's order (D196): who waits on the reader, then what ends first, then newest, then id
+ALTER TABLE inbox_items ADD COLUMN waiting_since timestamptz;   -- the earliest waiter behind the reader's claim, or the
+                                                -- handoff request on it; set and cleared by the inbox context in the
+                                                -- transaction that queues or ends the wait; null once done
+ALTER TABLE inbox_items ADD COLUMN ends_at timestamptz;         -- the due or expiry time of what the item is about;
+                                                -- null when nothing ends and once done
+CREATE INDEX inbox_items_order_ix ON inbox_items (org_id, member_id, waiting_since, ends_at, created_at DESC, id)
+  WHERE done_at IS NULL;                        -- ASC sorts nulls last, as x-baton-sort declares; built concurrently
+-- done items have neither, so a list of done items reads newest first on inbox_items_member_ix
 ```
 
 ## Knowledge
@@ -1880,6 +1913,8 @@ CREATE INDEX journal_entries_item_ix    ON journal_entries (org_id, item_id, rec
 CREATE INDEX journal_entries_type_ix    ON journal_entries (org_id, type, recorded_at DESC);
 CREATE INDEX journal_entries_time_brin  ON journal_entries USING brin (recorded_at);
 CREATE INDEX journal_entries_txn_ix     ON journal_entries (org_id, txn_id);
+CREATE INDEX journal_entries_time_ix    ON journal_entries (org_id, recorded_at);   -- the journal list's pages, per
+                                             -- partition, built concurrently (0040)
 
 CREATE TABLE journal_paths (                 -- one row per path an entry names, for queries by path (R9.6, AC-48)
   org_id      uuid NOT NULL,
@@ -2517,7 +2552,8 @@ CREATE TABLE board_wip_limits (                -- R57.6, D140; one row per board
   FOREIGN KEY (org_id, team_id) REFERENCES teams (org_id, id),
   CHECK (num_nonnulls(project_id, plan_id, team_id) = 1)
 );
--- putBoardLimits replaces a board's rows in one transaction; BoardLimits.version is the highest row version
+-- putBoardLimits replaces a board's rows in one transaction; BoardLimits.version is the highest row version; the
+-- next version follows the highest version the board's rows ever had, history included (D195)
 
 -- Execution: a run's plan, a step's team and RACI roles, a session's place
 ALTER TABLE progress_runs ADD COLUMN plan_id uuid;                                   -- FK → plans (R26.9)
@@ -2743,7 +2779,24 @@ SELECT … FROM claims_history h
 History indexes per table: `(org_id, id, sys_to_at)` for point reads and `(org_id, <the table's main list column>,
 sys_to_at)` for lists (claims and work items by `project_id`, sessions by `project_id` and `member_id`, steps by
 `run_id`, results by `project_id`, handoffs by `project_id`); the state tables gain `(org_id, sys_from_at)` only
-where a list reads without a narrower index. A record with no current row and no history row valid at `P` answers 404
+where a list reads without a narrower index. The `as_of` reads add, each `(org_id, <column>, sys_to_at)`:
+`work_items_history_plan_id_ix` (0030); `claims_history_scope_ix` on `scope_key` (0037), for a claim queue as of a
+moment; and, built concurrently partition by partition (0043), `work_item_dependencies_history_blocked_id_ix`,
+`work_items_history_milestone_id_ix` (`WHERE milestone_id IS NOT NULL`), `plans_history_human_id_ix`,
+`progress_runs_history_plan_id_ix` (`WHERE plan_id IS NOT NULL`), `decisions_history_run_id_ix` (`WHERE run_id IS
+NOT NULL`), `approvals_history_target_id_ix`, `requests_history_from_member_id_ix`,
+`requests_history_addressee_id_ix` and `requests_history_subject_ref_ix` (`WHERE subject_ref IS NOT NULL`).
+
+**Plans of `as_of` reads.** An `as_of` unit plans without JIT: `shared/persistence/positions.resolve` runs
+`SET LOCAL jit = off`. Its statements union a state table with its history and look positions up inside correlated
+filters, so their estimates pass `jit_above_cost` while they run in milliseconds: a project's blocked items as of a
+moment compiled 1,445 functions for 7.0 s against 95 ms of execution, past the role's 5-second statement timeout.
+Every `as_of` existence filter (`AsOfReader.exists`: an item's blockers, and any filter on another tracked table at
+the same moment) carries `OFFSET 0` in each `EXISTS`, so PostgreSQL probes it per candidate row on the indexes its
+filter names. Without it the planner may turn the `EXISTS` into a hashed subquery that reads the dependency tables
+and `journal_transactions` whole: it always did for the blocked items of every visible project (180,000 candidate
+rows), and did for one project's blocked items in about one run in eight. Probed per row, the organization-wide list
+costs about 50 ms more (326 against 276 ms) and grows with the rows the read filters, not with the history kept. A record with no current row and no history row valid at `P` answers 404
 `did_not_exist_as_of`; `P` below the oldest kept position answers 422 `as-of-before-retention`.
 
 **Retention and erasure of history.** History partitions whose month ends before the journal's retention cutoff
@@ -2773,54 +2826,85 @@ projects and sources, 120,303 sessions (300 live), 50,000 live claims (20,000 of
 entries and paths (30 days over two monthly partitions), 1 million trace edges, 200,000 inbox items and search
 documents, 438,000 active intervals and 50,000 live events. The performance suite repeats them.
 
+The times are the latest run, 2026-12-22: `EXPLAIN (ANALYZE, BUFFERS)` after one warm run on that data set
+(`tests/integration/nfr6_data.sql`, `BATON_NFR6=1`, 45 of 45 plans passing), and on the board data set (60,000 items,
+12,000 steps) where a row says so. Every plan uses its index and scans no table over 10,000 rows; the suites assert
+both.
+
 | Query | SQL shape | Index | Plan and time measured |
 | --- | --- | --- | --- |
-| Claim check of N paths (P2) | `claim_patterns cp JOIN claims c ON c.org_id = cp.org_id AND c.id = cp.claim_id LEFT JOIN sessions LEFT JOIN handoffs` with `cp.source_id = $s AND cp.live AND cp.prefix_key = ANY($ancestors) AND c.state = 'granted' AND <live>` | `claim_patterns_candidates_ix` | Index Scan on the candidates index, Nested Loop to `claims_pkey`, `sessions_pkey`, `handoffs_pkey`. One path in the 20,000-claim repository: 206 candidates, 5.1 ms with a cold cache; 1,000 paths (1,105 ancestor keys): 700 candidates, 4.2 ms. Every root-like claim of a source is a candidate of every path, which is one reason root-like patterns need a maintainer (R8.9) |
-| Pattern claim candidates (P1) | the same plus `cp.prefix_key >= $p \|\| '/' AND cp.prefix_key < $p \|\| '0'` | `claim_patterns_candidates_ix` (C collation range) | BitmapOr of the equality probes and one range scan, 0.13 ms |
+| Claim check of N paths (P2) | `claim_patterns cp JOIN claims c ON c.org_id = cp.org_id AND c.id = cp.claim_id LEFT JOIN sessions LEFT JOIN handoffs` with `cp.source_id = $s AND cp.live AND cp.prefix_key = ANY($ancestors) AND c.state = 'granted' AND <live>` | `claim_patterns_candidates_ix` | Index Scan on the candidates index, Nested Loop to `claims_pkey`, `sessions_pkey`, `handoffs_pkey`: one path 0.65 ms, 1,000 paths 2.92 ms. Every root-like claim of a source is a candidate of every path, which is one reason root-like patterns need a maintainer (R8.9) |
+| Pattern claim candidates (P1) | the same plus `cp.prefix_key >= $p \|\| '/' AND cp.prefix_key < $p \|\| '0'` | `claim_patterns_candidates_ix` (C collation range) | BitmapOr of the equality probes and one range scan, 0.17 ms |
 | Conflict candidates' expiry (P1 step 3, P8) | the pattern candidates of the request, joined to their sessions and handoffs, filtered to those whose effective end has passed | `claim_patterns_candidates_ix` | Only the candidates. Expiring every due claim of the scope instead (`claims WHERE scope_key = $k AND state = 'granted'` joined to sessions) read 19,600 claims and hashed 120,300 sessions: 32 ms inside the scope lock, on every grant |
-| Waiters of a scope (P8) | `claims WHERE org_id = $o AND scope_key = $k AND state = 'waiting' ORDER BY queued_at, id` | `claims_scope_live_ix` | Index Scan, Incremental Sort, 0.02 ms |
-| Sweeper: due sessions | `sessions s JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id WHERE s.state <> 'ended' AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by_handoff_id IS NULL … FOR UPDATE OF c SKIP LOCKED LIMIT 500` | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scan, 0.012 ms. Without `s.state <> 'ended'` the partial index cannot serve it: Merge Join over all 120,000 sessions, 21 ms every second on every replica, growing with history |
-| Sweeper: maximum hold, lock leases, waiters, handoffs | `claims WHERE … AND hold_until <= now() ORDER BY hold_until` / `lease_end <= now() ORDER BY lease_end` / `wait_until <= now() ORDER BY wait_until`; `handoffs WHERE … AND expires_at <= now() ORDER BY expires_at`; each `FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_hold_due_ix`, `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix` | Index Scans, 0.006 to 0.1 ms. The `ORDER BY` on the due column is required: terminal claims keep their `hold_until`, the planner misjudges the partial index, and without it chose a Seq Scan of `claims`, 60 ms |
-| Sweeper: parked claim lapse | `claims WHERE org_id = $o AND state = 'granted' AND lease_class = 'parked' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_parked_due_ix` | Same shape as the lock-lease sweep; not yet measured: the performance suite adds it with 1,000 parked claims |
-| Adoption read (P16, every coding session start) | `claims WHERE org_id = $o AND holder_member_id = $m AND project_id = $p AND state = 'granted' AND lease_class = 'parked'` | `claims_parked_member_ix` | One index probe that usually finds no row; not yet measured |
-| Stale detection | `sessions WHERE state IN ('active','idle') AND liveness = 'heartbeat' AND last_heartbeat_at < now() - '90 s'` | `sessions_heartbeat_ix`, `sessions_lease_due_ix` | BitmapAnd of both, 0.016 ms |
-| Briefing | pending handoffs (`handoffs_pending_member_ix`), note digest (`note_sections` PK), Now items (`work_items_assignee_ix`), locks by others (`claims_item_ix`), live sessions (`sessions_live_project_ix`), claims by others (`claims_project_live_ix`, limit 5), decisions of 7 days (`decisions_project_ix`), lessons (replica cache) | as named | Seven reads, each `LIMIT 6`, 0.33 ms in total |
-| Live board | `sessions WHERE org_id = $o AND state <> 'ended'` (≤ 300) plus claims per session | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scans, 0.06 ms and 0.06 ms (167 claims of one session, top 50 by id) |
-| Trace walk (≤ 5 hops) | recursive CTE over `trace_edges` from a node; each step is a `LATERAL (… from side … UNION ALL … to side …)` rather than one join with `OR` | `trace_edges_uq` (from side), `trace_edges_to_ix` | Recursive Union of an Index Only Scan and an Index Scan, 0.32 ms (the `OR` form: BitmapOr, 0.64 ms) |
-| Inbox | `inbox_items WHERE org_id = $o AND member_id = $m AND done_at IS NULL ORDER BY created_at DESC LIMIT 50` | `inbox_items_open_ix` | Index Scan, no sort, 0.008 ms |
+| Waiters of a scope (P8) | `claims WHERE org_id = $o AND scope_key = $k AND state = 'waiting' ORDER BY queued_at, id` | `claims_scope_live_ix` | Index Scan, Incremental Sort, 0.26 ms |
+| Sweeper: due sessions | `sessions s JOIN claims c ON c.org_id = s.org_id AND c.holder_session_id = s.id WHERE s.state <> 'ended' AND s.lease_end <= now() AND c.state = 'granted' AND c.carried_by_handoff_id IS NULL … FOR UPDATE OF c SKIP LOCKED LIMIT 500` | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scan, 0.04 ms. Without `s.state <> 'ended'` the partial index cannot serve it: Merge Join over all 120,000 sessions, 21 ms every second on every replica, growing with history |
+| Sweeper: maximum hold, lock leases, waiters, handoffs | `claims WHERE … AND hold_until <= now() ORDER BY hold_until` / `lease_end <= now() ORDER BY lease_end` / `wait_until <= now() ORDER BY wait_until`; `handoffs WHERE … AND expires_at <= now() ORDER BY expires_at`; each `FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_hold_due_ix`, `claims_lock_due_ix`, `claims_wait_due_ix`, `handoffs_expiry_ix` | Index Scans: maximum hold 0.02 ms, lock leases 0.03, waiters past their wait 0.02, expired handoffs 0.03. The `ORDER BY` on the due column is required: terminal claims keep their `hold_until`, the planner misjudges the partial index, and without it chose a Seq Scan of `claims`, 60 ms |
+| Sweeper: parked claim lapse | `claims WHERE org_id = $o AND state = 'granted' AND lease_class = 'parked' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_parked_due_ix` | Same shape as the lock-lease sweep, 0.04 ms |
+| Adoption read (P16, every coding session start) | `claims WHERE org_id = $o AND holder_member_id = $m AND project_id = $p AND state = 'granted' AND lease_class = 'parked'` | `claims_parked_member_ix` | One index probe that usually finds no row, 0.02 ms |
+| Stale detection | `sessions WHERE state IN ('active','idle') AND liveness = 'heartbeat' AND last_heartbeat_at < now() - '90 s'` | `sessions_heartbeat_ix`, `sessions_lease_due_ix` | BitmapAnd of both, 0.10 ms |
+| Briefing | pending handoffs (`handoffs_pending_member_ix`), note digest (`note_sections` PK), Now items (`work_items_assignee_ix`), locks by others (`claims_item_ix`), live sessions (`sessions_live_project_ix`), claims by others (`claims_project_live_ix`, limit 5), decisions of 7 days (`decisions_project_ix`), lessons (replica cache) | as named | Seven reads, each `LIMIT 6`: Now items 0.05 ms, decisions of seven days 0.03 ms, 0.33 ms in total when last summed |
+| Live board | `sessions WHERE org_id = $o AND state <> 'ended'` (≤ 300) plus claims per session | `sessions_lease_due_ix`, `claims_session_live_ix` | Index Scans: live sessions 0.09 ms, the claims of a session 0.08 ms |
+| Team view (R31.6) | granted claims, live sessions and running steps of 20 people and their agents | `claims_member_live_ix`, `sessions_live_member_ix`, `run_steps_assignee_ix` with `run_steps_agent_ix` | Claims 1.49 ms, sessions 0.16 ms, steps 0.15 ms |
+| Claims map | the journaled paths of a source under a node, and its live claims; `as_of` from history | `journal_paths_key_ix`, `claims_as_of_ix` | A source 4 levels from its root 53.04 ms, a folder 3 levels down 6.13 ms; as of a past position 38.37 ms |
+| Claim queue as of a moment | the waiters of a scope at position `P` | `claims_scope_live_ix`, `claims_history_scope_ix` once history rows exist | 0.56 ms |
+| Trace walk (≤ 5 hops) | recursive CTE over `trace_edges` from a node; each step is a `LATERAL (… from side … UNION ALL … to side …)` rather than one join with `OR` | `trace_edges_uq` (from side), `trace_edges_to_ix` | Recursive Union of an Index Only Scan and an Index Scan, 0.12 ms (the `OR` form: BitmapOr, about twice as long) |
+| Inbox (`listInbox`, open) | `inbox_items WHERE org_id = $o AND member_id = $m AND done_at IS NULL ORDER BY waiting_since, ends_at, created_at DESC, id LIMIT 50` (D196) | `inbox_items_order_ix` | Newest first on `inbox_items_open_ix`: Index Scan, no sort, 0.03 ms; the order of D196 is not yet measured |
 | Inbox, done or all (`listInbox`) | `inbox_items WHERE org_id = $o AND member_id = $m [AND done_at IS NOT NULL] ORDER BY created_at DESC, id LIMIT 50` | `inbox_items_member_ix` | Not yet measured |
 | Requests sent or received (`listRequests`) | `requests WHERE org_id = $o AND (from_member_id = $m OR addressee_id = ANY($me_teams_agents)) ORDER BY created_at DESC, id` | `requests_from_ix`, `requests_addressee_ix` (a BitmapOr or a merge of two index reads) | Not yet measured |
 | Handoffs sent or received (`listHandoffs`) | `handoffs WHERE org_id = $o AND (sender_member_id = $m OR receiver_member_id = $m OR receiver_team_id = ANY($teams)) ORDER BY created_at DESC, id` | `handoffs_sender_ix`, `handoffs_receiver_ix`, `handoffs_receiver_team_ix` | Not yet measured |
 | Lessons (`listLessons`) | `lessons WHERE org_id = $o ORDER BY created_at DESC, id LIMIT 50` | `lessons_created_ix` | Not yet measured |
-| A project's item counts; its open items in `listItems` order | `work_items WHERE org_id = $o AND project_id = $p GROUP BY state, bucket`; `… AND state NOT IN ('done', 'canceled') ORDER BY priority_rank, updated_at DESC, id LIMIT 50` | `work_items_project_ix` (index only), `work_items_rank_ix` | Not yet measured |
+| A project's item counts; its open items in `listItems` order | `work_items WHERE org_id = $o AND project_id = $p GROUP BY state, bucket`; `… AND state NOT IN ('done', 'canceled') ORDER BY priority_rank, updated_at DESC, id LIMIT 50` | `work_items_project_ix` (index only), `work_items_rank_ix` | Counts 0.74 ms, open items in priority order 0.13 ms |
 | Results by commit, file or session | `results WHERE org_id = $o AND commit_sha = $sha` (or `commit_sha >= $prefix AND commit_sha < $prefix_next`), `file_hash = $h`, `file_path = $path`, `session_id = $s ORDER BY recorded_at, id` | `results_commit_ix`, `results_file_hash_ix`, `results_file_path_ix`, `results_session_ix` | Not yet measured |
 | Retracted edges of a walk | `trace_edges WHERE org_id = $o AND relation = 'baton:retracts' AND to_id = ANY($edges)` | `trace_edges_retracts_ix` | Not yet measured |
-| Search | `baton_search_documents($q, $visible, $kinds, 20)` ([Search](#search)) | `search_documents_tsv_gin` | Bitmap Index Scan inside the function: a rare word 0.7 ms, a word in a sixth of the documents 29 ms. The same query straight on the table under the tenant policy: Seq Scan, 25 to 50 ms, growing with the table |
-| Journal by path | `journal_paths WHERE org_id = $o AND source_id = $s AND (path_key = ANY($ancestors) OR (path_key >= $p \|\| '/' AND path_key < $p \|\| '0')) AND recorded_at > $from` joined to entries | `journal_paths_key_ix` | Bitmap scans per partition, pruned by time, 0.28 ms for 45 rows |
-| Journal path substring | `baton_journal_paths_containing($s, $fragment, $from, 50)` | `journal_paths_trgm_ix` | 21 ms over 2.5 million paths inside the function; straight on the table: Parallel Seq Scan, 65 ms a month, so about 0.8 s for 13 months |
-| Journal verify | `journal_entries WHERE org_id = $o AND chain_id = $c AND seq BETWEEN $a AND $b ORDER BY seq` | primary key per partition | Merge Append of Index Scans, 9.9 ms for 10,000 entries |
-| Journal by subject, session, member, item | `journal_entries WHERE org_id = $o AND <dimension> = $x ORDER BY recorded_at DESC LIMIT 50` | the dimension's index per partition | Index Scans per partition (Merge Append or Sort of few rows), 0.07 to 0.3 ms |
+| Search | `baton_search_documents($q, $visible, $kinds, 20)` ([Search](#search)) | `search_documents_tsv_gin` | Bitmap Index Scan inside the function: a rare word 0.7 ms, a word in a sixth of the documents 29 ms, the performance suite's query 44.26 ms as the search role. The same query straight on the table under the tenant policy: Seq Scan, 25 to 50 ms, growing with the table |
+| Journal by path | `journal_paths WHERE org_id = $o AND source_id = $s AND (path_key = ANY($ancestors) OR (path_key >= $p \|\| '/' AND path_key < $p \|\| '0')) AND recorded_at > $from` joined to entries | `journal_paths_key_ix` | Bitmap scans per partition, pruned by time, 0.05 ms |
+| Journal path substring | `baton_journal_paths_containing($s, $fragment, $from, 50)` | `journal_paths_trgm_ix` | 13.97 ms over 2.5 million paths inside the function, as the search role; straight on the table: Parallel Seq Scan, 65 ms a month, so about 0.8 s for 13 months |
+| Journal verify | `journal_entries WHERE org_id = $o AND chain_id = $c AND seq BETWEEN $a AND $b ORDER BY seq` | primary key per partition | Merge Append of Index Scans, 4.54 ms for 10,000 entries |
+| Journal by subject, session, member, item | `journal_entries WHERE org_id = $o AND <dimension> = $x ORDER BY recorded_at DESC LIMIT 50` | the dimension's index per partition | Index Scans per partition (Merge Append or Sort of few rows): by session 0.10 ms, the others 0.07 to 0.3 ms |
+| Journal list (`listJournalEntries`) in commit-position order | two statements per page: the positioned entries by `journal_transactions`, then the entries of their transactions; entries without a kept position come after every positioned one, as position 0, by chain then sequence, newest first | `journal_entries_time_ix` (0040) | A project's newest page 0.14 + 0.22 ms, 50,000 positions down 0.18 + 0.17, a session's newest page 0.09 + 0.09, a reader of 60 projects and their own entries 0.16 + 0.22, the whole organization 0.11 + 0.17 (65 + 66 ms before the index) |
 | Calibration (R28.9) | last 20 done runs of a project and kind of work | `progress_runs_calibration_ix` | Index Scan, `LIMIT 20`, 0.05 ms |
-| Live stream read | `live_events WHERE org_id = $o AND id > $last ORDER BY id LIMIT 500` | `live_events_pkey` | Index Scan, 0.12 ms |
+| Live stream read | `live_events WHERE org_id = $o AND id > $last ORDER BY id LIMIT 500` | `live_events_pkey` | Index Scan, 0.14 ms |
 | Token resolution | `baton_resolve_token($hash)` | `tokens_hash_uq` | 0.16 ms |
-| Documents claims (kind `doc`) | `doc_uri = ANY($ancestor_uris) OR (doc_uri ~>=~ $folder AND doc_uri ~<~ $folder_next)` | `claims_doc_ix` (`text_pattern_ops`) | Written with the pattern operators, which are leakproof; `LIKE 'prefix%'` is not, and under the tenant policy would not use the index |
+| Documents claims (kind `doc`) | `doc_uri = ANY($ancestor_uris) OR (doc_uri ~>=~ $folder AND doc_uri ~<~ $folder_next)` | `claims_doc_ix` (`text_pattern_ops`) | Written with the pattern operators, which are leakproof; `LIKE 'prefix%'` is not, and under the tenant policy would not use the index. No companion index for synced folders (D75): a library's path, document and part claims share the library's scope and compare their candidates by `scope_key` on `claims_scope_live_ix`; no query filters on `doc_uri` |
 | `as_of` point read (one claim, item, run or handoff) | current row by primary key, else `<t>_history` by `(org_id, id, sys_to_at)` with the 30-second window of [Journal positions and history tables](#journal-positions-and-history-tables) | primary key, `<t>_history` point index | Not yet measured; budget in [overview.md](overview.md#performance-budgets). The performance suite seeds a year of history |
-| `as_of` list (claims or items of a project) | the union of current and history rows valid at `P`, ordered by the declared sort | `claims_project_live_ix` is not usable for terminal claims; `claims_history (org_id, project_id, sys_to_at)` | Not yet measured |
+| `as_of` list (claims or items of a project) | the union of current and history rows valid at `P`, ordered by the declared sort | `claims_project_live_ix` is not usable for terminal claims; `claims_history (org_id, project_id, sys_to_at)` | Items of a project in priority order 15.0 ms on the history data set; claims: see the claims map row |
 | Time to position | `journal_transactions WHERE org_id = $o AND committed_at <= $t ORDER BY committed_at DESC, position DESC LIMIT 1` | `journal_transactions_time_ix` | One index probe |
 | Sweeper: connector claims | `claims WHERE … AND state = 'granted' AND lease_class = 'connector' AND lease_end <= now() ORDER BY lease_end FOR UPDATE SKIP LOCKED LIMIT 500` | `claims_connector_due_ix` | Same shape as the parked sweep |
 | Dataset claims | `dataset_namespace = $n AND (dataset_name = ANY($ancestor_names) OR (dataset_name ~>=~ $prefix AND dataset_name ~<~ $prefix_next))` | `claims_dataset_ix` | Pattern operators, as for documents |
 | Routing by capability (R45.2) | `agent_capabilities WHERE org_id = $o AND capability = $c` joined to live sessions of the project | `agent_capabilities_route_ix` | Not yet measured |
 | Registry lookup | `schema_documents WHERE org_id = $o AND ref = $r` (validators cached per replica) | primary key | One probe per reference per replica |
 | Findings citing a source | `citations WHERE org_id = $o AND target_key = $k` | `citations_target_ix` | Not yet measured |
-| Board column (R57.12) | `work_items WHERE org_id = $o AND project_id = $p AND state = $s [AND closed_at >= now() - $done_days] ORDER BY board_rank, id LIMIT 51`, once per visible column, with the filters as extra conditions; a plan's board on `plan_id` | `work_items_board_project_ix`, `work_items_board_plan_ix` | Not yet measured; budget 1 s at p95 for 1,000 open cards (NFR-17), the performance suite seeds 1,200 (EC-121) |
-| Board counts per column and lane | `work_items WHERE org_id = $o AND project_id = $p GROUP BY state, assignee_member_id, assignee_agent_id, assignee_team_id` | `work_items_board_project_ix` (index only for the column counts) | Not yet measured |
-| Load of the people of a team or a preview | open items `WHERE assignee_member_id = ANY($people) AND state IN (…) AND project_id = ANY($visible)`, plus open steps of the same people joined to their runs' projects, counted per person | `work_items_assignee_ix`, `work_items_agent_ix`, `run_steps_assignee_ix`, `run_steps_agent_ix` | Not yet measured; one grouped query per kind, never one per person |
-| Who does what (R26.10) | `work_items WHERE org_id = $o AND plan_id = $p ORDER BY board_rank, id`, and the steps of `progress_runs WHERE plan_id = $p`, with their roles from `work_item_roles` and `run_step_roles` | `work_items_board_plan_ix`, `progress_runs_plan_ix`, the roles' primary keys | Not yet measured |
-| My work (`listAssignments`) | items and steps by `assignee_member_id`, `assignee_agent_id` or `accountable_member_id`, and `work_item_roles`, `run_step_roles` by `holder_id`, merged by due date | as named | Not yet measured |
-| Take requests open for a requester or a unit | `requests WHERE org_id = $o AND kind = 'take' AND state = 'open' AND (project_id, from_member_id) = ($p, $m)`; `… AND subject_ref = $u` | `requests_take_requester_ix`, `requests_take_unit_ix` | Not yet measured |
-| Milestone counts and the next one | `work_items WHERE org_id = $o AND milestone_id = $m GROUP BY state`; `milestones WHERE project_id = $p AND state = 'open' ORDER BY due_date NULLS LAST, name, id LIMIT 1` | `work_items_milestone_ix`, `milestones_next_ix` | Not yet measured |
+| Board column (R57.12) | `work_items WHERE org_id = $o AND project_id = $p AND state = $s [AND closed_at >= now() - $done_days] ORDER BY board_rank, id LIMIT 51`, once per visible column, with the filters as extra conditions; a plan's board on `plan_id` | `work_items_board_project_ix`, `work_items_board_plan_ix` | Board data set (60,000 items, 12,000 steps): a cell 0.02 to 0.12 ms, a deep page 0.05 ms; budget 1 s at p95 for 1,000 open cards (NFR-17) |
+| A board page's runs and marks | the latest run of each card; the results of the page's items | `progress_runs_item_ix` (0040), `results_item_ix` | Results of 50 items 0.04 ms |
+| Board counts per column and lane | `work_items WHERE org_id = $o AND project_id = $p GROUP BY state, assignee_member_id, assignee_agent_id, assignee_team_id` | `work_items_board_project_ix` (index only for the column counts) | A project's board counts 7.0 ms, a plan's 0.26 ms |
+| Load of the people of a team or a preview | open items `WHERE assignee_member_id = ANY($people) AND state IN (…) AND project_id = ANY($visible)`, plus open steps of the same people joined to their runs' projects, counted per person | `work_items_assignee_ix`, `work_items_agent_ix`, `run_steps_assignee_ix`, `run_steps_agent_ix` | 20 people: items 1.55 ms, steps 1.07 ms; one grouped query per kind, never one per person |
+| Who does what (R26.10) | `work_items WHERE org_id = $o AND plan_id = $p ORDER BY board_rank, id`, and the steps of `progress_runs WHERE plan_id = $p`, with their roles from `work_item_roles` and `run_step_roles` | `work_items_board_plan_ix`, `progress_runs_plan_ix`, the roles' primary keys | A plan's work 0.32 ms |
+| My work (`listAssignments`) | items and steps by `assignee_member_id`, `assignee_agent_id` or `accountable_member_id`, and `work_item_roles`, `run_step_roles` by `holder_id`, merged by due date | as named | My counts 0.29 ms |
+| Take requests open for a requester or a unit | `requests WHERE org_id = $o AND kind = 'take' AND state = 'open' AND (project_id, from_member_id) = ($p, $m)`; `… AND subject_ref = $u` | `requests_take_requester_ix`, `requests_take_unit_ix` | A person's open take requests in every project 0.01 ms, in 60 projects 0.02 ms |
+| Milestone counts and the next one | `work_items WHERE org_id = $o AND milestone_id = $m GROUP BY state`; `milestones WHERE project_id = $p AND state = 'open' ORDER BY due_date NULLS LAST, name, id LIMIT 1` | `work_items_milestone_ix`, `milestones_next_ix` | Progress of 20 milestones 0.32 ms; the next open milestone of 60 projects 0.20 ms |
 | Away today | `member_away_periods WHERE org_id = $o AND member_id = ANY($people) AND ends_on >= $today AND starts_on <= $today` | `member_away_periods_member_ix` | Not yet measured |
-| Retention cleanups | `DELETE … WHERE <age column> < $cutoff` in batches | `claims_ended_ix`, `live_events_age_ix`, `idempotency_keys_age_ix`, `session_notices_age_ix`, `client_events_age_ix`, `active_intervals_age_ix` | Index Scans; before the last three indexes existed, their cleanups were Seq Scans |
+| Retention cleanups | `DELETE … WHERE <age column> < $cutoff` in batches | `claims_ended_ix`, `live_events_age_ix`, `idempotency_keys_age_ix`, `session_notices_age_ix`, `client_events_age_ix`, `active_intervals_age_ix` | Index Scans: terminal claims 2.53 ms and live events 1.74 ms a batch; before the last three indexes existed, their cleanups were Seq Scans |
+
+### `as_of` reads on the history data set
+
+`tests/integration/test_history_query_plans.py`: the board data set plus 20,000 dependencies, requests and results,
+a decision per run, 6,000 step approvals, and older versions of every row, the latest valid an hour ago; measured
+2026-12-22 with every index of 0043 and JIT off ([Plans of `as_of` reads](#journal-positions-and-history-tables)).
+The time is the history-reading statement's.
+
+| Read as of a moment | Indexes | Time |
+| --- | --- | --- |
+| Items of a project in priority order | `work_items_project_ix`, the history's project list index | 15.0 ms |
+| A project's blocked items | `work_item_dependencies_blocked_ix`, `work_item_dependencies_history_blocked_id_ix` | 74.6 ms (past the 5 s statement timeout before 0043 and JIT off) |
+| The blocked items of every visible project | the same, probed per row | 369.9 ms |
+| A plan's items; 50 items by id | `work_items_board_plan_ix`, `work_items_history_plan_id_ix`; primary keys | 0.4 ms; 0.2 ms |
+| Board rows of a project, a plan, a team, a person | the board indexes; history by the project list index of the visible projects | 12.0, 0.5, 10.3 and 9.9 ms |
+| A plan by id, by human id | primary key, `plans_history_human_id_ix` | 0.1 ms each |
+| Milestone counts of 20 milestones | `work_items_history_milestone_id_ix` | 0.1 ms (9.2 ms before it) |
+| A project, a milestone, a project's milestones | primary keys, the history's project list index | 0.1 ms each |
+| The next open milestone of 60 projects | `milestones_next_ix`, the milestones history's project list index | 7.3 ms |
+| Requests sent, received, open about a subject | the three `requests_history` indexes of 0043 | 0.3, 0.2 and 0.1 ms (3.2 to 3.6 ms before them) |
+| A plan's runs, steps, decisions and approvals | `progress_runs_history_plan_id_ix`, the run steps history's run list index, `decisions_history_run_id_ix`, `approvals_history_target_id_ix` | 0.1 + 0.3 + 0.1 + 0.4 ms |
 
 ## Transactions per command
 
@@ -2846,6 +2930,9 @@ journal heads (ascending chain id), the live lock last. Two rules make that orde
   could commit side by side and leave the claims parked until the next start.
 - **Scope locks sorted by key, always.** With two scopes per request, 1,000 requests from 20 clients deadlocked 593
   times when each took its scopes in the order the request named them, and never when sorted.
+- **A board's key before its rows.** `putBoardLimits` and a move under a board's limits (`BoardLocks.lock`) take
+  `hashtextextended('baton:board:' || org_id || ':' || scope_id, 0)` before they read or write the board's
+  `board_wip_limits` rows, so a replace and a move that checks the limits serialize on one key.
 
 **Decision time.** `now()` is the time the transaction started, before any lock wait. Lease decisions and the times
 they store (`granted_at`, `hold_until`, `lease_end`, `ended_at`, `live(…)`) use one decision time per transaction,
@@ -2907,6 +2994,7 @@ notification, keeps its last seen id per organization, and the 1-second poll tha
 | `active_intervals` | Same as the journal | Daily, through `active_intervals_age_ix` |
 | `device_authorizations` | 1 day after expiry | Hourly |
 | `console_login_attempts` | 10 minutes | Hourly, through `console_login_attempts_age_ix` |
+| `console_pending_sign_ins` | 5 minutes, single use; the provider's email goes with its row | With the attempts, through `console_pending_sign_ins_age_ix` |
 | `person_confirmations` | 1 day after expiry (their summaries are erasable texts) | Hourly, through `person_confirmations_age_ix` |
 | `runner_token_uses` | Until `used_until` | Hourly, through `runner_token_uses_age_ix` |
 | `data_requests` export artifacts | Until downloaded, at most 24 hours after completion (D55) | The download deletes it; the sweeper deletes the rest and journals `data_request.expired` |
@@ -2963,6 +3051,17 @@ ADR 0016.
   autocommit block), migrate (backfill in batches as a separate data migration revision), contract (drop the old
   column or constraint once no running version reads it). A revision is never edited after it was applied anywhere.
 - Each revision's docstring names its phase (expand, migrate or contract) and the release that may contract it.
+- **One transaction per revision, constraints validated after it (D176).** Every check and foreign key added to a
+  table that holds rows is added `NOT VALID` and validated after the revision's commit (`baton_ddl.ValidatedLater`,
+  which `env.py` runs under `SHARE UPDATE EXCLUSIVE` while writes go on); a test asserts that no constraint is left
+  `NOT VALID` after an upgrade. A check that changes is dropped and added again `NOT VALID` in one transaction, so
+  the rule never lapses (0042, 0044). The backfill of plans and teams (0035) runs as a procedure that commits every
+  1,000 rows outside its revision's transaction; its final check (`baton_ddl.PLANS_AND_TEAMS_BACKFILL`) covers the
+  rows whose version began 30 seconds or more before it started, and rows the previous version writes while it runs
+  are the contract revision's to fill (D212): the next release's contract revision runs it again before
+  `plans_owner_ck`, `projects_archive_ck` and the drops of `watchers` and `projects.milestone`. Data revision 0038
+  marks the document, part and dataset claims written before 0025 advisory under the backfill flag, and 0039
+  validates `claims_enforcement_ck` after its commit.
 - **Data migrations run once per organization.** RLS is forced for `baton_owner` too, so a backfill without
   `baton.org_id` changes nothing and reports success: on PostgreSQL 17, `UPDATE members SET …` as the owner answered
   `UPDATE 0`. Each data revision loops over `baton_organizations()`, sets the organization with `set_config(…,
@@ -2999,6 +3098,25 @@ ADR 0016.
   from the secret manager.
 
 ## Changelog
+
+### 2026-12-22: measured plans, the schema of this release's last revisions, the inbox's order
+
+From the Database engineer's measurements and revisions 0036 to 0044:
+
+- **Added:** the measured times of the hot queries on the NFR-6 and board data sets, new rows for the team view, the
+  claims map, a claim queue as of a moment, the journal list and a board page's runs and marks, and a table of the
+  `as_of` reads on the history data set.
+- **Added:** `journal_entries_time_ix` and `progress_runs_item_ix` (0040), `claims_history_scope_ix` (0037) and the
+  nine history indexes of 0043; `as_of` units plan without JIT and probe their existence filters per row
+  (`OFFSET 0`).
+- **Added:** `console_pending_sign_ins`, with the provider's verified email (0033, 0041, D181, D208);
+  `invitations.team_role` allows `viewer` (0042, ADR 0048).
+- **Changed:** `plan_revisions_reason_ck` lets version 1 have no reason, since `createPlan` takes it as optional
+  (0044, D233).
+- **Added:** the board key in the lock order and the limits version rule (D195); D176's rules for revisions and
+  the backfill's final check (D212) in [Migrations](#migrations).
+- **Added:** `inbox_items.waiting_since` and `ends_at` and `inbox_items_order_ix` for `listInbox`'s order (D196);
+  needs a new revision.
 
 ### 2026-12-22: viewers, a grant's reason, synced folders' library keys
 

@@ -88,6 +88,13 @@ The Backend engineer added `Via.HANDOFF` to the assignment rule for the responsi
    the `handoff` it came from; `project.grant_set` and `project.grant_removed` gain role `viewer`, `previous_role` and
    `handoff`; `team.*` gain role `viewer`.
 
+> **Amended 2026-12-22 (the Security engineer's contract change 13).** A viewer is never accountable either: the
+> assignment rule answers 422 `validation` naming the person when an item's or a step's accountable, a plan's
+> default accountable or a distribution would be a viewer of the project, exactly as for the responsible. "The
+> session carries the member's role" (Threats, `startSession`) means the session carries the member, and every
+> operation from it reads the member's current role in the project: the role is never stored in the session or its
+> token, so a grant lowered to viewer, or a viewer made a contributor, takes effect at the session's next call.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../architecture/diagrams/project-roles-dark.svg">
   <img src="../architecture/diagrams/project-roles-light.svg" alt="A member's role in a project is the highest that the owning team, their project grant and the project's visibility give; a viewer only reads. Revoking a grant, or lowering it to viewer, leaves a member who can no longer work in the project, so their open work moves as one handoff to the person named in work_to." width="100%">

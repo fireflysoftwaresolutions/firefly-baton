@@ -256,7 +256,7 @@ wire paths; `pattern` values are patterns as written. The **emitted by** column 
 | Type | Subject | Payload | Emitted by |
 | --- | --- | --- | --- |
 | `project.registered` | project | `key: str`, `team: uuid`, `visibility: str` | `createProject` |
-| `project.changed` | project | `changed: [str]`, plus the new and previous values of `status`, `priority`, `milestone`, `due_date`, `tags`, `stack`, `commands`, `default_branch`, `team`, `visibility`, `time_zone`, `default_item_type`, `open_to_take_default` that changed (`previous: {…}`, R58.2), `handoff?: uuid` (a change of team: the handoff of orphaned work, R58.3) | `updateProject` |
+| `project.changed` | project | `changed: [str]`, plus the new and previous values of `status`, `priority`, `milestone`, `due_date`, `tags`, `stack`, `commands`, `default_branch`, `team`, `visibility`, `time_zone`, `default_item_type`, `open_to_take_default` that changed (`previous: {…}`, R58.2), `handoffs?: [uuid]` (a change of team: every handoff of orphaned work it created, one per person who leaves, in member id order, R58.3, D242), `handoff?: uuid` (deprecated: set, as before, only when the change created exactly one) | `updateProject` |
 | `project.archived`, `project.unarchived` | project | `from_status?: str` (archived: the status it had; unarchived: the status it returns to), `withdrawn_requests?: int`, `withdrawn_handoffs?: int` (the reason in `texts`) | `archiveProject`, `unarchiveProject` |
 | `milestone.created`, `milestone.changed` | milestone | `name: str`, `due_date?: date`, `changed?: [str]` (the description in `texts`) | `createMilestone`, `updateMilestone`, `updateProject` (a deprecated `milestone` name), the devkit importer |
 | `milestone.transitioned` | milestone | `event: close\|cancel\|reopen`, `from: str`, `to: str`, `open_items: int` (the reason in `texts`) | `transitionMilestone` |
@@ -491,6 +491,12 @@ readable. Consumers ignore unknown fields and unknown types. Canonical content o
 so old hashes stay valid forever.
 
 ## Changelog
+
+### 2026-12-22: contract gaps, seventh pass
+
+- **Added:** `project.changed.handoffs`, every handoff a change of team created, since a team move hands over the
+  work of each person who leaves (the Senior engineer, D242); `handoff` stays for the one-handoff case and is
+  deprecated. Readers take `handoffs` when present.
 
 ### 2026-12-22: contract gaps, sixth pass
 

@@ -2142,6 +2142,97 @@
    }
   },
   {
+   "name": "baton_plan_new",
+   "title": "Save a new plan",
+   "description": "Saves a new plan as a draft, version 1: a plan, spec, spike, bugfix, decision record (adr) or document, owned by you or your person.",
+   "annotations": {
+    "title": "Save a new plan",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "plan",
+       "spec",
+       "spike",
+       "bugfix",
+       "adr",
+       "doc"
+      ]
+     },
+     "project": {
+      "type": "string",
+      "pattern": "^prj_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "prj_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "initiative": {
+      "type": "string",
+      "pattern": "^ini_[0-9a-hjkmnp-tv-z]{26}$",
+      "examples": [
+       "ini_01jfb0q4z6x8n2m4k6h8g0f2d4"
+      ]
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "body": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 200000,
+      "description": "The plan's text (Markdown); requirement anchors such as R4.3 or AC-12 are parsed from it, except for kind doc"
+     },
+     "path_hint": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "Where a copy of the plan lives in its source, if anywhere (a source-relative path)"
+     },
+     "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+     },
+     "idempotency_key": {
+      "$ref": "#/$defs/IdempotencyKey"
+     }
+    },
+    "required": [
+     "kind",
+     "title",
+     "body"
+    ],
+    "additionalProperties": false
+   },
+   "outputSchema": {
+    "type": "object",
+    "$ref": "#/$defs/Plan"
+   },
+   "x-baton": {
+    "rest_operations": [
+     "createPlan"
+    ],
+    "requirements": [
+     "R26"
+    ],
+    "scopes": [
+     "plans"
+    ],
+    "budget": {
+     "text_chars": 6000
+    }
+   }
+  },
+  {
    "name": "baton_lessons_recall",
    "title": "Recall lessons",
    "description": "Lessons whose anchors match the documents or files you touch, commands you run, errors you hit or your kind of work; each recall is recorded (OQ-25).",
@@ -5023,6 +5114,42 @@
     "resource_key": {
      "type": "string"
     },
+    "source": {
+     "type": [
+      "object",
+      "null"
+     ],
+     "description": "The source the claimed resource belongs to, as BoardCard.source: a path claim's git or folder source, a document or part claim's documents source (or the folder that syncs its library, D75), a dataset claim's dataset source; null for named, item and activity claims and for a document no source of the project binds",
+     "properties": {
+      "id": {
+       "type": "string",
+       "pattern": "^src_[0-9a-hjkmnp-tv-z]{26}$",
+       "examples": [
+        "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+       ]
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "git",
+        "documents",
+        "folder",
+        "dataset",
+        "corpus",
+        "uri"
+       ]
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "kind",
+      "name"
+     ],
+     "additionalProperties": false
+    },
     "mode": {
      "type": "string",
      "enum": [
@@ -6089,6 +6216,22 @@
      "type": "string",
      "format": "date-time"
     },
+    "waiting_since": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "Since when someone waits on the reader for it: the earliest waiter queued behind a claim the reader holds (contention), or a handoff request on the reader's claims (request of kind handoff); null for every other item and once the item is done (D196)"
+    },
+    "ends_at": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "format": "date-time",
+     "description": "When it is due or ends on its own: the due time of an approval, request or decision, the end of the reader's lock (lock_expiring), a handoff's expiry; null when nothing ends and once the item is done (D196)"
+    },
     "taken_by": {
      "anyOf": [
       {
@@ -6212,8 +6355,16 @@
      "maxLength": 20000
     }
    },
-   "additionalProperties": false,
-   "description": "Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox. Done-when criteria are separate."
+   "propertyNames": {
+    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+   },
+   "additionalProperties": {
+    "type": "string",
+    "minLength": 0,
+    "maxLength": 20000
+   },
+   "maxProperties": 12,
+   "description": "Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox; and every section the item's template version names (ItemType.sections), such as research's sources_to_use. A name the template does not list answers 422 validation naming it. Done-when criteria are separate."
   },
   "ItemLink": {
    "type": "object",

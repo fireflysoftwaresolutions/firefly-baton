@@ -75,6 +75,7 @@ map one to one: R11.1's `status`, `check`, `claim`, `renew`, `release`, `handoff
 | `baton_step_approve` | no | yes | `answerRequest` (a step approval request) | Approves or rejects a run step against `evidence` (checks, or the step's results when it requires no check, D124); destructive so the host confirms it, since an injected chat agent could call it by itself; counts as the approver's own answer only from their chat or Cowork session, a coding session answers `session-not-eligible` (D115, D122, ADR 0043) |
 | `baton_inbox` | yes | no | `listInbox` | — |
 | `baton_plans`, `baton_plan_get` | yes | no | `listPlans`, `getPlan` | `baton_plan_get` returns plan bodies, which are content: through connectors only while that surface is on (D44) |
+| `baton_plan_new` | no | no | `createPlan` | Saves a new draft (version 1) owned by the caller, or by the agent's person (R26.8); it names no other owner, so it needs no person; a viewer's call answers `forbidden`; like every tool it answers `surface-disabled` while the connector's surface family is off (D31, D44, D241). Revising stays in the console and the CLI |
 | `baton_lessons_recall` | yes | no | `recallLessons` | Records the recall fact (OQ-25); changes no work state; another member's lesson only when shared (D47) |
 | `baton_lesson_record` | no | no | `createLesson`, `recurLesson` | — |
 | `baton_status_post` | no | no | `postStatusBlock` | — |
@@ -113,7 +114,7 @@ tool's text budget is in `x-baton.budget.text_chars` (ADR 0038). The server inli
 in output schemas it leaves out their `description` and `examples` (about a third of `tools/list`), in input schemas
 it keeps them, since models read those. `ResourceRef` takes the kinds `doc_part` and
 `dataset`, so a chat agent claims a section, a slide, a sheet range or a dataset partition with `baton_claim`
-(R46.3); their answers say `enforcement: advisory`. 57 tools in all; the descriptions stay short so models pick well
+(R46.3); their answers say `enforcement: advisory`. 58 tools in all; the descriptions stay short so models pick well
 (research note, recommendation 8).
 
 Every tool also has a `title` and `openWorldHint: false` (R11.8). Claude asks for confirmation on destructive tools;
@@ -165,16 +166,17 @@ host, with the same scopes and checks, so a profile only shortens the list (D173
   `baton_who`), the boards (`baton_board`, `baton_work_board`), the inbox and its answers (`baton_inbox`,
   `baton_answer`, `baton_step_approve`), handoffs (`baton_handoff`, `baton_handoff_respond`,
   `baton_request_handoff`), claim and release (`baton_claim`, `baton_release`), take and answer (`baton_take`,
-  `baton_take_answer`), findings and citations (`baton_finding_record`, `baton_citation_check`), and search
-  (`baton_search`, `search`, `fetch`): 20 of the 57 tools, in this contract's order.
+  `baton_take_answer`), a new plan (`baton_plan_new`, so a person who works only in chat can save the plan an empty
+  Plans page asks for, D241), findings and citations (`baton_finding_record`, `baton_citation_check`), and search
+  (`baton_search`, `search`, `fetch`): 21 of the 58 tools, in this contract's order.
 - **Agent hosts** (Claude Code, Codex, IDEs, SDKs, and any client baton does not know) get every tool.
 - **Every tool on a chat host:** a connector at `/mcp/all` (`https://baton.example/mcp/all`) lists every tool
   (D209); its protected resource metadata is in [mcp-auth.md](mcp-auth.md). The console's connector panel can offer
   that URL.
 
-What each profile costs the model (names, descriptions and input schemas as listed): the core set 33,226
-characters, every tool 97,903 (34%), about 8,000 to 11,000 tokens instead of 24,000 to 33,000 on every turn of a
-chat. Output schemas are not counted: hosts use them to validate.
+What each profile costs the model (names, descriptions and input schemas as listed): the core set about 34,500
+characters, every tool about 99,800 (35%), about 8,500 to 11,500 tokens instead of 25,000 to 33,000 on every turn of
+a chat. Output schemas are not counted: hosts use them to validate.
 
 ## Resources
 
@@ -216,6 +218,15 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-22: plans from chat, a claim's source, the inbox's order
+
+- **Added:** `baton_plan_new` over `createPlan`, in the chat core set (21 of 58 tools), so a person who works only
+  in chat can save a plan (D241).
+- **Added:** `$defs` follow openapi.yaml: `Claim.source` (`id`, `kind`, `name`, as `BoardCard.source`), so a text
+  part can name a lapsing claim's source; `InboxItem.waiting_since` and `ends_at`, and `baton_inbox` answers in
+  `listInbox`'s new order (D196); `ItemDescription` takes the section names of the item's template, such as
+  `sources_to_use`.
 
 ### 2026-12-22: tool profiles and the full set
 

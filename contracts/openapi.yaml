@@ -9113,6 +9113,9 @@ paths:
       operationId: listInbox
       tags: [inbox]
       summary: The caller's inbox, open items first
+      description: 'In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest
+        waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id
+        breaks every tie. Items without waiting_since or ends_at sort after those that have one.'
       parameters:
       - name: done
         in: query
@@ -9150,6 +9153,8 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/Unavailable'}
       x-baton-sort:
+      - {key: waiting_since, order: asc, nulls: last}
+      - {key: ends_at, order: asc, nulls: last}
       - {key: created_at, order: desc}
       - {key: id, order: asc}
       x-baton-authorization:
@@ -13756,6 +13761,23 @@ components:
           examples: [clm_01jfb0q4z6x8n2m4k6h8g0f2d4]
         resource: {$ref: '#/components/schemas/ResourceRef'}
         resource_key: {type: string}
+        source:
+          type: [object, 'null']
+          description: 'The source the claimed resource belongs to, as BoardCard.source: a path claim''s git or folder
+            source, a document or part claim''s documents source (or the folder that syncs its library, D75), a dataset
+            claim''s dataset source; null for named, item and activity claims and for a document no source of the
+            project binds'
+          properties:
+            id:
+              type: string
+              pattern: ^src_[0-9a-hjkmnp-tv-z]{26}$
+              examples: [src_01jfb0q4z6x8n2m4k6h8g0f2d4]
+            kind:
+              type: string
+              enum: [git, documents, folder, dataset, corpus, uri]
+            name: {type: string}
+          required: [id, kind, name]
+          additionalProperties: false
         mode:
           type: string
           enum: [exclusive, shared, intent]
@@ -15504,8 +15526,10 @@ components:
             properties:
               file:
                 type: string
-                pattern: ^audit/[^/]{1,200}/[0-9]{4}-[0-9]{2}\.jsonl$
-                description: 'The audit file: audit/<user>@<machine>/YYYY-MM.jsonl'
+                pattern: ^audit/[^/]{1,200}/([0-9]{4}-[0-9]{2}\.jsonl|[0-9]{4}-[0-9]{2}/[0-9]{4}-[0-9]{2}-[0-9]{2}(\.jsonl|\.held\.json))$
+                description: 'The audit file: a month file audit/<user>@<machine>/YYYY-MM.jsonl, a day file
+                  audit/<user>@<machine>/YYYY-MM/YYYY-MM-DD.jsonl, or a held day
+                  audit/<user>@<machine>/YYYY-MM/YYYY-MM-DD.held.json (first_bad_line 0) (D220)'
               first_bad_line: {type: integer, minimum: 0, description: 'The first line that fails, 1-based; 0 when the
                   file cannot be read'}
               kind:
@@ -15515,9 +15539,10 @@ components:
                   unreadable: the file or a held day cannot be read (first_bad_line 0)'
             required: [file, first_bad_line, kind]
             additionalProperties: false
-          description: The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the
-            report repeats them, and a batch with an audit record of that file at or after its first bad line answers
-            409 import-chain-broken
+          description: 'The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the
+            report repeats them. One machine''s month is one chain across its files, in the files'' string order (the
+            month file, then its days); a batch with an audit record past a break answers 409 import-chain-broken: a
+            record of that file at or after its first bad line, or of a later file of the same chain (D220)'
       required: [source_system, source_ref, dry_run]
       additionalProperties: false
     ImportPage:
@@ -15627,6 +15652,18 @@ components:
           additionalProperties: false
         summary: {type: string}
         created_at: {type: string, format: date-time}
+        waiting_since:
+          type: [string, 'null']
+          format: date-time
+          description: 'Since when someone waits on the reader for it: the earliest waiter queued behind a claim the
+            reader holds (contention), or a handoff request on the reader''s claims (request of kind handoff); null
+            for every other item and once the item is done (D196)'
+        ends_at:
+          type: [string, 'null']
+          format: date-time
+          description: 'When it is due or ends on its own: the due time of an approval, request or decision, the end of
+            the reader''s lock (lock_expiring), a handoff''s expiry; null when nothing ends and once the item is done
+            (D196)'
         taken_by:
           anyOf:
           - {$ref: '#/components/schemas/MemberRef'}
@@ -15879,9 +15916,13 @@ components:
         environment: {type: string, minLength: 0, maxLength: 20000}
         question: {type: string, minLength: 0, maxLength: 20000}
         timebox: {type: string, minLength: 0, maxLength: 20000}
-      additionalProperties: false
+      propertyNames: {pattern: '^[a-z][a-z0-9_]{0,39}$'}
+      additionalProperties: {type: string, minLength: 0, maxLength: 20000}
+      maxProperties: 12
       description: 'Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual,
-        environment; spike question, timebox. Done-when criteria are separate.'
+        environment; spike question, timebox; and every section the item''s template version names (ItemType.sections),
+        such as research''s sources_to_use. A name the template does not list answers 422 validation naming it.
+        Done-when criteria are separate.'
     ItemFieldDefinition:
       type: object
       properties:
@@ -15991,6 +16032,11 @@ components:
         result_kinds:
           type: array
           items: {type: string}
+        done_when:
+          type: array
+          maxItems: 20
+          items: {type: string, minLength: 1, maxLength: 2000}
+          description: The template's default done-when criteria, in its order, which a new item of this type starts with
         procedure: {$ref: '#/components/schemas/SchemaRef'}
         version: {type: integer, minimum: 1}
       required: [key, name, prefix, built_in, hidden, template, fields, sections, required_checks, required_approvals,
@@ -17273,6 +17319,16 @@ components:
         decided_at:
           type: [string, 'null']
           format: date-time
+        used_at:
+          type: [string, 'null']
+          format: date-time
+          description: When the retried request used it; null until state is used
+        other_pending:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: 'The member''s other pending, unexpired confirmations at read time, from any device, this one
+            not counted; the page says when others wait (ADR 0047)'
       required: [id, state, operation, summary, device, created_at, expires_at, decided_at]
       additionalProperties: false
       description: A person-only write the device CLI asked for, waiting for its person (ADR 0047); only its member

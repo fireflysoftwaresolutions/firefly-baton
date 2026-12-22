@@ -9,7 +9,7 @@ the MCP middleware.
 
 | Role | Who |
 | --- | --- |
-| Protected resource | baton's MCP endpoint, canonical URI `https://<baton host>/mcp` (the `resource`) |
+| Protected resource | baton's MCP endpoint, canonical URI `https://<baton host>/mcp` (the `resource`), and the full tool set for chat hosts, `https://<baton host>/mcp/all` (D209) |
 | Authorization server | The organization's Keycloak realm (26.8.2 or later), `https://<keycloak>/realms/<realm>` |
 | Clients | claude.ai and Claude Desktop connectors, the ChatGPT app, Claude Code, Codex, VS Code; API callers with baton tokens |
 
@@ -47,6 +47,12 @@ under the realm).
 | Valid token without the scope a tool needs | `403` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="baton.claims", resource_metadata="…"` |
 | Surface family switched off for the organization (D31) | a tool error with problem `surface-disabled` naming the surface and the organization (403 at the HTTP level for initialize and discovery calls) |
 
+At `/mcp/all` every challenge names that resource's own document,
+`https://baton.example.org/.well-known/oauth-protected-resource/mcp/all`, so a client derives the right resource from
+the connector URL it was given. A token obtained for either resource works at both: baton accepts an `aud` that holds
+either URI (Token validation below), and the `baton-mcp` audience mapper sets `/mcp`, so a connector added at
+`/mcp/all` needs no other realm setting. Which tools each path lists is [mcp.md](mcp.md#tool-profiles).
+
 pyfly's transport emits a bare `Bearer` challenge; baton's middleware in front of it produces the challenges above
 (D20) until pyfly adds the parameters.
 
@@ -56,7 +62,7 @@ pyfly's transport emits a bare `Bearer` challenge; baton's middleware in front o
 | --- | --- | --- |
 | `baton.read` | `read` | every read-only tool |
 | `baton.claims` | `claims` | `baton_session`, `baton_claim`, `baton_renew`, `baton_release`, `baton_session_end` |
-| `baton.work` | `work`, `plans` | `baton_task_*`, `baton_status_post`, `baton_lesson_record`, `baton_playbook_start`, `baton_step`, `baton_corpus_add`, `baton_agent_set` |
+| `baton.work` | `work`, `plans` | `baton_task_*`, `baton_plan_new`, `baton_status_post`, `baton_lesson_record`, `baton_playbook_start`, `baton_step`, `baton_corpus_add`, `baton_agent_set` |
 | `baton.ledger` | `ledger` | `baton_activity_*`, `baton_result_*`, `baton_finding_record`, `baton_citation_check` |
 | `baton.handoffs` | `handoffs` | `baton_handoff`, `baton_handoff_respond` |
 | `baton.inbox` | `inbox` | `baton_ask`, `baton_answer`, `baton_step_approve`, `baton_request_handoff` |
@@ -108,6 +114,18 @@ reaches only `/mcp` and the scopes the person consented to, never `admin`, and r
 ends it within 5 seconds. The risk is accepted in
 [ADR 0043](../docs/adr/0043-approvals-from-a-chat-maintainer-writes-and-view-marks.md) and the
 [threat model](../docs/security/threat-model.md#accepted-residual-risks).
+
+**The vendor path (the Security engineer's re-check, finding 3).** baton tells a chat host from a coding host by the
+credential and the client's name: an OAuth grant to a chat connector, or a client that calls itself claude.ai,
+Claude or ChatGPT, is a chat host. A chat host lists the core set, and its calls count as the person's own for the
+three destructive tools of ADR 0044 and `baton_step_approve`, because the chat host asks the person first. A coding
+host that uses the signed-in Claude account's connectors (Claude Code, which can load the connectors of the
+account it signs in with) asks no person before such a call, so it must never reach baton with the chat connector's
+grant and a chat client name. Whether the vendor's path keeps them apart cannot be tested without real accounts: the
+developer runs the vendor path check (the section of that name, anchor `vendor-path-check`, in the
+[connector release check](../docs/security/connector-release-check.md), which the Security engineer writes) on their
+own Claude account before the release, and its result is recorded there. A coding host that reaches baton with its own
+client name, or through the plugins' header helper, is an agent host and changes nothing here.
 
 ## Connector header tokens (D45, TM-15)
 
@@ -203,6 +221,15 @@ pre-registered clients for each host above), refresh rotation. Until then it ser
 - Release check: the real-surface spike above.
 
 ## Changelog
+
+### 2026-12-22: the full tool set's resource, the vendor path
+
+- **Added:** `/mcp/all` is a second protected resource with its own metadata document; its challenges name that
+  document, and a token for either resource works at both (D209).
+- **Added:** `baton_plan_new` under `baton.work` (D241).
+- **Added:** the vendor path rule: a coding host that uses the signed-in Claude account's connectors must never reach
+  baton with the chat connector's grant and a chat client name; the developer runs the check on real accounts before
+  the release (the Security engineer's contract change 14).
 
 ### 2026-12-21: device tokens and Claude Desktop
 

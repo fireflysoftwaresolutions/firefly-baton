@@ -3369,7 +3369,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's inbox, open items first */
+        /**
+         * The caller's inbox, open items first
+         * @description In the order of x-baton-sort (D196): first who waits on the reader now (waiting_since, the longest waiting first), then what ends first (ends_at, the earliest first), then every other item newest first; the id breaks every tie. Items without waiting_since or ends_at sort after those that have one.
+         */
         get: operations["listInbox"];
         put?: never;
         post?: never;
@@ -5122,6 +5125,14 @@ export interface components {
             id: string;
             resource: components["schemas"]["ResourceRef"];
             resource_key: string;
+            /** @description The source the claimed resource belongs to, as BoardCard.source: a path claim's git or folder source, a document or part claim's documents source (or the folder that syncs its library, D75), a dataset claim's dataset source; null for named, item and activity claims and for a document no source of the project binds */
+            source?: {
+                /** @example src_01jfb0q4z6x8n2m4k6h8g0f2d4 */
+                id: string;
+                /** @enum {string} */
+                kind: "git" | "documents" | "folder" | "dataset" | "corpus" | "uri";
+                name: string;
+            } | null;
             /** @enum {string} */
             mode: "exclusive" | "shared" | "intent";
             /** @enum {string} */
@@ -6092,9 +6103,9 @@ export interface components {
             dry_run: boolean;
             /** @description 'user@machine' → {member, device_name}; unmapped become placeholders (R32.3) */
             identity_map?: Record<string, never>;
-            /** @description The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the report repeats them, and a batch with an audit record of that file at or after its first bad line answers 409 import-chain-broken */
+            /** @description The first break of each audit chain the importer verified (ADR 0015 decision 5, ADR 0047); the report repeats them. One machine's month is one chain across its files, in the files' string order (the month file, then its days); a batch with an audit record past a break answers 409 import-chain-broken: a record of that file at or after its first bad line, or of a later file of the same chain (D220) */
             chain_breaks?: {
-                /** @description The audit file: audit/<user>@<machine>/YYYY-MM.jsonl */
+                /** @description The audit file: a month file audit/<user>@<machine>/YYYY-MM.jsonl, a day file audit/<user>@<machine>/YYYY-MM/YYYY-MM-DD.jsonl, or a held day audit/<user>@<machine>/YYYY-MM/YYYY-MM-DD.held.json (first_bad_line 0) (D220) */
                 file: string;
                 /** @description The first line that fails, 1-based; 0 when the file cannot be read */
                 first_bad_line: number;
@@ -6164,6 +6175,16 @@ export interface components {
             summary: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description Since when someone waits on the reader for it: the earliest waiter queued behind a claim the reader holds (contention), or a handoff request on the reader's claims (request of kind handoff); null for every other item and once the item is done (D196)
+             */
+            waiting_since?: string | null;
+            /**
+             * Format: date-time
+             * @description When it is due or ends on its own: the due time of an approval, request or decision, the end of the reader's lock (lock_expiring), a handoff's expiry; null when nothing ends and once the item is done (D196)
+             */
+            ends_at?: string | null;
             taken_by?: components["schemas"]["MemberRef"] | null;
             /** Format: date-time */
             done_at?: string | null;
@@ -6293,7 +6314,7 @@ export interface components {
             reason: string;
             base_version?: number;
         };
-        /** @description Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox. Done-when criteria are separate. */
+        /** @description Sections by type (R23.1): task context; feature why, scope, out_of_scope; bug symptom, steps, expected_actual, environment; spike question, timebox; and every section the item's template version names (ItemType.sections), such as research's sources_to_use. A name the template does not list answers 422 validation naming it. Done-when criteria are separate. */
         ItemDescription: {
             context?: string;
             why?: string;
@@ -6305,6 +6326,8 @@ export interface components {
             environment?: string;
             question?: string;
             timebox?: string;
+        } & {
+            [key: string]: string;
         };
         ItemFieldDefinition: {
             name: string;
@@ -6369,6 +6392,8 @@ export interface components {
                 role: "requester" | "contributor" | "maintainer" | "lead";
             }[];
             result_kinds: string[];
+            /** @description The template's default done-when criteria, in its order, which a new item of this type starts with */
+            done_when?: string[];
             procedure: components["schemas"]["SchemaRef"];
             version: number;
         };
@@ -7111,6 +7136,13 @@ export interface components {
             expires_at: string;
             /** Format: date-time */
             decided_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the retried request used it; null until state is used
+             */
+            used_at?: string | null;
+            /** @description The member's other pending, unexpired confirmations at read time, from any device, this one not counted; the page says when others wait (ADR 0047) */
+            other_pending?: number;
         };
         Plan: {
             /** @description One member for kinds plan, spec, spike and bugfix (R26.8); null for adr and doc */
