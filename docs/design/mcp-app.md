@@ -226,7 +226,7 @@ next handoff's Accept button, or on the section heading when the section emptied
 The board appears only after a member has added baton's connector to their own Claude account (R40), so the states
 before that live elsewhere, in this order:
 
-1. **The console's Devices page** has the **Connect Claude** panel ([console.md](console.md#devices-tokens-and-connectors)):
+1. **The console's Devices page** has the **Connect Claude** panel ([console.md](console.md#my-agents-and-the-organizations-agents-and-devices)):
    **In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector.** (the menu path of
    Claude's help page as verified for v1, ADR 0023; the release check, R38.16, records whether the phone app can add
    one), the name and the MCP URL to copy, **Select Connect and sign in with your Acme account.**, and step 4, **In a

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work · EU fee launch · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="work">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|By person"></span><span data-state-label="empty|No work yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- Project, Work. The question: what has to be done, who is responsible for each part, and what is in the way?
+       Work is the one home of responsibility: the board by person, the list, plans and milestones are its views,
+       and Give to… is the one way to change who does a card or a step. -->
+  <header class="page-head">
+    <div class="titles">
+      <nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <h1>Work</h1>
+      <p class="context" data-state="full" data-count="board"></p>
+      <p class="context" data-state="empty">EU fee launch has no work items yet</p>
+      <p class="context" data-state="loading" role="status">Loading the work of EU fee launch…</p>
+      <p class="context" data-state="error">The work of EU fee launch could not load</p>
+    </div>
+    <div class="page-actions">
+      <span data-time-control></span>
+      <button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="btn-text">Group: Person</span></button>
+      <button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg><span class="btn-text">Filter</span></button>
+      <button class="btn primary" type="button" data-state="full empty">Add work item</button>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Views of the work">
+    <a href="work.html" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-square-kanban"/></svg>Board</a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>List</a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-file-text"/></svg>Plans<span class="count">3</span></a><a href="#"><svg class="i" aria-hidden="true"><use href="#i-milestone"/></svg>Milestones<span class="count">2</span></a>
+  </nav>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the work of EU fee launch</b><span>Nothing changed. Your agents keep working, and Live still shows who works where.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <section class="region" aria-labelledby="board-t" data-state="full">
+    <h2 class="vh" id="board-t">Work board, by person</h2>
+    <p class="toolbar-note muted">Backlog and Canceled are hidden: 1 item in the backlog. <button class="btn quiet" type="button">Show columns</button></p>
+    <div class="wb" id="wb" style="--wb-cols:repeat(5,minmax(12rem,1fr))"></div>
+  </section>
+
+  <section class="region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <div class="wb" style="--wb-cols:repeat(5,minmax(12rem,1fr))"><div class="wb-heads"><div class="wb-head"><h3>Ready</h3></div><div class="wb-head"><h3>In progress</h3></div><div class="wb-head"><h3>Blocked</h3></div><div class="wb-head"><h3>In review</h3></div><div class="wb-head"><h3>Done</h3></div></div></div>
+  </section>
+
+  <section class="empty" data-state="empty">
+    <h2>No work in EU fee launch yet</h2>
+    <p>Add the first piece of work, such as a section of a report, a dataset to check or a question to research, and give it to someone.</p>
+  </section>
+</main>
+</div>
+
+<dialog id="dlg-give" aria-labelledby="gv-t">
+  <form class="dlg" method="dialog">
+    <h1 id="gv-t">Give Fee cap tests for DE and NL to Cara Lind?</h1>
+    <ul class="consequences"><li>Raj Mehta is told, with your reason, when he is back on Jan 6.</li><li>Cara Lind finds it in her inbox. She has 2 of 4 open, 3 after this.</li></ul>
+    <label class="field">Why, shown to Raj and Cara<textarea>Raj is away until Jan 6 and the tests are due Jan 12.</textarea></label>
+    <div class="actions"><button class="btn" value="cancel">Keep it with Raj</button><button class="btn primary" value="go" data-toast="Given to Cara Lind. Raj is told when he is back.">Give it to Cara</button></div>
+  </form>
+</dialog>
+
+<script src="../fixture-work.js"></script>
+<script>
+// The work board of EU fee launch by person, from the shared fixture; every card has Give to… (prototype only).
+(() => {
+  const W = window.WORK, P = W.people;
+  const cols = W.columns.filter(([k]) => k !== 'backlog');
+  const ic = n => `<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+  const chipOf = it => it.take ? `<p class="chips"><span class="chip q-open">${ic('hand')}<span>${it.take.split(' ')[0]} asks to take</span></span></p>`
+    : it.marks && it.marks[0] ? `<p class="chips"><span class="chip ${it.marks[0][0]}">${ic(it.marks[0][1])}<span>${it.marks[0][2]}</span></span></p>` : '';
+  const card = it => {
+    const [kind, k] = W.kinds[it.kind];
+    const notes = [];
+    if (it.blocked) notes.push(`<p class="note warn-text">${ic('octagon-alert')}<span>Blocked by ${it.blocked}</span></p>`);
+    if (it.steps) notes.push(`<p class="note muted">${ic('route')}<span>Step ${it.steps}</span></p>`);
+    if (it.waiting) notes.push(`<p class="note muted">${ic('hourglass')}<span>${it.waiting} waits for it</span></p>`);
+    if (it.who.person && P[it.who.person].away) notes.push(`<p class="note warn-text">${ic('plane')}<span>Away until ${P[it.who.person].away}</span></p>`);
+    const due = it.overdue ? `<span class="due warn-text">${ic('calendar-clock')}Overdue, due ${it.due}</span>` : it.due ? `<span class="due">Due ${it.due}</span>` : '';
+    const give = it.id === 'F-ii8w0fqy8nb2' ? ' data-open="dlg-give"' : '';
+    return `<article class="wcard" tabindex="0" aria-labelledby="t-${it.id}"><p class="wtitle"><button class="wlink" type="button" id="t-${it.id}">${it.title}</button></p>
+      <p class="meta">${ic(k)}<span class="trunc">${kind}, ${it.key ? `<span class="key">${it.source}</span>` : it.source}</span></p>${notes.join('')}${chipOf(it)}
+      <footer>${W.mark(it.who)}${due}</footer>
+      <div class="grab"><button class="btn quiet icon" type="button"${give} aria-label="Give ${it.title} to…" data-tip="Give to…">${ic('arrow-right-left')}</button></div></article>`;
+  };
+  const items = W.items.filter(i => i.state !== 'backlog');
+  const lanes = [['none', 'Nobody yet', '<span class="nobody" aria-hidden="true"></span>', items.filter(i => !i.who.person && !i.who.team)],
+    ['team', 'Payments team', '<span class="team-mark" aria-hidden="true">PA</span>', items.filter(i => i.who.team), 'the first to take it holds it']];
+  for (const [k, p] of Object.entries(P).sort((a, b) => a[1].name.localeCompare(b[1].name))) lanes.push([k, p.name + (p.you ? ' (you)' : ''), `<span class="avatar sm" aria-hidden="true">${p.ini}</span>`, items.filter(i => i.who.person === k), p.away ? `away until ${p.away}` : '']);
+  const heads = cols.map(([k, l, lim]) => { const n = items.filter(i => i.state === k).length; return `<div class="wb-head"><h3>${l}</h3><span class="wip${lim && n > lim ? ' over' : ''}">${lim && n > lim ? ic('triangle-alert') : ''}${lim ? `${n} of ${lim}` : n}</span></div>`; }).join('');
+  document.getElementById('wb').innerHTML = `<div class="wb-heads">${heads}</div>` + lanes.map(([k, name, m, list, note]) => {
+    const cells = cols.map(([c, l]) => `<div class="wb-col" role="group" aria-label="${l}, ${name}">${list.filter(i => i.state === c).map(card).join('')}</div>`).join('');
+    return `<div class="wb-lane"><button class="wb-lane-head" type="button" aria-expanded="true">${ic('chevron-down').replace('class="i"', 'class="i tw"')}${m}<span>${name}</span><span class="muted">${list.length} ${list.length === 1 ? 'card' : 'cards'}</span>${note ? `<span class="lane-note${/away/.test(note) ? ' warn-text' : ' muted'}">${/away/.test(note) ? ic('plane') : ''}${note}</span>` : ''}</button><div class="wb-lane-cols">${cells}</div></div>`;
+  }).join('');
+  const c = W.count();
+  for (const el of document.querySelectorAll('[data-count="board"]')) el.textContent = `${c.open} open items and ${c.done} done in EU fee launch; ${c.nobody} ${c.nobody === 1 ? 'has' : 'have'} nobody on them`;
+})();
+</script>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

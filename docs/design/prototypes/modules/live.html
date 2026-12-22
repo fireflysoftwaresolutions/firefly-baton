@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live · EU fee launch · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="live" data-asof-noun="EU fee launch">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|People now"></span><span data-state-label="parts|Parts held"></span><span data-state-label="empty|Nobody working"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- Project, Live. The question: who and which agents work in this project right now, what does each hold, and
+       who waits? People is its home; Parts is the same moment read by what is held. No Needs you cards: what waits
+       for the reader is in the Inbox; a wait shows on the row it concerns. -->
+  <header class="page-head">
+    <div class="titles">
+      <nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <h1>Live</h1>
+      <p class="context" data-state="full">4 people and 5 agent sessions in EU fee launch; Ben waits for 3 Fees by country</p>
+      <p class="context" data-state="parts">7 parts held in 4 sources; Ben waits for 3 Fees by country</p>
+      <p class="context" data-state="empty">Nobody works in EU fee launch right now</p>
+      <p class="context" data-state="loading" role="status">Loading who works in EU fee launch…</p>
+      <p class="context" data-state="error">Live could not load</p>
+    </div>
+    <div class="page-actions"><span data-time-control></span><button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-list-filter"/></svg><span class="btn-text">Filter</span></button></div>
+  </header>
+  <nav class="tabs" aria-label="Views of now">
+    <a href="live.html" data-current-in="full empty loading error"><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>People<span class="count">4</span></a><a href="live.html?state=parts" data-current-in="parts"><svg class="i" aria-hidden="true"><use href="#i-folder-tree"/></svg>Parts held<span class="count">7</span></a>
+  </nav>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load who works in EU fee launch</b><span>Agents keep their holds and keep working. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <div class="live-people" data-state="full">
+    <article class="card list live-person" aria-labelledby="p-ana">
+      <header><span class="avatar" aria-hidden="true">AR</span><div class="t"><b id="p-ana">Ana Ruiz</b><span class="meta">Payments team, research</span></div></header>
+      <div class="row-list lined">
+        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude, connector</button></span><span class="cell quiet hide-phone"><span class="trunc">EU fee benchmarks</span></span><span class="cell hide-phone"><span class="trunc">Fact check, step 6 of 8</span></span><span class="cell end"><span class="trunc">now</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">question:eu-fees-de</span></span><span class="pill m-intent"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl key">topic:interchange-caps</span></span></div></div>
+        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">AR</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Code on ana-mbp</button></span><span class="cell quiet hide-phone"><span class="trunc">Pricing share, drafts</span></span><span class="cell quiet hide-phone"><span class="trunc">No activity for 18 min, holds nothing</span></span><span class="cell end"><span class="trunc">09:24</span></span></div>
+      </div>
+    </article>
+    <article class="card list live-person" aria-labelledby="p-ben">
+      <header><span class="avatar" aria-hidden="true">BO</span><div class="t"><b id="p-ben">Ben Okafor</b><span class="meta">Payments team, data analysis</span></div></header>
+      <div class="row-list lined">
+        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">BO</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Codex on ben-xps</button></span><span class="cell quiet hide-phone"><span class="trunc">sales.orders, version 13</span></span><span class="cell hide-phone"><span class="trunc">EU fee volumes</span></span><span class="cell end"><span class="trunc">now</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">sales.orders</span></span><span class="pill m-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">3 Fees by country</span></span><span class="wait-note">Waits for you, first in line since 10:31 · <a href="inbox.html">Answer in your inbox</a></span></div></div>
+      </div>
+    </article>
+    <article class="card list live-person" aria-labelledby="p-cara">
+      <header><span class="avatar" aria-hidden="true">CL</span><div class="t"><b id="p-cara">Cara Lind</b><span class="meta">Ledger team, software</span></div></header>
+      <div class="row-list lined">
+        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">CL</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Code on the web</button></span><span class="cell quiet hide-phone"><span class="trunc key">acme/fee-engine</span></span><span class="cell hide-phone"><span class="chip s-stale"><svg class="i" aria-hidden="true"><use href="#i-circle-alert"/></svg><span>Not heard from since 10:31</span></span></span><span class="cell end"><span class="trunc">10:31</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl key">src/fees/caps/**</span></span><span class="wait-note">Lapses at 10:43 unless the session comes back</span></div></div>
+      </div>
+    </article>
+    <article class="card list live-person" aria-labelledby="p-lea">
+      <header><span class="avatar" aria-hidden="true">LP</span><div class="t"><b id="p-lea">Lea Park (you)</b><span class="meta">Payments team, writing and review</span></div></header>
+      <div class="row-list lined">
+        <div class="row-item"><span class="cell"><span class="agent-mark" aria-hidden="true"><span class="avatar sm">LP</span><svg class="badge"><use href="#i-bot"/></svg></span><button class="row-link" type="button">Claude Cowork, connector</button></span><span class="cell quiet hide-phone"><span class="trunc">EU fee report.docx</span></span><span class="cell hide-phone"><span class="trunc">3 Fees by country</span></span><span class="cell end"><span class="trunc">now</span></span>
+          <div class="holds"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">2 Market size</span></span><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">3 Fees by country</span></span></div></div>
+      </div>
+    </article>
+  </div>
+
+  <section class="card list region" aria-labelledby="src-1" data-state="parts">
+    <header><div class="t"><h2 class="title" id="src-1">Pricing</h2><p class="meta">SharePoint library; holds here are advisory</p></div></header>
+    <div class="row-list lined" style="--cols:minmax(0,2fr) minmax(0,1.4fr) 9rem">
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg><span class="row-link">EU fee report.docx, 2 Market size</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Lea Park</span></span></span><span class="cell end"><span class="trunc">09:04</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-file-type"/></svg><span class="row-link">EU fee report.docx, 3 Fees by country</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Lea Park</span></span><span class="pill m-waiting"><svg class="i" aria-hidden="true"><use href="#i-hourglass"/></svg><span class="lbl">Ben waits</span></span></span><span class="cell end"><span class="trunc">09:31</span></span></div>
+    </div>
+  </section>
+  <section class="card list region" aria-labelledby="src-2" data-state="parts">
+    <header><div class="t"><h2 class="title" id="src-2">EU fee benchmarks</h2><p class="meta">Research corpus, version 3</p></div></header>
+    <div class="row-list lined" style="--cols:minmax(0,2fr) minmax(0,1.4fr) 9rem">
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-circle-question-mark"/></svg><span class="row-link key">question:eu-fees-de</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Ana Ruiz</span></span></span><span class="cell end"><span class="trunc">09:17</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-hash"/></svg><span class="row-link key">topic:interchange-caps</span></span><span class="cell"><span class="pill m-intent"><svg class="i" aria-hidden="true"><use href="#i-pencil-line"/></svg><span class="lbl">Ana Ruiz, intent</span></span></span><span class="cell end"><span class="trunc">09:22</span></span></div>
+    </div>
+  </section>
+  <section class="card list region" aria-labelledby="src-3" data-state="parts">
+    <header><div class="t"><h2 class="title" id="src-3">acme-analytics</h2><p class="meta">BigQuery dataset</p></div></header>
+    <div class="row-list lined" style="--cols:minmax(0,2fr) minmax(0,1.4fr) 9rem">
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-sheet"/></svg><span class="row-link key">sales.orders</span></span><span class="cell"><span class="pill m-exclusive"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span class="lbl">Ben Okafor</span></span></span><span class="cell end"><span class="trunc">09:02</span></span></div>
+    </div>
+  </section>
+
+  <div class="live-people skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <article class="card list live-person"><header><span class="avatar">AR</span><div class="t"><h3>Ana Ruiz</h3><span class="meta">Payments team</span></div></header><div class="row-list lined"><div class="row-item"><span class="row-link">Claude, connector</span><span class="trunc">EU fee benchmarks</span><span class="trunc">Fact check</span><span class="trunc">now</span></div></div></article>
+    <article class="card list live-person"><header><span class="avatar">BO</span><div class="t"><h3>Ben Okafor</h3><span class="meta">Payments team</span></div></header><div class="row-list lined"><div class="row-item"><span class="row-link">Codex on ben-xps</span><span class="trunc">sales.orders</span><span class="trunc">EU fee volumes</span><span class="trunc">now</span></div></div></article>
+  </div>
+
+  <section class="empty" data-state="empty">
+    <h2>Nobody works in EU fee launch right now</h2>
+    <p>When a person or one of their agents starts on this project’s work, they show here with what they hold.</p>
+    <p><a class="btn" href="work.html">Open the work</a></p>
+  </section>
+</main>
+</div>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

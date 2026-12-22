@@ -1,0 +1,91 @@
+/* The console's module shell: the person's own area, the place block (a project or the organization) and the screen
+   anatomy every module shares. It sits on brand/tokens.css and ../proto.css and adds only what the modules need.
+   Prototype only: the console builds these parts in baton-ui. */
+
+/* The sidebar in three zones. Structure, not headings, tells them apart: the person's own links sit on the sidebar
+   itself under their name; the place they work in is one framed block whose top is its own switcher; the way to the
+   other place sits at the foot. */
+.side.mod{gap:var(--space-6)}
+.me{display:grid;gap:var(--space-1)}
+.me-who{display:flex;align-items:center;gap:var(--space-2);min-height:28px;padding:0 var(--space-3);color:var(--muted);font:var(--type-label)}
+.me-who .avatar{width:20px;height:20px;font-size:10px}
+
+.place{display:grid;gap:var(--space-1);padding:var(--space-1);border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface)}
+.place-switch{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:var(--space-3);width:100%;min-height:52px;padding:var(--space-2) var(--space-2);border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.place-switch:hover{background:var(--hover)}
+.place-switch:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+.place-switch .t{display:grid;min-width:0}
+.place-switch .name{font:var(--type-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-switch .sub{font:var(--type-caption);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.place-switch > .i{color:var(--muted)}
+.place-tile{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--radius-sm);background:var(--sunken);border:1px solid var(--border);font:var(--type-label);color:var(--text)}
+.place-tile.org{border-radius:50%}
+.place .nav-list{padding-top:var(--space-1);border-top:1px solid var(--line)}
+.place{min-width:0}
+.place .nav-list a{min-height:36px;min-width:0}
+
+.side.mod .side-foot{display:grid;gap:var(--space-1)}
+.side.mod .side-foot a{display:flex;align-items:center;gap:var(--space-3);min-height:36px;padding:0 var(--space-3);border-radius:var(--radius-sm);color:var(--text);text-decoration:none;font:var(--type-body)}
+.side.mod .side-foot a:hover{background:var(--hover)}
+.side.mod .side-foot a .i{width:20px;height:20px;color:var(--muted)}
+.side.mod .side-foot a .sub{margin-left:auto;font:var(--type-caption);color:var(--muted)}
+
+/* The place menu: projects with their team, then All projects, then the organization. */
+.place-pop{width:20rem;padding:var(--space-2)}
+.place-pop .grp{padding:var(--space-2) var(--space-3) var(--space-1);font:var(--type-label);color:var(--muted)}
+.place-pop a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;column-gap:var(--space-3);min-height:44px;padding:var(--space-1) var(--space-3);border-radius:var(--radius-sm);color:var(--text);text-decoration:none}
+.place-pop a:hover{background:var(--hover)}
+.place-pop a[aria-current="true"]{background:var(--selected)}
+.place-pop a .t{display:grid;min-width:0}
+.place-pop a b{font:var(--type-strong)}
+.place-pop a span.sub{font:var(--type-caption);color:var(--muted)}
+.place-pop hr{margin:var(--space-2) 0;border:0;border-top:1px solid var(--line)}
+
+/* Screen anatomy: the trail says the place (and the module, on an object), the title says the screen, the context
+   line says its state, and the page actions hold at most one primary. */
+.trail{display:flex;align-items:center;gap:var(--space-1);min-width:0;margin-bottom:var(--space-1);font:var(--type-label);color:var(--muted)}
+.trail a{color:inherit;text-decoration:none}
+.trail a:hover{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.trail .i{width:14px;height:14px}
+.trail ol{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1);margin:0;padding:0;list-style:none}
+.trail ol > li + li::before{content:"›" / "";margin-inline-end:var(--space-1);color:var(--muted)}
+.trail a{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.trail a:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:var(--radius-xs)}
+.idline{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);font:var(--type-body);color:var(--muted)}
+
+/* The overview's three answers side by side, then the note. */
+.ov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gutter)}
+.ov .card h2{font:var(--type-title)}
+.ov .card .big{font:var(--type-page)}
+@media (max-width:1099px){.ov{grid-template-columns:minmax(0,1fr)}}
+
+/* Live: one row a person, their agents under them. */
+.live-people{display:grid;gap:var(--space-4)}
+.live-person{padding:var(--space-4) 0 var(--space-2)}
+.live-person > header{display:flex;align-items:center;gap:var(--space-3);padding:0 var(--space-4) var(--space-2)}
+.live-person > header .t{display:grid}
+.live-person > header b{font:var(--type-title)}
+.live-person .row-item{--cols:minmax(12rem,1.2fr) minmax(10rem,1fr) minmax(12rem,1.4fr) 5rem}
+.live-person .holds{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:var(--space-2);padding-left:calc(var(--layout-avatar-sm) + var(--space-3))}
+.wait-note{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-caption);color:var(--request-open-ink)}
+@media (max-width:759px){.live-person .row-item{--cols:minmax(0,1fr) auto}.live-person .row-item > .hide-phone{display:none}}
+
+/* History: results newest first. */
+.results-list .row-item{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
+@media (max-width:759px){.results-list .row-item{--cols:minmax(0,1fr) auto}.results-list .hide-phone{display:none}}
+
+/* My work across projects, and My agents. */
+.mine-list .row-item{--cols:minmax(14rem,2fr) 8rem minmax(10rem,1fr) 6rem}
+.agents-list .row-item{--cols:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) 8rem}
+.org-people .row-item{--cols:minmax(12rem,1.4fr) minmax(8rem,1fr) minmax(10rem,1fr) 7rem}
+@media (max-width:759px){.mine-list .row-item,.agents-list .row-item,.org-people .row-item{--cols:minmax(0,1fr) auto}.mine-list .hide-phone,.agents-list .hide-phone,.org-people .hide-phone{display:none}}
+
+/* The Connect an agent sheet: two paths, each a short ordered list. */
+.paths{display:grid;gap:var(--space-6)}
+.paths ol{display:grid;gap:var(--space-2);padding-left:var(--space-6);list-style:decimal}
+.paths ol li::marker{color:var(--muted);font:var(--type-label)}
+
+/* Settings: one column of sections, a save bar only while something changed. */
+.settings-form{display:grid;gap:var(--space-8);max-width:var(--layout-reading-max)}
+.settings-form section{display:grid;gap:var(--space-3)}
+.settings-form h2{font:var(--type-title)}

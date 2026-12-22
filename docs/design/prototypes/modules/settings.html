@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project settings · EU fee launch · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="settings">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|General"></span><span data-state-label="changed|General, changed"></span><span data-state-label="sources|Sources"></span><span data-state-label="lessons|Agent lessons"></span><span data-state-label="readonly|Read only (not a maintainer)"></span><span data-state-label="error|Error"></span>
+
+  <!-- Project, Settings. The question: how does this project work, who is in it, where does its work live, and what
+       rules and lessons do its agents follow? Five pages under one header; a save bar appears only while a page has a
+       change. -->
+  <header class="page-head">
+    <div class="titles">
+      <nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <h1>Project settings</h1>
+      <p class="context" data-state="full changed">Maintained by Lea Park; last changed Dec 18</p>
+      <p class="context" data-state="sources">5 sources hold the work of EU fee launch</p>
+      <p class="context" data-state="lessons">14 lessons its agents follow; 3 wait for someone to confirm them</p>
+      <p class="context" data-state="readonly">Only maintainers of EU fee launch and admins change these</p>
+      <p class="context" data-state="error">The settings of EU fee launch could not load</p>
+    </div>
+  </header>
+  <nav class="tabs" aria-label="Project settings">
+    <a href="settings.html" data-current-in="full changed readonly error">General</a><a href="#">Members<span class="count">6</span></a><a href="settings.html?state=sources" data-current-in="sources">Sources<span class="count">5</span></a><a href="#">Claim rules</a><a href="settings.html?state=lessons" data-current-in="lessons">Agent lessons<span class="count">3</span></a>
+  </nav>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the settings of EU fee launch</b><span>Nothing changed. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <form class="settings-form" data-state="full changed readonly" data-readonly-in="readonly">
+    <fieldset style="display:grid;gap:var(--space-8);border:0;padding:0;margin:0">
+    <section><h2>Name and team</h2>
+      <label class="field">Name<input type="text" value="EU fee launch"></label>
+      <label class="field">Owned by<select><option>Payments team</option><option>Ledger team</option></select></label>
+    </section>
+    <section><h2>Dates</h2>
+      <label class="field">Due dates are in<select><option>Madrid time (CET)</option><option>UTC</option></select></label>
+    </section>
+    <section><h2>State</h2>
+      <p class="muted">Active. Archiving keeps everything and makes the board read-only.</p>
+      <p><button class="btn" type="button">Archive EU fee launch…</button></p>
+    </section>
+    </fieldset>
+  </form>
+
+  <section class="card list region" aria-labelledby="src-t" data-state="sources">
+    <header><div class="t"><h2 class="title" id="src-t">Where the work lives</h2><p class="meta">Connected sources; Live shows what is held in each</p></div><button class="btn" type="button">Connect a source</button></header>
+    <div class="row-list lined" style="--cols:minmax(0,1.4fr) minmax(0,1fr)">
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-library-big"/></svg><span class="row-link">Pricing</span></span><span class="cell quiet"><span class="trunc">SharePoint library</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-book-marked"/></svg><span class="row-link">EU fee benchmarks</span></span><span class="cell quiet"><span class="trunc">Research corpus, version 3</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-database"/></svg><span class="row-link key">acme-analytics</span></span><span class="cell quiet"><span class="trunc">BigQuery dataset</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-sync"/></svg><span class="row-link">Pricing share</span></span><span class="cell quiet"><span class="trunc">Watched folder</span></span></div>
+      <div class="row-item"><span class="cell"><svg class="i" aria-hidden="true"><use href="#i-folder-git-2"/></svg><span class="row-link key">acme/fee-engine</span></span><span class="cell quiet"><span class="trunc">GitHub repository</span></span></div>
+    </div>
+  </section>
+
+  <section class="card list region" aria-labelledby="ls-t" data-state="lessons">
+    <header><div class="t"><h2 class="title" id="ls-t">Waiting for confirmation</h2><p class="meta">Until someone in EU fee launch confirms them, they reach only their author’s agents</p></div></header>
+    <div class="row-list lined" style="--cols:minmax(0,2fr) minmax(0,1fr) auto">
+      <div class="row-item"><span class="cell"><span class="row-link">Cite the BIS table for interchange caps, not the press summary</span></span><span class="cell quiet"><span class="trunc">Ana’s Claude, Dec 21</span></span><span class="cell end"><button class="btn" type="button">Confirm for the team</button></span></div>
+      <div class="row-item"><span class="cell"><span class="row-link">Read sales.orders at a pinned version, never latest</span></span><span class="cell quiet"><span class="trunc">Ben’s Codex, Dec 20</span></span><span class="cell end"><button class="btn" type="button">Confirm for the team</button></span></div>
+      <div class="row-item"><span class="cell"><span class="row-link">Keep section numbers in headings when editing the report</span></span><span class="cell quiet"><span class="trunc">Lea’s Claude Cowork, Dec 19</span></span><span class="cell end"><button class="btn" type="button">Confirm for the team</button></span></div>
+    </div>
+  </section>
+
+  <div class="savebar" role="region" aria-label="Unsaved changes" data-state="changed"><span>You changed the name. Others see it at once.</span><button class="btn" type="button">Discard</button><button class="btn primary" type="button">Save changes</button></div>
+</main>
+</div>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

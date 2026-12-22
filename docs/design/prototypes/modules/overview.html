@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EU fee launch · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="overview">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|Active project"></span><span data-state-label="new|New project, no work yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- Project, Overview. The question: what is this project, and where does it stand? Its front page answers with
+       three short answers, each leading into the module that owns it, and the handoff note. It repeats no list. -->
+  <header class="page-head">
+    <div class="titles">
+      <p class="trail"><span>Project overview</span></p>
+      <h1>EU fee launch</h1>
+      <p class="idline" data-state="full new"><span class="chip j-active"><svg class="i" aria-hidden="true"><use href="#i-circle-play"/></svg><span>Active</span></span><span>Payments team</span><span aria-hidden="true">·</span><span>Owned by Lea Park</span><span aria-hidden="true">·</span><span>Due dates in Madrid time</span></p>
+      <p class="context" data-state="loading" role="status">Loading EU fee launch…</p>
+      <p class="context" data-state="error">EU fee launch could not load</p>
+    </div>
+  </header>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load EU fee launch</b><span>Nothing changed. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <div class="ov region" data-state="full">
+    <section class="card" aria-labelledby="ov-stand">
+      <header><div class="t"><h2 id="ov-stand">Where it stands</h2><p class="meta">Next milestone: Pricing proposal, Jan 15</p></div></header>
+      <div><p class="big">2 of 10 done</p><div class="meter" role="img" aria-label="2 of 10 done"><div class="bar"><span style="width:20%"></span></div></div><p class="warn-text" style="margin-top:var(--space-2)">1 overdue: Interview two DE acquirers</p></div>
+      <footer><a class="btn" href="work.html">Open the work</a></footer>
+    </section>
+    <section class="card" aria-labelledby="ov-now">
+      <header><div class="t"><h2 id="ov-now">Right now</h2><p class="meta">People and their agents in this project</p></div></header>
+      <div><p class="big">4 people, 5 agents</p><p class="muted">Ben waits for 3 Fees by country, which you hold.</p></div>
+      <footer><a class="btn" href="live.html">Open Live</a></footer>
+    </section>
+    <section class="card" aria-labelledby="ov-way">
+      <header><div class="t"><h2 id="ov-way">In the way</h2><p class="meta">Blocked, overdue or over a limit</p></div></header>
+      <ul style="display:grid;gap:var(--space-2);padding-left:var(--space-4)"><li>Cap EU fees in the fee engine waits for EU fee volumes.</li><li>In progress holds 4, over its limit of 3.</li></ul>
+      <footer><a class="btn" href="work.html">See it on the board</a></footer>
+    </section>
+  </div>
+
+  <section class="card region reading" aria-labelledby="ov-note" data-state="full">
+    <header><div class="t"><h2 class="title" id="ov-note">Handoff note</h2><p class="meta">What the next person needs to know; Lea Park, Dec 21 08:40</p></div></header>
+    <div class="reading"><p dir="auto">The report goes to the pricing committee on Jan 15. Sections 1 and 2 are drafted; 3 waits for Ben’s EU volumes; 4 is the team’s to take. FR sources are missing from the benchmarks: Ana asked to take the review.</p></div>
+  </section>
+
+  <section class="empty" data-state="new">
+    <h2>EU fee launch has no work yet</h2>
+    <p>Add the first piece of work, then connect where it lives: a document library, a dataset, a research corpus or a repository.</p>
+    <p style="display:flex;gap:var(--space-2)"><a class="btn" href="work.html?state=empty">Add work item</a><a class="btn" href="settings.html?state=sources">Connect a source</a></p>
+  </section>
+
+  <div class="ov region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <section class="card"><header><div class="t"><h3>Where it stands</h3><p class="meta">Next milestone</p></div></header><p class="meta">2 of 10 done</p></section>
+    <section class="card"><header><div class="t"><h3>Right now</h3><p class="meta">People and agents</p></div></header><p class="meta">4 people</p></section>
+    <section class="card"><header><div class="t"><h3>In the way</h3><p class="meta">Blocked or overdue</p></div></header><p class="meta">2 things</p></section>
+  </div>
+</main>
+</div>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

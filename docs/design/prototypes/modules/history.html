@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>History · EU fee launch · baton</title>
+<link rel="icon" href="../../../../brand/favicon/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../../brand/tokens.css">
+<link rel="stylesheet" href="../proto.css">
+<link rel="stylesheet" href="modules.css">
+</head>
+<body data-place="project" data-mod="history" data-asof-noun="the history of EU fee launch">
+<script src="../icons.js"></script>
+<a class="skip" href="#main">Skip to content</a>
+<div class="app">
+<header data-mod-top></header>
+<nav data-mod-side></nav>
+<main id="main">
+  <span data-state-label="full|Recent results"></span><span data-state-label="empty|No results yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+
+  <!-- Project, History. The question: what did this project produce, and who and what made each result? It opens on
+       the results, newest first; each opens its trace. The field traces anything else. -->
+  <header class="page-head">
+    <div class="titles">
+      <nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <h1>History</h1>
+      <p class="context" data-state="full">5 results in EU fee launch in the last 14 days</p>
+      <p class="context" data-state="empty">EU fee launch has no results yet</p>
+      <p class="context" data-state="loading" role="status">Loading the history of EU fee launch…</p>
+      <p class="context" data-state="error">The history of EU fee launch could not load</p>
+    </div>
+    <div class="page-actions"><span data-time-control></span></div>
+  </header>
+
+  <form class="toolbar region" role="search" data-state="full empty" style="display:flex;gap:var(--space-2);max-width:40rem">
+    <label class="field" style="flex:1"><span class="vh">Trace a result, a document, a dataset version, an item or a commit</span><input type="search" placeholder="Trace a result, a document, a dataset version or a commit"></label>
+    <button class="btn" type="button">Trace</button>
+  </form>
+
+  <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the history of EU fee launch</b><span>Nothing changed. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
+
+  <section class="card list results-list region" aria-labelledby="res-t" data-state="full">
+    <header><div class="t"><h2 class="title" id="res-t">Results</h2><p class="meta">Newest first; open one to see the work, people, agents and sources behind it</p></div></header>
+    <div class="row-head" style="--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem"><span>Result</span><span class="hide-phone">Kind</span><span class="hide-phone">Made by</span><span>When</span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-database"/></svg></span><a class="row-link" href="#">sales.orders, version 13</a></span><span class="cell quiet hide-phone"><span class="trunc">Dataset version</span></span><span class="cell quiet hide-phone"><span class="trunc">Ben Okafor · Codex</span></span><span class="cell end"><span class="trunc">10:40</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-text-quote"/></svg></span><a class="row-link" href="#">DE fees, finding</a></span><span class="cell hide-phone"><span class="chip mk-source-changed"><svg class="i" aria-hidden="true"><use href="#i-file-diff"/></svg><span>Source changed</span></span></span><span class="cell quiet hide-phone"><span class="trunc">Ana Ruiz · Claude</span></span><span class="cell end"><span class="trunc">09:58</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-file-type"/></svg></span><a class="row-link" href="#">1 Summary, EU fee report.docx</a></span><span class="cell hide-phone"><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="cell quiet hide-phone"><span class="trunc">Lea Park</span></span><span class="cell end"><span class="trunc">Dec 19</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-text-quote"/></svg></span><a class="row-link" href="#">Desk research, EU fee benchmarks</a></span><span class="cell hide-phone"><span class="chip r-approved"><svg class="i" aria-hidden="true"><use href="#i-badge-check"/></svg><span>Approved</span></span></span><span class="cell quiet hide-phone"><span class="trunc">Ana Ruiz · Claude</span></span><span class="cell end"><span class="trunc">Dec 18</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-git-commit-horizontal"/></svg></span><a class="row-link" href="#">Commit 7e8f9a0, fee caps API docs</a></span><span class="cell quiet hide-phone"><span class="trunc">Commit, acme/fee-engine</span></span><span class="cell quiet hide-phone"><span class="trunc">Cara Lind · Claude Code</span></span><span class="cell end"><span class="trunc">Dec 17</span></span></div>
+    </div>
+  </section>
+
+  <section class="card list results-list region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
+    <header><div class="t"><h3>Results</h3><p class="meta">Newest first</p></div></header>
+    <div class="row-list lined"><div class="row-item"><span class="row-link">sales.orders, version 13</span><span class="trunc">Dataset</span><span class="trunc">Ben Okafor</span><span class="trunc">10:40</span></div><div class="row-item"><span class="row-link">DE fees, finding</span><span class="trunc">Finding</span><span class="trunc">Ana Ruiz</span><span class="trunc">09:58</span></div></div>
+  </section>
+
+  <section class="empty" data-state="empty">
+    <h2>No results in EU fee launch yet</h2>
+    <p>When someone records a report, a dataset version, an approved section or a commit, it shows here with what it came from.</p>
+  </section>
+</main>
+</div>
+<script src="modules.js"></script>
+<script src="../proto.js"></script>
+</body>
+</html>

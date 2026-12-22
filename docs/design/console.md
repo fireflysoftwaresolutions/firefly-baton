@@ -66,29 +66,36 @@ connectors, 6 with live sessions. States named `pay…` in the prototypes show P
 - [Who opens the console, and for what](#who-opens-the-console-and-for-what)
 - [Principles](#principles)
 - [Information architecture](#information-architecture)
+  - [Why: what today's console tells a newcomer](#why-what-todays-console-tells-a-newcomer)
+  - [The module map](#the-module-map)
+  - [Where everything goes](#where-everything-goes)
+  - [Navigation](#navigation)
+  - [Screen anatomy](#screen-anatomy)
+  - [Names](#names)
+  - [What each role sees first](#what-each-role-sees-first)
 - [The shell](#the-shell)
   - [Time control: a past moment](#time-control-a-past-moment)
 - [Shared parts](#shared-parts)
 - [Screens](#screens)
-  - [Live board](#live-board)
+  - [Live: People](#live-people)
   - [Session sheet and End a session](#session-sheet-and-end-a-session)
-  - [Claims map and Break a claim](#claims-map-and-break-a-claim)
-  - [Trace explorer](#trace-explorer)
-  - [Project pages: overview, milestones, members, sources and settings](#project-pages-overview-milestones-members-sources-and-settings)
-  - [Work: the work board and the list](#work-the-work-board-and-the-list)
+  - [Live: Parts held, and Break a claim](#live-parts-held-and-break-a-claim)
+  - [History: results and the trace](#history-results-and-the-trace)
+  - [Overview and Project settings](#overview-and-project-settings)
+  - [Work: the board and the list](#work-the-board-and-the-list)
   - [Add work item](#add-work-item)
   - [Work item](#work-item)
   - [Run](#run)
-  - [Plans and Who does what](#plans-and-who-does-what)
-  - [Lessons to confirm](#lessons-to-confirm)
+  - [Work: Plans and Who does what](#work-plans-and-who-does-what)
+  - [Project settings: Agent lessons](#project-settings-agent-lessons)
   - [Inbox](#inbox)
-  - [Project policy](#project-policy)
-  - [Members and Remove a member](#members-and-remove-a-member)
-  - [Teams and a team](#teams-and-a-team)
+  - [Project settings: Claim rules](#project-settings-claim-rules)
+  - [Organization: People, and Remove a member](#organization-people-and-remove-a-member)
+  - [Organization: Teams and a team](#organization-teams-and-a-team)
   - [New project](#new-project)
-  - [Devices, tokens, and connectors](#devices-tokens-and-connectors)
-  - [Data requests](#data-requests)
-  - [Types, playbooks and the registry](#types-playbooks-and-the-registry)
+  - [My agents, and the organization's Agents and devices](#my-agents-and-the-organizations-agents-and-devices)
+  - [Your data, and the organization's Data requests](#your-data-and-the-organizations-data-requests)
+  - [Organization: Work types, playbooks and the registry](#organization-work-types-playbooks-and-the-registry)
   - [Sign in](#sign-in)
   - [Choose an organization](#choose-an-organization)
   - [Approve a device](#approve-a-device)
@@ -96,6 +103,7 @@ connectors, 6 with live sessions. States named `pay…` in the prototypes show P
 - [Responsive rules](#responsive-rules)
 - [Accessibility](#accessibility)
 - [For the Frontend engineer](#for-the-frontend-engineer)
+  - [The modules, in one step](#the-modules-in-one-step)
 - [Decisions taken in this design](#decisions-taken-in-this-design)
 
 ## Who opens the console, and for what
@@ -105,13 +113,13 @@ the console to see the whole picture and to do the few things only a person shou
 
 | Person | Opens it to | Screens |
 | --- | --- | --- |
-| Team lead (Lea, writing) | See who and which agents work on what now; decide who does what in a plan and distribute it; answer requests to take work; run the team's people, capacity and away dates; set up a project's milestones and settings; approve a result | Board, work board, Who does what, inbox, team, project pages |
-| Researcher (Ana) | Find her research and its run; ask to take a source review; hand a finding to a fact checker; see what a finding rests on | My work, Who does what, item, run, trace |
-| Writer (Lea, Ben) | Hold a section of the report; accept a section handed over; keep a lock while drafting in Word; hand a section back | Board, inbox, claims map, item, work board |
-| Data analyst (Ben) | See which dataset version an analysis read; wait for a section; take a team's work | Claims map, item, trace, Who does what |
-| Developer (Cara, Raj) | See who holds a path; free a stuck claim; accept a code handoff; trace a commit | Claims map, inbox, trace, devices |
-| Organization admin (Omar) | End a stuck session; revoke a device or a token; remove a member; answer a data request; create a team; publish a type or a playbook | Board, devices, members, teams, data requests, types and playbooks |
-| Auditor (Ida) | Trace a result or a commit to the people, agents and sessions behind it, with a reason for older sessions; change nothing | Trace, project, work, plans |
+| Team lead (Lea, writing) | See who and which agents work on what now; decide who does what in a plan and distribute it; answer requests to take work; run the team's people, capacity and away dates; set up a project's milestones and settings; approve a result | Inbox, Live, Work (board, plans), Organization: Teams, Overview, Project settings |
+| Researcher (Ana) | Find her research and its run; ask to take a source review; hand a finding to a fact checker; see what a finding rests on | My work, Work (plans), item, run, History |
+| Writer (Lea, Ben) | Hold a section of the report; accept a section handed over; keep a lock while drafting in Word; hand a section back | Live, Inbox, Parts held, item, Work |
+| Data analyst (Ben) | See which dataset version an analysis read; wait for a section; take a team's work | Parts held, item, History, Work (plans) |
+| Developer (Cara, Raj) | See who holds a path; free a stuck claim; accept a code handoff; trace a commit | Parts held, Inbox, History, My agents |
+| Organization admin (Omar) | End a stuck session; revoke a device or a token; remove a member; answer a data request; create a team; publish a type or a playbook | Live, Organization: People, Teams, Agents and devices, Data requests, Work types |
+| Auditor (Ida) | Trace a result or a commit to the people, agents and sessions behind it, with a reason for older sessions; change nothing | History, Overview, Work |
 
 The one question each screen answers is written at the top of its section. If a screen cannot answer its question
 in five seconds, its design is wrong.
@@ -120,8 +128,8 @@ in five seconds, its design is wrong.
 
 1. **The answer comes first, in the layout.** Every screen answers its one question with what the reader sees first
    under a short page header: a title and at most one line of context (**4 people and 5 agent sessions in EU fee
-   launch**), never a sentence that reads like a report ([DESIGN.md](../../DESIGN.md#page-header)). On the board the
-   answer is Needs you, then the people with their amber pills. Every count in the context line is the count of what
+   launch**), never a sentence that reads like a report ([DESIGN.md](../../DESIGN.md#page-header)). In Live the
+   answer is the people with their amber pills; in the Inbox, what waits first. Every count in the context line is the count of what
    the screen lists under it. Details follow: a row or card, then the page, then a side sheet that keeps the list.
    **A claim count counts claimed resources:** one per resource with all its holders, so a shared claim with two
    holders counts once. The API returns one claim per holder (Payments' 7 claims arrive as 8 rows, because Ben and
@@ -145,35 +153,257 @@ in five seconds, its design is wrong.
 
 ## Information architecture
 
+The console has seven modules. Each does one job, has one home screen, and uses the same screen anatomy, so a person
+always finds three answers in the same places: **whose area** they are in (their own, a project's, or the
+organization's), **which module** (the sidebar's current link and the page title), and **what to do next** (at most
+one primary action). The structure carries the meaning; no screen needs a paragraph or a tooltip to say what it is.
+Prototype: [`prototypes/modules/`](prototypes/modules/index.html), the shell and the home screen of every module on
+EU fee launch, in light and dark and at phone width (D244 to D250).
+
+### Why: what today's console tells a newcomer
+
+Audit `VA-iiade4gxfjtv` captured every destination of today's console on the fixture with `dev visual`, walked three
+tasks, and ran the six structure passes. The findings are the evidence for the module map, ranked by impact:
+
+| # | Finding (pass, severity, id) | Evidence | What the module map does |
+| --- | --- | --- | --- |
+| 1 | **Who works on what is answered on four screens, each with other actions** (S5, P1, VF-iiadyc3xy1j4) | The board's People, the overview's Who works on what (no action), the work board by person (Move to, Give to), a plan's Who does what (More, Reassign) | Responsibility lives only in Work; activity now lives only in Live; Overview links to both and repeats neither |
+| 2 | **The project switcher and the page disagree about the project** (S3, P1, VF-iiadyryj5rzl) | The switcher reads EU fee launch while the board shows 12 sessions of all Acme under a Project: All projects chip | One scope control: the place block in the sidebar; every project module follows it; filters never change the project |
+| 3 | **Two screens are called Board** (S5, P1, VF-iiadybmsewrc) | The sidebar's Board is who works now; Work's view switch Board is the column board | The presence module is Live; Board is only a view of Work |
+| 4 | **Giving a step to someone else takes four steps** (S1, P1, VF-iiadx6srdvq0) | Board, Overview, Plans, the plan, then a hover-only More menu, against a budget of 3 | Work's board by person has **Give to…** on every card and step: two steps from anywhere in the project |
+| 5 | **No way to start connecting a machine agent** (S1, P1, VF-iiadyb9qxcx3) | Devices offers only Connect Claude, and nothing once a connector exists; Sign in a device opens only from a terminal | My agents has one primary for everyone, **Connect an agent**, with the machine path first |
+| 6 | **Claims map, Trace and Lessons name the mechanism, not the job** (S3, P1, VF-iiadz7e6hm8f) | Lessons and Trace open on paragraphs that explain themselves; the claims map needs a side note | Live (Parts held is its second view), History, and Agent lessons as a page of Project settings |
+| 7 | **What waits for you is split in three** (S1, P2, VF-iiadybxlnaqn) | The board shows 3 of 9 and **7 more in your inbox**; a plan shows its own take request card | The Inbox is the only list of what waits; Live shows a wait on the row it concerns |
+| 8 | **A project's setup is split** (S2, P2, VF-iiadz829mlgx) | Members, Sources and Settings are overview tabs; Policy and Lessons are sidebar items; Sources and the claims map list the same sources | One Project settings module: General, Members, Sources, Claim rules, Agent lessons |
+| 9 | **Personal setup hides in the organization group** (S3, P2, VF-iiadz8saaow2) | Devices opens on Yours and Data requests lists the reader's own, both under Acme | My agents in the reader's own area; Your data in the person menu |
+| 10 | **Trace sits in the project group but opens for all Acme** (S3, P2, VF-iiadyreyro8x) | Its siblings link to `/p/acme/eu-fee-launch/…`, Trace to `/trace`, with a Payments commit among its examples | History is scoped to the place; All projects gives auditors the organization-wide history |
+| 11 | **A card on the board leaves the project without saying so** (S4, P2, VF-iiadyr3ueall) | **Open the claims map** goes to Payments while the switcher reads EU fee launch | A link into another place names it (**Open in Payments**) and switches the place block visibly |
+| 12 | **The project group appears after load and the sidebar jumps** (S4, P2, VF-iiadysuo9ktz) | The inbox first paints with no project group, then inserts seven links | The place block renders from the URL or the last place at first paint, with its five fixed links |
+| 13 | **A request to take work has four names** (S5, P2, VF-iiadz9o2b2x1) | Take requested, Ana asks, Asked to take, Request to take work | One name: **asks to take** (chip **Ana asks to take**, kind **Request to take**) |
+| 14 | **Trace and Lessons open on an explanation instead of their content** (S6, P2, VF-iiadzkukhqmp) | An empty trace field; no lessons listed when none wait | History opens on the project's results; Agent lessons opens on the project's lessons |
+
+The three tasks, today and with the modules (each step a capture in the audit):
+
+| Task | Today | With the modules |
+| --- | --- | --- |
+| A team lead sees who works on what in EU fee launch and gives a step to someone else | Board, Overview, Plans, EU fee launch plan, More, Reassign: 4 steps; three screens on the way answer who works on what without an action | **Work** (the board by person), **Give to…** on the card or step: 2 steps |
+| A person finds what waits for them and hands work over | Board (3 of 9), then Inbox, a row, **Hand it over…**: 3 steps, and the plan shows a fourth list | **Inbox**, the console's home, a row, **Hand it over…**: 2 steps; nothing else lists what waits |
+| An organization admin connects a new agent device | Devices offers Connect Claude only; for a machine the admin must already know `baton login` | **My agents**, **Connect an agent**: the command to copy and the approval page it leads to, 2 steps |
+
+### The module map
+
+| Module | Scope | Its one job, and for whom | Objects it owns | Primary actions | Home | Views and pages |
+| --- | --- | --- | --- | --- | --- | --- |
+| **You** | Personal | Every person: what waits for me, what am I responsible for, and which agents act for me | Inbox items (handoffs, handoff requests, requests to take, approvals, decisions, mentions, notices); the reader's work across projects; the reader's devices and connectors | **Hand it over…**, **Accept handoff**, **Answer** (in an inbox item's sheet); **Connect an agent** | **Inbox**, which is also the console's home | Inbox (To you, Sent by you, Done), My work, My agents; the person menu holds Your data |
+| **Overview** | One project | Everyone who can see the project: what is this project, and where does it stand? | The project's identity and its handoff note | None of its own: its three answers lead into Work and Live | The project's front page | — |
+| **Work** | One project, or All projects | A team lead and every contributor: what has to be done, who is responsible for each part, and what is in the way? | Work items, the steps of their runs, plans, milestones | **Add work item**, **Give to…**, **Distribute…** (on a plan) | Board, grouped by person | Board, List, Plans, Milestones; an item, a run, a plan |
+| **Live** | One project, or All projects | A team lead and every member: who and which agents work right now, what does each hold, and who waits? | Agent sessions, claims (the parts people hold, shown as the amber baton), waits | **Hand it over**, **Ask for a handoff**, **Break claim…** (on a row or a part), **End session…** (in its sheet) | People | People, Parts held |
+| **History** | One project, or All projects | An auditor, a lead, anyone after a result: what did the project produce, and who and what made each result? | Results (deliverables, documents and their sections, dataset versions, findings, commits), traces, the journal | **Trace** | Results, newest first | Results; a result's trace |
+| **Project settings** | One project | Maintainers change it, everyone reads it: how does this project work, who is in it, where does its work live, and what do its agents follow? | Name, team, time zone and state; members and roles; sources; claim rules; agent lessons | **Save changes** (only while a page has a change), **Connect a source**, **Confirm for the team** | General | General, Members, Sources, Claim rules, Agent lessons |
+| **Organization** | Acme | Admins change it, everyone reads it: who is in Acme, in which team, and what does every project share? | People, teams, every device and connector, work types and playbooks, data requests | **Remove a member…**, **New team**, **Revoke…**, **Publish version…**, **Approve the erasure** | People | People, Teams, Agents and devices, Work types, Data requests |
+
+What each module is not: Overview lists no people and no work (it links); Live assigns nothing (that is Work) and
+lists no inbox items (a wait shows on its own row); Work shows no live sessions (a card names its agent and links to
+Live); History changes nothing; the Organization shows no project's work.
+
+### Where everything goes
+
+Every destination of today's console has one new home; nothing is left without one.
+
+| Today | New home | Route (D247) |
+| --- | --- | --- |
+| Board (`/board`), its People | Live, People | `/projects/:org/:project/live` |
+| Board, its Needs you cards | You, Inbox (Live keeps a one-line wait note on the row it concerns) | `/inbox` |
+| My work (`/work`), a column board of the reader | You, My work, a list grouped by project | `/my-work` |
+| Inbox (`/inbox`, `/inbox/:id`) | You, Inbox; also the console's home (`/`) | `/inbox`, `/inbox/:id` |
+| Overview (`/p/:owner/:repo`) | Overview | `/projects/:org/:project` |
+| Overview, its Who works on what | Work, the board by person (and Live for who is active now) | `/projects/:org/:project/work` |
+| Overview tab Milestones (`/p/…/milestones`) | Work, Milestones | `/projects/:org/:project/work/milestones` |
+| Overview tab Members (`/p/…/members`) | Project settings, Members | `/projects/:org/:project/settings/members` |
+| Overview tab Sources (`/p/…/sources`), and Where the work lives | Project settings, Sources | `/projects/:org/:project/settings/sources` |
+| Overview tab Settings (`/p/…/settings`) | Project settings, General | `/projects/:org/:project/settings` |
+| Work (`/p/…/work`), the work list (`/p/…/items`) | Work, Board and List | `/projects/:org/:project/work`, `/projects/:org/:project/work/list` |
+| A work item (`/items/:id`), a run (`?run=`) | Work, its object pages | unchanged |
+| Plans (`/p/…/plans`) | Work, Plans | `/projects/:org/:project/work/plans` |
+| A plan (`/plans/:id`, `/text`, `/changes`) | Work, its object page; its Needs you cards move to the Inbox | unchanged |
+| Claims map (`/p/…/claims`) | Live, Parts held | `/projects/:org/:project/live/parts` |
+| Trace (`/trace`) | History; a trace opens from a result | `/projects/:org/:project/history`, `/history` for All projects |
+| Lessons (`/p/…/lessons`) | Project settings, Agent lessons | `/projects/:org/:project/settings/lessons` |
+| Policy (`/p/…/policy`) | Project settings, Claim rules | `/projects/:org/:project/settings/claim-rules` |
+| Teams (`/teams`, `/teams/:team`), New project | Organization, Teams; New project also in the place menu for leads and admins | `/org/teams`, `/org/teams/:team` |
+| Members (`/members`) | Organization, People | `/org/people` |
+| Devices and connectors (`/devices`), Yours | You, My agents | `/my-agents` |
+| Devices and connectors, Everyone's | Organization, Agents and devices | `/org/devices` |
+| Data requests (`/data-requests`), your own | Person menu, Your data | `/my-data` |
+| Data requests, everyone's (admins) | Organization, Data requests | `/org/data-requests` |
+| Types and playbooks (`/definitions`, its types and playbooks) | Organization, Work types | `/org/work-types`, `/org/work-types/playbooks`, `/org/work-types/:key`, `/org/work-types/playbooks/:namespace/:name` |
+| Sign in, Choose an organization, Approve a device, Confirm a request, Signed in again | Gates outside the modules, without the shell | unchanged |
+
 ### Navigation
 
-The sidebar has three groups, in the order of a working day. The project group follows the project switcher in the
-header; everything else is organization-wide.
+The sidebar has three zones, told apart by their structure, not by headings:
 
-| Group | Item | Route | Icon (`tokens.icons.ui`) | Who sees it |
+```text
+┌ sidebar, 240 px ───────────────┐      ┌ the same sidebar in the organization ┐
+│ (LP) Lea Park                  │      │ (LP) Lea Park                         │
+│  ✉ Inbox                     6 │      │  ✉ Inbox                            6 │
+│  ☑ My work                     │      │  ☑ My work                            │
+│  ⚙ My agents                   │      │  ⚙ My agents                          │
+│                                │      │                                       │
+│ ┌────────────────────────────┐ │      │ ┌───────────────────────────────────┐ │
+│ │ [EU] EU fee launch       ▾ │ │      │ │ (⌂) Acme                        ▾ │ │
+│ │      Payments team         │ │      │ │     Organization, 9 people        │ │
+│ │ ────────────────────────── │ │      │ │ ───────────────────────────────── │ │
+│ │  ⌂ Overview                │ │      │ │  ⚇ People                         │ │
+│ │  ▦ Work                    │ │      │ │  ⚇ Teams                          │ │
+│ │  ◉ Live                    │ │      │ │  ▭ Agents and devices             │ │
+│ │  ⟲ History                 │ │      │ │  ≋ Work types                     │ │
+│ │  ⚙ Settings                │ │      │ │  ⎙ Data requests                  │ │
+│ └────────────────────────────┘ │      │ └───────────────────────────────────┘ │
+│                                │      │                                       │
+│ ────────────────────────────── │      │ ───────────────────────────────────── │
+│  ⌂ Acme          Organization  │      │  ← Back to EU fee launch              │
+└────────────────────────────────┘      └───────────────────────────────────────┘
+```
+
+- **Your own area**, at the top on the sidebar's own background: the reader's avatar and name, then **Inbox** with
+  its count, **My work** and **My agents**. It is the same in every place, so it never reads as part of a project.
+- **The place block**, one framed surface (`--surface`, a 1 px `--line` border, `--radius-md`): its top is the place
+  switcher, a tile, the place's name and one line under it (the team, or **Organization, 9 people**), and a chevron;
+  under a hairline, the place's links. A project always lists the same five modules in the same order; the
+  organization its five pages. The tile's shape tells the kind of place: a rounded square with the project's
+  initials, a circle with the `building-2` icon for the organization, and the `layers` icon for All projects.
+- **The foot** leads to the other place: **Acme · Organization** from a project, **Back to EU fee launch** from the
+  organization (the last project), then **Collapse sidebar**.
+- **The place menu** (a popover from the block's top, light dismiss): **Find a project**; **Your projects**, each with
+  its team and state; **Other projects you can see**; **All projects** (Live, Work and History across Acme);
+  **Acme organization**; and **New project** for a team's leads and admins. Choosing a project keeps the module and
+  its view (Live, Parts held in EU fee launch becomes Live, Parts held in Payments); a module the new place does not
+  have opens its home.
+- **All projects** is a place: its block reads **All projects** with the `layers` tile and lists Work, Live and
+  History only, because Overview and Project settings need one project. Organization admins and auditors start there;
+  everyone else starts in their team's first active project. The console remembers the last place per browser.
+- **The place block is the only scope control.** The header has no project switcher; filters narrow what a module
+  lists inside its place and never change the place.
+- **It never jumps.** The block renders from the URL, or the last place, at first paint with its name and its five
+  links; the team line and counts fill in after. A link into another place names it (**Open in Payments**) and the
+  block changes visibly when it is followed.
+- **Current link:** `aria-current="page"`, the `--selected` background and a semibold label, as before. Each zone is
+  a `<section>` with its accessible name (**You**, **Project EU fee launch**, **Acme organization**), so a screen
+  reader hears the same structure a sighted reader sees.
+- **Collapsed rail (64 px):** your own icons, a divider, the place's tile (a button that opens the place menu), the
+  place's icons, the foot's icon; every icon has its tooltip and accessible name.
+- **Phone (below 760 px):** the menu button opens the same three zones as a sheet from the left; each page's trail
+  names the place, so the place is never only in the hidden sidebar.
+- **Keyboard shortcuts:** `g i` Inbox, `g m` My work, `g o` Overview, `g w` Work, `g l` Live, `g h` History, `g s`
+  Project settings, `p` the place menu, `/` search, `?` the list.
+
+The links, their icons (`tokens.icons.ui`, from `brand/icons/`) and who sees them:
+
+| Zone | Link | Route | Icon | Who sees it |
 | --- | --- | --- | --- | --- |
-| Now | Board | `/board` | `board` (radio) | everyone |
-| Now | My work, the work board of the reader and their agents | `/work?scope=mine` | `workBoard` (square-kanban) | everyone |
-| Now | Inbox, with the count of open items | `/inbox` | `inbox` | everyone |
-| Project | Overview, with the page tabs Milestones, Members, Sources, Settings | `/p/:project`, `/p/:project/milestones`, `/members`, `/sources`, `/settings` | `project` | everyone who can see the project; maintainers change milestones and settings |
-| Project | Work, the board and the list | `/p/:project/work?by=person`, `/p/:project/work?view=list`, an item at `/items/:id` | `items` | same |
-| — | Run, a read-only sheet over its item (D94) | `/items/:id?run=:run`, also `/runs/:run` | `run` (route) | same |
-| Project | Plans, a plan's Who does what, The plan, Changes | `/p/:project/plans`, `/plans/:id`, `/plans/:id/text`, `/plans/:id/changes` | `plans` | same |
-| Project | Claims map | `/p/:project/claims` | `claimsMap` | same |
-| Project | Trace | `/trace?from=:ref` | `trace` | same; auditors everywhere |
-| Project | Lessons | `/p/:project/lessons` | `lessons` (lightbulb) | same (read); contributors and maintainers confirm (R29.10) |
-| Project | Policy | `/p/:project/policy` | `policy` | everyone (read); maintainers and admins change it |
-| Organization | Teams, a team | `/teams`, `/teams/:team` | `team` (users-round) | everyone (read); admins create teams; leads manage their team |
-| Organization | Members | `/members` | `members` | admins (others: read-only) |
-| Organization | Devices and connectors | `/devices` | `devices` | everyone (their own); admins see all |
-| Organization | Data requests | `/data-requests` | `dataRequests` | everyone (their own); admins see all |
-| Organization | Types and playbooks (D105) | `/definitions/types`, `/definitions/playbooks`, `/definitions/registry` | `definitions` (layers) | everyone (read); admins publish types and kinds; maintainers publish their projects' playbooks |
-| — | Sign in | `/sign-in` | — | signed out |
-| — | Choose an organization (D160) | `/choose-organization` | `organization` (building-2) | signed in at the provider, with several organizations |
-| — | Approve a device | `/device?code=:userCode` | — | signed in, from the CLI's link |
+| Your own | Inbox, with its count | `/inbox` | `inbox` | everyone |
+| Your own | My work | `/my-work` | `list-checks` | everyone |
+| Your own | My agents | `/my-agents` | `bot` | everyone |
+| Project | Overview | `/projects/:org/:project` | `house` | everyone who can see the project |
+| Project | Work | `/projects/:org/:project/work` | `square-kanban` | same |
+| Project | Live | `/projects/:org/:project/live` | `radio` | same |
+| Project | History | `/projects/:org/:project/history` | `history` | same; auditors everywhere |
+| Project | Settings (Project settings) | `/projects/:org/:project/settings` | `settings` | same (read); maintainers and admins change it |
+| Organization | People | `/org/people` | `users` | everyone (read); admins add and remove |
+| Organization | Teams | `/org/teams` | `users-round` | everyone (read); admins create teams; leads manage their team |
+| Organization | Agents and devices | `/org/devices` | `laptop` | admins |
+| Organization | Work types | `/org/work-types` | `layers` | everyone (read); admins publish types; maintainers publish their projects' playbooks |
+| Organization | Data requests | `/org/data-requests` | `file-lock` | admins |
+| Foot | Acme · Organization, or Back to the last project | `/org/people`, the project | `building-2`, `arrow-left` | everyone |
+| Person menu | Your data | `/my-data` | `file-lock` | everyone |
+| — | A run, a read-only sheet over its item (D94) | `/items/:id?run=:run`, also `/runs/:run` | `route` | as its item |
+| — | Sign in, Choose an organization (D160), Approve a device | `/sign-in`, `/choose-organization`, `/device?code=:userCode` | — | signed out, or signed in from the CLI's link |
 
-Project keys are part of the URL (`/p/acme/payments/claims`), so a link copied from the console or the CLI opens the
-same view. Filters are query parameters (`/board?team=payments&person=me`), so a filtered board can be shared.
+### Screen anatomy
+
+Every screen has the same header, in this order, so the five-second answer is always in the same place:
+
+```text
+EU fee launch › Work                                      [⟲ Now ▾]  [secondary]  [Primary action]
+3 Fees by country
+✎ Writing · DOC-ii8w0c3fbyxa · (▶ In progress) · Lea Park · Claude Cowork · due Jan 9
+[ Details | Run | Changes ]                                        (views, when the screen has them)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+content
+```
+
+- **Where am I:** the sidebar's current link, the **trail** and the **title**. The trail (12 px label, muted) names
+  the place on a home screen (**EU fee launch**) and the place and module on an object (**EU fee launch › Work**).
+  Where the screen has an ancestor page, it is a `nav` named **Breadcrumbs** holding an `ol` of ancestor links, the
+  separators drawn in CSS (`content: "›" / ""`) so screen readers skip them; the title is the current page. On a
+  screen with no ancestor page (the reader's own pages, the organization's People, Overview) it is a plain scope
+  label: **You**, **Acme organization**, **Project overview**. The title (`h1`, 20 px)
+  names the screen: the module on its home (**Work**), the object on an object page (**3 Fees by country**), the
+  project on Overview (with the trail **Project overview**).
+- **What state is it in:** the line under the title. On an object it is the **identity line**: kind icon and kind,
+  id, the state chip, who is responsible (person first, then the agent) and the due date. On a home it is the
+  **context line**, which counts what the screen lists (principle 1).
+- **What can I do next:** at most one primary action, named by its result, at the end of the page actions; the time
+  control first where the screen has one; secondaries between them.
+- **Views** of the same thing are tabs under the header (Work: Board, List, Plans, Milestones; Live: People, Parts
+  held; Project settings: its five pages). Another object is never a tab; it is a link or a sheet.
+
+One template per kind of screen:
+
+| Kind | Screens | Header | Body | States beyond full |
+| --- | --- | --- | --- | --- |
+| **Module home** | Inbox, My work, My agents, Overview, Work, Live, History, Project settings, People | Trail: the place. Title: the module. Context line. The module's primary | The module's one list or board; Overview alone has three answer cards and the handoff note | **Empty** (what shows here, and the one action that starts it), **loading** (the same layout in the skeleton tone, `aria-busy`), **error** (a danger banner: what went wrong, what still works, **Try again**) |
+| **List or board** | Work's Board and List, Live's Parts held, History's Results, People, Agents and devices | As a home, then Group and Filter before the primary; applied filters as chips under the header | One column template for the head and every row, or the board's columns and lanes | **No match** (names the filters, **Clear filters**); **partial** (rows load, a part fails, with its own **Try again**) |
+| **Object detail** | A work item, a plan, a team, a person, a work type, a result's trace | Trail: place › module. Title: the object. Identity line. One primary | Sections in reading order; details in the 440 px side sheet | **Not found**, **no access** (says who can give it), **did not exist then** (a past moment) |
+| **Timeline** | A result's trace, an item's or a plan's Changes, any screen at a past moment | Trail, title and identity of the subject; the time control | One ordered list with the time first, newest first; a trace reads in its own direction | **Nothing recorded yet**; **older than retention** (the oldest moment it can show) |
+| **Settings** | Project settings' five pages, the organization's settings | Trail: the place. Title: **Project settings**. Its pages as tabs | One column of sections at the reading width; a save bar only while a page has a change | **Read only** (one line: who can change it), **unsaved changes** (asked on leave), **saved** (a toast) |
+
+### Names
+
+A newcomer can say what each one is for from its name. Domain words (claim, handoff, baton) stay only where the
+module shows what they mean.
+
+| Name | What it is for, in the reader's words | Replaces | Domain words it shows, and how |
+| --- | --- | --- | --- |
+| **Inbox** | What waits for me | Inbox, the board's and plans' Needs you | handoff: a row says who hands what to whom |
+| **My work** | What I and my agents are responsible for, in every project | My work's column board | — |
+| **My agents** | The agents that act for me and where they run | Devices and connectors (Yours) | connector: a chat app connected to baton |
+| **Overview** | What this project is and where it stands | Overview | — |
+| **Work** | What has to be done, and who does each part | Work, Plans, the overview's Milestones | plan, milestone, step, each a view or a line of the work |
+| **Board** | The work in columns, a lane per person | The work board (Board now exists only here) | — |
+| **Live** | Who works right now, and what each one holds | Board (presence), Claims map | claim: the amber pill on a person's row is the part they hold, the baton |
+| **Parts held** | The same moment, read by document, dataset or path | Claims map | claim, wait: each part shows its holder and who waits |
+| **History** | What the project produced, and who and what made each result | Trace | trace: opening a result shows what it came from |
+| **Project settings** | How this project works | The overview's tabs, Policy, Lessons | — |
+| **Claim rules** | What happens when two agents want the same part, and what agents claim | Policy | claim, shown in Live |
+| **Agent lessons** | What this project's agents have learned and follow | Lessons to confirm | — |
+| **Organization** | Who is in Acme, and what every project shares | The Acme group | — |
+| **People** | Who is in Acme, in which team, with which role | Members | — |
+| **Agents and devices** | Every machine and chat app that acts for someone in Acme | Devices and connectors (Everyone's) | — |
+| **Work types** | The kinds of work Acme has, their templates and their playbooks | Types and playbooks | playbook: the steps a kind of work follows |
+| **Your data** | A copy of my data, or its erasure | Data requests (your own) | — |
+| **Give to…** | The one action that changes who does a card, an item or a step | Reassign…, Move to's Give to, Assign… | — |
+| **asks to take** | The one name of a request to take work | Take requested, Ana asks, Asked to take, Request to take work | — |
+
+### What each role sees first
+
+| Person | Opens on | Then |
+| --- | --- | --- |
+| Team lead (Lea) | Inbox | Live and Work of her team's project, in two clicks from the place block |
+| Researcher, writer, data analyst (Ana, Ben) | Inbox | My work, then Live before they start a part |
+| Developer (Cara, Raj) | Inbox | Live, Parts held, before claiming a path |
+| Organization admin (Omar) | Inbox | The organization, from the sidebar's foot |
+| Auditor (Ida) | Inbox, with the place All projects | History |
+
+The console hides actions the reader cannot take and says why where the absence would confuse: Live's Parts held
+shows **Only maintainers of Payments and admins can break claims** in the part's sheet instead of a missing button.
+The server decides; the console only follows `GET /v1/me` and the project role. A refused action (403) still shows
+the error copy below, because rights can change while a page is open.
+
+Project keys are part of the URL (`/projects/acme/payments/live/parts`), so a link copied from the console or the CLI
+opens the same view. Filters are query parameters (`/projects/acme/payments/live?team=payments&person=me`), so a
+filtered view can be shared.
 
 Not in the v1 console (R16.6, R16.4, D141): editing an item's fields (and so moving a card to another plan, milestone
 or priority), writing a plan, report and accounting screens, invitations, retention, integrations, and turning
@@ -183,54 +413,43 @@ project](#new-project)). Where a person would look for something it does not do,
 with the command to copy: **To change this item, run `baton task edit DOC-ii8w0c3fbyxa`
 or ask your agent.**
 
-### Scope and the project switcher
-
-The header's project switcher sets the project of the Project group and the default filter of the board. It lists
-the projects the reader can see with their status chip, the reader's own projects first, and has a filter field.
-**All projects** is the board's default for organization admins and auditors; everyone else opens on their team's
-first active project, and the console remembers the last one per browser.
-
-### What each role sees
-
-The console hides actions the reader cannot take and says why where the absence would confuse: the claims map shows
-**Only maintainers of Payments and admins can break claims** in the claim's sheet instead of a missing button. The
-server decides; the console only follows `GET /v1/me` and the project role. A refused action (403) still shows the
-error copy below, because rights can change while a page is open.
-
 ## The shell
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ [firefly | baton]  [▣ EU fee launch ▾]  [⌕ Search or jump to   ⌘ K]         ● Live  [✉ 6]  (LP) │  56 px
+│ [firefly | baton]  [⌕ Search or jump to   ⌘ K]                                ● Live  [✉ 6]  (LP) │  56 px
 ├─────────────────────────┬───────────────────────────────────────────────────────────────────────┤
-│ Now                     │                                                                       │
-│  ◉ Board                │   Page title                                          page actions    │
-│  ▦ My work              │   one line of context                                                 │
-│  ✉ Inbox              6 │   ─────────────────────────────────────────────────────────────────   │
-│ EU fee launch         ▾ │   content                                                  ┌─sheet─┐  │
-│  ▣ Overview             │                                                            │ detail│  │
-│  ☰ Work                 │                                                            │       │  │
-│  ▤ Plans                │                                                            └───────┘  │
-│  ⌥ Claims map           │                                                                       │
-│  ⋯ Trace                │                                                                       │
-│  ✧ Lessons              │                                                                       │
-│  ≡ Policy               │                                                                       │
-│ Acme                  ▸ │                                                                       │
-│                         │                                                                       │
+│ (LP) Lea Park           │   EU fee launch                                                       │
+│  ✉ Inbox              6 │   Live                                   [⟲ Now ▾]  [Filter]          │
+│  ☑ My work              │   4 people and 5 agent sessions in EU fee launch                      │
+│  ⚙ My agents            │   [ People 4 | Parts held 7 ]                                         │
+│ ┌─────────────────────┐ │   ─────────────────────────────────────────────────────────────────   │
+│ │[EU] EU fee launch  ▾│ │   content                                                  ┌─sheet─┐  │
+│ │     Payments team   │ │                                                            │ detail│  │
+│ │ ─────────────────── │ │                                                            │       │  │
+│ │  ⌂ Overview         │ │                                                            └───────┘  │
+│ │  ▦ Work             │ │                                                                       │
+│ │  ◉ Live             │ │                                                                       │
+│ │  ⟲ History          │ │                                                                       │
+│ │  ⚙ Settings         │ │                                                                       │
+│ └─────────────────────┘ │                                                                       │
+│ ─────────────────────── │                                                                       │
+│  ⌂ Acme    Organization │                                                                       │
 │  ⇤ Collapse sidebar     │                                                                       │
 └─────────────────────────┴───────────────────────────────────────────────────────────────────────┘
   240 px                    content max 1600 px, margin 32 px, gutter 24 px; sheet 440 px
 ```
 
-The second state is the software project: the switcher reads **Payments**, the project group's heading is
-**Payments** and its links lead to Payments' pages; nothing else in the shell changes. The organization group
-(**Acme**: Teams, Members, Devices and connectors, Data requests, Types and playbooks) starts collapsed and opens on
-its own pages.
+The second state is the software project: the place block reads **Payments**, its five links lead to Payments'
+modules, and nothing else in the shell changes. The third is the organization: the block reads **Acme**, with People,
+Teams, Agents and devices, Work types and Data requests, and the foot reads **Back to EU fee launch**
+([Navigation](#navigation)).
 
-- **Header (56 px):** the compact lockup (`brand/logos/firefly-baton-compact-*.svg`) links to the board; the project
-  switcher, which names the project by its title; search, **Search or jump to** (opens with `/`, `⌘ K` or `Ctrl K`; searches items, comments, notes, plans and lessons the reader may see, R25.7;
+- **Header (56 px):** the compact lockup (`brand/logos/firefly-baton-compact-*.svg`) links to the Inbox, the
+  console's home; search, **Search or jump to** (opens with `/`, `⌘ K` or `Ctrl K`; searches items, comments, notes, plans and lessons the reader may see, R25.7;
   its results panel is under [Search results](#search-results)); the live status; the inbox button with its open count; the
-  person menu (name and organization role, theme Light, Dark or System, keyboard shortcuts, Sign out).
+  person menu (name and organization role, **Your data**, theme Light, Dark or System, keyboard shortcuts, Sign
+  out).
 - **Live status** (one place for the whole console, `GET /v1/stream`):
 
   | State | Shows | Screen reader (polite, once) |
@@ -241,12 +460,14 @@ its own pages.
   | Offline | `offline` icon, **Offline**, with a banner: **You are offline. The page shows what baton knew at 10:41:52 and updates when you are back.** | **You are offline.** |
   | Read-only | Banner: **baton is read-only right now. You can look around; claims, handoffs and breaks wait until it is back.** (503 `unavailable` on a write) | Announced with the banner |
 
-- **Sidebar (240 px, a 64 px rail; [DESIGN.md](../../DESIGN.md#navigation)):** three groups with headings (**Now**, the project's name, the organization's
-  name). The current item has `aria-current="page"`, the `--selected` background and a semibold label; no side bar
-  or amber (amber stays for holders). Collapsing keeps icons with tooltips and accessible names.
+- **Sidebar (240 px, a 64 px rail; [DESIGN.md](../../DESIGN.md#navigation)):** three zones told apart by structure:
+  your own area, the framed place block whose top is the place switcher, and the foot that leads to the other place
+  ([Navigation](#navigation)). The current item has `aria-current="page"`, the `--selected` background and a
+  semibold label; no side bar or amber (amber stays for holders). Collapsing keeps icons with tooltips and accessible
+  names.
 - **Phone (below 760 px):** the sidebar becomes a menu button in the header that opens it as a sheet from the left;
-  the header keeps the mark, the project switcher (as an icon button with the project name as its label), search
-  as an icon button, the inbox button and the person menu. The live status moves under the page answer as one line.
+  the header keeps the mark, search as an icon button, the inbox button and the person menu; the page's trail names
+  the place. The live status moves under the page answer as one line.
 - **Sheets:** details open in a side sheet on the right (440 px; full screen below 760 px). From 1100 px up it is a
   non-modal `<dialog>` opened with `show()`, and the content area gives up the sheet's width while it is open
   (`margin-right: 440px`), so nothing focusable sits under it (WCAG 2.4.11). Below 1100 px there is no room beside
@@ -263,18 +484,18 @@ its own pages.
   is computed from each waiter's own request, never from the claim that ended. Announced politely; errors are never only a toast.
 - **Session expiry (WCAG 2.2.1):** two minutes before the console session ends, a dialog: **Your session ends in 2
   minutes. Stay signed in to keep working.** with **Stay signed in** and **Sign out**. When it ends: the sign-in page
-  with **You were signed out after 12 hours. Sign in again to go back to Claims map.** and the same route after
+  with **You were signed out after 12 hours. Sign in again to go back to Live.** and the same route after
   sign-in.
-- **Keyboard shortcuts:** `/` search, `g b` board, `g i` inbox, `g c` claims map, `g w` work items, `g t` trace,
-  `?` the list, `Esc` closes the top sheet or dialog. They work only when focus is not in a field, and the person
+- **Keyboard shortcuts:** `/` search, `g i` Inbox, `g m` My work, `g o` Overview, `g w` Work, `g l` Live, `g h`
+  History, `g s` Project settings, `p` the place menu, `?` the list, `Esc` closes the top sheet or dialog. They work only when focus is not in a field, and the person
   menu has **Keyboard shortcuts: on | off** (WCAG 2.1.4).
 
 ### Time control: a past moment
 
 **The question:** what did this look like at a moment that has passed, and who did what then? (R51.7, AC-235)
 **Reader:** Lea after an incident (**what held `src/api/**` at yesterday's end of day?**); Ida tracing a release;
-anyone reading a run as it stood before a change. **Where:** the board, the claims map, a work item, a run and the
-trace. Every other screen shows only now. **Reads:** every read of those screens with `as_of` (a journal position, or
+anyone reading a run as it stood before a change. **Where:** Live (People and Parts held), a work item, a run
+and History. Every other screen shows only now. **Reads:** every read of those screens with `as_of` (a journal position, or
 an RFC 3339 time that resolves to one); the answer's `Baton-Journal-Position` and `Baton-As-Of`; `GET /v1/meta` for
 `journal.oldest_as_of`, `journal.retention_months` and `journal.legal_hold`.
 
@@ -297,9 +518,9 @@ Show a past moment
 - The retention line follows `GET /v1/meta` and is hidden while a retention refusal shows, which says the same; under a legal hold it reads **Acme is under a legal hold, so baton keeps
   everything since Mar 3, 2025.**
 - The moment goes into the URL as `as_of=2026-12-20T17:00:00+01:00` (or `as_of=1204330`), so a link opens the same
-  past. Links between the five screens keep it, the sidebar's Board, Claims map and Trace and the lockup included,
-  so a lead who reads the board as of yesterday 17:00 opens the claims map at the same moment; every other link
-  drops it, and that screen opens at now.
+  past. Links between those screens keep it, the sidebar's Live and History included, so a lead who
+  reads Live as of yesterday 17:00 opens Parts held at the same moment; every other link drops it, the lockup
+  included, and that screen opens at now.
 
 **The banner.** While the screen shows the past, a banner fills the shell's second row, under the header and across
 the whole width (sidebar and content), sticky under the header. It is the first thing on the page and stays in view:
@@ -345,7 +566,7 @@ the whole width (sidebar and content), sticky under the header. It is the first 
   (which keeps `as_of`), Show all.
 - A sheet's action area shows one line in place of its buttons: **No actions while you look at Dec 20, 17:00. [Back
   to now]**.
-- The board's Needs you cards are not shown: they are about what waits now.
+- Live's wait notes link nowhere: they are about what waits now.
 - Times drop what history does not keep (ADR 0036): heartbeats and session lease ends are not stored for the past,
   so a session line reads **Active at 17:00** instead of **last seen 4 s ago**, and a claim bar reads **Exclusive · held
   since 16:20** instead of a lease countdown. The maximum hold (**at the latest 02:00**) still shows.
@@ -471,7 +692,7 @@ pill, so the bar reads like a sentence.
   3 Fees by country**. It is never red: nobody is refused.
 
 **Conflict and waiter lines for parts** name the part, the document and the holder, most specific first, in the
-board's Needs you cards, the claim sheet, the conflict answer and the chat board:
+inbox rows, the claim sheet, the conflict answer and the chat board:
 
 - Conflict: **Lea Park holds 3 Fees by country in EU fee report.docx, which covers the 3 Fees by country/Spain
   you asked for.** A whole document: **Lea Park holds all of EU fee report.docx.** A range: **Ben Okafor holds
@@ -764,32 +985,29 @@ When the console cannot do something in v1, it shows the command: a monospace bl
 
 Each screen lists the API it reads and acts on, so the Frontend engineer can wire it without guessing.
 
-### Live board
+### Live: People
 
 **The question:** who and which agents work on what right now, and is anything in someone's way?
 **Reader:** Lea, the team lead, in the morning and through the day; any member before they start.
 **Reads:** `GET /v1/reports/who` (sessions with step and claims), `GET /v1/presence` (grouped by device), live
 updates from `GET /v1/stream?project=…` (`claim.*`, `session.*`, `presence.digest`, `handoff.*`).
 
-**First look, in order:** the context line; the **Needs you** cards when something waits for the reader; the people
-with their amber pills. Prototype: [`prototypes/board.html`](prototypes/board.html).
+**Where:** Live's home, `/projects/:org/:project/live`, the first of its two views (People, [Parts
+held](#live-parts-held-and-break-a-claim)). **First look, in order:** the context line, the people with their amber
+pills, and a wait on the row it concerns. Prototype: [`prototypes/modules/live.html`](prototypes/modules/live.html);
+[`prototypes/board.html`](prototypes/board.html) keeps the row details and the session sheet. Live has no **Needs
+you** cards (D250): what waits for the reader is in the [Inbox](#inbox), the only list of it.
 
 ```text
-Board                                                                            [⟲ Now ▾]  [⚲ Filter]
-4 people and 5 agent sessions in EU fee launch
+EU fee launch
+Live                                                                             [⟲ Now ▾]  [⚲ Filter]
+4 people and 5 agent sessions in EU fee launch; Ben waits for 3 Fees by country
+[ People 4 | Parts held 7 ]
 
-Needs you                                                                          3 more in your inbox
-┌ ⧗ Ben waits for 3 Fees by country ──┐ ┌ ✓ Approve step 5, desk research ───┐ ┌ ✋ Ana asks to take Source review… ┐
-│ Ben Okafor, first in line since 10:31│ │ Ana Ruiz, EU fee benchmarks, due 17:00│ │ Ana Ruiz, open until tomorrow 10:12 │
-│ (🔒 3 Fees by country)               │ │ (Source changed) (Source missing)   │ │ “I have the FR sources open alre…”  │
-│ [Hand it over]                       │ │ [Review the step]                   │ │ [Answer]                            │
-└──────────────────────────────────────┘ └─────────────────────────────────────┘ └─────────────────────────────────────┘
-
-People
        Agent                         Working in                          Doing                          Last seen
 ┌ (BO) Ben Okafor   Payments team, data analysis ───────────────────────────────────────────────────────────── ⋯ ┐
 │ ●  (BO🤖) Codex on ben-xps         ⛁ acme-analytics › sales.orders     Recompute EU volumes on v13          now │
-│      (🔒 sales.orders)  (⧗ 3 Fees by country)  (Input changed)                                                  │
+│      (🔒 sales.orders)  (⧗ 3 Fees by country)  Waits for you, first since 10:31 · Answer in your inbox       │
 └─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ (LP) Lea Park (you)   Payments lead, writing ──────────────────────────────────────────────────────────────── ⋯ ┐
 │ ●  (LP🤖) Claude Cowork connector  ▥ Pricing › EU fee report.docx      Drafting 3 Fees by country         1 min │
@@ -810,17 +1028,11 @@ People
 The second state is **Payments**, the software project, with the same parts in the same order:
 
 ```text
-Board                                                                            [⟲ Now ▾]  [⚲ Filter]
+Payments
+Live                                                                             [⟲ Now ▾]  [⚲ Filter]
 4 people and 6 agent sessions in Payments
+[ People 4 | Parts held 7 ]
 
-Needs you                                                                          5 more in your inbox
-┌ ⚠ Ben holds a file your agent asked for ─┐ ┌ ✉ Handoff from Ana Ruiz: Refunds API ─┐
-│ Your Claude Code on lea-mbp asked at 10:40│ │ Ana Ruiz · Claude Code, ends at 02:00  │
-│ (🔒 src/**/*.sql)                         │ │ (🔒 src/api/**)  (✎ docs/refunds.md)   │
-│ [Ask Ben to hand it over]                 │ │ [Open the handoff]                     │
-└───────────────────────────────────────────┘ └────────────────────────────────────────┘
-
-People
 (BO) Ben Okafor   Payments team, data analysis
   ●  Codex on ben-xps        ⑂ acme/payments › feat/fees            Waits for src/api/users.py, first      now
 (LP) Lea Park (you)   Payments lead, writing
@@ -854,25 +1066,18 @@ card borders and the pills.
   heading (**ana-mbp, Ana Ruiz's MacBook, 2 sessions**), then the same session rows, then the device's member-bound
   locks.
 - **The context line** counts the people and agent sessions listed below it, never a different set. It states no
-  other fact: the most important one is the first **Needs you** card.
-- **Needs you:** up to 3 cards, on the 12-column grid (4 columns each; one column on phones), each the ask as its
-  title, who asks and when it ends as its meta line, the claim pill or marks it is about, and its one action
-  (**Hand it over**, **Review the step**, **Answer**, **Open the handoff**). They are the first 3 of the reader's
-  inbox items in this project that ask the reader for something (a waiter or a handoff request on the reader's
-  claims, a handoff to the reader, an approval, a take request, a question or a guided decision), in the
-  [inbox's order](#inbox): the reader's own conflict first, then who waits on the reader now, then what ends
-  first. The heading's link counts every waiting inbox item the cards do not show, in every project: **3 more in
-  your inbox** (the inbox's 6 minus the 3 cards); with one left, **1 more in your inbox**. A conflict that is not an
-  inbox item is a card but not counted. The cards use the violet of **waits on a person** (`--request-open-bg`, a
-  dashed `--request-open-edge`), never amber. When nothing waits, the cards are replaced by one line: **Nothing
-  waits for you.** with the link **See what you answered today**. The chat board names the same first card, so the
-  two answers agree at any moment.
-- **Filters** (one popover, **Show on the board**): Group by (Person, Device, Team), Team, and Person (with **Only
-  me**); the project follows the switcher (**All projects** for admins and auditors). Applied filters show as
+  other fact than the first wait, when one concerns the reader: **…; Ben waits for 3 Fees by country**.
+- **Waits on a row:** a wait shows on the row of the session it concerns, after its pills, in the violet of **waits
+  on a person** (`--request-open-ink`), never amber: on Ben's row, **Waits for you, first in line since 10:31 ·
+  Answer in your inbox**, where the link opens that item in the Inbox; on someone else's, **Waits for Lea Park, since
+  10:31**. A stale session's lapse reads the same way in warning ink: **Lapses at 10:43 unless the session comes
+  back**. Live never lists waits apart from their rows, and never acts on them: the Inbox answers them.
+- **Filters** (one popover, **Show in Live**): Group by (Person, Device, Team), Team, and Person (with **Only
+  me**); the project follows the place block (**All projects** for admins and auditors). Applied filters show as
   removable chips under the header, the Filter button counts them, and the context line speaks of the filtered set:
   **1 person and 2 agent sessions match: Ana Ruiz in EU fee launch**.
 - **Rows open sheets:** a session row opens the [session sheet](#session-sheet-and-end-a-session); a pill opens the
-  claim's popover, and from there the claim's sheet (the same as on the claims map).
+  claim's popover, and from there the claim's sheet (the same as in Parts held).
 - **Sort:** people with a conflict or a waiter first, then by name. Never by activity or output (principle 6).
 - **Missing values** are written as words (**no claims**, **holds nothing**, **none**), never as a dash: a screen
   reader reads a dash as **em dash** and a sighted reader cannot tell a missing value from a loading one.
@@ -882,16 +1087,16 @@ States:
 | State | What the reader sees |
 | --- | --- |
 | Full | As above |
-| Nothing waits for you | The Needs you cards give way to one line, **Nothing waits for you.**, with the link **See what you answered today**; the people as above |
-| The reader has no agent yet (Tom Nguyen, a member who is not a developer) | In the place of Needs you, an info banner with the `plug` icon: **You have no agent in EU fee launch yet** **Connect Claude to see this board and take your part of the work from a chat or Cowork. Nothing to install.** with **Connect Claude** (secondary; it opens the Connect Claude sheet on Devices and connectors). It shows while the reader has no live session, no connector and no device token; the people as above |
-| Loading | The context line **Loading the board…** (the polite status); three Needs you cards and two people cards in the skeleton tone at their real size, `aria-busy` and inert |
+| Someone waits for the reader | The context line ends with the first wait (**…; Ben waits for 3 Fees by country**) and the waiter's row carries **Waits for you, first in line since 10:31 · Answer in your inbox** |
+| The reader has no agent yet (Tom Nguyen, a member who is not a developer) | Above the people, an info banner with the `plug` icon: **You have no agent in EU fee launch yet** **Connect an agent to see who works here and take your part of the work from a chat or Cowork. Nothing to install.** with **Connect an agent** (secondary; it opens the Connect an agent sheet on My agents). It shows while the reader has no live session, no connector and no device token; the people as above |
+| Loading | The context line **Loading who works in EU fee launch…** (the polite status); two people cards in the skeleton tone at their real size, `aria-busy` and inert |
 | Empty: no sessions | Context **No one is working in EU fee launch right now**; under it, **How sessions get here**: **A session appears when an agent works in a source of EU fee launch: a document in Pricing, the dataset sales.orders, the corpus EU fee benchmarks, or the repository acme/fee-engine.** with **Connect Claude** (the primary) and **See the sources** |
 | Empty: no sessions, in Payments | The same title, then **A session appears when an agent works in acme/payments, the repository of Payments. To coordinate it, run `baton hooks install` in its folder.** with the command to copy, and **Connect Claude** |
 | Filters match nothing | Context **No sessions match these filters**; **Nothing matches Person: Cara Lind and Team: Payments** **Cara Lind is in the Ledger team. Clear a filter to see her session.** with **Clear filters** |
 | Partial | The people and their rows load, the claims fail: under each row, in place of its pills, **Claims could not load.** with **Retry** |
-| Reconnecting (stale) | Context **Showing what baton knew at 10:41:52. Reconnecting…**; a warning banner **Live updates paused** **The board shows what baton knew at 10:41:52 and catches up when the connection is back. Your agents keep working.** Rows stay as they were; nothing is dimmed |
-| Error | A danger banner **baton could not load the board** **Your agents keep working. The board tries again in 10 seconds.** with **Retry now** |
-| A past moment | The [time control](#time-control-a-past-moment)'s banner; context **At Dec 20, 17:00: 3 people and 3 agent sessions in EU fee launch**; no Needs you; rows read **Active at 17:00**; pills read **held since 16:20**; no session sheet action |
+| Reconnecting (stale) | Context **Showing what baton knew at 10:41:52. Reconnecting…**; a warning banner **Live updates paused** **Live shows what baton knew at 10:41:52 and catches up when the connection is back. Your agents keep working.** Rows stay as they were; nothing is dimmed |
+| Error | A danger banner **baton could not load Live** **Your agents keep working. Live tries again in 10 seconds.** with **Retry now** |
+| A past moment | The [time control](#time-control-a-past-moment)'s banner; context **At Dec 20, 17:00: 3 people and 3 agent sessions in EU fee launch**; wait notes without their links; rows read **Active at 17:00**; pills read **held since 16:20**; no session sheet action |
 | Someone's only claims are in a handoff | Lea's card has one row, **No live session · 2 claims in your handoff to Ben Okafor, until 01:50**, with those pills; Ben's card shows his Cowork session, which can accept them |
 | Session went stale | Its row shows the stale ring and **No heartbeat for 3 min; its claim lapses at 10:50** in warning ink |
 | Permission denied | **EU fee launch is visible to its team only. Ask Lea Park, its lead, for access.** (a project of visibility `team`) |
@@ -899,10 +1104,10 @@ States:
 | Hooks inactive (Payments) | A session whose `hooks_state` is inactive shows **hooks off: edits are not checked** in `--warning-ink` with the `warning` icon (EC-36) |
 | Advise-only cloud session | **warnings only (no runner identity)** after the agent (D30, `enforcement_cap: advise`) |
 
-Keyboard and screen reader: the board is a list of people (`<section>` per person with its `h3`), each with a list
+Keyboard and screen reader: People is a list of people (`<section>` per person with its `h3`), each with a list
 of sessions; every session line and every bar is a button in reading order. `Tab` moves through them; the filter
 chips and the group switch come before the list. One polite live region (`aria-live="polite"`) announces a summary
-of changes at most every 10 seconds: **Board updated: 2 claims changed, 1 session went stale.** Focus never moves
+of changes at most every 10 seconds: **Live updated: 2 claims changed, 1 session went stale.** Focus never moves
 when rows change; a row that disappears while focused moves focus to the next row and announces **Ana Ruiz's session
 ended.**
 
@@ -951,12 +1156,15 @@ End Ana Ruiz's session on ana-mbp?
 | Not allowed (403) | **Only organization admins can end another member's session.** |
 | Reason too short | **Write at least 10 characters, so Ana knows why.** |
 | baton unreachable | **baton did not answer, so the session is still live. Try again in a moment.** |
-| An older session of another member (admin or auditor) | The sheet asks for the reason first, as the trace explorer does ([older sessions](#trace-explorer)) |
+| An older session of another member (admin or auditor) | The sheet asks for the reason first, as the trace explorer does ([older sessions](#history-results-and-the-trace)) |
 | An older session of another member (anyone else) | In place of the sheet's content: **Ana Ruiz's sessions older than 24 hours are visible to admins and auditors only.** |
 
-### Claims map and Break a claim
+### Live: Parts held, and Break a claim
 
-**The question:** who holds which part of the work, and who waits for it?
+**The question:** who holds which part of the work, and who waits for it? **Where:** Live's second view,
+`/projects/:org/:project/live/parts`, the same moment as People read by document, dataset or path (it was the claims
+map). Prototype: [`prototypes/modules/live.html?state=parts`](prototypes/modules/live.html?state=parts) for its
+place in Live, [`prototypes/claims.html`](prototypes/claims.html) for the tree and its sheets.
 **Reader:** anyone before claiming a part; a lead freeing a stuck resource (AC-75).
 **Reads:** `GET /v1/projects/{id}/claims-map` (claimed and recently touched resources of every source, **built from
 claims and journaled edits of the last 30 days**, OQ-8; paged with `limit` and `cursor`, ADR 0046; `as_of` for a past
@@ -970,12 +1178,12 @@ parts people claim (a document and its sections; a corpus's questions and topics
 paths; a repository's paths), each part one row of three columns: the part (a twisty for a part with parts under it,
 its kind icon, its name as a person names it, keys in monospace), its holders as pills (amber for an exclusive
 holder, violet for who waits, dashed for intent and parked), and its last change (**10:41, Lea Park**). A part with a
-claim opens the claim's sheet beside the map. The page header: **Claims map**, **7 claims in 4 sources; Ben Okafor
-waits for 3 Fees by country**, the time control and the view switch All parts | Someone waits. A search field finds a
+claim opens the claim's sheet beside the map. The page header: the trail **EU fee launch**, the title **Live** with the tab **Parts held**, **7 parts held in 4
+sources; Ben waits for 3 Fees by country**, the time control and the view switch All parts | Someone waits. A search field finds a
 part; the note beside it says **Built from claims and saves of the last 30 days; baton never reads your files**.
 
 ```text
-Claims map                                                   [⟲ Now ▾] [All parts|Someone waits]
+Live · Parts held                                            [⟲ Now ▾] [All parts|Someone waits]
 7 claims in 4 sources; Ben Okafor waits for 3 Fees by country
 [ Find a part, like 3 Fees or sales.orders ]        Built from claims and saves of the last 30 days…
 ┌ (▥) Pricing · SharePoint library; claims here are advisory ─────────────────────────────────┐
@@ -1029,7 +1237,7 @@ documents, a dataset and a question have no common tree. The source picker reads
 sources keep the file tree above, as one group among the others.
 
 ```text
-Claims map                                [⟲ Now ▾]                 Source [All sources ▾]
+Live · Parts held                         [⟲ Now ▾]                 Source [All sources ▾]
 6 claims in EU fee launch. Nobody waits; 2 are in your handoff to Ben Okafor.
 Built from claims and edits of the last 30 days, grouped by source. Claims on documents, data and folders are
 advisory: baton keeps agents that ask from colliding, but it cannot stop an edit made in another app.
@@ -1113,7 +1321,7 @@ Break Ana Ruiz's claim on src/api/**?
 | Parked after a handoff | **6 claims in Payments. 2 are parked for Lea Park until her next session in Payments; 1 has someone waiting.** The parked bars on `api/` and `refunds.md` |
 | Empty map | **No claims and no recent edits in Payments.** Paths appear here when an agent claims or edits them through baton. |
 | Source has no claims, others do | **No claims in github.com/acme/payments-docs. 3 claims in github.com/acme/payments.** [Show it] |
-| Loading, error, permission denied, stale | As the board, with **the claims map** in the copy |
+| Loading, error, permission denied, stale | As People, with **Parts held** in the copy |
 | Archived project | **Payments is archived: it keeps its history and takes no new claims.** Actions are hidden |
 | Large tree | The tree renders the first 200 children of a directory, then **Show 1,840 more in src/generated/** (a button) |
 | Sources that are not git | Grouped by source, as above |
@@ -1127,9 +1335,23 @@ the next name with it, Enter selects (opens the claim's sheet, focus on its titl
 part). Each source card's tree is its own `tree`, named by the source. The pills inside a part are in the part's
 accessible name (**3 Fees by country, section of EU fee report.docx: exclusive, Lea Park; Ben Okafor waits, first**).
 
-### Trace explorer
+### History: results and the trace
 
-**The question:** who and what made this result, with which agent, from which device, and why?
+**The questions:** History's home: what did this project produce? A result's trace: who and what made this result,
+with which agent, from which device, and why? **Where:** `/projects/:org/:project/history`, and `/history` with the
+place All projects (D245).
+
+**History's home** lists the project's results, newest first, on one column template: Result (kind icon and name,
+**sales.orders, version 13**, **DE fees, finding**, **1 Summary, EU fee report.docx**, **Commit 7e8f9a0, fee caps API
+docs**), Kind or its mark (**Dataset version**, **Source changed**, **Approved**), Made by (person first, **Ben Okafor
+· Codex**) and When. Context **5 results in EU fee launch in the last 14 days**. Above it, the trace field: **Trace a
+result, a document, a dataset version or a commit** with **Trace**. A row opens that result's trace below. Empty:
+**No results in EU fee launch yet** **When someone records a report, a dataset version, an approved section or a
+commit, it shows here with what it came from.** Loading: the rows in the skeleton tone. Error: **baton could not load
+the history of EU fee launch** **Nothing changed. The page tries again in 10 seconds.** with **Try again**. Prototype:
+[`prototypes/modules/history.html`](prototypes/modules/history.html).
+
+**A result's trace**, opened from a row or the field:
 **Reader:** Ida the auditor; a lead following a report back to its findings and sources; a developer following a commit
 to its item and plan.
 **Reads:** `GET /v1/trace?from=…&direction=up|down|both&depth=1..5`, `GET /v1/journal/entries/{id}` (`TraceNode.entry`,
@@ -1251,7 +1473,7 @@ from here**) plus a **Details** button; the relation text comes before the node 
 Activity, Split the refund handler, succeeded**). The direction switch is a radio group; **Links to follow** a select. **shown above** is a link whose target receives
 focus.
 
-### Project pages: overview, milestones, members, sources and settings
+### Overview and Project settings
 
 **The questions:** Overview: what is this project, where does its work live, and where does it stand? Milestones:
 what does it aim at, by when, and is it on track? Members: who may work here, with which role, and where does the
@@ -1265,8 +1487,19 @@ closing with open items), the grant and revoke of roles (R2.10), `updateProject`
 [`project-milestones.html`](prototypes/project-milestones.html), [`project-members.html`](prototypes/project-members.html),
 [`project-sources.html`](prototypes/project-sources.html), [`project-settings.html`](prototypes/project-settings.html).
 
-Each page has the project's name as its title, its own context line and at most one primary action, then the page
-tabs Overview, Milestones, Members, Sources, Settings. The sidebar's Overview leads to them.
+**Where they are now (D244, D249):** the Overview is the project's front page and has no tabs. Its three answers
+lead into the modules that own them: **Where it stands** (the next milestone, **2 of 10 done**, **1 overdue:
+Interview two DE acquirers**, **Open the work**), **Right now** (**4 people, 5 agents**, **Ben waits for 3 Fees by
+country, which you hold.**, **Open Live**) and **In the way** (blocked, overdue or over a limit, **See it on the
+board**), then the **Handoff note**. Its identity line reads **(Active) Payments team · Owned by Lea Park · Due dates
+in Madrid time**; its trail reads **Project overview**. It lists no people and no work: **Who works on what** is
+Work's board by person, **Milestones** is a view of Work (`/projects/:org/:project/work/milestones`), and **Members**,
+**Sources** and **Settings** are pages of **Project settings** (`…/settings/members`, `…/settings/sources`,
+`…/settings`) with **Claim rules** and **Agent lessons**. A new project's Overview says **EU fee launch has no work
+yet** **Add the first piece of work, then connect where it lives: a document library, a dataset, a research corpus or
+a repository.** with **Add work item** and **Connect a source**. Prototypes:
+[`modules/overview.html`](prototypes/modules/overview.html), [`modules/settings.html`](prototypes/modules/settings.html).
+The page sections below keep their content and states; where they say tab, read the module's view or page.
 
 **Overview**, on the grid: the main column (span 8) holds **Milestones** (open ones by due date: name, **Jan 15, in 25
 days**, a meter with **2 of 10 done**, **1 overdue** in warning ink with the calendar icon), **Who works on what** (Nobody
@@ -1301,7 +1534,7 @@ reason; it stays if the project moves to another team.**
 **Sources** is one row list: Source (icon and name), Kind (**SharePoint library**, **Research corpus, 14 entries**,
 **BigQuery dataset, version 13**, **Folder, watched on 2 devices**, **GitHub repository**), Claimed now (**2 sections of EU
 fee report.docx**, **Nothing**), Last change. A source opens its sheet: Where (address, added by, **Advisory: an edit made
-in Word is not stopped**), Claimed now as pills, **Open in the claims map** and Remove…. The primary action **Add a
+in Word is not stopped**), Claimed now as pills, **Open in Live** and Remove…. The primary action **Add a
 source** opens a sheet: **What kind of place is it?** as option cards (a document library, a folder on your devices, a
 dataset, a research corpus, a repository, each with what can be claimed in it), then the command to copy, `baton
 source bind --project acme/eu-fee-launch sharepoint://…`, and **Or ask your agent: “Add the Pricing library to EU fee
@@ -1339,7 +1572,14 @@ change these**.
 | Archived | Info banner: **Archived on Dec 19 by Lea Park** with the reason; **Its work, claims and history stay as they were, and nothing new starts here.** [Unarchive…] |
 | Loading, error, permission denied | As the board |
 
-### Work: the work board and the list
+### Work: the board and the list
+
+**Where:** Work's home, `/projects/:org/:project/work` (Board) and `…/work/list` (List); its other views are Plans and
+Milestones, all four as tabs under one header with **Add work item** as its primary. Every card and every step has
+**Give to…** (D249), the one action that changes who does it; it opens the same dialog everywhere: **Give Fee cap
+tests for DE and NL to Cara Lind?**, **Raj Mehta is told, with your reason, when he is back on Jan 6.**, **Cara Lind
+finds it in her inbox. She has 2 of 4 open, 3 after this.**, the reason, **Keep it with Raj** and **Give it to Cara**.
+Prototype: [`prototypes/modules/work.html`](prototypes/modules/work.html).
 
 **The question:** what is open in this project, who has it, and what is in the way?
 **Who:** everyone who can see the project; **My work** in the Now group is the same board scoped to the reader and
@@ -1728,7 +1968,12 @@ Keyboard and screen reader: the sheet's heading is the run's title; the steps ar
 number, the name and the state (**6, Fact check, running**); each **To start** and **To close** list is a `ul` with the
 met or missing word first. The commands are `bt-command` blocks with their Copy button.
 
-### Plans and Who does what
+### Work: Plans and Who does what
+
+**Where:** Work's Plans view, `/projects/:org/:project/work/plans`; a plan keeps its own page at `/plans/:id`, with
+the trail **EU fee launch › Work**. A plan's **Reassign…** is **Give to…**, the dialog of the board; its take request
+cards move to the Inbox (D250), and a row that has one shows the chip **Ana asks to take** with the link **Answer in
+your inbox**.
 
 **The questions:** Plans: which plans does this project follow, and is each one covered? A plan's Who does what: who
 does which part of it, who answers for it, and is it covered?
@@ -1819,7 +2064,12 @@ Lea Park owns it, approved at version 4, for Pricing proposal due Jan 15
 | Error | **Who does what could not load** **Nothing changed. The work board still shows each item with its responsible.** [Retry] |
 | No plans | As Plans' empty state |
 
-### Lessons to confirm
+### Project settings: Agent lessons
+
+**Where:** `/projects/:org/:project/settings/lessons`, a page of Project settings. It opens on the project's lessons
+with the filter **Waiting for confirmation** first when some wait (**14 lessons its agents follow; 3 wait for someone
+to confirm them**); each waiting one has **Confirm for the team**. The Inbox's notice **3 agent lessons wait for
+someone to confirm them** links here.
 
 **The question:** which lessons reach only their author, and what happens for the team when I confirm one?
 **Reader:** contributors and maintainers of the project (R29.10), after an import and when agents write lessons;
@@ -1895,7 +2145,9 @@ the button's description (`aria-describedby`), so a screen reader hears what con
 ### Inbox
 
 **The question:** what waits for me, and what do I do about it?
-**Reader:** every member, first thing in the morning and whenever the inbox count grows.
+**Reader:** every member, first thing in the morning and whenever the inbox count grows. **Where:** the home of the
+reader's own area and of the console (`/` opens it, D248); the only list of what waits for a person (D250).
+Prototype: [`prototypes/modules/inbox.html`](prototypes/modules/inbox.html).
 **Reads:** `GET /v1/inbox`, the record behind each item (`/v1/handoffs/{id}`, `/v1/requests/{id}`,
 `/v1/decisions/{id}`, `/v1/results/{id}`). **Acts:** handoff `acknowledge` (on open), `accept`, `decline`,
 `withdraw` (sender); request `answer`, `decline`, `withdraw`; a take request `answerRequest` (`accept: true`) or
@@ -1927,7 +2179,8 @@ every project, the newest on top**.
    every tie.
 
 The context line names the first item: **6 things wait for you; Ben has waited for 3 Fees by country since 10:31**.
-The board's **Needs you** cards are the first three asks of this list in the board's project, in this order.
+It is the only list of what waits for a person (D250): Live shows a wait on its row and links here; the chat
+board's Needs you names the first ask of this list, in this order.
 
 ```text
 Inbox
@@ -2016,7 +2269,10 @@ Keyboard and screen reader: the list is a `listbox`-free plain list of links (ea
 the URL, `/inbox/inb_…`); the detail region is labeled by its heading and receives focus on open. `j` and `k` move
 to the next and previous item when shortcuts are on.
 
-### Project policy
+### Project settings: Claim rules
+
+**Where:** `/projects/:org/:project/settings/claim-rules`, a page of Project settings; the title stays **Project
+settings** and the page tab reads **Claim rules** (it was Policy).
 
 **The question:** what rules does this project follow, and what happens if I change one?
 **Reader:** Lea, maintainer; everyone else reads it.
@@ -2087,7 +2343,11 @@ Payments warns on conflicts (advise). Claims last 10 minutes and renew with hear
 | Leaving with unsaved changes | **Leave without saving? Your 2 changes to the policy are lost.** |
 | Loading, error, permission denied | As the board |
 
-### Members and Remove a member
+### Organization: People, and Remove a member
+
+**Where:** `/org/people`, the Organization's home, in the organization's place block (D246). The page is titled
+**People** (it was Members) with the trail **Acme organization**. Prototype:
+[`prototypes/modules/org.html`](prototypes/modules/org.html).
 
 **The question:** who is in the organization, and how do I offboard someone without losing their work?
 **Reader:** Omar, the admin (others see their team's members only, read-only).
@@ -2149,7 +2409,9 @@ Merge ana@old-mac into a member?
 - A member who already has records in the same import: **Ana Ruiz already has 40 records from this import. They are
   kept; the placeholder's records join them.**
 
-### Teams and a team
+### Organization: Teams and a team
+
+**Where:** `/org/teams` and `/org/teams/:team`, a page of the Organization.
 
 **The questions:** Teams: which teams does Acme have, who leads each, and what do they own? A team: who is in it, with
 which agents, what can each do, and how much room do they have?
@@ -2235,7 +2497,19 @@ kind of source and sources are added next. Prototype: **New project** on [`proto
 | Not allowed (403) | **Only a team's leads and Acme's admins create projects. Ask Lea Park, who leads the Payments team.** The button is not shown to anyone else, so this appears only when rights change while the dialog is open |
 | baton does not answer | **baton did not answer, so no project was created. Try again.** The form keeps what was typed |
 
-### Devices, tokens, and connectors
+### My agents, and the organization's Agents and devices
+
+**Where (D245):** the reader's own are **My agents** (`/my-agents`) in their own area; everyone's are the
+Organization's **Agents and devices** (`/org/devices`), for admins to revoke. **My agents** has one primary for
+everyone, **Connect an agent**, which opens a sheet with two paths, the machine first: **On a machine: Claude Code,
+Codex or another terminal agent**, 1. **On that machine, run this in a terminal:** `baton login` with **Copy**, 2.
+**Open the link it prints, check that the code matches, and approve the machine.** (the [Approve a
+device](#approve-a-device) page), 3. **Start your agent there. It shows on this page and in Live within a minute.**;
+then **In your chats: Claude**, the connector steps below. Its context line: **3 agents act for you, on 2 machines
+and 1 chat app; 2 are working now**; with none: **No agent acts for you yet** **Connect Claude Code or Codex on a
+machine, or Claude in your chats, and its work shows under your name.** with **Connect an agent**. Prototype:
+[`prototypes/modules/agents.html`](prototypes/modules/agents.html). The sections below keep their content; **Yours**
+is My agents and **Everyone's** is Agents and devices, and **Connect Claude** is the chat path of Connect an agent.
 
 **The question:** which machines and chat apps act for me, and how do I cut one off?
 **Reader:** every member (their own); admins (everyone's).
@@ -2371,7 +2645,10 @@ sketch follows [`prototypes/devices.html`](prototypes/devices.html) (states `con
 | Revoking the device you are on | Not possible here: the console is not a device; the row of the current CLI device has no special case |
 | Loading, error | As the board |
 
-### Data requests
+### Your data, and the organization's Data requests
+
+**Where (D245):** the reader's own requests are **Your data** (`/my-data`), from the person menu; everyone's, with the
+erasures to approve, are the Organization's **Data requests** (`/org/data-requests`).
 
 **The question:** how do I get a copy of my data, or have it erased, and where does my request stand?
 **Reader:** every member (their own); admins (everyone's, to approve erasures).
@@ -2418,7 +2695,10 @@ Admin: requests to approve (1)
 | Legal hold (409 `legal-hold`) | **Acme is under a legal hold, so erasure waits until an admin lifts it. Exports still work.** |
 | Loading, error | As the board |
 
-### Types, playbooks and the registry
+### Organization: Work types, playbooks and the registry
+
+**Where:** `/org/work-types` (Types), `/org/work-types/playbooks` (Playbooks) and the registry, in the Organization;
+the sidebar link and the title read **Work types**, its tabs **Types**, **Playbooks** and **Registry**.
 
 **The question:** which kinds of work and procedures does Acme have, what does each require, and what changes for
 people if I publish a new version? (D105, R41, R45, R48; ADR 0033, ADR 0034)
@@ -2659,7 +2939,7 @@ the **What changes** list is a live region announced once after each check (**2 
 | --- | --- |
 | Default | As above. The button names the identity provider from `GET /v1/meta` |
 | Signing in | **Signing you in…** with the button disabled |
-| Signed out after the session ended | **You were signed out after 12 hours. Sign in again to go back to Claims map.** |
+| Signed out after the session ended | **You were signed out after 12 hours. Sign in again to go back to Live.** |
 | Identity provider error | **Acme ID did not sign you in (access denied). Try again, or ask your admin if it keeps happening.** |
 | Membership not active (`membership-inactive`) | **Your membership of Acme is not active. Ask an Acme admin to reactivate it.** |
 | No membership | **You signed in as `ana@example.com`, who is not a member of Acme. Ask an admin for an invitation, or sign in with another account.** with **Sign in with another account** |
@@ -2795,7 +3075,7 @@ added when it names something specific (a path, a holder).
 | Below 760 | 4 columns and 16 px margins; the sidebar is a menu sheet; the header shows the 24 px baton symbol and caps the project switcher at 9.5 rem; page controls show their icons with their names for screen readers, and the primary action keeps its label; row lists use each list's phone template (by default the title and one value on the first line, every other value on its own line with its column name as a caption, `data-label`); sheets, dialogs and popovers take the full screen or the bottom of it; the work board scrolls one column at a time; targets 44 px (`--layout-target-touch`) |
 | 320 px at 400% zoom | Everything reflows in one column with no horizontal scroll (WCAG 1.4.10); long keys wrap (`overflow-wrap: anywhere` in monospace) |
 
-Board on a phone: one card per person, each session row stacks its agent, its place and its pills. Claims map on a
+Live on a phone: one card per person, each session row stacks its agent, its place and its pills. Parts held on a
 phone: each source's tree full width, a part's holders and its last change on their own lines; a part opens its sheet.
 
 ## Accessibility
@@ -2885,6 +3165,86 @@ Icons come from `brand/icons/sprite.svg` (`<svg><use href="#i-lock"/></svg>`) or
 named in `tokens.json` under each state, interface icons under `icons.ui`. Every string in this document is copy,
 not placeholder: put them in the i18n catalog as written.
 
+### The modules, in one step
+
+The module restructure ([Information architecture](#information-architecture)) moves screens; it does not rebuild
+them. Every page component keeps its reads, states and copy unless this section names a change. Build it in one
+branch, in this order, so the console works after each step.
+
+**1. Routes, with a redirect from every old one** (`console/projects/console/src/app/app.routes.ts`). Rename the
+parameters to `:org/:project` (the API key stays `org/project`, so `acme/eu-fee-launch`). Each old route becomes a
+`redirectTo` function that keeps the query string, so links in chats, the CLI and handoff notes still open the same
+view:
+
+| New route | Page component | Redirect from |
+| --- | --- | --- |
+| `''` | redirect to `inbox` | (was `board`) |
+| `inbox`, `inbox/:id` | `InboxPage` | unchanged |
+| `my-work` | `MyWorkPage` (new: a row list grouped by project, from `listItems?responsible=me`) | `work` (and `work?scope=mine`) |
+| `my-agents` | `DevicesPage` with `scope: 'mine'` | `devices` (`?scope=everyone` goes to `org/devices`) |
+| `my-data` | `DataRequestsPage` with `scope: 'mine'` | `data-requests` for a reader who is not an admin |
+| `projects/:org/:project` | `ProjectOverviewPage` (tabs removed) | `p/:owner/:repo` |
+| `projects/:org/:project/work`, `…/work/list` | `WorkPage`, `ItemsPage` | `p/:owner/:repo/work`, `p/:owner/:repo/items` |
+| `projects/:org/:project/work/plans` | `PlansPage` | `p/:owner/:repo/plans` |
+| `projects/:org/:project/work/milestones` | `ProjectMilestonesPage` | `p/:owner/:repo/milestones` |
+| `projects/:org/:project/live` | `BoardPage`, renamed `LivePage` | `board` (with the last place; `?project=` if present) |
+| `projects/:org/:project/live/parts` | `ClaimsMapPage`, renamed `PartsHeldPage` | `p/:owner/:repo/claims` |
+| `projects/:org/:project/history` | `TraceExplorerPage`, renamed `HistoryPage`, with the results list as its home | `trace` (`?from=` opens that trace) |
+| `projects/:org/:project/settings` | `ProjectSettingsPage` (General) | `p/:owner/:repo/settings` |
+| `projects/:org/:project/settings/members` | `ProjectMembersPage` | `p/:owner/:repo/members` |
+| `projects/:org/:project/settings/sources` | `ProjectSourcesPage` | `p/:owner/:repo/sources` |
+| `projects/:org/:project/settings/claim-rules` | `PolicyPage` (keeps its `canDeactivate`) | `p/:owner/:repo/policy` |
+| `projects/:org/:project/settings/lessons` | `LessonsPage`, opening on all lessons with the waiting filter | `p/:owner/:repo/lessons` |
+| `live`, `live/parts`, `history`, `work` with the place All projects | the same pages with no project | — |
+| `org/people` | `MembersPage` | `members` |
+| `org/teams`, `org/teams/:team` | `TeamsPage`, `TeamPage` | `teams`, `teams/:team` |
+| `org/devices` | `DevicesPage` with `scope: 'everyone'` | `devices?scope=everyone` |
+| `org/data-requests` | `DataRequestsPage` with `scope: 'everyone'` | `data-requests` for an admin |
+| `org/work-types`, `org/work-types/playbooks`, `org/work-types/:key`, `org/work-types/playbooks/:namespace/:name` | `DefinitionsPage`, `DefinitionPage` | `definitions`, `definitions/playbooks`, `definitions/types/:key`, `definitions/playbooks/:namespace/:name` |
+| `items/:id`, `plans/:id…`, `confirm/:id`, `device`, `sign-in`, `choose-organization`, `step-up-done` | unchanged | — |
+
+Page titles follow the names: **Live · EU fee launch · baton**, **History · EU fee launch · baton**, **Project
+settings · EU fee launch · baton**, **People · Acme · baton**, **My agents · baton**.
+
+**2. The place: one scope for the whole console** (`core/projects.ts`). Add a `Place` signal, `{kind: 'project', key}
+| {kind: 'all'} | {kind: 'org'}`, set from the route at first navigation (and from the last place in storage before
+it), and make every project page read it instead of the route parameters or the switcher. Filters stop carrying a
+project (`?project=` on the board goes away; the redirect turns it into the place).
+
+**3. The sidebar** (`baton-ui/src/lib/sidebar/sidebar.ts`, `console/src/app/shell/nav.ts`). Replace `NavGroup[]`
+with three inputs: `mine: NavItem[]` (Inbox with its count, My work, My agents), `place: {tile, name, sub, kind,
+items: NavItem[]}` and `foot: NavItem`. The place block is a `<section>` with its accessible name, the place switcher
+as its first child (the popover moves from `shell/project-switcher.ts` into it, with All projects, Acme organization
+and New project), then the items. Remove the collapsible groups and their stored state. The rail shows your icons, a
+divider, the tile button and the place icons. Render the block from the `Place` signal at first paint; the team line
+fills in when it loads.
+
+**4. The header** (`shell/shell.html`). Remove the project switcher; the lockup links to `/inbox`; the person menu
+gains **Your data**.
+
+**5. The page header** (`baton-ui/src/lib/page-header`). Add the `trail` input (the place, and the module on an object
+page), rendered above the `h1` as a `nav` named **Breadcrumbs** with an `ol` of ancestor links (or a plain scope
+label where there is no ancestor page), and an `identity` slot for an object's identity line.
+Every page passes its trail; a page in another place than the block's links to it with **Open in {place}**.
+
+**6. Move and rename inside pages.** Live: drop the Needs you cards from `BoardPage` and add the row's wait note
+(`bt-session-line` gains a `wait` input: the text and the inbox item it links to); People and Parts held become the
+two tabs of one header (`bt-page-tabs`). Work: one tab bar (Board, List, Plans, Milestones) over the four pages; the
+work card's **Move to…** menu and the plan row's **Reassign…** both open `bt-move-dialog` as **Give to…**; a plan's
+take request cards go (the row shows **Ana asks to take** with **Answer in your inbox**). Overview: remove its tabs,
+**Who works on what** and **Where the work lives**; add the three answer cards. Project settings: one tab bar
+(General, Members, Sources, Claim rules, Agent lessons) over the five pages. History: add the results list
+from `listResults` (`GET /v1/results?project=…`, newest first) above the trace; a row
+opens its trace with `GET /v1/trace?from=…`. My agents: **Connect an agent** for every reader, its sheet with the machine path
+(`baton login` to copy) before the chat path.
+
+**7. Shortcuts and copy** (`shell/shortcuts.ts`, the i18n catalog). `g i`, `g m`, `g o`, `g w`, `g l`, `g h`, `g s`,
+`p`; remove `g b`, `g c`, `g t`. Rename the strings in the [Names](#names) table; keep every other string.
+
+**8. Tests.** The end-to-end specs in `console/e2e/` go to the new routes, and one spec per redirect proves the old
+link opens the same view with its query string. `shell.spec.ts` checks the three zones, the place block's accessible
+name, and that no group is inserted after first paint.
+
 ## Decisions taken in this design
 
 Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews them with the design.
@@ -2916,5 +3276,12 @@ Recorded with `dev crew ask --decision` in auto mode; the Product owner reviews 
 | Load is counted in open work, never in days | **4 of 5** means open items and steps of what a person takes on at once (R59.5, R59.6) | The gallery's **3 of 5 days** read as time, which D21 and R36.1 keep to the person |
 | Project pages are tabs of the project | Overview, Milestones, Members, Sources, Settings under the project's header; Policy stays in the sidebar | One place for what a lead manages, without five more sidebar items |
 | Run and step states are their own token groups (C28) | `tokens.states.runs` and `tokens.states.steps`, with Unverified ochre dashed (`shield-question`) | A step that lost its session needs attention and has not been acted on yet |
+| Seven modules, one job each (D244) | You (Inbox, My work, My agents), Overview, Work, Live, History, Project settings, Organization | The audit found four screens answering who works on what and two called Board; fewer modules with one home each answer that with structure, not text |
+| Names by the reader's job (D245) | Live (with Parts held), History, Claim rules, Agent lessons, My agents, Your data, Work types | A newcomer can say what each is for; claim, handoff and baton stay only where the module shows them |
+| The organization is its own place (D246) | The place block swaps to Acme and the foot leads back to the project | Personal, project and organization scopes read apart by structure: your area on top, one framed place, the other place at the foot |
+| Project addresses (D247) | `/projects/:org/:project/<module>`, with a redirect from every `/p/:owner/:repo` route | The address says what it is and no longer reads as a repository; old links keep working |
+| The console opens on the Inbox (D248) | `/` and the lockup lead to the Inbox | Everyone starts with what waits for them; a lead reaches Live in one click |
+| Plans and milestones are views of Work, with one Give to (D249) | Board, List, Plans, Milestones under one header; Give to… on cards, items and steps | Giving a step to someone else takes two steps instead of four, with one dialog everywhere |
+| The Inbox is the only list of what waits (D250) | No Needs you cards on Live or plans; a wait shows on its row | One complete list instead of three partial ones |
 
 See also: [the MCP App board](mcp-app.md), [the prototypes](prototypes/index.html), [the brand guide](../../brand/README.md), [the MCP App contract](../../contracts/mcp-app.md).
