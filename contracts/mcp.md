@@ -153,6 +153,29 @@ through any other tool answers 403 `person-required` with `how` the person does 
   [What vendors receive](../docs/architecture/overview.md#what-vendors-receive); the processing notice repeats it
   (D44).
 
+## Tool profiles
+
+`tools/list` gives each host the tools its people need on every turn; `tools/call` runs every served tool for any
+host, with the same scopes and checks, so a profile only shortens the list (D173).
+
+- **Chat hosts** get the core set: claude.ai and Claude Desktop through the Claude connector, and ChatGPT through
+  its app. A host is a chat host when its client introduces itself as one (`clientInfo.name`: claude.ai, Claude,
+  ChatGPT, OpenAI), or when the credential is an OAuth grant to a chat connector, whatever the client calls itself.
+- **The core set** is the jobs a person does in chat: status and who (`baton_session`, `baton_status`,
+  `baton_who`), the boards (`baton_board`, `baton_work_board`), the inbox and its answers (`baton_inbox`,
+  `baton_answer`, `baton_step_approve`), handoffs (`baton_handoff`, `baton_handoff_respond`,
+  `baton_request_handoff`), claim and release (`baton_claim`, `baton_release`), take and answer (`baton_take`,
+  `baton_take_answer`), findings and citations (`baton_finding_record`, `baton_citation_check`), and search
+  (`baton_search`, `search`, `fetch`): 20 of the 57 tools, in this contract's order.
+- **Agent hosts** (Claude Code, Codex, IDEs, SDKs, and any client baton does not know) get every tool.
+- **Every tool on a chat host:** a connector at `/mcp/all` (`https://baton.example/mcp/all`) lists every tool
+  (D209); its protected resource metadata is in [mcp-auth.md](mcp-auth.md). The console's connector panel can offer
+  that URL.
+
+What each profile costs the model (names, descriptions and input schemas as listed): the core set 33,226
+characters, every tool 97,903 (34%), about 8,000 to 11,000 tokens instead of 24,000 to 33,000 on every turn of a
+chat. Output schemas are not counted: hosts use them to validate.
+
 ## Resources
 
 | URI | MIME | Content | Cache |
@@ -193,6 +216,11 @@ identity: baton warns but cannot stop edits; the git hooks check commits."
 - 401 without a token carries `WWW-Authenticate` with `resource_metadata` and `scope` (AC-54, [mcp-auth.md](mcp-auth.md)).
 
 ## Changelog
+
+### 2026-12-22: tool profiles and the full set
+
+- Chat hosts list a core set of 20 tools; agent hosts list every tool; `/mcp/all` lists every tool for a chat host
+  (D173, D209).
 
 ### 2026-12-22: board fields, step numbers, viewers
 

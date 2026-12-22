@@ -18,9 +18,11 @@ baton never issues OAuth tokens for MCP and never passes a token on to another s
 ## Discovery
 
 `GET /.well-known/oauth-protected-resource/mcp` (and the same document at `/.well-known/oauth-protected-resource`),
-RFC 9728, public, cacheable for an hour. Both are operations of [openapi.yaml](openapi.yaml)
-(`getMcpProtectedResourceMetadata`, `getProtectedResourceMetadata`, roles `public`), so the authentication filter's
-public list names exactly these two paths and no other `/.well-known/` path:
+RFC 9728, public, cacheable for an hour. The full tool set for chat hosts lives at `/mcp/all` (D209), with its own
+document at `GET /.well-known/oauth-protected-resource/mcp/all` whose `resource` is `https://<baton host>/mcp/all`.
+All three are operations of [openapi.yaml](openapi.yaml) (`getMcpProtectedResourceMetadata`,
+`getProtectedResourceMetadata`, `getMcpFullSetProtectedResourceMetadata`, roles `public`), so the authentication
+filter's public list names exactly these three paths and no other `/.well-known/` path:
 
 ```json
 {
@@ -65,7 +67,7 @@ organization and project roles (R17.5).
 ## Token validation
 
 On every request: a JWT signed by the realm (RS256 or ES256) through pyfly's bounded JWKS validation; `iss` equal to
-the configured issuer; `aud` contains the canonical resource URI; `exp` and `nbf` with 30 seconds of leeway; `azp`
+the configured issuer; `aud` contains one of the two canonical resource URIs, `/mcp` or `/mcp/all`, and nothing with a query counts as either (RFC 8707 resources carry no query); `exp` and `nbf` with 30 seconds of leeway; `azp`
 is a known client (pre-registered or registered through the dynamic registration policy below); `sub` with `iss`
 maps to an active member of the organization (2-second cache, evicted on member deactivation). The first call of a
 client creates the member's `connector` device for that client and the agent `mcp:<host>` (R38.6), where `<host>`

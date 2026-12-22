@@ -317,6 +317,10 @@ class Operations(Transport):
         """OAuth protected resource metadata of the MCP server (RFC 9728), at the path-suffixed well-known path (``GET /.well-known/oauth-protected-resource/mcp``)."""
         return self.request("GET", "/.well-known/oauth-protected-resource/mcp", authenticated=False).json()
 
+    def get_mcp_full_set_protected_resource_metadata(self) -> ProtectedResourceMetadata:
+        """OAuth protected resource metadata of the MCP server's full tool set (RFC 9728), for chat hosts (D209) (``GET /.well-known/oauth-protected-resource/mcp/all``)."""
+        return self.request("GET", "/.well-known/oauth-protected-resource/mcp/all", authenticated=False).json()
+
     def list_sign_in_organizations(self) -> SignInOrganizations:
         """The organizations a person signing in belongs to (D160) (``GET /auth/organizations``)."""
         return self.request("GET", "/auth/organizations").json()

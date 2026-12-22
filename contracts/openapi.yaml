@@ -167,6 +167,30 @@ paths:
         scopes: []
         roles: public
         viewer: unaffected
+  /.well-known/oauth-protected-resource/mcp/all:
+    get:
+      operationId: getMcpFullSetProtectedResourceMetadata
+      tags: [meta]
+      summary: OAuth protected resource metadata of the MCP server's full tool set (RFC 9728), for chat hosts (D209)
+      description: 'Public, cacheable for an hour (Cache-Control public, max-age=3600). The same document as
+        getMcpProtectedResourceMetadata, whose resource is <public url>/mcp/all: a chat host that connects there lists
+        every tool instead of its core set (D173). baton accepts a token whose audience is either MCP resource and
+        refuses any other audience, a query on the resource included; tools/call checks the same scopes on both.
+        contracts/mcp-auth.md is the normative description.'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProtectedResourceMetadata'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      security: []
+      x-baton-as-of: {supported: false, why: 'Discovery metadata, not a record'}
+      x-baton-authorization:
+        scopes: []
+        roles: public
+        viewer: unaffected
   /auth/login:
     get:
       operationId: consoleLogin
