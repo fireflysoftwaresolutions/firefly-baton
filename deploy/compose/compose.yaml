@@ -3,7 +3,8 @@
 # Generate the secrets once (they go to .runtime/, which git ignores), then start the stack:
 #   uv run python tools/compose_secrets.py
 #   docker compose -f deploy/compose/compose.yaml up --detach --wait
-# The baton server runs outside the stack, with the settings tools/compose_secrets.py wrote to .runtime/server.env.
+# The baton server runs outside the stack, with the settings tools/compose_secrets.py wrote to .runtime/server.env,
+# and serves the built console (cd console && npx ng build console) at http://127.0.0.1:8000/.
 # Both services listen on 127.0.0.1 only. Images are pinned by digest; Dependabot proposes updates.
 
 name: firefly-baton

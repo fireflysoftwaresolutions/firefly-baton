@@ -2,12 +2,29 @@
 #
 # The firefly baton server image. Build from the repository root:
 #   docker build --file deploy/docker/Dockerfile --tag firefly-baton-server .
-# The build installs the server from uv.lock (pyfly from its git tag) into a virtual environment; the runtime
-# stage copies only that environment and runs as an unprivileged user. Base images are pinned by digest.
+# The build installs the server from uv.lock (pyfly from its git tag) into a virtual environment and builds the
+# console from console/package-lock.json; the runtime stage copies only that environment and the built console, and
+# runs as an unprivileged user. Base images are pinned by digest.
 
 ARG PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+ARG NODE_IMAGE=node:26.13.0-trixie-slim@sha256:5adad64f9a1fca2d51972caa65983634c8a774eb300d72b20f7f2a0f60368072
 
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+
+# The console the server serves under / (ADR 0018): its packages from the lockfile with install scripts off, the brand
+# copies synced from brand/, then the production build. Node and the packages stay in this stage.
+FROM ${NODE_IMAGE} AS console
+ENV NG_CLI_ANALYTICS=false \
+    NPM_CONFIG_UPDATE_NOTIFIER=false
+WORKDIR /src/console
+COPY console/package.json console/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --ignore-scripts --no-audit --no-fund
+COPY brand /src/brand
+COPY console ./
+RUN node scripts/sync-brand.mjs \
+    && npx --no ng build console \
+    && cp dist/console/3rdpartylicenses.txt dist/console/browser/3rdpartylicenses.txt
 
 FROM ${PYTHON_IMAGE} AS build
 # git fetches pyfly from its tag; it stays in this stage.
@@ -54,8 +71,12 @@ COPY --from=build --chown=root:root /app/.venv /app/.venv
 # journal entry types (events.md), the built-in registry schemas and playbooks. Owned by root, so the server can read
 # them and never change them.
 COPY --chown=root:root contracts /app/contracts
+# The built console, served under / with the licenses of the packages its bundles hold; owned by root like the
+# contracts, so the server reads it and never changes it.
+COPY --from=console --chown=root:root /src/console/dist/console/browser /app/console
 ENV PATH=/app/.venv/bin:$PATH \
     BATON_CONTRACTS_DIR=/app/contracts \
+    PYFLY_BATON_CONSOLE_DIR=/app/console \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 WORKDIR /app

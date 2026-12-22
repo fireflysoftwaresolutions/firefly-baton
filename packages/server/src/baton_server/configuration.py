@@ -24,6 +24,8 @@ REPOSITORY_CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 # The documents the server reads at run time: files, then folders.
 CONTRACT_FILES = ("openapi.yaml", "mcp-tools.json", "events.md")
 CONTRACT_FOLDERS = ("schemas", "playbooks")
+# What `ng build console` writes in the repository's console/ workspace, which the dev profile serves when unset.
+REPOSITORY_CONSOLE = Path(__file__).resolve().parents[4] / "console" / "dist" / "console" / "browser"
 
 
 class OidcProperties(BaseModel):
@@ -114,6 +116,25 @@ class ContractsProperties(BaseModel):
         return Path(self.dir.strip()) if self.dir is not None else REPOSITORY_CONTRACTS
 
 
+class ConsoleProperties(BaseModel):
+    """``baton.console.*``: the folder of the built console the server serves under ``/`` (ADR 0018), the output of
+    ``ng build console``. An image copies the build read-only to ``/app/console`` and sets
+    ``PYFLY_BATON_CONSOLE_DIR``; blank turns the console off. Unset, the dev profile serves the repository's
+    ``console/dist/console/browser`` once it is built, and the other profiles serve no console."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    dir: str | None = None
+
+    @model_validator(mode="after")
+    def _a_built_console(self) -> Self:
+        if self.dir is not None and self.dir.strip():
+            folder = Path(self.dir.strip())
+            if not (folder / "index.html").is_file():
+                raise ValueError(f"baton.console.dir {folder} has no index.html: point it at the built console")
+        return self
+
+
 @component
 @config_properties("baton")
 class BatonProperties(BaseModel):
@@ -126,6 +147,7 @@ class BatonProperties(BaseModel):
     checkpoint_sink: CheckpointSinkProperties = Field(default_factory=CheckpointSinkProperties)
     geo: GeoProperties = Field(default_factory=GeoProperties)
     contracts: ContractsProperties = Field(default_factory=ContractsProperties)
+    console: ConsoleProperties = Field(default_factory=ConsoleProperties)
 
     @field_validator("public_url", mode="after")
     @classmethod
@@ -173,6 +195,15 @@ class BatonProperties(BaseModel):
     def contracts_dir(self) -> Path:
         """The folder of the contract documents (``mcp-tools.json``, ``openapi.yaml``, ``schemas/``, ``playbooks/``)."""
         return self.contracts.folder
+
+    @property
+    def console_dir(self) -> Path | None:
+        """The folder of the built console to serve under ``/``, or ``None`` when the server serves no console."""
+        configured = self.console.dir
+        if configured is None:
+            built = self.profile == "dev" and (REPOSITORY_CONSOLE / "index.html").is_file()
+            return REPOSITORY_CONSOLE if built else None
+        return Path(configured.strip()) if configured.strip() else None
 
     @property
     def mcp_resource(self) -> str:

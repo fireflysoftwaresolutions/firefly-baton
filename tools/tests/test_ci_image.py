@@ -7,8 +7,10 @@ from tools.ci_image import (
     DOCKERIGNORE,
     Health,
     allowed_contract_patterns,
+    console_problems,
     contract_problems,
     expected_contracts,
+    page_problems,
 )
 
 DOCKERIGNORE_TEXT = """\
@@ -84,3 +86,42 @@ def test_a_container_is_settled_once_healthy_unhealthy_or_stopped() -> None:
 
 def test_a_container_without_a_health_check_reports_none() -> None:
     assert Health.from_state({"Running": True}).status == "none"
+
+
+INDEX = b"<!doctype html><bt-root></bt-root>"
+POLICY = {"Content-Security-Policy": "default-src 'self'; script-src 'self' 'sha256-x'; frame-ancestors 'none'"}
+
+
+def test_a_console_with_its_index_readable_and_read_only_passes() -> None:
+    found = {"index.html": {"sha256": "a1", "writable": False}, "main-ISZMU5GI.js": {"sha256": "b2", "writable": False}}
+
+    assert console_problems(found) == []
+
+
+def test_a_console_without_its_index_or_with_an_unreadable_or_writable_file_is_named() -> None:
+    found = {
+        "chunk-B7n-n9W8.js": {"error": "PermissionError: Permission denied"},
+        "favicon.svg": {"sha256": "c3", "writable": True},
+    }
+
+    assert console_problems(found) == [
+        "/app/console/index.html is missing: the image serves no console",
+        "/app/console/chunk-B7n-n9W8.js cannot be read by user 10001:10001: PermissionError: Permission denied",
+        "/app/console/favicon.svg can be changed by user 10001:10001",
+    ]
+
+
+def test_a_page_answering_the_images_index_under_the_console_policy_passes() -> None:
+    assert page_problems("/board", 200, POLICY, INDEX, _sha(INDEX.decode())) == []
+
+
+def test_a_page_refused_answering_another_body_or_without_the_policy_is_named() -> None:
+    problem = b'{"slug":"unauthorized"}'
+
+    assert page_problems("/", 401, {}, problem, _sha(INDEX.decode())) == [
+        "GET / answered 401, not the console's index.html"
+    ]
+    assert page_problems("/board", 200, {}, problem, _sha(INDEX.decode())) == [
+        "GET /board did not answer /app/console/index.html",
+        "GET /board has no console Content-Security-Policy: ''",
+    ]

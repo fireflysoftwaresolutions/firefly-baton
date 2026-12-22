@@ -1,14 +1,18 @@
-"""Check a built server image: its contract documents, its health check, and a start of the whole application.
+"""Check a built server image: its contract documents, its console, its health check, and a start of the whole
+application.
 
 1. **Contracts (decision D108).** Every file of ``contracts/`` that ``deploy/docker/Dockerfile.dockerignore`` lets into
    the build is in ``/app/contracts`` with the same bytes, user 10001 (the user the image runs as) can read it and
    cannot change it, and the folder holds nothing else.
-2. **Health check.** The image declares a ``HEALTHCHECK``.
-3. **The application starts.** On PostgreSQL 17 (the digest-pinned image of ``deploy/compose/compose.yaml``, in
+2. **Console (ADR 0018).** ``/app/console`` holds the built console's ``index.html``, and user 10001 can read every
+   file of it and change none.
+3. **Health check.** The image declares a ``HEALTHCHECK``.
+4. **The application starts.** On PostgreSQL 17 (the digest-pinned image of ``deploy/compose/compose.yaml``, in
    Testcontainers), a database is installed and migrated as a deployment prepares it (the end-to-end harness's
    ``BatonDatabase``); the image then runs on the same Docker network with the test profile, connected as
    ``baton_app``. The check waits until Docker reports the container healthy and ``GET /v1/meta`` answers 200 for
-   the firefly-baton service, then removes the container.
+   the firefly-baton service; then ``/`` and the console route ``/board`` must answer the image's ``index.html``
+   with the console's Content-Security-Policy. It removes the container.
 
 Usage: uv run python -m tools.ci_image IMAGE (from the repository root, which holds the e2e harness it reuses)
 """
@@ -36,6 +40,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = ROOT / "contracts"
 DOCKERIGNORE = ROOT / "deploy" / "docker" / "Dockerfile.dockerignore"
 IMAGE_CONTRACTS = "/app/contracts"
+IMAGE_CONSOLE = "/app/console"
+CONSOLE_INDEX = "index.html"
+# The root and a console route, which the server answers with index.html (the console routes in the browser).
+CONSOLE_PAGES = ("/", "/board")
 IMAGE_USER = "10001:10001"
 SERVER_PORT = 8080
 STARTUP_SECONDS = 180.0
@@ -137,17 +145,58 @@ def _docker(*arguments: str, env: Mapping[str, str] | None = None, check: bool =
     return completed.stdout
 
 
-def check_contracts(image: str) -> list[str]:
-    patterns = allowed_contract_patterns(DOCKERIGNORE.read_text(encoding="utf-8"))
+def console_problems(found: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """What is wrong with the image's built console, one line per file, in path order."""
+    problems: list[str] = []
+    if CONSOLE_INDEX not in found:
+        problems.append(f"{IMAGE_CONSOLE}/{CONSOLE_INDEX} is missing: the image serves no console")
+    for path in sorted(found):
+        entry = found[path]
+        if "error" in entry:
+            problems.append(f"{IMAGE_CONSOLE}/{path} cannot be read by user {IMAGE_USER}: {entry['error']}")
+        elif entry.get("writable"):
+            problems.append(f"{IMAGE_CONSOLE}/{path} can be changed by user {IMAGE_USER}")
+    return problems
+
+
+def page_problems(path: str, status: int, headers: Mapping[str, str], body: bytes, index_sha256: str) -> list[str]:
+    """What is wrong with the answer to a console page: it must be the image's index.html under the console's policy."""
+    if status != 200:
+        return [f"GET {path} answered {status}, not the console's {CONSOLE_INDEX}"]
+    problems: list[str] = []
+    if hashlib.sha256(body).hexdigest() != index_sha256:
+        problems.append(f"GET {path} did not answer {IMAGE_CONSOLE}/{CONSOLE_INDEX}")
+    policy = {name.lower(): value for name, value in headers.items()}.get("content-security-policy", "")
+    if "script-src 'self'" not in policy or "frame-ancestors 'none'" not in policy:
+        problems.append(f"GET {path} has no console Content-Security-Policy: {policy!r}")
+    return problems
+
+
+def _files(image: str, folder: str) -> dict[str, dict[str, Any]]:
+    """Every file under ``folder`` in the image, as user 10001 finds it (the probe's answer)."""
     output = _docker(
         "run", "--rm", "--network", "none", "--user", IMAGE_USER, "--entrypoint", "python", image,
-        "-c", PROBE, IMAGE_CONTRACTS,
+        "-c", PROBE, folder,
     )  # fmt: skip
-    found = cast(dict[str, dict[str, Any]], json.loads(output))
+    return cast(dict[str, dict[str, Any]], json.loads(output))
+
+
+def check_contracts(image: str) -> list[str]:
+    patterns = allowed_contract_patterns(DOCKERIGNORE.read_text(encoding="utf-8"))
+    found = _files(image, IMAGE_CONTRACTS)
     problems = contract_problems(expected_contracts(CONTRACTS, patterns), found)
     if not problems:
         print(f"contracts: {len(found)} documents in {IMAGE_CONTRACTS}, readable and read-only for user {IMAGE_USER}")
     return problems
+
+
+def check_console(image: str) -> tuple[list[str], str]:
+    """The problems of the image's console and the SHA-256 of its index.html (empty when it has none)."""
+    found = _files(image, IMAGE_CONSOLE)
+    problems = console_problems(found)
+    if not problems:
+        print(f"console: {len(found)} files in {IMAGE_CONSOLE}, readable and read-only for user {IMAGE_USER}")
+    return problems, str(found.get(CONSOLE_INDEX, {}).get("sha256", ""))
 
 
 def check_healthcheck(image: str) -> list[str]:
@@ -194,6 +243,18 @@ def _prepared_database() -> Generator[tuple[str, str]]:
             yield network.name, url
 
 
+def _page(url: str) -> tuple[int, dict[str, str], bytes]:
+    """A browser's ``GET`` of ``url``: its status, headers and body, error answers included."""
+    request = urllib.request.Request(url, headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})  # noqa: S310
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310 - a loopback http URL
+            return response.status, dict(response.headers.items()), cast(IO[bytes], response).read()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers.items()), error.read()
+    except (urllib.error.URLError, OSError) as error:
+        return 0, {}, str(error).encode()
+
+
 def _meta(url: str) -> Mapping[str, Any] | None:
     try:
         with urllib.request.urlopen(url, timeout=5) as response:  # noqa: S310 - a loopback http URL
@@ -204,7 +265,7 @@ def _meta(url: str) -> Mapping[str, Any] | None:
         return None
 
 
-def check_application(image: str) -> list[str]:
+def check_application(image: str, index_sha256: str) -> list[str]:
     with _prepared_database() as (network, database_url):
         environment = {
             **os.environ,
@@ -219,12 +280,12 @@ def check_application(image: str) -> list[str]:
             env=environment,
         ).strip()  # fmt: skip
         try:
-            return _wait_until_served(container)
+            return _wait_until_served(container, index_sha256)
         finally:
             _docker("rm", "--force", "--volumes", container, check=False)
 
 
-def _wait_until_served(container: str) -> list[str]:
+def _wait_until_served(container: str, index_sha256: str) -> list[str]:
     deadline = time.monotonic() + STARTUP_SECONDS
     health = Health(running=True, status="starting", exit_code=0)
     while time.monotonic() < deadline:
@@ -241,7 +302,14 @@ def _wait_until_served(container: str) -> list[str]:
     if meta is None or meta.get("service") != "firefly-baton":
         return [f"GET /v1/meta on the healthy container did not answer the firefly-baton service: {meta!r}"]
     print(f"application: healthy on PostgreSQL 17 with the test profile; GET /v1/meta answers {meta['service']}")
-    return []
+    problems = [
+        problem
+        for path in CONSOLE_PAGES
+        for problem in page_problems(path, *_page(f"http://{address}{path}"), index_sha256)
+    ]
+    if not problems:
+        print(f"console: {' and '.join(CONSOLE_PAGES)} answer {IMAGE_CONSOLE}/{CONSOLE_INDEX} with its policy")
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -251,9 +319,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     image = arguments[0]
     try:
-        problems = check_contracts(image) + check_healthcheck(image)
+        console, index_sha256 = check_console(image)
+        problems = check_contracts(image) + console + check_healthcheck(image)
         if not problems:
-            problems = check_application(image)
+            problems = check_application(image, index_sha256)
     except ImageCheckError as error:
         problems = [str(error)]
     for problem in problems:

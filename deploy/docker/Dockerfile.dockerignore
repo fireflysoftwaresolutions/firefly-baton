@@ -1,4 +1,5 @@
-# The build context is the repository root; the image needs only the Python workspace files it copies.
+# The build context is the repository root; the image needs only the Python workspace files and the console sources
+# it builds.
 *
 !pyproject.toml
 !uv.lock
@@ -10,6 +11,19 @@
 !contracts/events.md
 !contracts/schemas/
 !contracts/playbooks/
+# The console's workspace, and the brand files scripts/sync-brand.mjs copies into it.
+!console/package.json
+!console/package-lock.json
+!console/angular.json
+!console/tsconfig.json
+!console/scripts/sync-brand.mjs
+!console/projects/
+!brand/tokens.css
+!brand/tokens.json
+!brand/fonts/
+!brand/logos/
+!brand/favicon/
+!brand/icons/
 **/__pycache__
 **/*.py[cod]
 **/.pytest_cache

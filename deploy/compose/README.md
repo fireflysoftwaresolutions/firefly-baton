@@ -1,6 +1,7 @@
 # Local development stack
 
 This folder runs the services the firefly baton server needs on your machine: PostgreSQL 17 and Keycloak 26.8.
+The server itself runs beside them and serves the console.
 It is for development only; integration and end-to-end tests start their own containers with Testcontainers.
 
 ## Start and stop
@@ -29,9 +30,16 @@ realm file run `down --volumes` and start again. The baton server runs outside t
 `http://127.0.0.1:8000` (Keycloak has 8080), with the settings in `.runtime/server.env`:
 
 ```bash
+(cd console && npm ci && npx ng build console)                           # once, and after console changes
 set -a; . deploy/compose/.runtime/server.env; set +a
 uv run baton-server
 ```
+
+The server serves the console at `http://127.0.0.1:8000/`, on the same origin as the API, so the sign-in cookies
+and the live stream work as in production. With the `dev` profile that `server.env` sets, it serves the build in
+`console/dist/console/browser`; `PYFLY_BATON_CONSOLE_DIR` names another build, and an empty value turns the
+console off. Until the console is built, `/` answers as the API does (401). `npx ng serve` (port 4280) sends
+`/v1` and `/auth` to this server, for live reloading while you change the console.
 
 ## Secrets
 
