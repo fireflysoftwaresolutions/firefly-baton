@@ -1,0 +1,113 @@
+{
+  "kind": "flow",
+  "name": "how-baton-works",
+  "title": "How baton works",
+  "desc": "People in the console and their agents in Claude, ChatGPT, Claude Code and Codex reach one baton server. The server decides who does what and who may change each part of the work, passes work on in handoffs, and writes every change with its journal entry to PostgreSQL in one transaction; Keycloak signs people in.",
+  "nodes": [
+    {
+      "id": "people",
+      "label": "People",
+      "sub": "the console in a browser",
+      "shape": "actor",
+      "col": 0,
+      "row": 0
+    },
+    {
+      "id": "chat",
+      "label": "Chat agents",
+      "sub": "Claude, ChatGPT",
+      "family": "steel",
+      "col": 0,
+      "row": 1
+    },
+    {
+      "id": "coding",
+      "label": "Coding agents",
+      "sub": "Claude Code, Codex",
+      "family": "steel",
+      "col": 0,
+      "row": 2
+    },
+    {
+      "id": "work",
+      "label": "Who does what",
+      "sub": "plans, the board, take requests",
+      "col": 1.6,
+      "row": 0
+    },
+    {
+      "id": "claims",
+      "label": "Claims and handoffs",
+      "sub": "sections, sheets, datasets, files",
+      "emphasis": true,
+      "col": 1.6,
+      "row": 1
+    },
+    {
+      "id": "journal",
+      "label": "Journal",
+      "sub": "hash-chained, every change",
+      "col": 1.6,
+      "row": 2
+    },
+    {
+      "id": "db",
+      "label": "PostgreSQL 17",
+      "sub": "state and journal",
+      "shape": "store",
+      "family": "slate",
+      "col": 3,
+      "row": 1
+    },
+    {
+      "id": "idp",
+      "label": "Keycloak",
+      "sub": "sign-in, connector OAuth",
+      "family": "steel",
+      "col": 3,
+      "row": 0
+    }
+  ],
+  "groups": [
+    {
+      "id": "server",
+      "title": "baton server",
+      "nodes": [
+        "work",
+        "claims",
+        "journal"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "people",
+      "to": "server",
+      "label": "console",
+      "to_side": "left"
+    },
+    {
+      "from": "chat",
+      "to": "server",
+      "label": "MCP",
+      "to_side": "left"
+    },
+    {
+      "from": "coding",
+      "to": "server",
+      "label": "hooks, CLI, MCP",
+      "to_side": "left"
+    },
+    {
+      "from": "server",
+      "to": "db",
+      "label": "one transaction"
+    },
+    {
+      "from": "idp",
+      "to": "server",
+      "label": "signs people in",
+      "style": "dashed"
+    }
+  ]
+}

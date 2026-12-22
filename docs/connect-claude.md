@@ -1,0 +1,121 @@
+# Connect Claude
+
+This guide connects baton to your own Claude account, so Claude sees the board, claims the parts of the work you
+change, and hands work over, in claude.ai, Claude Desktop, Cowork, the mobile apps, and Claude Code.
+
+## Choose your path
+
+Claude reaches baton in one of two ways, and the way decides which baton tools it lists:
+
+| You work in | How it connects | Tools Claude lists |
+| --- | --- | --- |
+| claude.ai, Claude Desktop, Cowork, the mobile apps (chat hosts) | A custom connector to `https://<your baton>/mcp`, signed in with your organization's account | The 20 tools a person uses in chat: status and who, the boards, the inbox and its answers, claims, handoffs, take requests, findings, and search |
+| The same, when you also plan, add work, and run playbooks from chat | A custom connector to `https://<your baton>/mcp/all` | Every tool |
+| Claude Code (an agent host) | baton's hooks, and baton's MCP server with a session token from the `baton` command | Every tool |
+
+Every tool works for every host; the address only shortens the list Claude reads on each turn. Rights are always
+yours. Claude never has more than you do, and a change to another person's work needs that person.
+
+baton runs on individual Claude plans. Free, Pro, Max, and Ultra all allow custom connectors, and Free allows one.
+Each person adds the connector to their own account; nothing needs a Team or Enterprise plan.
+
+## Before you begin
+
+- Your baton has a public HTTPS address, such as `https://baton.example.org`. Claude's servers open the connector,
+  so an address on your own machine, such as `http://127.0.0.1:8000`, works for Claude Code only.
+- An admin has switched on Claude connectors for the organization. The console's **Devices and connectors** page
+  says so when they are off. An admin switches them on with an admin token:
+
+  ```bash
+  baton login --admin
+  baton org surface claude-connectors on --reason "The team works from Claude."
+  ```
+
+- For signing in through Claude, the server has connector sign-in on; see [Operations](operations.md#configure-the-server).
+
+## Connect claude.ai, Claude Desktop, or Cowork
+
+1. In Claude, open **Customize**, then **Connectors**, then **Add custom connector**.
+2. Name it baton and paste `https://<your baton>/mcp`. To list every tool, paste `https://<your baton>/mcp/all`
+   instead.
+3. Select **Connect** and sign in with your organization's account. The consent page names Claude: continue only if
+   you started this from your own account.
+4. In a chat, ask "What is on the baton board?"
+
+The connector works in claude.ai, the desktop app, Cowork, and the mobile apps alike. baton sends you an inbox notice
+when a new connector makes its first call, with a link to revoke it. The console's **Devices and connectors** page,
+**Connect Claude**, shows the same steps with your organization's address.
+
+### If signing in through Claude fails
+
+Connect with a connector token instead. It lasts 30 days, and baton sends you an inbox notice 7 days before it ends.
+
+1. In the console, open **Devices and connectors** and select **Connect Claude**, then **Use a token instead**.
+2. Name the token, choose what Claude may do for you, and select **Make the token**.
+3. Copy it: baton shows it once. Copy puts `Bearer` and the token on your clipboard.
+4. In Claude, add a custom connector named baton with `https://<your baton>/mcp`, add a request header named
+   `Authorization` with what you copied as its value, and save.
+
+A connector token never carries admin rights, and works only while Claude connectors are on for the organization.
+
+## Connect Claude Code
+
+Claude Code gets baton in two parts: hooks that start a baton session, brief Claude, and check each edit against live
+claims before it happens; and the MCP server, for everything else Claude does in baton.
+
+1. Install the `baton` command from a checkout of this repository, so Claude Code can run it:
+
+   ```bash
+   uv tool install ./packages/cli --with ./packages/sdk --with ./packages/protocol
+   ```
+
+2. Sign this device in, and approve the code in the console:
+
+   ```bash
+   baton login --url https://<your baton>
+   ```
+
+3. Install the Claude Code hooks for you on this device (`--scope project` writes them to this repository's
+   `.claude/settings.json` instead):
+
+   ```bash
+   baton hooks install --claude-code
+   ```
+
+4. Add baton's MCP server. `baton mcp-headers` gives Claude Code the token of the baton session that the hooks
+   started, and only for the server you logged in to:
+
+   ```bash
+   claude mcp add-json --scope user baton '{"type": "http", "url": "https://<your baton>/mcp", "headersHelper": "baton mcp-headers"}'
+   claude mcp list
+   ```
+
+   `claude mcp list` shows `baton: https://<your baton>/mcp (HTTP) - ✔ Connected`.
+
+5. Check the whole setup:
+
+   ```bash
+   baton doctor
+   ```
+
+When the work is code, install the git hooks too, which check commits and pushes against live claims:
+`baton hooks install --git`.
+
+The hooks check edits made with Claude Code's edit tools. Shell commands that write files are not checked before
+they run; the git hooks catch them at commit. If baton is unreachable, Claude keeps working uncoordinated and the
+hooks replay what happened once baton is back.
+
+## What Claude receives
+
+What baton shows it: people's names, the parts people claim, reasons, handoff notes, plans, and comments, under your
+Claude account's terms. Never the contents of your documents, files, prompts, or transcripts.
+
+## Disconnect
+
+In the console, open **Devices and connectors**, select the connector or the device, and select **Revoke…**. Its
+tokens stop working on every replica within 5 seconds; your records in baton are kept.
+
+## See also
+
+[Connect ChatGPT](connect-chatgpt.md) · [Work together](work-together.md) · [Command reference](cli.md) ·
+[MCP contract](../contracts/mcp.md) · [MCP authorization](../contracts/mcp-auth.md)
