@@ -68,7 +68,14 @@
 .live-person .row-item{--cols:minmax(12rem,1.2fr) minmax(10rem,1fr) minmax(12rem,1.4fr) 5rem}
 .live-person .holds{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:var(--space-2);padding-left:calc(var(--layout-avatar-sm) + var(--space-3))}
 .wait-note{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--type-caption);color:var(--request-open-ink)}
+/* A lapse is a warning, not a wait on a person. */
+.wait-note.warn-text{color:var(--warning-ink)}
 @media (max-width:759px){.live-person .row-item{--cols:minmax(0,1fr) auto}.live-person .row-item > .hide-phone{display:none}}
+
+/* Live in All projects: one row a project, with who works and the first wait. */
+.all-live .row-item{--cols:minmax(12rem,1.4fr) minmax(10rem,1fr) minmax(12rem,1.6fr)}
+.all-live .place-tile{width:28px;height:28px;font:var(--type-label)}
+@media (max-width:759px){.all-live .row-item{--cols:minmax(0,1fr) auto}.all-live .hide-phone{display:none}}
 
 /* History: results newest first. */
 .results-list .row-item{--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem}
@@ -80,8 +87,14 @@
 .org-people .row-item{--cols:minmax(12rem,1.4fr) minmax(8rem,1fr) minmax(10rem,1fr) 7rem}
 @media (max-width:759px){.mine-list .row-item,.agents-list .row-item,.org-people .row-item{--cols:minmax(0,1fr) auto}.mine-list .hide-phone,.agents-list .hide-phone,.org-people .hide-phone{display:none}}
 
-/* The Connect an agent sheet: two paths, each a short ordered list. */
+/* The Connect an agent sheet: two equal choices side by side, then the chosen path's steps. */
 .paths{display:grid;gap:var(--space-6)}
+.paths-pick{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2)}
+.paths-pick legend{grid-column:1/-1}
+.paths-pick .opt b{font:var(--type-strong)}
+.paths section{display:grid;gap:var(--space-3)}
+.paths section[hidden]{display:none}
+.paths h3{font:var(--type-title)}
 .paths ol{display:grid;gap:var(--space-2);padding-left:var(--space-6);list-style:decimal}
 .paths ol li::marker{color:var(--muted);font:var(--type-label)}
 
@@ -89,3 +102,19 @@
 .settings-form{display:grid;gap:var(--space-8);max-width:var(--layout-reading-max)}
 .settings-form section{display:grid;gap:var(--space-3)}
 .settings-form h2{font:var(--type-title)}
+
+/* Give to…: one dialog; the people as option rows with their open work, two columns from 600 px. */
+.give-dlg{width:min(36rem,100%)}
+.give-list > div{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:var(--space-2)}
+.give-list .opt b{font:var(--type-body)}
+.give-list .opt:has(input:disabled){cursor:default;background:var(--sunken)}
+/* A repository name in a card's meta line stays on its one line and is cut with the tooltip. */
+.wcard .meta .trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wcard .meta .key{white-space:nowrap}
+/* Short lists read without a last word alone on its line; a URL or command to copy scrolls instead of breaking. */
+.ov li,.paths li{text-wrap:pretty}
+.paths .cmd code{white-space:nowrap;overflow-x:auto;overflow-wrap:normal}
+/* My agents: the two ways to connect, equal in weight, in your chats first. */
+.connect-pair{display:flex;flex-wrap:wrap;gap:var(--space-2)}
+/* A skeleton shows the layout only: nothing in it looks or acts clickable. */
+.skeleton,.skeleton *{cursor:default}

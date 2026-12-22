@@ -1,7 +1,8 @@
 // The console's module shell for the prototypes: the header, and the sidebar in three zones (your own area, the place
 // block, the way to the other place). Load it before ../proto.js, which then adds the states, the theme, sheets,
 // dialogs, toasts and the time control. Query parameters: project=payments shows the software project, theme=,
-// state=, open=, capture=1 as in ../proto.js. Fixture data only.
+// place=all shows the All projects place (Live and History across Acme), state=, open=, capture=1 as in ../proto.js.
+// Fixture data only.
 (() => {
   const params = new URLSearchParams(location.search);
   const body = document.body;
@@ -14,10 +15,18 @@
   };
   const key = projects[params.get('project')] ? params.get('project') : 'eu-fee-launch';
   const project = projects[key];
-  const keep = key === 'eu-fee-launch' ? '' : `?project=${key}`;
-  const place = body.dataset.place || 'project';
+  // All projects is a place for Live and History; the reader's own pages keep it as the last place.
+  const place = params.get('place') === 'all' && ['live', 'history', 'inbox', 'mine', 'agents'].includes(body.dataset.mod) ? 'all' : body.dataset.place || 'project';
+  const keep = place === 'all' ? '?place=all' : key === 'eu-fee-launch' ? '' : `?project=${key}`;
+  // Live and History in All projects open on their across-Acme state, so the page and the place block agree.
+  if (place === 'all' && ['live', 'history'].includes(body.dataset.mod) && !params.has('state')) {
+    params.set('state', 'all');
+    history.replaceState(null, '', `?${params}`);
+  }
   const here = body.dataset.mod;
-  const inbox = 6;
+  // What waits for Lea: 6 asks and the 3 agent lessons she may confirm as a maintainer of EU fee launch (D69).
+  const inbox = 7;
+  body.dataset.inbox = String(inbox);
 
   // Your own area: what waits for you, what you are responsible for, and the agents that act for you.
   const mine = [
@@ -41,18 +50,26 @@
     ['types', 'Work types', 'layers', '#'],
     ['data', 'Data requests', 'file-lock', '#'],
   ];
+  // All projects lists Live and History only (D261): Overview and Settings need one project, and Work across every
+  // project waits for the next release.
+  const across = modules.filter(m => ['live', 'history'].includes(m[0]));
   const link = ([id, label, ic, href, count]) => {
-    const h = place === 'project' && !href.includes('?') ? href + keep : href;
+    const h = place !== 'org' && !href.includes('?') && href !== '#' ? href + keep : href;
     return `<li><a href="${h}"${id === here ? ' aria-current="page"' : ''}>${icon(ic, 'i i-20')}<span class="nav-label">${label}</span>${count ? `<span class="count" aria-label="${count} waiting">${count}</span>` : ''}</a></li>`;
   };
   const block = place === 'org'
     ? `<section class="place" aria-label="Acme organization">
-        <button class="place-switch" type="button" popovertarget="place-pop" aria-label="Acme organization. Change where you work">
-          <span class="place-tile org" aria-hidden="true">${icon('building-2')}</span><span class="t"><span class="name">Acme</span><span class="sub">Organization, 9 people</span></span>${icon('chevron-down')}</button>
+        <button class="place-switch" type="button" popovertarget="place-pop">
+          <span class="place-tile org" aria-hidden="true">${icon('building-2')}</span><span class="t"><span class="name">Acme</span><span class="sub">Organization, 9 people</span></span><span class="vh">, change where you work</span>${icon('chevron-down')}</button>
         <ul class="nav-list">${org.map(link).join('')}</ul></section>`
+    : place === 'all'
+    ? `<section class="place" aria-label="All projects">
+        <button class="place-switch" type="button" popovertarget="place-pop">
+          <span class="place-tile" aria-hidden="true">${icon('layers')}</span><span class="t"><span class="name">All projects</span><span class="sub">4 in Acme</span></span><span class="vh">, change where you work</span>${icon('chevron-down')}</button>
+        <ul class="nav-list">${across.map(link).join('')}</ul></section>`
     : `<section class="place" aria-label="Project ${project.name}">
-        <button class="place-switch" type="button" popovertarget="place-pop" aria-label="Project ${project.name}, ${project.team}. Change project">
-          <span class="place-tile" aria-hidden="true">${project.tile}</span><span class="t"><span class="name">${project.name}</span><span class="sub">${project.team}</span></span>${icon('chevron-down')}</button>
+        <button class="place-switch" type="button" popovertarget="place-pop">
+          <span class="place-tile" aria-hidden="true">${project.tile}</span><span class="t"><span class="name">${project.name}</span><span class="sub">${project.team}</span></span><span class="vh">, change project</span>${icon('chevron-down')}</button>
         <ul class="nav-list">${modules.map(link).join('')}</ul></section>`;
   const foot = place === 'org'
     ? `<a href="overview.html">${icon('arrow-left', 'i i-20')}<span class="nav-label">Back to EU fee launch</span></a>`
@@ -65,6 +82,23 @@
     ${block}
     <div class="side-foot">${foot}</div>`;
 
+  // A loading skeleton is a picture of the layout, not content: no headings or rows reach assistive technology, and the
+  // context line's status says what loads.
+  for (const sk of document.querySelectorAll('.skeleton')) { sk.inert = true; sk.setAttribute('aria-hidden', 'true'); }
+  // The prototype draws EU fee launch's content only. Another project's module page says so under its own header,
+  // so the place block and the page never name two different projects.
+  const main = document.getElementById('main');
+  if (place === 'project' && key !== 'eu-fee-launch' && modules.some(m => m[0] === here) && main) {
+    const mod = modules.find(m => m[0] === here);
+    const title = here === 'overview' ? project.name : here === 'settings' ? 'Project settings' : mod[1];
+    document.title = `${title} · ${project.name} · baton`;
+    main.innerHTML = `<header class="page-head"><div class="titles">
+        ${here === 'overview' ? '<p class="trail"><span>Project overview</span></p>' : `<nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html${keep}">${project.name}</a></li></ol></nav>`}
+        <h1>${title}</h1><p class="context">${project.name} is not drawn in this prototype</p></div></header>
+      <section class="empty"><h2>This prototype draws EU fee launch only</h2>
+        <p>${project.name} has the same ${mod[1]} module and layout; console.md gives its content and states.</p>
+        <p><a class="btn" href="${mod[3]}">Open ${title} in EU fee launch</a></p></section>`;
+  }
   const top = document.querySelector('[data-mod-top]');
   if (top) {
     top.className = 'top';
@@ -74,7 +108,7 @@
       <button class="find" type="button" data-palette>${icon('search')}<span>Search or jump to</span><kbd aria-hidden="true">⌘ K</kbd></button>
       <span class="spacer"></span>
       <button class="iconbtn find-icon" type="button" data-palette aria-label="Search or jump to">${icon('search', 'i i-20')}</button>
-      <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Live</span></span>
+      <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Up to date</span></span>
       <a class="iconbtn" href="inbox.html" aria-label="Inbox, ${inbox} waiting">${icon('inbox', 'i i-20')}<span class="count" aria-hidden="true">${inbox}</span></a>
       <button class="avatar-btn" type="button" aria-haspopup="menu" popovertarget="me-pop"><span class="avatar" aria-hidden="true">LP</span><span class="vh">Person menu, Lea Park</span></button>`;
   }
@@ -91,7 +125,7 @@
     body.append(drawer);
   }
 
-  // The place menu: the reader's projects first, then All projects (for Live, Work and History across Acme), then the
+  // The place menu: the reader's projects first, then All projects (for Live and History across Acme), then the
   // organization. Choosing one keeps the module when the new place has it.
   const pop = document.createElement('div');
   pop.id = 'place-pop';
@@ -99,7 +133,7 @@
   pop.setAttribute('popover', 'auto');
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', 'Change where you work');
-  const mod = place === 'project' ? (modules.find(m => m[0] === here) || modules[0])[3] : 'overview.html';
+  const mod = place !== 'org' ? (modules.find(m => m[0] === here) || modules[0])[3] : 'overview.html';
   const pick = (k, sub) => `<a href="${mod}${k === 'eu-fee-launch' ? '' : `?project=${k}`}"${place === 'project' && k === key ? ' aria-current="true"' : ''}><span class="place-tile" aria-hidden="true">${projects[k].tile}</span><span class="t"><b>${projects[k].name}</b><span class="sub">${sub}</span></span></a>`;
   pop.innerHTML = `<label class="field"><span class="vh">Find a project</span><input type="search" placeholder="Find a project"></label>
     <p class="grp">Your projects</p>
@@ -107,7 +141,7 @@
     <p class="grp">Other projects you can see</p>
     ${pick('ledger', 'Ledger team, active')}
     <hr>
-    <a href="live.html"><span class="place-tile" aria-hidden="true">${icon('layers')}</span><span class="t"><b>All projects</b><span class="sub">Live, Work and History across Acme</span></span></a>
+    <a href="${here === 'live' ? 'live' : 'history'}.html?place=all"${place === 'all' ? ' aria-current="true"' : ''}><span class="place-tile" aria-hidden="true">${icon('layers')}</span><span class="t"><b>All projects</b><span class="sub">Live and History across Acme</span></span></a>
     <a href="org.html"${place === 'org' ? ' aria-current="true"' : ''}><span class="place-tile org" aria-hidden="true">${icon('building-2')}</span><span class="t"><b>Acme organization</b><span class="sub">People, teams, agents, work types</span></span></a>`;
   body.append(pop);
 

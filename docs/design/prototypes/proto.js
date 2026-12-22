@@ -34,7 +34,7 @@
   const here = body.dataset.nav === 'work' && params.get('scope') === 'mine' ? 'mine' : body.dataset.nav;
   const readers = {lea: ['LP', 'Lea Park'], ana: ['AR', 'Ana Ruiz'], ben: ['BO', 'Ben Okafor'], tom: ['TN', 'Tom Nguyen'], omar: ['OH', 'Omar Haddad'], ida: ['IN', 'Ida Novak']};
   const [initials, readerName] = readers[params.get('as') || body.dataset.reader || 'lea'] || readers.lea;
-  const inboxCount = {ben: 1, tom: 0}[params.get('as') || body.dataset.reader] ?? 6;
+  const inboxCount = {ben: 1, tom: 0}[params.get('as') || body.dataset.reader] ?? Number(body.dataset.inbox || 6);
   if (params.get('auth') === 'old') root.dataset.auth = 'old';
   const openGroups = JSON.parse(localStorage.getItem('baton-proto-groups') || '{"now":true,"project":true,"org":false}');
   const sideHtml = (id) => nav.map(([gid, group, items]) => {
@@ -56,7 +56,7 @@
       <button class="find" type="button" data-palette aria-keyshortcuts="Control+K Meta+K /">${icon('search')}<span>Search or jump to</span><kbd aria-hidden="true">${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></button>
       <span class="spacer"></span>
       <button class="iconbtn find-icon" type="button" data-palette aria-label="Search or jump to">${icon('search', 'i i-20')}</button>
-      <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Live</span></span>
+      <span class="live" data-live="live" role="status"><span class="pulse" aria-hidden="true"></span><span data-live-text>Up to date</span></span>
       <a class="iconbtn" href="inbox.html" aria-label="Inbox, ${inboxCount ? `${inboxCount} waiting` : 'nothing waiting'}" data-tip="Inbox">${icon('inbox', 'i i-20')}${inboxCount ? `<span class="count" aria-hidden="true">${inboxCount}</span>` : ''}</a>
       <button class="avatar-btn" type="button" aria-haspopup="menu"><span class="avatar" aria-hidden="true">${initials}</span><span class="vh">Person menu, ${readerName}</span></button>`;
   }
@@ -142,7 +142,8 @@
     const live = document.querySelector('[data-live]');
     if (live) {
       const map = {reconnecting: ['reconnecting', 'Reconnecting…'], offline: ['offline', 'Offline'], stale: ['reconnecting', 'Reconnecting…']};
-      const [mode, text] = root.dataset.asOf ? ['paused', 'Paused'] : (map[name] || ['live', 'Live']);
+      // The header pill says whether the screen is current (D264); Live is only the module's name.
+      const [mode, text] = root.dataset.asOf ? ['paused', 'Paused'] : (map[params.get('live')] || map[name] || ['live', 'Up to date']);
       if (root.dataset.asOf) live.title = `Showing ${moment().label}, not live`;
       live.dataset.live = mode;
       live.querySelector('[data-live-text]').textContent = text;
@@ -463,6 +464,14 @@
     palette.showModal();
     input.focus();
   }
+  // A sheet opened beside the content (show(), not modal) gets no Esc from the browser: close the top one here, unless a
+  // modal dialog or a popover is above it, and return focus to what opened it.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog:modal, [popover]:popover-open:not(.tip)')) return;
+    const d = [...document.querySelectorAll('dialog.sheet[open]')].pop();
+    if (!d) return;
+    e.preventDefault(); d.close(); d.returnFocusTo?.focus();
+  });
   document.addEventListener('click', e => { if (e.target.closest('[data-palette]')) openPalette(); });
   if (params.get('search') || params.get('palette')) requestAnimationFrame(() => openPalette(params.get('search') || ''));
 
@@ -504,11 +513,14 @@
   }
   function hideTip() { if (tip.matches(':popover-open')) { try { tip.hidePopover(); } catch {} } tipFor = null; }
   const tipTarget = e => e.target.closest?.('[data-tip], .row-link, .pill, button.chip, .trunc, .wtitle');
-  document.addEventListener('pointerover', e => { const el = tipTarget(e); if (el && el !== tipFor) showTip(el); else if (!el && !e.target.closest('.tip')) hideTip(); });
+  // A tip shown for the focused control stays while the pointer rests elsewhere; only leaving the control hides it.
+  document.addEventListener('pointerover', e => { const el = tipTarget(e); if (el && el !== tipFor) showTip(el); else if (!el && !e.target.closest('.tip') && tipFor !== document.activeElement) hideTip(); });
   document.addEventListener('focusin', e => { const el = tipTarget(e); if (el) showTip(el); else hideTip(); });
   document.addEventListener('focusout', () => hideTip());
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && tipFor) hideTip(); }, true);
-  addEventListener('scroll', hideTip, {passive: true});
+  // The first Esc hides a tip and nothing else; the next one closes the sheet or dialog under it.
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && tipFor && tip.matches(':popover-open')) { hideTip(); e.preventDefault(); } }, true);
+  // A tip stays with its control while the page scrolls (WCAG 1.4.13: it persists until hover or focus leaves).
+  addEventListener('scroll', () => { if (tipFor) showTip(tipFor); }, {passive: true});
 
   // ------------------------------------------------------------ popovers that are dialogs get a visible Close
   for (const p of document.querySelectorAll('.pop[popover][role="dialog"]')) {

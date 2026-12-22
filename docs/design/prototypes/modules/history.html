@@ -16,15 +16,17 @@
 <header data-mod-top></header>
 <nav data-mod-side></nav>
 <main id="main">
-  <span data-state-label="full|Recent results"></span><span data-state-label="empty|No results yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span>
+  <span data-state-label="full|Recent results"></span><span data-state-label="empty|No results yet"></span><span data-state-label="loading|Loading"></span><span data-state-label="error|Error"></span><span data-state-label="all|All projects"></span>
 
   <!-- Project, History. The question: what did this project produce, and who and what made each result? It opens on
-       the results, newest first; each opens its trace. The field traces anything else. -->
+       the results, newest first; each opens its trace. Look up finds anything else. -->
   <header class="page-head">
     <div class="titles">
-      <nav class="trail" aria-label="Breadcrumbs"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <nav class="trail" aria-label="Breadcrumbs" data-state="full empty loading error"><ol><li><a href="overview.html">EU fee launch</a></li></ol></nav>
+      <p class="trail" data-state="all"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><span>All projects</span></p>
       <h1>History</h1>
       <p class="context" data-state="full">5 results in EU fee launch in the last 14 days</p>
+      <p class="context" data-state="all">7 results across Acme in the last 14 days</p>
       <p class="context" data-state="empty">EU fee launch has no results yet</p>
       <p class="context" data-state="loading" role="status">Loading the history of EU fee launch…</p>
       <p class="context" data-state="error">The history of EU fee launch could not load</p>
@@ -32,9 +34,9 @@
     <div class="page-actions"><span data-time-control></span></div>
   </header>
 
-  <form class="toolbar region" role="search" data-state="full empty" style="display:flex;gap:var(--space-2);max-width:40rem">
-    <label class="field" style="flex:1"><span class="vh">Trace a result, a document, a dataset version, an item or a commit</span><input type="search" placeholder="Trace a result, a document, a dataset version or a commit"></label>
-    <button class="btn" type="button">Trace</button>
+  <form class="toolbar region" role="search" data-state="full empty all" style="display:flex;gap:var(--space-2);max-width:40rem">
+    <label class="field" style="flex:1"><span class="vh">Look up a result, a document, a dataset version or a commit</span><input type="search" placeholder="Look up a result, a document, a dataset version or a commit"></label>
+    <button class="btn" type="button">Look up</button>
   </form>
 
   <div class="banner danger" role="alert" data-state="error"><svg class="i i-20" aria-hidden="true"><use href="#i-circle-x"/></svg><div class="grow"><b>baton could not load the history of EU fee launch</b><span>Nothing changed. The page tries again in 10 seconds.</span></div><button class="btn" type="button">Try again</button></div>
@@ -51,8 +53,22 @@
     </div>
   </section>
 
+  <section class="card list results-list all-results region" aria-labelledby="res-all" data-state="all">
+    <header><div class="t"><h2 class="title" id="res-all">Results</h2><p class="meta">Every project you can see, newest first</p></div></header>
+    <div class="row-head" style="--cols:minmax(14rem,2fr) minmax(9rem,1fr) minmax(12rem,1.4fr) 6rem"><span>Result</span><span class="hide-phone">Project</span><span class="hide-phone">Made by</span><span>When</span></div>
+    <div class="row-list lined">
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-database"/></svg></span><a class="row-link" href="#">sales.orders, version 13</a></span><span class="cell quiet hide-phone"><span class="trunc">EU fee launch</span></span><span class="cell quiet hide-phone"><span class="trunc">Ben Okafor · Codex</span></span><span class="cell end"><span class="trunc">10:40</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-git-commit-horizontal"/></svg></span><a class="row-link" href="#">Commit c3d4e5f, refund handler</a></span><span class="cell quiet hide-phone"><span class="trunc">Payments</span></span><span class="cell quiet hide-phone"><span class="trunc">Ana Ruiz · Claude Code</span></span><span class="cell end"><span class="trunc">10:12</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-text-quote"/></svg></span><a class="row-link" href="#">DE fees, finding</a></span><span class="cell quiet hide-phone"><span class="trunc">EU fee launch</span></span><span class="cell quiet hide-phone"><span class="trunc">Ana Ruiz · Claude</span></span><span class="cell end"><span class="trunc">09:58</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-file-type"/></svg></span><a class="row-link" href="#">1 Summary, EU fee report.docx</a></span><span class="cell quiet hide-phone"><span class="trunc">EU fee launch</span></span><span class="cell quiet hide-phone"><span class="trunc">Lea Park</span></span><span class="cell end"><span class="trunc">Dec 19</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-text-quote"/></svg></span><a class="row-link" href="#">Desk research, EU fee benchmarks</a></span><span class="cell quiet hide-phone"><span class="trunc">EU fee launch</span></span><span class="cell quiet hide-phone"><span class="trunc">Ana Ruiz · Claude</span></span><span class="cell end"><span class="trunc">Dec 18</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-git-commit-horizontal"/></svg></span><a class="row-link" href="#">Commit 7e8f9a0, fee caps API docs</a></span><span class="cell quiet hide-phone"><span class="trunc">EU fee launch</span></span><span class="cell quiet hide-phone"><span class="trunc">Cara Lind · Claude Code</span></span><span class="cell end"><span class="trunc">Dec 17</span></span></div>
+      <div class="row-item"><span class="cell"><span class="kind-tile" aria-hidden="true"><svg class="i"><use href="#i-file-text"/></svg></span><a class="row-link" href="#">Refunds API docs, approved</a></span><span class="cell quiet hide-phone"><span class="trunc">Payments</span></span><span class="cell quiet hide-phone"><span class="trunc">Lea Park</span></span><span class="cell end"><span class="trunc">Dec 16</span></span></div>
+    </div>
+  </section>
+
   <section class="card list results-list region skeleton" aria-busy="true" aria-label="Loading" data-state="loading">
-    <header><div class="t"><h3>Results</h3><p class="meta">Newest first</p></div></header>
+    <header><div class="t"><p class="title">Results</p><p class="meta">Newest first</p></div></header>
     <div class="row-list lined"><div class="row-item"><span class="row-link">sales.orders, version 13</span><span class="trunc">Dataset</span><span class="trunc">Ben Okafor</span><span class="trunc">10:40</span></div><div class="row-item"><span class="row-link">DE fees, finding</span><span class="trunc">Finding</span><span class="trunc">Ana Ruiz</span><span class="trunc">09:58</span></div></div>
   </section>
 
