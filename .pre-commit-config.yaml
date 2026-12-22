@@ -51,7 +51,7 @@ repos:
         name: ruff format
         entry: uv run --frozen ruff format --force-exclude
         language: system
-        types_or: [python, pyi]
+        types_or: [python, pyi, markdown] # ruff formats the Python code blocks of Markdown files too, as CI checks
       - id: pyright
         name: pyright
         entry: uv run --frozen pyright

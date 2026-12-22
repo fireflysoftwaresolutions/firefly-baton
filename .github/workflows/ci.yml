@@ -1,6 +1,7 @@
 # CI for pull requests and main. Each job checks one thing, so a red job says what broke:
 #
-#   lint          ruff, pyright (with the pyfly stubs in typings/), the import rules, unfinished work, the tools' tests
+#   lint          ruff, pyright (with the pyfly stubs in typings/), the import rules, unfinished work, the generated
+#                 CLI reference, the tools' tests
 #   contracts     the OpenAPI lint, the MCP tool schemas and the registry documents
 #   security      secrets, vulnerable dependencies, configuration, static analysis and the workflows themselves
 #   unit          the client suites and the server's unit, web and property suites on Linux, macOS and Windows
@@ -62,6 +63,8 @@ jobs:
         run: uv run --frozen lint-imports
       - name: No unfinished work outside tests and docs (the rules of dev stubs)
         run: uv run --frozen python tools/ci_unfinished_work.py
+      - name: docs/cli.md is what the CLI prints (tools/cli_reference.py)
+        run: uv run --frozen python tools/cli_reference.py --check
       - name: Tests of the repository tools and the dependency rules
         run: uv run --frozen pytest tools --junitxml=reports/junit-tools.xml
       - name: Failed tests and the command that re-runs only them

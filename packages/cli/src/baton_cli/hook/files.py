@@ -42,6 +42,8 @@ def ensure_private_dir(path: Path) -> Path:
     """Create ``path`` and its parents; make it user-only on POSIX, also when it already existed."""
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name == "posix":
+        # 0o700 is owner-only, the private state folder's intended mode: reviewed, no finding. Never widen it.
+        # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
         os.chmod(path, 0o700)
     return path
 

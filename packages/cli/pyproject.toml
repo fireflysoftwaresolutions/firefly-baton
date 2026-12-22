@@ -25,8 +25,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "firefly-baton-sdk",
-    "firefly-baton-protocol",
+    # The other baton distributions at exactly this release's version, so an install never mixes two releases.
+    "firefly-baton-sdk==26.12.0.dev0",
+    "firefly-baton-protocol==26.12.0.dev0",
     # The floor ADR 0022 sets for the OS credential stores (macOS Keychain, Windows Credential Manager, Secret Service).
     "keyring>=25.7.0",
     "platformdirs>=4.16.0",
@@ -34,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # baton import devkit: only devkit users need the importer (uv tool install 'firefly-baton-cli[devkit]').
-devkit = ["firefly-baton-devkit-import"]
+devkit = ["firefly-baton-devkit-import==26.12.0.dev0"]
 
 [project.scripts]
 baton = "baton_cli.main:main"

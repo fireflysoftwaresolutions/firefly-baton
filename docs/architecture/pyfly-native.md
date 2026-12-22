@@ -70,7 +70,7 @@ class FencingToken(ValueObject):
 
 
 @dataclass(frozen=True)
-class ClaimParked(DomainEvent):          # pyfly assigns event_id and occurred_at
+class ClaimParked(DomainEvent):  # pyfly assigns event_id and occurred_at
     claim_id: str = ""
     for_member: str = ""
 
@@ -93,7 +93,7 @@ class Claim(AggregateRoot[str]):
         self.raise_event(ClaimParked(claim_id=self.id, for_member=member))
 
 
-class IsLive(Specification[Claim]):     # in-memory predicate; SQL predicates live in persistence
+class IsLive(Specification[Claim]):  # in-memory predicate; SQL predicates live in persistence
     def is_satisfied_by(self, claim: Claim) -> bool:
         return claim.state == "granted"
 ```
@@ -123,7 +123,7 @@ from pyfly.data.relational.sqlalchemy import Isolation
 from pyfly.resilience import retry
 from pyfly.security import pre_authorize
 
-from baton_server.shared.persistence.retryable import RETRYABLE   # 40001, 40P01, 55P03 as pyfly exceptions
+from baton_server.shared.persistence.retryable import RETRYABLE  # 40001, 40P01, 55P03 as pyfly exceptions
 
 
 @dataclass(frozen=True)
@@ -138,11 +138,12 @@ class AcceptHandoffHandler(CommandHandler[AcceptHandoff, "HandoffView"]):
     def __init__(self, handoffs: "HandoffRepository", claims: "ClaimScopes", journal: "JournalPort") -> None:
         self._handoffs, self._claims, self._journal = handoffs, claims, journal
 
-    @retry(3, delay=0.01, backoff=4.0, jitter=0.5, exceptions=RETRYABLE)   # outside the unit (pyfly moves it there)
+    @retry(3, delay=0.01, backoff=4.0, jitter=0.5, exceptions=RETRYABLE)  # outside the unit (pyfly moves it there)
     @transactional(isolation=Isolation.READ_COMMITTED)
     @pre_authorize("isAuthenticated")
     async def do_handle(self, command: AcceptHandoff) -> "HandoffView":
-        ...  # claims.md P10: park key, scope locks, target, transfer or park, journal, before-commit live events
+        # claims.md P10: park key, scope locks, target, transfer or park, journal, before-commit live events
+        ...
 ```
 
 - **Services** are `@service` classes with constructor injection from type hints; no `Container.resolve` in code.
@@ -199,14 +200,19 @@ _mapper.register_projection(Claim, ClaimModel, transforms={"id": lambda claim: c
 
 @repository
 class ClaimRepository(Repository[ClaimModel, tuple[UUID, UUID]]):
-    async def find_parked_for(self, org: UUID, member: UUID, project: UUID) -> list[Claim]:   # read unit
+    async def find_parked_for(self, org: UUID, member: UUID, project: UUID) -> list[Claim]:  # read unit
         rows = await self._require_session().scalars(
-            select(ClaimModel).where(ClaimModel.org_id == org, ClaimModel.holder_member_id == member,
-                                     ClaimModel.project_id == project, ClaimModel.state == "granted",
-                                     ClaimModel.lease_class == "parked"))
+            select(ClaimModel).where(
+                ClaimModel.org_id == org,
+                ClaimModel.holder_member_id == member,
+                ClaimModel.project_id == project,
+                ClaimModel.state == "granted",
+                ClaimModel.lease_class == "parked",
+            )
+        )
         return [_mapper.map(row, Claim) for row in rows]
 
-    async def lock_scopes(self, keys: list[int]) -> None:            # pyfly has no advisory-lock API
+    async def lock_scopes(self, keys: list[int]) -> None:  # pyfly has no advisory-lock API
         for key in sorted(keys):
             await self._require_session().execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": key})
 
@@ -214,8 +220,8 @@ class ClaimRepository(Repository[ClaimModel, tuple[UUID, UUID]]):
         await self.save(_mapper.project(claim, ClaimModel))
 
     async def scroll_project(self, project: UUID, after: KeysetPosition | None, size: int) -> Window[ClaimModel]:
-        live_in_project = ProjectClaims(project)            # a pyfly.data Specification of this module
-        return await self.scroll(Sort.by("granted_at"), after, size=size, spec=live_in_project)   # the cursor
+        live_in_project = ProjectClaims(project)  # a pyfly.data Specification of this module
+        return await self.scroll(Sort.by("granted_at"), after, size=size, spec=live_in_project)  # the cursor
 ```
 
 - **Entity models** extend `pyfly.data.relational.sqlalchemy.Base` with `UtcDateTime` for every `timestamptz`;
@@ -259,8 +265,9 @@ class HandoffController:
         self._commands = commands
 
     @post_mapping("/{handoff_id}:accept")
-    async def accept(self, handoff_id: PathVar[str], body: Valid[Body[HandoffAcceptBody]],
-                     idempotency_key: Header[str | None] = None) -> HandoffBody:
+    async def accept(
+        self, handoff_id: PathVar[str], body: Valid[Body[HandoffAcceptBody]], idempotency_key: Header[str | None] = None
+    ) -> HandoffBody:
         return HandoffBody.of(await self._commands.send(AcceptHandoff(handoff_id, body.session)))
 ```
 
@@ -276,7 +283,8 @@ from starlette.responses import JSONResponse
 class ProblemAdvice:
     @exception_handler(PyFlyException)
     async def problem(self, exc: PyFlyException, request) -> JSONResponse:
-        ...  # status from pyfly's mapping; type https://baton.firefly.dev/problems/<exc.code>; exc.context members
+        # status from pyfly's mapping; type https://baton.firefly.dev/problems/<exc.code>; exc.context members
+        ...
 ```
 
 - **Controllers** are `@rest_controller` with `@request_mapping` and `@get_mapping`, `@post_mapping`,

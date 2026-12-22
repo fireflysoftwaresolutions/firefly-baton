@@ -24,8 +24,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "firefly-baton-sdk",
-    "firefly-baton-protocol",
+    # The other baton distributions at exactly this release's version, so an install never mixes two releases.
+    "firefly-baton-sdk==26.12.0.dev0",
+    "firefly-baton-protocol==26.12.0.dev0",
 ]
 
 [project.urls]

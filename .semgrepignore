@@ -1,0 +1,34 @@
+# Files semgrep does not scan: CI's security job (.github/workflows/ci.yml) and `dev sec scan` both read this file.
+# Each entry says why. A finding is accepted here only after the Security engineer reviewed it; prefer an inline
+# `# nosemgrep: <rule id>` comment with the reason on the flagged line, which keeps every other rule on the file.
+
+# Semgrep's own defaults. This file replaces them, so they are restated as semgrep 1.183.0 applies them.
+node_modules/
+build/
+dist/
+vendor/
+.env/
+.venv/
+.tox/
+*.min.js
+.npm/
+.yarn/
+test/
+tests/
+*_test.go
+.semgrep
+.semgrep_logs/
+
+# Angular component templates. Semgrep's HTML parser cannot read Angular's template syntax (`@if` and `@for` blocks,
+# `&&` in bindings), so it reports them as partly parsed and the scan as incomplete. The console's ESLint checks
+# every template with angular-eslint's template parser, including the rule that forbids [innerHTML], [outerHTML]
+# and [srcdoc] bindings (C-FE-01; the console job's `npm run lint`). Host pages such as src/index.html stay scanned.
+console/projects/*/src/app/**/*.html
+console/projects/*/src/lib/**/*.html
+
+# Reviewed finding, accepted by the Security engineer on 2026-12-22: no finding.
+# python.sqlalchemy.security.audit.avoid-sqlalchemy-text (line 95): the statement is the module constant _TOUCHED
+# with fixed fragments the code chooses (_UNDER, _AFTER, the until clause); every value is a bound parameter
+# (bindparam), never request input. The entry drops every rule for this one file: replace it with an inline
+# `# nosemgrep` comment on that line once the file's owner can edit it, then remove it.
+packages/server/src/baton_server/coordination/adapters/persistence/claims_map.py
