@@ -16044,7 +16044,11 @@ components:
           type: object
           properties:
             type: {type: string}
-            id: {type: string}
+            id:
+              type: string
+              description: The subject's TypeID of its type (clm_..., itm_..., ses_...), as every other id in this API
+                and the live stream's subject (ADR 0020, D232); the hashed entry holds the bare UUID, which
+                verifyJournal recomputes
           required: [type, id]
           additionalProperties: false
         project:
