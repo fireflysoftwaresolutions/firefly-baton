@@ -16,6 +16,9 @@ from types import TracebackType
 from typing import IO, Self
 
 IS_WINDOWS = sys.platform == "win32"
+# How long a killed run may take to hand back its output: a process that escaped the tree kill keeps the pipes open,
+# and the run's timeout must still hold.
+KILL_GRACE_SECONDS = 2.0
 
 
 def free_port() -> int:
@@ -101,7 +104,15 @@ def run(
         return Completed(tuple(argv), process.returncode, stdout, stderr, time.monotonic() - started, timed_out=False)
     except subprocess.TimeoutExpired:
         _kill_tree(process, graceful=False)
-        stdout, stderr = process.communicate()
+        try:
+            stdout, stderr = process.communicate(timeout=KILL_GRACE_SECONDS)
+        except subprocess.TimeoutExpired as escaped:
+            # A process that left the tree (a new session) still holds the pipes: keep what was written, stop reading.
+            stdout, stderr = escaped.stdout or b"", escaped.stderr or b""
+            for pipe in (process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
+            process.wait(timeout=KILL_GRACE_SECONDS)
         return Completed(tuple(argv), None, stdout, stderr, time.monotonic() - started, timed_out=True)
 
 

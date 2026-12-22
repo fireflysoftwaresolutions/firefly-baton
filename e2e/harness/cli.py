@@ -27,6 +27,10 @@ from e2e.harness.errors import FeatureMissingError
 from e2e.harness.paths import REPO_ROOT
 from e2e.harness.server import base_environment
 
+# What the CLI reads as "an agent host runs me" besides BATON_SESSION (baton_cli/context.py, AGENT_MARKERS). A
+# simulated host sets its own (hosts.py); the shell that runs the suite must not lend its markers to every machine.
+AGENT_HOST_MARKERS = ("CLAUDECODE", "CODEX_THREAD_ID")
+
 CLI_SECONDS = 30.0
 _NOT_BUILT = ("No module named 'baton_cli", "No such command", "invalid choice")
 
@@ -69,6 +73,8 @@ class ClientMachine:
 
     def environment(self, overrides: Mapping[str, str] | None = None) -> dict[str, str]:
         environment = base_environment()
+        for marker in AGENT_HOST_MARKERS:  # the suite may run in an agent's shell; a person's machine is not one
+            environment.pop(marker, None)
         environment["PATH"] = os.pathsep.join([str(scripts_directory()), environment.get("PATH", "")])
         home = str(self.home)
         environment.update(

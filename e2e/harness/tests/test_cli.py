@@ -33,6 +33,17 @@ def test_the_developers_own_baton_settings_never_reach_the_machine(
     assert (environment["BATON_URL"], leaked) == ("http://127.0.0.1:9", [])
 
 
+def test_the_agent_host_running_the_suite_never_reaches_the_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The suite itself may run inside Claude Code or Codex; a person's machine must not look like an agent's shell,
+    # or every person-only command refuses (baton_cli/context.py, AGENT_MARKERS).
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CODEX_THREAD_ID", "019b0000-0000-7000-8000-000000000000")
+    environment = ClientMachine(tmp_path / "m", "http://127.0.0.1:9").environment()
+    assert sorted(name for name in ("CLAUDECODE", "CODEX_THREAD_ID") if name in environment) == []
+
+
 def test_two_machines_share_no_credentials(tmp_path: Path) -> None:
     store = "import keyring; keyring.set_password('firefly-baton', 'device', 'btn_dev_of_ana')"
     read = "import keyring; print(keyring.get_password('firefly-baton', 'device'))"

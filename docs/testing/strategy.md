@@ -62,6 +62,7 @@ scopes). The QA engineer (Mouse) owns `e2e/**` except `e2e/contract/devkit/` (Mi
 | `sse` | The live stream with `Last-Event-ID` | `tests/test_sse.py` |
 | `proxy` | A fault-injecting proxy between a client and the server: black hole, reset, refuse, delay | `tests/test_proxy.py` |
 | `journal` | An independent verifier of journal exports, written from `contracts/events.md` alone | `tests/test_journal.py` |
+| `processes` | Bounded runs killed as a tree; a run's timeout holds even when a process it started keeps the pipes open | `tests/test_processes.py` |
 
 `e2e/live/` adds the real `claude` and `codex` launchers; `tests/test_live_launch.py` proves the Codex hook overrides.
 
@@ -209,7 +210,7 @@ decision id, never as passed.
 | AB-62 | planned: `test_ab_62_commit_author_email.py` | planned | Backend engineer (Tank) |
 | AB-63 | planned: `test_ab_63_erasure.py` | planned | Backend engineer (Tank), Database engineer (Dozer) |
 | AB-64 | planned: `test_ab_64_console_markup.py` (browser) | planned | Frontend engineer (Trinity) |
-| AB-65 | `e2e/contract/devkit/test_import.py::test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in`, `e2e/contract/devkit/test_import.py::test_a_member_cannot_map_another_persons_identity_to_themself` | written | Migration engineer (The Trainman) |
+| AB-65 | `e2e/contract/devkit/test_import.py::test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in`, `e2e/contract/devkit/test_import.py::test_an_audit_record_past_a_reported_break_gets_nothing_in`, `e2e/contract/devkit/test_import.py::test_a_member_cannot_map_another_persons_identity_to_themself` | written | Migration engineer (The Trainman) |
 | AB-66 | planned: `test_ab_66_self_approval.py` | planned | Senior engineer (Neo) |
 | AB-67 | `e2e/scenarios/test_handoffs.py::test_an_accepted_handoff_moves_the_claim_with_a_new_token` | written | Backend engineer (Tank) |
 | AB-68 | planned: `test_ab_68_contributor_policy_and_break.py` | planned | Backend engineer (Tank) |

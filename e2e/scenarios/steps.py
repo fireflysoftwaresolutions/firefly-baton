@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import re
+import threading
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from e2e.harness.api import Api
@@ -41,6 +43,37 @@ def start_session(seat: Seat, *, host_kind: str = "claude-code", project: Projec
         body["project"] = project.id
     answer = seat.api.call("startSession", body=body)
     return str(answer.expect(201).json()["session"]["id"])
+
+
+# The host's heartbeat period (contracts/openapi.yaml, heartbeatSession: "every 30 s"); stale comes after 90 s.
+HEARTBEAT_SECONDS = 30.0
+
+
+@contextmanager
+def kept_alive(seat: Seat, session: str, *, every: float = HEARTBEAT_SECONDS) -> Iterator[None]:
+    """Heartbeat ``session`` every ``every`` seconds while the block runs, as a host's heartbeat process does.
+
+    A session started with ``start_session`` has no heartbeat process, so it goes stale after 90 s and its waiting
+    claims expire instead of being granted (claims P7, P13). A scenario whose waiter must outlive that keeps it alive
+    here. A heartbeat the server refuses fails the scenario when the block ends.
+    """
+    stop = threading.Event()
+    refused: list[str] = []
+
+    def beat() -> None:
+        while not stop.wait(every):
+            answer = seat.api.call("heartbeatSession", path={"sessionId": session}, body={})
+            if answer.status != 200:
+                refused.append(f"{answer.status} {answer.problem}")
+
+    beating = threading.Thread(target=beat, name=f"heartbeat {session}", daemon=True)
+    beating.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        beating.join(timeout=every)
+    assert not refused, f"the server refused the heartbeats of {session}: {refused}"
 
 
 def claim(

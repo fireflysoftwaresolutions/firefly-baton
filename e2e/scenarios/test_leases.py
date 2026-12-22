@@ -18,7 +18,7 @@ from e2e.harness.api import Api
 from e2e.harness.sse import EventStream
 from e2e.harness.waiting import eventually
 from e2e.harness.world import Acme, Seat
-from e2e.scenarios.steps import claim, get_claim, journal, only, session_handle, start_session
+from e2e.scenarios.steps import claim, get_claim, journal, kept_alive, only, session_handle, start_session
 
 SESSIONS = ("identity", "portfolio", "coordination", "execution", "journal")
 SHORTEST_LEASE_MINUTES = 2
@@ -43,13 +43,17 @@ def test_an_unrenewed_lease_expires_and_the_next_waiter_is_granted(
 ) -> None:
     policy(lease_minutes=SHORTEST_LEASE_MINUTES)
     lea = acme.members["lea"]
-    ana_claim = claim(ana.api, acme.project(), ["src/api/**"], session=start_session(ana))["claim"]
-    ben_wait = claim(ben.api, acme.project(), ["src/api/users.py"], session=start_session(ben), wait=True)["claim"]
+    project = acme.project()
+    ana_claim = claim(ana.api, project, ["src/api/**"], session=start_session(ana, project=project))["claim"]
+    ben_session = start_session(ben, project=project)
+    ben_wait = claim(ben.api, project, ["src/api/users.py"], session=ben_session, wait=True)["claim"]
     lease_end = _time(ana_claim["lease_end"]["at"])
+    assert ana_claim["lease_end"]["seconds_remaining"] <= SHORTEST_LEASE_MINUTES * 60  # the policy's lease applies
 
     budget = ana_claim["lease_end"]["seconds_remaining"] + 5 + 2  # R4.4: expired no later than 5 s after its end
-    expired = eventually(state_is(ana.api, ana_claim["id"], "expired"), timeout=budget, what="Ana's expiry")
-    granted = eventually(state_is(ben.api, ben_wait["id"], "granted"), timeout=5, what="Ben's grant")
+    with kept_alive(ben, ben_session):  # Ben's host heartbeats while he waits; only Ana's lease runs out
+        expired = eventually(state_is(ana.api, ana_claim["id"], "expired"), timeout=budget, what="Ana's expiry")
+        granted = eventually(state_is(ben.api, ben_wait["id"], "granted"), timeout=5, what="Ben's grant")
 
     entries = journal(lea.api, project=acme.project().id, type="claim.expired")
     expiry = only([entry for entry in entries if entry["subject"]["id"] == ana_claim["id"]], "expiry of Ana's claim")
@@ -71,10 +75,16 @@ def test_the_expiry_and_the_grant_reach_the_live_stream(
     acme: Acme, ana: Seat, ben: Seat, lea: Seat, policy: Callable[..., Any]
 ) -> None:
     policy(lease_minutes=SHORTEST_LEASE_MINUTES)
-    ana_claim = claim(ana.api, acme.project(), ["src/b.py"], session=start_session(ana))["claim"]
-    ben_wait = claim(ben.api, acme.project(), ["src/b.py"], session=start_session(ben), wait=True)["claim"]
+    project = acme.project()
+    ana_claim = claim(ana.api, project, ["src/b.py"], session=start_session(ana, project=project))["claim"]
+    ben_session = start_session(ben, project=project)
+    ben_wait = claim(ben.api, project, ["src/b.py"], session=ben_session, wait=True)["claim"]
+    assert ana_claim["lease_end"]["seconds_remaining"] <= SHORTEST_LEASE_MINUTES * 60  # the policy's lease applies
     budget = ana_claim["lease_end"]["seconds_remaining"] + 5 + 2
-    with EventStream(acme.server_url, token=lea.device.login.token, params={"project": acme.project().id}) as stream:
+    with (
+        kept_alive(ben, ben_session),
+        EventStream(acme.server_url, token=lea.device.login.token, params={"project": project.id}) as stream,
+    ):
         stream.wait_for(lambda event: event.type == "claim.expired", timeout=budget, what="claim.expired on the stream")
         granted = stream.wait_for(
             lambda event: event.type == "claim.granted", timeout=10, what="the grant on the stream"
@@ -86,20 +96,21 @@ def test_the_expiry_and_the_grant_reach_the_live_stream(
 def test_a_lead_breaks_a_stale_claim(acme: Acme, ana: Seat, ben: Seat) -> None:
     ana_session = start_session(ana)
     held = claim(ana.api, acme.project(), ["src/a.py"], session=ana_session)["claim"]
-    waiting = claim(ben.api, acme.project(), ["src/a.py"], session=start_session(ben), wait=True)["claim"]
-    eventually(
-        lambda: (
-            True if ana.api.call("getSession", path={"sessionId": ana_session}).json()["state"] == "stale" else None
-        ),
-        timeout=STALE_AFTER_SECONDS + 10,
-        what="Ana's session to go stale after 90 s without a heartbeat",
-    )
+    ben_session = start_session(ben)
+    waiting = claim(ben.api, acme.project(), ["src/a.py"], session=ben_session, wait=True)["claim"]
     reason = "Ana is on leave; Ben takes the refund fix"
     lea = acme.members["lea"]
-    broken = lea.api.call("breakClaim", path={"claimId": held["id"]}, body={"reason": reason}).expect(200).json()
-
-    assert broken["state"] == "broken"
-    eventually(state_is(ben.api, waiting["id"], "granted"), timeout=5, what="Ben's grant after the break")
+    with kept_alive(ben, ben_session):  # only Ana's session goes quiet; Ben's host heartbeats while he waits
+        eventually(
+            lambda: (
+                True if ana.api.call("getSession", path={"sessionId": ana_session}).json()["state"] == "stale" else None
+            ),
+            timeout=STALE_AFTER_SECONDS + 10,
+            what="Ana's session to go stale after 90 s without a heartbeat",
+        )
+        broken = lea.api.call("breakClaim", path={"claimId": held["id"]}, body={"reason": reason}).expect(200).json()
+        assert broken["state"] == "broken"
+        eventually(state_is(ben.api, waiting["id"], "granted"), timeout=5, what="Ben's grant after the break")
     renew = ana.api.call("renewClaim", path={"claimId": held["id"]}, body={"fencing_token": held["fencing_token"]})
     assert (renew.status, renew.problem) == (409, "claim-no-longer-held")
     inbox = ana.device.owner.api.call("listInbox").expect(200).json()["items"]
