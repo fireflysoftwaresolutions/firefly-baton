@@ -42,33 +42,18 @@ PostgreSQL 17 and Keycloak, which imports the `baton` realm, and returns when bo
 
 ## 3. Prepare the database
 
-baton's database needs its roles, schemas, and extensions, then its migrations. Run the installation as the
-database's superuser:
+baton's database needs its roles, schemas, and extensions, then its migrations. One command does it:
 
 ```bash
-docker compose -f deploy/compose/compose.yaml exec -T postgres \
-  psql --username=baton --dbname=baton -v ON_ERROR_STOP=1 --quiet < deploy/postgres/install.sql
+uv run python tools/compose_database.py
 ```
 
-Give the two login roles their own passwords, and keep the two connection URLs in `deploy/compose/.runtime/database.env`:
-`baton_owner` runs the migrations, and `baton_app` is what the server connects as.
-
-```bash
-owner=$(openssl rand -hex 24) app=$(openssl rand -hex 24)
-printf "ALTER ROLE baton_owner PASSWORD '%s';\nALTER ROLE baton_app PASSWORD '%s';\n" "$owner" "$app" \
-  | docker compose -f deploy/compose/compose.yaml exec -T postgres psql --username=baton --dbname=baton --quiet
-(umask 077; printf 'BATON_OWNER_URL=postgresql+asyncpg://baton_owner:%s@127.0.0.1:5432/baton\nPYFLY_DATA_RELATIONAL_URL=postgresql+asyncpg://baton_app:%s@127.0.0.1:5432/baton\n' \
-  "$owner" "$app" > deploy/compose/.runtime/database.env)
-```
-
-Run the migrations as `baton_owner`:
-
-```bash
-set -a; . deploy/compose/.runtime/database.env; set +a
-(cd packages/server && PYFLY_DATA_RELATIONAL_URL="$BATON_OWNER_URL" uv run alembic upgrade head)
-```
-
-The last line of the output names the newest migration, such as `Running upgrade 0043 -> 0044`.
+It runs `deploy/postgres/install.sql` as the database's superuser, gives the login roles `baton_owner` (runs the
+migrations) and `baton_app` (what the server connects as) their own passwords, keeps the two connection URLs in
+`deploy/compose/.runtime/database.env`, and runs the migrations as `baton_owner`. It ends with a line such as
+`migrated (44 ran): Running upgrade 0043 -> 0044, …`, then the command that starts the server. It is safe to run
+again: after you pull new migrations, or after a failure, once you fix what its message names. The
+[local stack's guide](../deploy/compose/README.md#database) lists its messages and what to do about each.
 
 ## 4. Build the console
 

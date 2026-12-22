@@ -1,12 +1,14 @@
 """``baton import devkit <path>``: bring a devkit handoff repository into baton (UC-23, R32, ADR 0015).
 
-The importer (``baton_import``, the ``firefly-baton-devkit-import`` package) reads the repository and sends it in
-batches; this command shows what it found and the identity mapping first, asks before it writes, and reports what
-baton did. ``--dry-run`` asks the server what it would do and writes nothing (R32.7). Running it again imports only
-what changed (R32.5).
+The importer (``baton_import``, the ``firefly-baton-devkit-import`` package, installed with the CLI's ``devkit``
+extra) reads the repository and sends it in batches; this command shows what it found and the identity mapping first,
+asks before it writes, and reports what baton did. ``--dry-run`` asks the server what it would do and writes nothing
+(R32.7). Running it again imports only what changed (R32.5), and resumes an import the server failed part way: the
+same repository and mapping open the same import.
 
 Exit codes: 0 imported or dry run done; 3 imported, but devkit's audit chain broke or baton refused some records
-(the report lists them); 2 refused, invalid, or the importer is not installed; 5 baton unreachable.
+(the report lists them); 2 refused, invalid, or the importer is not installed; 5 baton unreachable or failed on its
+side (run it again).
 """
 
 from __future__ import annotations
@@ -18,12 +20,13 @@ from pathlib import Path
 from typing import Any
 
 from baton_cli import render, resolve
-from baton_cli.context import CONFLICT, DONE, CommandError, Context
+from baton_cli.context import CONFLICT, DONE, UNREACHABLE, CommandError, Context, server_failure
 from baton_cli.registry import Commands
+from baton_sdk import BatonProblemError
 
 INSTALL_HINT = (
-    "baton import devkit needs the devkit importer next to the CLI: install it with "
-    "uv tool install firefly-baton-cli --with firefly-baton-devkit-import"
+    "baton import devkit needs the devkit importer, an optional part of the CLI: install it with "
+    "uv tool install 'firefly-baton-cli[devkit]' (or pip install 'firefly-baton-cli[devkit]')"
 )
 
 
@@ -122,14 +125,27 @@ def import_devkit(context: Context, options: argparse.Namespace) -> int:
         if not options.dry_run and not options.yes and not _confirm(context, "Import it now?"):
             context.warn("Nothing was imported.")
             return DONE
-        outcome = baton_import.run_import(
-            client,
-            root,
-            dry_run=options.dry_run,
-            identity_map=mapped,
-            progress=lambda line: context.warn(f"  {line}"),
-            plan=plan,
-        )
+        sent: list[str] = []
+
+        def progress(line: str) -> None:
+            if line.startswith("batch "):
+                sent.append(line)
+            context.warn(f"  {line}")
+
+        try:
+            outcome = baton_import.run_import(
+                client, root, dry_run=options.dry_run, identity_map=mapped, progress=progress, plan=plan
+            )
+        except BatonProblemError as problem:
+            if problem.status < 500:
+                raise
+            context.emit(problem.problem, "")
+            context.warn(server_failure(problem))
+            context.warn(
+                f"baton: the import stopped after {len(sent)} batches; what baton took stays, and the same command "
+                "resumes it."
+            )
+            return UNREACHABLE
     fields = {
         "import_id": outcome.import_id,
         "dry_run": outcome.dry_run,

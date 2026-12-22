@@ -259,6 +259,30 @@ def test_an_away_period_is_recorded_for_the_signed_in_person(baton: Baton, api: 
     assert out == "Away from 2026-12-24 to 2027-01-06 (awy_01jfb0q4z6x8n2m4k6h8g0f2d4).\n"
 
 
+def test_away_periods_are_listed_with_the_text_of_their_note(baton: Baton, api: ApiServer) -> None:
+    api.answer("getMe", {"member": ANA})
+    api.answer(
+        "listAwayPeriods",
+        {
+            "items": [
+                {
+                    "id": "awy_01jfb0q4z6x8n2m4k6h8g0f2d4",
+                    "starts_on": "2026-12-24",
+                    "ends_on": "2027-01-06",
+                    "note": {"text": "holidays", "author": ANA},
+                },
+                {"id": "awy_01jfb0q4z6x8n2m4k6h8g0f2d5", "starts_on": "2027-02-10", "ends_on": "2027-02-12"},
+            ],
+            "next_cursor": None,
+        },
+    )
+
+    code, out, _ = baton("me", "away", "ls")
+
+    assert code == 0
+    golden.check("away-ls", out)
+
+
 def test_agent_set_changes_the_sessions_own_agent_with_its_session_token(baton: Baton, api: ApiServer) -> None:
     baton.in_agent_session()
     api.answer("getSession", {"id": SESSION, "agent": {"id": AGENT, "host_kind": "claude-code"}})
@@ -280,15 +304,34 @@ def test_switching_a_surface_on_keeps_the_others_and_uses_the_admin_token(baton:
     api.answer("getOrganization", {"name": "Acme", "surfaces": surfaces, "version": 9})
     api.answer("updateOrganization", {"name": "Acme", "surfaces": {**surfaces, "claude_connectors": True}})
 
-    code, out, _ = baton.with_admin_token()("org", "surface", "claude-connectors", "on")
+    code, out, _ = baton.with_admin_token()(
+        "org", "surface", "claude-connectors", "on", "--reason", "The team works from Claude."
+    )
 
     sent = api.calls("updateOrganization")[0]
     assert code == 0
     assert sent.headers["authorization"] == "Bearer btn_adm_secret"
     assert sent.headers["if-match"] == '"9"'
     assert sent.body["surfaces"] == {"claude_connectors": True, "chatgpt_app": True, "api_tokens": False}
-    assert len(sent.body["reason"]) >= 10
+    assert sent.body["reason"] == "The team works from Claude."
     assert out == "claude-connectors is on for Acme.\n"
+
+
+@pytest.mark.parametrize(
+    ("reason", "says"),
+    [
+        ((), "the following arguments are required: --reason"),
+        (("--reason", "on"), "a change of surfaces needs --reason of at least 10 characters, saying why"),
+    ],
+)
+def test_switching_a_surface_without_a_reason_is_refused_before_anything_is_sent(
+    baton: Baton, api: ApiServer, capsys: pytest.CaptureFixture[str], reason: tuple[str, ...], says: str
+) -> None:
+    code, _, err = baton.with_admin_token()("org", "surface", "claude-connectors", "on", *reason)
+
+    assert code == 2
+    assert says in err + capsys.readouterr().err
+    assert api.requests == []
 
 
 def test_the_note_prints_each_section_with_its_version_and_text(baton: Baton, api: ApiServer) -> None:

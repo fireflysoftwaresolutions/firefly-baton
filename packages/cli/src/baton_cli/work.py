@@ -493,6 +493,21 @@ def work_answer(context: Context, options: argparse.Namespace) -> int:
     return DONE
 
 
+def _requester(attribution: Any) -> str:
+    """Who asked: the person, or the person's agent when an agent asked for itself."""
+    person = render.name(render.dig(attribution, "member"))
+    agent = render.fields(attribution, "agent")
+    if not agent:
+        return person
+    return f"{person}'s agent {agent.get('label') or agent.get('host_kind') or agent.get('id')}"
+
+
+def _unit_of(request: Any) -> str:
+    """The item or step asked for, as people name it: ``DOC-…`` or ``stp_…`` (the API's ``item:``/``step:`` unit)."""
+    unit = str(render.dig(request, "take", "unit") or request.get("subject") or "")
+    return unit.split(":", 1)[1] if unit.startswith(("item:", "step:")) else unit
+
+
 def work_requests(context: Context, options: argparse.Namespace) -> int:
     direction = "sent" if options.mine else "received"
     with context.client() as client:
@@ -502,10 +517,14 @@ def work_requests(context: Context, options: argparse.Namespace) -> int:
             if request["kind"] == "take"
         ]
     rows = [
-        [request["id"], request["state"], render.name(request.get("from")), render.dig(request, "subject", "id")]
-        for request in requests
+        [request["id"], request["state"], _requester(request.get("from")), _unit_of(request)] for request in requests
     ]
-    context.emit({"items": requests}, render.table(rows) or "No take requests.")
+    empty = (
+        "You sent no take requests."
+        if options.mine
+        else "No take requests wait for your answer. The ones you sent: baton work requests --mine"
+    )
+    context.emit({"items": requests}, render.table(rows) or empty)
     return DONE
 
 
@@ -616,17 +635,25 @@ def board_limits(context: Context, options: argparse.Namespace) -> int:
     with context.client() as client:
         scope = _board_scope(client, context, options)
         board = client.get_board(**scope)
+        # The PUT replaces the whole set: every column keeps the limit and lane limit the board read (BoardLimitsPut).
         limits: dict[str, dict[str, Any]] = {
-            column["state"]: {"state": column["state"], "limit": column["limit"]}
+            column["state"]: {
+                "state": column["state"],
+                "limit": column["limit"],
+                **({"lane_limit": per_lane} if (per_lane := column.get("lane_limit")) else {}),
+            }
             for column in board["columns"]
             if column.get("limit") and column["state"] != "canceled"
         }
-        for entry in options.set:
-            state, limit, lane = _limit(entry)
-            limits[state] = {"state": state, "limit": limit, **({"lane_limit": lane} if lane else {})}
         for state in options.clear:
             limits.pop(state, None)
-        body = {"columns": [limits[state] for state in _STATES if state in limits]}
+        for entry in options.set:
+            state, limit, lane = _limit(entry)
+            kept = limits.get(state, {}).get("lane_limit")
+            limits[state] = {"state": state, "limit": limit, **({"lane_limit": lane or kept} if lane or kept else {})}
+        body: dict[str, Any] = {"columns": [limits[state] for state in _STATES if state in limits]}
+        if version := board.get("limits_version"):
+            body["base_version"] = version
         query = {key: value for key, value in scope.items() if key in ("project", "plan_board", "team")}
         result = client.put_board_limits(cast(Any, body), **query)
     text = " · ".join(
@@ -801,8 +828,10 @@ def register(commands: Commands) -> None:
         "requests", "take requests waiting for you, or the ones you sent", work_requests, read=True
     )
     direction = requests.add_mutually_exclusive_group()
-    direction.add_argument("--to-me", action="store_true", help="the requests you decide (the default)")
-    direction.add_argument("--mine", action="store_true", help="the requests you sent")
+    direction.add_argument(
+        "--to-me", action="store_true", help="the requests that wait for your answer, as the decider (the default)"
+    )
+    direction.add_argument("--mine", action="store_true", help="the requests you sent, such as with baton work take")
 
     board = commands.add(
         "board",
@@ -855,10 +884,30 @@ def register(commands: Commands) -> None:
     place.add_argument("--after", metavar="<item>")
     place.add_argument("--before", metavar="<item>")
     move.add_argument("--reason")
-    limits = board_actions.add("limits", "set or clear the work in progress limits of a board's columns", board_limits)
+    limits = board_actions.add(
+        "limits",
+        "set or clear the work in progress limits of a board's columns; the others keep theirs",
+        board_limits,
+        examples=(
+            "baton board limits --project acme/market-study --set in_progress=4/2",
+            "baton board limits --project acme/market-study --clear in_review --set in_review=3",
+        ),
+    )
     _board_options(limits, mine=False)
-    limits.add_argument("--set", action="append", default=[], metavar="<state>=<n>[/<lane n>]")
-    limits.add_argument("--clear", action="append", default=[], metavar="<state>")
+    limits.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="<state>=<n>[/<lane n>]",
+        help="a column's limit, and its limit per lane; without /<lane n> the column keeps its lane limit",
+    )
+    limits.add_argument(
+        "--clear",
+        action="append",
+        default=[],
+        metavar="<state>",
+        help="remove a column's limits; applied before --set, so --clear X --set X=<n> drops X's lane limit",
+    )
 
 
 def _board_options(parser: argparse.ArgumentParser, *, mine: bool = True) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import re
 from collections.abc import Iterator
 from contextlib import redirect_stdout
@@ -81,3 +82,32 @@ def test_the_top_level_help_names_research_documents_and_data_before_code() -> N
 
     assert text.index("research") < text.index("code")
     assert "baton plan work" in text.split("examples:")[1].splitlines()[1]
+
+
+def test_help_written_to_a_code_page_without_a_character_replaces_it_instead_of_failing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows writes redirected output in the code page (cp1252 here), which has no ✓; the help still prints."""
+    from baton_cli.main import main
+
+    written = io.BytesIO()
+    stdout = io.TextIOWrapper(written, encoding="cp1252", newline="\n")
+    monkeypatch.setattr("sys.stdout", stdout)
+
+    code = main(["step", "close", "--help"])
+
+    stdout.flush()
+    text = written.getvalue().decode("cp1252")
+    assert code == 0
+    assert "--glyph {?,?,?}" in text
+
+
+def test_json_written_to_a_code_page_keeps_every_character_as_an_escape() -> None:
+    written = io.BytesIO()
+    out = io.TextIOWrapper(written, encoding="cp1252", newline="\n")
+    context = Context({}, out=out, as_json=True)
+
+    context.emit({"title": "Résumé ✓ 東京"}, "")
+
+    out.flush()
+    assert json.loads(written.getvalue().decode("cp1252")) == {"title": "Résumé ✓ 東京"}

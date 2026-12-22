@@ -8,7 +8,16 @@ import sys
 from collections.abc import Callable
 
 from baton_cli import commands, login
-from baton_cli.context import CONFLICT, DONE, INVALID, NOT_FOUND, UNREACHABLE, CommandError, Context
+from baton_cli.context import (
+    CONFLICT,
+    DONE,
+    INVALID,
+    NOT_FOUND,
+    UNREACHABLE,
+    CommandError,
+    Context,
+    server_failure,
+)
 from baton_cli.registry import AS_OF_HELP, Commands
 from baton_sdk import BatonError, BatonProblemError, BatonUnavailableError
 
@@ -18,8 +27,8 @@ what, claim a part of the work before anyone collides, hand work over, and keep 
 Hooks for Claude Code, Codex and git call it for you; these commands are for you and your scripts. Every command
 takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
-exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
-6 denied because baton is unreachable (fail closed)
+exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
+(fail open; run it again), 6 denied because baton is unreachable (fail closed)
 """
 EXAMPLES = """\
 examples:
@@ -31,6 +40,9 @@ examples:
   baton import devkit ~/Development/.handoff --dry-run
 """
 UNREACHABLE_TEXT = "baton is unreachable; nothing changed."
+# What the server answers for a path or method no controller serves (baton_server.app._unmatched), unlike the
+# "No such <record>." of a record that is missing.
+UNSERVED = frozenset({(404, "No such operation."), (405, "This operation does not accept the method.")})
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -67,13 +79,20 @@ def _parser() -> argparse.ArgumentParser:
     end.add_argument("session", nargs="?", help="the ses_ id (default: this device's direct session)")
     session_sub.add_parser("ls", help="your live sessions", parents=[common])
 
+    source_help = (
+        "the source the paths belong to, as a src_ id or its address as baton source ls prints it (default: the "
+        "source of this repository's remote; name it when baton cannot tell)"
+    )
     who = command("who", "who holds a path (exit 3 when someone else does)")
     who.add_argument("path", help="a path in this repository, relative to the current directory")
+    who.add_argument("--source", metavar="<source>", help=source_help)
     check = command("check", "check paths against live claims without claiming (exit 3 on a conflict)")
     check.add_argument("paths", nargs="+", help="paths in this repository")
+    check.add_argument("--source", metavar="<source>", help=source_help)
 
     claim = command("claim", "claim paths or patterns of this repository")
     claim.add_argument("patterns", nargs="+", help="repository-relative paths or patterns such as src/api/**")
+    claim.add_argument("--source", metavar="<source>", help=source_help)
     claim.add_argument("--mode", choices=["exclusive", "shared", "intent"], default="exclusive")
     claim.add_argument("--reason", help="why, shown to whoever meets the claim")
     claim.add_argument("--wait", action="store_true", help="queue behind the current holder instead of failing")
@@ -188,10 +207,26 @@ def run(arguments: list[str], context: Context | None = None) -> int:
         return INVALID
 
 
+def _unserved(problem: BatonProblemError) -> bool:
+    """Whether the server has no such operation at all, rather than no such record (its fixed texts, app.py)."""
+    return (problem.status, problem.detail) in UNSERVED
+
+
 def _problem(ctx: Context, problem: BatonProblemError) -> int:
     """Problem details as one line that says what to do; ``--json`` prints the problem itself."""
     ctx.emit(problem.problem, "")
+    if problem.status >= 500:
+        ctx.warn(server_failure(problem))
+        return UNREACHABLE
+    if _unserved(problem):
+        ctx.warn(
+            f"baton: {ctx.origin()} does not serve {problem.method} {problem.path}, which this command needs: the "
+            "server is older than this CLI, or that part of baton is not built yet. Nothing changed."
+        )
+        return INVALID
     ctx.warn(f"baton: {problem.title}" + (f": {problem.detail}" if problem.detail else ""))
+    if problem.slug == "validation" and _names_no_source(problem):
+        ctx.warn("baton: name the source with --source <src_ id>; baton source ls lists the project's sources")
     how = problem.problem.get("how")
     if problem.slug == "person-required" and how:
         page = f"{ctx.origin()}{how['console_path']}"
@@ -209,6 +244,14 @@ def _problem(ctx: Context, problem: BatonProblemError) -> int:
     return CONFLICT if problem.status == 409 else INVALID
 
 
+def _names_no_source(problem: BatonProblemError) -> bool:
+    """A path check or claim the server could not place: the project has several sources and none was named."""
+    errors = problem.problem.get("errors") or []
+    return any(
+        str(error.get("pointer", "")).endswith("/source") and error.get("message") == "required" for error in errors
+    )
+
+
 def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
     from baton_cli import doctor, heartbeat, install, replay
 
@@ -221,10 +264,10 @@ def _handler(options: argparse.Namespace) -> Callable[[Context], int]:
         "logout": lambda c: login.logout(c, url=options.url),
         "whoami": commands.whoami,
         "status": commands.status,
-        "who": lambda c: commands.who(c, [options.path], single=True),
-        "check": lambda c: commands.who(c, options.paths, single=False),
+        "who": lambda c: commands.who(c, [options.path], source=options.source),
+        "check": lambda c: commands.who(c, options.paths, source=options.source),
         "claim": lambda c: commands.claim(
-            c, options.patterns, mode=options.mode, reason=options.reason, wait=options.wait
+            c, options.patterns, mode=options.mode, reason=options.reason, wait=options.wait, source=options.source
         ),
         "renew": lambda c: commands.renew_or_release(
             c, options.claim, release=False, fencing_token=options.fencing_token

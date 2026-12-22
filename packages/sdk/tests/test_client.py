@@ -98,6 +98,7 @@ def test_a_problem_answer_raises_with_its_slug_and_extension_members() -> None:
 
     assert (raised.value.status, raised.value.slug, raised.value.detail) == (409, "claim-conflict", "held by Ana")
     assert raised.value.problem.get("conflicts") == [conflict]
+    assert (raised.value.method, raised.value.path) == ("POST", "/v1/claims")
     assert slept == []
 
 

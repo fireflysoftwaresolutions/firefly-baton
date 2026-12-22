@@ -98,6 +98,30 @@ def test_an_import_whose_audit_chain_broke_completes_and_exits_3_with_the_break_
     assert "audit chain broken in audit/ben@m-e5f6g7h8/2026-11.jsonl at line 2" in out
 
 
+def test_an_import_the_server_fails_says_so_and_the_same_command_resumes_it(
+    baton: Baton, api: ApiServer, handoff: Path
+) -> None:
+    shutil.rmtree(handoff / "audit" / "ben@m-e5f6g7h8")  # the fixture's broken chain would make the import exit 3
+    api.server_error("importBatch")
+    _server(api)  # the answers after the failure: the second run gets them
+
+    failed, failed_out, failed_err = baton("import", "devkit", str(handoff), "--yes")
+    resumed, resumed_out, _ = baton("import", "devkit", str(handoff), "--yes")
+
+    assert failed == 5
+    assert failed_out == ""
+    assert failed_err.splitlines()[-2:] == [
+        "baton: the server failed on this request (500, request req-e1b386def67fcd17); the request changed nothing. "
+        "Run the command again; if it fails again, give your baton administrator the request id.",
+        "baton: the import stopped after 0 batches; what baton took stays, and the same command resumes it.",
+    ]
+    first, second = api.calls("createImport")
+    assert resumed == 0
+    assert second.headers["idempotency-key"] == first.headers["idempotency-key"]
+    assert len(api.calls("completeImport")) == 1
+    assert resumed_out.startswith(f"Imported {IMPORT} in {len(api.calls('importBatch')) - 1} batches.\n")
+
+
 def test_a_map_for_an_identity_the_repository_does_not_hold_names_the_ones_it_does(
     baton: Baton, api: ApiServer, handoff: Path
 ) -> None:
@@ -116,7 +140,10 @@ def test_without_the_importer_installed_the_command_says_how_to_install_it(
     code, _, err = baton("import", "devkit", str(handoff), "--dry-run")
 
     assert code == 2
-    assert "uv tool install firefly-baton-cli --with firefly-baton-devkit-import" in err
+    assert err == (
+        "baton: baton import devkit needs the devkit importer, an optional part of the CLI: install it with "
+        "uv tool install 'firefly-baton-cli[devkit]' (or pip install 'firefly-baton-cli[devkit]')\n"
+    )
 
 
 def test_a_path_that_is_not_a_folder_is_refused(baton: Baton, tmp_path: Path) -> None:

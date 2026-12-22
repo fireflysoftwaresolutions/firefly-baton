@@ -568,13 +568,20 @@ dependencies = [
     { name = "platformdirs" },
 ]
 
+[package.optional-dependencies]
+devkit = [
+    { name = "firefly-baton-devkit-import" },
+]
+
 [package.metadata]
 requires-dist = [
+    { name = "firefly-baton-devkit-import", marker = "extra == 'devkit'", editable = "packages/devkit-import" },
     { name = "firefly-baton-protocol", editable = "packages/protocol" },
     { name = "firefly-baton-sdk", editable = "packages/sdk" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "platformdirs", specifier = ">=4.16.0" },
 ]
+provides-extras = ["devkit"]
 
 [[package]]
 name = "firefly-baton-devkit-import"

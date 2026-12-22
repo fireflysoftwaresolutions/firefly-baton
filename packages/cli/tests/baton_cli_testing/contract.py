@@ -251,6 +251,21 @@ class ApiServer(FakeServer):
         self.violations += self.contract.validate("components/schemas/Problem", body, f"{operation_id} problem")
         self._answers.setdefault(operation_id, []).append((status, body, {}))
 
+    def server_error(self, operation_id: str, request_id: str = "req-e1b386def67fcd17") -> None:
+        """The next answer of an operation is the server's own failure: any operation answers 500 when the server
+        hits an error it does not handle (``shared/web/problems.py``), which the contract leaves out of each list."""
+        if operation_id not in self.contract.operations:
+            raise KeyError(f"{operation_id} is no operation of the contract")
+        body = {
+            "type": "https://baton.firefly.dev/problems/unavailable",
+            "title": "Internal error",
+            "status": 500,
+            "detail": "Something failed on the server; the request id names it.",
+            "instance": request_id,
+        }
+        self.violations += self.contract.validate("components/schemas/Problem", body, f"{operation_id} problem")
+        self._answers.setdefault(operation_id, []).append((500, body, {}))
+
     def calls(self, operation_id: str) -> list[Recorded]:
         return self.by_operation.get(operation_id, [])
 

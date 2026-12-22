@@ -1,7 +1,8 @@
 """What every ``baton`` command shares: the server origin, its token, the SDK client, output and exit codes.
 
-Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
-6 denied because baton is unreachable (fail closed). ``--json`` prints the API's fields (R14.2); text is for people.
+Exit codes (R14.4): 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its
+side (fail open), 6 denied because baton is unreachable (fail closed). ``--json`` prints the API's fields (R14.2);
+text is for people.
 
 Which token a command sends: the admin token for the commands that need one (``baton login --admin``); inside an
 agent session (``BATON_SESSION`` names it) that session's token, so baton applies an agent's rules to what the agent
@@ -24,7 +25,7 @@ from baton_cli.hook.files import data_dir, read_json, write_json
 from baton_cli.hook.git import Repository, resolve_repository
 from baton_cli.hook.origin import select_origin
 from baton_cli.hook.secrets import admin_item, device_item, read_secret, session_item
-from baton_sdk import BatonClient
+from baton_sdk import BatonClient, BatonProblemError
 
 DONE, INVALID, CONFLICT, NOT_FOUND, UNREACHABLE, FAIL_CLOSED = 0, 2, 3, 4, 5, 6
 NOT_SIGNED_IN = "not signed in: run baton login --url https://<your baton server>"
@@ -113,7 +114,9 @@ class Context:
 
     def emit(self, data: object, text: str) -> None:
         if self.as_json:
-            self.out.write(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+            # Escaped when the stream cannot hold every character (a Windows code page), so the data stays exact.
+            whole = str(getattr(self.out, "encoding", None) or "utf-8").lower().replace("-", "") == "utf8"
+            self.out.write(json.dumps(data, indent=2, ensure_ascii=not whole, sort_keys=True) + "\n")
         elif text:
             self.out.write(text.rstrip("\n") + "\n")
 
@@ -179,6 +182,16 @@ class Context:
         stored = read_json(self.data / "claims.json") or {}
         if stored.pop(claim_id, None) is not None:
             write_json(self.data / "claims.json", stored)
+
+
+def server_failure(problem: BatonProblemError) -> str:
+    """The line for an answer of 500 or more that the transport did not retry: the server's own failure."""
+    request = problem.problem.get("instance")
+    named, give = (f", request {request}", "the request id") if request else ("", "the time it failed")
+    return (
+        f"baton: the server failed on this request ({problem.status}{named}); the request changed nothing. "
+        f"Run the command again; if it fails again, give your baton administrator {give}."
+    )
 
 
 def version() -> str:

@@ -633,7 +633,7 @@ def me_away(context: Context, options: argparse.Namespace) -> int:
             context.emit({"period": options.period, "removed": True}, f"Removed {options.period}.")
         else:
             periods = list(client.iterate(client.list_away_periods, member_id=me, as_of=options.as_of))
-            rows = [[p["id"], p["starts_on"], p["ends_on"], p.get("note")] for p in periods]
+            rows = [[p["id"], p["starts_on"], p["ends_on"], render.dig(p, "note", "text")] for p in periods]
             context.emit({"items": periods}, render.table(rows) or "No away periods.")
     return DONE
 
@@ -685,12 +685,12 @@ def org_surface(context: Context, options: argparse.Namespace) -> int:
     context.require_person("baton org surface")
     key = _SURFACES[options.surface]
     on = options.state == "on"
-    reason = options.reason or f"switched {options.surface} {options.state} with baton org surface"
+    reason = need_reason(options.reason, "a change of surfaces")
     with context.client(admin=True) as client:
         organization = client.get_organization()
         surfaces = dict(cast(dict[str, bool], organization["surfaces"]))
         surfaces[key] = on
-        body = {"surfaces": surfaces, "reason": need_reason(reason, "a change of surfaces")}
+        body = {"surfaces": surfaces, "reason": reason}
         updated = client.update_organization(cast(Any, body), version=organization["version"])
     context.emit(updated, f"{options.surface} is {'on' if on else 'off'} for {updated['name']}.")
     return DONE
@@ -992,9 +992,13 @@ def register(commands: Commands) -> None:
     change_agent.add_argument("--label")
     change_agent.add_argument("--capacity", type=int, help="its person only, outside the agent session")
 
-    org = commands.group("org", "the organization's settings", examples=("baton org surface claude-connectors on",))
+    org = commands.group(
+        "org",
+        "the organization's settings",
+        examples=("baton org surface claude-connectors on --reason 'The team works from Claude.'",),
+    )
     org.add("show", "the organization and its surfaces", org_show, read=True)
     surface = org.add("surface", "switch a surface family on or off (admins, with baton login --admin)", org_surface)
     surface.add_argument("surface", choices=sorted(_SURFACES))
     surface.add_argument("state", choices=["on", "off"])
-    surface.add_argument("--reason")
+    surface.add_argument("--reason", required=True, help="why, for the organization's journal: at least 10 characters")

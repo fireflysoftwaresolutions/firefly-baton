@@ -44,11 +44,13 @@ class BatonUnavailableError(BatonError):
 
 
 class BatonProblemError(BatonError):
-    """baton answered with RFC 9457 problem details."""
+    """baton answered with RFC 9457 problem details; ``method`` and ``path`` name the request that got them."""
 
-    def __init__(self, status: int, problem: Problem) -> None:
+    def __init__(self, status: int, problem: Problem, *, method: str | None = None, path: str | None = None) -> None:
         self.status = status
         self.problem = problem
+        self.method = method
+        self.path = path
         kind = problem.get("type") or ""
         self.slug: str | None = kind.rsplit("/", 1)[-1] if kind else None
         self.title: str = problem.get("title") or f"HTTP {status}"
@@ -261,7 +263,8 @@ def _check(response: httpx.Response, attempt: int, expect_problem: frozenset[int
     if response.status_code >= 400 and response.status_code not in expect_problem:
         if response.status_code in _RETRY_STATUSES:
             raise BatonUnavailableError(f"baton answered {response.status_code} after {attempt + 1} attempts")
-        raise BatonProblemError(response.status_code, _problem(response))
+        request = response.request
+        raise BatonProblemError(response.status_code, _problem(response), method=request.method, path=request.url.path)
 
 
 def _problem(response: httpx.Response) -> Problem:

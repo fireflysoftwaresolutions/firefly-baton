@@ -32,6 +32,10 @@ dependencies = [
     "platformdirs>=4.16.0",
 ]
 
+[project.optional-dependencies]
+# baton import devkit: only devkit users need the importer (uv tool install 'firefly-baton-cli[devkit]').
+devkit = ["firefly-baton-devkit-import"]
+
 [project.scripts]
 baton = "baton_cli.main:main"
 
@@ -42,6 +46,7 @@ Issues = "https://github.com/fireflysoftwaresolutions/firefly-baton/issues"
 [tool.uv.sources]
 firefly-baton-sdk = { workspace = true }
 firefly-baton-protocol = { workspace = true }
+firefly-baton-devkit-import = { workspace = true }
 
 [tool.uv.build-backend]
 module-name = "baton_cli"

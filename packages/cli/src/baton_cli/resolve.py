@@ -4,7 +4,7 @@ A project is its key (``acme/market-study``) or its ``prj_`` id, and defaults to
 directory. ``<who>`` (hooks.md) is ``me``, a member's email or ``mbr_`` id, an ``agt_`` id, a ``lan_`` id, or a team's
 name or ``team_`` id. A milestone is its ``mst_`` id or its name in the project; a corpus its ``src_`` id or its name
 in the project. A step is its ``stp_`` id: the contract addresses steps under their run, so the CLI finds the run
-from ``--run``, a ``run_…/stp_…`` reference, the runs it has seen on this device, or the visible live runs.
+from ``--run``, a ``run_…/stp_…`` reference, the runs it has seen on this device, or ``listRuns``' step filter.
 """
 
 from __future__ import annotations
@@ -162,14 +162,13 @@ def step_run(client: BatonClient, context: Context, given: str, run: str | None)
     stored = (read_json(context.data / STEPS_FILE) or {}).get(given)
     if isinstance(stored, str):
         return stored, given
-    for state in ("running", "blocked"):
-        runs = list(client.iterate(client.list_runs, state=state))
-        remember_runs(context, runs)
-        for candidate in runs:
-            steps: list[Any] = candidate.get("steps") or []
-            if any(step["id"] == given for step in steps):
-                return cast(str, candidate["id"]), given
-    raise CommandError(f"no running run of yours holds {given}: pass --run <run_ id>", NOT_FOUND)
+    runs = list(client.list_runs(step=given).get("items", []))  # the one run that holds it, when visible (D191)
+    remember_runs(context, runs)
+    for candidate in runs:
+        steps: list[Any] = candidate.get("steps") or []
+        if any(step["id"] == given for step in steps):
+            return candidate["id"], given
+    raise CommandError(f"no run you can see holds {given}: pass --run <run_ id>", NOT_FOUND)
 
 
 def unit(given: str) -> tuple[str, str]:

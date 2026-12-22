@@ -57,13 +57,63 @@ def test_accepting_a_handoff_into_an_agent_session_gives_that_session_the_new_to
 
 
 def test_accepting_with_park_sends_no_session(baton: Baton, api: ApiServer) -> None:
-    api.answer("acceptHandoff", {"id": HANDOFF, "state": "accepted", "claims": []})
+    parked = {**carried_claim(), "lease_class": "parked"}
+    api.answer(
+        "acceptHandoff",
+        {"id": HANDOFF, "state": "accepted", "claims": [parked], "claims_parked_until": "2026-12-23T10:00:00Z"},
+    )
 
     code, out, _ = baton("handoff", "accept", HANDOFF, "--park")
 
     assert code == 0
     assert api.calls("acceptHandoff")[0].body == {"park": True}
-    assert "parked until a session of yours adopts them" in out
+    assert out == (
+        f"Accepted {HANDOFF}: 1 claims parked until a session of yours in the project adopts them "
+        "(they lapse at 2026-12-23 10:00).\n"
+    )
+    assert not (baton.data / "claims.json").exists()
+
+
+def test_accepting_without_a_place_lets_baton_choose_your_live_session_and_says_which(
+    baton: Baton, api: ApiServer
+) -> None:
+    other = "ses_01jfb0q4z6x8n2m4k6h8g0f2d9"
+    api.answer(
+        "acceptHandoff",
+        {"id": HANDOFF, "state": "accepted", "claims": [carried_claim()], "accepting_session": other},
+    )
+
+    code, out, _ = baton("handoff", "accept", HANDOFF)
+
+    assert code == 0
+    assert api.calls("acceptHandoff")[0].body == {}
+    assert api.calls("startSession") == []
+    assert out == f"Accepted {HANDOFF}: 1 claims with new tokens in {other}, your live session in the project.\n"
+    stored = json.loads((baton.data / "claims.json").read_text(encoding="utf-8"))
+    assert stored[CLAIM]["fencing_token"] == 3107
+
+
+def test_accepting_without_a_live_session_parks_the_claims_and_says_so(baton: Baton, api: ApiServer) -> None:
+    parked = {**carried_claim(), "lease_class": "parked"}
+    api.answer(
+        "acceptHandoff",
+        {
+            "id": HANDOFF,
+            "state": "accepted",
+            "claims": [parked],
+            "accepting_session": None,
+            "claims_parked_until": "2026-12-23T10:00:00Z",
+        },
+    )
+
+    code, out, _ = baton("handoff", "accept", HANDOFF)
+
+    assert code == 0
+    assert api.calls("acceptHandoff")[0].body == {}
+    assert out == (
+        f"Accepted {HANDOFF}: 1 claims parked until a session of yours in the project adopts them "
+        "(they lapse at 2026-12-23 10:00).\n"
+    )
 
 
 def test_declining_a_handoff_needs_a_reason_the_sender_can_read(baton: Baton, api: ApiServer) -> None:

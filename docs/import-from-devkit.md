@@ -24,10 +24,10 @@ imported text become `[redacted:<rule>]` before anything leaves your machine.
 
 ## Before you begin
 
-- Install the `baton` command with the importer next to it, from a checkout of this repository:
+- Install the `baton` command with the importer, its optional `devkit` part, from a checkout of this repository:
 
   ```bash
-  uv tool install ./packages/cli --with ./packages/sdk --with ./packages/protocol --with ./packages/devkit-import
+  uv tool install './packages/cli[devkit]'
   ```
 
 - Sign in with `baton login --url https://<your baton>`. You import your own data as a member; an admin imports the

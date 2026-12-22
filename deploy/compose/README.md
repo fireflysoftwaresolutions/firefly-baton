@@ -11,6 +11,7 @@ Run these from the repository root. Docker must be running (`dev docker up` star
 ```bash
 uv run python tools/compose_secrets.py                                   # once: writes .runtime/*.env
 docker compose -f deploy/compose/compose.yaml up --detach --wait         # both services healthy
+uv run python tools/compose_database.py                                  # installs and migrates the database
 docker compose -f deploy/compose/compose.yaml down                       # stop; the data stays in volumes
 docker compose -f deploy/compose/compose.yaml down --volumes             # stop and delete the data
 ```
@@ -31,7 +32,7 @@ realm file run `down --volumes` and start again. The baton server runs outside t
 
 ```bash
 (cd console && npm ci && npx ng build console)                           # once, and after console changes
-set -a; . deploy/compose/.runtime/server.env; set +a
+set -a; . deploy/compose/.runtime/server.env; . deploy/compose/.runtime/database.env; set +a
 uv run baton-server
 ```
 
@@ -40,6 +41,27 @@ and the live stream work as in production. With the `dev` profile that `server.e
 `console/dist/console/browser`; `PYFLY_BATON_CONSOLE_DIR` names another build, and an empty value turns the
 console off. Until the console is built, `/` answers as the API does (401). `npx ng serve` (port 4280) sends
 `/v1` and `/auth` to this server, for live reloading while you change the console.
+
+## Database
+
+`tools/compose_database.py` makes the stack's database ready for the server in one command. It runs
+[`deploy/postgres/install.sql`](../postgres/install.sql) as the stack's superuser (roles, schemas, and extensions),
+gives the login roles `baton_owner` (runs the migrations) and `baton_app` (what the server connects as) passwords of
+their own, writes their URLs to `.runtime/database.env` (`BATON_OWNER_URL` and `PYFLY_DATA_RELATIONAL_URL`), and
+runs the migrations as `baton_owner`. It prints each step and the command that starts the server, and never a
+password.
+
+Every step is safe to repeat: run it again after you pull new migrations, or after a step failed and you fixed what
+its message names (it exits 2 and says which step failed and why). It keeps the passwords that `database.env` holds;
+delete that file to get new ones. `--port` names another host port (the default is `BATON_POSTGRES_PORT`, else
+5432), and `--project-name` the compose project when you start the stack with `-p`.
+
+| Message | What to do |
+| --- | --- |
+| `the stack has no secrets yet` | Run `uv run python tools/compose_secrets.py`, start the stack, then run it again. |
+| `PostgreSQL of the stack does not answer` | Start the stack with `docker compose -f deploy/compose/compose.yaml up --detach --wait`. |
+| `docker is not on the PATH` | Install and start Docker Desktop or Colima. |
+| `install.sql failed` or `the migrations failed` | Read the PostgreSQL or migration error it quotes, fix it, and run it again. |
 
 ## Secrets
 

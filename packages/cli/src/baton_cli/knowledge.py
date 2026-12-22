@@ -83,6 +83,25 @@ def _remember_accepted(context: Context, claims: list[Any], session: str) -> int
     return len(held)
 
 
+def _accepted_text(context: Context, handoff: Any, *, named: str | None) -> str:
+    """Where the carried claims went: the session baton chose or the one named, and those parked for later."""
+    claims = list(handoff.get("claims") or [])
+    parked = [claim for claim in claims if claim.get("lease_class") == "parked"]
+    session = handoff.get("accepting_session") or named
+    moved = [claim for claim in claims if claim not in parked]
+    kept = _remember_accepted(context, moved, session or "") if session else 0
+    parts: list[str] = []
+    if session:
+        whose = "" if named else ", your live session in the project"
+        parts.append(f"{kept} claims with new tokens in {session}{whose}")
+    if parked:
+        lapse = render.moment(handoff.get("claims_parked_until"))
+        parts.append(
+            f"{len(parked)} claims parked until a session of yours in the project adopts them (they lapse at {lapse})"
+        )
+    return f"Accepted {handoff['id']}: {'; '.join(parts) or 'it carried no claims'}."
+
+
 def handoff_answer(context: Context, options: argparse.Namespace) -> int:
     action = options.handoff_action
     with context.client() as client:
@@ -90,12 +109,10 @@ def handoff_answer(context: Context, options: argparse.Namespace) -> int:
             body: dict[str, Any] = {}
             if options.park:
                 body["park"] = True
-            else:
-                body["session"] = options.session or context.session(client)
+            elif options.session:
+                body["session"] = options.session
             handoff = client.accept_handoff(options.handoff, cast(Any, body))
-            kept = _remember_accepted(context, list(handoff.get("claims") or []), body.get("session", ""))
-            where = "parked until a session of yours adopts them" if options.park else f"in {body['session']}"
-            text = f"Accepted {handoff['id']}: {kept} claims with new tokens {where}."
+            text = _accepted_text(context, handoff, named=options.session)
         elif action == "decline":
             handoff = client.decline_handoff(
                 options.handoff, {"reason": need_reason(options.reason, "declining a handoff")}
@@ -128,12 +145,18 @@ def register_handoff(actions: Commands) -> None:
         "accept",
         "accept a handoff: its claims come to a session of yours with new tokens, its items and runs to you",
         handoff_answer,
-        examples=("baton handoff accept hof_01jfb0q4z6x8n2m4k6h8g0f2d4 --session ses_01jfb0q4z6x8n2m4k6h8g0f2d4",),
+        examples=(
+            "baton handoff accept hof_01jfb0q4z6x8n2m4k6h8g0f2d4",
+            "baton handoff accept hof_01jfb0q4z6x8n2m4k6h8g0f2d4 --session ses_01jfb0q4z6x8n2m4k6h8g0f2d4",
+        ),
     )
     accept.add_argument("handoff", metavar="<hof_ id>")
     where = accept.add_mutually_exclusive_group()
     where.add_argument(
-        "--session", metavar="<ses_ id>", help="the session that receives the claims (default: this one)"
+        "--session",
+        metavar="<ses_ id>",
+        help="the session that receives the claims (default: baton gives them to the agent session you run this in, "
+        "else your latest live session in the handoff's project, else parks them; the answer says which)",
     )
     where.add_argument("--park", action="store_true", help="park the claims until one of your sessions adopts them")
     for action, verb in (

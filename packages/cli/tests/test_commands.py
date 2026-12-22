@@ -593,3 +593,202 @@ def test_check_while_baton_is_unreachable_exits_6_when_the_project_fails_closed(
     assert closed[0] == 6
     assert "ops@acme.example" in closed[1]
     assert exempt[0] == 5
+
+
+SOURCE = "src_01jfb0q4z6x8n2m4k6h8g0f2d4"
+
+
+def _resolved_with_source(server: FakeServer) -> None:
+    """A project bound to several sources: the remote's resolution names the repository's own source."""
+    server.routes[("GET", "/v1/projects:resolve")] = Reply(
+        200,
+        {
+            "project": {"id": PROJECT, "key": "acme/payments"},
+            "source": {"id": SOURCE, "kind": "git", "normalized_url": "github.com/acme/payments"},
+            "coordinated": True,
+        },
+    )
+
+
+def test_who_and_check_name_the_repositorys_source_so_a_project_with_several_sources_answers(
+    baton: Run, server: FakeServer, repository: Path
+) -> None:
+    _resolved_with_source(server)
+    server.routes[("POST", "/v1/checks")] = Reply(
+        200, {"results": [], "lost": [], "decision": "allow", "enforcement": "enforce", "text": ""}
+    )
+    baton.cwd = repository / "src"
+
+    who = baton("who", "api/users.py")
+    check = baton("check", "api/users.py", "api/orders.py")
+
+    assert (who[0], check[0]) == (0, 0)
+    resolutions = [request.path for request in server.requests if request.path.startswith("/v1/projects:resolve")]
+    assert all("path=src%2Fapi%2Fusers.py" in path for path in resolutions)
+    bodies = [request.body for request in server.requests if request.path == "/v1/checks"]
+    assert bodies == [
+        {"project": PROJECT, "source": SOURCE, "paths": ["src/api/users.py"], "branch": "feat/refunds"},
+        {
+            "project": PROJECT,
+            "source": SOURCE,
+            "paths": ["src/api/users.py", "src/api/orders.py"],
+            "branch": "feat/refunds",
+        },
+    ]
+
+
+def test_claim_names_the_repositorys_source_found_from_the_current_folder(
+    baton: Run, server: FakeServer, repository: Path
+) -> None:
+    _resolved_with_source(server)
+    server.routes[("POST", "/v1/sessions")] = Reply(
+        201, {"session": {"id": SESSION}, "answer": {}, "briefing": {}, "resumed": False, "lost_claims": []}
+    )
+    server.routes[("POST", "/v1/claims")] = Reply(
+        200, {"outcome": "granted", "claim": _claim(), "conflicts": [], "listed": [], "options": [], "text": ""}
+    )
+    baton.cwd = repository / "src" / "api"
+
+    code, out, _ = baton("claim", "src/api/**")
+
+    assert code == 0
+    assert out == f"granted: {CLAIM} (exclusive) on path:src/api/**\n"
+    resolution = next(request.path for request in server.requests if request.path.startswith("/v1/projects:resolve"))
+    assert "path=src%2Fapi" in resolution
+    claimed = next(request.body for request in server.requests if request.path == "/v1/claims")
+    assert claimed["resource"] == {
+        "kind": "path",
+        "project": PROJECT,
+        "source": SOURCE,
+        "patterns": ["src/api/**"],
+        "branches": "feat/refunds",
+    }
+
+
+def test_a_named_source_is_sent_without_asking_baton_which_project_the_remote_is(
+    baton: Run, server: FakeServer
+) -> None:
+    server.routes[("POST", "/v1/checks")] = Reply(
+        200, {"results": [], "lost": [], "decision": "allow", "enforcement": "enforce", "text": ""}
+    )
+
+    code, _, _ = baton("check", "src/api/users.py", "--source", SOURCE)
+
+    assert code == 0
+    assert [request.path for request in server.requests] == ["/v1/checks"]
+    assert server.requests[0].body == {"source": SOURCE, "paths": ["src/api/users.py"], "branch": "feat/refunds"}
+
+
+def test_a_project_whose_source_baton_cannot_tell_says_to_name_it(baton: Run, server: FakeServer) -> None:
+    server.routes[("POST", "/v1/checks")] = Reply(
+        422,
+        {
+            "type": "https://baton.firefly.dev/problems/validation",
+            "title": "Validation failed",
+            "status": 422,
+            "detail": "The project has no single source; name the source.",
+            "errors": [{"pointer": "/source", "message": "required"}],
+        },
+    )
+
+    code, _, err = baton("check", "src/api/users.py")
+
+    assert code == 2
+    assert err.splitlines()[-1] == (
+        "baton: name the source with --source <src_ id>; baton source ls lists the project's sources"
+    )
+
+
+def test_a_server_failure_names_its_request_id_and_exits_5(baton: Run, server: FakeServer) -> None:
+    server.routes[("GET", "/v1/me")] = Reply(
+        500,
+        {
+            "type": "https://baton.firefly.dev/problems/unavailable",
+            "title": "Internal error",
+            "status": 500,
+            "detail": "Something failed on the server; the request id names it.",
+            "instance": "req-e1b386def67fcd17",
+        },
+    )
+
+    code, out, err = baton("whoami")
+
+    assert code == 5
+    assert out == ""
+    assert err == (
+        "baton: the server failed on this request (500, request req-e1b386def67fcd17); the request changed nothing. "
+        "Run the command again; if it fails again, give your baton administrator the request id.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "method", "path"),
+    [
+        (("work", "mine"), "GET", "/v1/assignments"),
+        (("verify", "state"), "POST", "/v1/journal/state-verifications"),
+    ],
+)
+def test_an_operation_the_server_does_not_serve_is_named_and_exits_2(
+    baton: Run, server: FakeServer, command: tuple[str, ...], method: str, path: str
+) -> None:
+    server.routes[(method, path)] = Reply(
+        404,
+        {
+            "type": "https://baton.firefly.dev/problems/not-found",
+            "title": "Not found",
+            "status": 404,
+            "detail": "No such operation.",
+            "instance": "req-0123456789abcdef",
+        },
+    )
+
+    code, _, err = baton(*command)
+
+    assert code == 2
+    assert err == (
+        f"baton: {server.origin} does not serve {method} {path}, which this command needs: the server is older than "
+        "this CLI, or that part of baton is not built yet. Nothing changed.\n"
+    )
+
+
+def test_a_source_named_by_its_address_is_found_among_the_projects_sources(baton: Run, server: FakeServer) -> None:
+    folder = "src_01jfb0q4z6x8n2m4k6h8g0f2d5"
+    server.routes[("GET", f"/v1/projects/{PROJECT}/sources")] = Reply(
+        200,
+        [
+            {
+                "id": "bnd_1",
+                "source": {
+                    "id": SOURCE,
+                    "kind": "git",
+                    "normalized_url": "github.com/acme/payments",
+                    "display_url": "github.com/Acme/Payments",
+                },
+                "path_prefix": "",
+            },
+            {
+                "id": "bnd_2",
+                "source": {
+                    "id": folder,
+                    "kind": "folder",
+                    "normalized_url": "urn:baton:folder:shared",
+                    "display_url": "urn:baton:folder:shared",
+                },
+                "path_prefix": "",
+            },
+        ],
+    )
+    server.routes[("POST", "/v1/checks")] = Reply(
+        200, {"results": [], "lost": [], "decision": "allow", "enforcement": "advise", "text": ""}
+    )
+
+    found = baton("check", "src/api/users.py", "--source", "GitHub.com/Acme/Payments")
+    missing = baton("check", "src/api/users.py", "--source", "urn:baton:folder:other")
+
+    assert found[0] == 0
+    assert next(r.body for r in server.requests if r.path == "/v1/checks")["source"] == SOURCE
+    assert missing == (
+        4,
+        "",
+        "baton: no source urn:baton:folder:other in this project: baton source ls lists its sources\n",
+    )

@@ -165,7 +165,7 @@ def test_work_assign_on_a_step_finds_its_run_once_and_sends_the_steps_version(ba
     second = baton("work", "assign", STEP, "--to", BEN["id"])
 
     assert first[0] == second[0] == 0
-    assert len(api.calls("listRuns")) == 1
+    assert [call.path for call in api.calls("listRuns")] == [f"/v1/runs?step={STEP}"]
     sent = api.calls("assignStep")[0]
     assert sent.path == f"/v1/runs/{RUN}/steps/{STEP}:assign"
     assert sent.headers["if-match"] == '"7"'
@@ -274,6 +274,105 @@ def test_the_board_prints_its_columns_with_limits_and_each_card(baton: Baton, ap
     query = api.calls("getBoard")[0].path
     assert f"project={PROJECT}" in query
     assert "by=person" in query
+
+
+def test_take_requests_waiting_for_you_are_the_default_and_an_empty_list_points_to_the_ones_you_sent(
+    baton: Baton, api: ApiServer
+) -> None:
+    take = {"for": "person", "decider_basis": "accountable", "passed_over": []}
+    waiting = [
+        {
+            "id": "req_01maesvsdve8s8wcwccqtmhvgn",
+            "kind": "take",
+            "state": "open",
+            "from": {"member": BEN},
+            "subject": f"item:{ITEM}",
+            "take": {**take, "unit": f"item:{ITEM}"},
+        },
+        {
+            "id": "req_01maesvsdve8s8wcwccqtmhvgp",
+            "kind": "take",
+            "state": "open",
+            "from": {"member": BEN, "agent": {"id": "agt_01jfb0q4z6x8n2m4k6h8g0f2d4", "label": "survey bot"}},
+            "subject": f"step:{STEP}",
+            "take": {**take, "for": "agent", "unit": f"step:{STEP}"},
+        },
+        {"id": "req_01maesvsdve8s8wcwccqtmhvgq", "kind": "question", "state": "open", "from": {"member": BEN}},
+    ]
+    api.answer("listRequests", {"items": waiting, "next_cursor": None})
+    api.answer("listRequests", {"items": [], "next_cursor": None})
+
+    plain = baton("work", "requests")
+    to_me = baton("work", "requests", "--to-me")
+
+    assert plain[0] == 0
+    golden.check("work-requests", plain[1])
+    assert to_me == (
+        0,
+        "No take requests wait for your answer. The ones you sent: baton work requests --mine\n",
+        "",
+    )
+    assert [call.path for call in api.calls("listRequests")] == ["/v1/requests?direction=received"] * 2
+
+
+def test_a_step_no_visible_run_holds_exits_4_and_names_the_option_to_pass(baton: Baton, api: ApiServer) -> None:
+    api.answer("listRuns", {"items": [], "next_cursor": None})
+
+    code, _, err = baton("work", "assign", STEP, "--to", BEN["id"])
+
+    assert code == 4
+    assert err == f"baton: no run you can see holds {STEP}: pass --run <run_ id>\n"
+    assert api.calls("assignStep") == []
+
+
+def test_board_limits_keep_every_lane_limit_and_send_the_version_they_read(baton: Baton, api: ApiServer) -> None:
+    api.answer(
+        "getBoard",
+        {
+            "columns": [
+                {"state": "ready", "label": "Ready", "count": 0, "limit": 5, "lane_limit": 2, "over_limit": False},
+                {"state": "in_progress", "label": "In progress", "count": 1, "limit": 3, "lane_limit": 1},
+                {"state": "in_review", "label": "In review", "count": 0, "limit": None, "over_limit": False},
+            ],
+            "limits_version": 4,
+        },
+    )
+    api.answer(
+        "putBoardLimits",
+        {
+            "scope": {"kind": "project", "id": PROJECT},
+            "columns": [
+                {"state": "ready", "limit": 6, "lane_limit": 2},
+                {"state": "in_progress", "limit": 3},
+                {"state": "in_review", "limit": 2},
+            ],
+            "version": 5,
+        },
+    )
+
+    code, out, _ = baton(
+        "board",
+        "limits",
+        "--set",
+        "ready=6",
+        "--clear",
+        "in_progress",
+        "--set",
+        "in_progress=3",
+        "--set",
+        "in_review=2",
+    )
+
+    assert code == 0
+    assert api.calls("putBoardLimits")[0].body == {
+        "columns": [
+            {"state": "ready", "limit": 6, "lane_limit": 2},
+            {"state": "in_progress", "limit": 3},
+            {"state": "in_review", "limit": 2},
+        ],
+        "base_version": 4,
+    }
+    assert out == "WIP limits: ready 6/2 · in progress 3 · in review 2.\n"
 
 
 def test_board_limits_keep_the_columns_not_named_and_clear_the_one_named(baton: Baton, api: ApiServer) -> None:

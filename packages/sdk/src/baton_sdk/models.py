@@ -743,11 +743,20 @@ class CitationCreate(TypedDict):
     archive_datetime: NotRequired[str]
 
 
+class ClaimSource(TypedDict):
+    """The source the claimed resource belongs to, as BoardCard.source: a path claim's git or folder source, a docum..."""
+
+    id: str
+    kind: Literal["git", "documents", "folder", "dataset", "corpus", "uri"]
+    name: str
+
+
 class Claim(TypedDict):
     requested_at: NotRequired[str | None]
     id: str
     resource: ResourceRef
     resource_key: str
+    source: NotRequired[ClaimSource | None]
     mode: Literal["exclusive", "shared", "intent"]
     state: Literal["waiting", "granted", "released", "expired", "transferred", "broken", "denied"]
     lease_class: Literal["session", "member", "parked", "connector"]
@@ -1695,6 +1704,8 @@ class InboxItem(TypedDict):
     project: NotRequired[InboxItemProject | None]
     summary: str
     created_at: str
+    waiting_since: NotRequired[str | None]
+    ends_at: NotRequired[str | None]
     taken_by: NotRequired[MemberRef | None]
     done_at: NotRequired[str | None]
     actions: list[
@@ -1897,6 +1908,7 @@ class ItemType(TypedDict):
     required_checks: list[ItemTypeRequiredChecksItem]
     required_approvals: list[ItemTypeRequiredApprovalsItem]
     result_kinds: list[str]
+    done_when: NotRequired[list[str]]
     procedure: SchemaRef
     version: int
 
@@ -2648,6 +2660,8 @@ class PersonConfirmationView(TypedDict):
     created_at: str
     expires_at: str
     decided_at: str | None
+    used_at: NotRequired[str | None]
+    other_pending: NotRequired[int]
 
 
 class PlanSettings(TypedDict):

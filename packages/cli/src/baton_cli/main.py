@@ -20,9 +20,21 @@ def main(argv: list[str] | None = None) -> int:
         from baton_cli.hook.git_hook import main as git_hook
 
         return git_hook(arguments[1:])
+    _replace_what_the_code_page_lacks()
     from baton_cli.cli import run
 
     return run(arguments)
+
+
+def _replace_what_the_code_page_lacks() -> None:
+    """Output redirected on Windows is written in the code page (cp1252 and the like), which lacks characters such as
+    ✓ or a name in another script: those become ``?`` instead of stopping the command halfway (``--json`` escapes
+    them instead, so its data stays exact). A UTF-8 stream is left as it is."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = str(getattr(stream, "encoding", None) or "utf-8").lower().replace("-", "").replace("_", "")
+        reconfigure = getattr(stream, "reconfigure", None)
+        if encoding != "utf8" and callable(reconfigure):
+            reconfigure(errors="replace")
 
 
 if __name__ == "__main__":

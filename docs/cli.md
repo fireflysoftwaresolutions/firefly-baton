@@ -71,8 +71,8 @@ what, claim a part of the work before anyone collides, hand work over, and keep 
 Hooks for Claude Code, Codex and git call it for you; these commands are for you and your scripts. Every command
 takes --json for the API's fields, and every read takes --as-of to read a past moment.
 
-exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable (fail open),
-6 denied because baton is unreachable (fail closed)
+exit codes: 0 done, 2 refused or invalid, 3 conflict, 4 not found, 5 baton unreachable or failed on its side
+(fail open; run it again), 6 denied because baton is unreachable (fail closed)
 
 positional arguments:
   <command>
@@ -275,44 +275,50 @@ options:
 ## baton who
 
 ```text
-usage: baton who [-h] [--json] [--debug] [--no-browser] path
+usage: baton who [-h] [--json] [--debug] [--no-browser] [--source <source>] path
 
 who holds a path (exit 3 when someone else does)
 
 positional arguments:
-  path          a path in this repository, relative to the current directory
+  path               a path in this repository, relative to the current directory
 
 options:
-  -h, --help    show this help message and exit
-  --json        print the API's fields as JSON
-  --debug       debug output on stderr, with tokens redacted
-  --no-browser  when a change needs your confirmation in the console, print its page without
-                opening the browser
+  -h, --help         show this help message and exit
+  --json             print the API's fields as JSON
+  --debug            debug output on stderr, with tokens redacted
+  --no-browser       when a change needs your confirmation in the console, print its page without
+                     opening the browser
+  --source <source>  the source the paths belong to, as a src_ id or its address as baton source
+                     ls prints it (default: the source of this repository's remote; name it when
+                     baton cannot tell)
 ```
 
 ## baton check
 
 ```text
-usage: baton check [-h] [--json] [--debug] [--no-browser] paths [paths ...]
+usage: baton check [-h] [--json] [--debug] [--no-browser] [--source <source>] paths [paths ...]
 
 check paths against live claims without claiming (exit 3 on a conflict)
 
 positional arguments:
-  paths         paths in this repository
+  paths              paths in this repository
 
 options:
-  -h, --help    show this help message and exit
-  --json        print the API's fields as JSON
-  --debug       debug output on stderr, with tokens redacted
-  --no-browser  when a change needs your confirmation in the console, print its page without
-                opening the browser
+  -h, --help         show this help message and exit
+  --json             print the API's fields as JSON
+  --debug            debug output on stderr, with tokens redacted
+  --no-browser       when a change needs your confirmation in the console, print its page without
+                     opening the browser
+  --source <source>  the source the paths belong to, as a src_ id or its address as baton source
+                     ls prints it (default: the source of this repository's remote; name it when
+                     baton cannot tell)
 ```
 
 ## baton claim
 
 ```text
-usage: baton claim [-h] [--json] [--debug] [--no-browser] [--mode {exclusive,shared,intent}]
-                   [--reason REASON] [--wait]
+usage: baton claim [-h] [--json] [--debug] [--no-browser] [--source <source>]
+                   [--mode {exclusive,shared,intent}] [--reason REASON] [--wait]
                    patterns [patterns ...]
 
 claim paths or patterns of this repository
@@ -326,6 +332,9 @@ options:
   --debug               debug output on stderr, with tokens redacted
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
+  --source <source>     the source the paths belong to, as a src_ id or its address as baton
+                        source ls prints it (default: the source of this repository's remote; name
+                        it when baton cannot tell)
   --mode {exclusive,shared,intent}
   --reason REASON       why, shown to whoever meets the claim
   --wait                queue behind the current holder instead of failing
@@ -468,10 +477,13 @@ options:
   --debug              debug output on stderr, with tokens redacted
   --no-browser         when a change needs your confirmation in the console, print its page
                        without opening the browser
-  --session <ses_ id>  the session that receives the claims (default: this one)
+  --session <ses_ id>  the session that receives the claims (default: baton gives them to the
+                       agent session you run this in, else your latest live session in the
+                       handoff's project, else parks them; the answer says which)
   --park               park the claims until one of your sessions adopts them
 
 examples:
+  baton handoff accept hof_01jfb0q4z6x8n2m4k6h8g0f2d4
   baton handoff accept hof_01jfb0q4z6x8n2m4k6h8g0f2d4 --session ses_01jfb0q4z6x8n2m4k6h8g0f2d4
 ```
 
@@ -1557,8 +1569,8 @@ options:
   --as-of <position or time>
                         read as of a past moment: a journal position such as 1204330, or a time
                         such as 2026-12-20T17:00:00Z
-  --to-me               the requests you decide (the default)
-  --mine                the requests you sent
+  --to-me               the requests that wait for your answer, as the decider (the default)
+  --mine                the requests you sent, such as with baton work take
 ```
 
 ## baton board
@@ -1576,7 +1588,8 @@ the work board of a project, a plan, a team or your own work
 positional arguments:
   <action>
     move                move a card: to another column, another person, or another place
-    limits              set or clear the work in progress limits of a board's columns
+    limits              set or clear the work in progress limits of a board's columns; the others
+                        keep theirs
 
 options:
   -h, --help            show this help message and exit
@@ -1644,7 +1657,7 @@ options:
 usage: baton board limits [-h] [--json] [--debug] [--no-browser] [--project PROJECT | --plan P-… |
                           --team <team>] [--set <state>=<n>[/<lane n>]] [--clear <state>]
 
-set or clear the work in progress limits of a board's columns
+set or clear the work in progress limits of a board's columns; the others keep theirs
 
 options:
   -h, --help            show this help message and exit
@@ -1656,7 +1669,14 @@ options:
   --plan P-…
   --team <team>
   --set <state>=<n>[/<lane n>]
-  --clear <state>
+                        a column's limit, and its limit per lane; without /<lane n> the column
+                        keeps its lane limit
+  --clear <state>       remove a column's limits; applied before --set, so --clear X --set X=<n>
+                        drops X's lane limit
+
+examples:
+  baton board limits --project acme/market-study --set in_progress=4/2
+  baton board limits --project acme/market-study --clear in_review --set in_review=3
 ```
 
 ## baton run
@@ -3415,7 +3435,7 @@ options:
                 opening the browser
 
 examples:
-  baton org surface claude-connectors on
+  baton org surface claude-connectors on --reason 'The team works from Claude.'
 ```
 
 ### baton org show
@@ -3439,7 +3459,7 @@ options:
 ### baton org surface
 
 ```text
-usage: baton org surface [-h] [--json] [--debug] [--no-browser] [--reason REASON]
+usage: baton org surface [-h] [--json] [--debug] [--no-browser] --reason REASON
                          {api-tokens,chatgpt-app,claude-connectors} {on,off}
 
 switch a surface family on or off (admins, with baton login --admin)
@@ -3454,7 +3474,7 @@ options:
   --debug               debug output on stderr, with tokens redacted
   --no-browser          when a change needs your confirmation in the console, print its page
                         without opening the browser
-  --reason REASON
+  --reason REASON       why, for the organization's journal: at least 10 characters
 ```
 
 ## baton inbox

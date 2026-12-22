@@ -121,19 +121,19 @@ def status(context: Context) -> int:
     return code
 
 
-def who(context: Context, paths: list[str], *, single: bool) -> int:
+def who(context: Context, paths: list[str], *, source: str | None = None) -> int:
     """``baton who <path>`` and ``baton check <paths>``: foreign claims on paths, without claiming (P2)."""
     repository = _repository(context)
     keys = [_wire(repository, context.cwd, path) for path in paths]
     try:
         with context.client() as client:
-            project = _project(client, repository, keys[0])
-            if project is None:
+            place = _place(client, repository, keys[0], source)
+            if place is None:
                 context.emit(
                     {"coordinated": False}, "This repository is not coordinated by baton (no project binds it)."
                 )
                 return DONE
-            body: CheckRequest = {"project": project, "paths": keys}
+            body = cast(CheckRequest, {**place, "paths": keys})
             if repository.branch:
                 body["branch"] = repository.branch
             result = client.check_paths(body)
@@ -143,7 +143,6 @@ def who(context: Context, paths: list[str], *, single: bool) -> int:
     lines = [f"{item.get('path') or '-'}: {item['status']}" for item in result["results"]]
     if result.get("text"):
         lines.append(result["text"])
-    del single
     context.emit(result, "\n".join(lines))
     return CONFLICT if conflicted or result["decision"] == "deny" else DONE
 
@@ -161,7 +160,9 @@ def _offline_check(context: Context, repository: Repository, keys: list[str]) ->
     return UNREACHABLE
 
 
-def claim(context: Context, patterns: list[str], *, mode: str, reason: str | None, wait: bool) -> int:
+def claim(
+    context: Context, patterns: list[str], *, mode: str, reason: str | None, wait: bool, source: str | None = None
+) -> int:
     repository = _repository(context)
     for pattern in patterns:
         try:
@@ -169,10 +170,10 @@ def claim(context: Context, patterns: list[str], *, mode: str, reason: str | Non
         except PathRuleError as error:
             raise CommandError(f"{pattern}: {error}") from error
     with context.client() as client:
-        project = _project(client, repository, None)
-        if project is None:
+        place = _place(client, repository, _folder(repository, context.cwd), source)
+        if place is None:
             raise CommandError("this repository is not coordinated by baton: bind it to a project first")
-        resource: dict[str, Any] = {"kind": "path", "project": project, "patterns": patterns}
+        resource: dict[str, Any] = {"kind": "path", **place, "patterns": patterns}
         if repository.branch:
             resource["branches"] = repository.branch
         body: dict[str, Any] = {"resource": resource, "mode": mode, "session": context.session(client), "wait": wait}
@@ -402,6 +403,50 @@ def _wire(repository: Repository, cwd: str, path: str) -> str:
     if key is None:
         raise CommandError(f"{path} is outside the repository {repository.root}")
     return key
+
+
+def _folder(repository: Repository, cwd: str) -> str | None:
+    """The current folder as a wire path of the repository, or None at its root (or outside it)."""
+    folder = to_wire_path(repository.root, cwd, case_insensitive=repository.case_insensitive)
+    if folder is None:
+        folder = to_wire_path(
+            os.path.realpath(repository.root), os.path.realpath(cwd), case_insensitive=repository.case_insensitive
+        )
+    return folder or None
+
+
+def _place(client: BatonClient, repository: Repository, path: str | None, named: str | None) -> dict[str, str] | None:
+    """Where paths of this repository live in baton: the project and the source, for a check or a claim.
+
+    A project can hold several sources (a repository, a folder, a document library), so the source goes with the
+    project: the one the remote resolves to for ``path`` (a prefix binding answers by path), or the one ``--source``
+    names. None when no project binds the repository.
+    """
+    if named and named.startswith("src_"):
+        return {"source": named}
+    if repository.remote is None:
+        raise CommandError(
+            "this repository has no remote named origin, so baton cannot tell its project: name the source with "
+            "--source <src_ id>"
+        )
+    resolution = client.resolve_project(remote=repository.remote, path=path)
+    project = resolution.get("project")
+    if project is None:
+        return None
+    if named:
+        return {"project": project["id"], "source": _source_named(client, project["id"], named)}
+    source = resolution.get("source")
+    return {"project": project["id"], **({"source": source["id"]} if source else {})}
+
+
+def _source_named(client: BatonClient, project: str, address: str) -> str:
+    """A source of the project by the address ``baton source ls`` prints (display or normalized, without case)."""
+    wanted = address.strip().casefold()
+    for binding in client.list_bindings(project):
+        found = binding["source"]
+        if wanted in (str(found["display_url"]).casefold(), str(found["normalized_url"]).casefold()):
+            return found["id"]
+    raise CommandError(f"no source {address} in this project: baton source ls lists its sources", NOT_FOUND)
 
 
 def _project(client: BatonClient, repository: Repository, path: str | None) -> str | None:

@@ -88,7 +88,7 @@ every read takes `--as-of <position or time>` to read a past moment, and the rea
 | Command | What it does |
 | --- | --- |
 | `baton inbox`, `baton inbox done\|take <inb_ id>` | Handoffs, requests, decisions, mentions, and work your team may take. |
-| `baton handoff ls\|show\|accept\|decline\|withdraw` | Answers handoffs; `accept --session <ses_ id>` gives that session the carried claims with new tokens, `--park` keeps them for a later session. |
+| `baton handoff ls\|show\|accept\|decline\|withdraw` | Answers handoffs; `accept` gives the carried claims new tokens in your live session in the project, or parks them when you have none, and says which; `--session <ses_ id>` names the session, `--park` keeps them for a later one. |
 | `baton handoff --to <member> --item … --state "…" --next "…"` | Hands work and claims to a teammate, or to `next-session`. |
 | `baton standup`, `baton report`, `baton overview`, `baton presence` | What happened since a time, a project's report, every project, and who works on what now. |
 | `baton lesson add\|recur\|recall\|supersede\|retire\|merge` | Lessons from mistakes, recalled when work matches their anchors. |
@@ -100,6 +100,7 @@ every read takes `--as-of <position or time>` to read a past moment, and the rea
 | --- | --- |
 | `baton claim 'chapters/2/**' --reason "pricing chapter"` | Claims parts of the work; `--mode shared`, `--wait` to queue. |
 | `baton who <path>`, `baton check <paths>` | Who holds a part, or checks parts without claiming. Exits 3 when someone else holds one. |
+| `baton claim … --source <src_ id or address>` | Names the source when baton cannot tell it from the repository's remote. |
 | `baton renew <claim>`, `baton release <claim>` | Renews or releases a claim with its current fencing token. |
 | `baton session start\|end\|ls`, `baton status`, `baton whoami` | Your sessions, this device's state and your live claims, and who this device acts as. |
 
@@ -114,7 +115,7 @@ every read takes `--as-of <position or time>` to read a past moment, and the rea
 | `baton team ls\|show`, `baton team create\|set\|add\|remove` | Teams; changing them needs `baton login --admin`. |
 | `baton me capacity <n>`, `baton me away add <from> <to>` | Your capacity, capabilities, and away periods. |
 | `baton agent set --capabilities research,writing` | Your agents' capabilities, surfaces, and label. |
-| `baton org surface claude-connectors on` | Switches a surface family on or off (admins). |
+| `baton org surface claude-connectors on --reason "…"` | Switches a surface family on or off (admins), with the reason the journal keeps. |
 
 ### The ledger
 
@@ -135,7 +136,8 @@ identity maps, asks before it writes (`--yes` skips the question), and reports w
 skipped. `--dry-run` asks the server what it would do and writes nothing; running it again imports only what
 changed. `--map ana@ana-mbp=me:ana-mbp` names the member (`me`, an email or an `mbr_` id) and, after the colon, the
 device; an identity you do not map becomes a placeholder member that an administrator can merge later. It needs the devkit
-importer beside the CLI: `uv tool install firefly-baton-cli --with firefly-baton-devkit-import`.
+importer, the CLI's optional `devkit` part: `uv tool install 'firefly-baton-cli[devkit]'`. When the server fails part
+way, the command exits 5 and says how many batches it sent; run the same command again and it resumes the same import.
 
 | devkit | baton |
 | --- | --- |
@@ -172,10 +174,10 @@ exits 2; Ctrl-C declines it and exits 130. `--no-browser` prints the page withou
 | Code | Meaning |
 | --- | --- |
 | 0 | Done |
-| 2 | Refused or invalid: a bad argument, not signed in, a problem the server reported, a document that fails its schema |
+| 2 | Refused or invalid: a bad argument, not signed in, a problem the server reported, a document that fails its schema, or an operation the server does not serve yet |
 | 3 | Conflict: someone else holds a part, the journal or the state does not verify, a citation changed or is gone, a plan's body differs from its record, or an import completed with chain breaks or refused records |
 | 4 | Not found |
-| 5 | baton is unreachable; hooks work uncoordinated (fail open) |
+| 5 | baton is unreachable or failed on its side; hooks work uncoordinated (fail open). Run the command again. |
 | 6 | Denied because baton is unreachable and the project fails closed |
 
 ## What happens offline
@@ -211,8 +213,11 @@ which the MCP configurations call, prints a session token, never the device toke
 | `kernel keyring: tokens are cleared at reboot` | Expected on Linux without a Secret Service: sign in again after a reboot. |
 | `this needs an admin token` | Team membership and organization surfaces need one: `baton login --admin` (it lasts one hour), then repeat the command. |
 | `only a person may change this` | You ran it inside an agent session: open the console page it names, or run the command it prints in your own terminal. |
-| `no running run of yours holds stp_…` | Name the step's run: `--run <run_ id>`, or write the step as `run_…/stp_…`. |
-| `needs the devkit importer` | `uv tool install firefly-baton-cli --with firefly-baton-devkit-import`, then run `baton import devkit` again. |
+| `no run you can see holds stp_…` | Name the step's run: `--run <run_ id>`, or write the step as `run_…/stp_…`. |
+| `needs the devkit importer` | `uv tool install 'firefly-baton-cli[devkit]'`, then run `baton import devkit` again. |
+| `name the source with --source` | The project has more than one source and baton cannot tell which one the paths belong to: add `--source` with the `src_` id or the address `baton source ls` prints. |
+| `does not serve GET /v1/…` | The server is older than this CLI, or that part of baton is not built yet: ask your baton administrator which version runs. |
+| `the server failed on this request (500, request req-…)` | Run the command again; an import resumes where it stopped. If it fails again, give your baton administrator the request id. |
 | `nothing was imported: … add --yes` | The import asks before it writes: run it in a terminal, or add `--yes` after a `--dry-run`. |
 | `Declined in the console; nothing changed.` | You, or someone signed in as you, declined it: run the command again and approve it on the page it prints. |
 | `Not confirmed in time; nothing changed.` | The confirmation lasts 5 minutes: run the command again and approve it sooner. |
