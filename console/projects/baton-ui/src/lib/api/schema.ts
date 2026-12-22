@@ -1222,7 +1222,7 @@ export interface paths {
         get?: never;
         /**
          * Grant viewer, contributor or maintainer rights to a member outside the team (OQ-18, D200)
-         * @description The reason is kept with the grant (ProjectGrant.reason). A grant never lowers the role the member holds through the owning team. A change to viewer that leaves the member no right to work in the project moves their open work as one handoff to work_to, as revokeProjectGrant does (previewProjectGrantRevoke lists it; D201); a change that moves work is never made through a token an agent holds (403 person-required). Journaled project.grant_set with the role and, when work moved, the handoff.
+         * @description The reason is kept with the grant (ProjectGrant.reason). A grant never lowers the role the member holds through the owning team. A change to viewer that leaves the member no right to work in the project moves their open work as one handoff to work_to, as revokeProjectGrant does (previewProjectGrantRevoke lists it; D201); a change that moves work is never made through a token an agent holds (403 person-required); from the CLI's device token it needs the person's confirmation (X-Baton-Confirmation, ADR 0047). Journaled project.grant_set with the role and, when work moved, the handoff.
          */
         put: operations["putProjectGrant"];
         post?: never;
@@ -1247,7 +1247,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a project grant and hand over the member's open work (D201)
-         * @description A reason of 10 to 500 characters (422 reason-required). When the member keeps no right to work in the project (no role through the owning team), their open work there moves as one handoff to work_to, as a removal from a team does (R59.4, D146): items they are responsible for with their locks, claims and parked claims, and the runs they own; the steps they hold in other people's runs are reassigned to work_to and their open take requests there are withdrawn (D190). previewProjectGrantRevoke lists that work. work_to is an active person who may work in the project and not the member (422 validation otherwise); it defaults to the caller. keep_viewer leaves the member a viewer grant, so they still see the project. A maintainer or an admin, from the console or the CLI outside an agent session; never through a token an agent holds (403 person-required). Journaled project.grant_removed (or project.grant_set with role viewer) with the handoff; the reason in texts.
+         * @description A reason of 10 to 500 characters (422 reason-required). When the member keeps no right to work in the project (no role through the owning team), their open work there moves as one handoff to work_to, as a removal from a team does (R59.4, D146): items they are responsible for with their locks, claims and parked claims, and the runs they own; the steps they hold in other people's runs are reassigned to work_to and their open take requests there are withdrawn (D190). previewProjectGrantRevoke lists that work. work_to is an active person who may work in the project and not the member (422 validation otherwise); it defaults to the caller. keep_viewer leaves the member a viewer grant, so they still see the project. A maintainer or an admin, from the console, or the CLI's device token with the person's confirmation (X-Baton-Confirmation, ADR 0047); never through a token an agent holds (403 person-required). Journaled project.grant_removed (or project.grant_set with role viewer) with the handoff; the reason in texts.
          */
         post: operations["revokeProjectGrant"];
         delete?: never;
@@ -13162,6 +13162,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 projectId: components["parameters"]["P_projectId"];
@@ -13232,6 +13234,8 @@ export interface operations {
             header?: {
                 /** @description Retry key; same key and body within 24 hours replays the first answer (R15.4). Token-issuing operations store no secret, so their replay revokes the token issued under the key and returns a new one (ADR 0024). */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description The person confirmation of this exact request (ADR 0047): with the device token, a write that a token an agent holds could not make needs one the person approved in the console; without a valid one it answers 403 person-confirmation-required and names a new confirmation. A confirmation is bound to the member, the device, the operation, the method, the path, the SHA-256 of the query string with its parameters sorted by name, then value (of the empty string when there is none), and the SHA-256 of the RFC 8785 body, so an approval for one target (a board's limits named by its query) cannot be used for another; it is used once, in the write's own transaction, within 5 minutes. The refused call stores nothing under its Idempotency-Key, so the retry with the same key and this header runs the write. A request whose every change baton cannot name in its summary is not confirmable and answers 403 person-required. Ignored with any other credential */
+                "X-Baton-Confirmation"?: components["parameters"]["PersonConfirmation"];
             };
             path: {
                 projectId: components["parameters"]["P_projectId"];

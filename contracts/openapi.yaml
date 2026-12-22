@@ -2962,12 +2962,14 @@ paths:
       description: 'The reason is kept with the grant (ProjectGrant.reason). A grant never lowers the role the member
         holds through the owning team. A change to viewer that leaves the member no right to work in the project moves
         their open work as one handoff to work_to, as revokeProjectGrant does (previewProjectGrantRevoke lists it; D201);
-        a change that moves work is never made through a token an agent holds (403 person-required). Journaled
+        a change that moves work is never made through a token an agent holds (403 person-required); from the CLI''s
+        device token it needs the person''s confirmation (X-Baton-Confirmation, ADR 0047). Journaled
         project.grant_set with the role and, when work moved, the handoff.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:
@@ -3045,13 +3047,15 @@ paths:
         open take requests there are withdrawn (D190). previewProjectGrantRevoke lists that work. work_to is an active
         person who may work in the project and not the member (422 validation otherwise); it defaults to the caller.
         keep_viewer leaves the member a viewer grant, so they still see the project. A maintainer or an admin, from
-        the console or the CLI outside an agent session; never through a token an agent holds (403 person-required).
+        the console, or the CLI''s device token with the person''s confirmation (X-Baton-Confirmation, ADR 0047); never
+        through a token an agent holds (403 person-required).
         Journaled project.grant_removed (or project.grant_set with role viewer) with the handoff; the reason in
         texts.'
       parameters:
       - {$ref: '#/components/parameters/P_projectId'}
       - {$ref: '#/components/parameters/P_memberId'}
       - {$ref: '#/components/parameters/IdempotencyKey'}
+      - {$ref: '#/components/parameters/PersonConfirmation'}
       requestBody:
         required: true
         content:

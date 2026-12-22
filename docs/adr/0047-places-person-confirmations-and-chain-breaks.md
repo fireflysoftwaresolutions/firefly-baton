@@ -80,8 +80,9 @@ the import's integrity check (a modified importer gets nothing in).
      a request baton cannot summarize in full is not confirmable and answers 403 `person-required`. The refused call
      stores nothing under its idempotency key, so the retry runs the write once.
    - Which writes: exactly those the assignment rule or a "never through a token an agent holds" rule refuses to an
-     agent (`person-required`), in 29 operations that carry the header. The parts of a write an agent may make
-     alone need no confirmation. Admin tokens (a fresh console sign-in, one hour, ADR 0024) and console sessions
+     agent (`person-required`), in 31 operations that carry the header (putProjectGrant and revokeProjectGrant
+     added on 2026-12-22). The parts of a write an agent may make alone need no confirmation. Admin tokens (a fresh
+     console sign-in, one hour, ADR 0024) and console sessions
      need none. At `/mcp`, a device token never counts as the person for such a write: the tool answers
      `person-required`.
    - Journal: `person_confirmation.requested`, `.approved`, `.declined`, `.used` (operation and device; the digest
