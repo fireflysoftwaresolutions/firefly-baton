@@ -8,6 +8,14 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True, slots=True)
+class OrganizationFounded:
+    """A new organization exists (``baton-server bootstrap``): the registry loads this release's built-in documents
+    and item types in the same unit, so its first member finds the work item types."""
+
+    org_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
 class SessionTokensRevoked:
     """Tokens bound to these sessions were revoked: execution ends the sessions (R17.4, AB-14)."""
 
@@ -59,6 +67,22 @@ class TeamMemberRemoved:
 
 
 @dataclass(frozen=True, slots=True)
+class TeamMemberLowered:
+    """A lead or member of a team became its viewer (D200, ADR 0048): their open work in ``project_ids`` where they
+    keep no right to work moves to ``work_to`` as the one handoff ``handoff_id`` that ``team.role_changed`` names, and
+    their open take requests there are withdrawn. ``reason_given`` says whether the change said why: moving any work
+    needs a reason (422 ``reason-required``), which the reason's text in the journal entry carries."""
+
+    org_id: uuid.UUID
+    team_id: uuid.UUID
+    member_id: uuid.UUID
+    work_to: uuid.UUID
+    handoff_id: uuid.UUID
+    project_ids: tuple[uuid.UUID, ...]
+    reason_given: bool
+
+
+@dataclass(frozen=True, slots=True)
 class DeviceRegistered:
     """A member's new device: a local device after a device login approval (C-BE-05) or an OAuth connector at its
     first call (C-BE-06). The inbox gives the member a notice with a link to revoke it.
@@ -87,7 +111,8 @@ class ConnectorTokenExpiring:
 
 
 IdentityFact = (
-    SessionTokensRevoked
+    OrganizationFounded
+    | SessionTokensRevoked
     | DeviceRevoked
     | DeviceCompromised
     | MemberDeactivated

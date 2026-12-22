@@ -503,9 +503,20 @@ class ClaimRepository(
         claims = await self._claims(rows)
         return claims[0] if claims else None
 
-    async def many(self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Claim]:
-        """Claims by id in any state, in one read with what ``get`` loads with them; unknown ids are absent."""
-        return await self._by_ids(org_id, list(dict.fromkeys(claim_ids)))
+    async def many(
+        self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> dict[uuid.UUID, Claim]:
+        """Claims by id in any state, in one read with what ``get`` loads with them; unknown ids are absent. As of
+        ``moment``, the versions valid then, with what ``get`` loads as of it; claims that did not exist are absent."""
+        wanted = list(dict.fromkeys(claim_ids))
+        if moment is None:
+            return await self._by_ids(org_id, wanted)
+        if not wanted:
+            return {}
+        past = await AsOfReader(self._require_session()).models(
+            ClaimModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id.in_(wanted))
+        )
+        return {claim.id: claim for claim in await self._claims_as_of(org_id, past, moment)}
 
     async def check_candidates(
         self, org_id: uuid.UUID, source_id: uuid.UUID, prefix_keys: Sequence[str]

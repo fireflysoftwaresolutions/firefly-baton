@@ -23,6 +23,7 @@ from baton_protocol.paths import (
     InvalidPatternError,
     InvalidResourceError,
     ancestor_keys,
+    document_authority,
     normalize_document_uri,
     parse_pattern,
     path_key,
@@ -180,6 +181,12 @@ class CheckResult:
     claimed: tuple[ClaimResult, ...] = ()
     checked_at: dt.datetime | None = None
     enforcement: Enforcement = Enforcement.ADVISE
+    viewer_refused: bool = False
+    """An auto-claim of a viewer of the project (D200, ADR 0048): it claimed nothing and answers as a refused claim
+    does, denied where the policy enforces and warned where it advises (``VIEWER_REFUSAL``)."""
+
+
+VIEWER_REFUSAL = "You view this project, so you cannot claim in it."
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +368,7 @@ class ClaimService:
             if not any(waiter.overlaps(claim) for claim in ended):
                 still.append(waiter)
                 continue
-            candidates = await scope.candidates(waiter)
+            candidates = await self._candidates(scope, waiter)
             others = [claim for claim in candidates if claim.id != waiter.id]
             ended.extend(await self._expire_due(scope, others, work))
             candidates.extend(claim for claim in others if claim not in candidates)  # a claim sent back (R35.7)
@@ -538,11 +545,11 @@ class ClaimService:
         elif holder.session_id is None:
             raise ValidationFailed("A claim is held by a session; start one first.", slug=ProblemType.SESSION_REQUIRED)
         if claim.project_id is not None:
-            if (
-                not principal.can_see_project(claim.project_id)
-                or await self._projects.role_of(principal, claim.project_id) is None
-            ):
+            role = await self._projects.role_of(principal, claim.project_id)
+            if not principal.can_see_project(claim.project_id) or role is None:
                 raise NotFound("project")
+            if not probe and role is ProjectRole.VIEWER:
+                raise Forbidden(VIEWER_REFUSAL)
             if project is None:
                 project = await self._projects.project(principal.org_id, claim.project_id)
                 if project is not None and project.archived:
@@ -551,6 +558,8 @@ class ClaimService:
         if spec.wait and not MIN_WAIT <= wait_time <= MAX_WAIT:
             raise ValidationFailed("wait_time is 1 minute to 8 hours.", errors=[("/wait_minutes", "out of range")])
         claim.scope = scope_of(claim)
+        if claim.synced_library is not None and project is not None:
+            claim.scope = await self._library_scope(principal, project, claim)
         return claim, project
 
     async def _holder(self, principal: Principal, spec: ClaimSpec) -> Holder:
@@ -616,6 +625,9 @@ class ClaimService:
         claim.branch_scope = branch
         claim.project_id = project.project_id
         claim.enforcement = ClaimEnforcement.ADVISORY if folder else ClaimEnforcement.ENFORCED
+        if folder and project.base_uri is not None:
+            home = await self._projects.document_home(principal.org_id, project.project_id, uri=project.base_uri)
+            claim.doc_uri = home.uri_key if home is not None else normalize_document_uri(project.base_uri)
         if project.archived:
             raise Forbidden("The project is archived.", slug=ProblemType.ARCHIVED_PROJECT)
         if policy.enforcement is Enforcement.ENFORCE and any(p.pattern.root_like for p in patterns):
@@ -662,6 +674,45 @@ class ClaimService:
             )
         claim.enforcement = ClaimEnforcement.ADVISORY
 
+    async def _library_scope(self, principal: Principal, project: PathProject, claim: Claim) -> str:
+        """The scope a synced folder's path claim locks: its library's (``doc:<source uuid>`` for a library that is
+        a documents source of the project, else the scope of the library's address), so a file and the document it
+        syncs meet in one scope lock (ADR 0031 decision 5, D75)."""
+        home = (
+            await self._projects.document_home(principal.org_id, project.project_id, uri=project.base_uri)
+            if project.base_uri is not None
+            else None
+        )
+        if home is not None:
+            return f"doc:{home.source_id}"
+        return f"doc:{document_authority(claim.synced_library or '')}"
+
+    async def _candidates(self, scope: ClaimScope, request: Claim) -> list[Claim]:
+        """The scope's claims that could matter to ``request``. In a library's scope, where a synced folder's paths and
+        the library's documents meet (D75), a path request sees every claim of the scope, and the documents named
+        by a provider id get their key in the library to compare with."""
+        if not scope.scope.startswith("doc:"):
+            return await scope.candidates(request)
+        found = await scope.candidates(None if request.kind is ResourceKind.PATH else request)
+        if request.kind is ResourceKind.PATH or any(claim.kind is ResourceKind.PATH for claim in found):
+            await self._library_keys(request.org_id, [request, *found])
+        return found
+
+    async def _library_keys(self, org_id: uuid.UUID, claims: Sequence[Claim]) -> None:
+        """Each document claim named by a provider id learns its URI key from its library's alias, once per id."""
+        homes: dict[tuple[uuid.UUID, str], str | None] = {}
+        for claim in claims:
+            name = claim.doc_uri
+            if claim.kind not in (ResourceKind.DOC, ResourceKind.DOC_PART) or claim.library_key is not None:
+                continue
+            if name is None or "://" in name or claim.project_id is None:
+                continue
+            wanted = (claim.project_id, name)
+            if wanted not in homes:
+                home = await self._projects.document_home(org_id, claim.project_id, provider_id=name)
+                homes[wanted] = home.uri_key if home is not None else None
+            claim.library_key = homes[wanted]
+
     async def _place_document(self, principal: Principal, spec: ClaimSpec, claim: Claim) -> None:
         """Inside a registered library of the claim's project (ADR 0031 decisions 2 and 5), a document is compared
         under its provider id when the library knows one, else under its key in the library (its path casefolded in
@@ -676,6 +727,7 @@ class ClaimService:
             return
         claim.source_id = home.source_id
         claim.doc_uri = home.provider_id or (claim.doc_uri if spec.document is not None else home.uri_key)
+        claim.library_key = home.uri_key
 
     async def request(self, principal: Principal, spec: ClaimSpec) -> ClaimResult:
         """P1 inside the open unit of work: lock, clear and promote, decide, write, journal."""
@@ -690,12 +742,12 @@ class ClaimService:
     async def _request_in_scope(
         self, scope: ClaimScope, claim: Claim, spec: ClaimSpec, policy: CoordinationPolicy, work: _Work
     ) -> ClaimResult:
-        candidates = await scope.candidates(claim)
+        candidates = await self._candidates(scope, claim)
         if expired := await self._expire_due(scope, candidates, work):
             # A claim this grant stepped over ended here: its waiters go first (P1 step 3, P8), then the request
             # is decided on what the scope holds now.
             await self._promote(scope, claim, work, expired)
-            candidates = await scope.candidates(claim)
+            candidates = await self._candidates(scope, claim)
         decision = decide_request(claim, candidates, now=scope.decided_at, policy=policy, wait=spec.wait)
         return await self._apply(scope, claim, spec, policy, decision, work)
 
@@ -839,10 +891,11 @@ class ClaimService:
         answers: list[PathCheck] = []
         enforcement = Enforcement.ADVISE
         claimed: list[ClaimResult] = []
+        viewer_refused = False
         if paths:
             if source_id is None:
                 raise ValidationFailed("A check of paths names its source.", errors=[("/source", "required")])
-            path_answers, enforcement, claimed = await self._check_paths(
+            path_answers, enforcement, claimed, viewer_refused = await self._check_paths(
                 principal, source_id, branch, paths, mode, auto_claim, reason, own_branch, now
             )
             answers.extend(path_answers)
@@ -851,7 +904,7 @@ class ClaimService:
             candidates = await self._reader.scope_claims(principal.org_id, probe.scope, probe)
             answers.append(check_resource(probe, candidates, caller=caller, mode=mode or probe.mode, now=now))
         lost = await self._lost(principal, held_tokens, now)
-        return CheckResult(tuple(answers), lost, tuple(claimed), now, enforcement)
+        return CheckResult(tuple(answers), lost, tuple(claimed), now, enforcement, viewer_refused)
 
     async def _check_paths(
         self,
@@ -864,14 +917,14 @@ class ClaimService:
         reason: str | None,
         own_branch: str | None,
         now: dt.datetime,
-    ) -> tuple[list[PathCheck], Enforcement, list[ClaimResult]]:
+    ) -> tuple[list[PathCheck], Enforcement, list[ClaimResult], bool]:
+        """The answer per path, the project's enforcement, what ``auto_claim`` claimed, and whether a viewer's
+        auto-claim claimed nothing because a viewer never claims (ADR 0048)."""
         project = await self._projects.project_of_path(principal.org_id, source_id, paths[0])
         if project is None:
-            return [PathCheck(path, PathAnswer.OK) for path in paths], Enforcement.ADVISE, []
-        if (
-            not principal.can_see_project(project.project_id)
-            or await self._projects.role_of(principal, project.project_id) is None
-        ):
+            return [PathCheck(path, PathAnswer.OK) for path in paths], Enforcement.ADVISE, [], False
+        role = await self._projects.role_of(principal, project.project_id)
+        if not principal.can_see_project(project.project_id) or role is None:
             raise NotFound("project")
         policy = project.policy
         keys = {path: path_key(path, case_sensitive=policy.case_sensitive) for path in paths}
@@ -906,7 +959,8 @@ class ClaimService:
             for path in paths
         ]
         claimed: list[ClaimResult] = []
-        if auto_claim:
+        viewer_refused = auto_claim and role is ProjectRole.VIEWER
+        if auto_claim and not viewer_refused:
             for answer in answers:
                 if answer.answer is PathAnswer.OK:
                     spec = ClaimSpec(
@@ -920,7 +974,7 @@ class ClaimService:
                         reason=reason,
                     )
                     claimed.append(await self.request(principal, spec))
-        return answers, policy.enforcement, claimed
+        return answers, policy.enforcement, claimed, viewer_refused
 
     async def _lost(self, principal: Principal, held: Sequence[HeldToken], now: dt.datetime) -> tuple[LostToken, ...]:
         """The caller's claims whose tokens it sent and that ended, with the reason, when, and the new holder of a

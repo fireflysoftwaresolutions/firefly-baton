@@ -16,6 +16,7 @@ from pyfly.data.transaction import Isolation, TransactionTemplate
 
 from baton_server.coordination.application.bodies import claim_body, conflict_body
 from baton_server.coordination.application.claims import (
+    VIEWER_REFUSAL,
     Acceptance,
     AdoptingSession,
     Adoption,
@@ -74,6 +75,7 @@ __all__ = [
     "MAX_PATHS_PER_CHECK",
     "MAX_PATTERNS",
     "MAX_WAITERS",
+    "VIEWER_REFUSAL",
     "Acceptance",
     "AdoptingSession",
     "Adoption",
@@ -473,9 +475,8 @@ class CoordinationApi:
             batch = await self._reader.many(principal.org_id, wanted)
             found = [batch[claim_id] for claim_id in wanted if claim_id in batch]
         else:
-            history = require_history(self._history)
-            past = [await history.get(principal.org_id, claim_id, moment=moment) for claim_id in wanted]
-            found = [claim for claim in past if claim is not None]
+            past = await require_history(self._history).many(principal.org_id, wanted, moment=moment)
+            found = [past[claim_id] for claim_id in wanted if claim_id in past]
         if not found:
             return {}
         views = self._require_views()

@@ -12,9 +12,10 @@ from baton_server.coordination.domain.claims import ClaimState, ResourceKind
 from baton_server.coordination.domain.events import HolderNotice
 from baton_server.coordination.domain.scope import PathAnswer
 from baton_server.shared.kernel.errors import NotFound
+from baton_server.shared.persistence.synchronization import open_unit
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
 from packages.server.tests.unit.coordination.test_claim_service import ANA, BEN, World, principal
-from packages.server.tests.unit.shared.clock import START
+from packages.server.tests.unit.shared.clock import START, FixedClock
 from packages.server.tests.unit.shared.transactions import memory_transactions
 
 CHECKER = principal("pr-check", member="bot", session=False)
@@ -60,6 +61,21 @@ async def test_a_request_may_name_its_members_session_but_no_other() -> None:
         await world.service.request(BEN_CLI, foreign)
 
 
+class UnitClock:
+    """The database clock as the jobs meet it: reading it needs an open unit of work, like ``now()`` in SQL."""
+
+    def __init__(self, clock: FixedClock) -> None:
+        self._clock = clock
+
+    async def now(self) -> dt.datetime:
+        open_unit()
+        return await self._clock.now()
+
+    async def decision_time(self) -> dt.datetime:
+        open_unit()
+        return await self._clock.decision_time()
+
+
 async def test_the_sweeper_job_expires_what_is_due_and_grants_the_first_waiter() -> None:
     world = World()
     held = await world.claim(BEN, "src/**")
@@ -99,7 +115,7 @@ async def test_the_daily_cleanup_removes_claims_ended_over_thirty_days_ago_and_k
     world.store.lease_ends[ANA.session_id] = START + dt.timedelta(days=90)  # type: ignore[index]
     world.clock.advance(days=11)
     with memory_transactions():
-        removed = await ClaimSweeper(world.service, world.clock).clean()
+        removed = await ClaimSweeper(world.service, UnitClock(world.clock)).clean()
     assert removed == 1
     assert set(world.store.rows) == {recent.claim.id, live.claim.id}
     assert world.types().count("retention.state_removed") == 1

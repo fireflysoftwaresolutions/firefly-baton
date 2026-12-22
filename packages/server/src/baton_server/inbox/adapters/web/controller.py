@@ -29,7 +29,9 @@ from baton_server.inbox.application.commands import (
     WithdrawRequest,
 )
 from baton_server.inbox.application.step_approvals import evidence_of
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import body_id, json_answer, path_id, query_bool, query_id
@@ -45,9 +47,10 @@ def _versioned(body: dict[str, Any], status: int = 200) -> Answer:
 @rest_controller
 @request_mapping("/v1")
 class InboxController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
 
     # -- requests ------------------------------------------------------------------------------------------------
 
@@ -60,16 +63,17 @@ class InboxController:
         project: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListRequests(
-            current_principal(),
-            limit=limit,
-            cursor=cursor,
-            direction=direction,
-            state=state,
-            project_id=query_id(project, "prj", "project"),
-        )
-        return json_answer(await self._queries.query(query))
+        principal, project_id = current_principal(), query_id(project, "prj", "project")
+
+        def query(moment: AsOf | None) -> ListRequests:
+            return ListRequests(principal, limit, cursor, direction, state, project_id, moment)
+
+        body, at = await self._reads.read(principal, parse_as_of(as_of), lambda m: self._queries.query(query(m)))
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
 
     @post_mapping("/requests")
     @pre_authorize(INBOX)
@@ -90,9 +94,14 @@ class InboxController:
 
     @get_mapping("/requests/{request_id}")
     @pre_authorize(READ)
-    async def get_request(self, request_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetRequest(current_principal(), path_id(request_id, "req", "request")))
-        return json_answer(body, version=body["version"])
+    async def get_request(self, request_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, found = current_principal(), path_id(request_id, "req", "request")
+        body, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetRequest(principal, found, moment))
+        )
+        answer = json_answer(body, version=body["version"])
+        answer.headers.update(at.headers())
+        return answer
 
     @post_mapping("/requests/{request_id}:answer")
     @pre_authorize(INBOX)

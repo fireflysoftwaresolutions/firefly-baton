@@ -37,6 +37,7 @@ from packages.server.tests.unit.ledger.test_ledger_services import (
     BEN,
     BENS_SESSION,
     CARA,
+    ORG,
     STEP,
     Harness,
     principal,
@@ -501,3 +502,22 @@ async def test_a_steps_marks_are_those_of_the_results_it_produced_as_the_contrac
         }
     ]
     assert await harness.api.step_marks(principal(CARA).org_id, uuid.UUID(int=5), harness.project) == []
+
+
+async def test_each_items_marks_are_those_of_its_live_results_read_once_for_the_board_page(harness: Harness) -> None:
+    """The market study's item carries the finding whose statistics page is gone; an item without results has
+    none."""
+    view = await record_finding(harness, step_id=STEP)
+    gone = fact_check_of(view, (0, "gone", {"http_status": 410}), (1, "unchanged", {}))
+    await harness.service.record_check(
+        RecordCheck(
+            principal(BEN, session=BENS_SESSION), view.finding.id, None, "failed", kind="fact_check", evidence=gone
+        )
+    )
+    study, empty = view.result.result.item_id, uuid.UUID(int=7)
+    assert study is not None
+    marks = await harness.api.item_marks(ORG, [study, empty], frozenset({harness.project}))
+    missing = encode("cit", view.finding.citations[0].id)
+    assert [(m["mark"], m["because"]) for m in marks[study]] == [("source_missing", missing)]
+    assert marks[empty] == []
+    assert await harness.api.item_marks(ORG, [study], frozenset()) == {study: []}

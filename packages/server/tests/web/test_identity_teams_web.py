@@ -18,6 +18,7 @@ from baton_server.identity.adapters.web.directory import MemberController, TeamC
 from baton_server.identity.application.api import IdentityApi
 from baton_server.identity.application.handlers import (
     AddAwayPeriodHandler,
+    AddTeamMemberHandler,
     GetMemberHandler,
     GetTeamHandler,
     ListAwayPeriodsHandler,
@@ -29,6 +30,7 @@ from baton_server.identity.application.people import MemberService
 from baton_server.identity.application.references import References
 from baton_server.identity.application.teams import TeamService
 from baton_server.identity.application.work_profiles import WorkProfileService
+from baton_server.identity.domain.events import TeamMemberLowered
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.journal.application.api import AsOf, Journal, JournalExtent
 from baton_server.shared.kernel.attribution import TrustLevel
@@ -110,6 +112,7 @@ async def web() -> AsyncIterator[Web]:
         GetTeamHandler,
         UpdateTeamHandler,
         RemoveTeamMemberHandler,
+        AddTeamMemberHandler,
         GetMemberHandler,
         SetMemberWorkHandler,
         ListAwayPeriodsHandler,
@@ -147,6 +150,27 @@ def test_a_removal_without_a_reason_answers_422_and_with_one_204(web: Web) -> No
 
     assert answer(removed, "removeTeamMember", 204) is None
     assert (web.world.team.id, BEA) not in web.world.state.memberships
+
+
+def test_a_member_made_a_viewer_names_who_takes_the_work_and_why(web: Web) -> None:
+    path = f"/v1/teams/{_team(web)}/members/{encode('mbr', BEA)}"
+    lowered: list[TeamMemberLowered] = []
+
+    async def capture(fact: TeamMemberLowered) -> None:
+        lowered.append(fact)
+
+    web.world.facts.subscribe(TeamMemberLowered, capture)
+
+    body = {"role": "viewer", "reason": "follows the study from the data team", "work_to": encode("mbr", CARL)}
+    response = web.client.put(path, headers=bearer("ana", **{"Idempotency-Key": "v-1"}), json=body)
+
+    assert answer(response, "addTeamMember", 200)["role"] == "viewer"
+    (fact,) = lowered
+    assert (fact.member_id, fact.work_to, fact.reason_given) == (BEA, CARL, True)
+    refused = web.client.put(
+        path, headers=bearer("ana", **{"Idempotency-Key": "v-2"}), json={"role": "viewer", "work_to": "mbr_x"}
+    )
+    answer(refused, "addTeamMember", 422)
 
 
 def test_a_lead_renames_the_team_with_the_read_scope(web: Web) -> None:

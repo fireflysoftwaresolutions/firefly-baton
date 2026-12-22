@@ -27,7 +27,7 @@ import datetime as dt
 import hashlib
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp import types
@@ -99,10 +99,23 @@ def require_answer_fits(spec: ToolSpec, body: Mapping[str, Any]) -> None:
 def _client(context: Any) -> str | None:
     """``clientInfo.name`` of the calling client, from either protocol version's connection."""
     request_context = getattr(context, "request_context", None) if context is not None else None
-    connection = getattr(request_context, "connection", None)
-    params = getattr(connection, "client_params", None)
-    info = getattr(params, "client_info", None)
-    value = getattr(info, "name", None)
+    return client_of_request(request_context)
+
+
+CLIENT_INFO_META = "io.modelcontextprotocol/clientInfo"
+
+
+def client_of_request(request_context: Any) -> str | None:
+    """``clientInfo.name`` from a request's context (the SDK's ``ServerRequestContext``): the protocol session's
+    initialize parameters (2025-11-25, and 2026-07-28 when the request declares capabilities), else the client
+    information a 2026-07-28 request carries in its ``_meta``; None when the client gave none."""
+    session = getattr(request_context, "session", None)
+    params = getattr(session, "client_params", None)
+    value = getattr(getattr(params, "client_info", None), "name", None)
+    if not (isinstance(value, str) and value):
+        meta = getattr(request_context, "meta", None)
+        info = meta.get(CLIENT_INFO_META) if isinstance(meta, Mapping) else None
+        value = cast("Mapping[str, Any]", info).get("name") if isinstance(info, Mapping) else None
     return value if isinstance(value, str) and value else None
 
 

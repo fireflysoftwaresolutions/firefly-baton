@@ -21,7 +21,14 @@ from baton_server.identity.application.people import MergePreview
 from baton_server.identity.application.ports import MergeCounts
 from baton_server.identity.application.teams import TeamView
 from baton_server.identity.application.tokens import TokenSecret
-from baton_server.identity.application.views import ApprovalView, MeView, SignedInView
+from baton_server.identity.application.views import (
+    ApprovalView,
+    ChosenView,
+    MeView,
+    PendingSignInView,
+    SignedInView,
+    SignInChoicesView,
+)
 from baton_server.identity.application.work_profiles import AwayPeriods, MemberProfile
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import AwayPeriod
@@ -107,6 +114,10 @@ class AddTeamMember(Command[TeamMembership]):
     team_id: uuid.UUID
     member_id: uuid.UUID
     role: TeamRole
+    reason: str | None = None
+    """Why a lead or member becomes a viewer, required when that moves open work (D200)."""
+    work_to: uuid.UUID | None = None
+    """Who takes the open work a change to viewer moves; the caller by default."""
 
 
 @dataclass(frozen=True)
@@ -438,15 +449,34 @@ class StartConsoleLogin(Command[str]):
     request_id: str
     return_to: str | None = None
     step_up: bool = False
+    organization: str | None = None
+    """The slug of the organization to sign in to, which skips the chooser (D160)."""
 
 
 @dataclass(frozen=True)
-class CompleteConsoleLogin(Command[SignedInView]):
+class CompleteConsoleLogin(Command[SignedInView | PendingSignInView]):
+    """A console session, or a pending sign-in when the person is an active member of several organizations and the
+    login named none (D160)."""
+
     request_id: str
     code: str
     state: str
     replaces_cookie: str | None = None
     """The live console cookie of a step-up sign-in, whose session the new one replaces."""
+
+
+@dataclass(frozen=True)
+class ListSignInOrganizations(Query[SignInChoicesView]):
+    request_id: str
+    pending_cookie: str | None = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ChooseSignInOrganization(Command[ChosenView]):
+    request_id: str
+    pending_cookie: str | None = field(repr=False)
+    csrf: str | None = field(repr=False)
+    slug: str
 
 
 @dataclass(frozen=True)

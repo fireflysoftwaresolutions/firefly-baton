@@ -22,6 +22,7 @@ from baton_server.inbox.application.ports import (
     InboxRepository,
     MentionRepository,
     MentionTarget,
+    RequestHistory,
     RequestQuery,
     RequestRepository,
 )
@@ -30,7 +31,7 @@ from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.mentions import mention_handles
 from baton_server.inbox.domain.requests import TEXT_LIMIT, Addressee, Request, RequestKind, RequestState
 from baton_server.inbox.domain.values import parse_enum
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -62,6 +63,7 @@ class InboxDeps:
     journal: Journal
     clock: DatabaseClock
     bus: FactPublisher = field(default_factory=FactBus)
+    history: RequestHistory | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,6 +421,14 @@ class InboxService:
         )
         return await self.request_view(request)
 
+    def history(self) -> RequestHistory:
+        """The history read behind ``as_of``; 422 while it is not bound."""
+        if self._d.history is None:
+            raise ValidationFailed(
+                "as_of is not answered for requests yet; read the present.", errors=[("/query/as_of", "not kept")]
+            )
+        return self._d.history
+
     async def readable(self, principal: Principal, request_id: uuid.UUID) -> Request:
         request = await self._d.requests.get(principal.org_id, request_id)
         if request is None or principal.member_id is None:
@@ -432,9 +442,17 @@ class InboxService:
             raise NotFound("request")
         return request
 
-    async def request(self, principal: Principal, request_id: uuid.UUID) -> RequestView:
+    async def request(self, principal: Principal, request_id: uuid.UUID, *, moment: AsOf | None = None) -> RequestView:
+        """``getRequest`` now, or as of ``moment``: who may read it is decided at the present (404 otherwise), and
+        404 ``did_not_exist_as_of`` answers only them (ADR 0036)."""
         require_scope(principal, Scope.READ)
-        return await self.request_view(await self.readable(principal, request_id))
+        current = await self.readable(principal, request_id)
+        if moment is None:
+            return await self.request_view(current)
+        past = await self.history().get(principal.org_id, request_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("request", moment.committed_at)
+        return await self.request_view(past)
 
     async def list_requests(
         self,
@@ -445,7 +463,9 @@ class InboxService:
         direction: str | None = None,
         state: str | None = None,
         project_id: uuid.UUID | None = None,
+        moment: AsOf | None = None,
     ) -> Page[RequestView]:
+        """``listRequests``: what the caller sent or received, now or as of ``moment``."""
         require_scope(principal, Scope.READ)
         if principal.member_id is None:
             return Page([], None)
@@ -459,8 +479,13 @@ class InboxService:
             state=parse_enum(RequestState, state, "/state") if state else None,
             project_id=project_id,
         )
-        page = await self._d.requests.list(principal.org_id, query, PageRequest.of(limit, cursor))
-        return Page([await self.request_view(request) for request in page.items], page.next_cursor)
+        request = PageRequest.of(limit, cursor)
+        page = (
+            await self._d.requests.list(principal.org_id, query, request)
+            if moment is None
+            else await self.history().list(principal.org_id, query, request, moment=moment)
+        )
+        return Page([await self.request_view(found) for found in page.items], page.next_cursor)
 
     async def close_copies(self, request: Request, now: dt.datetime) -> None:
         for copy_ in await self._d.inbox.open_for_ref(request.org_id, "request", _request_ref(request.id)):

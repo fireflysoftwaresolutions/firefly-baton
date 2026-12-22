@@ -135,6 +135,10 @@ BEGIN
   INSERT INTO work_item_roles (org_id, item_id, role, member_id, created_by_member_id) VALUES (o, wi, 'consulted', m1, m1);
   INSERT INTO board_wip_limits (org_id, project_id, state, column_limit) VALUES (o, prj, 'in_progress', 3);
   INSERT INTO run_step_roles (org_id, step_id, role, team_id, created_by_member_id) VALUES (o, step, 'informed', team, m1);
+  INSERT INTO person_confirmations (org_id, id, member_id, device_id, operation, method, path, query_sha256, body_sha256,
+                                    summary_text_id, expires_at)
+    VALUES (o, gen_random_uuid(), m1, device, 'putBoardLimits', 'PUT', '/v1/projects/' || prj || '/board/limits',
+            sha256(''::bytea), sha256('{}'::bytea), t1, now() + interval '5 minutes');
   INSERT INTO watch_client_events (org_id, device_id, client_seq) VALUES (o, device, 1);
   INSERT INTO initiative_sections (org_id, initiative_id, section, text_id) VALUES (o, ini, 'links', t1);
   INSERT INTO approvals (org_id, id, target_kind, target_id, verdict, approver_member_id) VALUES (o, gen_random_uuid(), 'result', res, 'approved', m1);

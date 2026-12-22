@@ -44,6 +44,8 @@ class ResultQuery:
     member_id: uuid.UUID | None = None
     since: dt.datetime | None = None
     step_id: uuid.UUID | None = None
+    item_ids: frozenset[uuid.UUID] | None = None
+    """Results of any of these items (a board page's cards, read at once)."""
 
 
 class ResultRepository(Protocol):

@@ -12,15 +12,19 @@ import pytest
 from pyfly.testing import PyFlyTestClient
 from pyfly.testing.client import TestResponse
 
+import baton_server.identity.adapters.web.support  # noqa: F401 - registers the typeid path convertor the routes use
 from baton_protocol.ids import encode
+from baton_server.journal.application.api import Journal
 from baton_server.portfolio.adapters.web.controller import PortfolioController
 from baton_server.portfolio.application import handlers
 from baton_server.portfolio.application.bodies import PortfolioBodies
 from baton_server.portfolio.application.milestones import MilestoneService
+from baton_server.portfolio.application.moves import ProjectMoves
 from baton_server.portfolio.application.services import PortfolioService
 from baton_server.portfolio.application.sources import SourceService
 from baton_server.shared.kernel.principal import OrgRole
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
 from packages.server.tests.unit.portfolio.fakes import MemoryMilestones
 from packages.server.tests.unit.portfolio.test_portfolio_services import (
     ANA,
@@ -34,6 +38,8 @@ from packages.server.tests.unit.portfolio.test_portfolio_services import (
     principal,
 )
 from packages.server.tests.unit.portfolio.test_portfolio_sources import LIBRARY, Sources
+from packages.server.tests.unit.portfolio.test_project_moves import Sources as HandOverWork
+from packages.server.tests.unit.work.fakes import MemoryPositions
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
 RETRIEVED = "2026-12-01T09:00:00.000000Z"
@@ -72,6 +78,8 @@ async def web() -> AsyncIterator[Web]:
         SourceService: Sources(harness).service,
         MilestoneService: milestones,
         References: references,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
+        ProjectMoves: ProjectMoves(harness.service, HandOverWork()),
     }
     async with web_client(
         PortfolioController, PortfolioBodies, *HANDLERS, callers=CALLERS, overrides=overrides
@@ -336,6 +344,41 @@ def test_an_initiative_spans_projects_with_workstreams_contracts_and_risks(web: 
 def test_a_project_of_another_kind_of_id_is_unknown(web: Web) -> None:
     unknown = web.client.get(f"/v1/projects/{encode('ini', uuid.uuid4())}", headers=bearer("ana"))
     assert answer(unknown, "getProject", 404)["slug"] == "not-found"
+
+
+def test_a_project_names_its_team_leads_its_next_milestone_and_its_archive(web: Web) -> None:
+    created = answer(register(web), "createProject", 201)
+    assert [lead["id"] for lead in created["team_leads"]] == [encode("mbr", ANA)]
+    assert (created["next_milestone"], created["archived"]) == (None, None)
+    path = f"/v1/projects/{created['id']}"
+    for name, due in (("Q2 close", "2027-06-30"), ("Q1 close", "2027-03-31")):
+        sent = {"name": name, "due_date": due}
+        answer(web.client.post(f"{path}/milestones", headers=bearer("ana"), json=sent), "createMilestone", 201)
+    read = answer(web.client.get(path, headers=bearer("ben")), "getProject", 200)
+    assert (read["next_milestone"]["name"], read["milestone"]) == ("Q1 close", "Q1 close")
+    why = {"reason": "the study is published and nothing is left open"}
+    archived = answer(web.client.post(f"{path}:archive", headers=bearer("ana"), json=why), "archiveProject", 200)
+    record = archived["archived"]
+    assert (record["from_status"], record["reason"]["text"], record["by"]["member"]["id"]) == (
+        "active",
+        why["reason"],
+        encode("mbr", ANA),
+    )
+    back = answer(web.client.post(f"{path}:unarchive", headers=bearer("ana"), json=why), "unarchiveProject", 200)
+    assert back["archived"] is None
+
+
+def test_a_project_move_is_previewed_with_the_open_work_of_who_leaves(web: Web) -> None:
+    created = answer(register(web), "createProject", 201)
+    path = f"/v1/projects/{created['id']}:move-preview?team={encode('team', WEB_TEAM)}"
+    refused = web.client.get(path, headers=bearer("ana"))
+    assert answer(refused, "previewProjectMove", 403)["slug"] == "forbidden"
+    preview = answer(web.client.get(path, headers=bearer("root")), "previewProjectMove", 200)
+    assert [(p["member"]["display_name"], p["items"], p["running_steps"]) for p in preview["people"]] == [
+        ("Ana", [], []),
+        ("Ben", ["T-ihu5cyodam76"], [encode("stp", uuid.UUID(int=13))]),
+    ]
+    assert web.client.get(path, headers=bearer("root")).headers["baton-journal-position"] == "9"
 
 
 def test_milestones_are_created_read_listed_changed_and_closed_over_http(web: Web) -> None:

@@ -14,6 +14,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.services import ProjectRegistration
 from baton_server.portfolio.domain.projects import ProjectChanges
 from baton_server.portfolio.domain.values import UNSET, Unset
@@ -38,6 +39,8 @@ class UpdateProject(Command[Body]):
     changes: ProjectChanges
     based_on: int | None
     reason: str | None = None
+    work_to: uuid.UUID | None = None
+    """With a change of team, who takes the open work of the people who leave (R58.3)."""
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,17 @@ class ListProjects(Query[Body]):
 class GetProject(Query[Body]):
     principal: Principal
     project_id: uuid.UUID
+    moment: AsOf | None = None
+
+
+@dataclass(frozen=True)
+class PreviewProjectMove(Query[Body]):
+    """``previewProjectMove``: who loses their role if the project moves to ``team_id``, and their open work."""
+
+    principal: Principal
+    project_id: uuid.UUID
+    team_id: uuid.UUID
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -353,12 +367,14 @@ class ListMilestones(Query[Body]):
     state: str | None = None
     limit: int | None = None
     cursor: str | None = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
 class GetMilestone(Query[Body]):
     principal: Principal
     milestone_id: uuid.UUID
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)

@@ -32,6 +32,7 @@ from baton_server.execution.application.ports import (
     DecisionRepository,
     IdentityGateway,
     InboxGateway,
+    ItemRuns,
     LaneRepository,
     MemberSessions,
     PlanRuns,
@@ -293,9 +294,11 @@ class ExecutionApi:
         running_steps: RunningSteps | None = None,
         plan_runs: PlanRuns | None = None,
         identity: IdentityGateway | None = None,
+        item_runs: ItemRuns | None = None,
     ) -> None:
         self._plan_runs = plan_runs
         self._identity = identity
+        self._item_runs = item_runs
         self._imports = imports
         self._inbox = inbox
         self._member_sessions = member_sessions
@@ -458,6 +461,20 @@ class ExecutionApi:
                 cursor = page.next_cursor
         return [open_step for _, _, open_step in sorted(found, key=lambda row: (row[0], row[1]))]
 
+    async def item_steps(self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, tuple[int, int]]:
+        """``BoardCard.steps`` of the items with a run: the done steps of the item's latest run and the steps that
+        count (every step but the skipped ones), in one read for the page; items without a run are absent."""
+        if self._item_runs is None:
+            raise RuntimeError("execution was built without the runs of work items")
+        if not item_ids:
+            return {}
+        found = await self._item_runs.latest_runs_of_items(org_id, item_ids)
+        counts: dict[uuid.UUID, tuple[int, int]] = {}
+        for item_id, run in found.items():
+            counted = [step for step in run.steps if step.state is not StepState.SKIPPED]
+            counts[item_id] = (sum(1 for step in counted if step.state is StepState.DONE), len(counted))
+        return counts
+
     async def hand_over_steps(
         self,
         org_id: uuid.UUID,
@@ -466,21 +483,13 @@ class ExecutionApi:
         receiver_id: uuid.UUID,
         project_ids: Collection[uuid.UUID] | None,
         attribution: Attribution,
+        handoff_id: uuid.UUID | None = None,
     ) -> list[uuid.UUID]:
         """A removal's steps (D190): the open steps the member holds in other people's running and blocked runs, in
-        the projects (every project when None), go to ``receiver_id`` through the assignment rule as a handoff; the
-        runs the member owns move with the handoff itself. Answers the steps moved, by run then step number."""
-        runs: list[ProgressRun] = []
-        for project_id in sorted(project_ids) if project_ids is not None else [None]:
-            cursor: str | None = None
-            while True:
-                page = await self._run_rows.list(
-                    org_id, PageRequest.of(500, cursor), project_id=project_id, states=_IN_FLIGHT
-                )
-                runs.extend(page.items)
-                if page.next_cursor is None:
-                    break
-                cursor = page.next_cursor
+        the projects (every project when None), go to ``receiver_id`` through the assignment rule as the handoff
+        ``handoff_id``; the runs the member owns move with the handoff itself. Answers the steps moved, by run then
+        step number."""
+        runs = await self._run_rows.with_open_steps_of(org_id, member_id, project_ids)
         moved: list[uuid.UUID] = []
         for run in sorted({run.id: run for run in runs}.values(), key=lambda run: run.id):
             if run.owner_member_id == member_id:
@@ -491,7 +500,9 @@ class ExecutionApi:
                 if step.state in _OPEN_STEPS and step.responsible is not None and step.responsible.of_person(member_id)
             ]
             for step in held:
-                await self.runs.hand_over_step(org_id, run.id, step.id, receiver_id, attribution=attribution)
+                await self.runs.hand_over_step(
+                    org_id, run.id, step.id, receiver_id, attribution=attribution, handoff_id=handoff_id
+                )
                 moved.append(step.id)
         return moved
 
@@ -508,9 +519,9 @@ class ExecutionApi:
             for session in live:
                 by_member[member].setdefault(session.agent_id, []).append(session_ref(session))
                 agent_member[session.agent_id] = member
-        if self._identity is not None:
-            for member in wanted:  # an agent with no live session can still hold a running step
-                for agent in await self._identity.agents_of(org_id, member):
+        if self._identity is not None:  # an agent with no live session can still hold a running step
+            for member, agents in (await self._identity.agents_of_members(org_id, wanted)).items():
+                for agent in agents:
                     agent_member.setdefault(agent, member)
         running: dict[uuid.UUID, list[uuid.UUID]] = {member: [] for member in wanted}
         for step_id, step_member, step_agent in await self._running_steps.running_steps_of(

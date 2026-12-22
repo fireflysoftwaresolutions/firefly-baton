@@ -11,14 +11,23 @@ from collections.abc import Collection, Mapping, Sequence
 
 from pyfly.container import Provider, bean, component, configuration
 
-from baton_server.coordination.application.api import ClaimFilter, ClaimState, CoordinationApi, ResourceKind
+from baton_server.coordination.application.api import (
+    ClaimFilter,
+    ClaimState,
+    CoordinationApi,
+    LeaseClass,
+    ResourceKind,
+)
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi
+from baton_server.journal.application.api import AsOf
 from baton_server.knowledge.application.api import KnowledgeApi
 from baton_server.portfolio.application.ports import (
     Blocking,
     Directory,
+    HandOverSources,
+    HeldClaims,
     InitiativeProgress,
     InitiativeProgressSource,
     Mentions,
@@ -30,7 +39,7 @@ from baton_server.portfolio.application.ports import (
 )
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
-from baton_server.work.application.api import WorkApi
+from baton_server.work.application.api import ItemDirectory, WorkApi
 
 
 @configuration
@@ -87,9 +96,9 @@ class WorkMilestoneProgress(MilestoneProgress):
         self._work = work
 
     async def milestone_counts(
-        self, principal: Principal, milestone_ids: Collection[uuid.UUID]
+        self, principal: Principal, milestone_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, MilestoneCounts]:
-        return await self._work.get().milestone_counts(principal, milestone_ids)
+        return await self._work.get().milestone_counts(principal, milestone_ids, moment=moment)
 
     async def open_milestone_items(
         self, org_id: uuid.UUID, project_id: uuid.UUID, milestone_id: uuid.UUID
@@ -131,3 +140,74 @@ class ProjectWorkInFlight(WorkInFlight):
             locks=tuple(sorted(items[item].human_id for item in locked if item in items)),
             runs=tuple(sorted(runs, key=str)),
         )
+
+
+@component
+class ContextHandOverSources(HandOverSources):
+    """A handover's work from the contexts that hold it (each reads the portfolio, so each is looked up when used)."""
+
+    def __init__(
+        self,
+        work: Provider[WorkApi],
+        items: Provider[ItemDirectory],
+        coordination: Provider[CoordinationApi],
+        execution: Provider[ExecutionApi],
+        inbox: Provider[InboxApi],
+    ) -> None:
+        self._work = work
+        self._items = items
+        self._coordination = coordination
+        self._execution = execution
+        self._inbox = inbox
+
+    async def open_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[str]:
+        ids = await self._items.get().responsible_items(org_id, member_id, project_ids)
+        found = await self._work.get().summaries(org_id, ids)
+        return sorted(found[item].human_id for item in ids if item in found)
+
+    async def held_claims(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> HeldClaims:
+        coordination = self._coordination.get()
+        carried = set(await coordination.member_claim_ids(org_id, member_id, project_ids))
+        claims: list[uuid.UUID] = []
+        parked: list[uuid.UUID] = []
+        locked: list[uuid.UUID] = []
+        page = PageRequest(limit=500)
+        while carried:
+            found = await coordination.claims_of(
+                org_id, ClaimFilter(member_id=member_id, states=(ClaimState.GRANTED,)), page
+            )
+            for claim in found.items:
+                if claim.id not in carried:
+                    continue
+                if claim.kind is ResourceKind.ITEM and claim.item_id is not None:
+                    locked.append(claim.item_id)
+                elif claim.lease_class is LeaseClass.PARKED:
+                    parked.append(claim.id)
+                else:
+                    claims.append(claim.id)
+            if found.next_cursor is None:
+                break
+            page = PageRequest.of(500, found.next_cursor)
+        items = await self._work.get().summaries(org_id, locked)
+        return HeldClaims(
+            locks=tuple(sorted(items[item].human_id for item in locked if item in items)),
+            claims=tuple(sorted(claims, key=str)),
+            parked=tuple(sorted(parked, key=str)),
+        )
+
+    async def steps_in_others_runs(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        execution = self._execution.get()
+        owned = set(await execution.live_runs_of_member(org_id, member_id, project_ids))
+        held = await execution.open_steps_of(org_id, [member_id], project_ids)
+        return [step.step_id for step in held if step.run_id not in owned]
+
+    async def take_requests(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        return [request.id for request in await self._inbox.get().open_takes_by(org_id, member_id, project_ids)]

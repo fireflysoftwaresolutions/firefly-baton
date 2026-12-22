@@ -65,6 +65,7 @@ from baton_server.execution.domain.work import (
     ProgressRun,
     RunMessage,
     RunMode,
+    RunState,
     Step,
     StepState,
 )
@@ -76,6 +77,8 @@ from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence import positions
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (
@@ -388,6 +391,41 @@ async def test_a_run_reads_back_with_its_steps_dependencies_and_texts(execution:
     run, got, live = await in_unit(settings(organization), work)
     assert got == run
     assert live == run
+
+
+async def test_a_run_keeps_its_pinned_playbook_with_that_versions_digest(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    ref = "baton:playbook/market-scan@2"
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO baton.schema_documents (org_id, ref, namespace, kind, name, version, title, document, digest) "
+            "VALUES ($1, $2, 'baton', 'playbook', 'market-scan', 2, 'Market scan', '{\"steps\": []}', "
+            "sha256('market-scan@2'::bytea))",
+            organization.id,
+            ref,
+        )
+    session = session_of(organization)
+
+    async def add() -> ProgressRun:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        run.playbook_ref = ref
+        await runs.add(run)
+        return run
+
+    run = await in_unit(settings(organization), add)
+    got = await in_unit(settings(organization), lambda: runs.get(organization.id, run.id))
+    async with baton.connect() as connection:
+        digest = await connection.fetchval(
+            "SELECT playbook_digest = sha256('market-scan@2'::bytea) FROM baton.progress_runs "
+            "WHERE org_id = $1 AND id = $2",
+            organization.id,
+            run.id,
+        )
+    assert got is not None
+    assert got.playbook_ref == ref
+    assert digest is True
 
 
 async def test_a_run_save_checks_its_version_and_rewrites_the_dependencies(execution: Any, organization: Any) -> None:
@@ -755,8 +793,9 @@ async def test_running_steps_of_people_and_agents_and_a_plans_runs_come_in_one_r
             await sessions.add(session)
             run = await run_with_steps(organization, session)
             run.plan_id, run.started_at = plan_id, started
-            design, _, review = run.steps
+            design, build, review = run.steps
             design.state, design.assignee_member_id = StepState.RUNNING, ana
+            build.assignee_member_id = ana  # done: not running
             review.state, review.assignee_agent_id = StepState.RUNNING, agent
             await runs.add(run)
             made.append(run)
@@ -780,3 +819,185 @@ async def test_running_steps_of_people_and_agents_and_a_plans_runs_come_in_one_r
     of_plan = await in_unit(settings(organization), lambda: runs.runs_of_plan(organization.id, plan_id))
     assert [run.id for run in of_plan] == [early.id, late.id]  # by start time
     assert [len(run.steps) for run in of_plan] == [3, 3]
+
+
+async def as_of(baton: Any, org: Any, read: Any, *, position: int | None = None) -> Any:
+    """``read`` in one ``REPEATABLE READ READ ONLY`` unit at ``position`` (the head when None)."""
+    if position is None:
+        position = await position_now(baton, org)
+
+    async def snapshot() -> Any:
+        async with unit_session() as session:
+            moment = await positions.resolve(session, org.id, position)
+        return await read(moment)
+
+    return await in_unit(settings(org), snapshot, snapshot=True)
+
+
+async def position_now(baton: Any, org: Any) -> int:
+    async with baton.connect() as connection:
+        return int(
+            await connection.fetchval("SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", org.id)
+        )
+
+
+async def test_a_plans_runs_read_as_of_a_position_with_their_steps_roles_and_approvals_then(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    ana, team = organization.member_id, organization.team_id
+    plan_id = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO plans (org_id, id, human_id, kind, project_id, title, state, body_sha256, owner_member_id) "
+            "VALUES ($1, $2, $3, 'plan', $4, 'Field survey', 'draft', sha256('plan'::bytea), $5)",
+            organization.id,
+            plan_id,
+            f"P-{plan_id.hex[:12]}",
+            organization.project_id,
+            ana,
+        )
+    session, later_session = session_of(organization), session_of(organization)
+    decisions = SqlDecisions()
+
+    async def add() -> tuple[ProgressRun, Decision]:
+        await sessions.add(session)
+        run = await run_with_steps(organization, session)
+        run.plan_id = plan_id
+        run.steps[2].informed = frozenset({Holder.team(team)})
+        await runs.add(run)
+        decision = Decision(
+            organization.id,
+            uuid.uuid4(),
+            await stored(organization, "question", "Publish the survey?"),
+            (("A", "Publish"), ("B", "Wait")),
+            "A",
+            RunMode.AUTO,
+            T0,
+            run_id=run.id,
+            approves_step_ids=(run.steps[2].id,),
+        )
+        await decisions.add(decision)
+        return run, decision
+
+    run, decision = await in_unit(settings(organization), add)
+    then = await as_of(baton, organization, lambda moment: runs.runs_of_plan(organization.id, plan_id, moment=moment))
+    position = await position_now(baton, organization)
+
+    async def change() -> None:
+        review = run.steps[2]
+        review.state, review.informed, review.depends_on = StepState.RUNNING, frozenset(), (1,)
+        run.version = 2
+        await runs.save(run, 1)
+        decision.state, decision.chosen, decision.version = DecisionState.TAKEN, "A", 2
+        await decisions.save(decision, 1)
+        await sessions.add(later_session)
+        later = await run_with_steps(organization, later_session)
+        later.plan_id, later.started_at = plan_id, T0 + dt.timedelta(hours=1)
+        await runs.add(later)
+
+    await in_unit(settings(organization), change)
+    past = await as_of(
+        baton, organization, lambda moment: runs.runs_of_plan(organization.id, plan_id, moment=moment), position=position
+    )
+    now = await as_of(baton, organization, lambda moment: runs.runs_of_plan(organization.id, plan_id, moment=moment))
+    current = await in_unit(settings(organization), lambda: runs.runs_of_plan(organization.id, plan_id))
+    assert past == then
+    assert [one.id for one in past] == [run.id]  # the later run did not exist then
+    review = past[0].steps[2]
+    assert (review.state, review.informed, review.depends_on, review.version) == (
+        StepState.PENDING,
+        frozenset({Holder.team(team)}),
+        (1, 2),
+        1,
+    )
+    assert (review.needs_approval, review.approved) == (True, False)  # the decision was not taken then
+    assert now == current
+    assert [(one.steps[2].state, one.steps[2].approved) for one in now][:1] == [(StepState.RUNNING, True)]
+
+
+async def test_the_live_runs_with_an_open_step_of_a_person_or_their_agents_are_read_in_one_query(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    ana, agent = organization.member_id, organization.agent_id
+    elsewhere = uuid.uuid4()
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO projects (org_id, id, key, name, team_id) VALUES ($1, $2, $3, 'Desk research', $4)",
+            organization.id,
+            elsewhere,
+            f"{organization.slug}/desk",
+            organization.team_id,
+        )
+
+    async def add() -> list[ProgressRun]:
+        made = []
+        for number, (state, project) in enumerate(
+            (
+                (RunState.RUNNING, organization.project_id),  # a pending step of Ana's
+                (RunState.BLOCKED, organization.project_id),  # a step only Ana's agent holds
+                (RunState.DONE, organization.project_id),  # ended: nothing to hand over
+                (RunState.RUNNING, elsewhere),  # in another project
+                (RunState.RUNNING, organization.project_id),  # Ana's step is done
+            )
+        ):
+            session = session_of(organization)
+            await sessions.add(session)
+            run = await run_with_steps(organization, session)
+            run.id = uuid.UUID(int=number + 1, version=4)
+            run.state, run.project_id = state, project
+            if state is RunState.DONE:
+                run.ended_at = T0
+            design, build, review = run.steps
+            if number == 1:
+                review.assignee_agent_id = agent
+            elif number == 4:
+                design.state, design.assignee_member_id, design.evidence = StepState.DONE, ana, build.evidence
+            else:
+                design.assignee_member_id = ana
+            await runs.add(run)
+            made.append(run)
+        return made
+
+    made = await in_unit(settings(organization), add)
+
+    def numbers(found: list[ProgressRun]) -> list[int]:
+        return [run.id.int & 0xFF for run in found]
+
+    here = await in_unit(
+        settings(organization), lambda: runs.with_open_steps_of(organization.id, ana, [organization.project_id])
+    )
+    anywhere = await in_unit(settings(organization), lambda: runs.with_open_steps_of(organization.id, ana, None))
+    nowhere = await in_unit(settings(organization), lambda: runs.with_open_steps_of(organization.id, ana, []))
+    assert numbers(here) == [1, 2]  # by id, with their steps
+    assert here[0] == made[0]
+    assert numbers(anywhere) == [1, 2, 4]
+    assert nowhere == []
+
+
+async def test_the_latest_run_of_each_item_comes_with_its_steps_in_one_read(
+    baton: Any, execution: Any, organization: Any
+) -> None:
+    survey, report, idle = [await work_item(baton, organization) for _ in range(3)]
+    first_session, second_session, third_session = (session_of(organization) for _ in range(3))
+
+    async def add() -> list[ProgressRun]:
+        made = []
+        for session, item_id, started in (
+            (first_session, survey, T0),
+            (second_session, survey, T0 + dt.timedelta(hours=2)),  # the survey's latest
+            (third_session, report, T0 + dt.timedelta(hours=1)),
+        ):
+            await sessions.add(session)
+            run = await run_with_steps(organization, session)
+            run.item_id, run.started_at = item_id, started
+            await runs.add(run)
+            made.append(run)
+        return made
+
+    _, latest_survey, latest_report = await in_unit(settings(organization), add)
+    found = await in_unit(
+        settings(organization), lambda: runs.latest_runs_of_items(organization.id, [survey, report, idle])
+    )
+    assert {item: run.id for item, run in found.items()} == {survey: latest_survey.id, report: latest_report.id}
+    assert [step.name for step in found[survey].steps] == ["design", "build", "review"]
+    assert await in_unit(settings(organization), lambda: runs.latest_runs_of_items(organization.id, [])) == {}

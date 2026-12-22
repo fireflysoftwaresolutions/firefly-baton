@@ -154,6 +154,10 @@ class ClaimHistory(Protocol):
     READ ONLY`` unit. A claim that did not exist then is None."""
 
     async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID, *, moment: AsOf) -> Claim | None: ...
+    async def many(self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: AsOf) -> dict[uuid.UUID, Claim]:
+        """These claims as they stood at ``moment``, in one read; claims that did not exist then are absent."""
+        ...
+
     async def list(
         self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest, *, moment: AsOf
     ) -> Page[Claim]: ...
@@ -247,6 +251,8 @@ class PathProject:
     archived: bool = False
     source_kind: str = "git"
     """``git`` or ``folder``: path claims in a folder source are advisory and every-branch (D90)."""
+    base_uri: str | None = None
+    """A folder's synced library: its path claims are compared in the library's document key space (D75)."""
 
 
 @dataclass(frozen=True, slots=True)

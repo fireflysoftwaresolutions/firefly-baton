@@ -6,9 +6,10 @@ operations' queries as the contract maps them.
   caller), the session's notices (each taken once, execution's ``TakeNotices``, and the first line of the text; taken
   last, once every other read succeeded and the answer fits the output schema, so a failure never loses one), the
   handoffs waiting for the caller and the count of open inbox items (at most one page of 100: the text says "100 or
-  more" when the inbox holds more). It renders the live board where the host
-  supports MCP Apps (R38.9); the text form serves every other host (R38.12). Without a live session it answers for
-  the caller's person, with ``session`` null and no notices.
+  more" when the inbox holds more). It renders the live board where the host supports MCP Apps (R38.9); its text
+  part is the board as text for every other host (R38.12, ``fallback.py``), which also reads the project, its live
+  sessions and claims, the caller's time zone (``getMe``) and who waits behind the caller's claims. Without a live
+  session it answers for the caller's person, with ``session`` null and no notices.
 - ``baton_board`` (``listSessions``, ``listClaims``, ``listHandoffs``): the live board's data, polled by the MCP App
   every 10 seconds while visible (D29). ``cursor`` is the journal head the snapshot includes at least; ``changed`` is
   false when the head is still the ``since`` the board sent, so the app redraws only on change.
@@ -20,6 +21,7 @@ Every name, title and path in the text goes through ``sanitize_inline()``; every
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
@@ -27,6 +29,7 @@ from typing import Any, cast
 from pyfly.container import component
 
 from baton_protocol.canonical import format_time
+from baton_server.configuration import BatonProperties
 from baton_server.coordination.adapters.web.controller import check_spec
 from baton_server.coordination.adapters.web.models import CheckRequestBody
 from baton_server.coordination.adapters.web.representation import check_body
@@ -38,10 +41,12 @@ from baton_server.execution.application.commands import GetSession, ListSessions
 from baton_server.execution.application.sessions import SessionQuery
 from baton_server.handoffs.application.commands import ListHandoffs
 from baton_server.handoffs.application.services import HandoffFilter
+from baton_server.identity.application.messages import GetMe
 from baton_server.inbox.application.commands import ListInbox
 from baton_server.integration.mcp.answers import ToolAnswer
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.dispatch import ToolFunction, ToolSet, require_answer_fits
+from baton_server.integration.mcp.fallback import BoardView, Waiter, fallback_text
 from baton_server.integration.mcp.text import Lines, holder_name, member_name, name, quoted, resource_label, until
 from baton_server.integration.mcp.tools.handoffs import receiver_name
 from baton_server.integration.mcp.tools.kit import ReadHeads, ToolKit, position_meta
@@ -51,11 +56,14 @@ from baton_server.integration.mcp.tools.support import model, present
 from baton_server.knowledge.application.commands import ReportWho
 from baton_server.portfolio.application.commands import GetProject
 from baton_server.shared.kernel.pagination import MAX_LIMIT, PageRequest
-from baton_server.shared.web.representation import typeid
+from baton_server.shared.web.representation import body_id, typeid
+from baton_server.work.application.commands import GetItem
 
 LIVE = (ClaimState.GRANTED, ClaimState.WAITING)
 REFRESH_SECONDS = 10
 RECEIVED = "received"
+APPROVAL = "approval"
+HANDOFF_TITLES = 2  # the work items a handoff's line names
 HOOKS_NOTE = HOOKLESS  # the briefing's line for hosts without hooks (contracts/mcp.md)
 
 
@@ -110,42 +118,6 @@ def session_line(session: Mapping[str, Any]) -> str:
     )
 
 
-def inbox_count(status: Mapping[str, Any], more: bool) -> str:
-    """The open inbox items counted, read as at least that many when the inbox holds more than one page."""
-    count = status.get("inbox_open", 0)
-    return f"{count} or more open inbox items" if more else f"{count} open inbox items"
-
-
-def status_text(status: Mapping[str, Any], budget: int, *, inbox_more: bool = False) -> str:
-    session = cast("Mapping[str, Any] | None", status.get("session"))
-    claims = cast("list[Mapping[str, Any]]", status.get("claims") or [])
-    conflicts = cast("list[Mapping[str, Any]]", status.get("conflicts_for_me") or [])
-    handoffs = cast("list[Mapping[str, Any]]", status.get("pending_handoffs") or [])
-    lines = Lines(budget)
-    notices = cast("list[Mapping[str, Any]]", status.get("notices") or [])
-    if notices:
-        lines.add("Notices: " + " ".join(name(notice.get("summary"), 300) for notice in notices))
-    if session is not None:
-        lines.add(
-            f"Session {name(session.get('id'))} ({name(session.get('state'))}): {len(claims)} claims, "
-            f"{len(handoffs)} handoffs waiting for you, {inbox_count(status, inbox_more)}."
-        )
-    else:
-        lines.add(
-            f"No live session: {len(claims)} claims, {len(handoffs)} handoffs waiting for you, "
-            f"{inbox_count(status, inbox_more)}. Start one with baton_session."
-        )
-    if status.get("hooks_note"):
-        lines.add(str(status["hooks_note"]))
-    if claims:
-        lines.add("Your claims:").extend(claim_line(claim) for claim in claims)
-    if conflicts:
-        lines.add("Held by others, blocking what you wait for:").extend(conflict_line(item) for item in conflicts)
-    if handoffs:
-        lines.add("Handoffs waiting for you (baton_handoff_respond):").extend(handoff_line(item) for item in handoffs)
-    return lines.text()
-
-
 def board_text(board: Mapping[str, Any], budget: int) -> str:
     sessions = cast("list[Mapping[str, Any]]", board.get("sessions") or [])
     claims = cast("list[Mapping[str, Any]]", board.get("claims") or [])
@@ -175,9 +147,10 @@ def who_text(who: Mapping[str, Any], path: str | None, budget: int) -> str:
 
 @component
 class StatusTools(ToolSet):
-    def __init__(self, kit: ToolKit, heads: ReadHeads) -> None:
+    def __init__(self, kit: ToolKit, heads: ReadHeads, properties: BatonProperties) -> None:
         self._kit = kit
         self._heads = heads
+        self._console = properties.public_url.rstrip("/")
 
     def tools(self) -> Mapping[str, ToolFunction]:
         return {"baton_status": self.status, "baton_board": self.board, "baton_who": self.who}
@@ -231,11 +204,75 @@ class StatusTools(ToolSet):
         }
         hooks = cast("Mapping[str, Any]", body["session"] or {}).get("hooks_state")
         body["hooks_note"] = HOOKS_NOTE if body["session"] is not None and hooks != "active" else None
+        view = await self._board_view(call, project, body, mine, _items(inbox))
+        view = dataclasses.replace(view, inbox_more=inbox.get("next_cursor") is not None)
         if session is not None:  # last: a notice is taken once, so nothing after this may fail and lose it
             require_answer_fits(call.spec, body)
             body["notices"] = await self._kit.take_notices(call, session)
-        more = inbox.get("next_cursor") is not None  # the count stops at one page of MAX_LIMIT items
-        return ToolAnswer(body, status_text(body, call.spec.text_budget, inbox_more=more), position_meta())
+        text = fallback_text(dataclasses.replace(view, notices=body["notices"]), call.spec.text_budget)
+        return ToolAnswer(body, text, position_meta())
+
+    async def _board_view(
+        self,
+        call: ToolCall,
+        project: uuid.UUID | None,
+        status: Mapping[str, Any],
+        mine: Sequence[ClaimView],
+        inbox: Sequence[Mapping[str, Any]],
+    ) -> BoardView:
+        """What the text fallback says beyond the status itself: the project's live sessions and claims, who waits
+        behind the caller's claims, the approvals waiting for them, the time in their zone (docs/design/mcp-app.md
+        "Text fallback")."""
+        session = cast("Mapping[str, Any] | None", status["session"])
+        if project is None and session is not None and session.get("project"):
+            project = body_id(str(cast("Mapping[str, Any]", session["project"])["id"]), "prj", "/project")
+        now, _ = await self._heads.moment(call.principal)
+        me = await self._kit.ask(GetMe(call.principal))
+        zone = me.member.time_zone if me.member is not None else "UTC"
+        found: Mapping[str, Any] | None = None
+        sessions: list[dict[str, Any]] = []
+        claims: list[ClaimView] = []
+        if project is not None:
+            found = await self._kit.ask(GetProject(call.principal, project))
+            page = PageRequest.of(MAX_LIMIT, None)
+            sessions = _items(
+                await self._kit.ask(ListSessions(call.principal, SessionQuery(project_id=project, live=True), page))
+            )
+            claims = await self._claims(call, ClaimQuery(project_id=project, states=LIVE, page=page))
+        held = [view for view in mine if view.claim.state is ClaimState.GRANTED]
+        waiters = [
+            Waiter(claim_body(other), claim_body(own))
+            for own in held
+            for other in claims
+            if other.claim.state is ClaimState.WAITING and other.claim.conflicts_with(own.claim)
+        ]
+        titles: dict[str, list[str]] = {}
+        for handoff in cast("list[Mapping[str, Any]]", status["pending_handoffs"]):
+            for ref in cast("list[str]", handoff.get("items") or [])[:HANDOFF_TITLES]:
+                item = cast("Mapping[str, Any]", await self._kit.ask(GetItem(call.principal, str(ref))))
+                titles.setdefault(str(handoff.get("id")), []).append(str(item.get("title") or ref))
+        return BoardView(
+            now=now,
+            zone=zone,
+            project={"name": found.get("name"), "key": found.get("key")} if found is not None else None,
+            me=typeid("mbr", call.principal.member_id) if call.principal.member_id is not None else None,
+            session=str(session["id"]) if session is not None else None,
+            this=session,
+            sessions=sessions,
+            claims=[claim_body(view) for view in claims] if claims else list(status["claims"]),
+            conflicts=list(status["conflicts_for_me"]),
+            own=list(status["claims"]),
+            waiting_mine=[claim_body(view) for view in mine if view.claim.state is ClaimState.WAITING],
+            waiters=waiters,
+            handoffs=list(status["pending_handoffs"]),
+            approvals=[
+                item for item in inbox if item.get("kind") == APPROVAL and "approve" in (item.get("actions") or [])
+            ],
+            inbox_open=int(status["inbox_open"]),
+            hooks_note=status.get("hooks_note"),
+            console=self._console,
+            handoff_titles=titles,
+        )
 
     async def board(self, call: ToolCall) -> ToolAnswer:
         project = await project_id(self._kit, call)

@@ -21,6 +21,7 @@ from baton_server.identity.application.ports import (
     TeamRepository,
 )
 from baton_server.identity.domain.devices import Agent
+from baton_server.identity.domain.events import OrganizationFounded
 from baton_server.identity.domain.organization import MemberStatus, Organization, require_bootstrap_allowed
 from baton_server.identity.domain.teams import Invitation, Team, TeamRole
 from baton_server.journal.application.api import AsOf, Journal
@@ -28,6 +29,7 @@ from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
+from baton_server.shared.kernel.facts import FactPublisher
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
@@ -67,7 +69,10 @@ class OrganizationService:
         agents: AgentRepository,
         journal: Journal,
         clock: DatabaseClock,
+        facts: FactPublisher | None = None,
     ) -> None:
+        """``facts`` tells the registry of a new organization (``OrganizationFounded``) in the bootstrap's unit."""
+        self._facts = facts
         self._organizations = organizations
         self._members = members
         self._teams = teams
@@ -168,6 +173,8 @@ class OrganizationService:
             ),
         ]
         await self._journal.record(org_id, ChainRef.organization(org_id), writes, Attribution.system(org_id))
+        if self._facts is not None:
+            await self._facts.publish(OrganizationFounded(org_id=org_id))
         return organization, invitation
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, MemberSummary]:
@@ -184,8 +191,13 @@ class OrganizationService:
             membership.team_id: membership.role for membership in await self._teams.memberships_of(org_id, member_id)
         }
 
-    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]:
-        return [membership.member_id for membership in await self._teams.members(org_id, team_id)]
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False) -> list[uuid.UUID]:
+        """The team's members; with ``working``, only those who do its work (leads and members, not viewers)."""
+        return [
+            membership.member_id
+            for membership in await self._teams.members(org_id, team_id)
+            if not working or membership.role.works
+        ]
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
         names: dict[uuid.UUID, str] = {}
@@ -224,6 +236,13 @@ class OrganizationService:
             return {}
         found = await self._agents.get_many(org_id, set(agent_ids))
         return {agent_id: agent.member_id for agent_id, agent in found.items() if agent.member_id is not None}
+
+    async def agents_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """Each member's agents, in one read; members with none are absent."""
+        wanted = set(member_ids)
+        return await self._agents.ids_of_members(org_id, wanted) if wanted else {}
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]:
         agents: list[uuid.UUID] = []

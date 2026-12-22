@@ -36,6 +36,7 @@ from baton_server.coordination.domain.claims_map import (
     MapNode,
     TouchedPath,
     build_map,
+    cut_touched,
 )
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.attribution import Attribution
@@ -46,7 +47,8 @@ from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.references import References
 
 TOUCHED_LIMIT = 5000
-"""The most journaled groups one map reads: past it, the deepest levels show fewer children than they have."""
+"""The most journaled groups one page reads: past it the page ends at the last group read, and the next page goes on
+from there; a folder with more groups than that shows the children read so far."""
 _LIVE = (ClaimState.GRANTED, ClaimState.WAITING)
 
 
@@ -104,9 +106,10 @@ class ClaimsMap:
         now = moment.committed_at if moment is not None else await self._clock.now()
         claims = await self._claims(principal, project_id, source_id, moment)
         after = request.page.after.sort_key if request.page.after is not None else None
-        touched = await self._journaled(
+        read = await self._journaled(
             principal, project_id, source_id, root, request.depth, now, moment, after=str(after) if after else None
         )
+        touched, cut = cut_touched(read, TOUCHED_LIMIT)
         page = build_map(
             root=root,
             depth=request.depth,
@@ -115,6 +118,7 @@ class ClaimsMap:
             now=now,
             after=str(after) if after is not None else None,
             limit=request.page.limit,
+            cut_after=cut,
         )
         shown = [*(claim for node in page.nodes for claim in node.claims), *page.root_claims]
         on_page = list({claim.id: claim for claim in shown}.values())
@@ -203,7 +207,7 @@ class ClaimsMap:
             since=now - WINDOW,
             until=moment.committed_at if moment is not None else None,
             recent_since=now - RECENT,
-            limit=TOUCHED_LIMIT,
+            limit=TOUCHED_LIMIT + 1,
             after_key=after,
         )
 

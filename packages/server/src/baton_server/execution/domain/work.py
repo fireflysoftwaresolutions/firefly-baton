@@ -465,10 +465,12 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         reason: TextField | None = None,
         distribution: uuid.UUID | None = None,
         request: uuid.UUID | None = None,
+        handoff: uuid.UUID | None = None,
     ) -> list[EntryDraft]:
         """Apply who does a step, as the assignment rule decided it (``assignStep`` and every other path): the
-        responsible in ``step.assigned``, the other roles in ``step.roles_changed``, the reason in ``texts``.
-        Assigning never starts a step (R28.12); a closed step is reopened first."""
+        responsible in ``step.assigned`` (with the ``handoff`` that moved it, for ``via: handoff``), the other roles
+        in ``step.roles_changed``, the reason in ``texts``. Assigning never starts a step (R28.12); a closed step is
+        reopened first."""
         self._require_live("assign_step")
         step = self.step(step_id)
         if step.state.closed:
@@ -484,7 +486,9 @@ class ProgressRun(AggregateRoot[uuid.UUID]):
         texts = (reason,) if reason is not None else ()
         events: list[EntryDraft] = []
         if assignment.responsible_changed:
-            payload = assignment.assigned_payload(version=None, distribution=distribution, request=request)
+            payload = assignment.assigned_payload(
+                version=None, distribution=distribution, request=request, handoff=handoff
+            )
             events.append(self._step_event(step, "step.assigned", payload, texts))
         roles = assignment.roles_payload(version=None, distribution=distribution)
         if roles is not None:

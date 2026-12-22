@@ -232,7 +232,14 @@ class TeamController:
     ) -> Response:
         principal = current_principal()
         member = path_id(member_id, "mbr", "member")
-        command = AddTeamMember(principal, path_id(team_id, "team", "team"), member, TeamRole(body.role))
+        command = AddTeamMember(
+            principal,
+            path_id(team_id, "team", "team"),
+            member,
+            TeamRole(body.role),
+            reason=body.reason,
+            work_to=body_id(body.work_to, "mbr", "/work_to") if body.work_to is not None else None,
+        )
         known = await self._identity.references(principal.org_id, members=[member])
         return await self._commands.send(
             request, command, lambda membership: Answer(team_member_body(membership, dict(known.members)))

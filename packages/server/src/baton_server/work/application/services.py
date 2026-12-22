@@ -22,17 +22,29 @@ from baton_protocol.ids import InvalidTypeIdError, decode, is_typeid
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.domain.events import ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.handoffs.domain.events import HandoffAccepted
-from baton_server.inbox.domain.events import DeciderBasis, TakeAccepted, TakeFor, TeamAssignmentTaken, choose_decider
-from baton_server.journal.application.api import EntryQuery, Journal
+from baton_server.inbox.domain.events import (
+    Decider,
+    DeciderBasis,
+    PassedOver,
+    PassReason,
+    TakeAccepted,
+    TakeFor,
+    TeamAssignmentTaken,
+    choose_decider,
+)
+from baton_server.journal.application.api import AsOf, EntryQuery, Journal
 from baton_server.portfolio.application.api import PortfolioApi, is_overdue
 from baton_server.registry.application.api import RegistryApi
 from baton_server.shared.kernel.assignment import (
     UNCHANGED,
     Assignment,
+    Channel,
     Holder,
     HolderKind,
     Unchanged,
     Via,
+    channel_of,
+    may_work_on,
     require_take_limits,
 )
 from baton_server.shared.kernel.assignment import Actor as AssignmentActor
@@ -70,6 +82,7 @@ from baton_server.work.application.ports import (
     SpentTime,
     TakeRequest,
     WatchRepository,
+    WorkHistory,
     WorkItemRepository,
     WorkLoad,
 )
@@ -142,6 +155,14 @@ class WorkDeps:
     spent: SpentTime | None = None
     sessions: Sessions | None = None
     load: WorkLoad | None = None
+    history: WorkHistory | None = None
+
+
+def not_kept(what: str) -> ValidationFailed:
+    """422 of an ``as_of`` read whose history read is not bound yet."""
+    return ValidationFailed(
+        f"as_of is not answered for {what} yet; read the present.", errors=[("/query/as_of", "not kept")]
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +271,33 @@ class ItemFilters:
     sort: str = ItemSort.PRIORITY.value
     template: str | None = None
     """Only items that follow exactly this template version; the page then carries the total (ADR 0042)."""
+    plan: str | None = None
+    """A plan's ``P-…`` id: only its work (an unknown plan matches nothing)."""
+    milestone_id: uuid.UUID | None = None
+    responsible: str | None = None
+    """``me`` (the caller and their agents) or ``unassigned``; otherwise one of the three ids below."""
+    responsible_member_id: uuid.UUID | None = None
+    """A person, with their agents."""
+    responsible_agent_id: uuid.UUID | None = None
+    responsible_team_id: uuid.UUID | None = None
+    accountable: str | None = None
+    """``me``, else ``accountable_member_id``."""
+    accountable_member_id: uuid.UUID | None = None
+    due_within_days: int | None = None
+    """Open items due today or within this many days, overdue ones included (0 to 365)."""
+
+
+DUE_WITHIN_MAXIMUM = 365
+
+
+def _takes_own_new_work(principal: Principal, responsible: AssigneeSpec | None) -> bool:
+    """An agent creating work for itself or for its own person takes it (R56.1, R46.7): it passes through the rule
+    as a take, which an agent may make, rather than as an assignment, which needs the person."""
+    if responsible is None or channel_of(principal) is not Channel.AGENT:
+        return False
+    if responsible.agent_id is not None:
+        return responsible.agent_id == principal.agent_id
+    return responsible.member_id is not None and responsible.member_id == principal.member_id
 
 
 def _norm_title(title: str) -> str:
@@ -503,15 +551,28 @@ class WorkService:
 
     # -- views ---------------------------------------------------------------------------------------------------
 
+    def history(self) -> WorkHistory:
+        """The history read behind ``as_of``; 422 while it is not bound."""
+        if self._d.history is None:
+            raise not_kept("work items")
+        return self._d.history
+
     async def views(
-        self, principal: Principal, items: Sequence[WorkItem], roles: dict[uuid.UUID, ProjectRole]
+        self,
+        principal: Principal,
+        items: Sequence[WorkItem],
+        roles: dict[uuid.UUID, ProjectRole],
+        *,
+        moment: AsOf | None = None,
     ) -> list[ItemView]:
-        """Resolve locks, people, labels, children, blockers, watching and spent time for a page in one pass."""
+        """Resolve locks, people, labels, children, blockers, watching and spent time for a page in one pass. Items
+        read as of ``moment`` show their plan, whether they were overdue and their open take requests at that moment;
+        a past read shows no lock, and the rest (names, children, blockers, watching, spent time) as they are now."""
         if not items:
             return []
         org_id = principal.org_id
         ids = [item.id for item in items]
-        locks = await self._d.locks.item_locks(org_id, ids)
+        locks = await self._d.locks.item_locks(org_id, ids) if moment is None else {}
         member_ids = {m for item in items for m in (item.assignee_member_id, item.created_by_member_id) if m}
         member_ids |= {lock.holder_member_id for lock in locks.values()}
         member_ids |= {t.author_member_id for item in items for t in item.description.values() if t.author_member_id}
@@ -536,16 +597,20 @@ class WorkService:
             teams.update(await self._d.directory.team_names(org_id, role_teams))
         plans = {}
         for plan_id in {i.plan_id for i in items if i.plan_id is not None}:
-            plan = await self._d.plans.get(org_id, plan_id)
+            plan = (
+                await self._d.plans.get(org_id, plan_id)
+                if moment is None
+                else await self.history().plan(org_id, plan_id, moment=moment)
+            )
             if plan is not None:
                 plans[plan_id] = (plan.human_id, plan.title)
         milestones = await self._d.portfolio.milestone_refs(org_id, {i.milestone_id for i in items if i.milestone_id})
-        overdue = await self.overdue(org_id, items)
+        overdue = await self.overdue(org_id, items, at=moment.committed_at if moment is not None else None)
         takes: dict[uuid.UUID, int] = {}
         if self._d.inbox is not None:
             for item in items:
                 if item.state.open:
-                    takes[item.id] = len(await self._d.inbox.open_takes(org_id, item_unit(item)))
+                    takes[item.id] = len(await self._d.inbox.open_takes(org_id, item_unit(item), moment=moment))
         views: list[ItemView] = []
         for item in items:
             scope = item.project_id or item.initiative_id
@@ -576,15 +641,17 @@ class WorkService:
             )
         return views
 
-    async def overdue(self, org_id: uuid.UUID, items: Sequence[WorkItem]) -> set[uuid.UUID]:
+    async def overdue(
+        self, org_id: uuid.UUID, items: Sequence[WorkItem], *, at: dt.datetime | None = None
+    ) -> set[uuid.UUID]:
         """Open items whose due date has fallen due at 00:00 of the next day in their project's time zone, else the
-        organization's, else UTC (D148): one answer for every reader."""
+        organization's, else UTC (D148), now or at ``at`` (a past read): one answer for every reader."""
         due = [item for item in items if item.state.open and item.due_date is not None]
         if not due:
             return set()
         zones = await self._d.portfolio.project_time_zones(org_id, {i.project_id for i in due if i.project_id})
         organization = (await self._d.directory.organization(org_id)).time_zone
-        now = await self._d.clock.now()
+        now = at if at is not None else await self._d.clock.now()
         return {
             item.id
             for item in due
@@ -673,6 +740,8 @@ class WorkService:
             change = RoleChange(
                 responsible=responsible if responsible is not None else UNCHANGED,
                 accountable=command.accountable_member_id if command.accountable_member_id is not None else UNCHANGED,
+                reason=command.reason,
+                via=Via.TAKE if _takes_own_new_work(principal, responsible) else Via.ASSIGN,
             )
             assignment = await self._d.assignments.decide(principal, item, change, creator=True)
             item.hold(assignment.responsible)
@@ -845,6 +914,28 @@ class WorkService:
                 return ItemPage([], None, 0 if filters.template or filters.type else None)
             label_id = next(iter(found.values())).id
         parent_id = (await self.resolve_item(principal.org_id, filters.parent)).id if filters.parent else None
+        plan_id: uuid.UUID | None = None
+        if filters.plan is not None:
+            plan = await self._d.plans.get_by_human_id(principal.org_id, filters.plan)
+            if plan is None:
+                return ItemPage([], None, 0 if filters.template or filters.type else None)
+            plan_id = plan.id
+        due_before: dt.date | None = None
+        if filters.due_within_days is not None:
+            if not 0 <= filters.due_within_days <= DUE_WITHIN_MAXIMUM:
+                raise ValidationFailed(
+                    f"due_within_days is 0 to {DUE_WITHIN_MAXIMUM}.",
+                    errors=[("/query/due_within_days", f"0 to {DUE_WITHIN_MAXIMUM}")],
+                )
+            due_before = today + dt.timedelta(days=filters.due_within_days + 1)
+        me = principal.member_id
+        if me is None and "me" in (filters.responsible, filters.assignee, filters.accountable):
+            return ItemPage([], None, 0 if filters.template or filters.type else None)  # no person: nothing is theirs
+        responsible_member = me if filters.responsible == "me" else filters.responsible_member_id
+        if filters.assignee == "me":
+            responsible_member = me
+        elif filters.assignee_member_id is not None:
+            responsible_member = filters.assignee_member_id
         query = ItemQuery(
             visible_projects=frozenset(roles),
             visible_initiatives=frozenset(initiatives),
@@ -853,7 +944,14 @@ class WorkService:
             state=parse_enum(ItemState, filters.state, "/state") if filters.state else None,
             open=filters.open,
             bucket=parse_enum(Bucket, filters.bucket, "/bucket") if filters.bucket else None,
-            assignee_member_id=filters.assignee_member_id,
+            assignee_member_id=responsible_member,
+            assignee_agent_id=filters.responsible_agent_id,
+            assignee_team_id=filters.responsible_team_id,
+            unassigned=True if filters.responsible == "unassigned" else None,
+            accountable_member_id=me if filters.accountable == "me" else filters.accountable_member_id,
+            plan_id=plan_id,
+            milestone_id=filters.milestone_id,
+            due_before=due_before,
             label_id=label_id,
             type=ItemType.of(filters.type) if filters.type else None,
             template_ref=filters.template,
@@ -992,6 +1090,7 @@ class WorkService:
         event = parse_enum(ItemEvent, command.event, "/event")
         lock = await self._lock_of(item)
         branch = command.branch
+        taking: Assignment | None = None
         if event is ItemEvent.START:
             if item.project_id is None:
                 raise ValidationFailed(
@@ -1000,6 +1099,7 @@ class WorkService:
                 )
             if branch is None and command.session_id is not None and self._d.sessions is not None:
                 branch = await self._d.sessions.session_branch(principal, command.session_id)
+            taking = await self._start_takes(principal, item)
         open_children: list[str] = []
         if event is ItemEvent.DONE:
             open_children = list(await self._d.items.open_children(principal.org_id, item.id))
@@ -1019,8 +1119,10 @@ class WorkService:
         await self._apply_lock(
             principal, item, outcome, release_reason="item_closed" if not item.state.open else "released"
         )
+        events = list(outcome.events)
+        if taking is not None:
+            events += item.take_on_start(taking)
         await self._d.items.save(item, based_on=stored)
-        events = outcome.events
         if via is not None or wip is not None:
             extra = {"via": via, "wip": dict(wip) if wip is not None else None}
             events = [
@@ -1034,6 +1136,25 @@ class WorkService:
             await self._d.inbox.withdraw_takes(item.org_id, item_unit(item), reason="unit_closed")
         await self._notify_watchers(principal, item, f"{item.human_id} is {item.state.value.replace('_', ' ')}")
         return await self._view(principal, item, role)
+
+    async def _start_takes(self, principal: Principal, item: WorkItem) -> Assignment | None:
+        """Starting unassigned work that may be taken at once takes it for the starter's person (R24.1, R56.1),
+        through the rule as a take, for a person and for an agent alike; an agent starts only its own set of work
+        (itself, its person, its person's agents, a team of its person: 403 ``person-required`` otherwise)."""
+        actor = await self._d.assignments.actor(principal, item.project_id)
+        if actor.is_agent and not may_work_on(actor, item.responsible):
+            raise PersonRequired(
+                "This work is someone else's; your person starts it, or asks to take it.",
+                console_path=f"/items/{item.human_id}",
+                command=f"baton work take {item.human_id}",
+            )
+        if item.responsible is not None or principal.member_id is None:
+            return None
+        unit = await self._d.assignments.unit(principal, item)
+        if not unit.takeable:
+            return None  # work of a plan closed to taking starts as it is; its decider assigns it
+        take = RoleChange(responsible=AssigneeSpec(member_id=principal.member_id), via=Via.TAKE)
+        return await self._d.assignments.decide(principal, item, take)
 
     async def _apply_lock(
         self, principal: Principal, item: WorkItem, outcome: TransitionOutcome, *, release_reason: str
@@ -1136,13 +1257,16 @@ class WorkService:
         if principal.member_id is not None and item.project_id is not None and item.state.open:
             await self._d.locks.renew_lock_by_action(principal, item_id=item.id)
 
-    async def _tell_assignment(self, principal: Principal, item: WorkItem, assignment: Assignment) -> None:
+    async def _tell_assignment(
+        self, principal: Principal | None, item: WorkItem, assignment: Assignment, *, actor: uuid.UUID | None = None
+    ) -> None:
         """The new and the previous responsible, a new accountable, and the people newly consulted or informed
-        hear of it (R54.6); a hand-back tells whoever assigned it, the accountable and the informed (D159)."""
+        hear of it (R54.6); a hand-back tells whoever assigned it, the accountable and the informed (D159). The
+        actor (the caller's person, else ``actor``) is never told of their own change."""
         if self._d.inbox is None:
             return
         org_id = item.org_id
-        actor = principal.member_id
+        actor = principal.member_id if principal is not None else actor
         told: set[uuid.UUID] = set()
 
         async def tell(members: Collection[uuid.UUID | None], kind: str, summary: str) -> None:
@@ -1162,7 +1286,7 @@ class WorkService:
 
         if assignment.responsible_changed:
             after, before = assignment.responsible, assignment.previous_responsible
-            if after is not None and after.kind is HolderKind.TEAM:
+            if after is not None and after.kind is HolderKind.TEAM and principal is not None:
                 await self._notify_assignment(principal, item)
             elif after is not None and assignment.via is Via.DELEGATE:
                 await tell([after.member_id], "delegated_item", f"{item.human_id} delegated to you")
@@ -1278,18 +1402,7 @@ class WorkService:
         require_take_limits(
             actor, open_for_unit=mine, open_in_project=in_project, limits=await self._d.directory.work_limits(org_id)
         )
-        maintainers = await self._d.portfolio.members_with_role(org_id, item.project_id, ProjectRole.MAINTAINER)
-        chain: list[tuple[DeciderBasis, uuid.UUID]] = []
-        if item.accountable_member_id is not None:
-            chain.append((DeciderBasis.ACCOUNTABLE, item.accountable_member_id))
-        if plan is not None and plan.owner_member_id is not None:
-            chain.append((DeciderBasis.PLAN_OWNER, plan.owner_member_id))
-        chain += [(DeciderBasis.MAINTAINER, m) for m in sorted(maintainers, key=str)]
-        people = {m for _, m in chain}
-        with_role = await self._d.portfolio.members_with_role(org_id, item.project_id, ProjectRole.VIEWER, among=people)
-        facts = await self._d.directory.work_facts(org_id, people)
-        away = {m: f.availability.until for m, f in facts.items() if f.availability.away}
-        decider = choose_decider(chain, away=away, with_role=with_role, requester=member)
+        decider, _ = await self._decider(item, plan, requester=member)
         if decider is None:
             raise ValidationFailed(
                 "Nobody can decide this take request now: no maintainer of the project is available.",
@@ -1304,6 +1417,64 @@ class WorkService:
             take_for=TakeFor.AGENT if for_agent else TakeFor.PERSON,
             note=note,
         )
+
+    async def _decider(
+        self, item: WorkItem, plan: Plan | None, *, requester: uuid.UUID
+    ) -> tuple[Decider | None, dict[uuid.UUID, PassedOver]]:
+        """The first of the item's accountable, its plan's owner and the project's maintainers (member id order) who
+        holds a role on the project and is not away today (R56.3), and why each person of the chain who cannot decide
+        is passed over; the requester never decides their own request."""
+        org_id, project_id = item.org_id, item.project_id
+        if project_id is None:
+            return None, {}
+        maintainers = await self._d.portfolio.members_with_role(org_id, project_id, ProjectRole.MAINTAINER)
+        chain: list[tuple[DeciderBasis, uuid.UUID]] = []
+        if item.accountable_member_id is not None:
+            chain.append((DeciderBasis.ACCOUNTABLE, item.accountable_member_id))
+        if plan is not None and plan.owner_member_id is not None:
+            chain.append((DeciderBasis.PLAN_OWNER, plan.owner_member_id))
+        chain += [(DeciderBasis.MAINTAINER, m) for m in sorted(maintainers, key=str)]
+        people = {m for _, m in chain}
+        with_role = await self._d.portfolio.members_with_role(org_id, project_id, ProjectRole.VIEWER, among=people)
+        facts = await self._d.directory.work_facts(org_id, people)
+        away = {m: f.availability.until for m, f in facts.items() if f.availability.away}
+        unable = {m: PassedOver(m, PassReason.NO_ROLE) for m in people if m not in with_role}
+        unable |= {m: PassedOver(m, PassReason.AWAY, until) for m, until in away.items() if m in with_role}
+        return choose_decider(chain, away=away, with_role=with_role, requester=requester), unable
+
+    async def pass_on_takes(self, org_id: uuid.UUID) -> int:
+        """The timer's pass (R56.3): each open take request of an item whose decider is away today (the database's
+        day) or holds no role on the project any more goes to the next decider of the item's chain, told to the
+        new decider and journaled as ``request.passed``; one whose decider can answer, or that nobody else may
+        decide, stays. Running it again changes nothing. Answers how many requests it passed on."""
+        inbox = self._d.inbox
+        if inbox is None:
+            return 0
+        passed = 0
+        for project_id in await self._d.portfolio.active_project_ids(org_id):
+            requests = [
+                request
+                for request in await inbox.open_takes_in_project(org_id, project_id)
+                if (request.subject_ref or "").startswith(ITEM_UNIT) and request.to.member_id is not None
+            ]
+            if not requests:
+                continue
+            refs = [(request.subject_ref or "").removeprefix(ITEM_UNIT) for request in requests]
+            items = await self._d.items.many_by_human_id(org_id, refs)
+            for request, ref in zip(requests, refs, strict=True):
+                item = items.get(ref)
+                current = request.to.member_id
+                if item is None or current is None:
+                    continue
+                plan = await self._d.plans.get(org_id, item.plan_id) if item.plan_id is not None else None
+                decider, unable = await self._decider(item, plan, requester=request.from_member_id)
+                if current not in unable or decider is None or decider.member_id == current:
+                    continue
+                await inbox.pass_take_on(
+                    org_id, request.id, Decider(decider.member_id, decider.basis, (unable[current],))
+                )
+                passed += 1
+        return passed
 
     async def _plan_for_new_work(
         self, principal: Principal, ref: str | None, project_id: uuid.UUID | None, role: ProjectRole
@@ -1755,26 +1926,26 @@ class WorkService:
         await self._apply_assignment(fact.principal, item, role, assignment, based_on=None)
 
     async def on_handoff_accepted(self, fact: HandoffAccepted) -> None:
-        """An accepted handoff gives its carried items to the receiver (R35.6), in the accept transaction; an item
-        someone reassigned meanwhile (to anyone but the sender) stays as it is."""
+        """An accepted handoff gives its carried items to the receiver (R35.6), in the accept transaction, through
+        the assignment rule as a handoff: the receiver (or their agent accepting for them) becomes responsible and
+        nothing else changes, the lock goes with the work, and a receiver who may not work in the project refuses
+        the whole acceptance (422). An item someone reassigned meanwhile (to anyone but the sender) stays as it is."""
         found = await self._d.items.many(fact.org_id, fact.item_ids)
+        actor = await self._d.assignments.receiver(fact.org_id, fact.to_member_id, agent_id=fact.attribution.agent_id)
+        change = RoleChange(responsible=AssigneeSpec(member_id=fact.to_member_id), via=Via.HANDOFF)
         now = await self._d.clock.now()
         for item_id in fact.item_ids:
             item = found.get(item_id)
             if item is None or item.assignee_member_id not in (None, fact.from_member_id):
                 continue
-            if item.assignee_member_id == fact.to_member_id:
-                continue
+            assignment = await self._d.assignments.decide_as(fact.org_id, actor, item, change)
             stored = item.version
-            events = item.change(
-                ItemChanges(assignee_member_id=fact.to_member_id, assignee_team_id=None),
-                actor=Actor.system(),
-                lock_holder=None,
-                based_on=stored,
-                now=now,
-            )
+            outcome = item.assign(assignment, based_on=stored, now=now)
+            if not outcome.events:
+                continue
             await self._d.items.save(item, based_on=stored)
-            await self._record(None, item, events, attribution=fact.attribution)
+            await self._record(None, item, outcome.events, attribution=fact.attribution)
+            await self._tell_assignment(None, item, assignment, actor=fact.to_member_id)
 
     # -- search --------------------------------------------------------------------------------------------------
 

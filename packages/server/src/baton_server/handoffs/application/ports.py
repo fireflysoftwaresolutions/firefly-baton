@@ -115,8 +115,15 @@ class People(Protocol):
     """Members, teams and agents (identity's ``IdentityApi`` answers it as it is)."""
 
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]: ...
-    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, object]: ...
-    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]: ...
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
+        """Each team of the member with their role there: ``lead``, ``member`` or ``viewer``."""
+        ...
+
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False) -> list[uuid.UUID]:
+        """The team's members; with ``working``, its leads and members only (a viewer receives none of the team's
+        handoffs, ADR 0048)."""
+        ...
+
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]: ...
     async def agent_members(
         self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]
@@ -190,9 +197,11 @@ class Sessions(Protocol):
         receiver_id: uuid.UUID,
         project_ids: Collection[uuid.UUID] | None,
         attribution: Attribution,
+        handoff_id: uuid.UUID | None = None,
     ) -> list[uuid.UUID]:
         """A removal's steps (D190): the member's open steps in other people's runs, in the projects (every project
-        when None), go to ``receiver_id`` through the assignment rule; the steps moved."""
+        when None), go to ``receiver_id`` through the assignment rule as the handoff ``handoff_id``; the steps
+        moved."""
         ...
 
     async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
@@ -222,8 +231,9 @@ class Projects(Protocol):
         """The project's acceptance window (``handoff_window_hours`` of its effective policy, R35.3)."""
         ...
 
-    async def with_role(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        """The projects that are not archived where the member holds a role through a team or a grant."""
+    async def works_in(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The projects that are not archived where the member may work: at least contributor through the owning
+        team or a grant (a viewer's role keeps no work there, ADR 0048)."""
         ...
 
 
@@ -248,4 +258,15 @@ class Inbox(Protocol):
         self, org_id: uuid.UUID, *, ref_type: str, ref_id: str, taken_by_member_id: uuid.UUID | None = None
     ) -> int:
         """End every open inbox item of the reference; with ``taken_by_member_id``, as taken by that member."""
+        ...
+
+    async def withdraw_takes_of(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        reason: str = "requester_ineligible",
+    ) -> int:
+        """A removal withdraws the open take requests the member or their agents sent in the projects (every
+        project when None, D190); answers how many."""
         ...

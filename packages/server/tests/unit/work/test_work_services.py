@@ -1,6 +1,7 @@
 """Work item use cases over the real portfolio: rights, locks through coordination, dependencies, hierarchy,
 comments and mentions, watchers, labels, reconcile, merges, lock expiry, changelog and search."""
 
+import dataclasses
 import uuid
 from typing import Any
 
@@ -15,7 +16,7 @@ from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.milestones import MilestoneService
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
 from baton_server.shared.kernel.attribution import TrustLevel
-from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, ValidationFailed
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Surface
 from baton_server.work.application.api import ItemDirectory
 from baton_server.work.application.assignments import AssigneeSpec, ItemAssignments
@@ -47,6 +48,7 @@ from packages.server.tests.unit.work.fakes import (
     FakeCoordination,
     FakeMerges,
     FakeSessions,
+    Lock,
     MemoryBoardLimits,
     MemoryComments,
     MemoryGraph,
@@ -56,6 +58,7 @@ from packages.server.tests.unit.work.fakes import (
     MemoryPlans,
     MemorySearch,
     MemoryWatches,
+    MemoryWorkHistory,
     ReaderSpentTime,
     RecordingTakes,
 )
@@ -68,6 +71,7 @@ BEN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000b0b0")  # member
 CARL = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")  # other team
 SESSION = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-5e5510000001")
 CARL_IN_PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000d0d0")  # Dana, a second member of the project's team
+ANAS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e17000a0a0")
 WHY = "the customer asked for it on the call"
 
 
@@ -127,6 +131,7 @@ class Harness:
         self.plans = MemoryPlans()
         self.load = MemoryLoad(self.items)
         self.board_limits = MemoryBoardLimits()
+        self.history = MemoryWorkHistory(self.items, self.plans, self.board_limits)
         self.milestones = MemoryMilestones()
         self.milestone_service = MilestoneService(
             self.portfolio.deps.projects,
@@ -158,6 +163,7 @@ class Harness:
                 merges=self.merges,
                 spent=self.spent,
                 sessions=FakeSessions({SESSION: "feat/export"}),
+                history=self.history,
             )
         )
         self.project = uuid.UUID(int=0)
@@ -555,3 +561,101 @@ async def test_an_accepted_handoff_gives_its_items_to_the_receiver_unless_reassi
     }
     assigned = [entry for entry in harness.entries("item.assigned") if entry.attribution.member_id == ANA]
     assert [entry.payload["to_member"] for entry in assigned] == [str(ANA), str(ANA)]
+
+
+async def test_an_agent_creates_work_for_itself_or_its_person_as_a_take(harness: Harness) -> None:
+    harness.directory.agent(ANAS_AGENT, ANA)
+    session = dataclasses.replace(principal(ANA), agent_id=ANAS_AGENT, token_kind=SESSION_TOKEN)
+    mcp_device = dataclasses.replace(principal(ANA), trust=TrustLevel.MCP_DEVICE)
+    for_itself = await harness.service.create_item(
+        session,
+        NewItem(type="research", title="Vendor landscape", project_id=harness.project, assignee_agent_id=ANAS_AGENT),
+    )
+    for_person = await harness.service.create_item(
+        mcp_device, NewItem(type="research", title="Market size", project_id=harness.project, assignee_member_id=ANA)
+    )
+    assert (for_itself.item.assignee_agent_id, for_itself.item.assignee_member_id) == (ANAS_AGENT, ANA)
+    assert (for_person.item.assignee_agent_id, for_person.item.assignee_member_id) == (None, ANA)
+    with pytest.raises(PersonRequired):
+        await harness.service.create_item(
+            session, NewItem(type="research", title="Pricing", project_id=harness.project, assignee_member_id=BEN)
+        )
+
+
+async def test_starting_unassigned_work_takes_it_for_the_starters_person_and_an_agent_starts_only_its_own(
+    harness: Harness,
+) -> None:
+    harness.directory.agent(ANAS_AGENT, ANA)
+    session = dataclasses.replace(principal(ANA), agent_id=ANAS_AGENT, token_kind=SESSION_TOKEN)
+    mcp_device = dataclasses.replace(principal(BEN), trust=TrustLevel.MCP_DEVICE)
+    by_session = await harness.new("Vendor landscape", by=ANA)
+    by_device = await harness.new("Market size", by=BEN)
+    bens = await harness.new("Pricing", by=BEN, assignee_member_id=BEN)
+    start = TransitionInput(event="start")
+    await harness.service.transition_item(session, by_session, start)
+    await harness.service.transition_item(mcp_device, by_device, start)
+    started = {h: harness.items.stored(h) for h in (by_session, by_device)}
+    assert [(i.assignee_member_id, i.assignee_agent_id, i.state) for i in started.values()] == [
+        (ANA, None, ItemState.IN_PROGRESS),
+        (BEN, None, ItemState.IN_PROGRESS),
+    ]
+    taken = [e for e in harness.entries("item.assigned") if e.payload["via"] == "take"]
+    assert [e.payload["to_member"] for e in taken] == [str(ANA), str(BEN)]
+    with pytest.raises(PersonRequired):
+        await harness.service.transition_item(session, bens, start)
+    assert harness.items.stored(bens).state is not ItemState.IN_PROGRESS
+
+
+async def test_creating_work_that_answers_to_someone_else_takes_the_reason(harness: Harness) -> None:
+    view = await harness.service.create_item(
+        principal(ANA),
+        NewItem(type="task", title="Deck", project_id=harness.project, accountable_member_id=BEN, reason=WHY),
+    )
+    assert view.item.accountable_member_id == BEN
+
+
+def _handed(harness: Harness, items: list[str], *, to: uuid.UUID, by: Principal | None = None) -> HandoffAccepted:
+    found = [harness.items.stored(human_id) for human_id in items]
+    return HandoffAccepted(
+        org_id=ORG,
+        handoff_id=uuid.UUID(int=6),
+        project_id=harness.project,
+        from_member_id=BEN,
+        to_member_id=to,
+        session_id=None,
+        item_ids=tuple(item.id for item in found),
+        run_ids=(),
+        attribution=(by or principal(to)).attribution(),
+    )
+
+
+async def test_a_handoff_assigns_through_the_rule_and_carries_the_senders_lock(harness: Harness) -> None:
+    human_id = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
+    item = harness.items.stored(human_id)
+    harness.locks.locks[item.id] = Lock(uuid.uuid4(), item.id, BEN, None, harness.clock.current, 3600)
+    await harness.service.on_handoff_accepted(_handed(harness, [human_id], to=ANA))
+    after = (await harness.service.item(principal(ANA), human_id)).item
+    assert (after.assignee_member_id, after.state) == (ANA, item.state)
+    (entry,) = [e for e in harness.entries("item.assigned") if e.payload["to_member"] == str(ANA)]
+    assert (entry.payload["via"], entry.payload["from_member"]) == ("handoff", str(BEN))
+    assert harness.locks.released == []  # the handoff carries the lock to its receiver
+
+
+async def test_a_handoff_to_someone_who_may_not_work_in_the_project_is_refused(harness: Harness) -> None:
+    human_id = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
+    with pytest.raises(ValidationFailed) as refused:
+        await harness.service.on_handoff_accepted(_handed(harness, [human_id], to=CARL))
+    assert refused.value.extensions["errors"] == [{"pointer": "/responsible", "message": "may not work here"}]
+    assert harness.items.stored(human_id).assignee_member_id == BEN
+
+
+async def test_an_agent_accepting_a_handoff_for_its_person_gives_the_work_to_the_person(harness: Harness) -> None:
+    human_id = await harness.new("Export invoices", by=BEN, assignee_member_id=BEN)
+    harness.directory.agent(ANAS_AGENT, ANA)
+    agent = dataclasses.replace(principal(ANA), agent_id=ANAS_AGENT, token_kind=SESSION_TOKEN)
+    await harness.service.on_handoff_accepted(_handed(harness, [human_id], to=ANA, by=agent))
+    after = harness.items.stored(human_id)
+    assert (after.assignee_member_id, after.assignee_agent_id) == (ANA, None)
+    (entry,) = [e for e in harness.entries("item.assigned") if e.payload["to_member"] == str(ANA)]
+    assert (entry.attribution.member_id, entry.attribution.agent_id) == (ANA, ANAS_AGENT)
+    assert entry.payload["via"] == "handoff"

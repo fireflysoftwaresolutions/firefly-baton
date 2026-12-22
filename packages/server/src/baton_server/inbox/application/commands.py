@@ -12,6 +12,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import EvidenceKind
 from baton_server.shared.kernel.principal import Principal
 
@@ -83,6 +84,7 @@ class TakeInboxItem(Command[Body]):
 class GetRequest(Query[Body]):
     principal: Principal
     request_id: uuid.UUID
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -93,6 +95,7 @@ class ListRequests(Query[Body]):
     direction: str | None = None
     state: str | None = None
     project_id: uuid.UUID | None = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)

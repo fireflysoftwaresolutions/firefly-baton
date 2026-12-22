@@ -345,16 +345,24 @@ class Assignment:
         return self.responsible_changed or self.roles_changed
 
     def assigned_payload(
-        self, *, version: int | None, distribution: uuid.UUID | None = None, request: uuid.UUID | None = None
+        self,
+        *,
+        version: int | None,
+        distribution: uuid.UUID | None = None,
+        request: uuid.UUID | None = None,
+        handoff: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         """``item.assigned`` (with the item's ``version``) or ``step.assigned`` (``version=None``): the new and the
-        previous holder, an agent's person in ``*_member`` (R46.5), the path and the distribution or request."""
+        previous holder, an agent's person in ``*_member`` (R46.5), the path and the distribution or request, and
+        for ``via: handoff`` the handoff it came from (ADR 0048)."""
         payload: dict[str, Any] = {} if version is None else {"version": version}
         payload |= _holder_fields("to", self.responsible, lanes=self.kind is UnitKind.STEP)
         payload |= _holder_fields("from", self.previous_responsible, lanes=self.kind is UnitKind.STEP)
         payload["via"] = self.via.value
         payload["distribution"] = _text(distribution)
         payload["request"] = _text(request)
+        if handoff is not None and self.via is Via.HANDOFF:
+            payload["handoff"] = str(handoff)
         over = next((warning for warning in self.warnings if warning.code == "over_capacity"), None)
         payload["over_capacity"] = {"open": over.open, "capacity": over.capacity} if over is not None else None
         return payload

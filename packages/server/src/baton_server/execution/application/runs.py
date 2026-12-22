@@ -260,6 +260,7 @@ class RunService:
             )
         project = project_id or owner.project_id
         await self._require_visible(principal, project)
+        await self._sessions.refuse_viewer(principal, project, "start runs")
         calibration = await self.calibration(
             principal, project_id=project, kind_of_work=kind_of_work, estimate=estimate_minutes
         )
@@ -378,10 +379,11 @@ class RunService:
         receiver_id: uuid.UUID,
         *,
         attribution: Attribution,
+        handoff_id: uuid.UUID | None = None,
     ) -> Assignment:
         """A removal hands one of the member's steps to who takes their work (D190): the receiver becomes
-        responsible through the assignment rule as a handoff (``via: handoff``), journaled with the removal's
-        attribution, and the people concerned are told."""
+        responsible through the assignment rule as a handoff (``via: handoff``, naming ``handoff_id``), journaled with
+        the removal's attribution, and the people concerned are told."""
         run = await self._runs.get(org_id, run_id)
         if run is None:
             raise NotFound("run")
@@ -392,7 +394,7 @@ class RunService:
         if not assignment.changed:
             return assignment
         based_on = run.version
-        events = run.assign_step(step_id, assignment)
+        events = run.assign_step(step_id, assignment, handoff=handoff_id)
         await self._runs.save(run, based_on)
         if events:
             chain = ChainRef.project(run.project_id) if run.project_id else ChainRef.organization(org_id)

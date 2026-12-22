@@ -17,14 +17,15 @@ from typing import Any, Final, cast
 from pyfly.container import service
 
 from baton_protocol.ids import decode, is_typeid
+from baton_server.identity.application.api import RosterRow
 from baton_server.journal.application.api import EntryQuery, Journal
 from baton_server.knowledge.application.lessons import require_scope
-from baton_server.knowledge.application.ports import Directory, TeamViewSources
+from baton_server.knowledge.application.ports import Directory, OpenStep, PersonNow, TeamViewSources, WorkNowSources
 from baton_server.portfolio.application.api import PortfolioApi, ProjectInfo
 from baton_server.shared.kernel.clock import DatabaseClock
 from baton_server.shared.kernel.errors import NotFound, ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
-from baton_server.shared.kernel.principal import Principal, Scope
+from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
 from baton_server.shared.kernel.text import sanitize_inline
 from baton_server.work.application.api import WorkApi
 
@@ -102,6 +103,64 @@ class OverviewReport:
     initiatives: list[OverviewInitiative]
 
 
+@dataclass(frozen=True, slots=True)
+class TeamRow:
+    """One person of the team view: identity's row, and what the work contexts count for this reader."""
+
+    roster: RosterRow
+    load: int
+    items_in_progress: list[str]
+    now: PersonNow
+    claims_held: int
+
+
+@dataclass(frozen=True, slots=True)
+class TeamReport:
+    team_id: uuid.UUID
+    name: str
+    rows: list[TeamRow]
+
+
+@dataclass(frozen=True, slots=True)
+class PersonItems:
+    member_id: uuid.UUID
+    items: int
+    agents: dict[uuid.UUID, int]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectOverview:
+    project: ProjectInfo
+    health: str
+    health_reason: str
+    time_zone: str
+    milestones: Sequence[Mapping[str, Any]]
+    open_by_state: dict[str, int]
+    open_by_person: list[PersonItems]
+    unassigned_items: int
+    unassigned_steps: int
+    overdue_items: int
+    blocked_items: int
+    over_limit_columns: Sequence[Mapping[str, Any]]
+    take_requests_waiting: list[tuple[uuid.UUID, int]]
+    step_approvals_waiting: list[tuple[uuid.UUID, int]]
+    runs_active: list[uuid.UUID]
+    needs_new_responsible: Sequence[Mapping[str, Any]]
+    """``WorkUnit`` bodies of items; the steps are in ``steps_needing``."""
+    steps_needing: list[OpenStep]
+    live_sessions: int
+    latest_status: Mapping[str, Any] | None
+    names: dict[uuid.UUID, str]
+
+
+OVERVIEW_DAYS: Final = 7
+"""The health of the overview counts what was done in the last week."""
+
+
+def _hours(since: dt.datetime, now: dt.datetime) -> int:
+    return max(0, int((now - since).total_seconds() // 3600))
+
+
 def health_of(*, overdue: int, blocked: int, in_progress: int, done: int, open_risks: int) -> tuple[str, str]:
     """off track: overdue open items, or more blocked than moving; at risk: anything blocked, an open high risk, or
     work in progress with nothing finished in the window; on track otherwise."""
@@ -123,6 +182,7 @@ class ReportService:
         journal: Journal,
         directory: Directory,
         clock: DatabaseClock,
+        now: WorkNowSources,
     ) -> None:
         self._portfolio = portfolio
         self._work = work
@@ -130,6 +190,7 @@ class ReportService:
         self._journal = journal
         self._directory = directory
         self._clock = clock
+        self._now = now
 
     async def _people(self, org_id: uuid.UUID, ids: set[uuid.UUID]) -> dict[uuid.UUID, Person]:
         found = await self._directory.members(org_id, ids)
@@ -271,6 +332,91 @@ class ReportService:
             sorted(people.values(), key=lambda p: p.display_name),
         )
 
+    async def team(self, principal: Principal, team_id: uuid.UUID) -> TeamReport:
+        """The team view (R31.6): each person in name order, never by load (R36.2), with their agents and their
+        live sessions, the availability this reader may see (D152), their load and items in progress over the
+        projects the reader may see, their running steps and how many claims they hold. No measured time."""
+        require_scope(principal, Scope.READ)
+        roster = await self._directory.team_roster(principal, team_id)
+        people = [row.member.id for row in roster.rows]
+        loads = await self._work.load(principal, people)
+        progress = await self._work.in_progress_of(principal, people)
+        now = await self._now.team_now(principal.org_id, people) if people else {}
+        claims = await self._now.claims_held(principal.org_id, people) if people else {}
+        rows = [
+            TeamRow(
+                row,
+                (loads[m].items + loads[m].steps) if (m := row.member.id) in loads else 0,
+                progress.get(m, []),
+                now.get(m, PersonNow()),
+                claims.get(m, 0),
+            )
+            for row in roster.rows
+        ]
+        return TeamReport(roster.team_id, roster.name, rows)
+
+    async def project_overview(self, principal: Principal, project_id: uuid.UUID) -> ProjectOverview:
+        """The overview a lead reads (R31.7, R58.9): health over the last week, the open milestones, open work by
+        state and by person, what nobody holds, what is overdue or blocked, the board's columns over their limit,
+        the take requests and step approvals waiting with their age, the active runs, the work whose responsible
+        is deactivated or away (EC-112), the live sessions and the latest status. Counts cover what the reader
+        may see."""
+        require_scope(principal, Scope.READ)
+        info = await self._portfolio.require_project(principal, project_id, ProjectRole.VIEWER)
+        org_id = principal.org_id
+        now = await self._clock.now()
+        week = await self.project_report(principal, project_id=project_id, initiative_id=None, days=OVERVIEW_DAYS)
+        listing = await self._work.open_items(principal, [project_id])
+        by_state: dict[str, int] = {}
+        people: dict[uuid.UUID, PersonItems] = {}
+        for item in listing:
+            by_state[item.state.value] = by_state.get(item.state.value, 0) + 1
+            person = item.assignee_member_id
+            if person is None or item.assignee_team_id is not None:
+                continue
+            row = people.setdefault(person, PersonItems(person, 0, {}))
+            people[person] = PersonItems(person, row.items + 1, row.agents)
+            if item.assignee_agent_id is not None:
+                row.agents[item.assignee_agent_id] = row.agents.get(item.assignee_agent_id, 0) + 1
+        steps = await self._now.open_steps(principal, project_id)
+        holders = set(people) | {s.responsible.member_id for s in steps if s.responsible and s.responsible.member_id}
+        facts = await self._directory.work_facts(org_id, holders)
+        known = await self._directory.members(org_id, holders)
+        unable = {m for m in holders if m not in facts or (m in known and known[m].former)}
+        unable |= {m for m, f in facts.items() if f.availability.away}
+        stranded = [i for i in listing if i.assignee_member_id in unable and i.assignee_team_id is None]
+        names = {m: summary.display_name for m, summary in known.items()}
+        zones = await self._portfolio.project_time_zones(org_id, [project_id])
+        statuses = await self._sources.latest_status(principal, [project_id])
+        return ProjectOverview(
+            project=info,
+            health=week.health,
+            health_reason=week.health_reason,
+            time_zone=zones.get(project_id) or (await self._directory.organization(org_id)).time_zone or "UTC",
+            milestones=list(await self._portfolio.open_milestones(principal, project_id)),
+            open_by_state=by_state,
+            open_by_person=sorted(
+                people.values(), key=lambda p: (names.get(p.member_id, "").casefold(), str(p.member_id))
+            ),
+            unassigned_items=sum(1 for i in listing if i.responsible is None),
+            unassigned_steps=sum(1 for s in steps if s.responsible is None),
+            overdue_items=len(await self._work.service.overdue(org_id, listing)),
+            blocked_items=by_state.get("blocked", 0),
+            over_limit_columns=await self._work.over_limit_columns(principal, project_id),
+            take_requests_waiting=[
+                (r.id, _hours(r.created_at, now)) for r in await self._now.take_requests_waiting(org_id, project_id)
+            ],
+            step_approvals_waiting=[
+                (r.id, _hours(r.created_at, now)) for r in await self._now.step_approvals_waiting(org_id, project_id)
+            ],
+            runs_active=sorted(await self._now.runs_active(org_id, project_id), key=str),
+            needs_new_responsible=await self._work.unit_bodies(principal, stranded),
+            steps_needing=[s for s in steps if s.responsible is not None and s.responsible.member_id in unable],
+            live_sessions=await self._now.live_sessions(org_id, project_id),
+            latest_status=statuses.get(project_id),
+            names=names,
+        )
+
     async def overview(self, principal: Principal) -> OverviewReport:
         """Every project the reader can see with status, priority, Now count, latest status and last session."""
         require_scope(principal, Scope.READ)
@@ -381,4 +527,52 @@ def who_markdown(report: WhoReport) -> str:
         claims = len(cast("Sequence[Any]", row.get("claims", [])))
         parts = [_inline(str(value)) for value in (member, project, branch, step)]
         lines.append(f"- {' · '.join(parts)} · {claims} claims")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def team_markdown(report: TeamReport) -> str:
+    """The team view as Markdown for a handoff note (R31.5): one row per person, in name order."""
+    lines = [
+        f"# Team: {_inline(report.name)}",
+        "",
+        "| Person | Role | Load | In progress | Steps running | Claims |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in report.rows:
+        member = row.roster.member
+        who = _inline(member.display_name)
+        away = " (away)" if row.roster.availability is not None and row.roster.availability.away else ""
+        doing = ", ".join(row.items_in_progress) or "none"
+        lines.append(
+            f"| {who}{away} | {row.roster.role.value} | {row.load} of {member.capacity} | {doing} | "
+            f"{len(row.now.steps_running)} | {row.claims_held} |"
+        )
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def project_overview_markdown(report: ProjectOverview) -> str:
+    """The project overview as Markdown for a handoff note (R31.5)."""
+    project = report.project
+    lines = [
+        f"# {_inline(project.key)}: overview",
+        "",
+        f"**Health:** {report.health.replace('_', ' ')}: {report.health_reason}",
+        "",
+        f"- Open: {sum(report.open_by_state.values())} "
+        f"({report.blocked_items} blocked, {report.overdue_items} overdue)",
+        f"- Nobody holds: {report.unassigned_items} items, {report.unassigned_steps} steps",
+        f"- Waiting: {len(report.take_requests_waiting)} take requests, "
+        f"{len(report.step_approvals_waiting)} step approvals",
+        f"- Active runs: {len(report.runs_active)} · live sessions: {report.live_sessions}",
+        "",
+        "## Milestones",
+    ]
+    lines.extend(
+        f"- {_inline(str(m.get('name', '')))} (due {m.get('due_date') or 'no date'})" for m in report.milestones
+    ) if report.milestones else lines.append("- none open")
+    lines += ["", "## Open work by person"]
+    for person in report.open_by_person:
+        lines.append(f"- {_inline(report.names.get(person.member_id, 'former member'))}: {person.items}")
+    if not report.open_by_person:
+        lines.append("- nobody holds open work")
     return "\n".join(lines).rstrip() + "\n"

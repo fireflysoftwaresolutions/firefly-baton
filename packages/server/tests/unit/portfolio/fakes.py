@@ -6,7 +6,7 @@ import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.milestones import MilestoneNameTaken
 from baton_server.portfolio.application.ports import (
     BoundSource,
@@ -418,7 +418,12 @@ class FakeDirectory:
         return [a.id for a in self.agent_rows.values() if a.member_id == member_id]
 
     async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        return {aid: self.agent_rows[aid].member_id for aid in agent_ids if aid in self.agent_rows}
+        found: dict[uuid.UUID, uuid.UUID] = {}
+        for aid in agent_ids:
+            row = self.agent_rows.get(aid)
+            if row is not None and row.member_id is not None:
+                found[aid] = row.member_id
+        return found
 
     async def work_facts(
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
@@ -572,3 +577,55 @@ class MemoryMilestones:
             if first is not None:
                 found[project_id] = copy.deepcopy(first)
         return found
+
+
+class MemoryProjectHistory:
+    """The history table of projects: ``take(position)`` keeps their state at that journal position; a read as of a
+    moment answers the latest state kept at or before it (nothing before the first)."""
+
+    def __init__(self, projects: MemoryProjects) -> None:
+        self._projects = projects
+        self._kept: dict[int, dict[uuid.UUID, Project]] = {}
+
+    def take(self, position: int) -> None:
+        self._kept[position] = copy.deepcopy(self._projects.rows)
+
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf) -> Project | None:
+        kept = [position for position in self._kept if position <= moment.position]
+        return copy.deepcopy(self._kept[max(kept)].get(project_id)) if kept else None
+
+
+class MemoryMilestoneHistory:
+    """The history table of milestones, kept as ``MemoryProjectHistory`` keeps projects."""
+
+    def __init__(self, milestones: MemoryMilestones) -> None:
+        self._milestones = milestones
+        self._kept: dict[int, MemoryMilestones] = {}
+
+    def take(self, position: int) -> None:
+        kept = MemoryMilestones()
+        kept.rows = copy.deepcopy(self._milestones.rows)
+        self._kept[position] = kept
+
+    def _at(self, moment: AsOf) -> MemoryMilestones:
+        kept = [position for position in self._kept if position <= moment.position]
+        return self._kept[max(kept)] if kept else MemoryMilestones()
+
+    async def get(self, org_id: uuid.UUID, milestone_id: uuid.UUID, *, moment: AsOf) -> Milestone | None:
+        return await self._at(moment).get(org_id, milestone_id)
+
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        state: MilestoneState | None,
+        page: PageRequest,
+        *,
+        moment: AsOf,
+    ) -> Page[Milestone]:
+        return await self._at(moment).list(org_id, project_id, state, page)
+
+    async def next_open(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, Milestone]:
+        return await self._at(moment).next_open(org_id, project_ids)

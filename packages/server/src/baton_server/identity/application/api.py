@@ -236,12 +236,20 @@ class IdentityApi:
     async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> dict[uuid.UUID, TeamRole]:
         return await self._organizations.teams_of(org_id, member_id)
 
-    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]:
-        return await self._organizations.team_members(org_id, team_id)
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False) -> list[uuid.UUID]:
+        """The team's members; with ``working``, only its leads and members: a team viewer never takes team work,
+        never receives the team's handoffs and is never a distribution candidate (ADR 0048)."""
+        return await self._organizations.team_members(org_id, team_id, working=working)
 
     async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
         """Each agent's member (agents of service accounts are left out)."""
         return await self._organizations.agent_members(org_id, agent_ids)
+
+    async def agents_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """Each member's agents in one read (the team view); members with none are absent."""
+        return await self._organizations.agents_of_members(org_id, member_ids)
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> list[uuid.UUID]:
         return await self._organizations.agents_of(org_id, member_id)

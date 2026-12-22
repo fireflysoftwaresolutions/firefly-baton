@@ -161,6 +161,8 @@ class MemoryPeople:
     def __init__(self) -> None:
         self.member_ids: set[uuid.UUID] = set()
         self.teams: dict[uuid.UUID, tuple[str, list[uuid.UUID]]] = {}
+        self.team_viewers: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        """(team, member) pairs where the member is the team's viewer."""
         self.agents: dict[uuid.UUID, uuid.UUID] = {}
         self.history_reads: list[HistoryRead] = []
 
@@ -189,11 +191,16 @@ class MemoryPeople:
     async def members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, object]:
         return {member: member for member in member_ids if member in self.member_ids}
 
-    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, object]:
-        return {team: "member" for team, (_, members) in self.teams.items() if member_id in members}
+    async def teams_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Mapping[uuid.UUID, str]:
+        return {
+            team: "viewer" if (team, member_id) in self.team_viewers else "member"
+            for team, (_, members) in self.teams.items()
+            if member_id in members
+        }
 
-    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[uuid.UUID]:
-        return list(self.teams[team_id][1]) if team_id in self.teams else []
+    async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID, *, working: bool = False) -> list[uuid.UUID]:
+        members = list(self.teams[team_id][1]) if team_id in self.teams else []
+        return [member for member in members if not working or (team_id, member) not in self.team_viewers]
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {team: self.teams[team][0] for team in team_ids if team in self.teams}
@@ -236,6 +243,7 @@ class MemorySessions:
         self.on_end: Callable[[uuid.UUID], None] | None = None
         self.held_steps: dict[uuid.UUID, uuid.UUID] = {}  # step -> member, in other people's runs
         self.handed_steps: list[tuple[uuid.UUID, uuid.UUID, uuid.UUID]] = []  # (step, from, to)
+        self.step_handoffs: list[uuid.UUID | None] = []  # the handoff each handover of steps named
 
     async def own(self, principal: Principal, session_id: uuid.UUID) -> SessionFacts | None:
         found = self.sessions.get(session_id)
@@ -271,7 +279,9 @@ class MemorySessions:
         receiver_id: uuid.UUID,
         project_ids: Collection[uuid.UUID] | None,
         attribution: Attribution,
+        handoff_id: uuid.UUID | None = None,
     ) -> list[uuid.UUID]:
+        self.step_handoffs.append(handoff_id)
         moved = sorted(step for step, member in self.held_steps.items() if member == member_id)
         for step in moved:
             self.held_steps[step] = receiver_id
@@ -327,7 +337,7 @@ class MemoryProjects:
     async def window_hours(self, org_id: uuid.UUID, project_id: uuid.UUID | None) -> int:
         return self.window
 
-    async def with_role(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+    async def works_in(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
         return frozenset(self.roles.get(member_id, ()))
 
 
@@ -346,6 +356,20 @@ class MemoryInbox:
 
     items: list[Delivered] = field(default_factory=list[Delivered])
     closed: dict[str, uuid.UUID | None] = field(default_factory=dict[str, uuid.UUID | None])
+    withdrawn_takes: list[tuple[uuid.UUID, tuple[uuid.UUID, ...] | None, str]] = field(
+        default_factory=list[tuple[uuid.UUID, tuple[uuid.UUID, ...] | None, str]]
+    )
+
+    async def withdraw_takes_of(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        reason: str = "requester_ineligible",
+    ) -> int:
+        projects = tuple(sorted(project_ids)) if project_ids is not None else None
+        self.withdrawn_takes.append((member_id, projects, reason))
+        return 0
 
     async def notify(
         self,

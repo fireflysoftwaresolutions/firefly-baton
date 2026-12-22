@@ -21,7 +21,7 @@ from pyfly.data.transaction import TransactionTemplate
 
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.accounts import DelegationService, DelegationView, ServiceAccountService
-from baton_server.identity.application.console_login import ConsoleLoginService, validate_callback
+from baton_server.identity.application.console_login import ConsoleLoginService, SignedIn, validate_callback
 from baton_server.identity.application.device_login import (
     DeviceCode,
     DeviceLoginService,
@@ -33,6 +33,7 @@ from baton_server.identity.application.messages import (
     AddAwayPeriod,
     AddTeamMember,
     ApproveDevice,
+    ChooseSignInOrganization,
     CompleteConsoleLogin,
     CreateConnectorToken,
     CreateDelegatedToken,
@@ -57,6 +58,7 @@ from baton_server.identity.application.messages import (
     ListInvitations,
     ListMembers,
     ListServiceAccounts,
+    ListSignInOrganizations,
     ListTeams,
     ListTokens,
     MergeMember,
@@ -92,11 +94,24 @@ from baton_server.identity.application.ports import (
 )
 from baton_server.identity.application.teams import TeamService, TeamView
 from baton_server.identity.application.tokens import TokenSecret, TokenService
-from baton_server.identity.application.views import ApprovalView, MeView, SignedInView
+from baton_server.identity.application.views import (
+    ApprovalView,
+    ChosenView,
+    MeView,
+    PendingSignInView,
+    SignedInView,
+    SignInChoicesView,
+)
 from baton_server.identity.application.work_profiles import AwayPeriods, MemberProfile, WorkProfileService
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.console import IdTokenClaims, secret_hash
+from baton_server.identity.domain.console import (
+    IdTokenClaims,
+    LoginAttempt,
+    pending_csrf_matches,
+    secret_hash,
+    secret_shaped,
+)
 from baton_server.identity.domain.device_login import PollAnswer, hash_device_code
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization
@@ -261,7 +276,14 @@ class AddTeamMemberHandler(CommandHandler[AddTeamMember, TeamMembership]):
 
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, command: AddTeamMember) -> TeamMembership:
-        return await self._teams.put_member(command.principal, command.team_id, command.member_id, command.role)
+        return await self._teams.put_member(
+            command.principal,
+            command.team_id,
+            command.member_id,
+            command.role,
+            reason=command.reason,
+            work_to=command.work_to,
+        )
 
 
 @command_handler
@@ -881,16 +903,21 @@ class StartConsoleLoginHandler(CommandHandler[StartConsoleLogin, str]):
     async def do_handle(self, command: StartConsoleLogin) -> str:
         return await _in_unit(
             TransactionSettings.resolver(command.request_id),
-            lambda: self._logins.start(command.return_to, step_up=command.step_up),
+            lambda: self._logins.start(command.return_to, step_up=command.step_up, organization=command.organization),
         )
+
+
+def _signed_in_view(signed: SignedIn) -> SignedInView:
+    return SignedInView(signed.cookie, signed.csrf, signed.return_to, signed.session.expires_at)
 
 
 @command_handler
 @service
-class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInView]):
+class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInView | PendingSignInView]):
     """The attempt is taken (single use) in a resolver unit that commits even when the sign-in fails later; the
     provider's code exchange runs outside any unit, and its ID token is checked against the database clock in a
-    read-only resolver unit; the member and session are written in the organization's."""
+    read-only resolver unit; the member and session are written in the organization's. A person who is an active
+    member of several organizations, with none named, gets a pending sign-in, written in a resolver unit (D160)."""
 
     def __init__(
         self,
@@ -903,34 +930,54 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
         self._organizations = organizations
         self._console_sessions = console_sessions
 
-    async def do_handle(self, command: CompleteConsoleLogin) -> SignedInView:
+    async def do_handle(self, command: CompleteConsoleLogin) -> SignedInView | PendingSignInView:
         code, state = validate_callback(command.code, command.state, None)
         resolver = TransactionSettings.resolver(command.request_id)
         attempt = await _in_unit(resolver, lambda: self._logins.take_attempt(state))
         exchanged = await self._logins.exchange(attempt, code)
         claims = await _in_unit(resolver, lambda: self._logins.verify(attempt, exchanged), read_only=True)
-        organizations = await _in_unit(resolver, self._organizations.list_ids, read_only=True)
-        org_id = await self._organization_for(list(organizations), claims, command.request_id)
-        replaces = None
+        replaced = None
         if command.replaces_cookie and command.replaces_cookie.isascii() and 20 <= len(command.replaces_cookie) <= 200:
             cookie_hash = secret_hash(command.replaces_cookie)
-            found = await _in_unit(resolver, lambda: self._console_sessions.resolve(cookie_hash), read_only=True)
-            replaces = found[1] if found is not None and found[0] == org_id else None
+            replaced = await _in_unit(resolver, lambda: self._console_sessions.resolve(cookie_hash), read_only=True)
+        org_id = await self._organization_for(attempt, claims, replaced, command.request_id)
+        if org_id is None:
+            return await _in_unit(resolver, lambda: self._logins.hold(attempt, claims))
+        replaces = replaced[1] if replaced is not None and replaced[0] == org_id else None
 
         async def sign_in() -> SignedInView:
-            signed = await self._logins.sign_in(org_id, attempt, claims, replaces=replaces)
-            return SignedInView(signed.cookie, signed.csrf, signed.return_to, signed.session.expires_at)
+            return _signed_in_view(await self._logins.sign_in(org_id, attempt, claims, replaces=replaces))
 
         return await _in_unit(TransactionSettings.system(org_id, command.request_id), sign_in)
 
     async def _organization_for(
-        self, organizations: list[uuid.UUID], claims: IdTokenClaims, request_id: str
-    ) -> uuid.UUID:
-        """The organization to sign in to (D160): a deployment's only one; with several, the one that admits the
-        person, each asked in a read-only unit bound to it. Several that admit them are refused until the console
-        offers the choice."""
+        self,
+        attempt: LoginAttempt,
+        claims: IdTokenClaims,
+        replaced: tuple[uuid.UUID, uuid.UUID] | None,
+        request_id: str,
+    ) -> uuid.UUID | None:
+        """The organization to sign in to (D160), or None for the chooser: the one the login named; a deployment's
+        only one; the person's one active membership; for a step-up, the organization of the session it renews; with
+        several active memberships, the chooser. Without any, the one organization that admits the person through an
+        open invitation or its auto-join group, each asked in a read-only unit bound to it."""
+        resolver = TransactionSettings.resolver(request_id)
+        slug = attempt.organization
+        if slug is not None:
+            named = await _in_unit(resolver, lambda: self._organizations.get_by_slug(slug), read_only=True)
+            if named is None:
+                raise Forbidden("No organization here has that name.", slug=ProblemType.ACCESS_DENIED)
+            return named.id
+        organizations = await _in_unit(resolver, self._organizations.list_ids, read_only=True)
         if len(organizations) == 1:
             return organizations[0]
+        memberships = await _in_unit(resolver, lambda: self._logins.memberships(claims), read_only=True)
+        held = {membership.org_id for membership in memberships}
+        if len(held) == 1:
+            return next(iter(held))
+        if held:
+            stepping_up = attempt.max_age_seconds is not None and replaced is not None
+            return replaced[0] if stepping_up and replaced is not None and replaced[0] in held else None
         admitting: list[uuid.UUID] = []
         for org_id in organizations:
 
@@ -943,10 +990,66 @@ class CompleteConsoleLoginHandler(CommandHandler[CompleteConsoleLogin, SignedInV
             return admitting[0]
         if admitting:
             raise Forbidden(
-                "You belong to several organizations here; the console cannot choose one for you yet.",
+                "Several organizations here have invited you; sign in with the organization named.",
                 slug=ProblemType.ACCESS_DENIED,
             )
         raise Forbidden("No organization here has invited you; ask an admin.", slug=ProblemType.ACCESS_DENIED)
+
+
+@query_handler
+@service
+class ListSignInOrganizationsHandler(QueryHandler[ListSignInOrganizations, SignInChoicesView]):
+    def __init__(self, logins: ConsoleLoginService) -> None:
+        super().__init__()
+        self._logins = logins
+
+    async def do_handle(self, query: ListSignInOrganizations) -> SignInChoicesView:
+        return await _in_unit(
+            TransactionSettings.resolver(query.request_id),
+            lambda: self._logins.choices(query.pending_cookie),
+            read_only=True,
+        )
+
+
+@command_handler
+@service
+class ChooseSignInOrganizationHandler(CommandHandler[ChooseSignInOrganization, ChosenView]):
+    """``chooseSignInOrganization`` (D160, D180): the pending cookie (401 without a live one), the CSRF token derived
+    from it (403), the chosen membership read in a resolver unit, then the pending sign-in taken and the console
+    session opened in the organization's unit. When the pending sign-in is gone, a retry of the same choice answers
+    the session it opened; anything else answers 401."""
+
+    def __init__(self, logins: ConsoleLoginService) -> None:
+        super().__init__()
+        self._logins = logins
+
+    async def do_handle(self, command: ChooseSignInOrganization) -> ChosenView:
+        cookie = command.pending_cookie
+        if cookie is None or not secret_shaped(cookie):
+            raise Unauthorized("Sign in first; the choice needs the pending sign-in.")
+        if not pending_csrf_matches(cookie, command.csrf):
+            raise Forbidden("The X-Baton-CSRF header is missing or wrong.")
+        resolver = TransactionSettings.resolver(command.request_id)
+        choice = await _in_unit(resolver, lambda: self._logins.choice(cookie, command.slug), read_only=True)
+        if choice is not None:
+            chosen = choice
+            signed = await _in_unit(
+                TransactionSettings.system(chosen.org_id, command.request_id),
+                lambda: self._logins.open_chosen(cookie, chosen),
+            )
+            if signed is not None:
+                return ChosenView(_signed_in_view(signed), chosen.organization)
+        retried = await _in_unit(resolver, lambda: self._logins.retried_choice(cookie, command.slug), read_only=True)
+        if retried is not None:
+            again = retried
+            signed = await _in_unit(
+                TransactionSettings.system(again.org_id, command.request_id),
+                lambda: self._logins.answer_retried(cookie, again),
+                read_only=True,
+            )
+            if signed is not None:
+                return ChosenView(_signed_in_view(signed), again.organization)
+        raise Unauthorized("The sign-in waited more than 5 minutes for a choice or was used already; sign in again.")
 
 
 @command_handler

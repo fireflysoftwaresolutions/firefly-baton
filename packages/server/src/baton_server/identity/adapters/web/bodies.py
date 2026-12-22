@@ -41,7 +41,7 @@ ScopeName = Literal[
 ]
 ConnectorScopeName = Literal["read", "claims", "work", "plans", "ledger", "handoffs", "inbox", "journal:read"]
 RoleName = Literal["admin", "auditor", "member"]
-TeamRoleName = Literal["lead", "member"]
+TeamRoleName = Literal["lead", "member", "viewer"]
 TYPEID = r"^[a-z]{2,8}_[0-7][0-9a-hjkmnp-tv-z]{25}$"
 MEMBER_ID = r"^mbr_[0-9a-hjkmnp-tv-z]{26}$"
 CAPABILITY = r"^[a-z][a-z0-9_]{0,39}$"
@@ -136,7 +136,12 @@ class TeamUpdateBody(_Body):
 
 
 class TeamMemberPutBody(_Body):
+    """``TeamMemberPut``: the role, and for a change to viewer that moves open work its reason (checked by the
+    service: 10 to 500 characters, 422 ``reason-required``) and who takes the work, the caller by default (D200)."""
+
     role: TeamRoleName
+    reason: str | None = Field(default=None, max_length=2000)
+    work_to: str | None = Field(default=None, pattern=MEMBER_ID)
 
 
 class TeamMemberRemoveBody(_Body):

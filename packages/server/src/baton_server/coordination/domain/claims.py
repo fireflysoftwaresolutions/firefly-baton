@@ -16,12 +16,14 @@ import uuid
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from pyfly.domain import AggregateRoot
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
-from baton_protocol.paths import Pattern, documents_overlap, keys_overlap
+from baton_protocol.paths import SEGMENT_WILDCARD, Pattern, documents_overlap, keys_overlap
+from baton_protocol.paths.text import fold, nfc
 from baton_server.coordination.domain.resources import (
     DatasetRef,
     Overlap,
@@ -196,6 +198,9 @@ class Claim(AggregateRoot[uuid.UUID]):
     session_live: bool = True
     session_state: str | None = None
     carried_until: dt.datetime | None = None
+    library_key: str | None = field(default=None, compare=False)
+    """A document claim's URI key in its library, read for a document named by its provider id, so it compares with
+    the paths of a folder that syncs the library (D75); not stored."""
     changed: bool = field(default=False, compare=False)
     stored: bool = field(default=True, compare=False)
 
@@ -204,6 +209,12 @@ class Claim(AggregateRoot[uuid.UUID]):
     def is_git_path(self) -> bool:
         """A path claim in a git source; every other claim is a non-file claim (D93, ADR 0040)."""
         return self.kind is ResourceKind.PATH and self.enforcement is ClaimEnforcement.ENFORCED
+
+    @property
+    def synced_library(self) -> str | None:
+        """A path claim in a folder that syncs a library: the library's key (stored in ``doc_uri``), under which its
+        patterns stand for document URIs (D75); None for any other claim."""
+        return self.doc_uri if self.kind is ResourceKind.PATH else None
 
     @property
     def part(self) -> PartSelector | None:
@@ -275,6 +286,9 @@ class Claim(AggregateRoot[uuid.UUID]):
     def overlap_with(self, other: Claim) -> Overlap:
         """Whether some resource is covered by both claims of one scope: certainly, possibly (parts named by different
         schemes, listed but never a conflict) or not at all."""
+        across = library_overlap(self, other)
+        if across is not None:
+            return across
         if self.kind in (ResourceKind.DOC, ResourceKind.DOC_PART) and other.kind in (
             ResourceKind.DOC,
             ResourceKind.DOC_PART,
@@ -672,3 +686,56 @@ _ALLOWED: dict[ClaimState, list[str]] = {
     ClaimState.BROKEN: [],
     ClaimState.DENIED: [],
 }
+
+
+def _library_path(key: str) -> tuple[str, ...] | None:
+    """A document key as the segments a synced folder's paths compare with: its authority, then each path segment
+    decoded and folded (case is folded on both sides, which never misses an overlap, ADR 0006); None for a provider
+    id, which has no path."""
+    parts = urlsplit(key)
+    if not parts.scheme or not parts.netloc:
+        return None
+    segments = tuple(fold(nfc(unquote(segment))) for segment in parts.path.split("/") if segment)
+    return (f"{parts.scheme.lower()}://{parts.netloc.lower()}", *segments)
+
+
+def _synced_keys(claim: Claim) -> list[tuple[str, ...]] | None:
+    """A synced folder's path claim as keys in its library: the library's segments, then each pattern's key."""
+    library = claim.synced_library
+    base = _library_path(library) if library is not None else None
+    if base is None:
+        return None
+    return [(*base, *(fold(segment) for segment in pattern.pattern.key)) for pattern in claim.patterns]
+
+
+def _document_key(claim: Claim) -> tuple[str, ...] | None:
+    """A document or part claim's segments in its library, a folder document covering what lies under it."""
+    key = claim.library_key or claim.doc_uri
+    path = _library_path(key) if key is not None else None
+    if path is None:
+        return None
+    return (*path, SEGMENT_WILDCARD) if key is not None and key.endswith("/") else path
+
+
+def library_overlap(a: Claim, b: Claim) -> Overlap | None:
+    """D75: a synced folder's path claim against a document or part claim of its library, or against a path claim
+    of another folder syncing the same library, compared in the library's key space; None when neither claim is a
+    synced path claim and the usual rules decide."""
+    for path, other in ((a, b), (b, a)):
+        keys = _synced_keys(path)
+        if keys is None:
+            continue
+        if other.kind in (ResourceKind.DOC, ResourceKind.DOC_PART):
+            document = _document_key(other)
+            if document is None:
+                return Overlap.NONE
+            found = any(keys_overlap(key, document) for key in keys)
+            return Overlap.CERTAIN if found else Overlap.NONE
+        if other.kind is ResourceKind.PATH and other.source_id != path.source_id:
+            theirs = _synced_keys(other)
+            if theirs is None:
+                return Overlap.NONE
+            found = any(keys_overlap(mine, their) for mine in keys for their in theirs)
+            return Overlap.CERTAIN if found else Overlap.NONE
+        return None
+    return None

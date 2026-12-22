@@ -37,6 +37,7 @@ class MemoryClaims:
         self.sessions: dict[uuid.UUID, tuple[uuid.UUID, SessionTarget]] = {}  # session -> (member, target)
         self.stale_sessions: set[uuid.UUID] = set()
         self.source_kind = "git"
+        self.base_uri: str | None = None
         self.branches: dict[str, set[uuid.UUID]] = {}
         self.single_sources: dict[uuid.UUID, uuid.UUID] = {}
         self.sources: dict[uuid.UUID, SourceInfo] = {SOURCE: SourceInfo(SOURCE, "git", frozenset({PROJECT}))}
@@ -63,6 +64,7 @@ class MemoryClaims:
             loaded.session_live = not ended and not stale
             loaded.session_state = "ended" if ended else ("stale" if stale else "active")
         loaded.changed = False
+        loaded.library_key = None  # not stored: a read learns it again, as from the database
         return loaded
 
     # ClaimScopes
@@ -258,7 +260,7 @@ class MemoryClaims:
 
     # Projects
     async def project_of_path(self, org_id: uuid.UUID, source_id: uuid.UUID, path: str) -> PathProject | None:
-        return PathProject(PROJECT, self.policy, source_kind=self.source_kind)
+        return PathProject(PROJECT, self.policy, source_kind=self.source_kind, base_uri=self.base_uri)
 
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None:
         return PathProject(project_id, self.policy)
@@ -404,6 +406,8 @@ class MemoryClaimHistory:
     def __init__(self, store: MemoryClaims) -> None:
         self.store = store
         self.snapshots: dict[int, dict[uuid.UUID, Claim]] = {}
+        self.reads: list[str] = []
+        """The reads by id asked of the history: ``get`` per claim, ``many`` per batch."""
 
     def record(self, position: int) -> None:
         self.snapshots[position] = copy.deepcopy(self.store.rows)
@@ -414,7 +418,12 @@ class MemoryClaimHistory:
         return [self.store._hydrate(copy.deepcopy(claim)) for claim in rows.values()]
 
     async def get(self, org_id: uuid.UUID, claim_id: uuid.UUID, *, moment: AsOf) -> Claim | None:
+        self.reads.append("get")
         return next((claim for claim in self._at(moment) if claim.id == claim_id), None)
+
+    async def many(self, org_id: uuid.UUID, claim_ids: Collection[uuid.UUID], *, moment: AsOf) -> dict[uuid.UUID, Claim]:
+        self.reads.append("many")
+        return {claim.id: claim for claim in self._at(moment) if claim.id in claim_ids}
 
     async def list(
         self, org_id: uuid.UUID, claim_filter: ClaimFilter, page: PageRequest, *, moment: AsOf

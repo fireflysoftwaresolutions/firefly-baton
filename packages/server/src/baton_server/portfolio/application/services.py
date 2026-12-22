@@ -20,7 +20,7 @@ from pyfly.container import component, service
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
 from baton_server.identity.application.api import require_recent_sign_in
-from baton_server.journal.application.api import ClientInfo, Journal
+from baton_server.journal.application.api import AsOf, ClientInfo, Journal
 from baton_server.portfolio.application.access import ProjectAccess, require_person, require_scope
 from baton_server.portfolio.application.ports import (
     BindingRepository,
@@ -37,6 +37,7 @@ from baton_server.portfolio.application.ports import (
     NoteFactsSource,
     NoteRepository,
     PolicyRepository,
+    ProjectHistory,
     ProjectQuery,
     ProjectRepository,
     SourceRepository,
@@ -44,7 +45,13 @@ from baton_server.portfolio.application.ports import (
 )
 from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
-from baton_server.portfolio.domain.events import BindingChanged, PolicyChanged, ProjectAccessChanged, ProjectArchived
+from baton_server.portfolio.domain.events import (
+    BindingChanged,
+    PolicyChanged,
+    ProjectAccessChanged,
+    ProjectArchived,
+    ProjectTeamChanged,
+)
 from baton_server.portfolio.domain.initiatives import (
     LONG_TEXT_LIMIT,
     NEXT_STEP_LIMIT,
@@ -183,6 +190,7 @@ class PortfolioDeps:
     mentions: Mentions | None = None
     bus: FactPublisher = field(default_factory=FactBus)
     in_flight: WorkInFlight | None = None
+    project_history: ProjectHistory | None = None
 
 
 def _with_texts(events: Sequence[DomainEvent], *texts: TextField | None) -> list[DomainEvent]:
@@ -267,9 +275,21 @@ class PortfolioService:
         await self._record(principal, ChainRef.project(project.id), events, project_id=project.id)
         return await self._view(principal, project, ProjectRole.MAINTAINER)
 
-    async def project(self, principal: Principal, project_id: uuid.UUID) -> ProjectView:
+    async def project(self, principal: Principal, project_id: uuid.UUID, *, moment: AsOf | None = None) -> ProjectView:
+        """The project now, or as of ``moment`` with the role the caller holds now: who may see a project is decided
+        at the present (404 otherwise), and 404 ``did_not_exist_as_of`` answers only them (ADR 0036)."""
         project, role = await self.access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
-        return await self._view(principal, project, role)
+        if moment is None:
+            return await self._view(principal, project, role)
+        history = self._d.project_history
+        if history is None:
+            raise ValidationFailed(
+                "as_of is not answered for projects yet; read the present.", errors=[("/query/as_of", "not kept")]
+            )
+        past = await history.get(principal.org_id, project_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("project", moment.committed_at)
+        return await self._view(principal, past, role)
 
     async def list_projects(
         self,
@@ -303,11 +323,20 @@ class PortfolioService:
         changes: ProjectChanges,
         based_on: int | None,
         reason: str | None = None,
+        work_to: uuid.UUID | None = None,
     ) -> ProjectView:
+        """``updateProject``. A change of team hands the open work of each person who holds no role in the project
+        afterwards to ``work_to`` (the caller by default) as one handoff per person (R58.3, D146): the handoffs
+        context builds them from ``ProjectTeamChanged``, published once the project is saved."""
         project, role = await self.access.require(principal, project_id, ProjectRole.MAINTAINER, scope=Scope.WORK)
         require_person(principal, console_path=f"/projects/{project.key}/settings", command="baton project set")
+        from_team = project.team_id
+        leaving: list[uuid.UUID] = []
         if not isinstance(changes.team_id, Unset):
             await self._require_team(principal.org_id, changes.team_id)
+            if changes.team_id != from_team:
+                leaving = await self.leaving_on_move(principal.org_id, project, changes.team_id)
+        receiver = await self._move_receiver(principal, leaving, work_to) if leaving else None
         narrowed = not isinstance(changes.visibility, Unset) and changes.visibility == "team"
         if narrowed and project.visibility.value == "organization" and not (reason and len(reason.strip()) >= 10):
             raise ValidationFailed(
@@ -317,12 +346,47 @@ class PortfolioService:
             )
         stored = project.version
         events = project.change(changes, based_on=based_on)
+        handoffs = tuple((member, uuid7()) for member in leaving)
+        if len(handoffs) == 1:
+            events[0] = dataclasses.replace(events[0], payload={**events[0].payload, "handoff": str(handoffs[0][1])})
         why = await self._optional_text(principal, "reason", reason, REASON_LIMIT)
         await self._d.projects.save(project, based_on=stored)
         await self._record(principal, ChainRef.project(project.id), _with_texts(events, why), project_id=project.id)
         if events[0].payload["changed"] and {"team", "visibility"} & set(events[0].payload["changed"]):
             await self._d.bus.publish(ProjectAccessChanged(principal.org_id, project.id))
+        if handoffs and receiver is not None:
+            await self._d.bus.publish(
+                ProjectTeamChanged(principal.org_id, project.id, from_team, project.team_id, receiver, handoffs)
+            )
         return await self._view(principal, project, role)
+
+    async def leaving_on_move(self, org_id: uuid.UUID, project: Project, to_team_id: uuid.UUID) -> list[uuid.UUID]:
+        """The active members who hold a role in the project through its team now and none once it belongs to
+        ``to_team_id``: not on that team and without a grant of their own (R58.3), by member id."""
+        holders = await self.access.members_with_role(org_id, project.id, ProjectRole.VIEWER, None)
+        granted = {grant.member_id for grant in await self._d.grants.for_project(org_id, project.id)}
+        staying = set(await self._d.directory.team_members(org_id, to_team_id)) | granted
+        return sorted((member for member in holders if member not in staying), key=str)
+
+    async def _move_receiver(
+        self, principal: Principal, leaving: Sequence[uuid.UUID], work_to: uuid.UUID | None
+    ) -> uuid.UUID:
+        """Who takes the leaving people's work: an active person who stays, the caller by default."""
+        chosen = work_to if work_to is not None else principal.member_id
+        if chosen is None:
+            raise ValidationFailed(
+                "Name who takes the open work of the people who leave.", errors=[("/work_to", "required")]
+            )
+        if chosen in leaving:
+            raise ValidationFailed(
+                "Who takes the work stays in the project.", errors=[("/work_to", "leaves the project")]
+            )
+        found = (await self._d.directory.members(principal.org_id, [chosen])).get(chosen)
+        if found is None or found.former:
+            raise ValidationFailed(
+                "The open work goes to an active person.", errors=[("/work_to", "not an active person")]
+            )
+        return chosen
 
     async def archive_project(
         self, principal: Principal, project_id: uuid.UUID, reason: str | None = None
@@ -802,6 +866,20 @@ class PortfolioService:
         found = await self._d.projects.many(principal.org_id, [p for p in project_ids if p in roles])
         names = await self._d.directory.team_names(principal.org_id, {p.team_id for p in found.values()})
         return [ProjectView(p, roles[p.id], names.get(p.team_id)) for p in found.values()]
+
+    async def team_leads(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """The leads of each team, by member id: the maintainers of its projects through the team (R58.8)."""
+        leads: dict[uuid.UUID, list[uuid.UUID]] = {}
+        roles: dict[uuid.UUID, Mapping[uuid.UUID, Any]] = {}
+        for team_id in sorted(set(team_ids), key=str):
+            found: list[uuid.UUID] = []
+            for member_id in await self._d.directory.team_members(org_id, team_id):
+                if member_id not in roles:
+                    roles[member_id] = await self._d.directory.teams_of(org_id, member_id)
+                if roles[member_id].get(team_id) == "lead":
+                    found.append(member_id)
+            leads[team_id] = sorted(set(found), key=str)
+        return leads
 
     async def projects_by_id(
         self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]

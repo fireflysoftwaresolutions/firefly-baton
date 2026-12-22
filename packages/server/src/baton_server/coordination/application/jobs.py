@@ -16,7 +16,7 @@ with its ``retention.state_removed`` entry in the same unit (data-model "Retenti
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from pyfly.container import service
 from pyfly.data import Isolation, transactional
@@ -112,9 +112,8 @@ class ClaimSweeper:
         for org_id in organizations:
             with bind_transaction_settings(TransactionSettings.system(org_id, CLEAN_REQUEST_ID)):
                 try:
-                    cutoff = await self._clock.now() - ENDED_CLAIMS_KEPT
                     for _ in range(CLEANUP_BATCHES_PER_RUN):
-                        batch = await self._clean_batch(org_id, cutoff)
+                        batch = await self._clean_batch(org_id)
                         removed += batch
                         if batch < CLEANUP_BATCH:
                             break
@@ -124,6 +123,8 @@ class ClaimSweeper:
 
     @retry_transient
     @transactional(isolation=Isolation.READ_COMMITTED)
-    async def _clean_batch(self, org_id: uuid.UUID, cutoff: datetime) -> int:
-        """One batch and its journal entry, committed together."""
+    async def _clean_batch(self, org_id: uuid.UUID) -> int:
+        """One batch and its journal entry, committed together; the cutoff is the database's time in that unit (the
+        clock reads ``now()`` inside a unit of work)."""
+        cutoff = await self._clock.now() - ENDED_CLAIMS_KEPT
         return await self._claims.remove_ended(org_id, cutoff=cutoff, limit=CLEANUP_BATCH)

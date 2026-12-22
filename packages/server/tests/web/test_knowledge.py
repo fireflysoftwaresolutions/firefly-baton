@@ -11,6 +11,7 @@ from pyfly.testing import PyFlyTestClient
 from pyfly.testing.client import TestResponse
 
 from baton_protocol.ids import encode
+from baton_server.identity.application.api import TeamRoster
 from baton_server.knowledge.adapters.web.controller import LessonController
 from baton_server.knowledge.adapters.web.reports import ReportController
 from baton_server.knowledge.application.bodies import KnowledgeBodies
@@ -25,7 +26,9 @@ from baton_server.knowledge.application.handlers import (
     RecurLessonHandler,
     ReportOverviewHandler,
     ReportProjectHandler,
+    ReportProjectOverviewHandler,
     ReportStandupHandler,
+    ReportTeamHandler,
     ReportWhoHandler,
     RetireLessonHandler,
     SupersedeLessonHandler,
@@ -45,6 +48,7 @@ from packages.server.tests.unit.knowledge.test_knowledge_services import (
     BEN,
     BEN_SESSION,
     CARL,
+    TEAM,
     Harness,
     principal,
 )
@@ -209,7 +213,7 @@ async def reports() -> AsyncIterator[Web]:
         references.person(member, name)
     overrides = {
         ReportService: harness.reports,
-        PortfolioApi: PortfolioApi(harness.portfolio),
+        PortfolioApi: harness.portfolio_api,
         References: references,
     }
     beans = (
@@ -219,6 +223,8 @@ async def reports() -> AsyncIterator[Web]:
         ReportStandupHandler,
         ReportProjectHandler,
         ReportOverviewHandler,
+        ReportTeamHandler,
+        ReportProjectOverviewHandler,
     )
     async with web_client(*beans, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness)
@@ -244,6 +250,22 @@ def test_the_team_views_answer_json_and_markdown(reports: Web) -> None:
     assert answer(refused, "reportProject", 422)["errors"] == [
         {"pointer": "/query/format", "message": "json or markdown"}
     ]
+
+
+def test_the_team_view_and_the_project_overview_answer_the_contracts_shapes(reports: Web) -> None:
+    reports.harness.directory.rosters[TEAM] = TeamRoster(TEAM, "payments", ())
+    team = answer(
+        reports.client.get(f"/v1/reports/team?team={encode('team', TEAM)}", headers=bearer("ana")), "reportTeam", 200
+    )
+    assert team == {"team": {"id": encode("team", TEAM), "name": "payments"}, "rows": []}
+    project = encode("prj", reports.harness.project)
+    path = f"/v1/reports/project-overview?project={project}"
+    overview = answer(reports.client.get(path, headers=bearer("ana")), "reportProjectOverview", 200)
+    assert (overview["project"]["id"], overview["unassigned_items"], overview["live_sessions"]) == (project, 0, 0)
+    past = reports.client.get(f"{path}&as_of=3", headers=bearer("ana"))
+    assert answer(past, "reportProjectOverview", 422)["errors"][0]["pointer"] == "/query/as_of"
+    markdown = reports.client.get(f"{path}&format=markdown", headers=bearer("ana"))
+    assert markdown.body.decode().startswith("# acme/payments: overview")
 
 
 def test_the_scanned_application_binds_the_team_view_sources(monkeypatch: pytest.MonkeyPatch) -> None:

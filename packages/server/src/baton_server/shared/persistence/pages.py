@@ -124,6 +124,12 @@ def page_of[M, T](window: Window[M], item: Callable[[M], T], *, sort_property: s
     return Page(items, Cursor(sort_keys, keys["id"]).encode())
 
 
+def cursor_of(sort_keys: Sequence[Any], row_id: uuid.UUID) -> str:
+    """The cursor after a row whose sort keys are ``sort_keys`` (in the list's order) and whose id is ``row_id``: the
+    form :func:`page_of` writes and :func:`position` reads, for a page built outside ``Repository.scroll``."""
+    return Cursor(tuple(_encode(value) for value in sort_keys) if sort_keys else (None,), row_id).encode()
+
+
 def bound[M](spec: Specification[M] | None, position_: KeysetPosition | None, sort_: Sort) -> Specification[M]:
     """``spec`` narrowed to the rows at or after ``position_`` on the first sort property, so the index range starts
     at the cursor (module documentation); pyfly's keyset predicate stays the exact one."""

@@ -26,7 +26,8 @@ async def test_an_item_is_added_listed_among_the_callers_now_items_started_and_u
     version: str, application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
 ) -> None:
     # Ana is an organization admin; she may be assigned work in the project once its team names her (R54.1). Her
-    # agent adds the item unassigned (at /mcp it never assigns work itself, D169) and starting it takes it for her.
+    # agent adds the item unassigned (at /mcp it never assigns work itself, D169), takes it for her, as free work is
+    # taken (R56.1), and starts it; starting alone leaves the responsible as it is.
     async with baton.transaction("baton_app", organization.id) as connection:
         await connection.execute(
             "INSERT INTO team_members (org_id, team_id, member_id, role) VALUES ($1, $2, $3, 'member') "
@@ -40,6 +41,7 @@ async def test_an_item_is_added_listed_among_the_callers_now_items_started_and_u
         handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
         added = await client.call_tool("baton_task_add", new_task(organization, "Write the guide", bucket="now"))
         item = (added.structured_content or {})["id"]
+        taken = await client.call_tool("baton_take", {"session": handle, "unit": f"item:{item}", "for": "person"})
         started = await client.call_tool("baton_task_start", {"session": handle, "item": item, "branch": "docs/guide"})
         listed = await client.call_tool("baton_tasks", {})
         updated = await client.call_tool(
@@ -54,11 +56,36 @@ async def test_an_item_is_added_listed_among_the_callers_now_items_started_and_u
         )
     assert not added.is_error, text_of(added)
     assert text_of(added).startswith(f"Added {item} Write the guide (task, ")
+    assert not taken.is_error, text_of(taken)
     assert item in [entry["id"] for entry in (listed.structured_content or {})["items"]]
     assert not started.is_error, text_of(started)
     assert (started.structured_content or {})["state"] == "in_progress"
     assert not updated.is_error, text_of(updated)
     assert (updated.structured_content or {})["title"] == "Write the user guide"
+
+
+async def test_starting_free_work_takes_it_for_the_agents_person(
+    application: Running, organization: Organization, issue: Callable[..., Any], baton: Any
+) -> None:
+    # An agent takes free work for itself or its person (ADR 0044): starting an unassigned item is such a take.
+    async with baton.transaction("baton_app", organization.id) as connection:
+        await connection.execute(
+            "INSERT INTO team_members (org_id, team_id, member_id, role) VALUES ($1, $2, $3, 'member') "
+            "ON CONFLICT DO NOTHING",
+            organization.id,
+            organization.team_id,
+            organization.member_id,
+        )
+    token = await issue(organization)
+    async with connected(application.url, token, "2026-07-28") as client:
+        handle = ((await client.call_tool("baton_session", {})).structured_content or {})["session"]["id"]
+        added = await client.call_tool("baton_task_add", new_task(organization, "Proofread the fees chapter"))
+        item = (added.structured_content or {})["id"]
+        started = await client.call_tool("baton_task_start", {"session": handle, "item": item, "branch": "main"})
+    assert not started.is_error, text_of(started)
+    assignee = (started.structured_content or {})["assignee"]
+    assert assignee is not None
+    assert assignee["member"]["id"] == encode("mbr", organization.member_id)
 
 
 async def test_an_update_without_an_event_or_changes_is_refused(

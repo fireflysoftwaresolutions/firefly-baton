@@ -31,8 +31,22 @@ _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
 
 
 class TeamRole(StrEnum):
+    """A lead maintains the team's projects, a member contributes, a viewer only reads them (ADR 0048): a viewer is
+    never a lead, never takes team work, never receives the team's handoffs and is never a distribution candidate."""
+
     LEAD = "lead"
     MEMBER = "member"
+    VIEWER = "viewer"
+
+    @property
+    def works(self) -> bool:
+        """Whether the role does the team's work (lead or member)."""
+        return self is not TeamRole.VIEWER
+
+
+def lowers_to_viewer(before: TeamMembership | None, role: TeamRole | None) -> bool:
+    """A change that takes a lead's or member's right to work in the team's projects: to viewer (D200)."""
+    return before is not None and before.role.works and role is TeamRole.VIEWER
 
 
 def _team_name(name: str) -> str:
@@ -109,6 +123,22 @@ def require_a_lead_remains(
         raise LastLead(team.name)
 
 
+def lowering_reason(reason: str | None) -> str | None:
+    """A change to viewer says why when it moves open work (D200): None when no reason was given, else 10 to 500
+    characters (422 ``reason-required`` otherwise)."""
+    if reason is None or not reason.strip():
+        return None
+    text = " ".join(reason.split())
+    low, high = REMOVAL_REASON
+    if not low <= len(text) <= high:
+        raise ValidationFailed(
+            f"Say why the member becomes a viewer ({low} to {high} characters).",
+            errors=[("/reason", "out of range")],
+            slug=ProblemType.REASON_REQUIRED,
+        )
+    return text
+
+
 def removal_reason(reason: str | None) -> str:
     """A removal says why, in 10 to 500 characters (R59.2): 422 ``reason-required`` otherwise."""
     text = " ".join((reason or "").split())
@@ -132,7 +162,8 @@ def membership_events(
     reason: TextField | None = None,
 ) -> list[EntryDraft]:
     """``team.member_added``, ``team.role_changed`` or ``team.member_removed`` for one change (none when equal). A
-    removal names the handoff that moves the member's open work, and its reason travels as a text (D146)."""
+    removal, and a change to viewer, names the handoff that moves the member's open work, and its reason travels as
+    a text (D146, D200)."""
     if role is None:
         if before is None:
             return []
@@ -144,7 +175,10 @@ def membership_events(
         return [EntryDraft("team.member_added", "team", team_id, {"member": str(member_id), "role": role.value})]
     if before.role is role:
         return []
-    return [EntryDraft("team.role_changed", "team", team_id, {"member": str(member_id), "role": role.value})]
+    changed: dict[str, object] = {"member": str(member_id), "role": role.value}
+    if handoff_id is not None:
+        changed["handoff"] = str(handoff_id)
+    return [EntryDraft("team.role_changed", "team", team_id, changed, (reason,) if reason is not None else ())]
 
 
 def normalize_email(value: str) -> str:

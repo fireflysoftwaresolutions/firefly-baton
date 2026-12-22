@@ -8,11 +8,21 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
-from baton_server.knowledge.application.ports import Contribution, LessonQuery, Listing, SessionFacts
+from baton_server.identity.application.api import TeamRoster
+from baton_server.knowledge.application.ports import (
+    Contribution,
+    LessonQuery,
+    Listing,
+    OpenStep,
+    PersonNow,
+    SessionFacts,
+    WaitingRequest,
+)
 from baton_server.knowledge.domain.lessons import Lesson, LessonStatus
 from baton_server.shared.kernel.errors import NotFound, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
+from packages.server.tests.unit.portfolio.fakes import FakeDirectory
 
 
 class MemoryLessons:
@@ -194,3 +204,51 @@ class FakeTeamSources:
 
     async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]:
         return self.commits[:limit]
+
+
+class FakeWorkNow:
+    """What people and projects do now, as a test sets it: running steps and agents' live sessions per person,
+    claims held, a project's open steps, active runs, live sessions and waiting requests."""
+
+    def __init__(self) -> None:
+        self.now: dict[uuid.UUID, PersonNow] = {}
+        self.claims: dict[uuid.UUID, int] = {}
+        self.steps: list[OpenStep] = []
+        self.runs: list[uuid.UUID] = []
+        self.sessions = 0
+        self.takes: list[WaitingRequest] = []
+        self.approvals: list[WaitingRequest] = []
+
+    async def team_now(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonNow]:
+        return {member: self.now.get(member, PersonNow()) for member in member_ids}
+
+    async def claims_held(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]:
+        return {member: self.claims.get(member, 0) for member in member_ids}
+
+    async def open_steps(self, principal: Principal, project_id: uuid.UUID) -> Sequence[OpenStep]:
+        return [step for step in self.steps if step.project_id == project_id]
+
+    async def runs_active(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return list(self.runs)
+
+    async def live_sessions(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        return self.sessions
+
+    async def take_requests_waiting(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WaitingRequest]:
+        return list(self.takes)
+
+    async def step_approvals_waiting(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WaitingRequest]:
+        return list(self.approvals)
+
+
+class RosterDirectory(FakeDirectory):
+    """The portfolio's directory double with identity's team roster, as the team view reads it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rosters: dict[uuid.UUID, TeamRoster] = {}
+
+    async def team_roster(self, principal: Principal, team_id: uuid.UUID) -> TeamRoster:
+        if team_id not in self.rosters:
+            raise NotFound("team")
+        return self.rosters[team_id]

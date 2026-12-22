@@ -88,6 +88,11 @@ class ProjectAccess:
                 held.add(member_id)
         return frozenset(held)
 
+    async def active_projects(self, org_id: uuid.UUID) -> list[uuid.UUID]:
+        """Every project of the organization that is not archived, by id (the organization's timers)."""
+        rows = await self._projects.access_rows(org_id)
+        return sorted((row.id for row in rows if row.status is not ProjectStatus.ARCHIVED), key=str)
+
     async def team_projects(self, org_id: uuid.UUID, team_id: uuid.UUID) -> list[Project]:
         """The projects the team owns, archived ones included, by key then id."""
         owned = [row.id for row in await self._projects.access_rows(org_id) if row.team_id == team_id]

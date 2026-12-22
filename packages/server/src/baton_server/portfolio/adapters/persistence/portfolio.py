@@ -48,6 +48,7 @@ from baton_server.portfolio.application.ports import (
     NoteRepository,
     PolicyRepository,
     ProjectAccessRow,
+    ProjectHistory,
     ProjectQuery,
     ProjectRepository,
     SourceRepository,
@@ -76,6 +77,7 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import AsOfReader, Moment
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
@@ -171,13 +173,22 @@ def _project_values(project: Project) -> dict[str, Any]:
 
 
 @repository
-class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], ProjectRepository):
+class SqlProjects(Repository[ProjectModel, tuple[uuid.UUID, uuid.UUID]], ProjectRepository, ProjectHistory):
+    """Projects, and as ``ProjectHistory`` a project as of a past moment (its settings, archive fields and team,
+    from ``projects`` and its history, ADR 0036)."""
+
     async def _projects(self, org_id: uuid.UUID, rows: Sequence[ProjectModel]) -> list[Project]:
         texts = await text_fields(self._require_session(), org_id, [row.archived_reason_text_id for row in rows])
         return [_project(row, texts) for row in rows]
 
-    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Project | None:
-        row = await self._require_session().get(ProjectModel, (org_id, project_id), populate_existing=True)
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: Moment | None = None) -> Project | None:
+        """The project; as of ``moment``, the version valid then (None when it did not exist then)."""
+        if moment is not None:
+            row = await AsOfReader(self._require_session()).one(
+                ProjectModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == project_id)
+            )
+        else:
+            row = await self._require_session().get(ProjectModel, (org_id, project_id), populate_existing=True)
         return (await self._projects(org_id, [row]))[0] if row is not None else None
 
     async def get_by_key(self, org_id: uuid.UUID, key: str) -> Project | None:

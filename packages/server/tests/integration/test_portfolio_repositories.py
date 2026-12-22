@@ -38,6 +38,7 @@ from baton_server.portfolio.application.ports import (
     NoteRepository,
     PolicyRepository,
     ProjectQuery,
+    ProjectHistory,
     ProjectRepository,
     SourceRepository,
 )
@@ -46,7 +47,7 @@ from baton_server.portfolio.domain.delivery import DeliveryPolicy, document_sha2
 from baton_server.portfolio.domain.initiatives import Initiative, Workstream, WorkstreamState
 from baton_server.portfolio.domain.notes import NoteSection, SectionName
 from baton_server.portfolio.domain.policies import PolicyVersion
-from baton_server.portfolio.domain.projects import Project, Visibility
+from baton_server.portfolio.domain.projects import Project, ProjectStatus, Visibility
 from baton_server.portfolio.domain.sources import Binding, BindingOverlap, Source, SourceKind
 from baton_server.shared.kernel.attribution import Attribution, DeviceLabel, TrustLevel
 from baton_server.shared.kernel.errors import StaleVersion
@@ -54,6 +55,8 @@ from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import ProjectRole
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence import positions
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (
@@ -95,6 +98,7 @@ def project_of(org: Any, key: str, *, name: str = "Repo") -> Project:
 def test_the_context_binds_every_portfolio_port_to_its_repository(portfolio: ApplicationContext) -> None:
     ports = {
         ProjectRepository: SqlProjects,
+        ProjectHistory: SqlProjects,
         SourceRepository: SqlSources,
         BindingRepository: SqlBindings,
         GrantRepository: SqlGrants,
@@ -117,6 +121,70 @@ async def test_a_project_key_is_unique_and_the_save_checks_its_version(portfolio
         await in_unit(settings(organization), lambda: projects.save(project, based_on=1))
     found = await in_unit(settings(organization), lambda: projects.get_by_key(organization.id, project.key))
     assert found == project
+
+
+async def as_of(baton: Any, org: Any, read: Any, *, position: int | None = None) -> Any:
+    """``read`` in one ``REPEATABLE READ READ ONLY`` unit at ``position`` (the head when None)."""
+    if position is None:
+        async with baton.connect() as connection:
+            position = int(
+                await connection.fetchval(
+                    "SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", org.id
+                )
+            )
+
+    async def snapshot() -> Any:
+        async with unit_session() as session:
+            moment = await positions.resolve(session, org.id, position)
+        return await read(moment)
+
+    return await in_unit(settings(org), snapshot, snapshot=True)
+
+
+async def test_a_project_reads_as_of_a_position_with_its_settings_team_and_archive_then(
+    baton: Any, portfolio: Any, organization: Any
+) -> None:
+    project = project_of(organization, f"{organization.slug}/survey", name="Field survey")
+    await in_unit(settings(organization), lambda: projects.add(project))
+    created = await as_of(baton, organization, lambda moment: projects.get(organization.id, project.id, moment=moment))
+    async with baton.connect() as connection:
+        then = int(
+            await connection.fetchval(
+                "SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", organization.id
+            )
+        )
+
+    async def archive() -> None:
+        reason = await stored(organization, "reason", "The survey closed in November")
+        project.name, project.time_zone, project.open_to_take_default = "Field survey 2026", "Europe/Madrid", True
+        project.status, project.archived_at, project.archived_from_status = ProjectStatus.ARCHIVED, T0, ProjectStatus.ACTIVE
+        project.archived_reason = reason
+        project.archived_by = Attribution(organization.id, TrustLevel.CONSOLE, member_id=organization.member_id)
+        project.version = 2
+        await projects.save(project, based_on=1)
+
+    await in_unit(settings(organization), archive)
+    past = await as_of(
+        baton, organization, lambda moment: projects.get(organization.id, project.id, moment=moment), position=then
+    )
+    now = await as_of(baton, organization, lambda moment: projects.get(organization.id, project.id, moment=moment))
+    before = await as_of(
+        baton,
+        organization,
+        lambda moment: projects.get(organization.id, project.id, moment=moment),
+        position=then - 1,
+    )
+    assert past == created
+    assert past is not None
+    assert (past.name, past.status, past.time_zone, past.archived_reason, past.version) == (
+        "Field survey",
+        ProjectStatus.ACTIVE,
+        None,
+        None,
+        1,
+    )
+    assert now == project  # the archive's fields, its reason and who archived it
+    assert before is None  # it did not exist one position earlier
 
 
 async def test_projects_list_only_visible_ones_by_key_matching_text_and_tag(portfolio: Any, organization: Any) -> None:

@@ -227,6 +227,9 @@ class PlanService:
         now = await self._d.clock.now()
         stored_body = await self._text(principal, "body", body, BODY_LIMIT)
         why = await self._text(principal, "reason", reason, REASON_LIMIT) if reason else None
+        project = (
+            (await self._d.portfolio.projects(principal.org_id, [project_id])).get(project_id) if project_id else None
+        )
         plan, revision, events = Plan.create(
             id=uuid7(),
             org_id=principal.org_id,
@@ -241,6 +244,7 @@ class PlanService:
             now=now,
             path_hint=path_hint,
             imported=imported,
+            open_to_take=project.open_to_take_default if project is not None else False,
         )
         revision = dataclasses.replace(revision, attribution=principal.attribution())
         await self._d.plans.add(plan, revision)

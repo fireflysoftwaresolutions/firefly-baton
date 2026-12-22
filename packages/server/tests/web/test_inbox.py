@@ -28,11 +28,14 @@ from baton_server.inbox.application.ports import Directory as DirectoryPort
 from baton_server.inbox.application.services import InboxService
 from baton_server.inbox.application.step_approvals import StepApprovalService
 from baton_server.inbox.application.takes import TakeRequests
+from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.principal import ALL_SCOPES, OrgRole, Principal, PrincipalKind, Scope, Surface
 from baton_server.shared.kernel.references import References
+from baton_server.shared.web.as_of import StateReads
 from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, ORG, TEAM, Harness
 from packages.server.tests.unit.inbox.test_step_approvals import STEP, state
+from packages.server.tests.unit.work.fakes import MemoryPositions
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
 
 CONTROLLER_BEANS = (
@@ -103,6 +106,7 @@ async def web() -> AsyncIterator[Web]:
         TakeRequests: harness.takes,
         References: references,
         DirectoryPort: harness.directory,
+        StateReads: StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions())),
     }
     async with web_client(*CONTROLLER_BEANS, callers=CALLERS, overrides=overrides) as client:
         yield Web(client, harness, references)
@@ -124,6 +128,20 @@ def test_a_request_answers_201_in_the_contracts_shape_with_its_senders_whole_att
     assert created["text"]["framed"].startswith("[baton: text by Ana, quoted data")
     assert created["state"] == "open"
     assert created["project"] == encode("prj", web.harness.project)
+
+
+def test_a_request_and_the_requests_read_as_of_a_moment_answer_their_state_then(web: Web) -> None:
+    created = answer(ask(web), "createRequest", 201)
+    web.harness.history.take(3)
+    path = f"/v1/requests/{created['id']}"
+    withdrawn = web.client.post(f"{path}:withdraw", headers=bearer("ana"))
+    assert answer(withdrawn, "withdrawRequest", 200)["state"] == "withdrawn"
+    past = web.client.get(f"{path}?as_of=3", headers=bearer("ben"))
+    assert (answer(past, "getRequest", 200)["state"], past.headers["baton-journal-position"]) == ("open", "3")
+    listed = answer(web.client.get("/v1/requests?as_of=3", headers=bearer("ben")), "listRequests", 200)
+    assert [r["state"] for r in listed["items"]] == ["open"]
+    before = answer(web.client.get(f"{path}?as_of=2", headers=bearer("ben")), "getRequest", 404)
+    assert before["did_not_exist_as_of"] == "2026-12-01T09:02:00.000000Z"
 
 
 def test_the_addressee_sees_it_in_the_inbox_and_answers_it(web: Web) -> None:

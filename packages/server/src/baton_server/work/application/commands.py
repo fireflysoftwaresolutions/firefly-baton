@@ -13,6 +13,7 @@ from typing import Any
 
 from pyfly.cqrs import Command, Query
 
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.assignments import AssigneeSpec, RoleChange
 from baton_server.work.application.board import BoardFilters, BoardMove
@@ -318,7 +319,7 @@ class GetPlanWork(Query[Body]):
     limit: int | None = None
     cursor: str | None = None
     markdown: bool = False
-    moment: Any = None
+    moment: AsOf | None = None
     """The journal's ``AsOf`` of an ``as_of`` read; None reads the present."""
 
 
@@ -352,7 +353,7 @@ class GetBoard(Query[Body]):
 
     principal: Principal
     filters: BoardFilters
-    moment: Any = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -363,7 +364,7 @@ class ListBoardCards(Query[Body]):
     state: str
     limit: int | None = None
     cursor: str | None = None
-    moment: Any = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -392,7 +393,7 @@ class PreviewDistribution(Query[Body]):
     ref: str
     by: tuple[str, ...]
     reassign_not_started: bool = False
-    moment: Any = None
+    moment: AsOf | None = None
 
 
 @dataclass(frozen=True)
@@ -408,3 +409,5 @@ class ApplyDistribution(Command[Body]):
     reason: str
     confirmed_tool: bool = False
     session_is_own_chat: bool = False
+    basis_position: int | None = None
+    """The journal position the preview read (``basis.position``): a 412 names each difference against it."""

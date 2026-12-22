@@ -18,7 +18,13 @@ from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import Forbidden, Unauthorized, ValidationFailed
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole
-from packages.server.tests.unit.identity.fakes import ConsoleSessions, Members, MemoryIdentity, Organizations
+from packages.server.tests.unit.identity.fakes import (
+    ConsoleSessions,
+    Members,
+    MemoryIdentity,
+    Organizations,
+    PendingSignIns,
+)
 from packages.server.tests.unit.journal.fakes import MemoryJournal
 from packages.server.tests.unit.shared.clock import START, FixedClock
 
@@ -116,6 +122,7 @@ class World:
         self.state.organizations[ORG] = organization
         self.provider = Provider()
         self.attempts = Attempts()
+        self.pending = PendingSignIns(self.state, self.clock)
         self.invitations = Invitations()
         self.teams = Teams()
         store = MemoryJournal()
@@ -125,6 +132,7 @@ class World:
         self.service = ConsoleLoginService(
             self.provider,
             self.attempts,
+            self.pending,
             Organizations(self.state),
             Members(self.state),
             cast("InvitationRepository", self.invitations),  # the sign-in's reads and the acceptance only

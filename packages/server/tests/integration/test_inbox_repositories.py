@@ -23,6 +23,7 @@ from baton_server.inbox.application.ports import (
     InboxRepository,
     MentionRepository,
     MentionTarget,
+    RequestHistory,
     RequestQuery,
     RequestRepository,
 )
@@ -44,6 +45,8 @@ from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence import positions
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 REPOSITORIES = (SqlRequests, SqlInbox, SqlMentions)
@@ -105,7 +108,12 @@ def request_of(org: Any, number: int, sender: Attribution, to: Addressee, text: 
 
 
 def test_the_context_binds_every_inbox_port_to_its_repository(inbox_context: ApplicationContext) -> None:
-    ports = {RequestRepository: SqlRequests, InboxRepository: SqlInbox, MentionRepository: SqlMentions}
+    ports = {
+        RequestRepository: SqlRequests,
+        RequestHistory: SqlRequests,
+        InboxRepository: SqlInbox,
+        MentionRepository: SqlMentions,
+    }
     assert {port: type(inbox_context.get_bean(port)) for port in ports} == ports
 
 
@@ -295,6 +303,14 @@ async def test_take_requests_keep_who_they_are_for_their_decider_and_who_was_pas
     )
     every = await run(organization, lambda: requests.open_takes_in_project(organization.id, project))
     assert (numbers(mine), numbers(agents), numbers(every)) == ([1], [2], [1, 2])
+    member = organization.member_id
+    in_project = await run(organization, lambda: requests.open_takes_by(organization.id, member, [project]))
+    anywhere = await run(organization, lambda: requests.open_takes_by(organization.id, member, None))
+    nowhere = await run(organization, lambda: requests.open_takes_by(organization.id, member, []))
+    of_bea = await run(organization, lambda: requests.open_takes_by(organization.id, bea, None))
+    assert numbers(in_project) == [1, 2]  # the person's own and their agent's, the declined one left out
+    assert numbers(anywhere) == [1, 2, 3]
+    assert (nowhere, of_bea) == ([], [])
 
 
 async def test_two_concurrent_take_requests_of_one_requester_and_unit_store_one_and_refuse_the_other(
@@ -472,3 +488,79 @@ async def test_a_sources_mentions_are_replaced_as_of_its_latest_text(
     after = await run(organization, lambda: mentions.for_sources(organization.id, "comment", [source]))
     assert after == {source: [MentionTarget(member_id=bea)]}
     assert await run(organization, lambda: mentions.for_sources(organization.id, "item", [source])) == {}
+
+
+async def position_now(baton: Any, org: Any) -> int:
+    async with baton.connect() as connection:
+        return int(
+            await connection.fetchval("SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", org.id)
+        )
+
+
+async def as_of(org: Any, position: int, read: Any) -> Any:
+    """``read`` in one ``REPEATABLE READ READ ONLY`` unit at ``position``, as an ``as_of`` request runs it."""
+
+    async def snapshot() -> Any:
+        async with unit_session() as session:
+            moment = await positions.resolve(session, org.id, position)
+        return await read(moment)
+
+    return await in_unit(settings(org), snapshot, snapshot=True)
+
+
+async def test_requests_read_as_of_a_position_as_they_stood_then_in_the_lists_order(
+    baton: Any, inbox_context: Any, organization: Any
+) -> None:
+    bea = await second_member(baton, organization)
+    ana = Attribution(organization.id, TrustLevel.CONSOLE, member_id=organization.member_id)
+    step = "step:stp_01jfxyz0000000000000000002"
+
+    async def send() -> list[Request]:
+        text = await stored(organization, "request", "Can you check the survey's sample?")
+        made = [
+            request_of(organization, number, ana, Addressee(member_id=bea), text, subject_ref=step)
+            for number in (1, 2, 3)
+        ]
+        for request in made:
+            await requests.add(request)
+        return made
+
+    made = await run(organization, send)
+    then = await position_now(baton, organization)
+
+    async def answer() -> None:
+        answered = await requests.get(organization.id, made[1].id)
+        assert answered is not None
+        answered.state, answered.answered_at, answered.version = RequestState.WITHDRAWN, T0, 2
+        await requests.save(answered, based_on=1)
+        await requests.add(request_of(organization, 4, ana, Addressee(member_id=bea), made[0].text, subject_ref=step))
+
+    await run(organization, answer)
+    sent_open = RequestQuery(organization.member_id, Direction.SENT, state=RequestState.OPEN)
+
+    def numbers(found: Any) -> list[int]:
+        return [request.id.int & 0xFF for request in found]
+
+    async def read(moment: Any) -> tuple[Any, ...]:
+        return (
+            await requests.get(organization.id, made[1].id, moment=moment),
+            await requests.get(organization.id, uuid.UUID(int=4, version=4), moment=moment),
+            await requests.list(organization.id, sent_open, PageRequest(limit=2), moment=moment),
+            await requests.open_about(organization.id, step, moment=moment),
+        )
+
+    second, fourth, page, about = await as_of(organization, then, read)
+    assert second is not None
+    assert (second.state, second.version) == (RequestState.OPEN, 1)
+    assert fourth is None  # sent after the moment
+    assert numbers(page.items) == [3, 2]  # newest first, as the current list
+    assert numbers(about) == [1, 2, 3]  # oldest first
+    rest = await as_of(
+        organization,
+        then,
+        lambda moment: requests.list(organization.id, sent_open, PageRequest.of(2, page.next_cursor), moment=moment),
+    )
+    assert (numbers(rest.items), rest.next_cursor) == ([1], None)
+    _, _, now, about_now = await as_of(organization, await position_now(baton, organization), read)
+    assert numbers(now.items) == [4, 3]
+    assert numbers(about_now) == [1, 3, 4]

@@ -17,7 +17,7 @@ from typing import Any
 from pyfly.container import service
 
 from baton_protocol.ids import encode
-from baton_server.coordination.application.claims import CheckResult, ClaimResult, LostToken
+from baton_server.coordination.application.claims import VIEWER_REFUSAL, CheckResult, ClaimResult, LostToken
 from baton_server.coordination.application.ports import ClaimHistory, ClaimReader, Items, Projects
 from baton_server.coordination.application.visibility import readable, readable_projects
 from baton_server.coordination.domain.claims import Claim, ClaimEnforcement, ClaimState, LeaseClass, ResourceKind
@@ -416,13 +416,17 @@ class ClaimViews:
             else:
                 results.append(PathResultView(answer.path, status, conflicts, token))
         lost = tuple(self._lost(item, views, result.checked_at) for item in result.lost)
-        if enforced_conflict and result.enforcement is Enforcement.ENFORCE:
+        refused = result.viewer_refused
+        if (enforced_conflict or refused) and result.enforcement is Enforcement.ENFORCE:
             decision = "deny"
-        elif conflicting or lost:
+        elif conflicting or lost or refused:
             decision = "warn"
         else:
             decision = "allow"
-        return CheckView(tuple(results), lost, decision, result.enforcement.value, self._check_text(results, lost))
+        text = self._check_text(results, lost)
+        if refused:
+            text = _cut(f"baton: {VIEWER_REFUSAL} {text}", CHECK_TEXT_LIMIT)
+        return CheckView(tuple(results), lost, decision, result.enforcement.value, text)
 
     @staticmethod
     def _lost(item: LostToken, views: Mapping[uuid.UUID, ClaimView], now: dt.datetime | None) -> LostView:

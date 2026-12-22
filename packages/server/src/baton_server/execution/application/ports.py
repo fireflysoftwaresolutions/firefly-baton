@@ -108,6 +108,16 @@ class PlanRuns(Protocol):
         ...
 
 
+class ItemRuns(Protocol):
+    """The latest run of each of several work items, in one read (a board page's ``BoardCard.steps``)."""
+
+    async def latest_runs_of_items(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ProgressRun]:
+        """Each item's latest run, by start time then id, with its steps; items without a run are absent."""
+        ...
+
+
 class MemberSessions(Protocol):
     """The live sessions of several members in one read (the team view, R31.6)."""
 
@@ -174,6 +184,14 @@ class RunRepository(Protocol):
         states: tuple[str, ...] | None = None,
         owner_member_id: uuid.UUID | None = None,
     ) -> Page[ProgressRun]: ...
+
+    async def with_open_steps_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[ProgressRun]:
+        """The running and blocked runs, in the projects (every project when None, none for an empty collection),
+        with a pending, running, blocked or unverified step whose assignee is the member or one of their agents,
+        with their steps, by id: what a removal's step handover reads (D190)."""
+        ...
 
     async def calibration(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
@@ -339,7 +357,14 @@ class IdentityGateway(Protocol):
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        """The agents working for a member, live sessions or not (the team view's running steps, R31.6)."""
+        """The agents working for a member, live sessions or not."""
+        ...
+
+    async def agents_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[uuid.UUID]]:
+        """The agents working for each member, live sessions or not, in one read (the team view's running steps,
+        R31.6); members with none are absent."""
         ...
 
     async def service_account_names(

@@ -13,10 +13,12 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from baton_server.identity.application.api import TeamRoster
 from baton_server.knowledge.domain.lessons import Lesson, LessonStatus, ScopeKind
+from baton_server.shared.kernel.assignment import Holder
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -95,6 +97,23 @@ class MemberSummary(Protocol):
     def former(self) -> bool: ...
 
 
+class AwayFacts(Protocol):
+    @property
+    def away(self) -> bool: ...
+
+
+class PersonFacts(Protocol):
+    """Identity's ``WorkFacts``: whether a person is away today."""
+
+    @property
+    def availability(self) -> AwayFacts: ...
+
+
+class OrganizationFacts(Protocol):
+    @property
+    def time_zone(self) -> str | None: ...
+
+
 class Directory(Protocol):
     """The identity context's read side (``IdentityApi``)."""
 
@@ -102,6 +121,17 @@ class Directory(Protocol):
         self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
     ) -> Mapping[uuid.UUID, MemberSummary]: ...
     async def team_members(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def team_roster(self, principal: Principal, team_id: uuid.UUID) -> TeamRoster:
+        """The team's people in name order with role, capacity, agents and what this reader may see (D152)."""
+        ...
+
+    async def organization(self, org_id: uuid.UUID) -> OrganizationFacts:
+        """The organization, for its time zone."""
+        ...
+
+    async def work_facts(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonFacts]:
+        """Capacity, capabilities and whether each active person is away today (routing, not reader-filtered)."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,3 +224,59 @@ class TeamViewSources(Protocol):
         ...
 
     async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]: ...
+
+
+# -- the team view and the project overview (R31.6, R31.7, R58.9) --------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PersonNow:
+    """One person's running steps (theirs and their agents') and each agent's live sessions as ``SessionRef``
+    bodies; agents without a live session are absent."""
+
+    steps_running: tuple[uuid.UUID, ...] = ()
+    sessions_by_agent: Mapping[uuid.UUID, Sequence[Mapping[str, Any]]] = field(
+        default_factory=dict[uuid.UUID, Sequence[Mapping[str, Any]]]
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenStep:
+    """An open step (pending, running, blocked, unverified) of a running or blocked run, with its roles."""
+
+    step_id: uuid.UUID
+    run_id: uuid.UUID
+    number: int
+    name: str
+    state: str
+    responsible: Holder | None
+    accountable: uuid.UUID | None
+    consulted: frozenset[Holder]
+    informed: frozenset[Holder]
+    project_id: uuid.UUID | None
+    plan_id: uuid.UUID | None
+    kind_of_work: str | None
+    estimate_minutes: int | None
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingRequest:
+    id: uuid.UUID
+    created_at: dt.datetime
+
+
+class WorkNowSources(Protocol):
+    """What people and projects are doing now, from the contexts that hold it: execution's running steps, live
+    sessions and runs, coordination's claims and the inbox's waiting requests."""
+
+    async def team_now(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonNow]: ...
+    async def claims_held(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]: ...
+    async def open_steps(self, principal: Principal, project_id: uuid.UUID) -> Sequence[OpenStep]:
+        """The open steps of the project's running and blocked runs the reader may see, by run then number."""
+        ...
+
+    async def runs_active(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]: ...
+    async def live_sessions(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int: ...
+    async def take_requests_waiting(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WaitingRequest]: ...
+    async def step_approvals_waiting(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WaitingRequest]: ...

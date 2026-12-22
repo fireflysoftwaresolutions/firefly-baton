@@ -512,12 +512,12 @@ BUILT = [
     *journal_page(
         "journal by position: a reader of 60 projects and their own entries",
         lambda values: EntryQuery(readable_projects=frozenset(values["projects"]), readable_member=values["member_id"]),
-        frozenset({"project_id_recorded_at", "member_id_recorded_at", "recorded_at_idx"}),
+        frozenset({"project_id_recorded_at", "member_id_recorded_at", "journal_entries_time_ix"}),
     ),
     *journal_page(
         "journal by position: the whole organization's newest page",
         lambda values: EntryQuery(),
-        frozenset({"recorded_at_idx", "pkey", "project_id_recorded_at", "type_recorded_at"}),
+        frozenset({"journal_entries_time_ix"}),
     ),
 ]
 

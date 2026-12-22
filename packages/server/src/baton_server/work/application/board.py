@@ -21,6 +21,7 @@ from pyfly.container import component, service
 
 from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.assignment import UNCHANGED, Channel, Unchanged, Via, channel_of, may_work_on
 from baton_server.shared.kernel.clock import DatabaseClock
@@ -37,6 +38,7 @@ from baton_server.work.application.assignments import AssigneeSpec, ItemAssignme
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.ports import (
     BoardLimitRepository,
+    BoardLocks,
     BoardRow,
     BoardScopeKind,
     Directory,
@@ -159,6 +161,8 @@ class BoardView:
     moves: dict[uuid.UUID, list[ItemEvent]] = field(default_factory=dict[uuid.UUID, list[ItemEvent]])
     limits_version: int | None = None
     """The board's ``BoardLimits.version``; None without limits, or for an initiative's board and "mine"."""
+    visible_projects: frozenset[uuid.UUID] = frozenset()
+    """The projects the reader may see: a card's marks count only results there."""
 
     @property
     def read_only(self) -> bool:
@@ -200,6 +204,7 @@ class BoardDeps:
     clock: DatabaseClock
     limits: BoardLimitRepository | None = None
     load: WorkLoad | None = None
+    locks: BoardLocks | None = None
 
 
 @service
@@ -251,12 +256,15 @@ class BoardService:
             raise ValidationFailed("My work is a member's.", errors=[("/query/mine", "no member")])
         return BoardScope(BoardKind.MINE, principal.member_id, "My work")
 
-    async def _queries(self, principal: Principal, filters: BoardFilters, scope: BoardScope) -> list[ItemQuery]:
-        """The queries whose rows make the board: one, or a team's three (its projects, its own work, its members')."""
+    async def _queries(
+        self, principal: Principal, filters: BoardFilters, scope: BoardScope, moment: AsOf | None = None
+    ) -> list[ItemQuery]:
+        """The queries whose rows make the board: one, or a team's three (its projects, its own work, its members');
+        a board as of a moment counts its windows (overdue, due within, done since) from that moment."""
         roles = await self._d.portfolio.roles(principal)
         initiatives = await self._d.portfolio.initiatives(principal)
         org_id = principal.org_id
-        now = await self._d.clock.now()
+        now = moment.committed_at if moment is not None else await self._d.clock.now()
         plan_id = None
         if filters.plan is not None:
             plan_id = (await self._d.plans.resolve_plan(org_id, filters.plan)).id
@@ -321,28 +329,49 @@ class BoardService:
                 scoped.append(_replace(base, assignee_member_id=member))
         return [_replace(query, label_id=label) for query in scoped for label in label_ids]
 
-    async def _rows(self, principal: Principal, queries: Sequence[ItemQuery]) -> list[BoardRow]:
+    async def _rows(
+        self, principal: Principal, queries: Sequence[ItemQuery], moment: AsOf | None = None
+    ) -> list[BoardRow]:
         found: dict[uuid.UUID, BoardRow] = {}
         for query in queries:
-            for row in await self._d.items.board_rows(principal.org_id, query, limit=BOARD_ROWS):
+            rows = (
+                await self._d.items.board_rows(principal.org_id, query, limit=BOARD_ROWS)
+                if moment is None
+                else await self._d.work.history().board_rows(principal.org_id, query, limit=BOARD_ROWS, moment=moment)
+            )
+            for row in rows:
                 found.setdefault(row.id, row)
         return sorted(found.values(), key=lambda row: (row.rank, row.id))
 
-    async def _limits(self, principal: Principal, scope: BoardScope) -> dict[ItemState, WipLimit]:
+    async def _limits(
+        self, principal: Principal, scope: BoardScope, moment: AsOf | None = None
+    ) -> dict[ItemState, WipLimit]:
         if scope.limits_scope is None or self._d.limits is None:
             return {}
         kind, scope_id = scope.limits_scope
-        return {limit.state: limit for limit in await self._d.limits.limits(principal.org_id, kind, scope_id)}
+        found = (
+            await self._d.limits.limits(principal.org_id, kind, scope_id)
+            if moment is None
+            else await self._d.work.history().board_limits(principal.org_id, kind, scope_id, moment=moment)
+        )
+        return {limit.state: limit for limit in found}
+
+    async def _past(self, principal: Principal, filters: BoardFilters, moment: AsOf | None) -> BoardScope:
+        """The board's scope, read-only (``as_of``) for a past moment: who may read it is decided at the present."""
+        scope = await self._scope(principal, filters)
+        return dataclasses.replace(scope, read_only_reason="as_of") if moment is not None else scope
 
     # -- getBoard and listBoardCards -----------------------------------------------------------------------------
 
-    async def board(self, principal: Principal, filters: BoardFilters) -> BoardView:
+    async def board(self, principal: Principal, filters: BoardFilters, *, moment: AsOf | None = None) -> BoardView:
+        """``getBoard``, now or as of ``moment``: a past board shows the cards, their columns, ranks and roles and the
+        limits as they were then, read-only, with the lanes' load as it is now."""
         if not 1 <= filters.per_cell <= PER_CELL_LIMIT or not 1 <= filters.done_days <= 90:
             raise ValidationFailed("per_cell is 1 to 100 and done_days 1 to 90.", errors=[("/query/per_cell", "range")])
         by = parse_enum(LaneBy, filters.by, "/query/by")
-        scope = await self._scope(principal, filters)
-        rows = await self._rows(principal, await self._queries(principal, filters, scope))
-        limits = await self._limits(principal, scope)
+        scope = await self._past(principal, filters, moment)
+        rows = await self._rows(principal, await self._queries(principal, filters, scope, moment), moment)
+        limits = await self._limits(principal, scope, moment)
         columns = [
             s
             for s in COLUMNS
@@ -353,7 +382,7 @@ class BoardService:
         shown_ids = {
             card.id for lane in lanes for cell in lane.cells.values() for card in cell.cards[: filters.per_cell]
         }
-        views = await self._views(principal, shown_ids)
+        views = await self._views(principal, shown_ids, moment)
         lane_views = await self._lane_views(principal, lanes, by, views, filters.per_cell, limits)
         counts = {state: sum(1 for card in placed if card.state is state) for state in columns}
         column_views = [
@@ -367,7 +396,9 @@ class BoardService:
         ]
         moves = {} if scope.read_only_reason is not None else await self._moves(principal, views)
         version = max((limit.version for limit in limits.values()), default=None)
-        return BoardView(scope, by, column_views, lane_views, await self._d.clock.now(), moves, version)
+        visible = await self._d.portfolio.visible_projects(principal)
+        at = moment.committed_at if moment is not None else await self._d.clock.now()
+        return BoardView(scope, by, column_views, lane_views, at, moves, version, visible)
 
     async def cards(
         self,
@@ -378,12 +409,14 @@ class BoardService:
         state: str,
         limit: int | None,
         cursor: str | None,
+        moment: AsOf | None = None,
     ) -> tuple[BoardView, list[ItemView], str | None]:
-        """``listBoardCards``: one cell's next cards in rank order, with the same filters (cursor: the last card)."""
+        """``listBoardCards``: one cell's next cards in rank order, with the same filters (cursor: the last card),
+        now or as of ``moment``."""
         by = parse_enum(LaneBy, filters.by, "/query/by")
         column = parse_enum(ItemState, state, "/query/state")
-        scope = await self._scope(principal, filters)
-        rows = await self._rows(principal, await self._queries(principal, filters, scope))
+        scope = await self._past(principal, filters, moment)
+        rows = await self._rows(principal, await self._queries(principal, filters, scope, moment), moment)
         placed = [card for card in (_placed(row) for row in rows) if card.state is column]
         key = lane_of(lane)
         if by is LaneBy.PLAN and key.startswith("P-"):
@@ -396,19 +429,27 @@ class BoardService:
             start = ids.index(cursor) + 1 if cursor in ids else len(cell)
         size = min(limit or PER_CELL, PER_CELL_LIMIT)
         page = cell[start : start + size]
-        views = await self._views(principal, {card.id for card in page})
+        views = await self._views(principal, {card.id for card in page}, moment)
         ordered = [views[card.id] for card in page if card.id in views]
         next_cursor = str(page[-1].id) if start + size < len(cell) and page else None
         moves = {} if scope.read_only_reason is not None else await self._moves(principal, views)
-        board = BoardView(scope, by, [], [], await self._d.clock.now(), moves)
+        visible = await self._d.portfolio.visible_projects(principal)
+        at = moment.committed_at if moment is not None else await self._d.clock.now()
+        board = BoardView(scope, by, [], [], at, moves, visible_projects=visible)
         return board, ordered, next_cursor
 
-    async def _views(self, principal: Principal, ids: set[uuid.UUID]) -> dict[uuid.UUID, ItemView]:
+    async def _views(
+        self, principal: Principal, ids: set[uuid.UUID], moment: AsOf | None = None
+    ) -> dict[uuid.UUID, ItemView]:
         if not ids:
             return {}
-        found = await self._d.items.many(principal.org_id, ids)
+        found = (
+            await self._d.items.many(principal.org_id, ids)
+            if moment is None
+            else await self._d.work.history().many(principal.org_id, ids, moment=moment)
+        )
         roles = dict(await self._d.portfolio.roles(principal))
-        views = await self._d.work.views(principal, list(found.values()), roles)
+        views = await self._d.work.views(principal, list(found.values()), roles, moment=moment)
         return {view.item.id: view for view in views}
 
     async def _lane_views(
@@ -612,6 +653,10 @@ class BoardService:
         count = sum(1 for row in rows if row.state is target and row.id != item.id)
         return wip_after_move(limits[target].limit, count)
 
+    async def visible(self, principal: Principal) -> frozenset[uuid.UUID]:
+        """The projects the reader may see (a card's marks count only results there)."""
+        return await self._d.portfolio.visible_projects(principal)
+
     async def moves_of(self, principal: Principal, view: ItemView) -> list[ItemEvent]:
         return (await self._moves(principal, {view.item.id: view})).get(view.item.id, [])
 
@@ -663,6 +708,8 @@ class BoardService:
         states = [limit.state for limit in limits]
         if len(set(states)) != len(states) or ItemState.CANCELED in states:
             raise ValidationFailed("One limit per column, never canceled.", errors=[("/columns", "unique states")])
+        if self._d.locks is not None:
+            await self._d.locks.lock(org_id, kind, scope_id)  # the version checked below stays the one replaced
         current = await self._d.limits.limits(org_id, kind, scope_id)
         version = max((limit.version for limit in current), default=0)
         if based_on is not None and current and based_on != version:

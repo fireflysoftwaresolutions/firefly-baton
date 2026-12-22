@@ -41,10 +41,19 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from baton_server.shared.persistence.locks import lock_board
+from baton_server.shared.persistence.positions import AsOfReader, Moment
 from baton_server.work.adapters.persistence.models import BoardWipLimitModel, WorkItemModel
-from baton_server.work.application.ports import BoardLimitRepository, BoardScopeKind, LoadCount, WipLimit, WorkLoad
+from baton_server.work.application.ports import (
+    BoardLimitRepository,
+    BoardLocks,
+    BoardScopeKind,
+    LoadCount,
+    WipLimit,
+    WorkLoad,
+)
 from baton_server.work.domain.items import ItemState
 
 OPEN_STATES = ("backlog", "ready", "in_progress", "blocked", "in_review")
@@ -331,17 +340,42 @@ _SCOPE_COLUMN = {
 }
 
 
+def _wip_limits(rows: Sequence[BoardWipLimitModel]) -> list[WipLimit]:
+    found = [WipLimit(ItemState(row.state), row.column_limit, row.lane_limit, row.version) for row in rows]
+    return sorted(found, key=lambda limit: _STATE_ORDER[limit.state.value])
+
+
+async def limits_as_of(
+    session: AsyncSession, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, moment: Moment
+) -> list[WipLimit]:
+    """A board's limits as of ``moment`` (``board_wip_limits`` and its history), in state order, each with the
+    board's version it was written at."""
+    scope = _SCOPE_COLUMN[scope_kind].key
+    rows = await AsOfReader(session).models(
+        BoardWipLimitModel, moment, lambda t: and_(t.c.org_id == org_id, t.c[scope] == scope_id)
+    )
+    return _wip_limits(rows)
+
+
 @repository
-class SqlBoardLimits(Repository[BoardWipLimitModel, tuple[uuid.UUID, uuid.UUID, str]], BoardLimitRepository):
+class SqlBoardLimits(
+    Repository[BoardWipLimitModel, tuple[uuid.UUID, uuid.UUID, str]], BoardLimitRepository, BoardLocks
+):
     """``board_wip_limits`` (R57.6, D140): a board's limits per column, replaced as a whole by ``putBoardLimits``;
-    a board's version is its rows' highest."""
+    a board's version is its rows' highest. Also ``BoardLocks``: the board's limits lock, which ``replace`` takes
+    too."""
+
+    async def lock(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> None:
+        """The board's limits lock for the rest of the unit (``lock_board``, keyed by the organization and the
+        scope's id, which no two kinds of board share): a write that takes it before it reads the limits checks and
+        replaces the same version, and a second write waits for the first to commit."""
+        await lock_board(self._require_session(), org_id, scope_id)
 
     async def limits(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> Sequence[WipLimit]:
         rows = await self._require_session().scalars(
             select(BoardWipLimitModel).where(BoardWipLimitModel.org_id == org_id, _SCOPE_COLUMN[scope_kind] == scope_id)
         )
-        found = [WipLimit(ItemState(row.state), row.column_limit, row.lane_limit, row.version) for row in rows]
-        return sorted(found, key=lambda limit: _STATE_ORDER[limit.state.value])
+        return _wip_limits(list(rows))
 
     async def replace(
         self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, limits: Sequence[WipLimit]

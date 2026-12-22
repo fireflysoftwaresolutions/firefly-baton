@@ -60,7 +60,7 @@ from baton_server.shared.kernel.errors import Forbidden, NotFound, ValidationFai
 from baton_server.shared.kernel.events import ChainRef, EntryDraft
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.pagination import Page, PageRequest
-from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
 
 NOTICES_PER_ANSWER = 10
 TOKEN_KIND_SESSION = "session"  # noqa: S105 (a token kind, not a secret)
@@ -197,6 +197,11 @@ class SessionService(ConsoleSessionStarter):
                 principal.org_id, principal.device_id, request.host_kind, request.host_session_id
             )
             if existing is not None and existing.member_id == principal.member_id:
+                if request.project_id is not None and existing.project_id != request.project_id:
+                    raise ValidationFailed(
+                        "This host session is live in another project; end it or start another host session there.",
+                        errors=[("/project", "the live host session works in another project")],
+                    )
                 return await self._resume(principal, existing, request, project, now)
         agent, _ = await self._identity.resolve_agent(principal, host_kind=request.host_kind, label=request.agent_label)
         connector = principal.surface in (Surface.CLAUDE_CONNECTORS, Surface.CHATGPT_APP)
@@ -392,6 +397,12 @@ class SessionService(ConsoleSessionStarter):
         return session.id
 
     # -- the caller's own session and visibility --------------------------------------------------------------------
+
+    async def refuse_viewer(self, principal: Principal, project_id: uuid.UUID | None, what: str) -> None:
+        """A viewer of the project, and their agents, read it only (D200, D206): their session starts no lanes and
+        no runs there (403)."""
+        if project_id is not None and await self._projects.role_of(principal, project_id) is ProjectRole.VIEWER:
+            raise Forbidden(f"You view this project, so you cannot {what} in it.")
 
     async def own(self, principal: Principal, session_id: uuid.UUID) -> Session:
         """C-BE-12: a handle belongs to the caller: the session token's own session, a session of the device
@@ -712,6 +723,7 @@ class SessionService(ConsoleSessionStarter):
         session = await self.own(principal, session_id)
         if not session.live:
             raise NotFound("session")
+        await self.refuse_viewer(principal, session.project_id, "start lanes")
         if host_agent_id is not None:
             existing = await self._lanes.find_live(principal.org_id, session.id, host_agent_id)
             if existing is not None:

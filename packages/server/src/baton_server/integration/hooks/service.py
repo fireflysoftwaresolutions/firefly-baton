@@ -21,6 +21,7 @@ from baton_protocol.ids import InvalidTypeIdError, decode, encode
 from baton_protocol.paths import InvalidPathError, path_key, validate_wire_path
 from baton_protocol.problems import ProblemType
 from baton_server.coordination.application.api import (
+    VIEWER_REFUSAL,
     CheckResult,
     Claim,
     CoordinationApi,
@@ -425,6 +426,11 @@ class HookService:
         answer.lost = await self._lost(principal, result.lost, now)
         if answer.lost:
             answer.lines.append(lost_line(answer.lost))
+        if result.viewer_refused:
+            # A viewer's edit intent claimed nothing (ADR 0048): it answers as a refused claim does.
+            answer.lines.insert(0, f"baton: {VIEWER_REFUSAL}")
+            if decide:
+                answer.decision = "deny" if enforce else "warn"
         if not conflicts:
             return
         unique = _unique(conflicts)

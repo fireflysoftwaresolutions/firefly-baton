@@ -16,14 +16,19 @@ from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.handoffs.application.api import HandoffsApi
 from baton_server.identity.application.api import IdentityApi
+from baton_server.inbox.application.api import InboxApi
 from baton_server.knowledge.application.ports import (
     BriefingSources,
     Contribution,
     Directory,
     Listing,
+    OpenStep,
+    PersonNow,
     SessionFacts,
     Sessions,
     TeamViewSources,
+    WaitingRequest,
+    WorkNowSources,
 )
 from baton_server.ledger.application.api import LedgerApi
 from baton_server.portfolio.application.api import PortfolioApi
@@ -165,3 +170,68 @@ class ContextTeamViewSources(TeamViewSources):
 
     async def latest_commits(self, org_id: uuid.UUID, project_id: uuid.UUID, limit: int) -> Sequence[str]:
         return await self._ledger.get().latest_commits(org_id, project_id, limit)
+
+
+@component
+class ContextWorkNow(WorkNowSources):
+    """What people and projects do now, from the contexts that hold it (each reads knowledge or the portfolio, so
+    each is looked up when used)."""
+
+    def __init__(
+        self,
+        execution: Provider[ExecutionApi],
+        coordination: Provider[CoordinationApi],
+        inbox: Provider[InboxApi],
+    ) -> None:
+        self._execution = execution
+        self._coordination = coordination
+        self._inbox = inbox
+
+    async def team_now(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, PersonNow]:
+        found = await self._execution.get().team_now(org_id, member_ids)
+        return {member: PersonNow(now.steps_running, dict(now.sessions_by_agent)) for member, now in found.items()}
+
+    async def claims_held(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, int]:
+        return await self._coordination.get().claims_held(org_id, member_ids)
+
+    async def open_steps(self, principal: Principal, project_id: uuid.UUID) -> Sequence[OpenStep]:
+        execution = self._execution.get()
+        found: list[OpenStep] = []
+        for run_id in await execution.runs_in_flight(principal.org_id, project_id):
+            run = await execution.runs.run(principal, run_id)
+            for step in sorted(run.steps, key=lambda step: step.number):
+                if step.state.closed:
+                    continue
+                found.append(
+                    OpenStep(
+                        step.id,
+                        run.id,
+                        step.number,
+                        step.name,
+                        step.state.value,
+                        step.responsible,
+                        step.accountable_member_id,
+                        frozenset(step.consulted),
+                        frozenset(step.informed),
+                        run.project_id,
+                        run.plan_id,
+                        step.kind_of_work,
+                        step.estimate_minutes,
+                        step.version,
+                    )
+                )
+        return found
+
+    async def runs_active(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        return await self._execution.get().runs_in_flight(org_id, project_id)
+
+    async def live_sessions(self, org_id: uuid.UUID, project_id: uuid.UUID) -> int:
+        return await self._execution.get().live_session_count(org_id, project_id)
+
+    async def take_requests_waiting(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WaitingRequest]:
+        found = await self._inbox.get().open_takes_in_project(org_id, project_id)
+        return [WaitingRequest(request.id, request.created_at) for request in found]
+
+    async def step_approvals_waiting(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[WaitingRequest]:
+        found = await self._inbox.get().open_step_approvals_in_project(org_id, project_id)
+        return [WaitingRequest(request.id, request.created_at) for request in found]

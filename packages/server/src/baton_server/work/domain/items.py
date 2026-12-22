@@ -810,6 +810,15 @@ class WorkItem(AggregateRoot[uuid.UUID]):
             DomainEvent("item.reconciled", "item", self.id, {"fix": "lock_missing", "merge_commit": None}),
         ]
 
+    def take_on_start(self, assignment: Assignment) -> list[DomainEvent]:
+        """The responsible a start takes (R24.1, R56.1), in the start's own version: only the responsible changes,
+        and ``item.assigned`` names that version."""
+        if not assignment.responsible_changed or assignment.roles_changed:
+            return []
+        self.hold(assignment.responsible)
+        payload = assignment.assigned_payload(version=self.version)
+        return [DomainEvent("item.assigned", "item", self.id, payload)]
+
     def assign(
         self,
         assignment: Assignment,

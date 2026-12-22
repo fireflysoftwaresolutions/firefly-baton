@@ -25,6 +25,7 @@ from baton_server.shared.kernel.assignment import (
     Assignment,
     Candidate,
     Change,
+    Channel,
     Holder,
     HolderKind,
     How,
@@ -117,6 +118,20 @@ class ItemAssignments:
         resolved = await self.change(principal, item.project_id, change, actor=actor)
         return decide(actor, unit, resolved)
 
+    async def decide_as(self, org_id: uuid.UUID, actor: Actor, item: WorkItem, change: RoleChange) -> Assignment:
+        """The item's roles after ``change`` by an actor no request carries (the receiver of an accepted handoff):
+        the same rule, with no over-capacity warning, since nobody's view of the load is asked for."""
+        unit = await self._unit(item, creator=False)
+        resolved = await self._resolve(org_id, item.project_id, change, actor=actor, loads=None)
+        return decide(actor, unit, resolved)
+
+    async def receiver(self, org_id: uuid.UUID, member_id: uuid.UUID, *, agent_id: uuid.UUID | None) -> Actor:
+        """Who accepted a handoff (R35.6): the receiving person, or their agent accepting for them, which the rule
+        lets take nothing but the work handed to its person."""
+        teams = frozenset(await self._directory.teams_of(org_id, member_id))
+        channel = Channel.AGENT if agent_id is not None else Channel.PERSON
+        return Actor(member_id=member_id, channel=channel, agent_id=agent_id, team_ids=teams)
+
     async def actor(
         self,
         principal: Principal,
@@ -142,7 +157,11 @@ class ItemAssignments:
 
     async def unit(self, principal: Principal, item: WorkItem, *, creator: bool = False) -> Unit:
         """An item under a lock is work in progress for anyone but its holder (R54.7); unassigned work is taken at
-        once when it is in no plan or its plan is open to take (R56.1)."""
+        once when it is in no plan or its plan is open to take (R56.1). ``creator``: the caller creates the item and
+        answers for it."""
+        return await self._unit(item, creator=creator, creator_id=principal.member_id)
+
+    async def _unit(self, item: WorkItem, *, creator: bool, creator_id: uuid.UUID | None = None) -> Unit:
         plan = await self._plans.get(item.org_id, item.plan_id) if item.plan_id is not None else None
         lock = (await self._locks.item_locks(item.org_id, [item.id])).get(item.id)
         holder_ref = None
@@ -158,7 +177,7 @@ class ItemAssignments:
             UnitKind.ITEM,
             how_for(item),
             responsible=item.responsible,
-            accountable=item.accountable_member_id if not creator else principal.member_id,
+            accountable=creator_id if creator else item.accountable_member_id,
             consulted=item.consulted,
             informed=item.informed,
             capability=item.capability,
@@ -171,6 +190,19 @@ class ItemAssignments:
     async def change(
         self, principal: Principal, project_id: uuid.UUID | None, change: RoleChange, *, actor: Actor
     ) -> Change:
+        return await self._resolve(principal.org_id, project_id, change, actor=actor, loads=principal)
+
+    async def _resolve(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID | None,
+        change: RoleChange,
+        *,
+        actor: Actor,
+        loads: Principal | None,
+    ) -> Change:
+        """Every holder ``change`` names as a ``Candidate``; ``loads``: whose visible projects count the new
+        responsible's load for the over-capacity warning (none without a reader)."""
         named = [
             spec
             for spec in (
@@ -183,8 +215,10 @@ class ItemAssignments:
         if not isinstance(change.accountable, Unchanged) and change.accountable is not None:
             named.append(AssigneeSpec(member_id=change.accountable))
         responsible_spec = change.responsible if isinstance(change.responsible, AssigneeSpec) else None
-        candidates = await self._candidates(principal, project_id, named, actor=actor, responsible=responsible_spec)
-        removed = await self.holders(principal.org_id, [*change.consulted_remove, *change.informed_remove])
+        candidates = await self._candidates(
+            org_id, project_id, named, actor=actor, responsible=responsible_spec, loads=loads
+        )
+        removed = await self.holders(org_id, [*change.consulted_remove, *change.informed_remove])
         responsible: Candidate | Unchanged | None = UNCHANGED
         if change.responsible is None or isinstance(change.responsible, AssigneeSpec):
             responsible = candidates[change.responsible] if change.responsible is not None else None
@@ -222,14 +256,14 @@ class ItemAssignments:
 
     async def _candidates(
         self,
-        principal: Principal,
+        org_id: uuid.UUID,
         project_id: uuid.UUID | None,
         specs: Sequence[AssigneeSpec],
         *,
         actor: Actor,
         responsible: AssigneeSpec | None,
+        loads: Principal | None,
     ) -> dict[AssigneeSpec, Candidate]:
-        org_id = principal.org_id
         holders = await self.holders(org_id, specs)
         teams = await self._directory.team_names(org_id, {h.team_id for h in holders.values() if h.team_id})
         for holder in holders.values():
@@ -240,7 +274,11 @@ class ItemAssignments:
         working = await self._may_work(org_id, project_id, people)
         agents = await self._directory.agents(org_id, {h.agent_id for h in holders.values() if h.agent_id})
         mates = await self._teammates(org_id, actor, people)
-        loads = await self._loads(principal, holders.get(responsible) if responsible is not None else None)
+        load = (
+            await self._loads(loads, holders.get(responsible) if responsible is not None else None)
+            if loads is not None
+            else (None, None)
+        )
         candidates: dict[AssigneeSpec, Candidate] = {}
         for spec, holder in holders.items():
             person = holder.member_id
@@ -248,7 +286,7 @@ class ItemAssignments:
             if holder.kind is HolderKind.PERSON and summary is None:
                 raise ValidationFailed("No such member.", errors=[("/member", "unknown member")])
             agent = agents.get(holder.agent_id) if holder.agent_id is not None else None
-            open_units, capacity = loads if spec == responsible else (None, None)
+            open_units, capacity = load if spec == responsible else (None, None)
             candidates[spec] = Candidate(
                 holder,
                 may_work=holder.team_id is not None or (person is not None and person in working),

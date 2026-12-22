@@ -216,6 +216,15 @@ class LedgerApi:
         from the results the step produced and what they were derived from."""
         return [mark_body(mark) for mark in await self._results.step_marks(org_id, step_id, project_id)]
 
+    async def item_marks(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible_projects: frozenset[uuid.UUID]
+    ) -> dict[uuid.UUID, list[dict[str, Any]]]:
+        """``BoardCard.marks`` as the contract's ``ResultMark`` bodies, for every item of a board page in one read:
+        the marks of each item's live results and of what they were derived from, each once; [] for an item
+        without any."""
+        found = await self._results.item_marks(org_id, item_ids, visible_projects)
+        return {item: [mark_body(mark) for mark in marks] for item, marks in found.items()}
+
     async def commits_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID, limit: int = 100) -> list[str]:
         """The SHAs of the session's live commit results, oldest first (the session log line, R27.1)."""
         return await self._results.commits_of_session(org_id, session_id, limit)

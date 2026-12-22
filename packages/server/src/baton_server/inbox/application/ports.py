@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.requests import Request, RequestState
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import EvidenceKind, Verdict
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import Principal
@@ -37,6 +38,19 @@ class RequestQuery:
     agent_ids: frozenset[uuid.UUID] = frozenset()
     state: RequestState | None = None
     project_id: uuid.UUID | None = None
+
+
+class RequestHistory(Protocol):
+    """``requests`` as of a past moment (ADR 0036, R51), through the history tables, in the current reads' orders."""
+
+    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID, *, moment: AsOf) -> Request | None: ...
+    async def list(self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest, *, moment: AsOf) -> Page[Request]:
+        """``listRequests``' filters and order at the moment."""
+        ...
+
+    async def open_about(self, org_id: uuid.UUID, subject_ref: str, *, moment: AsOf) -> Sequence[Request]:
+        """The requests about one subject that were open at the moment, oldest first."""
+        ...
 
 
 class DuplicateTakeRequest(Exception):  # noqa: N818 - named for the refusal, as the kernel's errors are

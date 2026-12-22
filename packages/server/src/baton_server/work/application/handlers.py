@@ -503,12 +503,7 @@ class _PlanWorkHandler:
 class GetPlanWorkHandler(_PlanWorkHandler, QueryHandler[GetPlanWork, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetPlanWork) -> Body:
-        if m.moment is not None:
-            raise ValidationFailed(
-                "Who does what is read at the present; as_of is not kept for it.",
-                errors=[("/query/as_of", "not kept for this read")],
-            )
-        found = await self._plan_work.work(m.principal, m.ref, limit=m.limit, cursor=m.cursor)
+        found = await self._plan_work.work(m.principal, m.ref, limit=m.limit, cursor=m.cursor, moment=m.moment)
         return await self._bodies.plan_work(m.principal.org_id, found)
 
 
@@ -551,7 +546,7 @@ class _BoardHandler:
 def _present(moment: object) -> None:
     if moment is not None:
         raise ValidationFailed(
-            "The board is read at the present; as_of is not kept for it.",
+            "A distribution is previewed at the present; as_of is not kept for it.",
             errors=[("/query/as_of", "not kept for this read")],
         )
 
@@ -561,8 +556,8 @@ def _present(moment: object) -> None:
 class GetBoardHandler(_BoardHandler, QueryHandler[GetBoard, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetBoard) -> Body:
-        _present(m.moment)
-        return await self._bodies.board(m.principal.org_id, await self._board.board(m.principal, m.filters))
+        board = await self._board.board(m.principal, m.filters, moment=m.moment)
+        return await self._bodies.board(m.principal.org_id, board)
 
 
 @query_handler
@@ -570,9 +565,8 @@ class GetBoardHandler(_BoardHandler, QueryHandler[GetBoard, Body]):
 class ListBoardCardsHandler(_BoardHandler, QueryHandler[ListBoardCards, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListBoardCards) -> Body:
-        _present(m.moment)
         board, views, cursor = await self._board.cards(
-            m.principal, m.filters, lane=m.lane, state=m.state, limit=m.limit, cursor=m.cursor
+            m.principal, m.filters, lane=m.lane, state=m.state, limit=m.limit, cursor=m.cursor, moment=m.moment
         )
         return await self._bodies.card_page(m.principal.org_id, board, views, cursor)
 
@@ -590,7 +584,7 @@ class MoveItemHandler(_BoardHandler, CommandHandler[MoveItem, Body]):
             [request] = await self._board.request_bodies(org_id, [outcome.take.request])
         return {
             "item": await self._bodies.item(outcome.view),
-            "card": await self._bodies.card(org_id, outcome.view, moves),
+            "card": await self._bodies.card(org_id, outcome.view, moves, await self._board.visible(m.principal)),
             "take_request": request,
             "warnings": [{"code": code, "text": text} for code, text in outcome.warnings],
         }
@@ -646,6 +640,7 @@ class ApplyDistributionHandler(CommandHandler[ApplyDistribution, Body]):
                 reason=m.reason,
                 confirmed_tool=m.confirmed_tool,
                 session_is_own_chat=m.session_is_own_chat,
+                basis_position=m.basis_position,
             )
         except StaleVersion as stale:
             fresh = stale.extensions.pop("fresh", None)

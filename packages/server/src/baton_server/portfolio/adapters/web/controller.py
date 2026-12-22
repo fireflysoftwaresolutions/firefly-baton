@@ -80,6 +80,7 @@ from baton_server.portfolio.application.commands import (
     ListPolicyVersions,
     ListProjectGrants,
     ListProjects,
+    PreviewProjectMove,
     PutDeliveryPolicy,
     PutPolicyDefaults,
     PutProjectGrant,
@@ -102,6 +103,7 @@ from baton_server.portfolio.application.services import ProjectRegistration
 from baton_server.portfolio.domain.projects import ProjectChanges
 from baton_server.portfolio.domain.values import UNSET
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.as_of import StateReads, parse_as_of
 from baton_server.shared.web.commands import Answer, CommandGateway
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import based_on, body_id, body_ids, json_answer, path_id, query_id
@@ -155,9 +157,10 @@ def project_changes(body: ProjectUpdate) -> ProjectChanges:
 @rest_controller
 @request_mapping("/v1")
 class PortfolioController:
-    def __init__(self, gateway: CommandGateway, queries: QueryBus) -> None:
+    def __init__(self, gateway: CommandGateway, queries: QueryBus, reads: StateReads) -> None:
         self._gateway = gateway
         self._queries = queries
+        self._reads = reads
 
     # -- projects ------------------------------------------------------------------------------------------------
 
@@ -201,11 +204,34 @@ class PortfolioController:
     ) -> Response:
         return json_answer(await self._queries.query(ResolveProject(current_principal(), key, remote, path)))
 
-    @get_mapping("/projects/{project_id}")
+    @get_mapping("/projects/{project_id:typeid}:move-preview")
     @pre_authorize(READ)
-    async def get_project(self, project_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetProject(current_principal(), path_id(project_id, "prj", "project")))
-        return json_answer(body, version=body["version"])
+    async def preview_project_move(
+        self, project_id: PathVar[str], team: QueryParam[str], as_of: QueryParam[str | None] = None
+    ) -> Response:
+        principal, found = current_principal(), path_id(project_id, "prj", "project")
+        team_id = query_id(team, "team", "team")
+        if team_id is None:
+            raise ValidationFailed("Name the team the project would move to.", errors=[("/query/team", "required")])
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(PreviewProjectMove(principal, found, team_id, moment)),
+        )
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
+
+    @get_mapping("/projects/{project_id:typeid}")
+    @pre_authorize(READ)
+    async def get_project(self, project_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, found = current_principal(), path_id(project_id, "prj", "project")
+        body, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetProject(principal, found, moment))
+        )
+        answer = json_answer(body, version=body["version"])
+        answer.headers.update(at.headers())
+        return answer
 
     @patch_mapping("/projects/{project_id}")
     @pre_authorize(WORK)
@@ -222,6 +248,7 @@ class PortfolioController:
             project_changes(body),
             based_on(if_match, body.base_version),
             body.reason,
+            body_id(body.work_to, "mbr", "/work_to"),
         )
         return await self._gateway.send(request, command, _versioned)
 
@@ -249,9 +276,17 @@ class PortfolioController:
         state: QueryParam[str | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
+        as_of: QueryParam[str | None] = None,
     ) -> Response:
-        query = ListMilestones(current_principal(), path_id(project_id, "prj", "project"), state, limit, cursor)
-        return json_answer(await self._queries.query(query))
+        principal, found = current_principal(), path_id(project_id, "prj", "project")
+        body, at = await self._reads.read(
+            principal,
+            parse_as_of(as_of),
+            lambda moment: self._queries.query(ListMilestones(principal, found, state, limit, cursor, moment)),
+        )
+        answer = json_answer(body)
+        answer.headers.update(at.headers())
+        return answer
 
     @post_mapping("/projects/{project_id}/milestones")
     @pre_authorize(WORK)
@@ -265,9 +300,14 @@ class PortfolioController:
 
     @get_mapping("/milestones/{milestone_id}")
     @pre_authorize(READ)
-    async def get_milestone(self, milestone_id: PathVar[str]) -> Response:
-        body = await self._queries.query(GetMilestone(current_principal(), path_id(milestone_id, "mst", "milestone")))
-        return json_answer(body, version=body["version"])
+    async def get_milestone(self, milestone_id: PathVar[str], as_of: QueryParam[str | None] = None) -> Response:
+        principal, found = current_principal(), path_id(milestone_id, "mst", "milestone")
+        body, at = await self._reads.read(
+            principal, parse_as_of(as_of), lambda moment: self._queries.query(GetMilestone(principal, found, moment))
+        )
+        answer = json_answer(body, version=body["version"])
+        answer.headers.update(at.headers())
+        return answer
 
     @patch_mapping("/milestones/{milestone_id}")
     @pre_authorize(WORK)

@@ -27,6 +27,7 @@ from baton_server.work.adapters.persistence.board import SqlBoardLimits
 from baton_server.work.adapters.persistence.work import SqlPlans, SqlWatchers, SqlWorkItems
 from baton_server.work.application.ports import (
     BoardLimitRepository,
+    BoardLocks,
     BoardScopeKind,
     ItemQuery,
     ItemSort,
@@ -297,3 +298,53 @@ async def test_two_first_writes_of_a_boards_limits_take_turns_and_answer_two_ver
     found = await run(organization, lambda: limits.limits(organization.id, *team))
     assert sorted(versions) == [1, 2]
     assert [limit.version for limit in found] == [2]  # the second replaced the first as a whole
+
+
+async def _waits_for_an_advisory_lock(baton: Any) -> None:
+    """Return once some transaction of this database waits for an advisory lock, each poll one round trip."""
+    async with baton.connect() as observer:
+        for _ in range(5000):
+            if await observer.fetchval(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                "AND wait_event_type = 'Lock' AND wait_event = 'advisory'"
+            ):
+                return
+    raise AssertionError("no transaction ever waited for the board's lock")
+
+
+async def test_a_boards_lock_makes_a_second_write_read_the_limits_after_the_first_commits(
+    baton: Any, work: Any, organization: Any
+) -> None:
+    """Two writes from the same read of a board: the second waits on the board's lock, then reads the version the
+    first wrote, so its check against the version it was based on can refuse it."""
+    project = (BoardScopeKind.PROJECT, organization.project_id)
+    locked = asyncio.Event()
+    release = asyncio.Event()
+    order: list[str] = []
+
+    async def first() -> int:
+        await limits.lock(organization.id, *project)
+        before = await limits.limits(organization.id, *project)
+        order.append(f"first read {len(before)} limits")
+        locked.set()
+        await release.wait()
+        return await limits.replace(organization.id, *project, [WipLimit(ItemState.IN_PROGRESS, 3)])
+
+    async def second_unit() -> int | None:
+        await limits.lock(organization.id, *project)
+        found = await limits.limits(organization.id, *project)
+        order.append("second read")
+        return max((limit.version for limit in found), default=None)
+
+    async def second() -> int | None:
+        await locked.wait()
+        waiter = asyncio.ensure_future(run(organization, second_unit))
+        await _waits_for_an_advisory_lock(baton)
+        order.append("second waits")
+        release.set()
+        return await waiter
+
+    written, seen = await asyncio.gather(run(organization, first), second())
+    assert isinstance(work.get_bean(BoardLocks), SqlBoardLimits)
+    assert order == ["first read 0 limits", "second waits", "second read"]
+    assert seen == written == 1

@@ -366,6 +366,28 @@ async def test_claims_read_as_of_a_position_answer_their_state_queue_and_waiters
     assert [c.id for c in present] == [later]
 
 
+async def test_many_claims_read_as_of_a_position_in_one_read_as_get_reads_each(
+    baton: Any, coordination: Any, organization: Any
+) -> None:
+    session_id = await session_in(baton, organization)
+    held = await named_claim(baton, organization, session_id, "field-notes")
+    waiting = await named_claim(baton, organization, session_id, "field-notes", state="waiting")
+    then = await last_position(baton, organization)
+    await end_claim(baton, organization, held)
+    later = await named_claim(baton, organization, session_id, "field-notes", state="waiting")
+
+    async def read(moment: Any) -> tuple[Any, ...]:
+        found = await claims.many(organization.id, [held, waiting, later, uuid.uuid4()], moment=moment)
+        one = [await claims.get(organization.id, claim_id, moment=moment) for claim_id in (held, waiting)]
+        return found, one
+
+    found, one = await as_of(organization, then, read)
+    assert set(found) == {held, waiting}  # the later one did not exist then, the unknown one never did
+    assert [found[held], found[waiting]] == one
+    assert found[held].state is ClaimState.GRANTED  # released afterwards
+    assert await as_of(organization, then, lambda moment: claims.many(organization.id, [], moment=moment)) == {}
+
+
 async def test_claims_held_per_person_count_their_granted_claims_only(
     baton: Any, coordination: Any, organization: Any
 ) -> None:

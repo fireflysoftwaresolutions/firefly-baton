@@ -19,19 +19,23 @@ from pyfly.context.events import app_event_listener
 from baton_server.coordination.domain.events import ItemLockExpired, ItemLockExpiring, ItemLockRenewed
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.inbox.domain.events import TakeAccepted, TeamAssignmentTaken
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal, ProjectRole
+from baton_server.work.application.board import BoardFilters, BoardService
 from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.plans import PlanService
 from baton_server.work.application.ports import (
     ItemCounts,
     ItemLocks,
     ItemQuery,
+    LoadCount,
     MilestoneCounts,
     PlanRepository,
     SearchIndex,
     WorkItemRepository,
+    WorkLoad,
 )
 from baton_server.work.application.services import WorkService
 from baton_server.work.application.views import ItemView
@@ -159,6 +163,8 @@ class WorkApi:
         locks: ItemLocks,
         portfolio: PortfolioApi,
         bodies: WorkBodies,
+        load: WorkLoad | None = None,
+        board: BoardService | None = None,
     ) -> None:
         self.service = service
         self.plans = plans
@@ -167,6 +173,51 @@ class WorkApi:
         self._locks = locks
         self._portfolio = portfolio
         self._bodies = bodies
+        self._load = load
+        self._board = board
+
+    # -- the team view and the project overview (R31.6, R31.7, R58.9) ----------------------------------------------
+
+    async def load(self, principal: Principal, member_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, LoadCount]:
+        """Each person's open items and steps (their own and their agents') over the projects the reader may see
+        (D152); people with nothing open are absent."""
+        if self._load is None or not member_ids:
+            return {}
+        visible = await self._portfolio.visible_projects(principal)
+        return await self._load.load(principal.org_id, member_ids, visible_projects=visible)
+
+    async def in_progress_of(
+        self, principal: Principal, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[str]]:
+        """The human ids of each person's items in progress (theirs and their agents'), over the projects the reader
+        may see, by human id."""
+        visible = frozenset(await self._portfolio.visible_projects(principal))
+        found: dict[uuid.UUID, list[str]] = {}
+        for member_id in dict.fromkeys(member_ids):
+            query = ItemQuery(visible_projects=visible, state=ItemState.IN_PROGRESS, assignee_member_id=member_id)
+            ids: list[str] = []
+            cursor: str | None = None
+            while len(ids) < OPEN_ITEMS_LIMIT:
+                page = await self._items.list(principal.org_id, query, PageRequest.of(500, cursor))
+                ids.extend(item.human_id for item in page.items)
+                if page.next_cursor is None:
+                    break
+                cursor = page.next_cursor
+            found[member_id] = sorted(ids)
+        return found
+
+    async def over_limit_columns(self, principal: Principal, project_id: uuid.UUID) -> list[dict[str, Any]]:
+        """The project board's ``BoardColumn`` bodies over their WIP limit (R57.6)."""
+        if self._board is None:
+            return []
+        view = await self._board.board(principal, BoardFilters(project_id=project_id, per_cell=1))
+        columns = (await self._bodies.board(principal.org_id, view))["columns"]
+        return [column for column in columns if column["over_limit"]]
+
+    async def unit_bodies(self, principal: Principal, items: Sequence[WorkItem]) -> list[dict[str, Any]]:
+        """The contract's ``WorkUnit`` bodies of these items, in their order, as the reader sees them."""
+        roles = dict(await self._portfolio.roles(principal))
+        return await self._bodies.units(principal.org_id, await self.service.views(principal, items, roles))
 
     # -- the devkit importer (ADR 0015): in its batch unit, upserts by human id ------------------------------------
 
@@ -276,12 +327,21 @@ class WorkApi:
         await self.service.on_take_accepted(fact)
 
     async def milestone_counts(
-        self, principal: Principal, milestone_ids: Collection[uuid.UUID]
+        self, principal: Principal, milestone_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, MilestoneCounts]:
-        """A milestone's items over the projects the reader may see: total, done, open per state, overdue."""
+        """A milestone's items over the projects the reader may see: total, done, open per state, overdue; now, or
+        as of ``moment`` (overdue on that day)."""
         if not milestone_ids:
             return {}
         visible = await self._portfolio.visible_projects(principal)
+        if moment is not None:
+            return await self.service.history().milestone_counts(
+                principal.org_id,
+                milestone_ids,
+                today=moment.committed_at.date(),
+                visible_projects=visible,
+                moment=moment,
+            )
         today = (await self.service.now()).date()
         return await self._items.milestone_counts(
             principal.org_id, milestone_ids, today=today, visible_projects=visible

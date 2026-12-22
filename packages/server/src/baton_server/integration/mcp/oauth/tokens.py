@@ -4,10 +4,11 @@ Every JWT is checked by pyfly's bounded ``JWKSTokenValidator``: the signature wi
 (fetched from the issuer's discovery document, cached five minutes, at most one refresh a minute when an unknown
 ``kid`` arrives, so a rotated key is picked up and random ``kid`` values cannot force refetch storms), the algorithm
 RS256 or ES256 only (never ``none`` or an HMAC), ``iss`` exactly the issuer, ``aud`` containing the canonical
-resource URI ``<public url>/mcp``, ``exp`` required and ``nbf`` when present, with 30 seconds of leeway. baton then
-requires what a connector access token always carries: ``typ`` ``Bearer`` (an ID token is refused), the client in
-``azp`` (never the console's own client), ``sub`` and ``auth_time``. The verified token becomes a
-``ConnectorSignIn`` for the identity context, which maps it to the member and the connector device.
+resource URI ``<public url>/mcp`` or the full tool set's ``<public url>/mcp/all`` (D209), ``exp`` required and
+``nbf`` when present, with 30 seconds of leeway. baton then requires what a connector access token always carries:
+``typ`` ``Bearer`` (an ID token is refused), the client in ``azp`` (never the console's own client), ``sub`` and
+``auth_time``. The verified token becomes a ``ConnectorSignIn`` for the identity context, which maps it to the member
+and the connector device.
 
 A token that fails any check is ``TokenRefusedError``; ``ended`` tells an expired token apart, so the challenge says the
 sign-in ended. Network and key set failures leave the previous key set in use and refuse the token.
@@ -30,6 +31,7 @@ from pyfly.security.oauth2.resource_server import discover_oidc
 from baton_server.configuration import BatonProperties
 from baton_server.identity.adapters.oidc.keycloak import KeycloakProperties
 from baton_server.identity.application.api import ConnectorSignIn, ConnectorTokenAuthenticator
+from baton_server.integration.mcp.oauth.metadata import full_set_resource
 from baton_server.integration.mcp.oauth.scopes import granted
 from baton_server.integration.mcp.oauth.settings import McpOAuthProperties
 from baton_server.shared.kernel.principal import Principal
@@ -93,7 +95,7 @@ def access_token_validator(
     return JWKSTokenValidator(
         jwks_uri,
         issuer=issuer,
-        audiences=[resource],
+        audiences=[resource, full_set_resource(resource)],
         algorithms=ALGORITHMS,
         leeway=LEEWAY_SECONDS,
         jwks_timeout=TIMEOUT_SECONDS,

@@ -30,6 +30,7 @@ from packages.server.tests.unit.inbox.fakes import (
     Directory,
     MemoryInbox,
     MemoryMentions,
+    MemoryRequestHistory,
     MemoryRequests,
     StepFacts,
     StepLedger,
@@ -91,7 +92,7 @@ class Harness:
         self.directory.join(BEN, TEAM, "member")
         self.directory.join(CARL, OTHER, "lead")
         self.directory.teams = {TEAM: "payments", OTHER: "web"}
-        self.directory.agents = {BENS_AGENT: BEN}
+        self.directory.agent_people = {BENS_AGENT: BEN}
         sources = MemorySources()
         self.portfolio = PortfolioService(
             PortfolioDeps(
@@ -119,6 +120,7 @@ class Harness:
 
         self.bus.subscribe(TeamAssignmentTaken, remember)
         self.requests = MemoryRequests()
+        self.history = MemoryRequestHistory(self.requests)
         deps = InboxDeps(
             requests=self.requests,
             inbox=self.inbox,
@@ -128,6 +130,7 @@ class Harness:
             journal=self.journal,
             clock=self.clock,
             bus=self.bus,
+            history=self.history,
         )
         self.service = InboxService(deps)
         self.facts, self.ledger = StepFacts(), StepLedger()

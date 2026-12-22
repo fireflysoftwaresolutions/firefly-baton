@@ -98,6 +98,7 @@ class MemoryResults:
                 and (query.member_id is None or r.member_id == query.member_id)
                 and (query.since is None or r.recorded_at >= query.since)
                 and (query.step_id is None or r.step_id == query.step_id)
+                and (query.item_ids is None or r.item_id in query.item_ids)
             )
 
         rows = sorted((r for r in self.rows.values() if keep(r)), key=lambda r: (r.recorded_at, r.id), reverse=True)

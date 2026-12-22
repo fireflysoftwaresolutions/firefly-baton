@@ -343,6 +343,10 @@ DECLARE
   next_member uuid;
   last_id uuid;
   next_id uuid;
+  -- Rows whose version began before this were committed before the backfill started (no transaction runs longer
+  -- than 30 seconds), so every step saw them; the previous version may write later rows while the backfill runs,
+  -- and those are left for the contract revision's run, which repeats this backfill before its checks.
+  existed_before timestamptz := clock_timestamp() - interval '30 seconds';
 BEGIN
   IF p_batch IS NULL OR p_batch < 1 THEN
     RAISE EXCEPTION 'a backfill batch holds at least one row' USING ERRCODE = 'invalid_parameter_value';
@@ -457,21 +461,21 @@ BEGIN
       COMMIT;
     END LOOP;
 
-    -- every step, checked once more in one transaction
+    -- every step, checked once more in one transaction, over the rows that existed before the backfill began
     PERFORM set_config('baton.org_id', o::text, true);
     SELECT count(*) INTO missing FROM baton.work_items i WHERE i.org_id = o AND i.board_rank IS NULL;
     IF missing > 0 THEN
       RAISE EXCEPTION 'organization %: % work items without a board rank', o, missing;
     END IF;
     SELECT count(*) INTO missing FROM baton.watchers w
-     WHERE w.org_id = o AND NOT EXISTS (
+     WHERE w.org_id = o AND w.sys_from_at < existed_before AND NOT EXISTS (
        SELECT 1 FROM baton.work_item_roles r
         WHERE r.org_id = o AND r.item_id = w.item_id AND r.role = 'informed' AND r.member_id = w.member_id);
     IF missing > 0 THEN
       RAISE EXCEPTION 'organization %: % watchers not copied as informed', o, missing;
     END IF;
     SELECT count(*) INTO missing FROM baton.projects p
-     WHERE p.org_id = o AND nullif(btrim(p.milestone), '') IS NOT NULL
+     WHERE p.org_id = o AND p.sys_from_at < existed_before AND nullif(btrim(p.milestone), '') IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM baton.milestones m
                         WHERE m.org_id = o AND m.project_id = p.id
                           AND m.name = left(normalize(btrim(p.milestone), NFC), 100));
@@ -479,7 +483,8 @@ BEGIN
       RAISE EXCEPTION 'organization %: % project milestones not created', o, missing;
     END IF;
     SELECT count(*) INTO missing FROM baton.plans p
-     WHERE p.org_id = o AND p.kind NOT IN ('adr', 'doc') AND p.owner_member_id IS NULL;
+     WHERE p.org_id = o AND p.sys_from_at < existed_before AND p.kind NOT IN ('adr', 'doc')
+       AND p.owner_member_id IS NULL;
     IF missing > 0 THEN
       RAISE EXCEPTION 'organization %: % plans without an owner (no author, approver or active admin)', o, missing;
     END IF;
@@ -490,4 +495,7 @@ REVOKE ALL ON PROCEDURE baton.baton_backfill_plans_and_teams(integer) FROM PUBLI
 """.replace("@UUID7@", _UUID7)
 """``baton_backfill_plans_and_teams(batch)``: what revisions 0029 to 0033 added, filled for the rows that existed
 before them, a batch per transaction (revision 0035, and the contract revision of the next release runs it again
-before its checks). Created, called outside a transaction and dropped by the revision that runs it."""
+before its checks). Created, called outside a transaction and dropped by the revision that runs it. Its final check
+covers the rows whose version began 30 seconds or more before it started, which every step saw: the previous version
+goes on writing watchers, milestone texts and plans without an owner while it runs, and those rows are the contract
+revision's to fill."""

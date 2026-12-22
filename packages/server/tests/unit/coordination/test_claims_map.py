@@ -3,18 +3,28 @@ depth, in path order, each node with the claims that sit on it, its last touch a
 
 import datetime as dt
 import uuid
+from typing import cast
 
 import pytest
 
+from baton_server.coordination.application.claims_map import TOUCHED_LIMIT, ClaimsMap, MapRequest
+from baton_server.coordination.application.ports import TouchedPaths
+from baton_server.coordination.application.views import ClaimViews
 from baton_server.coordination.domain.claims import ClaimState
 from baton_server.coordination.domain.claims_map import (
     MapNode,
     TouchedPath,
     build_map,
+    cut_touched,
     node_cursor,
 )
 from baton_server.shared.kernel.attribution import Attribution, TrustLevel
-from packages.server.tests.unit.coordination.builders import ORG, START, path_claim, session
+from baton_server.shared.kernel.pagination import PageRequest
+from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE, START, path_claim, session
+from packages.server.tests.unit.coordination.fakes import MemoryClaimHistory, MemoryClaims, MemoryItems
+from packages.server.tests.unit.coordination.test_claim_service import ANA as ANA_IN_SESSION
+from packages.server.tests.unit.shared.clock import FixedClock
+from packages.server.tests.web.support import FakeReferences
 
 ANA, BEN = session("ana"), session("ben")
 LEA_TOUCH = Attribution(ORG, TrustLevel.DEVICE_HOOK, member_id=uuid.uuid5(uuid.NAMESPACE_URL, "member:lea"))
@@ -172,3 +182,69 @@ def test_ended_claims_are_not_on_the_map_and_waiting_ones_are() -> None:
 def test_the_depth_is_one_to_ten(depth: int) -> None:
     with pytest.raises(ValueError, match="depth"):
         build_map(root=(), depth=depth, claims=[], touched=[], now=START, after=None, limit=50)
+
+
+def _read_after(rows: list[TouchedPath], after: str | None, limit: int) -> list[TouchedPath]:
+    """The journal read: groups in path segment order after the cursor, at most ``limit``."""
+    start = tuple(after.split("/")) if after else None
+    return [row for row in rows if start is None or tuple(row.key.split("/")) > start][:limit]
+
+
+def test_a_folder_with_more_groups_than_one_read_holds_hides_none_of_the_folders_after_it() -> None:
+    rows = [touched(f"a/f{index:05d}", 1) for index in range(6000)] + [touched(f"{name}/one", 1) for name in "bcde"]
+    pages: list[list[tuple[str, int]]] = []
+    after: str | None = None
+    for _ in range(5):
+        kept, cut = cut_touched(_read_after(rows, after, 5001), 5000)
+        page = build_map(root=(), depth=1, claims=[], touched=kept, now=START, after=after, limit=500, cut_after=cut)
+        pages.append([(node.path, node.children) for node in page.nodes])
+        if page.next_after is None:
+            break
+        after = page.next_after
+    assert pages == [[("a", 5000)], [("b", 1), ("c", 1), ("d", 1), ("e", 1)]]
+
+
+def test_a_cut_read_stops_the_page_at_its_last_group_and_continues_from_it() -> None:
+    rows = [touched("a/x", 1), touched("b/x", 1), touched("c/x", 1)]
+    kept, cut = cut_touched(rows, 2)
+    claim = path_claim(ANA, "z/claimed.txt")
+    page = build_map(root=(), depth=1, claims=[claim], touched=kept, now=START, after=None, limit=50, cut_after=cut)
+    assert (cut, [node.path for node in page.nodes], page.next_after) == ("b/x", ["a", "b"], "b/x")
+    rest = build_map(root=(), depth=1, claims=[claim], touched=rows[2:], now=START, after=page.next_after, limit=50)
+    assert ([node.path for node in rest.nodes], rest.next_after) == (["c", "z"], None)
+
+
+def test_a_read_within_its_limit_is_not_cut() -> None:
+    rows = [touched("a/x", 1), touched("b/x", 1)]
+    assert cut_touched(rows, 2) == (rows, None)
+
+
+class Journal:
+    """The journal's grouped paths: every group in path segment order, after the cursor, at most ``limit``."""
+
+    def __init__(self, rows: list[TouchedPath]) -> None:
+        self.rows = rows
+        self.limits: list[int] = []
+
+    async def touched(self, *_: object, limit: int, after_key: str | None = None, **__: object) -> list[TouchedPath]:
+        self.limits.append(limit)
+        return _read_after(self.rows, after_key, limit)
+
+
+async def test_the_map_reads_one_group_more_than_it_shows_and_pages_past_a_large_folder() -> None:
+    clock = FixedClock(START)
+    store = MemoryClaims(clock)
+    big = [touched(f"a/f{index:05d}", 1) for index in range(TOUCHED_LIMIT + 1000)]
+    journal = Journal([*big, touched("b/one", 1), touched("c/one", 1)])
+    views = ClaimViews(FakeReferences(), store, MemoryItems(), clock, MemoryClaimHistory(store), projects=store)
+    claims_map = ClaimsMap(store, store, views, FakeReferences(), clock, touched=cast("TouchedPaths", journal))
+    seen: list[str] = []
+    page = PageRequest(500)
+    for _ in range(4):
+        view = await claims_map.read(ANA_IN_SESSION, MapRequest(PROJECT, SOURCE, depth=1, page=page))
+        seen += [node.path for node in view.nodes]
+        if view.next_cursor is None:
+            break
+        page = PageRequest.of(500, view.next_cursor)
+    assert seen == ["a", "b", "c"]
+    assert set(journal.limits) == {TOUCHED_LIMIT + 1}

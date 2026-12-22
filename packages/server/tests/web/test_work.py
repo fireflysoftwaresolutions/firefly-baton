@@ -28,9 +28,14 @@ from baton_server.work.application.bodies import WorkBodies
 from baton_server.work.application.distribution import DistributionDeps, DistributionService
 from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.plans import PlanDeps, PlanService
-from baton_server.work.application.ports import WorkItemRepository
+from baton_server.work.application.ports import ItemProgress, WorkItemRepository
 from baton_server.work.application.services import WorkService
-from packages.server.tests.unit.work.fakes import RecordingInbox, RecordingPlanApprovals
+from packages.server.tests.unit.work.fakes import (
+    FakeItemProgress,
+    MemoryPositions,
+    RecordingPlanApprovals,
+    RecordingTakes,
+)
 from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL, Harness, principal
 from packages.server.tests.unit.work.test_work_services import CARL_IN_PROJECT as DANA
 from packages.server.tests.web.support import FakeReferences, answer, bearer, web_client
@@ -45,22 +50,11 @@ BODY = "# Plan\n\n## R1 Export\n\nThe export streams rows.\n"
 WHY_PLAN = "the export belongs with the Q1 close"
 
 
-class Positions:
-    """The journal's head for reads at the present (the as_of reads are refused by these operations)."""
-
-    HEAD = 9
-
-    async def commit_position(self) -> int:
-        raise AssertionError("a read commits no position")
-
-    async def head(self, org_id: uuid.UUID) -> int:
-        return self.HEAD
-
-
 @dataclass
 class Web:
     client: PyFlyTestClient
     harness: Harness
+    progress: FakeItemProgress
 
 
 @pytest.fixture
@@ -75,7 +69,7 @@ async def web() -> AsyncIterator[Web]:
             directory=harness.directory,
             journal=harness.journal,
             clock=harness.clock,
-            inbox=RecordingInbox({"ben": BEN}),
+            inbox=RecordingTakes({"ben": BEN}),
             approvals=RecordingPlanApprovals(),
         )
     )
@@ -94,7 +88,7 @@ async def web() -> AsyncIterator[Web]:
             inbox=harness.inbox,
         )
     )
-    reads = StateReads(Journal(harness.memory, harness.clock, positions=Positions()))
+    reads = StateReads(Journal(harness.memory, harness.clock, positions=MemoryPositions()))
     board = BoardService(
         BoardDeps(
             items=harness.items,
@@ -117,10 +111,11 @@ async def web() -> AsyncIterator[Web]:
             assignments=harness.assignments,
             portfolio=harness.portfolio_api,
             directory=harness.directory,
-            journal=Journal(harness.memory, harness.clock, positions=Positions()),
+            journal=Journal(harness.memory, harness.clock, positions=MemoryPositions()),
             load=harness.load,
         )
     )
+    progress = FakeItemProgress()
     overrides = {
         WorkService: harness.service,
         PlanService: plans,
@@ -131,9 +126,10 @@ async def web() -> AsyncIterator[Web]:
         WorkItemRepository: harness.items,
         References: references,
         DatabaseClock: harness.clock,
+        ItemProgress: progress,
     }
     async with web_client(WorkController, WorkBodies, *HANDLERS, callers=CALLERS, overrides=overrides) as client:
-        yield Web(client, harness)
+        yield Web(client, harness, progress)
 
 
 def create(web: Web, who: str = "ben", **body: Any) -> TestResponse:
@@ -358,6 +354,25 @@ def test_items_by_type_or_template_carry_their_total(web: Web) -> None:
     assert "total" not in plain
 
 
+def test_items_filter_by_responsible_accountable_and_due_within_days_over_http(web: Web) -> None:
+    today = dt.date(2026, 12, 21)
+    mine = answer(create(web, who="ben", title="Survey", assignee_member=encode("mbr", BEN)), "createItem", 201)
+    answer(create(web, who="ben", title="Deck", due_date=today.isoformat()), "createItem", 201)
+
+    def listed(query: str, who: str = "ben") -> list[str]:
+        body = answer(web.client.get(f"/v1/items?{query}", headers=bearer(who)), "listItems", 200)
+        return sorted(item["title"] for item in body["items"])
+
+    assert listed("responsible=me") == ["Survey"]
+    assert listed(f"responsible={encode('mbr', BEN)}") == ["Survey"]
+    assert listed("responsible=unassigned") == ["Deck"]
+    assert listed("due_within_days=0") == ["Deck"]
+    assert (listed("accountable=me"), listed("accountable=me", who="ana")) == (["Survey"], [])  # who created it
+    refused = web.client.get("/v1/items?responsible=everyone", headers=bearer("ben"))
+    assert answer(refused, "listItems", 422)["errors"][0]["pointer"] == "/query/responsible"
+    assert mine["assignee"]["member"]["id"] == encode("mbr", BEN)
+
+
 async def test_an_item_moves_onto_a_newer_template_with_the_fields_it_now_requires(web: Web) -> None:
     item = answer(create(web, type="research", title="Vendor landscape"), "createItem", 201)
     admin = dataclasses.replace(
@@ -455,11 +470,24 @@ def test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transitio
     project = encode("prj", web.harness.project)
     first = answer(create(web, who="ana", title="Interview five distributors"), "createItem", 201)
     second = answer(create(web, who="ana", title="Draft the pricing section"), "createItem", 201)
+    interviews = web.harness.items.stored(first["id"]).id
+    web.progress.steps[interviews] = (1, 3)
+    mark: dict[str, object] = {
+        "mark": "input_changed",
+        "because": encode("res", uuid.UUID(int=9)),
+        "since": "2026-12-20T09:00:00Z",
+    }
+    web.progress.marks[interviews] = [mark]
     board = answer(web.client.get(f"/v1/board?project={project}&by=person", headers=bearer("ana")), "getBoard", 200)
     assert [column["state"] for column in board["columns"]][:2] == ["backlog", "ready"]
     [lane] = board["lanes"]
     ready = next(cell for cell in lane["cells"] if cell["state"] == "ready")
     assert [card["id"] for card in ready["cards"]] == [first["id"], second["id"]]
+    assert [(card["steps"], card["marks"]) for card in ready["cards"]] == [
+        ({"done": 1, "counted": 3}, [mark]),
+        (None, []),
+    ]
+    assert [kind for kind, _ in web.progress.reads] == ["steps", "marks"]  # one read of each for the page
     assert "start" in [move["event"] for move in ready["cards"][0]["moves"]]
     limits = {"columns": [{"state": "in_progress", "limit": 1}]}
     put = web.client.put(f"/v1/board/limits?project={project}", headers=bearer("ana"), json=limits)
@@ -480,6 +508,23 @@ def test_the_board_answers_columns_lanes_and_cards_and_a_move_runs_the_transitio
     assert over["warnings"] == [{"code": "over_wip_limit", "text": "In progress is over its limit of 1."}]
     transitioned = [e for e in web.harness.entries("item.transitioned") if e.payload.get("wip")]
     assert transitioned[-1].payload["wip"] == {"limit": 1, "count": 2}
+
+
+def test_the_board_as_of_a_moment_shows_the_cards_then_read_only(web: Web) -> None:
+    project = encode("prj", web.harness.project)
+    first = answer(create(web, who="ana", title="Interview five distributors"), "createItem", 201)
+    web.harness.history.take(3)
+    answer(create(web, who="ana", title="Draft the pricing section"), "createItem", 201)
+    path = f"/v1/board?project={project}&by=person"
+    past = web.client.get(f"{path}&as_of=3", headers=bearer("ana"))
+    board = answer(past, "getBoard", 200)
+    cards = [card for lane in board["lanes"] for cell in lane["cells"] for card in cell["cards"]]
+    assert [(card["id"], card["moves"]) for card in cards] == [(first["id"], [])]
+    assert (board["read_only"], board["read_only_reason"]) == (True, "as_of")
+    assert {column["state"]: column["count"] for column in board["columns"]}["ready"] == 1
+    assert (past.headers["baton-journal-position"], past.headers["baton-as-of"]) == ("3", "2026-12-01T09:03:00.000000Z")
+    present = answer(web.client.get(path, headers=bearer("ana")), "getBoard", 200)
+    assert len([c for lane in present["lanes"] for cell in lane["cells"] for c in cell["cards"]]) == 2
 
 
 def test_a_position_only_move_changes_the_shared_rank_and_no_version(web: Web) -> None:

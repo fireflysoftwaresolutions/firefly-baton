@@ -22,7 +22,9 @@ from baton_server.knowledge.application.commands import (
     RecurLesson,
     ReportOverview,
     ReportProject,
+    ReportProjectOverview,
     ReportStandup,
+    ReportTeam,
     ReportWho,
     RetireLesson,
     SupersedeLesson,
@@ -34,7 +36,9 @@ from baton_server.knowledge.application.reports import (
     ReportService,
     overview_markdown,
     project_markdown,
+    project_overview_markdown,
     standup_markdown,
+    team_markdown,
     who_markdown,
 )
 from baton_server.knowledge.domain.recall import PER_ANSWER, RecallQuery
@@ -266,3 +270,23 @@ class ReportOverviewHandler(_ReportHandler, QueryHandler[ReportOverview, Body | 
     async def do_handle(self, query: ReportOverview) -> Body | str:
         report = await self._reports.overview(query.principal)
         return overview_markdown(report) if query.markdown else await self._bodies.overview(query.principal, report)
+
+
+@query_handler
+@service
+class ReportTeamHandler(_ReportHandler, QueryHandler[ReportTeam, Body | str]):
+    @transactional(read_only=True)
+    async def do_handle(self, query: ReportTeam) -> Body | str:
+        report = await self._reports.team(query.principal, query.team_id)
+        return team_markdown(report) if query.markdown else await self._bodies.team(query.principal, report)
+
+
+@query_handler
+@service
+class ReportProjectOverviewHandler(_ReportHandler, QueryHandler[ReportProjectOverview, Body | str]):
+    @transactional(read_only=True)
+    async def do_handle(self, query: ReportProjectOverview) -> Body | str:
+        report = await self._reports.project_overview(query.principal, query.project_id)
+        if query.markdown:
+            return project_overview_markdown(report)
+        return await self._bodies.project_overview(query.principal, report)

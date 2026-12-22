@@ -33,8 +33,8 @@ from packages.server.tests.unit.work.fakes import (
     MemoryItems,
     MemoryPlans,
     MemorySearch,
-    RecordingInbox,
     RecordingPlanApprovals,
+    RecordingTakes,
 )
 
 ORG = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-1a2b3c4d5e6f")
@@ -87,7 +87,7 @@ class Harness:
             )
         )
         self.search = MemorySearch()
-        self.inbox = RecordingInbox({"ben": BEN})
+        self.inbox = RecordingTakes({"ben": BEN})
         self.plans = MemoryPlans()
         self.approvals = RecordingPlanApprovals()
         self.service = PlanService(

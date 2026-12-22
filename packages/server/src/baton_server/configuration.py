@@ -22,7 +22,7 @@ _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 # The repository's contracts/ folder, for development and tests (packages/server/src/baton_server/configuration.py).
 REPOSITORY_CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 # The documents the server reads at run time: files, then folders.
-CONTRACT_FILES = ("openapi.yaml", "mcp-tools.json")
+CONTRACT_FILES = ("openapi.yaml", "mcp-tools.json", "events.md")
 CONTRACT_FOLDERS = ("schemas", "playbooks")
 
 

@@ -141,10 +141,13 @@ def build_map(
     now: dt.datetime,
     after: str | None,
     limit: int,
+    cut_after: str | None = None,
 ) -> MapPage:
     """The page of nodes after ``after`` (a :func:`node_cursor` key), at most ``limit``. ``claims`` are the source's
     path claims (ended and due ones are left out here); ``touched`` comes truncated at least ``depth + 1`` levels
-    below the root, so the deepest nodes can count their children."""
+    below the root, so the deepest nodes can count their children. ``cut_after`` is the last group of a journal read
+    that stopped at its limit (:func:`cut_touched`): the page shows nothing after it, since the read never reached
+    there, and when it is not full the next page starts right after that group, so no folder is skipped."""
     if not 1 <= depth <= MAX_DEPTH:
         raise ValueError(f"the depth is 1 to {MAX_DEPTH}")
     nodes: dict[Key, _Node] = {}
@@ -202,6 +205,9 @@ def build_map(
     if after is not None:
         start = tuple(after.split("/"))
         shown = [(key, found) for key, found in shown if key > start]
+    if cut_after is not None:
+        end = tuple(cut_after.split("/"))
+        shown = [(key, found) for key, found in shown if key <= end]
     page: list[MapNode] = []
     for key, found in shown[:limit]:
         below = [row for row_key, row in rows if not found.pattern and row_key[: len(key)] == key]
@@ -223,5 +229,17 @@ def build_map(
                 recent_by=recent.recent_by if recent is not None else None,
             )
         )
-    more = len(shown) > limit
-    return MapPage(tuple(page), node_cursor(page[-1]) if more and page else None, tuple(over_root))
+    if len(shown) > limit and page:
+        next_after: str | None = node_cursor(page[-1])
+    else:
+        next_after = cut_after
+    return MapPage(tuple(page), next_after, tuple(over_root))
+
+
+def cut_touched(rows: Sequence[TouchedPath], limit: int) -> tuple[list[TouchedPath], str | None]:
+    """A journal read asked for ``limit + 1`` groups: the first ``limit`` and, when more came back, the key of the
+    last group kept, where the page stops (``build_map``'s ``cut_after``)."""
+    if len(rows) <= limit:
+        return list(rows), None
+    kept = list(rows[:limit])
+    return kept, kept[-1].key if kept else None

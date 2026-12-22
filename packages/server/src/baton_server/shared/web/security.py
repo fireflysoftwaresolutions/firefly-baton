@@ -50,19 +50,39 @@ RATE_LIMIT_ORDER = HIGHEST_PRECEDENCE + 550
 
 MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
-# The contract's operations with roles "public" (security: []); the contract test keeps this list equal to them.
+# The contract's operations with roles "public", as the contract writes their paths; the contract test keeps this
+# list equal to them. They pass without a baton token or a console session: the two sign-in choice operations check
+# the pending sign-in cookie themselves (D160).
 PUBLIC_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/v1/meta"),
         ("GET", "/auth/login"),
         ("GET", "/auth/callback"),
+        ("GET", "/auth/organizations"),
+        ("POST", "/auth/organizations/{slug}:choose"),
         ("POST", "/v1/auth/device/code"),
         ("POST", "/v1/auth/device/token"),
         ("POST", "/v1/auth/token"),
         ("GET", "/.well-known/oauth-protected-resource"),
         ("GET", "/.well-known/oauth-protected-resource/mcp"),
+        ("GET", "/.well-known/oauth-protected-resource/mcp/all"),
     }
 )
+
+
+def _path_pattern(template: str) -> re.Pattern[str]:
+    """A contract path as a pattern: each ``{parameter}`` matches one segment's text up to a ``/`` or ``:``."""
+    return re.compile("^" + "[^/:]+".join(re.escape(part) for part in re.split(r"\{[^}]+\}", template)) + "$")
+
+
+_PUBLIC_PATTERNS = tuple((method, _path_pattern(path)) for method, path in sorted(PUBLIC_OPERATIONS))
+
+
+def is_public(method: str, path: str) -> bool:
+    """Whether ``method path`` is one of the contract's public operations."""
+    return any(method == public and pattern.match(path) is not None for public, pattern in _PUBLIC_PATTERNS)
+
+
 # Authenticated elsewhere: the actuator on its own port, and /mcp by its OAuth resource server filter
 # (integration/mcp/oauth), which runs before this one and accepts Keycloak access tokens and baton tokens.
 OWN_AUTHENTICATION_PREFIXES = ("/actuator", "/mcp")
@@ -187,7 +207,7 @@ class BatonAuthenticationFilter(OncePerRequestFilter):
                 mutating=request.method in MUTATING,
                 request_id=request_id,
             )
-        if (request.method, request.url.path) in PUBLIC_OPERATIONS:
+        if is_public(request.method, request.url.path):
             return None
         raise Unauthorized
 

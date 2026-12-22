@@ -1,5 +1,6 @@
 """In-memory work ports with the database's rules, a coordination double holding item locks, an inbox recorder."""
 
+import asyncio
 import copy
 import dataclasses
 import datetime as dt
@@ -7,6 +8,8 @@ import uuid
 from collections.abc import Collection, Mapping, Sequence
 
 from baton_protocol.problems import ProblemType
+from baton_server.inbox.domain.events import Decider
+from baton_server.journal.application.api import AsOf, JournalExtent
 from baton_server.shared.kernel.errors import Conflict, Forbidden, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
@@ -30,6 +33,29 @@ from baton_server.work.domain.labels import Label, label_key
 from baton_server.work.domain.plans import Plan, Revision
 from baton_server.work.domain.search import DocumentKind, SearchDocument
 
+POSITIONS_START = dt.datetime(2026, 12, 1, 9, 0, tzinfo=dt.UTC)
+
+
+class MemoryPositions:
+    """The journal's positions in a test: the head is ``head``; position n committed n minutes after
+    ``POSITIONS_START``, so a read ``as_of`` a position answers that moment."""
+
+    def __init__(self, head: int = 9) -> None:
+        self.head_position = head
+
+    async def commit_position(self) -> int:
+        raise AssertionError("a read commits no position")
+
+    async def head(self, org_id: uuid.UUID) -> int:
+        return self.head_position
+
+    async def extent(self, org_id: uuid.UUID) -> JournalExtent:
+        return JournalExtent(self.head_position, 1, POSITIONS_START + dt.timedelta(minutes=1))
+
+    async def resolve(self, org_id: uuid.UUID, as_of: int | dt.datetime) -> AsOf:
+        position = as_of if isinstance(as_of, int) else int((as_of - POSITIONS_START).total_seconds() // 60)
+        return AsOf(position, POSITIONS_START + dt.timedelta(minutes=position), self.head_position)
+
 
 def _from_cursor[T](rows: list[T], page: PageRequest) -> list[T]:
     if page.after is None:
@@ -41,6 +67,10 @@ def _from_cursor[T](rows: list[T], page: PageRequest) -> list[T]:
 class MemoryItems:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, WorkItem] = {}
+
+    def stored(self, human_id: str) -> WorkItem:
+        """The stored row of an item, as the database holds it."""
+        return next(item for item in self.rows.values() if item.human_id == human_id)
 
     async def get(self, org_id: uuid.UUID, item_id: uuid.UUID) -> WorkItem | None:
         return copy.deepcopy(self.rows.get(item_id))
@@ -529,6 +559,10 @@ class TakeRecord:
     state: str = "open"
     reason: str | None = None
 
+    @property
+    def subject_ref(self) -> str:
+        return self.unit
+
 
 class RecordingTakes(RecordingInbox):
     """The inbox's take requests as work uses them: opened, counted per requester, withdrawn by unit."""
@@ -536,6 +570,7 @@ class RecordingTakes(RecordingInbox):
     def __init__(self, handles: Mapping[str, uuid.UUID]) -> None:
         super().__init__(handles)
         self.takes: dict[uuid.UUID, TakeRecord] = {}
+        self.kept: dict[int, dict[uuid.UUID, TakeRecord]] = {}
 
     async def open_take(
         self,
@@ -565,8 +600,16 @@ class RecordingTakes(RecordingInbox):
         self.takes[record.id] = record
         return record
 
-    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[TakeRecord]:
-        return [t for t in self.takes.values() if t.unit == unit and t.state == "open"]
+    def keep(self, position: int) -> None:
+        """The take requests as the history tables hold them at a journal position."""
+        self.kept[position] = copy.deepcopy(self.takes)
+
+    async def open_takes(self, org_id: uuid.UUID, unit: str, *, moment: AsOf | None = None) -> Sequence[TakeRecord]:
+        takes = self.takes
+        if moment is not None:
+            positions = [position for position in self.kept if position <= moment.position]
+            takes = self.kept[max(positions)] if positions else {}
+        return [t for t in takes.values() if t.unit == unit and t.state == "open"]
 
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
@@ -591,6 +634,17 @@ class RecordingTakes(RecordingInbox):
             take.state, take.reason = "withdrawn", reason
         return len(open_)
 
+    async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[TakeRecord]:
+        return [t for t in self.takes.values() if t.project_id == project_id and t.state == "open"]
+
+    async def pass_take_on(self, org_id: uuid.UUID, request_id: uuid.UUID, decider: Decider) -> TakeRecord:
+        record = self.takes[request_id]
+        assert record.state == "open", "an open request passes on"
+        assert decider.passed_over, "a request passes on past its decider"
+        record.to, record.basis = Target(decider.member_id, None), decider.basis.value
+        record.passed_over = (*record.passed_over, decider.passed_over[-1])
+        return record
+
     async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[TakeRecord]) -> list[dict[str, object]]:
         return [{"id": str(r.id), "kind": "take", "subject": r.unit} for r in requests]
 
@@ -608,7 +662,7 @@ class MemoryLoad:
         counts: dict[uuid.UUID, int] = {}
         for item in self._items.rows.values():
             person = item.assignee_member_id
-            if person in member_ids and item.state.open and item.project_id in visible_projects:
+            if person is not None and person in member_ids and item.state.open and item.project_id in visible_projects:
                 counts[person] = counts.get(person, 0) + 1
         return {person: LoadCount(items=count) for person, count in counts.items()}
 
@@ -737,8 +791,14 @@ class MemoryBoardLimits:
 
     def __init__(self) -> None:
         self.rows: dict[tuple[str, uuid.UUID], list[WipLimit]] = {}
+        self._locks: dict[tuple[str, uuid.UUID], asyncio.Lock] = {}
+
+    async def lock(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> None:
+        """Held until the unit's write (``replace``) ends it, as the unit's end releases an advisory lock."""
+        await self._locks.setdefault((scope_kind.value, scope_id), asyncio.Lock()).acquire()
 
     async def limits(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> Sequence[WipLimit]:
+        await asyncio.sleep(0)  # a database read: another unit may run meanwhile
         order = ["backlog", "ready", "in_progress", "blocked", "in_review", "done"]
         rows = self.rows.get((scope_kind.value, scope_id), [])
         return sorted(rows, key=lambda limit: order.index(limit.state.value))
@@ -746,7 +806,87 @@ class MemoryBoardLimits:
     async def replace(
         self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, limits: Sequence[WipLimit]
     ) -> int:
-        current = self.rows.get((scope_kind.value, scope_id), [])
+        current = await self.limits(org_id, scope_kind, scope_id)
         version = max((limit.version for limit in current), default=0) + 1
         self.rows[(scope_kind.value, scope_id)] = [dataclasses.replace(limit, version=version) for limit in limits]
+        held = self._locks.get((scope_kind.value, scope_id))
+        if held is not None and held.locked():
+            held.release()
         return version
+
+
+class FakeItemProgress:
+    """The steps of each item's run (execution) and the marks of its results (ledger), as the test sets them; the
+    reads it saw, to show a board page asks once."""
+
+    def __init__(self) -> None:
+        self.steps: dict[uuid.UUID, tuple[int, int]] = {}
+        self.marks: dict[uuid.UUID, list[dict[str, object]]] = {}
+        self.reads: list[tuple[str, frozenset[uuid.UUID]]] = []
+
+    async def item_steps(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, tuple[int, int]]:
+        self.reads.append(("steps", frozenset(item_ids)))
+        return {item: self.steps[item] for item in item_ids if item in self.steps}
+
+    async def item_marks(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible_projects: frozenset[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, object]]]:
+        self.reads.append(("marks", frozenset(item_ids)))
+        return {item: self.marks.get(item, []) for item in item_ids}
+
+
+class MemoryWorkHistory:
+    """The history tables of items, plans and board limits: ``take(position)`` keeps the state at that journal
+    position; a read as of a moment answers the latest state kept at or before it (nothing before the first)."""
+
+    def __init__(self, items: MemoryItems, plans: "MemoryPlans", limits: MemoryBoardLimits) -> None:
+        self._items, self._plans, self._limits = items, plans, limits
+        self._kept: dict[int, tuple[MemoryItems, MemoryPlans, MemoryBoardLimits]] = {}
+
+    def take(self, position: int) -> None:
+        items, plans, limits = MemoryItems(), MemoryPlans(), MemoryBoardLimits()
+        items.rows = copy.deepcopy(self._items.rows)
+        plans.rows = copy.deepcopy(self._plans.rows)
+        limits.rows = copy.deepcopy(self._limits.rows)
+        self._kept[position] = (items, plans, limits)
+
+    def _at(self, moment: AsOf) -> tuple[MemoryItems, "MemoryPlans", MemoryBoardLimits]:
+        kept = [position for position in self._kept if position <= moment.position]
+        return self._kept[max(kept)] if kept else (MemoryItems(), MemoryPlans(), MemoryBoardLimits())
+
+    async def items(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest, *, moment: AsOf) -> Page[WorkItem]:
+        return await self._at(moment)[0].list(org_id, query, page)
+
+    async def many(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, WorkItem]:
+        return await self._at(moment)[0].many(org_id, item_ids)
+
+    async def board_rows(self, org_id: uuid.UUID, query: ItemQuery, *, limit: int, moment: AsOf) -> Sequence[BoardRow]:
+        return await self._at(moment)[0].board_rows(org_id, query, limit=limit)
+
+    async def plan(self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf) -> Plan | None:
+        return await self._at(moment)[1].get(org_id, plan_id)
+
+    async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf) -> Plan | None:
+        return await self._at(moment)[1].get_by_human_id(org_id, human_id)
+
+    async def board_limits(
+        self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, *, moment: AsOf
+    ) -> Sequence[WipLimit]:
+        return await self._at(moment)[2].limits(org_id, scope_kind, scope_id)
+
+    async def milestone_counts(
+        self,
+        org_id: uuid.UUID,
+        milestone_ids: Collection[uuid.UUID],
+        *,
+        today: dt.date,
+        visible_projects: Collection[uuid.UUID],
+        moment: AsOf,
+    ) -> Mapping[uuid.UUID, MilestoneCounts]:
+        return await self._at(moment)[0].milestone_counts(
+            org_id, milestone_ids, today=today, visible_projects=visible_projects
+        )

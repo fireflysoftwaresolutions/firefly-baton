@@ -10,7 +10,9 @@ the ``/mcp`` endpoint on pyfly's portable streamable HTTP transport (ADR 0010, A
   version and metadata on every request and call ``server/discover``. Hosts and origins are explicit, bodies are at
   most 64 KiB. The caller is authenticated before the transport runs (``BatonAuthenticationFilter``); a protocol
   session is bound to the credential that opened it.
-- ``serve_mcp`` mounts the endpoint's route on the web application and runs its lifespan with it; with
+- ``/mcp/all`` is the same server on its own resource, for a chat host that lists every tool (D209,
+  ``profiles.py``): ``tools/list`` answers the host's profile, ``tools/call`` runs every tool on both.
+- ``serve_mcp`` mounts the endpoint's routes on the web application and runs its lifespan with it; with
   ``baton.surfaces.mcp: false`` neither the beans nor the route exist.
 """
 
@@ -34,15 +36,19 @@ from pyfly.context.conditions import conditional_on_property
 from pyfly.mcp import McpServer, McpSessionPrincipal, McpSessionStore, McpTransport
 from starlette.applications import Starlette
 from starlette.requests import Request
+from starlette.routing import Route
 
 from baton_server.configuration import BatonProperties
 from baton_server.integration.mcp.catalog import Catalog
-from baton_server.integration.mcp.dispatch import ToolDispatcher, ToolSet
+from baton_server.integration.mcp.dispatch import ToolDispatcher, ToolSet, client_of_request
+from baton_server.integration.mcp.oauth.filter import FULL_SET_PATH, is_full_set
+from baton_server.integration.mcp.oauth.metadata import full_set_resource
+from baton_server.integration.mcp.profiles import ToolProfile, profile_of, profiled
 from baton_server.integration.mcp.prompts import PromptSet
 from baton_server.integration.mcp.resources import ResourceReader
 from baton_server.integration.mcp.settings import McpProperties
 from baton_server.integration.mcp.tools.kit import ReadHeads
-from baton_server.shared.web.principal import BatonPermissionEvaluator, BatonSecurityContext
+from baton_server.shared.web.principal import BatonPermissionEvaluator, BatonSecurityContext, optional_principal
 from baton_server.shared.web.security import RateLimitBuckets
 
 MCP_SWITCH = "baton.surfaces.mcp"
@@ -50,6 +56,7 @@ PATH = "/mcp"
 # A protocol session lives as long as the client keeps calling, and never longer than one working day: a
 # reconnecting client initializes again with whatever credential it holds then.
 LONGEST_PROTOCOL_SESSION = dt.timedelta(hours=12)
+FULL_SET_STATE = "baton_mcp_full_set"
 
 INSTRUCTIONS = (
     "baton keeps the live ledger of who works on what: research, writing, data analysis, code and any other shared "
@@ -88,6 +95,8 @@ class BatonMcpServer(McpServer):
             extensions=[Apps()],
         )
         self.registry.cache_hints = CACHE_HINTS
+        # tools/list answers the host's profile (D173), which the request's client, credential and URL decide.
+        self.registry.add_request_handler("tools/list", types.PaginatedRequestParams, self._listed_tools)
         self._catalog = catalog
         self._dispatcher = dispatcher
         self._readers = tuple(readers)
@@ -96,8 +105,11 @@ class BatonMcpServer(McpServer):
         if unknown:
             raise ValueError(f"prompts {', '.join(unknown)} are not in contracts/mcp-tools.json")
 
-    async def list_tools(self) -> list[types.Tool]:
-        return [tool.listed() for tool in self._dispatcher.served()]
+    async def list_tools(self, profile: ToolProfile = ToolProfile.ALL) -> list[types.Tool]:
+        return [tool.listed() for tool in profiled(self._dispatcher.served(), profile)]
+
+    async def _listed_tools(self, ctx: Any, params: Any) -> types.ListToolsResult:
+        return types.ListToolsResult(tools=await self.list_tools(request_profile(ctx)))
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> types.CallToolResult:
         return await self._dispatcher.call(name, arguments, context)
@@ -125,6 +137,13 @@ class BatonMcpServer(McpServer):
         if render is None:
             raise MCPError(types.INVALID_PARAMS, f"Unknown prompt: {name}")
         return await render(dict(arguments or {}))
+
+
+def request_profile(request_context: Any) -> ToolProfile:
+    """The tool profile of one ``tools/list`` request: its client, its caller and the resource it calls."""
+    request = getattr(request_context, "request", None)
+    full = request is not None and calls_full_set(request)
+    return profile_of(client_of_request(request_context), optional_principal(), full=full)
 
 
 @configuration
@@ -168,6 +187,8 @@ def session_principal(request: Request, context: Any) -> McpSessionPrincipal | N
     if credential is None:
         return None
     resource = getattr(request.app.state, "baton_mcp_resource", None) or str(request.url.replace(query=""))
+    if calls_full_set(request):
+        resource = full_set_resource(resource)
     return McpSessionPrincipal(
         owner=f"{principal.org_id}/{credential}",
         resource=str(resource),
@@ -175,10 +196,32 @@ def session_principal(request: Request, context: Any) -> McpSessionPrincipal | N
     )
 
 
+class FullSet:
+    """The full tool set's resource, ``/mcp/all`` (D209), on the one transport of ``/mcp``: the request reaches the
+    transport at its path, marked so ``tools/list`` and the protocol session know which resource it called."""
+
+    def __init__(self, transport: Any) -> None:
+        self._transport = transport
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        state = dict(scope.get("state") or {})
+        state[FULL_SET_STATE] = True
+        await self._transport({**scope, "path": PATH, "raw_path": PATH.encode(), "state": state}, receive, send)
+
+
+def calls_full_set(request: Any) -> bool:
+    """Whether a request reached the server through the full tool set's resource."""
+    if getattr(getattr(request, "state", None), FULL_SET_STATE, False):
+        return True
+    url = getattr(request, "url", None)
+    return url is not None and is_full_set(str(url.path))
+
+
 @component
 @conditional_on_property(MCP_SWITCH, having_value="true", match_if_missing=True)
 class McpEndpoint:
-    """``/mcp`` on pyfly's transport, with the protocol sessions in pyfly's SQL session store."""
+    """``/mcp`` on pyfly's transport, with the protocol sessions in pyfly's SQL session store, and the full tool
+    set's ``/mcp/all`` (D209) on the same transport; a protocol session is bound to the resource it opened on."""
 
     def __init__(
         self, server: BatonMcpServer, store: McpSessionStore, properties: BatonProperties, mcp: McpProperties
@@ -197,8 +240,8 @@ class McpEndpoint:
         )
 
     @property
-    def route(self) -> Any:
-        return self.transport.route
+    def routes(self) -> list[Any]:
+        return [self.transport.route, Route(FULL_SET_PATH, FullSet(self.transport))]
 
     def lifespan(self) -> Any:
         return self.transport.lifespan()
@@ -213,7 +256,7 @@ async def serve_mcp(app: Starlette, context: ApplicationContext) -> AsyncIterato
         return
     endpoint = endpoints[0]
     app.state.baton_mcp_resource = endpoint.resource
-    if not any(getattr(route, "path", None) == PATH for route in app.router.routes):
-        app.router.routes.append(endpoint.route)
+    mounted = {getattr(route, "path", None) for route in app.router.routes}
+    app.router.routes.extend(route for route in endpoint.routes if getattr(route, "path", None) not in mounted)
     async with endpoint.lifespan():
         yield

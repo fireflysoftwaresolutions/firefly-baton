@@ -40,11 +40,13 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Uuid as UuidType
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from baton_protocol.problems import ProblemType
 from baton_server.shared.kernel.errors import DomainError
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
+from baton_server.shared.persistence.pages import cursor_of
 from baton_server.shared.persistence.pages import position as keyset_after
 from baton_server.shared.persistence.synchronization import POSITION, before_commit, open_unit
 
@@ -327,6 +329,48 @@ def _tables(name: str, columns: tuple[tuple[str, Any], ...]) -> tuple[TableClaus
     return current, history
 
 
+def _halves(
+    name: str,
+    columns: tuple[tuple[str, Any], ...],
+    moment: Moment,
+    where: Callable[[Any], ColumnElement[bool]],
+    *,
+    alias: str | None = None,
+) -> tuple[tuple[Any, ColumnElement[bool]], tuple[Any, ColumnElement[bool]] | None]:
+    """The current table and the predicate of its rows valid at ``moment``, and the history table with its own (None
+    for an insert-only table), ``where`` applied to each; aliased when ``alias`` is given."""
+    if name not in TRACKED and name not in INSERT_ONLY:
+        raise ValueError(f"{name} keeps no versions: an as_of read cannot answer it")
+    current, history = _tables(name, columns)
+    current_from: Any = current.alias(alias) if alias is not None else current
+    history_from: Any = history.alias(f"{alias}_history") if alias is not None else history
+    position = literal(moment.position)
+    at = moment.committed_at
+    org = "id" if name == "organizations" else "org_id"
+
+    def began(t: Any) -> ColumnElement[bool]:
+        if moment.position <= 0:
+            return false()
+        return and_(
+            t.c.sys_from_at <= at,
+            or_(t.c.sys_from_at <= at - WINDOW, _position_of(t.c[org], t.c.sys_from_txn) <= position),
+        )
+
+    live = and_(where(current_from), began(current_from))
+    if name in INSERT_ONLY:
+        return (current_from, live), None
+    valid = and_(
+        where(history_from),
+        history_from.c.sys_to_at > at - WINDOW,
+        began(history_from),
+        or_(
+            history_from.c.sys_to_at > at + WINDOW,
+            _position_of(history_from.c[org], history_from.c.sys_to_txn) > position,
+        ),
+    )
+    return (current_from, live), (history_from, valid)
+
+
 def _position_of(org: ColumnElement[Any], txn: ColumnElement[Any]) -> Any:
     transactions = table("journal_transactions", column("org_id"), column("txn_id"), column("position"), schema="baton")
     return (
@@ -377,32 +421,33 @@ class AsOfReader:
     ) -> Select[Any]:
         """:meth:`union` for a tracked table named by its name and the ``(column, type)`` pairs to read: how a context
         reads, as of a moment, a table another context owns (by name only, never through its model)."""
-        if name not in TRACKED and name not in INSERT_ONLY:
-            raise ValueError(f"{name} keeps no versions: an as_of read cannot answer it")
-        current, history = _tables(name, columns)
-        position = literal(moment.position)
-        at = moment.committed_at
-        org = "id" if name == "organizations" else "org_id"
-
-        def began(t: TableClause) -> ColumnElement[bool]:
-            if moment.position <= 0:
-                return false()
-            return and_(
-                t.c.sys_from_at <= at,
-                or_(t.c.sys_from_at <= at - WINDOW, _position_of(t.c[org], t.c.sys_from_txn) <= position),
-            )
-
         names = [n for n, _ in columns]
-        live = select(*(current.c[n] for n in names)).where(where(current), began(current))
-        if name in INSERT_ONLY:
-            return live
-        past = select(*(history.c[n] for n in names)).where(
-            where(history),
-            history.c.sys_to_at > at - WINDOW,
-            began(history),
-            or_(history.c.sys_to_at > at + WINDOW, _position_of(history.c[org], history.c.sys_to_txn) > position),
-        )
-        return live.union_all(past)
+        (current, live), past = _halves(name, columns, moment, where)
+        now: list[ColumnElement[Any]] = [current.c[n] for n in names]
+        selected = select(*now).where(live)
+        if past is None:
+            return selected
+        history, valid = past
+        then: list[ColumnElement[Any]] = [history.c[n] for n in names]
+        return selected.union_all(select(*then).where(valid))
+
+    def exists(
+        self,
+        model: type[Base],
+        moment: Moment,
+        where: Callable[[Any], ColumnElement[bool]],
+        *,
+        alias: str,
+    ) -> ColumnElement[bool]:
+        """Whether a row ``where`` names existed at ``moment``: ``EXISTS`` on the current rows ``OR EXISTS`` on the
+        history rows, each correlated with the statement around it (a filter of another tracked table as of the same
+        moment). The tables take ``alias``, so a read may nest the table it filters (an item's blockers)."""
+        (current, live), past = _halves(model.__tablename__, self._columns(model), moment, where, alias=alias)
+        found = select(literal(1)).select_from(current).where(live).exists()
+        if past is None:
+            return found
+        history, valid = past
+        return or_(found, select(literal(1)).select_from(history).where(valid).exists())
 
     async def models[M: Base](
         self,
@@ -412,10 +457,14 @@ class AsOfReader:
         *,
         order_by: Callable[[Any], Sequence[Any]] | None = None,
         limit: int | None = None,
+        first_of: Callable[[Any], Sequence[Any]] | None = None,
     ) -> list[M]:
-        """The rows of :meth:`union` as transient ``model`` instances, ordered by ``order_by(columns)``."""
+        """The rows of :meth:`union` as transient ``model`` instances, ordered by ``order_by(columns)``; with
+        ``first_of``, only the first row of each group it names (``DISTINCT ON``, the order leading with it)."""
         rows = self.union(model, moment, where).subquery("as_of")
         statement: Select[Any] = select(rows)
+        if first_of is not None:
+            statement = statement.ext(distinct_on(*first_of(rows.c)))
         if order_by is not None:
             statement = statement.order_by(*order_by(rows.c))
         if limit is not None:
@@ -473,3 +522,69 @@ async def page_as_of[M: Base, T](
     value = getattr(last_row, sort_property)
     key = value.isoformat() if isinstance(value, dt.date) else str(value) if isinstance(value, uuid.UUID) else value
     return Page(items, Cursor((key,), getattr(last_row, "id")).encode())  # noqa: B009 - every paged model has an id
+
+
+@dataclass(frozen=True, slots=True)
+class AsOfKey:
+    """A sort key of an as_of page: the property its cursor carries, its direction, and how to compute it from a
+    table's columns when it is not a column of its own (a model's computed key, ``coalesce(due_date, …)``)."""
+
+    name: str
+    descending: bool = False
+    compute: Callable[[Any], ColumnElement[Any]] | None = None
+
+    def of(self, columns: Any) -> ColumnElement[Any]:
+        return self.compute(columns) if self.compute is not None else columns[self.name]
+
+
+def _beyond(columns: Any, keys: Sequence[AsOfKey], last: Sequence[Any], last_id: uuid.UUID) -> ColumnElement[bool]:
+    """The rows after the cursor's in the order of ``keys`` then the id ascending: an ``OR`` of prefix equalities,
+    with the redundant bound on the first key that starts an index range at the cursor (as ``pages.bound`` adds)."""
+    branches: list[ColumnElement[bool]] = []
+    equal: list[ColumnElement[bool]] = []
+    for key, value in zip(keys, last, strict=True):
+        expression = key.of(columns)
+        branches.append(and_(*equal, expression < value if key.descending else expression > value))
+        equal.append(expression == value)
+    branches.append(and_(*equal, columns.id > last_id))
+    first = keys[0].of(columns) if keys else columns.id
+    start = (first <= last[0] if keys[0].descending else first >= last[0]) if keys else columns.id > last_id
+    return and_(start, or_(*branches))
+
+
+async def keyset_as_of[M: Base](
+    session: AsyncSession,
+    model: type[M],
+    moment: Moment,
+    where: Callable[[TableClause], ColumnElement[bool]],
+    page: PageRequest,
+    *,
+    org_id: uuid.UUID,
+    keys: Sequence[AsOfKey],
+) -> tuple[list[M], str | None]:
+    """One keyset page of a tracked table as of ``moment`` in a multi-key order (``keys``, then the id ascending):
+    the page's rows as transient models and the next cursor, in the form a current page's has (``pages.page_of``),
+    so a client pages the past as it pages the present. The caller maps the rows with its current projection."""
+    names = [key.name for key in keys]
+    after = keyset_after(page, model, org_id=org_id, sort_property=names or None)
+
+    def bounded(t: TableClause) -> ColumnElement[bool]:
+        if after is None:
+            return where(t)
+        return and_(where(t), _beyond(t.c, keys, [after.keys[name] for name in names], after.keys["id"]))
+
+    rows = AsOfReader(session).union(model, moment, bounded).subquery("as_of")
+    computed = [key.of(rows.c).label(f"sort_{number}") for number, key in enumerate(keys)]
+    order = [*(c.desc() if key.descending else c.asc() for key, c in zip(keys, computed, strict=True)), rows.c.id]
+    result = await session.execute(select(rows, *computed).order_by(*order).limit(page.limit + 1))
+    mapped = AsOfReader._keys(model)
+    found: list[tuple[M, tuple[Any, ...]]] = []
+    for row in result:
+        values = row._mapping
+        instance = model(**{mapped[name]: values[name] for name in mapped})
+        found.append((instance, tuple(values[f"sort_{number}"] for number in range(len(keys)))))
+    kept = found[: page.limit]
+    if len(found) <= page.limit:
+        return [instance for instance, _ in kept], None
+    last, sort_values = kept[-1]
+    return [instance for instance, _ in kept], cursor_of(sort_values, getattr(last, "id"))  # noqa: B009 - paged rows have an id

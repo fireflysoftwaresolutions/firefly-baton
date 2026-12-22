@@ -30,6 +30,7 @@ from baton_server.identity.adapters.persistence.identity import (
     SqlLoginAttempts,
     SqlMembers,
     SqlOrganizations,
+    SqlPendingSignIns,
     SqlPlaceholderReferences,
     SqlServiceAccounts,
     SqlTeams,
@@ -48,21 +49,23 @@ from baton_server.identity.application.ports import (
     LoginAttemptStore,
     MemberRepository,
     OrganizationRepository,
+    PendingSignInStore,
     PlaceholderReferences,
     ServiceAccount,
     ServiceAccountRepository,
+    SignInMembership,
     TeamMembership,
     TeamRepository,
     TokenRevocationNotifier,
     TokenStore,
 )
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
+from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, TeamRole
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
-from baton_server.shared.kernel.errors import StaleVersion
+from baton_server.shared.kernel.errors import StaleVersion, Unavailable
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
 from baton_server.shared.kernel.transactions import TransactionSettings
@@ -81,6 +84,7 @@ REPOSITORIES = (
     SqlDeviceAuthorizations,
     SqlConsoleSessions,
     SqlLoginAttempts,
+    SqlPendingSignIns,
     SqlConnectorRevocations,
     SqlPlaceholderReferences,
     SqlAwayPeriods,
@@ -117,6 +121,7 @@ def test_the_context_binds_every_identity_port_to_its_repository(identity: Appli
         DeviceAuthorizationStore: SqlDeviceAuthorizations,
         ConsoleSessionStore: SqlConsoleSessions,
         LoginAttemptStore: SqlLoginAttempts,
+        PendingSignInStore: SqlPendingSignIns,
         ConnectorRevocationStore: SqlConnectorRevocations,
         PlaceholderReferences: SqlPlaceholderReferences,
         AwayPeriodRepository: SqlAwayPeriods,
@@ -563,11 +568,11 @@ async def test_a_console_session_resolves_from_its_cookie_and_ends_with_its_memb
     assert found.ended_at == T0
 
 
-async def test_a_sign_in_attempt_is_taken_once_and_its_state_is_never_stored(baton: Any, identity: Any) -> None:
+async def test_a_sign_in_attempt_is_taken_once_with_its_organization_and_its_state_is_never_stored(baton: Any, identity: Any) -> None:
     attempts = SqlLoginAttempts()
     state = secrets.token_urlsafe(16)
     nonce = secrets.token_urlsafe(24)
-    attempt = LoginAttempt(state, nonce, secrets.token_urlsafe(48), "/board", T0, 300)
+    attempt = LoginAttempt(state, nonce, secrets.token_urlsafe(48), "/board", T0, 300, "acme-research")
     resolver = TransactionSettings.resolver("login")
     await in_unit(resolver, lambda: attempts.put(attempt))
     async with baton.connect() as connection:
@@ -579,6 +584,177 @@ async def test_a_sign_in_attempt_is_taken_once_and_its_state_is_never_stored(bat
     assert plain == 1
     assert taken == attempt
     assert twice is None
+
+
+async def _database_now(baton: Any) -> dt.datetime:
+    async with baton.connect() as connection:
+        return await connection.fetchval("SELECT now()")
+
+
+def _pending(now: dt.datetime, *, created: dt.timedelta = dt.timedelta(0), email: str | None = None) -> PendingSignIn:
+    created_at = now + created
+    return PendingSignIn(
+        id_hash=sha(secrets.token_urlsafe(16)),
+        issuer="https://id.example.test/realms/baton",
+        subject=f"subject-{uuid.uuid4().hex}",
+        auth_time=created_at - dt.timedelta(seconds=3),
+        return_to="/plans",
+        email=email,
+        created_at=created_at,
+        expires_at=created_at + dt.timedelta(minutes=5),
+    )
+
+
+async def test_a_pending_sign_in_is_found_with_its_email_until_it_is_taken_once(
+    baton: Any, identity: Any, organization: Any
+) -> None:
+    store = SqlPendingSignIns()
+    pending = _pending(await _database_now(baton), email="ana@example.org")
+    resolver = TransactionSettings.resolver("sign-in")
+    await in_unit(resolver, lambda: store.put(pending))
+    found = await in_unit(resolver, lambda: store.find(pending.id_hash))
+    taken = await in_unit(settings(organization), lambda: store.take(pending.id_hash))
+    twice = await in_unit(settings(organization), lambda: store.take(pending.id_hash))
+    after = await in_unit(resolver, lambda: store.find(pending.id_hash))
+    assert found == pending
+    assert taken == pending
+    assert twice is None
+    assert after is None
+
+
+async def _waits_for_a_row_lock(baton: Any) -> None:
+    """Return once some transaction of this database waits for a row lock, each poll one round trip."""
+    async with baton.connect() as observer:
+        for _ in range(5000):
+            if await observer.fetchval(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            ):
+                return
+    raise AssertionError("no transaction ever waited for the pending sign-in's row")
+
+
+async def test_a_concurrent_choice_waits_for_the_first_take_and_then_finds_nothing(
+    baton: Any, identity: Any, organization: Any
+) -> None:
+    store = SqlPendingSignIns()
+    pending = _pending(await _database_now(baton))
+    await in_unit(TransactionSettings.resolver("sign-in"), lambda: store.put(pending))
+    taken = asyncio.Event()
+    release = asyncio.Event()
+
+    async def first() -> PendingSignIn | None:
+        found = await store.take(pending.id_hash)
+        taken.set()
+        await release.wait()  # the first choice's unit stays open while the second one tries
+        return found
+
+    async def second() -> PendingSignIn | None:
+        await taken.wait()
+        waiter = asyncio.ensure_future(in_unit(settings(organization), lambda: store.take(pending.id_hash)))
+        await _waits_for_a_row_lock(baton)
+        release.set()
+        return await waiter
+
+    results = await asyncio.gather(in_unit(settings(organization), first), second())
+    assert results == [pending, None]
+
+
+async def test_a_pending_sign_in_expires_by_the_database_clock(baton: Any, identity: Any) -> None:
+    store = SqlPendingSignIns()
+    now = await _database_now(baton)
+    expired = _pending(now, created=dt.timedelta(minutes=-6))  # its five minutes ended a minute ago
+    live = _pending(now, created=dt.timedelta(minutes=-4))  # a minute left
+    resolver = TransactionSettings.resolver("sign-in")
+
+    async def put() -> None:
+        await store.put(expired)
+        await store.put(live)
+
+    await in_unit(resolver, put)
+    found_expired = await in_unit(resolver, lambda: store.find(expired.id_hash))
+    taken_expired = await in_unit(resolver, lambda: store.take(expired.id_hash))
+    found_live = await in_unit(resolver, lambda: store.find(live.id_hash))
+    assert found_expired is None
+    assert taken_expired is None
+    assert found_live == live
+
+
+async def test_pending_sign_ins_past_the_cap_are_unavailable(baton: Any, identity: Any) -> None:
+    store = SqlPendingSignIns()
+    one_more = _pending(await _database_now(baton))
+    async with baton.connect("baton_app") as connection:
+        await connection.execute(
+            "INSERT INTO baton.console_pending_sign_ins (id_hash, oidc_issuer, oidc_subject, auth_time, expires_at) "
+            "SELECT sha256(convert_to('cap' || g, 'UTF8')), 'https://id.example.test', 'cap' || g, now(), "
+            "now() + interval '5 minutes' FROM generate_series(1, 1000 - (SELECT count(*) FROM "
+            "baton.console_pending_sign_ins p WHERE p.expires_at > now())) g"
+        )
+    try:
+        with pytest.raises(Unavailable):
+            await in_unit(TransactionSettings.resolver("sign-in"), lambda: store.put(one_more))
+    finally:
+        async with baton.connect("baton_app") as connection:
+            await connection.execute("DELETE FROM baton.console_pending_sign_ins WHERE oidc_subject LIKE 'cap%'")
+
+
+async def test_sign_in_memberships_are_the_organizations_where_the_identity_is_an_active_person(
+    baton: Any, identity: Any, organization: Any, other_organization: Any, make_organization: Any
+) -> None:
+    third = await make_organization(baton)
+    issuer, subject = "https://id.example.test/realms/baton", f"subject-{uuid.uuid4().hex}"
+    for org, status in ((organization, "active"), (other_organization, "active"), (third, "deactivated")):
+        async with baton.transaction("baton_app", org.id) as connection:
+            await connection.execute(
+                "UPDATE baton.members SET oidc_issuer = $3, oidc_subject = $4, status = $5, "
+                "deactivated_at = CASE WHEN $5 = 'deactivated' THEN now() END WHERE org_id = $1 AND id = $2",
+                org.id,
+                org.member_id,
+                issuer,
+                subject,
+                status,
+            )
+    store = SqlPendingSignIns()
+    resolver = TransactionSettings.resolver("sign-in")
+    found = await in_unit(resolver, lambda: store.memberships(issuer, subject))
+    unknown = await in_unit(resolver, lambda: store.memberships(issuer, "nobody"))
+    names = {org.id: await _organization_name(baton, org.id) for org in (organization, other_organization)}
+    expected = sorted(
+        (SignInMembership(org.id, org.slug, names[org.id], org.member_id) for org in (organization, other_organization)),
+        key=lambda one: (one.slug, str(one.org_id)),
+    )
+    assert list(found) == expected
+    assert list(unknown) == []
+
+
+async def _organization_name(baton: Any, org_id: uuid.UUID) -> str:
+    async with baton.connect() as connection:
+        return await connection.fetchval("SELECT name FROM baton.organizations WHERE id = $1", org_id)
+
+
+async def test_the_agents_of_several_members_are_read_in_one_query_by_id(identity: Any, organization: Any) -> None:
+    agents, members = SqlAgents(), SqlMembers()
+    bea = Member(organization.id, uuid.uuid4(), MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.MEMBER, "Bea", T0)
+    nobody = Member(organization.id, uuid.uuid4(), MemberKind.PERSON, MemberStatus.ACTIVE, OrgRole.MEMBER, "Cai", T0)
+    made = [
+        Agent(organization.id, uuid.UUID(int=number, version=4), "codex", label, T0, member_id=owner)
+        for number, owner, label in ((2, organization.member_id, "laptop"), (1, bea.id, "desk"), (3, bea.id, "lab"))
+    ]
+
+    async def add() -> None:
+        await members.add(bea)
+        await members.add(nobody)
+        for agent in made:
+            await agents.add(agent)
+
+    await in_unit(settings(organization), add)
+    found = await in_unit(
+        settings(organization),
+        lambda: agents.ids_of_members(organization.id, [organization.member_id, bea.id, nobody.id]),
+    )
+    existing = await in_unit(settings(organization), lambda: agents.list(organization.id, PageRequest(limit=50)))
+    own = sorted(a.id for a in existing.items if a.member_id == organization.member_id)
+    assert found == {organization.member_id: own, bea.id: [made[1].id, made[2].id]}  # Cai has none
+    assert await in_unit(settings(organization), lambda: agents.ids_of_members(organization.id, [])) == {}
 
 
 async def test_members_are_read_in_one_batch_and_listed_by_team_and_name_prefix(

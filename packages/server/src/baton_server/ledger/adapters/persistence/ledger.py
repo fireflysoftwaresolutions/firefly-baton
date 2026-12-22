@@ -251,6 +251,8 @@ class SqlResults(Repository[ResultModel, tuple[uuid.UUID, uuid.UUID]], ResultRep
                 value = getattr(query, name)
                 if value is not None:
                     criteria.append(getattr(root, name) == value)
+            if query.item_ids is not None:  # a board page's cards at once; none named, none answered
+                criteria.append(root.item_id.in_(sorted(query.item_ids)) if query.item_ids else literal_column("false"))
             if query.kind is not None:
                 criteria.append(root.kind == query.kind.value)
             if query.state is not None:

@@ -14,6 +14,7 @@ from baton_server.handoffs.application.api import HandoffsApi
 from baton_server.handoffs.application.bodies import HandoffBodies
 from baton_server.handoffs.domain.handoffs import HandoffState, ReceiverKind
 from baton_server.identity.domain.events import MemberDeactivated, TeamMemberRemoved
+from baton_server.portfolio.domain.events import ProjectTeamChanged
 from baton_server.shared.kernel.errors import ValidationFailed
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT
 from packages.server.tests.unit.handoffs.world import BEN, CAI, TEAM, World, member, session
@@ -134,7 +135,7 @@ async def test_a_removal_with_no_open_work_still_leaves_the_handoff_identity_jou
     ],
     ids=["team removal", "deactivation"],
 )
-async def test_work_moves_only_to_a_member_with_a_role_in_its_projects(
+async def test_work_moves_only_to_a_member_who_may_work_in_its_projects(
     world: World, leaving: Callable[[], object], pointer: str
 ) -> None:
     held = (await world.claim(BEN, "src/api/**")).claim
@@ -147,7 +148,9 @@ async def test_work_moves_only_to_a_member_with_a_role_in_its_projects(
     )
     with pytest.raises(ValidationFailed) as refused:
         await react
-    assert refused.value.extensions["errors"] == [{"pointer": pointer, "message": "no role in a project of the work"}]
+    assert refused.value.extensions["errors"] == [
+        {"pointer": pointer, "message": "may not work in a project of the work"}
+    ]
     assert world.claims.store.rows[held.id].state is ClaimState.GRANTED
     assert HANDOFF not in world.handoffs.rows
 
@@ -203,3 +206,36 @@ async def test_the_handoff_records_the_claims_the_removal_carried_under_the_scop
     coordination.member_claim_ids = stale_ids
     await api(world).on_team_member_removed(removed())
     assert world.handoffs.rows[HANDOFF].claim_ids == (live.id,)
+    (proposed,) = world.entries("handoff.proposed")
+    assert [str(claim) for claim in proposed.payload["claims"]] == [str(live.id)]
+    assert [str(claim) for claim in proposed.payload["after"]["claims"]] == [str(live.id)]
+
+
+async def test_a_project_moved_to_another_team_hands_each_leaving_persons_work_there_to_work_to(world: World) -> None:
+    held = (await world.claim(BEN, "src/api/**")).claim
+    moved = ProjectTeamChanged(
+        org_id=ORG,
+        project_id=PROJECT,
+        from_team_id=TEAM,
+        to_team_id=uuid.uuid4(),
+        work_to=member(CAI),
+        leaving=((member(BEN), HANDOFF),),
+    )
+    await api(world).on_project_team_changed(moved)
+    handoff = world.handoffs.rows[HANDOFF]
+    assert (handoff.state, handoff.sender.member_id, handoff.receiver.member_id, handoff.claim_ids) == (
+        HandoffState.ACCEPTED,
+        member(BEN),
+        member(CAI),
+        (held.id,),
+    )
+    assert world.sessions.ended_members == []
+
+
+async def test_a_removal_withdraws_the_members_open_take_requests_where_the_work_moves(world: World) -> None:
+    await api(world).on_team_member_removed(removed())
+    await api(world).on_member_deactivated(MemberDeactivated(ORG, member(CAI), member(BEN), uuid.uuid4()))
+    assert world.inbox.withdrawn_takes == [
+        (member(BEN), (PROJECT,), "requester_ineligible"),
+        (member(CAI), None, "requester_ineligible"),
+    ]

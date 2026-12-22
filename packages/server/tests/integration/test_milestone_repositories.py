@@ -15,11 +15,13 @@ from pyfly.context import ApplicationContext
 
 from baton_server.portfolio.adapters.persistence.milestones import SqlMilestones
 from baton_server.portfolio.application.milestones import MilestoneNameTaken
-from baton_server.portfolio.application.ports import MilestoneRepository
+from baton_server.portfolio.application.ports import MilestoneHistory, MilestoneRepository
 from baton_server.portfolio.domain.milestones import Milestone, MilestoneState
 from baton_server.shared.kernel.errors import StaleVersion
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
+from baton_server.shared.persistence import positions
+from baton_server.shared.persistence.statements import unit_session
 from packages.server.tests.integration.units import in_unit, slice_of
 
 T0 = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
@@ -166,3 +168,66 @@ async def test_the_port_binds_to_the_repository_and_many_reads_several_milestone
     )
     assert {key: value.name for key, value in found.items()} == {made[0].id: "Pilot", made[1].id: "Launch"}
     assert await in_unit(settings(organization), lambda: milestones.many(organization.id, [])) == {}
+
+
+async def position_now(baton: Any, org: Any) -> int:
+    async with baton.connect() as connection:
+        return int(
+            await connection.fetchval("SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", org.id)
+        )
+
+
+async def as_of(org: Any, position: int, read: Any) -> Any:
+    async def snapshot() -> Any:
+        async with unit_session() as session:
+            moment = await positions.resolve(session, org.id, position)
+        return await read(moment)
+
+    return await in_unit(settings(org), snapshot, snapshot=True)
+
+
+async def test_milestones_read_as_of_a_position_in_the_lists_order_with_the_next_open_one_then(
+    baton: Any, context: ApplicationContext, organization: Any
+) -> None:
+    assert isinstance(context.get_bean(MilestoneHistory), SqlMilestones)
+    made = [
+        milestone(organization, 1, "Someday", None),
+        milestone(organization, 2, "Launch", dt.date(2027, 3, 1)),
+        milestone(organization, 3, "Beta", dt.date(2027, 2, 1)),
+    ]
+
+    async def add() -> None:
+        for record in made:
+            await milestones.add(record)
+
+    await in_unit(settings(organization), add)
+    then = await position_now(baton, organization)
+    beta = made[2]
+    beta.state, beta.closed_at, beta.version = MilestoneState.DONE, T0, 2  # Beta is done afterwards
+    await in_unit(settings(organization), lambda: milestones.save(beta, based_on=1))
+    await in_unit(settings(organization), lambda: milestones.add(milestone(organization, 4, "Alpha", dt.date(2027, 1, 1))))
+    project = organization.project_id
+
+    async def read(moment: Any) -> tuple[Any, ...]:
+        return (
+            await milestones.get(organization.id, beta.id, moment=moment),
+            await milestones.list(organization.id, project, MilestoneState.OPEN, PageRequest(limit=2), moment=moment),
+            await milestones.next_open(organization.id, [project, uuid.uuid4()], moment=moment),
+        )
+
+    past, page, following = await as_of(organization, then, read)
+    assert past is not None
+    assert (past.state, past.version) == (MilestoneState.OPEN, 1)
+    assert [record.name for record in page.items] == ["Beta", "Launch"]  # by due date, as the current list
+    assert {key: record.name for key, record in following.items()} == {project: "Beta"}
+    rest = await as_of(
+        organization,
+        then,
+        lambda moment: milestones.list(
+            organization.id, project, MilestoneState.OPEN, PageRequest.of(2, page.next_cursor), moment=moment
+        ),
+    )
+    assert ([record.name for record in rest.items], rest.next_cursor) == (["Someday"], None)
+    _, now, next_now = await as_of(organization, await position_now(baton, organization), read)
+    assert [record.name for record in now.items] == ["Alpha", "Launch"]
+    assert {key: record.name for key, record in next_now.items()} == {project: "Alpha"}

@@ -164,6 +164,24 @@ class ReportProject(Query[Body | str]):
 
 
 @dataclass(frozen=True)
+class ReportTeam(Query[Body | str]):
+    """``reportTeam``: the team view (R31.6)."""
+
+    principal: Principal
+    team_id: uuid.UUID
+    markdown: bool = False
+
+
+@dataclass(frozen=True)
+class ReportProjectOverview(Query[Body | str]):
+    """``reportProjectOverview``: the overview a lead reads (R31.7, R58.9)."""
+
+    principal: Principal
+    project_id: uuid.UUID
+    markdown: bool = False
+
+
+@dataclass(frozen=True)
 class ReportOverview(Query[Body | str]):
     principal: Principal
     markdown: bool = False

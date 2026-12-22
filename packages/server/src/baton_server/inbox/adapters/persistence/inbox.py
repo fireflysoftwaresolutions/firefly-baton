@@ -29,6 +29,7 @@ from baton_server.inbox.application.ports import (
     InboxRepository,
     MentionRepository,
     MentionTarget,
+    RequestHistory,
     RequestQuery,
     RequestRepository,
 )
@@ -48,6 +49,7 @@ from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.attribution import attribution_columns, attribution_of
 from baton_server.shared.persistence.models import MentionModel
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
+from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
@@ -128,9 +130,32 @@ def _unique(error: IntegrityError, constraint: str) -> bool:
     )
 
 
+def _request_criteria(root: Any, org_id: uuid.UUID, query: RequestQuery) -> list[Any]:
+    """``listRequests``' filters over the model or a table's columns: sent by the member, received by it, its teams
+    or its agents, or both, narrowed by state and project."""
+    addressees = sorted({query.member_id, *query.team_ids, *query.agent_ids})
+    sent = root.from_member_id == query.member_id
+    received = root.addressee_id.in_(addressees)
+    sides = {Direction.SENT: sent, Direction.RECEIVED: received}
+    criteria: list[Any] = [
+        root.org_id == org_id,
+        sides[query.direction] if query.direction is not None else or_(sent, received),
+    ]
+    if query.state is not None:
+        criteria.append(root.state == query.state.value)
+    if query.project_id is not None:
+        criteria.append(root.project_id == query.project_id)
+    return criteria
+
+
+_NEWEST_FIRST = (AsOfKey("created_at", descending=True),)
+"""``listRequests``' order as keys of an as_of page: newest first, then the id."""
+
+
 @repository
-class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], RequestRepository):
-    """Requests between members, teams and agents (R37)."""
+class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], RequestRepository, RequestHistory):
+    """Requests between members, teams and agents (R37). As ``RequestHistory``, the reads that take a ``moment`` read
+    ``requests`` and its history as of it (ADR 0036), with the current reads' filters and orders."""
 
     async def _requests(self, org_id: uuid.UUID, rows: Sequence[RequestModel]) -> list[Request]:
         texts = await text_fields(
@@ -161,8 +186,14 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
             for row in rows
         ]
 
-    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID) -> Request | None:
-        row = await self._require_session().get(RequestModel, (org_id, request_id), populate_existing=True)
+    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID, *, moment: Moment | None = None) -> Request | None:
+        """The request; as of ``moment``, the version valid then (None when it did not exist then)."""
+        if moment is not None:
+            row = await AsOfReader(self._require_session()).one(
+                RequestModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == request_id)
+            )
+        else:
+            row = await self._require_session().get(RequestModel, (org_id, request_id), populate_existing=True)
         found = await self._requests(org_id, [row] if row is not None else [])
         return found[0] if found else None
 
@@ -188,32 +219,45 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
             based_on=based_on,
         )
 
-    async def list(self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest) -> Page[Request]:
-        """``listRequests``: newest first; sent by the member, received by it, its teams or its agents, or both."""
+    async def list(
+        self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[Request]:
+        """``listRequests``: newest first; sent by the member, received by it, its teams or its agents, or both. As
+        of ``moment``, the versions valid then, with the same filters, order and cursor form."""
+        if moment is not None:
+            rows, cursor = await keyset_as_of(
+                self._require_session(),
+                RequestModel,
+                moment,
+                lambda t: and_(*_request_criteria(t.c, org_id, query)),
+                page,
+                org_id=org_id,
+                keys=_NEWEST_FIRST,
+            )
+            return Page(await self._requests(org_id, rows), cursor)
         order = sort("created_at")
         after = position(page, RequestModel, org_id=org_id, sort_property="created_at")
-        addressees = sorted({query.member_id, *query.team_ids, *query.agent_ids})
 
         def apply(root: Any, statement: Select[Any]) -> Select[Any]:
-            sent = root.from_member_id == query.member_id
-            received = root.addressee_id.in_(addressees)
-            sides = {Direction.SENT: sent, Direction.RECEIVED: received}
-            criteria: list[Any] = [
-                root.org_id == org_id,
-                sides[query.direction] if query.direction is not None else or_(sent, received),
-            ]
-            if query.state is not None:
-                criteria.append(root.state == query.state.value)
-            if query.project_id is not None:
-                criteria.append(root.project_id == query.project_id)
-            return statement.where(*criteria)
+            return statement.where(*_request_criteria(root, org_id, query))
 
         window = await self.scroll(order, after, size=page.limit, spec=bound(Specification(apply), after, order))
         requests = {request.id: request for request in await self._requests(org_id, window.items)}
         return page_of(window, lambda row: requests[row.id], sort_property="created_at")
 
-    async def open_about(self, org_id: uuid.UUID, subject_ref: str) -> Sequence[Request]:
-        """The open requests about one subject, oldest first (``requests_open_subject_ix``)."""
+    async def open_about(
+        self, org_id: uuid.UUID, subject_ref: str, *, moment: Moment | None = None
+    ) -> Sequence[Request]:
+        """The open requests about one subject, oldest first (``requests_open_subject_ix``); as of ``moment``, those
+        open then."""
+        if moment is not None:
+            past = await AsOfReader(self._require_session()).models(
+                RequestModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.subject_ref == subject_ref, t.c.state == OPEN),
+                order_by=lambda c: [c.created_at, c.id],
+            )
+            return await self._requests(org_id, past)
         rows = list(
             await self._require_session().scalars(
                 select(RequestModel)
@@ -255,6 +299,20 @@ class SqlRequests(Repository[RequestModel, tuple[uuid.UUID, uuid.UUID]], Request
             RequestModel.from_member_id == member_id,
             RequestModel.from_agent_id == agent_id if agent_id is not None else RequestModel.from_agent_id.is_(None),
         )
+
+    async def open_takes_by(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[Request]:
+        """The open take requests the member, or one of their agents, sent in ``project_ids`` (every project when
+        None; none for an empty collection), oldest first: what a removal withdraws (D190). One read: by
+        ``requests_take_requester_ix`` for named projects, by ``requests_take_open_uq`` (the requester first) for
+        every project."""
+        if project_ids is not None and not project_ids:
+            return []
+        criteria: list[Any] = [RequestModel.from_member_id == member_id]
+        if project_ids is not None:
+            criteria.append(RequestModel.project_id.in_(sorted(set(project_ids))))
+        return await self._open_takes(org_id, *criteria)
 
     async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
         """Every open take request of a project, oldest first (``requests_take_requester_ix``): an archive withdraws

@@ -9,7 +9,8 @@ it before it writes, and a second one of the same name, stored by a concurrent u
 the project row's lock. The progress counts read ``work_items`` by ``work_items_milestone_ix``, only in the projects
 the reader may see.
 
-:class:`SqlMilestones` implements the portfolio's ``MilestoneRepository``.
+:class:`SqlMilestones` implements the portfolio's ``MilestoneRepository`` and ``MilestoneHistory``: the reads that
+take a ``moment`` read ``milestones`` and its history as of it (ADR 0036), in the same orders.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from sqlalchemy import (
     ARRAY,
     Select,
     Uuid,
+    and_,
     cast,
     column,
     func,
@@ -41,11 +43,12 @@ from sqlalchemy.orm import aliased
 
 from baton_server.portfolio.adapters.persistence.models import MilestoneModel
 from baton_server.portfolio.application.milestones import MilestoneNameTaken
-from baton_server.portfolio.application.ports import MilestoneRepository
+from baton_server.portfolio.application.ports import MilestoneHistory, MilestoneRepository
 from baton_server.portfolio.domain.milestones import Milestone, MilestoneState
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest
 from baton_server.shared.persistence.pages import position as keyset_after
+from baton_server.shared.persistence.positions import AsOfKey, AsOfReader, Moment, keyset_as_of
 from baton_server.shared.persistence.records import text_fields, text_id, write_versioned
 from baton_server.shared.persistence.retryable import sqlstate
 
@@ -120,8 +123,15 @@ def progress_statement(
     )
 
 
+_DUE_KEYS = (
+    AsOfKey("due_key", compute=lambda columns: func.coalesce(columns.due_date, literal(LAST_DAY))),
+    AsOfKey("name"),
+)
+"""The list's order as keys of an as_of page: due date (none last), then name, then id."""
+
+
 @repository
-class SqlMilestones(Repository[MilestoneModel, tuple[uuid.UUID, uuid.UUID]], MilestoneRepository):
+class SqlMilestones(Repository[MilestoneModel, tuple[uuid.UUID, uuid.UUID]], MilestoneRepository, MilestoneHistory):
     async def _milestones(self, org_id: uuid.UUID, rows: Sequence[MilestoneModel]) -> list[Milestone]:
         texts = await text_fields(self._require_session(), org_id, [row.description_text_id for row in rows])
         return [_milestone(row, texts) for row in rows]
@@ -161,8 +171,16 @@ class SqlMilestones(Repository[MilestoneModel, tuple[uuid.UUID, uuid.UUID]], Mil
                 raise MilestoneNameTaken from error
             raise
 
-    async def get(self, org_id: uuid.UUID, milestone_id: uuid.UUID) -> Milestone | None:
-        row = await self._require_session().get(MilestoneModel, (org_id, milestone_id), populate_existing=True)
+    async def get(
+        self, org_id: uuid.UUID, milestone_id: uuid.UUID, *, moment: Moment | None = None
+    ) -> Milestone | None:
+        """The milestone; as of ``moment``, the version valid then (None when it did not exist then)."""
+        if moment is not None:
+            row = await AsOfReader(self._require_session()).one(
+                MilestoneModel, moment, lambda t: and_(t.c.org_id == org_id, t.c.id == milestone_id)
+            )
+        else:
+            row = await self._require_session().get(MilestoneModel, (org_id, milestone_id), populate_existing=True)
         return (await self._milestones(org_id, [row]))[0] if row is not None else None
 
     async def many(self, org_id: uuid.UUID, milestone_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
@@ -188,9 +206,27 @@ class SqlMilestones(Repository[MilestoneModel, tuple[uuid.UUID, uuid.UUID]], Mil
         return (await self._milestones(org_id, [row]))[0] if row is not None else None
 
     async def list(
-        self, org_id: uuid.UUID, project_id: uuid.UUID, state: MilestoneState | str | None, page: PageRequest
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        state: MilestoneState | str | None,
+        page: PageRequest,
+        *,
+        moment: Moment | None = None,
     ) -> Page[Milestone]:
-        """A project's milestones by due date (none last), then name and id, in pages (``milestones_project_ix``)."""
+        """A project's milestones by due date (none last), then name and id, in pages (``milestones_project_ix``);
+        as of ``moment``, the versions valid then in the same order, with the same cursor form."""
+        if moment is not None:
+            wanted = MilestoneState(state).value if state is not None else None
+
+            def where(t: Any) -> Any:
+                criteria = [t.c.org_id == org_id, t.c.project_id == project_id]
+                return and_(*criteria, t.c.state == wanted) if wanted is not None else and_(*criteria)
+
+            past, cursor = await keyset_as_of(
+                self._require_session(), MilestoneModel, moment, where, page, org_id=org_id, keys=_DUE_KEYS
+            )
+            return Page(await self._milestones(org_id, past), cursor)
         after = keyset_after(page, MilestoneModel, org_id=org_id, sort_property=["due_key", "name"])
         criteria: list[Any] = [MilestoneModel.org_id == org_id, MilestoneModel.project_id == project_id]
         if state is not None:
@@ -225,11 +261,24 @@ class SqlMilestones(Repository[MilestoneModel, tuple[uuid.UUID, uuid.UUID]], Mil
             or 0
         )
 
-    async def next_open(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
-        """Each project's next open milestone; projects without one are absent."""
+    async def next_open(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: Moment | None = None
+    ) -> Mapping[uuid.UUID, Milestone]:
+        """Each project's next open milestone; projects without one are absent. As of ``moment``, the milestones
+        open then, the first of each project in the same order (``DISTINCT ON`` over the versions valid then)."""
         if not project_ids:
             return {}
-        rows = list(await self._require_session().scalars(next_open_statement(org_id, sorted(set(project_ids)))))
+        wanted = sorted(set(project_ids))
+        if moment is None:
+            rows = list(await self._require_session().scalars(next_open_statement(org_id, wanted)))
+        else:
+            rows = await AsOfReader(self._require_session()).models(
+                MilestoneModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.project_id.in_(wanted), t.c.state == OPEN),
+                order_by=lambda c: [c.project_id, c.due_date.asc().nulls_last(), c.name, c.id],
+                first_of=lambda c: [c.project_id],
+            )
         return {milestone.project_id: milestone for milestone in await self._milestones(org_id, rows)}
 
     async def progress(

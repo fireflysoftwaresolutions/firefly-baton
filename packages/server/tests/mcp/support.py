@@ -151,11 +151,15 @@ def http(token: str | None = None, **headers: str) -> httpx2.AsyncClient:
 
 
 @asynccontextmanager
-async def connected(url: str, token: str, version: str) -> AsyncIterator[Client]:
-    """An MCP client on ``url``/mcp with ``token``, speaking ``version`` (``LEGACY`` or ``MODERN``)."""
+async def connected(
+    url: str, token: str, version: str, *, client_name: str | None = None, path: str = "/mcp"
+) -> AsyncIterator[Client]:
+    """An MCP client on ``url`` + ``path`` (``/mcp``, or the full tool set's ``/mcp/all``) with ``token``, speaking
+    ``version`` (``LEGACY`` or ``MODERN``), introducing itself as ``client_name`` (``clientInfo.name``) when given."""
+    info = types.Implementation(name=client_name, version="1") if client_name is not None else None
     async with http(token) as client:
-        transport = streamable_http_client(f"{url}/mcp", http_client=client)
-        async with Client(transport, mode=version, cache=None) as session:
+        transport = streamable_http_client(f"{url}{path}", http_client=client)
+        async with Client(transport, mode=version, cache=None, client_info=info) as session:
             yield session
 
 

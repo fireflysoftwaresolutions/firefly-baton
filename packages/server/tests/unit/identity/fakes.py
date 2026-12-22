@@ -6,23 +6,29 @@ import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from typing import Protocol
 
 from baton_server.identity.application.ports import (
     Delegation,
     MergeCounts,
     ResolvedToken,
     ServiceAccount,
+    SignInMembership,
     TeamProject,
 )
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.console import ConsoleSession
+from baton_server.identity.domain.console import ConsoleSession, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, Device
-from baton_server.identity.domain.organization import Member, MemberStatus, Organization
+from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization
 from baton_server.identity.domain.teams import Invitation, Team, TeamMembership
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
 from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
+
+
+class _Clock(Protocol):
+    async def now(self) -> dt.datetime: ...
 
 
 class MemoryIdentity:
@@ -388,6 +394,41 @@ class ConsoleSessions:
         for session_id in ended:
             self.state.console[session_id].end(at)
         return ended
+
+
+class PendingSignIns:
+    """``console_pending_sign_ins`` and ``baton_sign_in_memberships`` in memory: rows live while ``expires_at`` is
+    after the clock's time, ``take`` removes a row once, and the memberships are the organizations where the identity
+    is an active person, by slug then id (the SQL is tested against PostgreSQL)."""
+
+    def __init__(self, state: MemoryIdentity, clock: _Clock) -> None:
+        self.state = state
+        self.clock = clock
+        self.rows: dict[bytes, PendingSignIn] = {}
+
+    async def put(self, pending: PendingSignIn) -> None:
+        self.rows[pending.id_hash] = pending
+
+    async def find(self, id_hash: bytes) -> PendingSignIn | None:
+        pending = self.rows.get(id_hash)
+        return pending if pending is not None and pending.expires_at > await self.clock.now() else None
+
+    async def take(self, id_hash: bytes) -> PendingSignIn | None:
+        pending = await self.find(id_hash)
+        if pending is not None:
+            del self.rows[id_hash]
+        return pending
+
+    async def memberships(self, issuer: str, subject: str) -> Sequence[SignInMembership]:
+        found = [
+            SignInMembership(member.org_id, organization.slug, organization.name, member.id)
+            for member in self.state.members.values()
+            if (member.oidc_issuer, member.oidc_subject) == (issuer, subject)
+            and member.kind is MemberKind.PERSON
+            and member.status is MemberStatus.ACTIVE
+            and (organization := self.state.organizations.get(member.org_id)) is not None
+        ]
+        return sorted(found, key=lambda one: (one.slug, str(one.org_id)))
 
 
 class Authorizations:

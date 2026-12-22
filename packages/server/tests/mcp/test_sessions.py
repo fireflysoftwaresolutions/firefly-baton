@@ -47,6 +47,22 @@ async def test_baton_session_opens_a_session_and_resume_returns_it(
 
 
 @pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(("client_name", "host"), [("claude-ai", "mcp:claude-ai"), ("codex-mcp-client", "mcp:codex")])
+async def test_a_session_names_the_host_the_client_introduced_itself_as(
+    version: str,
+    client_name: str,
+    host: str,
+    application: Running,
+    organization: Organization,
+    issue: Callable[..., Any],
+) -> None:
+    token = await issue(organization)
+    async with connected(application.url, token, version, client_name=client_name) as client:
+        opened = await client.call_tool("baton_session", {})
+    assert (opened.structured_content or {})["session"]["host_kind"] == host
+
+
+@pytest.mark.parametrize("version", VERSIONS)
 async def test_a_status_block_is_posted_and_reaches_the_model_framed(
     version: str, application: Running, organization: Organization, issue: Callable[..., Any]
 ) -> None:

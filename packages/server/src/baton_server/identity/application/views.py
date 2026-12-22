@@ -45,3 +45,36 @@ class SignedInView:
     csrf: str = field(repr=False)
     return_to: str
     expires_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class PendingSignInView:
+    """A sign-in that waits for its organization (D160): the pending cookie and its CSRF token (shown once), where the
+    chooser returns to, and when it runs out."""
+
+    cookie: str = field(repr=False)
+    csrf: str = field(repr=False)
+    return_to: str
+    expires_at: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class SignInOrganization:
+    slug: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class SignInChoicesView:
+    """``listSignInOrganizations``: the organizations by name, then slug, and the email of who signed in (D181)."""
+
+    organizations: tuple[SignInOrganization, ...]
+    email: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ChosenView:
+    """``chooseSignInOrganization``: the console session opened in the chosen organization."""
+
+    signed: SignedInView
+    organization: SignInOrganization

@@ -17,10 +17,12 @@ from baton_server.inbox.application.api import (
 )
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import RequestState
-from baton_server.shared.kernel.errors import Conflict, Forbidden, RateLimited, ValidationFailed
+from baton_server.journal.application.api import AsOf
+from baton_server.shared.kernel.errors import Conflict, Forbidden, NotFound, RateLimited, ValidationFailed
 from packages.server.tests.unit.inbox.test_inbox_services import ANA, BEN, BENS_AGENT, CARL, ORG, Harness, principal
 
 UNIT = "item:T-ihu5cyodam75"
+OTHER_PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000ff0e1")
 
 
 @pytest.fixture
@@ -164,3 +166,63 @@ async def test_a_second_open_request_for_the_same_unit_answers_the_limit_naming_
     with pytest.raises(RateLimited) as again:
         await _asked(harness)
     assert again.value.extensions["open_requests"] == [first]
+
+
+async def test_a_removal_withdraws_the_open_take_requests_of_the_member_and_their_agents_there(
+    harness: Harness,
+) -> None:
+    own = await _asked(harness)
+    agents = await harness.api.open_take(
+        principal(BEN, agent=BENS_AGENT),
+        unit="item:T-ihu5cyodam76",
+        title="Summarize the interviews",
+        project_id=harness.project,
+        decider=Decider(ANA, DeciderBasis.PLAN_OWNER),
+        take_for=TakeFor.AGENT,
+        note=None,
+    )
+    elsewhere = await harness.api.open_take(
+        principal(BEN),
+        unit="item:T-ihu5cyodam77",
+        title="Draft the pricing section",
+        project_id=OTHER_PROJECT,
+        decider=Decider(ANA, DeciderBasis.MAINTAINER),
+        take_for=TakeFor.PERSON,
+        note=None,
+    )
+    carls = await _asked(harness, requester=CARL)
+    withdrawn = await harness.api.withdraw_takes_of(ORG, BEN, [harness.project])
+    states = {r: harness.requests.rows[r].state for r in (own, agents.id, elsewhere.id, carls)}
+    assert (withdrawn, states) == (
+        2,
+        {
+            own: RequestState.WITHDRAWN,
+            agents.id: RequestState.WITHDRAWN,
+            elsewhere.id: RequestState.OPEN,
+            carls: RequestState.OPEN,
+        },
+    )
+    assert [e.payload["reason"] for e in harness.entries("request.withdrawn")] == ["requester_ineligible"] * 2
+    assert await harness.api.withdraw_takes_of(ORG, BEN, None) == 1
+    assert harness.requests.rows[elsewhere.id].state is RequestState.WITHDRAWN
+
+
+async def test_a_take_request_as_of_a_moment_is_read_as_it_was_by_its_parties(harness: Harness) -> None:
+    request_id = await _asked(harness)
+    harness.history.take(3)
+    request = await harness.service.readable(principal(ANA), request_id)
+    await harness.takes.decline(principal(ANA), request, reason=WHY_NOT)
+    then = AsOf(3, dt.datetime(2026, 12, 1, 9, 3, tzinfo=dt.UTC), 9)
+    past = await harness.service.request(principal(BEN), request_id, moment=then)
+    present = await harness.service.request(principal(BEN), request_id)
+    assert (past.request.state, present.request.state) == (RequestState.OPEN, RequestState.DECLINED)
+    assert [r.id for r in await harness.api.open_takes(ORG, UNIT, moment=then)] == [request_id]
+    assert await harness.api.open_takes(ORG, UNIT) == []
+    listed = await harness.service.list_requests(principal(BEN), limit=None, cursor=None, moment=then)
+    assert [view.request.state for view in listed.items] == [RequestState.OPEN]
+    with pytest.raises(NotFound):
+        await harness.service.request(principal(CARL), request_id, moment=then)
+    later = await _asked(harness, requester=CARL)
+    with pytest.raises(NotFound) as unknown:
+        await harness.service.request(principal(CARL), later, moment=then)
+    assert "did_not_exist_as_of" in unknown.value.extensions

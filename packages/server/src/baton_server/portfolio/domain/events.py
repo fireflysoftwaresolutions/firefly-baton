@@ -19,6 +19,34 @@ class ProjectAccessChanged:
 
 
 @dataclass(frozen=True, slots=True)
+class ProjectTeamChanged:
+    """A project moved to another team (R58.3, D146), published in the move's unit after the project is saved: each
+    person of ``leaving`` holds no role in the project any more, and their open work there moves to ``work_to`` as
+    the one handoff whose id stands beside them, which the project's journal entry names."""
+
+    org_id: uuid.UUID
+    project_id: uuid.UUID
+    from_team_id: uuid.UUID
+    to_team_id: uuid.UUID
+    work_to: uuid.UUID
+    leaving: tuple[tuple[uuid.UUID, uuid.UUID], ...]
+    """``(member id, handoff id)`` of each person who leaves the project, by member id."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectWorkRightLost:
+    """A member lost the right to work in a project (ADR 0048, D201): ``revokeProjectGrant``, or a grant lowered to
+    viewer, left them no role above viewer there. Published in that unit after the grant is saved and journaled;
+    their open work in the project moves to ``work_to`` as the one handoff ``handoff_id`` the journal entry names."""
+
+    org_id: uuid.UUID
+    project_id: uuid.UUID
+    member_id: uuid.UUID
+    work_to: uuid.UUID
+    handoff_id: uuid.UUID
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectArchived:
     org_id: uuid.UUID
     project_id: uuid.UUID

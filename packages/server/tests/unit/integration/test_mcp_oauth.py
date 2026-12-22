@@ -86,6 +86,10 @@ class KeySet:
         return list(self.keys)[-1]
 
 
+NOT_YET_VALID = object()
+"""A ``nbf`` the test computes when it runs: a time taken at collection is long past in a full run."""
+
+
 def claims(**changes: Any) -> dict[str, Any]:
     now = int(dt.datetime.now(dt.UTC).timestamp())
     base: dict[str, Any] = {
@@ -233,11 +237,13 @@ async def test_a_realm_access_token_for_the_mcp_resource_is_a_connector_sign_in(
         pytest.param({"auth_time": None}, id="no-sign-in-time"),
         pytest.param({"sub": None}, id="no-subject"),
         pytest.param({"exp": None}, id="no-expiry"),
-        pytest.param({"nbf": int(dt.datetime.now(dt.UTC).timestamp()) + 120}, id="not-yet-valid"),
+        pytest.param({"nbf": NOT_YET_VALID}, id="not-yet-valid"),
     ],
 )
 async def test_a_token_that_breaks_one_check_is_refused(changes: dict[str, Any]) -> None:
     keys = KeySet()
+    if changes.get("nbf") is NOT_YET_VALID:  # two minutes after the test runs, never after its collection
+        changes = {"nbf": int(dt.datetime.now(dt.UTC).timestamp()) + 120}
 
     with pytest.raises(TokenRefusedError) as refused:
         await verifier(keys).verify(sign(keys, claims(**changes)))

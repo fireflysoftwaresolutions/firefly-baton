@@ -13,9 +13,11 @@ import pytest
 
 from baton_protocol.problems import ProblemType
 from baton_server.configuration import BatonProperties
+from baton_server.identity.domain.events import OrganizationFounded
 from baton_server.journal.application.api import Entry
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.portfolio.application.services import PortfolioDeps, PortfolioService, ProjectRegistration
+from baton_server.registry.application.loading import BuiltInLoader
 from baton_server.registry.application.services import BuiltInCatalog, RegistryDeps, RegistryService
 from baton_server.registry.application.validation import ReplicaValidatorCache
 from baton_server.registry.domain.refs import Namespace, SchemaFamily, SchemaKind, SchemaRef
@@ -214,6 +216,17 @@ async def test_seeding_loads_every_built_in_once_and_journals_each_by_the_system
         "baton:item-type/research@1",
     )
     assert research.template.required_sections == ("question",)
+
+
+async def test_a_new_organization_gets_the_built_ins_in_the_unit_that_founds_it(catalog: BuiltInCatalog) -> None:
+    harness = Harness(catalog)
+    loader = BuiltInLoader(harness.service)
+    await loader.on_organization_founded(OrganizationFounded(org_id=ORG))
+    research = await harness.service.item_type(harness.admin(), "research")
+    assert research.item_type.built_in
+    assert len(harness.entries("item_type.created")) == 11
+    await loader.on_organization_founded(OrganizationFounded(org_id=ORG))  # idempotent: a repeat inserts nothing
+    assert len(harness.entries("item_type.created")) == 11
 
 
 # -- publishing ------------------------------------------------------------------------------------------------------

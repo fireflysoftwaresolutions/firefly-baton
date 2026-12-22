@@ -331,6 +331,10 @@ class StepApprovalService:
             await self._withdraw(request, APPROVER_INELIGIBLE)
         return len(found)
 
+    async def open_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """The project's open approval requests of run steps, oldest first."""
+        return await self._d.requests.open_step_approvals(org_id, project_id)
+
     async def sweep(self, org_id: uuid.UUID) -> int:
         """The sweeper's step approval requests past their due time (``overdue``); answers how many it withdrew."""
         due = await self._d.requests.due(org_id, await self._d.clock.now(), SWEEP_BATCH)

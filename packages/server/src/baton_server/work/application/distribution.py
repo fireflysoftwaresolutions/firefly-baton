@@ -27,10 +27,16 @@ from pyfly.container import component, service
 from baton_protocol.canonical import canonical_json
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.assignment import Channel, Holder, HolderKind, Via, channel_of
-from baton_server.shared.kernel.errors import Forbidden, PersonRequired, StaleVersion, ValidationFailed
+from baton_server.shared.kernel.errors import (
+    DomainError,
+    Forbidden,
+    PersonRequired,
+    StaleVersion,
+    ValidationFailed,
+)
 from baton_server.shared.kernel.events import DomainEvent
 from baton_server.shared.kernel.ids import uuid7
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
@@ -198,6 +204,14 @@ class DistributionService:
                 )
         return candidates, away
 
+    async def _units(self, principal: Principal, plan: Plan, moment: AsOf | None = None) -> list[Unit]:
+        """The plan's units in its rank order, now or as of ``moment``."""
+        items = await self._d.plan_work.plan_items(principal, plan, moment=moment)
+        roles = dict(await self._d.portfolio.roles(principal))
+        views = await self._d.work.views(principal, items, roles, moment=moment)
+        steps, _ = await self._d.plan_work.plan_steps(principal, plan, moment=moment)
+        return order_units(views, steps)
+
     async def preview(
         self, principal: Principal, ref: str, *, by: tuple[str, ...], reassign_not_started: bool
     ) -> Preview:
@@ -206,11 +220,7 @@ class DistributionService:
         await self._d.plans.role_on(principal, plan, needed=ProjectRole.VIEWER, scope=Scope.READ)
         org_id = principal.org_id
         limit = (await self._d.directory.work_limits(org_id)).distribution_units
-        items = await self._d.plan_work.plan_items(principal, plan)
-        roles = dict(await self._d.portfolio.roles(principal))
-        views = await self._d.work.views(principal, items, roles)
-        steps, _ = await self._d.plan_work.plan_steps(principal, plan)
-        units = order_units(views, steps)
+        units = await self._units(principal, plan)
         shown, remaining = units[:limit], max(0, len(units) - limit)
         candidates, away = await self._candidates(principal, plan)
         names = await self._names(principal, candidates, shown, away)
@@ -344,6 +354,25 @@ class DistributionService:
 
     # -- apply ---------------------------------------------------------------------------------------------------
 
+    async def _differences(
+        self, principal: Principal, plan: Plan, fresh: Preview, basis_position: int | None
+    ) -> list[str]:
+        """Each unit that changed since the preview, read as of the preview's position; when the units read alike
+        (or cannot be read as of it), what changed is the people, their capacity, load or away periods."""
+        found: list[str] = []
+        if basis_position is not None:
+            limit = (await self._d.directory.work_limits(principal.org_id)).distribution_units
+            try:
+                moment = await self._d.journal.resolve_as_of(principal.org_id, basis_position)
+                then = (await self._units(principal, plan, moment))[:limit]
+            except DomainError as refused:
+                if refused.status not in (404, 422):
+                    raise
+                then = None  # the position is past retention, or the past is not kept: name no unit
+            if then is not None:
+                found = differences(unit_inputs(then, locks=False), unit_inputs([p.unit for p in fresh.proposals]))
+        return found or [PEOPLE_CHANGED]
+
     async def apply(
         self,
         principal: Principal,
@@ -356,8 +385,10 @@ class DistributionService:
         reason: str,
         confirmed_tool: bool = False,
         session_is_own_chat: bool = False,
+        basis_position: int | None = None,
     ) -> Applied:
-        """``applyDistribution``: exactly what the preview showed, as one change set, or 412 with a fresh preview."""
+        """``applyDistribution``: exactly what the preview showed, as one change set, or 412 with a fresh preview
+        and each difference against the units as the preview read them at ``basis_position``."""
         channel = channel_of(principal, confirmed_tool=confirmed_tool, session_is_own_chat=session_is_own_chat)
         plan = await self._d.plans.resolve_plan(principal.org_id, ref)
         if channel is Channel.AGENT:
@@ -379,7 +410,7 @@ class DistributionService:
         if fresh.inputs_sha256 != inputs_sha256:
             stale = StaleVersion(fresh.position)
             stale.extensions["fresh"] = fresh
-            stale.extensions["differences"] = ["The plan's work, its people or their load changed since the preview."]
+            stale.extensions["differences"] = await self._differences(principal, plan, fresh, basis_position)
             raise stale
         offered = {_unit_key(p.unit): p for p in fresh.proposals if p.offered}
         distribution = uuid7()
@@ -425,6 +456,61 @@ class DistributionService:
             principal, plan, [DomainEvent("distribution.applied", "plan", plan.id, payload, (why,))]
         )
         return Applied(distribution, views, steps, tuple(warnings))
+
+
+PEOPLE_CHANGED: Final = (
+    "The work's locks, the people who may take it, their capacity, load or away periods changed since the preview."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class UnitInput:
+    """What the preview read of one unit, for the differences of a 412; ``locked`` is None when the read cannot
+    know it (a past read shows no lock)."""
+
+    state: str
+    responsible: Mapping[str, str] | None
+    version: int
+    locked: bool | None
+
+
+def unit_inputs(units: Sequence[Unit], *, locks: bool = True) -> dict[str, UnitInput]:
+    return {
+        _unit_key(unit): UnitInput(
+            unit.state,
+            _holder_entry(unit.responsible),
+            unit.item.item.version if unit.item is not None else (unit.step.version if unit.step else 0),
+            (unit.item is not None and unit.item.lock is not None) if locks else None,
+        )
+        for unit in units
+    }
+
+
+def differences(before: Mapping[str, UnitInput], after: Mapping[str, UnitInput]) -> list[str]:
+    """Each unit that changed between the preview's read and now, in fixed words (``Problem.differences``), in
+    the units' key order: work added to or gone from the plan, a new state, another responsible, a lock taken or
+    gone, and any other change of the unit."""
+    found: list[str] = []
+    for key in sorted(after.keys() | before.keys()):
+        label = key.split(":", 1)[1]
+        old, new = before.get(key), after.get(key)
+        if old is None:
+            found.append(f"{label} was added to the plan.")
+            continue
+        if new is None:
+            found.append(f"{label} left the plan.")
+            continue
+        changed: list[str] = []
+        if old.state != new.state:
+            changed.append(f"{label} moved from {old.state.replace('_', ' ')} to {new.state.replace('_', ' ')}.")
+        if old.responsible != new.responsible:
+            changed.append(f"{label} has another responsible.")
+        if old.locked is not None and new.locked is not None and old.locked != new.locked:
+            changed.append(f"{label} was {'locked' if new.locked else 'unlocked'}.")
+        if not changed and old.version != new.version:
+            changed.append(f"{label} changed.")
+        found += changed
+    return found
 
 
 def _capability(unit: Unit) -> str | None:

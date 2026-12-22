@@ -12,8 +12,16 @@ from baton_protocol.problems import ProblemType
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import PersonRequired, StaleVersion, ValidationFailed
 from baton_server.work.application.assignments import AssigneeSpec
-from baton_server.work.application.distribution import DistributionDeps, DistributionService, Preview
+from baton_server.work.application.distribution import (
+    PEOPLE_CHANGED,
+    DistributionDeps,
+    DistributionService,
+    Preview,
+    UnitInput,
+    differences,
+)
 from baton_server.work.application.services import ItemUpdate, TransitionInput
+from packages.server.tests.unit.work.fakes import MemoryPositions
 from packages.server.tests.unit.work.test_plan_work import WHY, Plans
 from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN_PROJECT, Harness, principal
 
@@ -21,14 +29,6 @@ DANA = CARL_IN_PROJECT
 BENS_AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000b0b")
 TODAY = dt.date(2026, 12, 21)
 AGENT_SESSION_KIND = "session"  # the kind of token an agent's session holds
-
-
-class Positions:
-    async def head(self, org_id: uuid.UUID) -> int:
-        return 7
-
-    async def commit_position(self) -> int:
-        raise AssertionError("a preview commits nothing")
 
 
 class Distribution:
@@ -44,7 +44,7 @@ class Distribution:
                 assignments=harness.assignments,
                 portfolio=harness.portfolio_api,
                 directory=harness.directory,
-                journal=Journal(harness.memory, harness.clock, positions=Positions()),
+                journal=Journal(harness.memory, harness.clock, positions=MemoryPositions(head=7)),
                 load=harness.load,
             )
         )
@@ -165,7 +165,55 @@ async def test_an_apply_over_changed_inputs_answers_412_with_a_fresh_preview_and
             reason="first pass of the Q1 close",
         )
     assert stale.value.extensions["fresh"].inputs_sha256 != preview.inputs_sha256
+    assert stale.value.extensions["differences"] == [PEOPLE_CHANGED]  # the units read alike: the people changed
     assert (await dist.harness.service.item(principal(ANA), first)).item.assignee_member_id is None
+
+
+async def test_a_412_names_each_unit_that_changed_against_the_preview_read_as_of_its_position(
+    dist: Distribution,
+) -> None:
+    plan, (first, second) = await dist.plan_with("Interview five distributors", "Draft the pricing section")
+    preview = await dist.service.preview(principal(ANA), plan, by=("load",), reassign_not_started=False)
+    dist.harness.history.take(preview.position)
+    await dist.harness.service.transition_item(principal(DANA), first, TransitionInput(event="start"))
+    third = await dist.harness.new("Size the market", by=ANA)
+    await dist.plans.work.add_work(principal(ANA), plan, items=[third], runs=[], reason=WHY)
+    with pytest.raises(StaleVersion) as stale:
+        await dist.service.apply(
+            principal(ANA),
+            plan,
+            by=("load",),
+            reassign_not_started=False,
+            inputs_sha256=preview.inputs_sha256,
+            changes=[(f"item:{second}", AssigneeSpec(member_id=BEN))],
+            reason="first pass of the Q1 close",
+            basis_position=preview.position,
+        )
+    assert stale.value.extensions["differences"] == sorted(
+        [
+            f"{first} moved from ready to in progress.",
+            f"{third} was added to the plan.",
+        ],
+        key=lambda text: text.split(" ")[0],  # in the units' key order
+    )
+
+
+def test_the_differences_of_two_reads_name_each_unit_in_fixed_words() -> None:
+    before = {
+        "item:T-ihu5cyodam75": UnitInput("ready", None, 1, False),
+        "item:T-ihu5cyodam76": UnitInput("ready", {"kind": "person", "id": "a"}, 2, False),
+        "step:stp_01jfb0q4z6x8n2m4k6h8g0f2d4": UnitInput("pending", None, 1, False),
+    }
+    after = {
+        "item:T-ihu5cyodam75": UnitInput("ready", None, 2, True),
+        "item:T-ihu5cyodam76": UnitInput("ready", {"kind": "person", "id": "a"}, 3, False),
+    }
+    assert differences(before, after) == [
+        "T-ihu5cyodam75 was locked.",
+        "T-ihu5cyodam76 changed.",
+        "stp_01jfb0q4z6x8n2m4k6h8g0f2d4 left the plan.",
+    ]
+    assert differences(after, after) == []
 
 
 async def test_an_agent_previews_but_never_applies_and_an_apply_needs_a_reason(dist: Distribution) -> None:

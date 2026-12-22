@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection, Mapping, Sequence
+from typing import Any
 
 from pyfly.container import Provider, bean, component, configuration
 
@@ -16,15 +17,19 @@ from baton_server.coordination.application.api import CoordinationApi
 from baton_server.execution.application.api import ExecutionApi
 from baton_server.identity.application.api import IdentityApi
 from baton_server.inbox.application.api import InboxApi
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.application.api import LedgerApi
 from baton_server.shared.kernel.assignment import Assignment, Holder
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.ports import (
     Directory,
     Inbox,
     ItemLocks,
+    ItemProgress,
     MergeEvidence,
+    Organizations,
     PlanRuns,
     RunWork,
     Sessions,
@@ -36,6 +41,10 @@ from baton_server.work.application.ports import (
 class WorkBindings:
     @bean
     def work_directory(self, identity: IdentityApi) -> Directory:
+        return identity
+
+    @bean
+    def work_organizations(self, identity: IdentityApi) -> Organizations:
         return identity
 
     @bean
@@ -99,7 +108,12 @@ class ExecutionPlanRuns(PlanRuns):
     def __init__(self, execution: Provider[ExecutionApi]) -> None:
         self._execution = execution
 
-    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID) -> RunWork:
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> RunWork:
+        if moment is not None:
+            raise ValidationFailed(
+                "as_of is not answered for a plan's steps yet; read the present.",
+                errors=[("/query/as_of", "not kept")],
+            )
         return await self._execution.get().plan_steps(principal, plan_id)
 
     async def move_runs_to_plan(
@@ -120,3 +134,23 @@ class ExecutionPlanRuns(PlanRuns):
         return await self._execution.get().assign_step_for_distribution(
             principal, run_id, step_id, responsible, reason=reason, distribution_id=distribution_id
         )
+
+
+@component
+class ExecutionLedgerProgress(ItemProgress):
+    """A card's steps from execution and its marks from the ledger (both read work, so they are looked up when
+    used)."""
+
+    def __init__(self, execution: Provider[ExecutionApi], ledger: Provider[LedgerApi]) -> None:
+        self._execution = execution
+        self._ledger = ledger
+
+    async def item_steps(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, tuple[int, int]]:
+        return await self._execution.get().item_steps(org_id, item_ids)
+
+    async def item_marks(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible_projects: frozenset[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        return await self._ledger.get().item_marks(org_id, item_ids, visible_projects)

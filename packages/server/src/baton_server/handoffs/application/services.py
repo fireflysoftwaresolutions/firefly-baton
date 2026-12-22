@@ -61,6 +61,8 @@ from baton_server.shared.kernel.references import References
 
 HANDOFF = "handoff"
 NOTICE = "notice"
+VIEWER = "viewer"
+"""The team role that only reads: it receives none of the team's handoffs (ADR 0048)."""
 SWEEP_BATCH = 500
 
 
@@ -161,9 +163,12 @@ class HandoffService:
         await self._journal.record(handoff.org_id, chain, [entry], attribution, project_id=project)
 
     async def _teams(self, principal: Principal) -> frozenset[uuid.UUID]:
+        """The teams whose handoffs the caller receives: where they lead or are a member, never where they only view
+        (ADR 0048)."""
         if principal.member_id is None:
             return frozenset()
-        return frozenset(await self._people.teams_of(principal.org_id, principal.member_id))
+        roles = await self._people.teams_of(principal.org_id, principal.member_id)
+        return frozenset(team for team, role in roles.items() if role != VIEWER)
 
     async def _visible_project(self, principal: Principal, project_id: uuid.UUID) -> bool:
         return principal.can_see_project(project_id) and project_id in await self._projects.visible_projects(principal)
@@ -255,7 +260,7 @@ class HandoffService:
 
     async def _receivers(self, handoff: Handoff) -> list[uuid.UUID]:
         if handoff.receiver.team_id is not None:
-            return await self._people.team_members(handoff.org_id, handoff.receiver.team_id)
+            return await self._people.team_members(handoff.org_id, handoff.receiver.team_id, working=True)
         return [handoff.receiver.member_id] if handoff.receiver.member_id is not None else []
 
     async def _already_accepted(self, handoff: Handoff) -> Conflict:
@@ -519,20 +524,25 @@ class HandoffService:
         project_ids: Collection[uuid.UUID] | None,
         end_sessions: bool,
         receiver_field: str = "/work_to",
+        reason_given: bool = True,
     ) -> Handoff:
-        """The one handoff of a removed member's open work (R59.4, D146, UC-22), in the removal's unit, under the id
-        identity journaled: accepted at once for ``receiver_id``. ``project_ids`` are the team's projects (a
-        project where the member keeps a role through another team or a grant keeps their work) or None for a
-        deactivation (every project). It carries the member's live claims and item locks (moved by coordination
-        with reason ``member_removed``, parked for the receiver without an eligible session), their open items and
-        their running and blocked runs (moved by work and execution on ``HandoffAccepted``), and the steps they hold
-        in other people's runs go to the receiver through the assignment rule (D190); their waiting requests are
-        withdrawn. The receiver needs a role in every project of the claims and items (``receiver_field`` names the
-        request field that chose them). A deactivated member's sessions end afterwards (``end_sessions``), because a
-        session end releases the claims it still holds. The receiver hears of it when it carries anything."""
+        """The one handoff of the open work of a member who can no longer work in some projects (R59.4, D146,
+        D201, UC-22): removed from a team, deactivated, made a team viewer, or whose grant was revoked or lowered to
+        viewer; in that change's unit, under the id it journaled, accepted at once for ``receiver_id``.
+        ``project_ids`` are the projects the change concerns (a project where the member keeps the right to work
+        through another team or a grant keeps their work; a viewer's role keeps none) or None for a deactivation
+        (every project). It carries the member's live claims and item locks (moved by coordination with reason
+        ``member_removed``, parked for the receiver without an eligible session), their open items and their
+        running and blocked runs (moved by work and execution on ``HandoffAccepted``); the steps they hold in other
+        people's runs go to the receiver through the assignment rule and their open take requests there are
+        withdrawn (D190), as are their waiting claim requests. The receiver may work in every project of the claims
+        and items (``receiver_field`` names the request field that chose them). A deactivated member's sessions end
+        afterwards (``end_sessions``), because a session end releases the claims it still holds. Work never moves
+        without a reason: when the change gave none (``reason_given``) and anything moved, 422 ``reason-required``
+        rolls the change back. The receiver hears of it when it carries anything."""
         moving: list[uuid.UUID] | None = None
         if project_ids is not None:
-            kept = await self._projects.with_role(org_id, member_id)
+            kept = await self._projects.works_in(org_id, member_id)
             moving = sorted(project for project in dict.fromkeys(project_ids) if project not in kept)
         claim_ids = await self._coordination.member_claim_ids(org_id, member_id, moving)
         items = await self._items.responsible_items(org_id, member_id, moving)
@@ -559,7 +569,6 @@ class HandoffService:
             window=window,
         )
         await self._handoffs.add(handoff)
-        await self._record(handoff, proposed, attribution)
         handover = await self._coordination.hand_over_member(
             org_id,
             member_id,
@@ -570,9 +579,13 @@ class HandoffService:
             attribution=attribution,
         )
         parked = {claim.id for claim in handover.parked}
-        # The claims the handover carried under the scope locks, not the ids read before them.
+        # The claims the handover carried under the scope locks, not the ids read before them: the stored handoff
+        # and its proposed entry both name those.
         handoff.claim_ids = tuple(
             sorted(claim.predecessor_claim_id for claim in handover.claims if claim.predecessor_claim_id is not None)
+        )
+        await self._record(
+            handoff, proposed.with_payload(claims=list(handoff.claim_ids), after=handoff.verified()), attribution
         )
         accepted = handoff.accept(
             by_member_id=receiver_id,
@@ -597,9 +610,21 @@ class HandoffService:
                 attribution=attribution,
             )
         )
-        await self._sessions.hand_over_steps(
-            org_id, member_id=member_id, receiver_id=receiver_id, project_ids=moving, attribution=attribution
+        steps = await self._sessions.hand_over_steps(
+            org_id,
+            member_id=member_id,
+            receiver_id=receiver_id,
+            project_ids=moving,
+            attribution=attribution,
+            handoff_id=handoff.id,
         )
+        withdrawn = await self._inbox.withdraw_takes_of(org_id, member_id, moving)
+        if not reason_given and (handoff.claim_ids or handoff.item_ids or handoff.run_ids or steps or withdrawn):
+            raise ValidationFailed(
+                "Say why: this change moves the member's open work.",
+                errors=[("/reason", "required when work moves")],
+                slug=ProblemType.REASON_REQUIRED,
+            )
         if end_sessions:
             await self._sessions.end_member_sessions(org_id, member_id)
         if handoff.claim_ids or handoff.item_ids or handoff.run_ids:
@@ -609,7 +634,8 @@ class HandoffService:
                 kind="notice",
                 ref_type=HANDOFF,
                 ref_id=_ref(handoff.id),
-                summary="The open work of a member who left was handed over to you: open the handoff to see it.",
+                summary="The open work of a member who can no longer work there was handed over to you: open the "
+                "handoff to see it.",
                 project_id=project_id,
             )
         return handoff
@@ -622,14 +648,14 @@ class HandoffService:
         item_ids: Sequence[uuid.UUID],
         receiver_field: str,
     ) -> None:
-        """Who takes a removed member's work holds a role in every project its claims and items belong to, so the
-        handover never hands work into a project its receiver may not see; 422 at the field that named them."""
+        """Who takes a member's work may work in every project its claims and items belong to (a viewer may not), so
+        the handover never hands work to someone who cannot do it; 422 at the field that named them."""
         needed = set(await self._coordination.claim_projects(org_id, claim_ids))
         needed |= {item.project_id for item in (await self._items.by_id(org_id, item_ids)).values() if item.project_id}
-        if needed - await self._projects.with_role(org_id, receiver_id):
+        if needed - await self._projects.works_in(org_id, receiver_id):
             raise ValidationFailed(
-                "Who takes the work needs a role in every project the work belongs to.",
-                errors=[(receiver_field, "no role in a project of the work")],
+                "Who takes the work needs the right to work in every project the work belongs to.",
+                errors=[(receiver_field, "may not work in a project of the work")],
             )
 
     async def acknowledge(self, principal: Principal, handoff_id: uuid.UUID) -> Handoff:

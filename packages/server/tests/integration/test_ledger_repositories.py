@@ -337,6 +337,36 @@ async def test_results_are_listed_newest_first_within_what_the_reader_may_see_an
     assert (await run(organization, lambda: results.list(organization.id, nothing, PageRequest()))).items == []
 
 
+async def test_results_of_several_items_are_listed_in_one_read(baton: Any, ledger: Any, organization: Any) -> None:
+    items = [uuid.uuid4() for _ in range(3)]
+    async with baton.transaction("baton_app", organization.id) as connection:
+        for number, item in enumerate(items, start=1):
+            await connection.execute(
+                "INSERT INTO work_items (org_id, id, human_id, project_id, type, title, state) "
+                "VALUES ($1, $2, $3, $4, 'task', 'Interview notes', 'in_progress')",
+                organization.id,
+                item,
+                f"T-{number:012d}",
+                organization.project_id,
+            )
+    made = [
+        commit(organization, 11, item_id=items[0]),
+        commit(organization, 12, item_id=items[1]),
+        commit(organization, 13),
+    ]
+    await add_all(organization, *made)
+    visible = ResultQuery(visible_projects=frozenset({organization.project_id}))
+
+    async def listed(item_ids: frozenset[uuid.UUID]) -> list[int]:
+        query = dataclasses.replace(visible, item_ids=item_ids)
+        page = await run(organization, lambda: results.list(organization.id, query, PageRequest(limit=50)))
+        return sorted(result.id.int & 0xFF for result in page.items)
+
+    assert await listed(frozenset(items)) == [11, 12]  # the third item has none; the result without an item is out
+    assert await listed(frozenset({items[1]})) == [12]
+    assert await listed(frozenset()) == []  # none named, none answered
+
+
 async def test_results_are_found_by_node_commit_prefix_file_and_session(
     baton: Any, ledger: Any, organization: Any
 ) -> None:

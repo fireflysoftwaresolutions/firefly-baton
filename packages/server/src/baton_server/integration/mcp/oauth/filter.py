@@ -50,6 +50,14 @@ from baton_server.shared.web.problems import problem_response
 from baton_server.shared.web.security import AUTHENTICATION_ORDER, checked_request_id, client_address, network_of
 
 MCP_PREFIX = "/mcp"
+FULL_SET_PATH = "/mcp/all"
+
+
+def is_full_set(path: str) -> bool:
+    """Whether a request path calls the full tool set's resource (``/mcp/all``)."""
+    return path.rstrip("/") == FULL_SET_PATH
+
+
 MCP_AUTHENTICATION_ORDER = AUTHENTICATION_ORDER - 20
 ADMIN_KIND = "admin"
 MCP_DEVICE_KINDS = frozenset({"device", "session"})
@@ -94,11 +102,16 @@ class McpAuthenticationFilter(OncePerRequestFilter):
     ) -> None:
         self._authenticator = authenticator
         self._metadata_url = metadata_url(properties)
+        self._full_set_metadata_url = metadata_url(properties, full=True)
         self._trusted = properties.trusted_proxy_addresses
         # Resolved now, so a switched-on but incomplete configuration stops the server at start.
         self._jwts = jwts.get()
         self._catalog = catalog
         self._mcp = mcp
+
+    def _metadata_of(self, request: Request) -> str:
+        """The protected resource metadata of the resource the request calls: ``/mcp`` or ``/mcp/all``."""
+        return self._full_set_metadata_url if is_full_set(str(request.url.path)) else self._metadata_url
 
     def should_not_filter(self, request: Any) -> bool:
         return not str(request.url.path).startswith(MCP_PREFIX)
@@ -110,7 +123,9 @@ class McpAuthenticationFilter(OncePerRequestFilter):
             needed = await self._scopes_needed(request, principal)
         except Unauthorized as refused:
             response = problem_response(refused)
-            response.headers["WWW-Authenticate"] = sign_in_required(self._metadata_url, ended=refused.slug in ENDED)
+            response.headers["WWW-Authenticate"] = sign_in_required(
+                self._metadata_of(request), ended=refused.slug in ENDED
+            )
             return response
         except (Forbidden, Unavailable) as refused:
             return problem_response(refused)
@@ -128,7 +143,7 @@ class McpAuthenticationFilter(OncePerRequestFilter):
                     slug=ProblemType.INSUFFICIENT_SCOPE,
                 )
             )
-            response.headers["WWW-Authenticate"] = scope_required(self._metadata_url, oauth_scopes_for(needed))
+            response.headers["WWW-Authenticate"] = scope_required(self._metadata_of(request), oauth_scopes_for(needed))
             return response
         with SecurityContextHolder.using(context):
             return cast("Response", await call_next(request))

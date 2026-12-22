@@ -19,9 +19,10 @@ from pyfly.container import component, service
 
 from baton_protocol.ids import encode
 from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.api import PortfolioApi
 from baton_server.shared.kernel.assignment import Channel, Holder, HolderKind, channel_of
-from baton_server.shared.kernel.errors import Forbidden, PersonRequired, ValidationFailed
+from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.events import DomainEvent, TextField
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal, ProjectRole, Scope
@@ -178,8 +179,8 @@ class PlanWorkService:
 
     # -- Who does what -------------------------------------------------------------------------------------------
 
-    async def plan_items(self, principal: Principal, plan: Plan) -> list[WorkItem]:
-        """The plan's items the caller may see, in rank order (at most 2,000)."""
+    async def plan_items(self, principal: Principal, plan: Plan, *, moment: AsOf | None = None) -> list[WorkItem]:
+        """The plan's items the caller may see, in rank order (at most 2,000): now, or as of ``moment``."""
         roles = await self._d.portfolio.roles(principal)
         initiatives = await self._d.portfolio.initiatives(principal)
         query = ItemQuery(
@@ -191,37 +192,54 @@ class PlanWorkService:
         found: list[WorkItem] = []
         cursor: str | None = None
         while len(found) < PLAN_ITEMS_LIMIT:
-            page = await self._d.items.list(principal.org_id, query, PageRequest.of(500, cursor))
+            request = PageRequest.of(500, cursor)
+            page = (
+                await self._d.items.list(principal.org_id, query, request)
+                if moment is None
+                else await self._d.work.history().items(principal.org_id, query, request, moment=moment)
+            )
             found.extend(page.items)
             if page.next_cursor is None:
                 break
             cursor = page.next_cursor
         return found[:PLAN_ITEMS_LIMIT]
 
-    async def plan_steps(self, principal: Principal, plan: Plan) -> tuple[list[RunStep], list[uuid.UUID]]:
+    async def plan_steps(
+        self, principal: Principal, plan: Plan, *, moment: AsOf | None = None
+    ) -> tuple[list[RunStep], list[uuid.UUID]]:
         if self._d.runs is None:
             return [], []
-        found = await self._d.runs.plan_steps(principal, plan.id)
+        found = await self._d.runs.plan_steps(principal, plan.id, moment=moment)
         return list(found.steps), list(found.run_ids)
 
-    async def work(self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None) -> PlanWorkView:
-        """``getPlanWork``: every item and step of the plan with its roles; totals over the whole plan (R26.10)."""
+    async def work(
+        self, principal: Principal, ref: str, *, limit: int | None, cursor: str | None, moment: AsOf | None = None
+    ) -> PlanWorkView:
+        """``getPlanWork``: every item and step of the plan with its roles; totals over the whole plan (R26.10).
+        As of ``moment``, the plan, its items, its steps and its take requests are read as they were then; who may
+        read it is decided at the present, and 404 ``did_not_exist_as_of`` answers only them (ADR 0036)."""
         plan = await self._d.plan_service.resolve_plan(principal.org_id, ref)
         role = await self._role(principal, plan, ProjectRole.VIEWER, Scope.READ)
-        items = await self.plan_items(principal, plan)
+        if moment is not None:
+            past = await self._d.work.history().plan(principal.org_id, plan.id, moment=moment)
+            if past is None:
+                raise NotFound.did_not_exist("plan", moment.committed_at)
+            plan = past
+        items = await self.plan_items(principal, plan, moment=moment)
         scope = plan.project_id or plan.initiative_id
         roles = dict(await self._d.portfolio.roles(principal))
         if scope is not None:
             roles[scope] = role
-        views = await self._d.work.views(principal, items, roles)
-        steps, run_ids = await self.plan_steps(principal, plan)
+        views = await self._d.work.views(principal, items, roles, moment=moment)
+        steps, run_ids = await self.plan_steps(principal, plan, moment=moment)
         units = order_units(views, steps)
         step_takes: dict[uuid.UUID, int] = {}
         if self._d.inbox is not None:
             for step in steps:
                 if step.state in OPEN_STEP_STATES:
                     unit = f"{STEP_UNIT}{_stp(step.step_id)}"
-                    step_takes[step.step_id] = len(await self._d.inbox.open_takes(principal.org_id, unit))
+                    takes = await self._d.inbox.open_takes(principal.org_id, unit, moment=moment)
+                    step_takes[step.step_id] = len(takes)
         by_state: dict[str, int] = {}
         for unit in units:
             by_state[unit.state] = by_state.get(unit.state, 0) + 1

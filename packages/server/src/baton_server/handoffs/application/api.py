@@ -1,8 +1,9 @@
 """The handoffs context's published interface (layout.md rule 3), in the caller's unit of work: what a session's
 briefing shows of handoffs (R29.4, R35.4, R35.8) as the contract's ``Handoff`` bodies, the acknowledgement a
-briefing shown to the receiver records (the state machine's "briefing shown"), and the one handoff of a removed
-member's open work, built from identity's ``TeamMemberRemoved`` and ``MemberDeactivated`` in the removal's unit
-(R59.4, D146, UC-22)."""
+briefing shown to the receiver records (the state machine's "briefing shown"), and the one handoff of the open work
+of a member who can no longer work in some projects, built in that change's unit from identity's
+``TeamMemberRemoved``, ``TeamMemberLowered`` and ``MemberDeactivated`` and portfolio's ``ProjectTeamChanged`` and
+``ProjectWorkRightLost`` (R59.4, D146, D200, D201, UC-22)."""
 
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from baton_server.handoffs.application.bodies import HandoffBodies
 from baton_server.handoffs.application.services import HandoffService
 from baton_server.handoffs.domain.events import HandoffAccepted
 from baton_server.handoffs.domain.handoffs import Handoff
-from baton_server.identity.domain.events import MemberDeactivated, TeamMemberRemoved
+from baton_server.identity.domain.events import MemberDeactivated, TeamMemberLowered, TeamMemberRemoved
+from baton_server.portfolio.domain.events import ProjectTeamChanged, ProjectWorkRightLost
 from baton_server.shared.kernel.principal import Principal
 
 __all__ = ["Handoff", "HandoffAccepted", "HandoffsApi"]
@@ -70,6 +72,47 @@ class HandoffsApi:
             project_ids=fact.project_ids,
             end_sessions=False,
         )
+
+    @app_event_listener
+    async def on_team_member_lowered(self, fact: TeamMemberLowered) -> None:
+        """A lead or member became a viewer of a team (D200): their open work in its projects, where they keep no
+        right to work, moves to ``work_to`` as the handoff the change journaled; moving any needs its reason."""
+        await self._handoffs.hand_over_removed(
+            fact.org_id,
+            member_id=fact.member_id,
+            receiver_id=fact.work_to,
+            handoff_id=fact.handoff_id,
+            project_ids=fact.project_ids,
+            end_sessions=False,
+            reason_given=fact.reason_given,
+        )
+
+    @app_event_listener
+    async def on_project_work_right_lost(self, fact: ProjectWorkRightLost) -> None:
+        """A grant was revoked or lowered to viewer and left the member no right to work in the project (D201): their
+        open work there moves to ``work_to`` as the handoff the grant change journaled, as a removal's does."""
+        await self._handoffs.hand_over_removed(
+            fact.org_id,
+            member_id=fact.member_id,
+            receiver_id=fact.work_to,
+            handoff_id=fact.handoff_id,
+            project_ids=(fact.project_id,),
+            end_sessions=False,
+        )
+
+    @app_event_listener
+    async def on_project_team_changed(self, fact: ProjectTeamChanged) -> None:
+        """A project moved to another team (R58.3, D146): each person who holds no role in it any more hands their
+        open work there to ``work_to``, as the handoff the move journaled for them."""
+        for member_id, handoff_id in fact.leaving:
+            await self._handoffs.hand_over_removed(
+                fact.org_id,
+                member_id=member_id,
+                receiver_id=fact.work_to,
+                handoff_id=handoff_id,
+                project_ids=(fact.project_id,),
+                end_sessions=False,
+            )
 
     @app_event_listener
     async def on_member_deactivated(self, fact: MemberDeactivated) -> None:

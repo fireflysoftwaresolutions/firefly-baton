@@ -85,6 +85,8 @@ from baton_server.work.application.api import ItemDirectory
 SUMMARY_LIMIT = 2_000
 TEAM_VIEW_LIMIT = 5_000
 STEP_RESULTS_LIMIT = 500
+ITEM_RESULT_PAGE = 500
+ITEM_RESULT_PAGES = 4  # at most 2,000 live results for one board page's items
 
 
 def _bad(pointer: str, message: str) -> ValidationFailed:
@@ -655,6 +657,32 @@ class ResultService:
         visible = frozenset({project_id}) if project_id is not None else frozenset[uuid.UUID]()
         found = await self._marks.marks(org_id, results, visible)
         return merged(*found.values())
+
+    async def item_marks(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible: frozenset[uuid.UUID]
+    ) -> dict[uuid.UUID, list[Mark]]:
+        """``BoardCard.marks``: for each item, the marks of its live results and of what they were derived from, each
+        once, read for a whole board page at once (an item's results in the projects the reader may see)."""
+        wanted = frozenset(item_ids)
+        found: dict[uuid.UUID, list[Mark]] = {item: [] for item in wanted}
+        if not wanted or not visible:
+            return found
+        query = ResultQuery(visible_projects=visible, projectless=False, item_ids=wanted)
+        results: list[Result] = []
+        cursor: str | None = None
+        for _ in range(ITEM_RESULT_PAGES):
+            page = await self._results.list(org_id, query, PageRequest.of(ITEM_RESULT_PAGE, cursor))
+            results.extend(r for r in page.items if r.state is not ResultState.SUPERSEDED and r.item_id in wanted)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        marks = await self._marks.marks(org_id, results, visible)
+        by_item: dict[uuid.UUID, list[list[Mark]]] = {}
+        for result in results:
+            by_item.setdefault(cast("uuid.UUID", result.item_id), []).append(marks.get(result.id, []))
+        for item, lists in by_item.items():
+            found[item] = merged(*lists)
+        return found
 
     @staticmethod
     def _require_not_producer(approver: Attribution, results: Sequence[Result], checks: Sequence[Check]) -> None:

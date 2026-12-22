@@ -19,6 +19,7 @@ from baton_server.identity.application.ports import (
     Team,
     TeamRepository,
 )
+from baton_server.identity.domain.events import OrganizationFounded
 from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.errors import Forbidden
 from baton_server.shared.kernel.principal import OrgRole
@@ -38,9 +39,21 @@ class Rows:
         self.added.append(row)
 
 
+class Facts:
+    def __init__(self) -> None:
+        self.published: list[object] = []
+
+    async def publish(self, event: object) -> None:
+        self.published.append(event)
+
+
+FACTS = Facts()
+
+
 def bus() -> tuple[DefaultCommandBus, MemoryIdentity, Rows, Rows, MemoryJournal]:
     state, teams, invitations, store = MemoryIdentity(), Rows(), Rows(), MemoryJournal()
     clock = FixedClock()
+    FACTS.published.clear()
     service = OrganizationService(
         Organizations(state),
         Members(state),
@@ -49,6 +62,7 @@ def bus() -> tuple[DefaultCommandBus, MemoryIdentity, Rows, Rows, MemoryJournal]
         cast("AgentRepository", Rows()),
         Journal(store, clock, reader=store, texts=store, text_writer=store),
         clock,
+        facts=FACTS,
     )
     registry = HandlerRegistry()
     registry.register_command_handler(BootstrapOrganizationHandler(service))
@@ -82,6 +96,7 @@ async def test_bootstrap_creates_the_organization_its_team_and_the_admin_binding
     assert isinstance(invitation, Invitation)
     assert (invitation.oidc_issuer, invitation.oidc_subject, invitation.org_role) == (ISSUER, "sub-omar", OrgRole.ADMIN)
     assert transactions.outcomes() == ["commit"]
+    assert FACTS.published == [OrganizationFounded(org_id=done.organization_id)]  # registry seeds its built-ins
     [settings] = transactions.settings
     assert settings is not None
     assert settings.org_id == done.organization_id

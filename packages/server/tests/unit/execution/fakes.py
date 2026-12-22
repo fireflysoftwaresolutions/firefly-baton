@@ -213,6 +213,15 @@ class Runs:
     def __init__(self, state: MemoryExecution) -> None:
         self.state = state
 
+    async def latest_runs_of_items(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ProgressRun]:
+        latest: dict[uuid.UUID, ProgressRun] = {}
+        for run in sorted(self.state.runs.values(), key=lambda r: (r.started_at, r.id)):
+            if run.item_id is not None and run.item_id in item_ids:
+                latest[run.item_id] = run
+        return latest
+
     async def runs_of_plan(self, org_id: uuid.UUID, plan_id: uuid.UUID) -> list[ProgressRun]:
         return sorted(
             (run for run in self.state.runs.values() if run.plan_id == plan_id), key=lambda r: (r.started_at, r.id)
@@ -299,6 +308,23 @@ class Runs:
             and (states is None or r.state.value in states)
         ]
         return _page(found, page)
+
+    async def with_open_steps_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[ProgressRun]:
+        open_states = ("pending", "running", "blocked", "unverified")
+        return sorted(
+            (
+                run
+                for run in self.state.runs.values()
+                if run.state.value in ("running", "blocked")
+                and (project_ids is None or run.project_id in project_ids)
+                and any(
+                    step.state.value in open_states and step.assignee_member_id == member_id for step in run.steps
+                )
+            ),
+            key=lambda run: run.id,
+        )
 
     async def calibration(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, kind_of_work: str | None, limit: int = 50
@@ -448,6 +474,8 @@ class Projects:
         self.project = project
         self.outsiders: set[uuid.UUID] = set()
         self.maintainers: set[uuid.UUID] = set()
+        self.viewers: set[uuid.UUID] = set()
+        """Members who only view the projects (ADR 0048)."""
         self.sources: dict[uuid.UUID, SourceRef] = {}
         self.also_visible: set[uuid.UUID] = set()
 
@@ -477,6 +505,8 @@ class Projects:
     async def role_of(self, principal: Principal, project_id: uuid.UUID) -> ProjectRole | None:
         if project_id not in await self.visible(principal):
             return None
+        if principal.member_id in self.viewers:
+            return ProjectRole.VIEWER
         return ProjectRole.MAINTAINER if principal.member_id in self.maintainers else ProjectRole.CONTRIBUTOR
 
     async def members_with_role(
@@ -497,6 +527,8 @@ class Identity:
         self._now = now
         self.known_agents: dict[tuple[uuid.UUID | None, str, str], Agent] = {}
         self.member_agents: dict[uuid.UUID, list[uuid.UUID]] = {}
+        self.agent_reads: list[int] = []
+        """One entry per read of members' agents: how many members it asked about."""
         self.names: dict[uuid.UUID, str] = {}
         self.account_names: dict[uuid.UUID, str] = {}
         self.teams: dict[uuid.UUID, set[uuid.UUID]] = {}
@@ -560,7 +592,14 @@ class Identity:
         return frozenset(team for team, members in self.teams.items() if member_id in members)
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
+        self.agent_reads.append(1)
         return self.member_agents.get(member_id, [])
+
+    async def agents_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[uuid.UUID]]:
+        self.agent_reads.append(len(member_ids))
+        return {member: self.member_agents[member] for member in member_ids if self.member_agents.get(member)}
 
     async def team_names(self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, str]:
         return {team: self.team_titles.get(team, "Team") for team in team_ids if team in self.teams}

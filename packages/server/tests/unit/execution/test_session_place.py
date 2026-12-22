@@ -306,9 +306,7 @@ async def test_a_repository_bound_to_another_project_than_the_named_one_is_refus
     world.projects.also_visible.add(second)
     repository = PROJECT.source_id
     assert repository is not None
-    world.projects.sources[repository] = SourceRef(
-        repository, "git", "acme/payments", frozenset({PROJECT.project_id})
-    )
+    world.projects.sources[repository] = SourceRef(repository, "git", "acme/payments", frozenset({PROJECT.project_id}))
     request = SessionStartRequest(host_kind="claude-code", remote="github.com/acme/payments", project_id=second)
     with pytest.raises(ValidationFailed) as refused:
         await world.sessions.start(device_principal(), request)

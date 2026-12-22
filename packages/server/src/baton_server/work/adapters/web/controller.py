@@ -135,12 +135,34 @@ INBOX = "hasPermission('scope:inbox')"
 
 
 _TEMPLATE = re.compile(r"^(baton|org):item-type/[a-z][a-z0-9-]{0,39}@[1-9][0-9]{0,8}$")
+_PLAN_REF = re.compile(r"^P-[0-9a-z]{11,13}$")
 
 
 def _template(value: str | None) -> str | None:
     if value is not None and not _TEMPLATE.match(value):
         raise ValidationFailed("template is an exact item-type version.", errors=[("/template", "not a template")])
     return value
+
+
+def _plan_ref(value: str | None) -> str | None:
+    if value is not None and not _PLAN_REF.match(value):
+        raise ValidationFailed("plan is a plan's P- id.", errors=[("/query/plan", "a P- id")])
+    return value
+
+
+def _responsible_filter(value: str | None) -> dict[str, uuid.UUID]:
+    """The ``responsible`` filter's id by its prefix (a person, an agent or a team); ``me`` and ``unassigned``
+    name no id."""
+    if value is None or value in ("me", "unassigned"):
+        return {}
+    for prefix in ("mbr", "agt", "team"):
+        if value.startswith(f"{prefix}_"):
+            found = query_id(value, prefix, "responsible")
+            return {prefix: found} if found is not None else {}
+    raise ValidationFailed(
+        "responsible is a mbr_, agt_ or team_ id, me or unassigned.",
+        errors=[("/query/responsible", "a mbr_, agt_ or team_ id, me or unassigned")],
+    )
 
 
 def _versioned(body: dict[str, Any], status: int = 200) -> Answer:
@@ -368,9 +390,15 @@ class WorkController:
         linked_branch: QueryParam[str | None] = None,
         q: QueryParam[str | None] = None,
         sort: QueryParam[str | None] = None,
+        plan: QueryParam[str | None] = None,
+        milestone: QueryParam[str | None] = None,
+        responsible: QueryParam[str | None] = None,
+        accountable: QueryParam[str | None] = None,
+        due_within_days: QueryParam[int | None] = None,
         cursor: QueryParam[str | None] = None,
         limit: QueryParam[int | None] = None,
     ) -> Response:
+        holder = _responsible_filter(responsible)
         filters = ItemFilters(
             project_id=query_id(project, "prj", "project"),
             initiative_id=query_id(initiative, "ini", "initiative"),
@@ -388,6 +416,17 @@ class WorkController:
             text=q,
             sort=sort or "priority",
             template=_template(template),
+            plan=_plan_ref(plan),
+            milestone_id=query_id(milestone, "mst", "milestone"),
+            responsible=responsible if responsible in ("me", "unassigned") else None,
+            responsible_member_id=holder.get("mbr"),
+            responsible_agent_id=holder.get("agt"),
+            responsible_team_id=holder.get("team"),
+            accountable="me" if accountable == "me" else None,
+            accountable_member_id=query_id(accountable, "mbr", "accountable")
+            if accountable not in (None, "me")
+            else None,
+            due_within_days=due_within_days,
         )
         return json_answer(await self._queries.query(ListItems(current_principal(), filters, limit, cursor)))
 
@@ -651,6 +690,7 @@ class WorkController:
             body.basis.inputs_sha256,
             changes,
             body.reason,
+            basis_position=body.basis.position,
         )
         return await self._gateway.send(request, command, Answer)
 

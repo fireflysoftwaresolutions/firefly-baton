@@ -14,9 +14,16 @@ from typing import Any
 from pyfly.container import service
 
 from baton_server.portfolio.application.access import require_scope
-from baton_server.portfolio.application.bodies import milestone_ref, project_body, risk_authors, risk_body
+from baton_server.portfolio.application.bodies import (
+    PortfolioBodies,
+    milestone_ref,
+    project_body,
+    risk_authors,
+    risk_body,
+)
 from baton_server.portfolio.application.imports import ImportHistory, PortfolioImports
-from baton_server.portfolio.application.milestones import MilestoneService
+from baton_server.portfolio.application.milestones import MilestoneService, MilestoneView
+from baton_server.portfolio.application.moves import ProjectMoves
 from baton_server.portfolio.application.ports import NoteFacts, unique_places
 from baton_server.portfolio.application.services import EffectivePolicy, PortfolioService, Resolution
 from baton_server.portfolio.application.services import InitiativeAccessRow as InitiativeAccess
@@ -85,6 +92,8 @@ class ProjectInfo:
     role: ProjectRole | None
     stack: tuple[str, ...] = ()
     priority: str = "normal"
+    open_to_take_default: bool = False
+    """Whether the project's new plans start open to take (R56.2, R58.2)."""
 
     @classmethod
     def of(cls, project: Project, role: ProjectRole | None) -> ProjectInfo:
@@ -98,6 +107,7 @@ class ProjectInfo:
             role,
             tuple(project.stack),
             project.priority.value,
+            project.open_to_take_default,
         )
 
     @property
@@ -123,11 +133,26 @@ class PortfolioApi:
         service: PortfolioService,
         milestones: MilestoneService | None = None,
         sources: SourceService | None = None,
+        bodies: PortfolioBodies | None = None,
+        moves: ProjectMoves | None = None,
     ) -> None:
         self._service = service
         self._imports = PortfolioImports(service)
         self._milestones = milestones
         self._sources = sources
+        self._bodies = bodies
+        self._moves = moves
+
+    async def work_to_hand_over(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID], project_ids: Collection[uuid.UUID]
+    ) -> Body:
+        """The contract's ``WorkToHandOver`` of these members in these projects (R59.4, D190): each person in name
+        order with their open items, locks, claims, parked claims, steps in other people's runs and take requests.
+        A team removal's preview passes the team's projects where the member keeps no other role."""
+        if self._moves is None or self._bodies is None:
+            raise LookupError("PortfolioApi was built without the work to hand over")
+        people = await self._moves.work_to_hand_over(org_id, member_ids, project_ids)
+        return await self._bodies.work_to_hand_over(org_id, people)
 
     # -- milestones (R58.5) ------------------------------------------------------------------------------------------
 
@@ -146,6 +171,21 @@ class PortfolioApi:
             return {}
         found = await self._milestones.many(org_id, milestone_ids)
         return {milestone.id: milestone_ref(milestone) for milestone in found.values()}
+
+    async def open_milestones(self, principal: Principal, project_id: uuid.UUID) -> list[Body]:
+        """The project's open milestones as ``Milestone`` bodies, by due date then name, their counts over the
+        projects the reader may see (the project overview, R58.9)."""
+        if self._milestones is None or self._bodies is None:
+            return []
+        views: list[MilestoneView] = []
+        cursor: str | None = None
+        while True:
+            page = await self._milestones.list(principal, project_id, state="open", limit=200, cursor=cursor)
+            views.extend(page.items)
+            if page.next_cursor is None:
+                break
+            cursor = page.next_cursor
+        return await self._bodies.milestones(principal.org_id, views)
 
     async def next_milestones(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Body]:
         """Each project's next open milestone as a ``MilestoneRef`` (by due date, then name)."""
@@ -179,6 +219,10 @@ class PortfolioApi:
 
     async def visible_projects(self, principal: Principal) -> frozenset[uuid.UUID]:
         return await self._service.access.visible(principal)
+
+    async def active_project_ids(self, org_id: uuid.UUID) -> list[uuid.UUID]:
+        """Every project of the organization that is not archived, by id, in any unit (the organization's timers)."""
+        return await self._service.access.active_projects(org_id)
 
     async def team_projects(self, org_id: uuid.UUID, team_id: uuid.UUID) -> Sequence[ProjectInfo]:
         """The projects the team owns, archived ones included, by key then id (a team is archived only once none of
@@ -251,9 +295,11 @@ class PortfolioApi:
         self, principal: Principal, project_ids: Collection[uuid.UUID]
     ) -> dict[uuid.UUID, dict[str, Any]]:
         """The contract's ``Project`` bodies of the projects among ``project_ids`` the caller may see."""
-        return {
-            view.project.id: project_body(view) for view in await self._service.project_views(principal, project_ids)
-        }
+        views = await self._service.project_views(principal, project_ids)
+        if self._bodies is None:
+            return {view.project.id: project_body(view) for view in views}
+        bodies = await self._bodies.projects(principal.org_id, views)
+        return {view.project.id: body for view, body in zip(views, bodies, strict=True)}
 
     async def source_refs(self, org_id: uuid.UUID, source_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, SourceRef]:
         """Each known source of the batch with its kind, name and bound projects; unknown ids are absent."""

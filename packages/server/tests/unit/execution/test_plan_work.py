@@ -18,6 +18,7 @@ from packages.server.tests.unit.shared.clock import START
 from packages.server.tests.unit.shared.transactions import MemoryTransactionManager, memory_transactions
 
 CARLA = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000ca1a")
+ITEM = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000017e0")
 
 PLAN = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-0000000091a0")
 OTHER_PROJECT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-00000000c0c0")
@@ -164,8 +165,14 @@ async def test_a_removed_members_steps_in_other_peoples_runs_go_to_who_takes_the
     )[0]
     world.state.runs[own.id] = own
 
+    handoff = uuid.uuid4()
     moved = await world.api.hand_over_steps(
-        ORG, member_id=BEN, receiver_id=CARLA, project_ids=None, attribution=Attribution.system(ORG)
+        ORG,
+        member_id=BEN,
+        receiver_id=CARLA,
+        project_ids=None,
+        attribution=Attribution.system(ORG),
+        handoff_id=handoff,
     )
 
     assert moved == [held.id]
@@ -173,8 +180,19 @@ async def test_a_removed_members_steps_in_other_peoples_runs_go_to_who_takes_the
     assert world.state.runs[own.id].steps[0].assignee_member_id == BEN  # moves with the run's handoff
     entries = [e for chain in world.journal_store.entries_by_chain.values() for e in chain]
     (entry,) = [e for e in entries if e.type == "step.assigned"]
-    assert (entry.payload["via"], entry.payload["to_member"], entry.payload["from_member"]) == (
-        "handoff",
-        str(CARLA),
-        str(BEN),
-    )
+    assert (
+        entry.payload["via"],
+        entry.payload["to_member"],
+        entry.payload["from_member"],
+        entry.payload["handoff"],
+    ) == ("handoff", str(CARLA), str(BEN), str(handoff))
+
+
+async def test_a_cards_steps_count_the_done_steps_of_its_latest_run_and_leave_skipped_ones_out() -> None:
+    world = World()
+    older = run_in(world, step(1, StepState.DONE))
+    older.item_id = ITEM
+    latest = run_in(world, step(1, StepState.DONE), step(2, StepState.SKIPPED), step(3, StepState.RUNNING))
+    latest.item_id, latest.started_at = ITEM, START.replace(hour=11)
+    found = await world.api.item_steps(ORG, [ITEM, uuid.uuid4()])
+    assert found == {ITEM: (1, 2)}

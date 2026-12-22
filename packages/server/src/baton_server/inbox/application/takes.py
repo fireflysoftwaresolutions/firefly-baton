@@ -13,27 +13,30 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Final
 
 from pyfly.container import service
 
 from baton_protocol.ids import encode
-from baton_server.inbox.application.ports import DuplicateTakeRequest
+from baton_server.inbox.application.ports import Direction, DuplicateTakeRequest, RequestQuery
 from baton_server.inbox.application.services import InboxDeps, InboxService, RequestView
 from baton_server.inbox.domain.events import TakeAccepted
 from baton_server.inbox.domain.inbox import InboxKind
 from baton_server.inbox.domain.requests import Decider, Request, RequestState, TakeFor
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import Channel, channel_of
 from baton_server.shared.kernel.attribution import Attribution
 from baton_server.shared.kernel.errors import NotFound, RateLimited
 from baton_server.shared.kernel.ids import uuid7
+from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.principal import Principal
 from baton_server.shared.kernel.text import sanitize_inline
 
 TAKE_DUE: Final = dt.timedelta(days=7)
 NOTE_LIMIT: Final = 2_000
 DEFAULT_NOTE: Final = "Asked to take this work."
+PAGE: Final = 500
 
 
 def _ref(request_id: uuid.UUID) -> str:
@@ -99,9 +102,18 @@ class TakeRequests:
         )
         return request
 
-    async def open_about(self, org_id: uuid.UUID, unit: str) -> Sequence[Request]:
-        """The unit's open take requests, oldest first."""
-        return [request for request in await self._d.requests.open_about(org_id, unit) if request.is_take]
+    async def open_about(self, org_id: uuid.UUID, unit: str, *, moment: AsOf | None = None) -> Sequence[Request]:
+        """The unit's open take requests, oldest first: now, or as of ``moment``."""
+        found = (
+            await self._d.requests.open_about(org_id, unit)
+            if moment is None
+            else await self._inbox.history().open_about(org_id, unit, moment=moment)
+        )
+        return [request for request in found if request.is_take]
+
+    async def open_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """Every open take request of a project, oldest first."""
+        return await self._d.requests.open_takes_in_project(org_id, project_id)
 
     async def open_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
@@ -125,6 +137,38 @@ class TakeRequests:
             await self._inbox.close_copies(request, now)
             withdrawn += 1
         return withdrawn
+
+    async def open_by(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> list[Request]:
+        """Every open take request the member, or one of their agents, sent in the projects (every project when
+        None), oldest first."""
+        found: dict[uuid.UUID, Request] = {}
+        for project_id in sorted(set(project_ids), key=str) if project_ids is not None else [None]:
+            query = RequestQuery(member_id, Direction.SENT, state=RequestState.OPEN, project_id=project_id)
+            page = PageRequest(limit=PAGE)
+            while True:
+                batch = await self._d.requests.list(org_id, query, page)
+                found.update((request.id, request) for request in batch.items if request.is_take)
+                if batch.next_cursor is None:
+                    break
+                page = PageRequest.of(PAGE, batch.next_cursor)
+        return sorted(found.values(), key=lambda r: (r.created_at, r.id))
+
+    async def withdraw_of(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None, *, reason: str
+    ) -> int:
+        """Every open take request the member, or one of their agents, sent in the projects (every project when None):
+        a removal withdraws them (D190, R56.8); answers how many."""
+        found = await self.open_by(org_id, member_id, project_ids)
+        now = await self._d.clock.now()
+        for request in found:
+            stored = request.version
+            events = request.withdraw_by_baton(reason)
+            await self._d.requests.save(request, based_on=stored)
+            await self._inbox.record_request(request, events, Attribution.system(org_id))
+            await self._inbox.close_copies(request, now)
+        return len(found)
 
     async def withdraw_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int:
         """Every open take request of a project (an archive): answers how many."""

@@ -107,6 +107,7 @@ class ProjectGrantModel(Base):
     granted_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     sys_from_txn: Mapped[uuid.UUID] = mapped_column(Uuid, server_default=FetchedValue())
     sys_from_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
+    reason_text_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 
 class NoteSectionModel(Base):

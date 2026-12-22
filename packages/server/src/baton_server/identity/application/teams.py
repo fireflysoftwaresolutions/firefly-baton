@@ -11,6 +11,8 @@ Who may do what:
   console with a sign-in under 15 minutes old. The team keeps at least one lead (409 ``last-lead``). A removal says
   why (10 to 500 characters) and names who takes the member's open work, the caller by default; it is journaled with
   the handoff, and ``TeamMemberRemoved`` lets the handoffs context move that work as one handoff in the same unit.
+  Making a lead or member a viewer (D200) moves their work the same way through ``TeamMemberLowered``: the change
+  names who takes it and says why when any work moves (422 ``reason-required`` from the handover otherwise).
 
 A token an agent holds never changes a team: every write answers 403 ``person-required`` (renames and archives) or
 403 (membership) for it. Every change is journaled in the organization's chain and the member it concerns is told.
@@ -36,12 +38,14 @@ from baton_server.identity.application.ports import (
     ProjectDirectory,
     TeamRepository,
 )
-from baton_server.identity.domain.events import TeamMemberRemoved
+from baton_server.identity.domain.events import TeamMemberLowered, TeamMemberRemoved
 from baton_server.identity.domain.organization import Member, MemberKind, Organization
 from baton_server.identity.domain.teams import (
     Team,
     TeamMembership,
     TeamRole,
+    lowering_reason,
+    lowers_to_viewer,
     membership_events,
     removal_reason,
     require_a_lead_remains,
@@ -173,9 +177,20 @@ class TeamService:
         return TeamView(team, tuple(await self._teams.members(principal.org_id, team.id)))
 
     async def put_member(
-        self, principal: Principal, team_id: uuid.UUID, member_id: uuid.UUID, role: TeamRole
+        self,
+        principal: Principal,
+        team_id: uuid.UUID,
+        member_id: uuid.UUID,
+        role: TeamRole,
+        *,
+        reason: str | None = None,
+        work_to: uuid.UUID | None = None,
     ) -> TeamMembership:
-        """addTeamMember: add, promote or demote; only active people join; the last lead stays (D143)."""
+        """addTeamMember: add, promote or demote; only active people join; the last lead stays (D143). Making a lead
+        or member a viewer (D200) hands their open work in the team's projects, where they keep no right to work, to
+        ``work_to`` (the caller by default) as one handoff, as a removal does; ``reason`` is required when any work
+        moves."""
+        text = lowering_reason(reason)
         team = await self._authorized_team(principal, team_id)
         current = await self._teams.members(principal.org_id, team.id)
         before = next((m for m in current if m.member_id == member_id), None)
@@ -186,10 +201,27 @@ class TeamService:
             raise TransitionNotAllowed("member", member.status.value, "join a team", [])
         require_a_lead_remains(team, current, member_id, role)
         membership = TeamMembership(team.id, member.id, role, before.added_at if before is not None else None)
-        events = membership_events(team.id, member.id, before, role)
+        lowered = lowers_to_viewer(before, role)
+        receiver = await self._receiver(principal, member_id, work_to) if lowered else None
+        handoff_id = uuid7() if lowered else None
+        reason_field = TextField("reason", text, principal.member_id) if lowered and text is not None else None
+        events = membership_events(team.id, member.id, before, role, handoff_id=handoff_id, reason=reason_field)
         if events:
             await self._teams.put_member(principal.org_id, membership)
             await record(self._journal, principal, events)
+            if receiver is not None and handoff_id is not None:
+                projects = tuple(project.id for project in await self._projects.team_projects(team.org_id, team.id))
+                await self._facts.publish(
+                    TeamMemberLowered(
+                        org_id=team.org_id,
+                        team_id=team.id,
+                        member_id=member.id,
+                        work_to=receiver,
+                        handoff_id=handoff_id,
+                        project_ids=projects,
+                        reason_given=text is not None,
+                    )
+                )
             await self._tell(principal, [member.id], team, role.value)
         return await self._teams.membership(principal.org_id, team.id, member.id) or membership
 

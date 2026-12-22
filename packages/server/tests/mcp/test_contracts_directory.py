@@ -12,7 +12,7 @@ from pyfly.core import Config
 from baton_server.configuration import BatonProperties
 
 REPOSITORY_CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
-DOCUMENTS = ("openapi.yaml", "mcp-tools.json", "schemas", "playbooks")
+DOCUMENTS = ("openapi.yaml", "mcp-tools.json", "events.md", "schemas", "playbooks")
 
 
 def bind(**contracts: object) -> BatonProperties:

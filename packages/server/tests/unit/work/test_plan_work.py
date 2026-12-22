@@ -3,12 +3,15 @@ work moves it out of another plan, the rights to change a plan's work, versioned
 its approval alone, and the open work a superseded plan hands to its successor."""
 
 import dataclasses
+import datetime as dt
 import uuid
 
 import pytest
 
 from baton_protocol.problems import ProblemType
-from baton_server.shared.kernel.errors import Forbidden, PersonRequired, ValidationFailed
+from baton_server.journal.application.api import AsOf
+from baton_server.portfolio.domain.projects import ProjectChanges
+from baton_server.shared.kernel.errors import Forbidden, NotFound, PersonRequired, ValidationFailed
 from baton_server.shared.kernel.principal import Principal
 from baton_server.work.application.plan_work import PlanWorkDeps, PlanWorkService
 from baton_server.work.application.plans import PlanDeps, PlanService
@@ -17,6 +20,7 @@ from packages.server.tests.unit.work.fakes import RecordingPlanApprovals
 from packages.server.tests.unit.work.test_work_services import ANA, BEN, CARL_IN_PROJECT, ORG, Harness, principal
 
 DANA = CARL_IN_PROJECT
+START = dt.datetime(2026, 12, 1, 9, 3, tzinfo=dt.UTC)  # journal position 3 of the positions fake
 WHY = "the export belongs with the Q1 close"
 BODY = "# Plan\n\n## R1 Export\n\nThe export streams rows.\n"
 AGENT = uuid.UUID("0193e2a4-5b1c-7d2e-8f00-a6e170000001")
@@ -144,3 +148,34 @@ async def test_a_superseded_plan_hands_its_open_items_to_its_successor(plans: Pl
     [superseded] = plans.harness.entries("plan.superseded")
     item_id = (await plans.harness.service.item(principal(ANA), open_item)).item.id
     assert superseded.payload["moved_items"] == [str(item_id)]
+
+
+async def test_a_new_plan_starts_open_to_take_when_its_project_says_so(plans: Plans) -> None:
+    closed = await plans.service.plan(principal(ANA), await plans.plan(title="Q1 close"))
+    await plans.harness.portfolio.update_project(
+        principal(ANA), plans.harness.project, ProjectChanges(open_to_take_default=True), based_on=1
+    )
+    opened = await plans.service.plan(principal(ANA), await plans.plan(title="Q2 close"))
+    assert (closed.plan.open_to_take, opened.plan.open_to_take) == (False, True)
+
+
+async def test_who_does_what_as_of_a_moment_answers_the_plan_as_it_was_then(plans: Plans) -> None:
+    harness = plans.harness
+    plan = await plans.plan()
+    first = await harness.new("Interview five distributors", by=ANA)
+    await plans.work.add_work(principal(ANA), plan, items=[first], runs=[], reason=WHY)
+    harness.history.take(3)
+    harness.inbox.keep(3)
+    second = await harness.new("Draft the pricing section", by=ANA, assignee_member_id=BEN)
+    await plans.work.add_work(principal(ANA), plan, items=[second], runs=[], reason=WHY)
+    await harness.service.take_item(principal(DANA), first, for_person=True, note=None, based_on=None)
+    moment = AsOf(3, START, 9)
+    then = await plans.work.work(principal(BEN), plan, limit=None, cursor=None, moment=moment)
+    now = await plans.work.work(principal(BEN), plan, limit=None, cursor=None)
+    assert [unit.item.item.human_id for unit in then.units.items if unit.item] == [first]
+    assert (then.take_requests_waiting, now.take_requests_waiting) == (0, 1)
+    assert [unit.item.item.human_id for unit in now.units.items if unit.item] == [first, second]
+    later = await plans.plan(title="Q2 close")
+    with pytest.raises(NotFound) as unknown:
+        await plans.work.work(principal(BEN), later, limit=None, cursor=None, moment=moment)
+    assert unknown.value.extensions["did_not_exist_as_of"] == "2026-12-01T09:03:00.000000Z"

@@ -64,7 +64,11 @@ async def test_a_handoff_waits_for_the_receiver_who_accepts_it_with_the_claims(
     )
     assert "‮" not in text_of(handed)
     assert [entry["id"] for entry in (waiting.structured_content or {})["pending_handoffs"]] == [handoff]
-    assert "Handoffs waiting for you (baton_handoff_respond):" in text_of(waiting)
+    assert "\nHandoff for you: from Ana, 1 claims, expires " in text_of(waiting)
+    assert (
+        "Answer with baton_handoff_respond (accept with the session that gets the claims, by default Claude Code"
+        in (text_of(waiting))
+    )
     assert not accepted.is_error, text_of(accepted)
     assert (accepted.structured_content or {})["state"] == "accepted"
     # The claim left Ana when Ben accepted: it is his now, or reserved for his next session in the project.
@@ -138,8 +142,8 @@ async def test_the_status_names_the_claim_that_blocks_a_waiting_one(
         (held.structured_content or {})["claim"]["id"]
     ]
     text = text_of(status)
-    assert "Held by others, blocking what you wait for:" in text
-    assert "held by Ana" in text
+    assert "Needs you: a conflict." in text
+    assert "Conflict: data/survey/answers.csv is held by Ana (" in text
     assert text.count("[baton: text by Ana") == 1
     assert body["hooks_note"] is None or "baton_check" in body["hooks_note"]
 
@@ -152,7 +156,10 @@ async def test_without_a_session_the_status_answers_for_the_person(
         status = await client.call_tool("baton_status", {})
     assert not status.is_error, text_of(status)
     assert (status.structured_content or {})["session"] is None
-    assert text_of(status).startswith("No live session: 0 claims, 0 handoffs waiting for you")
+    assert text_of(status).split("\n")[1:3] == [
+        "No live session: start one with baton_session before you claim or hand over work.",
+        "Nothing waits for you.",
+    ]
 
 
 async def test_the_board_answers_changed_only_when_the_journal_moved(
@@ -228,5 +235,5 @@ async def test_the_status_delivers_a_grant_from_the_queue_once(
         second = await client.call_tool("baton_status", {"session": ben_session})
     notices = (first.structured_content or {})["notices"]
     assert "granted_from_queue" in [notice["kind"] for notice in notices]
-    assert text_of(first).startswith("Notices: ")
+    assert text_of(first).split("\n")[1].startswith("Notices: ")
     assert (second.structured_content or {})["notices"] == []

@@ -12,6 +12,7 @@ from pyfly.mcp import McpSessionStore, SqlMcpSessionStore
 from baton_server.configuration import BatonProperties
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.integration.mcp.catalog import Catalog
+from baton_server.integration.mcp.profiles import CHAT_CORE
 from packages.server.tests.integration.conftest import Organization
 from packages.server.tests.mcp.conftest import Running
 from packages.server.tests.mcp.support import LEGACY, connected, http
@@ -54,16 +55,7 @@ async def test_the_server_keeps_protocol_sessions_in_the_sql_store(
 # The contract's tools whose commands and queries do not exist yet, by the operation each waits for.
 WAITING_FOR_HANDLERS = {
     "baton_playbook_start": "startPlaybookRun",
-    "baton_plan_work": "getPlanWork",
     "baton_assignments": "listAssignments",
-    "baton_take": "takeItem, takeStep",
-    "baton_take_answer": "answerRequest of a take request",
-    "baton_assign": "assignItem",
-    "baton_distribute": "previewDistribution",
-    "baton_distribute_apply": "applyDistribution",
-    "baton_work_board": "getBoard, listBoardCards",
-    "baton_board_move": "moveItem",
-    "baton_task_renew": "renewItemLock",
     "baton_team_view": "reportTeam",
     "baton_project_overview": "reportProjectOverview",
 }
@@ -79,6 +71,26 @@ async def test_the_server_serves_every_tool_of_the_contract_whose_handlers_exist
     assert [tool.name for tool in listed.tools] == [name for name in contract if name not in WAITING_FOR_HANDLERS]
 
 
+async def test_a_chat_host_lists_the_core_set_reaches_every_tool_and_lists_all_on_the_full_sets_resource(
+    application: Running, organization: Organization, issue: Callable[..., Any]
+) -> None:
+    contract = [tool.name for tool in Catalog.load(application.bean(BatonProperties).contracts_dir).tools]
+    served = [name for name in contract if name not in WAITING_FOR_HANDLERS]
+    token = await issue(organization)
+    async with connected(application.url, token, "2026-07-28", client_name="claude-ai") as chat:
+        core = await chat.list_tools()
+        unlisted = await chat.call_tool("baton_tasks", {})
+    async with connected(application.url, token, LEGACY, client_name="claude-ai", path="/mcp/all") as full:
+        every = await full.list_tools()
+    async with connected(application.url, token, LEGACY, client_name="claude-code") as agent:
+        agents = await agent.list_tools()
+    assert [tool.name for tool in core.tools] == [name for name in served if name in CHAT_CORE]
+    assert "baton_tasks" not in {tool.name for tool in core.tools}
+    assert not unlisted.is_error
+    assert [tool.name for tool in every.tools] == served
+    assert [tool.name for tool in agents.tools] == served
+
+
 async def test_without_a_token_mcp_answers_401_with_the_problem(application: Running) -> None:
     async with http(None, **HEADERS) as client:
         response = await client.post(f"{application.url}/mcp", json=INITIALIZE)
@@ -88,6 +100,16 @@ async def test_without_a_token_mcp_answers_401_with_the_problem(application: Run
     assert challenge.startswith("Bearer ")
     assert f'resource_metadata="{application.url}/.well-known/oauth-protected-resource/mcp"' in challenge
     assert 'scope="baton.read baton.claims"' in challenge
+
+
+async def test_the_full_sets_resource_names_its_own_metadata_in_its_challenge(application: Running) -> None:
+    async with http(None, **HEADERS) as client:
+        response = await client.post(f"{application.url}/mcp/all", json=INITIALIZE)
+        metadata = await client.get(f"{application.url}/.well-known/oauth-protected-resource/mcp/all")
+    assert response.status_code == 401
+    challenge = response.headers["www-authenticate"]
+    assert f'resource_metadata="{application.url}/.well-known/oauth-protected-resource/mcp/all"' in challenge
+    assert metadata.json()["resource"] == f"{application.url}/mcp/all"
 
 
 async def test_an_admin_token_is_refused_at_mcp(

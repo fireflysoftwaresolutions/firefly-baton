@@ -36,6 +36,7 @@ from baton_server.portfolio.application.commands import (
     ListPolicyVersions,
     ListProjectGrants,
     ListProjects,
+    PreviewProjectMove,
     PutDeliveryPolicy,
     PutPolicyDefaults,
     PutProjectGrant,
@@ -55,10 +56,12 @@ from baton_server.portfolio.application.commands import (
     WriteRisk,
 )
 from baton_server.portfolio.application.milestones import MilestoneService
+from baton_server.portfolio.application.moves import ProjectMoves
 from baton_server.portfolio.application.services import PortfolioService
 from baton_server.portfolio.application.sources import SourceService
 from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk
 from baton_server.portfolio.domain.milestones import MilestoneChanges
+from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.pagination import PageRequest
 
 
@@ -122,7 +125,7 @@ class _PortfolioHandler:
 class CreateProjectHandler(_PortfolioHandler, CommandHandler[CreateProject, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: CreateProject) -> Body:
-        return self._bodies.project(await self._p.register_project(m.principal, m.registration))
+        return await self._bodies.project(await self._p.register_project(m.principal, m.registration))
 
 
 @command_handler
@@ -130,8 +133,8 @@ class CreateProjectHandler(_PortfolioHandler, CommandHandler[CreateProject, Body
 class UpdateProjectHandler(_PortfolioHandler, CommandHandler[UpdateProject, Body]):
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: UpdateProject) -> Body:
-        return self._bodies.project(
-            await self._p.update_project(m.principal, m.project_id, m.changes, m.based_on, m.reason)
+        return await self._bodies.project(
+            await self._p.update_project(m.principal, m.project_id, m.changes, m.based_on, m.reason, m.work_to)
         )
 
 
@@ -141,7 +144,7 @@ class ArchiveProjectHandler(_PortfolioHandler, CommandHandler[ArchiveProject, Bo
     @transactional(isolation=Isolation.READ_COMMITTED)
     async def do_handle(self, m: ArchiveProject) -> Body:
         change = self._p.archive_project if m.archived else self._p.unarchive_project
-        return self._bodies.project(await change(m.principal, m.project_id, m.reason))
+        return await self._bodies.project(await change(m.principal, m.project_id, m.reason))
 
 
 @command_handler
@@ -350,10 +353,11 @@ class WriteRiskHandler(_PortfolioHandler, CommandHandler[WriteRisk, Body]):
 class ListProjectsHandler(_PortfolioHandler, QueryHandler[ListProjects, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListProjects) -> Body:
-        return self._bodies.project_page(
+        return await self._bodies.project_page(
+            m.principal.org_id,
             await self._p.list_projects(
                 m.principal, limit=m.limit, cursor=m.cursor, status=m.status, team_id=m.team_id, tag=m.tag, text=m.text
-            )
+            ),
         )
 
 
@@ -362,7 +366,26 @@ class ListProjectsHandler(_PortfolioHandler, QueryHandler[ListProjects, Body]):
 class GetProjectHandler(_PortfolioHandler, QueryHandler[GetProject, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetProject) -> Body:
-        return self._bodies.project(await self._p.project(m.principal, m.project_id))
+        return await self._bodies.project(await self._p.project(m.principal, m.project_id, moment=m.moment), m.moment)
+
+
+@query_handler
+@service
+class PreviewProjectMoveHandler(QueryHandler[PreviewProjectMove, Body]):
+    def __init__(self, moves: ProjectMoves, bodies: PortfolioBodies) -> None:
+        super().__init__()
+        self._moves = moves
+        self._bodies = bodies
+
+    @transactional(read_only=True)
+    async def do_handle(self, m: PreviewProjectMove) -> Body:
+        if m.moment is not None:
+            raise ValidationFailed(
+                "A move is previewed at the present; as_of is not kept for it.",
+                errors=[("/query/as_of", "not kept for this read")],
+            )
+        people = await self._moves.preview_move(m.principal, m.project_id, m.team_id)
+        return await self._bodies.work_to_hand_over(m.principal.org_id, people)
 
 
 @query_handler
@@ -370,7 +393,9 @@ class GetProjectHandler(_PortfolioHandler, QueryHandler[GetProject, Body]):
 class ResolveProjectHandler(_PortfolioHandler, QueryHandler[ResolveProject, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ResolveProject) -> Body:
-        return self._bodies.resolution(await self._p.resolve(m.principal, key=m.key, remote=m.remote, path=m.path))
+        return await self._bodies.resolution(
+            await self._p.resolve(m.principal, key=m.key, remote=m.remote, path=m.path)
+        )
 
 
 @query_handler
@@ -521,7 +546,9 @@ class _MilestoneHandler:
 class ListMilestonesHandler(_MilestoneHandler, QueryHandler[ListMilestones, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: ListMilestones) -> Body:
-        page = await self._m.list(m.principal, m.project_id, state=m.state, limit=m.limit, cursor=m.cursor)
+        page = await self._m.list(
+            m.principal, m.project_id, state=m.state, limit=m.limit, cursor=m.cursor, moment=m.moment
+        )
         return {
             "items": await self._bodies.milestones(m.principal.org_id, list(page.items)),
             "next_cursor": page.next_cursor,
@@ -533,7 +560,8 @@ class ListMilestonesHandler(_MilestoneHandler, QueryHandler[ListMilestones, Body
 class GetMilestoneHandler(_MilestoneHandler, QueryHandler[GetMilestone, Body]):
     @transactional(read_only=True)
     async def do_handle(self, m: GetMilestone) -> Body:
-        return await self._bodies.milestone(m.principal.org_id, await self._m.get(m.principal, m.milestone_id))
+        view = await self._m.get(m.principal, m.milestone_id, moment=m.moment)
+        return await self._bodies.milestone(m.principal.org_id, view)
 
 
 @command_handler

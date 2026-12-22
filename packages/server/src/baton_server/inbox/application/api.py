@@ -38,6 +38,7 @@ from baton_server.inbox.domain.requests import (
     TakeFor,
     choose_decider,
 )
+from baton_server.journal.application.api import AsOf
 from baton_server.ledger.domain.events import ResultRejected
 from baton_server.portfolio.domain.events import ProjectAccessChanged
 from baton_server.shared.kernel.principal import Principal
@@ -97,9 +98,10 @@ class InboxApi:
             principal, unit=unit, title=title, project_id=project_id, decider=decider, take_for=take_for, note=note
         )
 
-    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[Request]:
-        """The unit's open take requests, oldest first (``take_requests_open``, a card's ``take_requested``)."""
-        return await self.takes.open_about(org_id, unit)
+    async def open_takes(self, org_id: uuid.UUID, unit: str, *, moment: AsOf | None = None) -> Sequence[Request]:
+        """The unit's open take requests, oldest first (``take_requests_open``, a card's ``take_requested``): now, or
+        as of ``moment``."""
+        return await self.takes.open_about(org_id, unit, moment=moment)
 
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
@@ -107,10 +109,36 @@ class InboxApi:
         """The open take requests one requester (a person, or one agent) has in a project (R56.7)."""
         return await self.takes.open_of(org_id, project_id, member_id, agent_id)
 
+    async def open_step_approvals_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """The project's open approval requests of run steps, oldest first (the project overview, R58.9)."""
+        return await self.steps.open_in_project(org_id, project_id)
+
+    async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[Request]:
+        """Every open take request of a project, oldest first (the pass-on timer reads their deciders)."""
+        return await self.takes.open_in_project(org_id, project_id)
+
     async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int:
         """baton withdraws the unit's open take requests (``taken_by_other``, ``unit_closed``, ``plan_superseded``,
         ``requester_ineligible``)."""
         return await self.takes.withdraw(org_id, unit, reason=reason)
+
+    async def open_takes_by(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID] | None
+    ) -> Sequence[Request]:
+        """The open take requests the member or one of their agents sent in the projects (every project when None),
+        oldest first: what a removal withdraws (the hand-over preview, D190)."""
+        return await self.takes.open_by(org_id, member_id, project_ids)
+
+    async def withdraw_takes_of(
+        self,
+        org_id: uuid.UUID,
+        member_id: uuid.UUID,
+        project_ids: Collection[uuid.UUID] | None,
+        reason: str = "requester_ineligible",
+    ) -> int:
+        """Every open take request whose requester is the member or one of their agents, in the projects (every
+        project when None), withdrawn by baton with ``reason`` (a removal, D190); answers how many."""
+        return await self.takes.withdraw_of(org_id, member_id, project_ids, reason=reason)
 
     async def withdraw_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int:
         """Every open take request of a project (``project_archived``)."""

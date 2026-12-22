@@ -59,7 +59,7 @@ class PortfolioProjects(Projects):
         if binding is None:
             return None
         policy = await self._policy(org_id, binding.project_id)
-        return PathProject(binding.project_id, policy, binding.archived, binding.source_kind)
+        return PathProject(binding.project_id, policy, binding.archived, binding.source_kind, binding.base_uri)
 
     async def project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> PathProject | None:
         found = (await self._portfolio.projects(org_id, [project_id])).get(project_id)

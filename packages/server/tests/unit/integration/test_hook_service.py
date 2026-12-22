@@ -24,7 +24,7 @@ from baton_server.journal.application.api import Journal
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden
 from baton_server.shared.kernel.facts import FactBus
-from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, Scope, Surface
+from baton_server.shared.kernel.principal import OrgRole, Principal, PrincipalKind, ProjectRole, Scope, Surface
 from packages.server.tests.unit.coordination.builders import ORG, PROJECT, SOURCE
 from packages.server.tests.unit.coordination.fakes import MemoryClaims
 from packages.server.tests.unit.execution.fakes import (
@@ -250,6 +250,20 @@ async def test_an_edit_inside_a_foreign_claim_warns_in_advise_and_denies_in_enfo
         assert conflict["holder"]["member"]["display_name"] == "Ben"
         assert conflict["holder"]["session"]["id"] == encode("ses", ben.session_id)  # type: ignore[arg-type]
         assert ("edit.inside_foreign_claim" in world.types()) is (enforcement is Enforcement.ENFORCE)
+
+
+async def test_a_viewers_edit_intent_claims_nothing_and_answers_as_a_refused_claim() -> None:
+    for enforcement, decision in ((Enforcement.ADVISE, "warn"), (Enforcement.ENFORCE, "deny")):
+        world = World(CoordinationPolicy(enforcement=enforcement))
+        world.claims_store.roles[member("ana")] = ProjectRole.VIEWER
+        ana = await world.session_of("ana")
+        assert ana.session_id is not None
+        wire = (await world.hooks.handle(ana, ana.session_id, event("edit.intent", "src/a.py"))).wire()
+        validate(wire, schema_named("HookAnswer"))
+        assert wire["decision"] == decision
+        assert wire["granted"] == []
+        assert "You view this project, so you cannot claim in it." in wire["text"]
+        assert world.claims_store.rows == {}
 
 
 async def test_a_denied_edit_names_how_many_wait_already_and_where_the_caller_would_queue() -> None:

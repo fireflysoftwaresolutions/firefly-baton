@@ -21,6 +21,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.domain.access import ProjectGrant
 from baton_server.portfolio.domain.corpus import CorpusEntry, DocumentAlias
 from baton_server.portfolio.domain.delivery import DeliveryPolicy
@@ -378,6 +379,30 @@ class MilestoneRepository(Protocol):
     async def many(self, org_id: uuid.UUID, milestone_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]: ...
 
 
+class ProjectHistory(Protocol):
+    """``projects`` as of a past moment (ADR 0036, R51), through the history tables: its settings, team and archive."""
+
+    async def get(self, org_id: uuid.UUID, project_id: uuid.UUID, *, moment: AsOf) -> Project | None: ...
+
+
+class MilestoneHistory(Protocol):
+    """``milestones`` as of a past moment, in the orders of ``MilestoneRepository``."""
+
+    async def get(self, org_id: uuid.UUID, milestone_id: uuid.UUID, *, moment: AsOf) -> Milestone | None: ...
+    async def list(
+        self,
+        org_id: uuid.UUID,
+        project_id: uuid.UUID,
+        state: MilestoneState | None,
+        page: PageRequest,
+        *,
+        moment: AsOf,
+    ) -> Page[Milestone]: ...
+    async def next_open(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, Milestone]: ...
+
+
 class MilestoneCounts(Protocol):
     """Work's counts of a milestone's items, over the projects the reader may see."""
 
@@ -395,8 +420,11 @@ class MilestoneProgress(Protocol):
     """The work context's items of milestones (bound when first used: work depends on the portfolio)."""
 
     async def milestone_counts(
-        self, principal: Principal, milestone_ids: Collection[uuid.UUID]
-    ) -> Mapping[uuid.UUID, MilestoneCounts]: ...
+        self, principal: Principal, milestone_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, MilestoneCounts]:
+        """The milestones' items over the projects the reader may see, now or as of ``moment``."""
+        ...
+
     async def open_milestone_items(
         self, org_id: uuid.UUID, project_id: uuid.UUID, milestone_id: uuid.UUID
     ) -> Sequence[str]:
@@ -421,3 +449,40 @@ class WorkInFlight(Protocol):
     """Coordination's held claims and locks and execution's running runs of a project (bound when first used)."""
 
     async def blocking(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Blocking: ...
+
+
+@dataclass(frozen=True, slots=True)
+class HeldClaims:
+    """A member's live claims a handover carries (``CoordinationApi.member_claim_ids``), split as ``WorkToHandOver``
+    names them: item locks (the items' human ids), parked claims, and the rest."""
+
+    locks: tuple[str, ...] = ()
+    claims: tuple[uuid.UUID, ...] = ()
+    parked: tuple[uuid.UUID, ...] = ()
+
+
+class HandOverSources(Protocol):
+    """What a member's removal or a project's move hands over, from the contexts that hold it (R58.3, R59.4, D190):
+    the work context's open items, coordination's claims, execution's steps in other people's runs and the inbox's
+    take requests; each in the projects given, by id."""
+
+    async def open_items(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[str]:
+        """The human ids of the open items whose responsible is the member or one of their agents."""
+        ...
+
+    async def held_claims(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> HeldClaims: ...
+    async def steps_in_others_runs(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        """The open steps the member holds (themselves or through an agent or lane) in runs they do not own."""
+        ...
+
+    async def take_requests(
+        self, org_id: uuid.UUID, member_id: uuid.UUID, project_ids: Collection[uuid.UUID]
+    ) -> Sequence[uuid.UUID]:
+        """The open take requests the member or one of their agents sent."""
+        ...

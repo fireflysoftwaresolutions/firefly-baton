@@ -31,6 +31,7 @@ from baton_server.work.application.plans import BodyCheck
 from baton_server.work.application.ports import (
     BoardScopeKind,
     DependencyRow,
+    ItemProgress,
     RunStep,
     SearchHit,
     WipLimit,
@@ -153,10 +154,17 @@ def _original_actor(book: ReferenceBook, member_id: uuid.UUID | None) -> str | N
 
 @service
 class WorkBodies:
-    def __init__(self, references: References, clock: DatabaseClock, items: WorkItemRepository) -> None:
+    def __init__(
+        self,
+        references: References,
+        clock: DatabaseClock,
+        items: WorkItemRepository,
+        progress: ItemProgress | None = None,
+    ) -> None:
         self._references = references
         self._clock = clock
         self._items = items
+        self._progress = progress
 
     # -- items ---------------------------------------------------------------------------------------------------
 
@@ -358,9 +366,11 @@ class WorkBodies:
         _, cards = await self._cards(org_id, views, board)
         return {"items": [cards[view.item.id] for view in views], "next_cursor": cursor}
 
-    async def card(self, org_id: uuid.UUID, view: ItemView, moves: Sequence[ItemEvent]) -> Body:
-        book, _ = await self._cards(org_id, [view], None)
-        return _card(view, book, list(moves))
+    async def card(
+        self, org_id: uuid.UUID, view: ItemView, moves: Sequence[ItemEvent], visible: frozenset[uuid.UUID]
+    ) -> Body:
+        _, cards = await self._cards(org_id, [view], None, visible=visible, moves={view.item.id: list(moves)})
+        return cards[view.item.id]
 
     async def _cards(
         self,
@@ -370,7 +380,11 @@ class WorkBodies:
         *,
         members: Sequence[uuid.UUID] = (),
         agents: Sequence[uuid.UUID] = (),
+        visible: frozenset[uuid.UUID] | None = None,
+        moves: Mapping[uuid.UUID, list[ItemEvent]] | None = None,
     ) -> tuple[ReferenceBook, dict[uuid.UUID, Body]]:
+        """Cards of a page with the references they name, the steps of their runs and the marks of their results,
+        each read once for the page."""
         people = list(members) + [
             m
             for view in views
@@ -379,8 +393,23 @@ class WorkBodies:
         ]
         robots = list(agents) + [view.item.assignee_agent_id for view in views if view.item.assignee_agent_id]
         book = await self._references.book(org_id, members=people, agents=robots)
-        moves = board.moves if board is not None else {}
-        return book, {view.item.id: _card(view, book, moves.get(view.item.id, [])) for view in views}
+        if moves is None:
+            moves = board.moves if board is not None else {}
+        ids = [view.item.id for view in views]
+        steps: Mapping[uuid.UUID, tuple[int, int]] = {}
+        marks: Mapping[uuid.UUID, Sequence[Mapping[str, Any]]] = {}
+        if self._progress is not None and ids:
+            readable = (
+                visible if visible is not None else (board.visible_projects if board is not None else frozenset())
+            )
+            steps = await self._progress.item_steps(org_id, ids)
+            marks = await self._progress.item_marks(org_id, ids, readable)
+        return book, {
+            view.item.id: _card(
+                view, book, moves.get(view.item.id, []), steps.get(view.item.id), marks.get(view.item.id, ())
+            )
+            for view in views
+        }
 
     # -- distribution -------------------------------------------------------------------------------------------
 
@@ -807,8 +836,15 @@ def _scope_id(scope: BoardScope) -> str:
     return encode(prefix, scope.id)
 
 
-def _card(view: ItemView, book: ReferenceBook, moves: Sequence[ItemEvent]) -> Body:
-    """``BoardCard``: a projection of the item, the person first on an agent, the moves the reader may make."""
+def _card(
+    view: ItemView,
+    book: ReferenceBook,
+    moves: Sequence[ItemEvent],
+    steps: tuple[int, int] | None = None,
+    marks: Sequence[Mapping[str, Any]] = (),
+) -> Body:
+    """``BoardCard``: a projection of the item, the person first on an agent, its run's steps done of counted and
+    its results' marks, and the moves the reader may make."""
     item = view.item
     responsible = item.responsible
     lock_holder = view.lock.holder_member_id if view.lock is not None else None
@@ -832,8 +868,8 @@ def _card(view: ItemView, book: ReferenceBook, moves: Sequence[ItemEvent]) -> Bo
         "plan": {"id": view.plan[0], "title": view.plan[1]} if view.plan is not None else None,
         "labels": list(view.label_names[:3]),
         "more_labels": max(0, len(view.label_names) - 3),
-        "steps": None,
-        "marks": [],
+        "steps": {"done": steps[0], "counted": steps[1]} if steps is not None else None,
+        "marks": [dict(mark) for mark in marks],
         "take_requested": view.take_requests_open > 0,
         "rank": item.board_rank or "",
         "version": item.version,

@@ -20,6 +20,7 @@ from baton_server.inbox.application.ports import (
 )
 from baton_server.inbox.domain.inbox import InboxItem, InboxKind
 from baton_server.inbox.domain.requests import Request
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.errors import Conflict, StaleVersion
 from baton_server.shared.kernel.pagination import Cursor, Page, PageRequest, page_of
 from baton_server.shared.kernel.principal import Principal
@@ -29,7 +30,7 @@ from packages.server.tests.unit.portfolio.fakes import FakeDirectory
 class Directory(FakeDirectory):
     def __init__(self) -> None:
         super().__init__()
-        self.agents: dict[uuid.UUID, uuid.UUID] = {}
+        self.agent_people: dict[uuid.UUID, uuid.UUID] = {}
 
     async def resolve_handles(
         self, org_id: uuid.UUID, handles: Collection[str], candidates: Collection[uuid.UUID] | None = None
@@ -42,10 +43,10 @@ class Directory(FakeDirectory):
         return {name: found[name] for name in names if name in found}
 
     async def agent_members(self, org_id: uuid.UUID, agent_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, uuid.UUID]:
-        return {agent: self.agents[agent] for agent in agent_ids if agent in self.agents}
+        return {agent: self.agent_people[agent] for agent in agent_ids if agent in self.agent_people}
 
     async def agents_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[uuid.UUID]:
-        return [agent for agent, member in self.agents.items() if member == member_id]
+        return [agent for agent, member in self.agent_people.items() if member == member_id]
 
 
 def _after[T](rows: list[T], page: PageRequest) -> list[T]:
@@ -225,3 +226,30 @@ class StepLedger:
         self, org_id: uuid.UUID, step_id: uuid.UUID, project_id: uuid.UUID | None
     ) -> tuple[frozenset[uuid.UUID], frozenset[uuid.UUID]]:
         return frozenset(self.producers.get(step_id, set())), frozenset()
+
+
+class MemoryRequestHistory:
+    """The history table of requests: ``take(position)`` keeps their state at that journal position; a read as of a
+    moment answers the latest state kept at or before it (nothing before the first)."""
+
+    def __init__(self, requests: MemoryRequests) -> None:
+        self._requests = requests
+        self._kept: dict[int, MemoryRequests] = {}
+
+    def take(self, position: int) -> None:
+        kept = MemoryRequests()
+        kept.rows = copy.deepcopy(self._requests.rows)
+        self._kept[position] = kept
+
+    def _at(self, moment: AsOf) -> MemoryRequests:
+        kept = [position for position in self._kept if position <= moment.position]
+        return self._kept[max(kept)] if kept else MemoryRequests()
+
+    async def get(self, org_id: uuid.UUID, request_id: uuid.UUID, *, moment: AsOf) -> Request | None:
+        return await self._at(moment).get(org_id, request_id)
+
+    async def list(self, org_id: uuid.UUID, query: RequestQuery, page: PageRequest, *, moment: AsOf) -> Page[Request]:
+        return await self._at(moment).list(org_id, query, page)
+
+    async def open_about(self, org_id: uuid.UUID, subject_ref: str, *, moment: AsOf) -> Sequence[Request]:
+        return await self._at(moment).open_about(org_id, subject_ref)

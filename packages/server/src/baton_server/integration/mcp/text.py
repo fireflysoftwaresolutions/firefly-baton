@@ -25,6 +25,8 @@ CONFLICT_LIMIT = 600
 BRIEFING_LIMIT = 2000
 """The briefing (R29.4)."""
 QUOTE_LIMIT = 300
+NAME_SLOT = 80
+"""The longest value ``sanitize_inline()`` keeps in one slot."""
 RESERVE = 40
 """Room kept at the end of a text part for the count of the lines left out."""
 """A quoted text inside a list line, such as a reason or a status block."""
@@ -33,6 +35,25 @@ RESERVE = 40
 def name(value: object, limit: int = 80) -> str:
     """A short value for one slot: a name, title, label, branch, path, key or option label."""
     return sanitize_inline(str(value), limit) if value is not None else "-"
+
+
+def long_name(value: object, limit: int = QUOTE_LIMIT) -> str:
+    """A value longer than one name slot (a summary baton wrote around names and titles): sanitized word by word in
+    pieces of at most one slot, so every piece loses what ``sanitize_inline()`` removes, then cut at ``limit``."""
+    if value is None:
+        return "-"
+    pieces: list[str] = []
+    piece = ""
+    for word in str(value).split():
+        if piece and len(piece) + 1 + len(word) > NAME_SLOT:
+            pieces.append(piece)
+            piece = word
+        else:
+            piece = f"{piece} {word}" if piece else word
+    if piece:
+        pieces.append(piece)
+    kept = " ".join(sanitize_inline(part, NAME_SLOT) for part in pieces)
+    return kept if len(kept) <= limit else kept[: limit - 1] + ELLIPSIS
 
 
 def baton_line(text: str, limit: int = ANSWER_LIMIT) -> str:
@@ -108,6 +129,25 @@ def member_name(member: object) -> str:
     if isinstance(member, Mapping):
         return name(cast("Mapping[str, Any]", member).get("display_name") or "someone")
     return "someone"
+
+
+def assignee_name(assignee: object) -> str:
+    """Who holds a role on a unit (``AssigneeRef``), the person first on every agent and lane (R46.5): "Ana Ruiz",
+    "Ana Ruiz's agent Claude", "team Research"; "nobody" when the role is empty."""
+    if not isinstance(assignee, Mapping):
+        return "nobody"
+    ref = cast("Mapping[str, Any]", assignee)
+    kind = ref.get("kind")
+    if kind == "team":
+        return f"team {name(cast('Mapping[str, Any]', ref.get('team') or {}).get('name') or 'unnamed')}"
+    person = member_name(ref.get("member"))
+    if kind == "agent":
+        agent = cast("Mapping[str, Any]", ref.get("agent") or {})
+        return f"{person}'s agent {name(agent.get('label') or agent.get('host_kind') or 'agent', 60)}"
+    if kind == "lane":
+        lane = cast("Mapping[str, Any]", ref.get("lane") or {})
+        return f"{person}'s lane {name(lane.get('label') or '-', 60)}"
+    return person
 
 
 def holder_name(holder: object) -> str:

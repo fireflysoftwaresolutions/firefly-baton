@@ -348,6 +348,7 @@ class ConsolePendingSignInModel(Base):
     return_to: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(UtcDateTime(), server_default=FetchedValue())
     expires_at: Mapped[dt.datetime] = mapped_column(UtcDateTime())
+    email: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class ConsoleSessionModel(Base):

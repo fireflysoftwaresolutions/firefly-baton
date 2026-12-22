@@ -22,12 +22,14 @@ from pyfly.data import Mapper
 from pyfly.data.relational.sqlalchemy import Repository, Specification
 from pyfly.data.relational.upsert import insert_if_absent, upsert
 from sqlalchemy import Select, Table, and_, column, delete, func, insert, or_, select, table, text, update
+from sqlalchemy.exc import DBAPIError
 
 from baton_server.identity.adapters.persistence.models import (
     AgentCapabilityModel,
     AgentModel,
     ConnectorRevocationModel,
     ConsoleLoginAttemptModel,
+    ConsolePendingSignInModel,
     ConsoleSessionModel,
     DelegationModel,
     DeviceAuthorizationModel,
@@ -57,10 +59,12 @@ from baton_server.identity.application.ports import (
     MemberRepository,
     MergeCounts,
     OrganizationRepository,
+    PendingSignInStore,
     PlaceholderReferences,
     ResolvedToken,
     ServiceAccount,
     ServiceAccountRepository,
+    SignInMembership,
     Team,
     TeamMembership,
     TeamRepository,
@@ -68,17 +72,19 @@ from baton_server.identity.application.ports import (
     TokenStore,
 )
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
+from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization, DeviceLoginStatus
 from baton_server.identity.domain.devices import Agent, ConnectorAuth, Device, DeviceKind, DeviceStatus
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus, Organization, TeamRole
 from baton_server.identity.domain.tokens import RevocationReason, Token, TokenKind
+from baton_server.shared.kernel.errors import Unavailable
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.kernel.principal import OrgRole, Scope, Surface
 from baton_server.shared.persistence.notify import Channel, notify_on
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
 from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import write_versioned
+from baton_server.shared.persistence.retryable import sqlstate
 
 CLI_CLIENT_ID = "baton-cli"
 """The one OAuth client of the device flow (``device_authorizations.client_id``)."""
@@ -873,6 +879,28 @@ class SqlAgents(Repository[AgentModel, tuple[uuid.UUID, uuid.UUID]], AgentReposi
         )
         await self._write_capabilities(agent)
 
+    async def ids_of_members(
+        self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """Each member's agent ids, by id, in one read (``agents_identity_uq`` leads with the agent's member);
+        members without an agent are absent."""
+        wanted = sorted(set(member_ids))
+        if not wanted:
+            return {}
+        found: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for member_id, agent_id in await self._require_session().execute(
+            select(AgentModel.member_id, AgentModel.id)
+            .where(
+                AgentModel.org_id == org_id,
+                func.coalesce(AgentModel.member_id, AgentModel.service_account_id).in_(wanted),
+                AgentModel.member_id.in_(wanted),
+            )
+            .order_by(AgentModel.member_id, AgentModel.id)
+        ):
+            if member_id is not None:  # the filter names members, so every row has one
+                found.setdefault(member_id, []).append(agent_id)
+        return found
+
     async def list(self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None) -> Page[Agent]:
         """Oldest first (``listAgents``)."""
         order = sort("created_at", descending=False)
@@ -1458,6 +1486,7 @@ class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttempt
                 return_to=attempt.return_to,
                 max_age_seconds=attempt.max_age_seconds,
                 created_at=attempt.created_at,
+                organization_slug=attempt.organization,
             )
         )
 
@@ -1473,6 +1502,7 @@ class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttempt
                     ConsoleLoginAttemptModel.return_to,
                     ConsoleLoginAttemptModel.created_at,
                     ConsoleLoginAttemptModel.max_age_seconds,
+                    ConsoleLoginAttemptModel.organization_slug,
                 )
             )
         ).first()
@@ -1485,7 +1515,96 @@ class SqlLoginAttempts(Repository[ConsoleLoginAttemptModel, bytes], LoginAttempt
             return_to=row.return_to or "",
             created_at=row.created_at,
             max_age_seconds=row.max_age_seconds,
+            organization=row.organization_slug,
         )
+
+
+_PROGRAM_LIMIT_EXCEEDED = "54000"
+"""The SQL state of a table's cap trigger (``console_pending_sign_ins_cap``)."""
+
+
+def _pending_sign_in(row: Any) -> PendingSignIn:
+    return PendingSignIn(
+        id_hash=row.id_hash,
+        issuer=row.oidc_issuer,
+        subject=row.oidc_subject,
+        auth_time=row.auth_time,
+        return_to=row.return_to or "",
+        email=row.email,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+    )
+
+
+_PENDING_COLUMNS = (
+    ConsolePendingSignInModel.id_hash,
+    ConsolePendingSignInModel.oidc_issuer,
+    ConsolePendingSignInModel.oidc_subject,
+    ConsolePendingSignInModel.auth_time,
+    ConsolePendingSignInModel.return_to,
+    ConsolePendingSignInModel.email,
+    ConsolePendingSignInModel.created_at,
+    ConsolePendingSignInModel.expires_at,
+)
+
+
+@repository
+class SqlPendingSignIns(Repository[ConsolePendingSignInModel, bytes], PendingSignInStore):
+    """``console_pending_sign_ins`` (no row-level security: the person has not chosen an organization yet) and
+    ``baton_sign_in_memberships``. A row lives while its ``expires_at`` is after the database's ``now()``; the
+    choice takes it with one ``DELETE … RETURNING``, so a concurrent choice waits for the first and finds nothing."""
+
+    async def put(self, pending: PendingSignIn) -> None:
+        """Insert the row as given; the table's cap of 1,000 live rows raises ``Unavailable``."""
+        try:
+            async with self._require_session().begin_nested():
+                await self._require_session().execute(
+                    insert(ConsolePendingSignInModel).values(
+                        id_hash=pending.id_hash,
+                        oidc_issuer=pending.issuer,
+                        oidc_subject=pending.subject,
+                        auth_time=pending.auth_time,
+                        return_to=pending.return_to or None,
+                        email=pending.email,
+                        created_at=pending.created_at,
+                        expires_at=pending.expires_at,
+                    )
+                )
+        except DBAPIError as error:
+            if sqlstate(error) == _PROGRAM_LIMIT_EXCEEDED:
+                raise Unavailable("Too many sign-ins are waiting for an organization; retry shortly.") from error
+            raise
+
+    async def find(self, id_hash: bytes) -> PendingSignIn | None:
+        row = (
+            await self._require_session().execute(
+                select(*_PENDING_COLUMNS).where(
+                    ConsolePendingSignInModel.id_hash == id_hash, ConsolePendingSignInModel.expires_at > func.now()
+                )
+            )
+        ).first()
+        return _pending_sign_in(row) if row is not None else None
+
+    async def take(self, id_hash: bytes) -> PendingSignIn | None:
+        row = (
+            await self._require_session().execute(
+                delete(ConsolePendingSignInModel)
+                .where(ConsolePendingSignInModel.id_hash == id_hash, ConsolePendingSignInModel.expires_at > func.now())
+                .returning(*_PENDING_COLUMNS)
+                .execution_options(synchronize_session=False)
+            )
+        ).first()
+        return _pending_sign_in(row) if row is not None else None
+
+    async def memberships(self, issuer: str, subject: str) -> Sequence[SignInMembership]:
+        rows = await self._require_session().execute(
+            text(
+                "SELECT m.org_id, m.slug, m.name, m.member_id "
+                "FROM baton.baton_sign_in_memberships(:issuer, :subject) m ORDER BY m.slug, m.org_id"
+            ),
+            {"issuer": issuer, "subject": subject},
+        )
+        return [SignInMembership(row.org_id, row.slug, row.name, row.member_id) for row in rows]
 
 
 # -- connector revocations and placeholder merges -------------------------------------------------------------------

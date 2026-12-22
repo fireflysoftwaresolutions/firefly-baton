@@ -81,7 +81,7 @@ class ChainReader(Protocol):
     async def entries(
         self, org_id: uuid.UUID, query: EntryQuery, page: PageRequest, *, position: int | None = None
     ) -> Page[Entry]:
-        """Newest first, by ``(recorded_at, id)``."""
+        """In commit-position order, newest first, then chain, then sequence newest first (``x-baton-sort``)."""
         ...
 
     def walk(
@@ -116,6 +116,7 @@ class CheckpointStore(Protocol):
         """Newest first by ``last_seq``; with ``position``, the checkpoints issued by its commit time that cover no
         entry past the chain's head at it."""
         ...
+
     async def record_sink(self, org_id: uuid.UUID, checkpoint_id: uuid.UUID, sink_ref: str) -> None:
         """``baton_journal_record_sink``: where the external copy was written (set once)."""
         ...

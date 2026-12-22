@@ -16,10 +16,11 @@ from typing import Final
 
 from pyfly.container import service
 
-from baton_server.journal.application.api import Journal
+from baton_server.journal.application.api import AsOf, Journal
 from baton_server.portfolio.application.access import ProjectAccess, require_person
 from baton_server.portfolio.application.ports import (
     MilestoneCounts,
+    MilestoneHistory,
     MilestoneProgress,
     MilestoneRepository,
     ProjectRepository,
@@ -76,8 +77,10 @@ class MilestoneService:
         clock: DatabaseClock,
         milestones: MilestoneRepository | None = None,
         progress: MilestoneProgress | None = None,
+        history: MilestoneHistory | None = None,
     ) -> None:
         self._repository = milestones
+        self._history = history
         self._projects = projects
         self._access = access
         self._journal = journal
@@ -104,13 +107,22 @@ class MilestoneService:
             principal.org_id, "description", text, author_member_id=principal.member_id, limit=DESCRIPTION_LIMIT
         )
 
-    async def _views(self, principal: Principal, milestones: list[Milestone]) -> list[MilestoneView]:
+    def _past(self) -> MilestoneHistory:
+        if self._history is None:
+            raise ValidationFailed(
+                "as_of is not answered for milestones yet; read the present.", errors=[("/query/as_of", "not kept")]
+            )
+        return self._history
+
+    async def _views(
+        self, principal: Principal, milestones: list[Milestone], moment: AsOf | None = None
+    ) -> list[MilestoneView]:
         projects = {
             p.id: p for p in (await self._projects.many(principal.org_id, {m.project_id for m in milestones})).values()
         }
         counts: Mapping[uuid.UUID, MilestoneCounts] = {}
         if self._progress is not None and milestones:
-            counts = await self._progress.milestone_counts(principal, [m.id for m in milestones])
+            counts = await self._progress.milestone_counts(principal, [m.id for m in milestones], moment=moment)
         return [
             MilestoneView(
                 m, projects[m.project_id].key if m.project_id in projects else "", counts.get(m.id, NoCounts())
@@ -142,15 +154,29 @@ class MilestoneService:
         state: str | None,
         limit: int | None,
         cursor: str | None,
+        moment: AsOf | None = None,
     ) -> Page[MilestoneView]:
+        """``listMilestones``, now or as of ``moment`` (a reader who may see the project now)."""
         await self._access.require(principal, project_id, ProjectRole.VIEWER, scope=Scope.READ)
         chosen = parse_enum(MilestoneState, state, "/state") if state is not None else None
-        page = await self._milestones.list(principal.org_id, project_id, chosen, PageRequest.of(limit, cursor))
-        return Page(await self._views(principal, list(page.items)), page.next_cursor)
+        request = PageRequest.of(limit, cursor)
+        page = (
+            await self._milestones.list(principal.org_id, project_id, chosen, request)
+            if moment is None
+            else await self._past().list(principal.org_id, project_id, chosen, request, moment=moment)
+        )
+        return Page(await self._views(principal, list(page.items), moment), page.next_cursor)
 
-    async def get(self, principal: Principal, milestone_id: uuid.UUID) -> MilestoneView:
+    async def get(self, principal: Principal, milestone_id: uuid.UUID, *, moment: AsOf | None = None) -> MilestoneView:
+        """``getMilestone`` now, or as of ``moment``: who may see it is decided at the present, and 404
+        ``did_not_exist_as_of`` answers only them (ADR 0036)."""
         milestone = await self._milestone(principal, milestone_id, ProjectRole.VIEWER)
-        return (await self._views(principal, [milestone]))[0]
+        if moment is None:
+            return (await self._views(principal, [milestone]))[0]
+        past = await self._past().get(principal.org_id, milestone_id, moment=moment)
+        if past is None:
+            raise NotFound.did_not_exist("milestone", moment.committed_at)
+        return (await self._views(principal, [past], moment))[0]
 
     async def require_milestone(
         self, principal: Principal, milestone_id: uuid.UUID, *, project_id: uuid.UUID
@@ -164,8 +190,15 @@ class MilestoneService:
     async def many(self, org_id: uuid.UUID, milestone_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
         return await self._milestones.many(org_id, milestone_ids) if milestone_ids else {}
 
-    async def next_open(self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID]) -> Mapping[uuid.UUID, Milestone]:
-        return await self._milestones.next_open(org_id, project_ids) if project_ids else {}
+    async def next_open(
+        self, org_id: uuid.UUID, project_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
+    ) -> Mapping[uuid.UUID, Milestone]:
+        """Each project's next open milestone, now or as of ``moment``; none while the repository is not bound."""
+        if not project_ids or self._repository is None:
+            return {}
+        if moment is None:
+            return await self._milestones.next_open(org_id, project_ids)
+        return await self._past().next_open(org_id, project_ids, moment=moment)
 
     # -- writes --------------------------------------------------------------------------------------------------
 

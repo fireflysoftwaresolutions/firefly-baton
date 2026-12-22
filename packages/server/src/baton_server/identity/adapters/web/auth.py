@@ -1,10 +1,14 @@
 """Sign-in over REST: the console's backend for frontend (``/auth/login``, ``/auth/callback``, ``/auth/logout``), the
-device authorization grant hosted by baton (RFC 8628) and ``getMe`` (ADR 0009, ADR 0024, C-BE-03, C-BE-05).
+choice of an organization (``/auth/organizations``, D160), the device authorization grant hosted by baton (RFC 8628)
+and ``getMe`` (ADR 0009, ADR 0024, C-BE-03, C-BE-05).
 
 Every ``/auth/*`` answer carries ``Cache-Control: no-store``. The callback sets the session and CSRF cookies
 (``HttpOnly``, ``SameSite=Lax``, ``Path=/``, ``Secure`` with the ``__Host-`` names on an HTTPS origin) or, when the
-sign-in fails, sets none and redirects to ``/sign-in?problem=<slug>``. The device token endpoint answers RFC 8628
-errors as ``{"error": …}`` with 400. No answer of the device flow carries ``verification_uri_complete`` (C-BE-05).
+sign-in fails, sets none and redirects to ``/sign-in?problem=<slug>``. For a person of several organizations it sets
+the pending sign-in cookie (``HttpOnly``, ``SameSite=Strict``, 5 minutes) and a CSRF cookie the console reads to echo
+(not ``HttpOnly``, D180), clears the session cookie and redirects to ``/choose-organization``; the choice sets the
+session's cookies and clears the pending one. The device token endpoint answers RFC 8628 errors as ``{"error": …}``
+with 400. No answer of the device flow carries ``verification_uri_complete`` (C-BE-05).
 """
 
 from __future__ import annotations
@@ -46,17 +50,20 @@ from baton_server.identity.adapters.web.support import AUTHENTICATED, PUBLIC, RE
 from baton_server.identity.application.device_login import DeviceCode, IssuedDeviceToken, OAuthDeviceError
 from baton_server.identity.application.messages import (
     ApproveDevice,
+    ChooseSignInOrganization,
     CompleteConsoleLogin,
     EndConsoleSession,
     GetDeviceApproval,
     GetMe,
+    ListSignInOrganizations,
     PollDeviceToken,
     RequestDeviceCode,
     StartConsoleLogin,
     UpdateMe,
 )
 from baton_server.identity.application.outbound import ClientNetwork
-from baton_server.identity.application.views import MeView, SignedInView
+from baton_server.identity.application.views import ChosenView, MeView, PendingSignInView, SignedInView
+from baton_server.identity.domain.console import PENDING_LIFETIME, organization_slug
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.versions import etag, parse_if_match
 from baton_server.shared.web.commands import Answer, CommandGateway
@@ -74,6 +81,7 @@ _SIGN_IN_PROBLEM_OF = {
     ProblemType.BAD_REQUEST.value: ProblemType.BAD_REQUEST.value,
 }
 """The slug a refused sign-in redirects with; anything else, a missing invitation included, is ``access-denied``."""
+SESSION_LIFETIME = 12 * 3600
 _INSTALL_HASH = re.compile(r"^[0-9a-f]{64}$")
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
 _MAX_FORM = 4096
@@ -124,17 +132,24 @@ class AuthController:
         self._buses = buses
         self._queries = queries
         self._properties = properties
+        self._sign_in_cookie = "__Host-baton_signin" if properties.secure_origin else "baton_signin"
 
     # -- the console's backend for frontend --------------------------------------------------------------------------
 
     @get_mapping("/auth/login")
     @pre_authorize(PUBLIC)
     async def console_login(
-        self, request: Request, return_to: QueryParam[str | None] = None, step_up: QueryParam[str | None] = None
+        self,
+        request: Request,
+        return_to: QueryParam[str | None] = None,
+        step_up: QueryParam[str | None] = None,
+        organization: QueryParam[str | None] = None,
     ) -> Response:
         if step_up not in (None, "true", "false"):
             raise ValidationFailed("step_up is true or false.", errors=[("/step_up", "not a boolean")])
-        command = StartConsoleLogin(checked_request_id(request), return_to=return_to, step_up=step_up == "true")
+        command = StartConsoleLogin(
+            checked_request_id(request), return_to=return_to, step_up=step_up == "true", organization=organization
+        )
         location: str = await _send(self._buses, command)
         return RedirectResponse(location, status_code=302, headers=NO_STORE)
 
@@ -156,17 +171,83 @@ class AuthController:
             replaces_cookie=request.cookies.get(self._properties.cookie_name),
         )
         try:
-            signed: SignedInView = await _send(self._buses, command)
+            signed: SignedInView | PendingSignInView = await _send(self._buses, command)
         except PyFlyException as refused:
             return self._sign_in_failed(refused.code)
+        if isinstance(signed, PendingSignInView):
+            return self._pending_sign_in(signed)
         response = RedirectResponse(signed.return_to, status_code=302, headers=NO_STORE)
+        self._set_session_cookies(response, signed)
+        return response
+
+    def _set_session_cookies(self, response: Response, signed: SignedInView) -> None:
         secure = self._properties.secure_origin
-        lifetime = 12 * 3600
         for name, value in (
             (self._properties.cookie_name, signed.cookie),
             (self._properties.csrf_cookie_name, signed.csrf),
         ):
-            response.set_cookie(name, value, max_age=lifetime, path="/", secure=secure, httponly=True, samesite="lax")
+            response.set_cookie(
+                name, value, max_age=SESSION_LIFETIME, path="/", secure=secure, httponly=True, samesite="lax"
+            )
+
+    def _pending_sign_in(self, pending: PendingSignInView) -> Response:
+        """The chooser's cookies (D160, D180): the pending secret, which only the server reads, and its CSRF token,
+        which the console reads to echo in ``X-Baton-CSRF``; a session cookie left from before goes."""
+        location = "/choose-organization?" + urlencode({"return_to": pending.return_to})
+        response = RedirectResponse(location, status_code=302, headers=NO_STORE)
+        secure = self._properties.secure_origin
+        lifetime = int(PENDING_LIFETIME.total_seconds())
+        response.set_cookie(
+            self._sign_in_cookie,
+            pending.cookie,
+            max_age=lifetime,
+            path="/",
+            secure=secure,
+            httponly=True,
+            samesite="strict",
+        )
+        response.set_cookie(
+            self._properties.csrf_cookie_name,
+            pending.csrf,
+            max_age=lifetime,
+            path="/",
+            secure=secure,
+            httponly=False,
+            samesite="strict",
+        )
+        response.delete_cookie(self._properties.cookie_name, path="/", secure=secure, httponly=True, samesite="lax")
+        return response
+
+    @get_mapping("/auth/organizations")
+    @pre_authorize(PUBLIC)
+    async def list_sign_in_organizations(self, request: Request) -> JSONResponse:
+        query = ListSignInOrganizations(checked_request_id(request), request.cookies.get(self._sign_in_cookie))
+        view = await ask(self._queries, query)
+        body: dict[str, Any] = {
+            "items": [{"slug": organization.slug, "name": organization.name} for organization in view.organizations]
+        }
+        if view.email is not None:
+            body["email"] = view.email
+        return JSONResponse(body, headers=NO_STORE)
+
+    @post_mapping("/auth/organizations/{slug}:choose")
+    @pre_authorize(PUBLIC)
+    async def choose_sign_in_organization(self, request: Request, slug: PathVar[str]) -> Response:
+        command = ChooseSignInOrganization(
+            checked_request_id(request),
+            request.cookies.get(self._sign_in_cookie),
+            request.headers.get("x-baton-csrf"),
+            organization_slug(slug, field_name="slug") or slug,
+        )
+        chosen: ChosenView = await _send(self._buses, command)
+        body = {
+            "organization": {"slug": chosen.organization.slug, "name": chosen.organization.name},
+            "return_to": chosen.signed.return_to,
+        }
+        response = JSONResponse(body, headers=NO_STORE)
+        self._set_session_cookies(response, chosen.signed)
+        secure = self._properties.secure_origin
+        response.delete_cookie(self._sign_in_cookie, path="/", secure=secure, httponly=True, samesite="strict")
         return response
 
     @staticmethod

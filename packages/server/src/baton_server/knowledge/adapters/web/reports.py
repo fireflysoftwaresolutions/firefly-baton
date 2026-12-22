@@ -11,8 +11,16 @@ from pyfly.security import pre_authorize
 from pyfly.web import QueryParam, get_mapping, request_mapping
 from starlette.responses import Response
 
-from baton_server.knowledge.application.commands import ReportOverview, ReportProject, ReportStandup, ReportWho
+from baton_server.knowledge.application.commands import (
+    ReportOverview,
+    ReportProject,
+    ReportProjectOverview,
+    ReportStandup,
+    ReportTeam,
+    ReportWho,
+)
 from baton_server.shared.kernel.errors import ValidationFailed
+from baton_server.shared.web.as_of import parse_as_of
 from baton_server.shared.web.principal import current_principal
 from baton_server.shared.web.representation import json_answer, query_id, query_time
 
@@ -34,11 +42,43 @@ def _answer(found: dict[str, Any] | str) -> Response:
     return json_answer(found)
 
 
+def _present(as_of: str | None) -> None:
+    """The team view and the project overview read the present; a past moment answers 422."""
+    if parse_as_of(as_of) is not None:
+        raise ValidationFailed(
+            "This report is read at the present; as_of is not kept for it.",
+            errors=[("/query/as_of", "not kept for this read")],
+        )
+
+
 @rest_controller
 @request_mapping("/v1/reports")
 class ReportController:
     def __init__(self, queries: QueryBus) -> None:
         self._queries = queries
+
+    @get_mapping("/team")
+    @pre_authorize(READ)
+    async def report_team(
+        self, team: QueryParam[str], format: QueryParam[str | None] = None, as_of: QueryParam[str | None] = None
+    ) -> Response:
+        _present(as_of)
+        team_id = query_id(team, "team", "team")
+        if team_id is None:
+            raise ValidationFailed("Name the team.", errors=[("/query/team", "required")])
+        return _answer(await self._queries.query(ReportTeam(current_principal(), team_id, markdown_wanted(format))))
+
+    @get_mapping("/project-overview")
+    @pre_authorize(READ)
+    async def report_project_overview(
+        self, project: QueryParam[str], format: QueryParam[str | None] = None, as_of: QueryParam[str | None] = None
+    ) -> Response:
+        _present(as_of)
+        project_id = query_id(project, "prj", "project")
+        if project_id is None:
+            raise ValidationFailed("Name the project.", errors=[("/query/project", "required")])
+        query = ReportProjectOverview(current_principal(), project_id, markdown_wanted(format))
+        return _answer(await self._queries.query(query))
 
     @get_mapping("/who")
     @pre_authorize(READ)

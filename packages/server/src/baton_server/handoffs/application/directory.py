@@ -75,9 +75,15 @@ class HandoffSessions(Sessions):
         receiver_id: uuid.UUID,
         project_ids: Collection[uuid.UUID] | None,
         attribution: Attribution,
+        handoff_id: uuid.UUID | None = None,
     ) -> list[uuid.UUID]:
         return await self._execution.hand_over_steps(
-            org_id, member_id=member_id, receiver_id=receiver_id, project_ids=project_ids, attribution=attribution
+            org_id,
+            member_id=member_id,
+            receiver_id=receiver_id,
+            project_ids=project_ids,
+            attribution=attribution,
+            handoff_id=handoff_id,
         )
 
     async def end_member_sessions(self, org_id: uuid.UUID, member_id: uuid.UUID) -> int:
@@ -122,5 +128,13 @@ class HandoffProjects(Projects):
         values = (await self._portfolio.effective_policy(org_id, project_id)).values
         return int(values.get("handoff_window_hours", DEFAULT_WINDOW_HOURS))
 
-    async def with_role(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
-        return (await self._portfolio.projects_of_members(org_id, [member_id])).get(member_id, frozenset())
+    async def works_in(self, org_id: uuid.UUID, member_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """The projects of the member's teams and grants where that role is at least contributor."""
+        held = (await self._portfolio.projects_of_members(org_id, [member_id])).get(member_id, frozenset())
+        working: set[uuid.UUID] = set()
+        for project_id in sorted(held, key=str):
+            if member_id in await self._portfolio.members_with_role(
+                org_id, project_id, ProjectRole.CONTRIBUTOR, among=[member_id]
+            ):
+                working.add(project_id)
+        return frozenset(working)

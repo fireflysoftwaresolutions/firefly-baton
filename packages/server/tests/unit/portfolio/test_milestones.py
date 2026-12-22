@@ -10,6 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 import pytest
 
 from baton_protocol.problems import ProblemType
+from baton_server.journal.application.api import AsOf
 from baton_server.portfolio.application.milestones import MilestoneNameTaken, MilestoneService
 from baton_server.portfolio.application.ports import Blocking
 from baton_server.portfolio.domain.milestones import MilestoneChanges, MilestoneState
@@ -42,11 +43,13 @@ class Progress:
     def __init__(self) -> None:
         self.open: dict[uuid.UUID, list[str]] = {}
         self.counts: dict[uuid.UUID, Counts] = {}
+        self.past: dict[int, dict[uuid.UUID, Counts]] = {}
 
     async def milestone_counts(
-        self, principal: Principal, milestone_ids: Collection[uuid.UUID]
+        self, principal: Principal, milestone_ids: Collection[uuid.UUID], *, moment: AsOf | None = None
     ) -> Mapping[uuid.UUID, Counts]:
-        return {m: self.counts[m] for m in milestone_ids if m in self.counts}
+        counts = self.counts if moment is None else self.past.get(moment.position, {})
+        return {m: counts[m] for m in milestone_ids if m in counts}
 
     async def open_milestone_items(
         self, org_id: uuid.UUID, project_id: uuid.UUID, milestone_id: uuid.UUID

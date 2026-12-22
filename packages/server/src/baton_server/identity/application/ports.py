@@ -20,7 +20,7 @@ from typing import Protocol
 
 from baton_server.identity.domain.accounts import Delegation, ServiceAccount
 from baton_server.identity.domain.availability import AwayPeriod
-from baton_server.identity.domain.console import ConsoleSession, LoginAttempt
+from baton_server.identity.domain.console import ConsoleSession, LoginAttempt, PendingSignIn
 from baton_server.identity.domain.device_login import DeviceAuthorization
 from baton_server.identity.domain.devices import Agent, Device
 from baton_server.identity.domain.organization import Member, Organization
@@ -46,11 +46,13 @@ __all__ = [
     "MemberRepository",
     "MergeCounts",
     "OrganizationRepository",
+    "PendingSignInStore",
     "PlaceholderReferences",
     "ProjectDirectory",
     "ResolvedToken",
     "ServiceAccount",
     "ServiceAccountRepository",
+    "SignInMembership",
     "Team",
     "TeamMembership",
     "TeamProject",
@@ -234,6 +236,9 @@ class AgentRepository(Protocol):
     async def list(
         self, org_id: uuid.UUID, page: PageRequest, *, member_id: uuid.UUID | None = None
     ) -> Page[Agent]: ...
+    async def ids_of_members(self, org_id: uuid.UUID, member_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """Each member's agent ids, by id, in one read; members with none are absent."""
+        ...
 
 
 class DeviceRepository(Protocol):
@@ -383,6 +388,43 @@ class LoginAttemptStore(Protocol):
     async def put(self, attempt: LoginAttempt) -> None: ...
     async def take(self, state: str) -> LoginAttempt | None:
         """Remove and return the attempt for ``state``; None when unknown or already used."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SignInMembership:
+    """An organization where a signing-in identity is an active person (``baton_sign_in_memberships``)."""
+
+    org_id: uuid.UUID
+    slug: str
+    name: str
+    member_id: uuid.UUID
+
+
+class PendingSignInStore(Protocol):
+    """``console_pending_sign_ins`` and ``baton_sign_in_memberships`` (D160): a sign-in with its identity and no
+    organization yet, outside any organization like the login attempts (no tenant policy). ``find`` and
+    ``memberships`` run in resolver units; ``take`` runs in the unit of the organization the person chose, together
+    with the console session it opens, so a choice is single use."""
+
+    async def put(self, pending: PendingSignIn) -> None:
+        """Insert the row as given (``id_hash``, issuer, subject, ``auth_time``, ``return_to``, ``email``,
+        ``created_at``, ``expires_at``). The table's cap of 1,000 live rows raises ``Unavailable``."""
+        ...
+
+    async def find(self, id_hash: bytes) -> PendingSignIn | None:
+        """The row of ``id_hash`` while its ``expires_at`` is after the database's ``now()``; None when unknown, used
+        or expired."""
+        ...
+
+    async def take(self, id_hash: bytes) -> PendingSignIn | None:
+        """``DELETE … WHERE id_hash = … AND expires_at > now() RETURNING …``: the row once, None when unknown, already
+        taken (a concurrent choice waits for the first and then finds nothing) or expired."""
+        ...
+
+    async def memberships(self, issuer: str, subject: str) -> Sequence[SignInMembership]:
+        """``baton.baton_sign_in_memberships(issuer, subject)``: the organizations where that identity is an active
+        person, by slug then id."""
         ...
 
 

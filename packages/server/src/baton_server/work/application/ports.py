@@ -19,6 +19,7 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 from baton_server.inbox.domain.events import Decider, TakeFor
+from baton_server.journal.application.api import AsOf
 from baton_server.shared.kernel.assignment import Assignment, Holder, WorkLimits
 from baton_server.shared.kernel.errors import ValidationFailed
 from baton_server.shared.kernel.events import TextField
@@ -325,6 +326,13 @@ class BoardScopeKind(StrEnum):
     TEAM = "team"
 
 
+class BoardLocks(Protocol):
+    """A board's lock for the rest of the unit (``pg_advisory_xact_lock`` on the board), taken before a write of its
+    limits reads them, so the version it checks and the one it writes are its own."""
+
+    async def lock(self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID) -> None: ...
+
+
 class BoardLimitRepository(Protocol):
     """``board_wip_limits``: one row per board and column."""
 
@@ -521,6 +529,60 @@ class OrganizationFacts(Protocol):
     def time_zone(self) -> str | None: ...
 
 
+class WorkHistory(Protocol):
+    """Work items with their roles and labels, plans and board limits as of a past moment (ADR 0036, R51), through
+    the history tables, in the orders of the current reads."""
+
+    async def items(self, org_id: uuid.UUID, query: ItemQuery, page: PageRequest, *, moment: AsOf) -> Page[WorkItem]:
+        """``listItems``' filters and sort at the moment."""
+        ...
+
+    async def many(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], *, moment: AsOf
+    ) -> Mapping[uuid.UUID, WorkItem]: ...
+    async def board_rows(
+        self, org_id: uuid.UUID, query: ItemQuery, *, limit: int, moment: AsOf
+    ) -> Sequence[BoardRow]: ...
+    async def plan(self, org_id: uuid.UUID, plan_id: uuid.UUID, *, moment: AsOf) -> Plan | None: ...
+    async def plan_by_human_id(self, org_id: uuid.UUID, human_id: str, *, moment: AsOf) -> Plan | None: ...
+    async def board_limits(
+        self, org_id: uuid.UUID, scope_kind: BoardScopeKind, scope_id: uuid.UUID, *, moment: AsOf
+    ) -> Sequence[WipLimit]: ...
+    async def milestone_counts(
+        self,
+        org_id: uuid.UUID,
+        milestone_ids: Collection[uuid.UUID],
+        *,
+        today: dt.date,
+        visible_projects: Collection[uuid.UUID],
+        moment: AsOf,
+    ) -> Mapping[uuid.UUID, MilestoneCounts]: ...
+
+
+class ItemProgress(Protocol):
+    """What a work card shows of other contexts' records (``BoardCard.steps`` and ``marks``): the steps of the item's
+    latest run (execution) and the marks of its results and of what they were derived from (the ledger), each in
+    one read for a page."""
+
+    async def item_steps(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID]
+    ) -> Mapping[uuid.UUID, tuple[int, int]]:
+        """``(done, counted)`` of each item with a run; items without one are absent."""
+        ...
+
+    async def item_marks(
+        self, org_id: uuid.UUID, item_ids: Collection[uuid.UUID], visible_projects: frozenset[uuid.UUID]
+    ) -> Mapping[uuid.UUID, Sequence[Mapping[str, Any]]]:
+        """The ``ResultMark`` bodies of each item, over the projects the reader may see."""
+        ...
+
+
+class Organizations(Protocol):
+    """Every organization of the deployment (``IdentityApi``), for the timers that pass over each of them."""
+
+    async def organization_ids(self) -> list[uuid.UUID]: ...
+
+
 class Directory(Protocol):
     """The identity context's read side (``IdentityApi``)."""
 
@@ -569,6 +631,13 @@ class TakeRequest(Protocol):
     def from_agent_id(self) -> uuid.UUID | None: ...
     @property
     def to(self) -> Addressed: ...
+    @property
+    def subject_ref(self) -> str | None:
+        """The unit asked for: ``item:<id>`` or ``step:<stp_ id>``."""
+        ...
+
+    @property
+    def project_id(self) -> uuid.UUID | None: ...
 
 
 class Inbox(Protocol):
@@ -586,12 +655,23 @@ class Inbox(Protocol):
         take_for: TakeFor,
         note: str | None,
     ) -> TakeRequest: ...
-    async def open_takes(self, org_id: uuid.UUID, unit: str) -> Sequence[TakeRequest]: ...
+    async def open_takes(self, org_id: uuid.UUID, unit: str, *, moment: AsOf | None = None) -> Sequence[TakeRequest]:
+        """The unit's open take requests, oldest first: now, or as of ``moment``."""
+        ...
+
     async def open_takes_of(
         self, org_id: uuid.UUID, project_id: uuid.UUID | None, member_id: uuid.UUID, agent_id: uuid.UUID | None
     ) -> Sequence[uuid.UUID]: ...
     async def withdraw_takes(self, org_id: uuid.UUID, unit: str, *, reason: str) -> int: ...
     async def withdraw_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID, *, reason: str) -> int: ...
+    async def open_takes_in_project(self, org_id: uuid.UUID, project_id: uuid.UUID) -> Sequence[TakeRequest]:
+        """Every open take request of a project, oldest first."""
+        ...
+
+    async def pass_take_on(self, org_id: uuid.UUID, request_id: uuid.UUID, decider: Decider) -> TakeRequest:
+        """baton passes an open take request to the next decider (``request.passed``, R56.3)."""
+        ...
+
     async def request_bodies(self, org_id: uuid.UUID, requests: Sequence[Any]) -> list[dict[str, Any]]:
         """The contract's ``Request`` bodies (a take's answer carries its request)."""
         ...
@@ -701,7 +781,10 @@ class RunWork(Protocol):
 class PlanRuns(Protocol):
     """The execution context's runs of a plan (``ExecutionApi``), bound when first used."""
 
-    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID) -> RunWork: ...
+    async def plan_steps(self, principal: Principal, plan_id: uuid.UUID, *, moment: AsOf | None = None) -> RunWork:
+        """The plan's steps and runs, now or as of ``moment``."""
+        ...
+
     async def move_runs_to_plan(
         self, principal: Principal, run_ids: Sequence[uuid.UUID], plan_id: uuid.UUID | None, *, reason: TextField
     ) -> Sequence[uuid.UUID]: ...

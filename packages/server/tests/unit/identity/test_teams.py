@@ -6,18 +6,21 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import uuid
+from typing import cast
 
 import pytest
 
 from baton_protocol.problems import ProblemType
-from baton_server.identity.application.ports import TeamProject
-from baton_server.identity.domain.events import TeamMemberRemoved
+from baton_server.identity.application.organization import OrganizationService
+from baton_server.identity.application.ports import AgentRepository, InvitationRepository, TeamProject
+from baton_server.identity.domain.events import TeamMemberLowered, TeamMemberRemoved
 from baton_server.identity.domain.organization import Member, MemberKind, MemberStatus
 from baton_server.identity.domain.teams import Team, TeamMembership, TeamRole
 from baton_server.identity.domain.tokens import TokenKind
 from baton_server.shared.kernel.attribution import TrustLevel
 from baton_server.shared.kernel.errors import Forbidden, LastLead, PersonRequired, ValidationFailed, WorkInFlight
 from baton_server.shared.kernel.principal import OrgRole, Principal, Surface
+from packages.server.tests.unit.identity.fakes import Members, Organizations
 from packages.server.tests.unit.identity.test_identity_access import BEA, Directory
 from packages.server.tests.unit.identity.test_identity_services import ANA, ORG
 from packages.server.tests.unit.shared.clock import START
@@ -249,3 +252,112 @@ async def test_the_open_work_goes_to_another_active_person() -> None:
 
     assert to_self.value.extensions["errors"] == to_inactive.value.extensions["errors"]
     assert (team.id, BEA) in world.state.memberships
+
+
+# -- viewers (D200, ADR 0048) -----------------------------------------------------------------------------------------
+
+
+def _lowerings(world: Directory) -> list[TeamMemberLowered]:
+    seen: list[TeamMemberLowered] = []
+
+    async def capture(fact: TeamMemberLowered) -> None:
+        seen.append(fact)
+
+    world.facts.subscribe(TeamMemberLowered, capture)
+    return seen
+
+
+async def test_making_a_member_a_viewer_hands_their_work_over_with_the_reason_to_the_caller_by_default() -> None:
+    world, team = _world()
+    project = uuid.uuid4()
+    world.projects.owned[team.id] = [TeamProject(project, "acme/market-study", False)]
+    seen = _lowerings(world)
+    lead = world.as_member(ANA, OrgRole.MEMBER, signed_in=FRESH)
+
+    membership = await world.team_service.put_member(lead, team.id, BEA, TeamRole.VIEWER, reason=REASON)
+
+    assert membership.role is TeamRole.VIEWER
+    (fact,) = seen
+    assert (fact.member_id, fact.work_to, fact.project_ids, fact.reason_given) == (BEA, ANA, (project,), True)
+    assert _entries(world, "team.role_changed") == [
+        {"member": str(BEA), "role": "viewer", "handoff": str(fact.handoff_id)}
+    ]
+    (entry,) = [
+        entry for entries in world.journal_store.entries_by_chain.values() for entry in entries
+        if entry.type == "team.role_changed"
+    ]  # fmt: skip
+    assert [field for field, _, _ in entry.text_refs] == ["reason"]
+
+
+async def test_a_viewer_change_without_a_reason_leaves_the_handover_to_ask_for_one() -> None:
+    world, team = _world()
+    seen = _lowerings(world)
+    admin = world.as_member(ANA, OrgRole.ADMIN, signed_in=FRESH)
+
+    await world.team_service.put_member(admin, team.id, BEA, TeamRole.VIEWER, work_to=CARL)
+
+    (fact,) = seen
+    assert (fact.work_to, fact.reason_given) == (CARL, False)
+    (entry,) = [
+        entry for entries in world.journal_store.entries_by_chain.values() for entry in entries
+        if entry.type == "team.role_changed"
+    ]  # fmt: skip
+    assert entry.text_refs == ()
+
+
+async def test_a_viewer_change_with_a_short_reason_or_to_the_member_changes_nothing() -> None:
+    world, team = _world()
+    seen = _lowerings(world)
+    admin = world.as_member(ANA, OrgRole.ADMIN, signed_in=FRESH)
+
+    with pytest.raises(ValidationFailed) as short:
+        await world.team_service.put_member(admin, team.id, BEA, TeamRole.VIEWER, reason="left")
+    with pytest.raises(ValidationFailed) as to_self:
+        await world.team_service.put_member(admin, team.id, BEA, TeamRole.VIEWER, reason=REASON, work_to=BEA)
+
+    assert short.value.slug is ProblemType.REASON_REQUIRED
+    assert to_self.value.extensions["errors"] == [{"pointer": "/work_to", "message": "not an active person"}]
+    assert world.state.memberships[(team.id, BEA)].role is TeamRole.MEMBER
+    assert seen == []
+
+
+async def test_adding_a_viewer_or_promoting_one_moves_no_work() -> None:
+    world, team = _world()
+    seen = _lowerings(world)
+    admin = world.as_member(ANA, OrgRole.ADMIN, signed_in=FRESH)
+
+    await world.team_service.put_member(admin, team.id, CARL, TeamRole.VIEWER)
+    await world.team_service.put_member(admin, team.id, CARL, TeamRole.MEMBER)
+
+    assert seen == []
+    assert _entries(world, "team.member_added") == [{"member": str(CARL), "role": "viewer"}]
+    assert _entries(world, "team.role_changed") == [{"member": str(CARL), "role": "member"}]
+
+
+async def test_the_last_lead_does_not_become_a_viewer() -> None:
+    world, team = _world()
+    admin = world.as_member(BEA, OrgRole.ADMIN, signed_in=FRESH)
+
+    with pytest.raises(LastLead):
+        await world.team_service.put_member(admin, team.id, ANA, TeamRole.VIEWER, reason=REASON)
+
+
+async def test_a_teams_working_members_leave_out_its_viewers() -> None:
+    world, team = _world()
+    world.state.memberships[(team.id, CARL)] = TeamMembership(team.id, CARL, TeamRole.VIEWER, START)
+
+    directory = OrganizationService(
+        Organizations(world.state),
+        Members(world.state),
+        world.teams,
+        cast("InvitationRepository", None),  # not read here
+        cast("AgentRepository", None),  # not read here
+        world.journal,
+        world.clock,
+    )
+
+    everyone = await directory.team_members(ORG, team.id)
+    working = await directory.team_members(ORG, team.id, working=True)
+
+    assert set(everyone) == {ANA, BEA, CARL}
+    assert set(working) == {ANA, BEA}

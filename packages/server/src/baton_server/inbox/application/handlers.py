@@ -188,7 +188,9 @@ class GetRequestHandler(QueryHandler[GetRequest, Body]):
 
     @transactional(read_only=True)
     async def do_handle(self, query: GetRequest) -> Body:
-        return await self._bodies.request(await self._inbox.request(query.principal, query.request_id))
+        return await self._bodies.request(
+            await self._inbox.request(query.principal, query.request_id, moment=query.moment)
+        )
 
 
 @query_handler
@@ -208,6 +210,7 @@ class ListRequestsHandler(QueryHandler[ListRequests, Body]):
             direction=query.direction,
             state=query.state,
             project_id=query.project_id,
+            moment=query.moment,
         )
         return await self._bodies.request_page(query.principal.org_id, page)
 

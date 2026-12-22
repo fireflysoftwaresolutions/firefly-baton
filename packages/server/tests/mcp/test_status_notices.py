@@ -7,8 +7,10 @@ The buses are the boundary here: each query the tool sends is answered by a fake
 
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,11 +18,13 @@ import pytest
 from baton_server.coordination.application.commands import ListClaims
 from baton_server.execution.application.commands import GetSession
 from baton_server.handoffs.application.commands import ListHandoffs
+from baton_server.identity.application.messages import GetMe
 from baton_server.inbox.application.commands import ListInbox
 from baton_server.integration.mcp.calls import ToolCall
 from baton_server.integration.mcp.catalog import Catalog
 from baton_server.integration.mcp.dispatch import ContractBreachError
-from baton_server.integration.mcp.tools.status import HOOKS_NOTE, StatusTools, session_line, status_text
+from baton_server.integration.mcp.fallback import BoardView, fallback_text
+from baton_server.integration.mcp.tools.status import HOOKS_NOTE, StatusTools, session_line
 from baton_server.shared.kernel.pagination import Page
 from baton_server.shared.kernel.principal import Scope
 from packages.server.tests.mcp.support import caller
@@ -44,6 +48,8 @@ class Kit:
     async def ask(self, query: Any) -> Any:
         if self.failing is not None and isinstance(query, self.failing):
             raise RuntimeError(f"{type(query).__name__} is down")
+        if isinstance(query, GetMe):
+            return SimpleNamespace(member=SimpleNamespace(time_zone="Europe/Madrid"))
         if isinstance(query, ListClaims):
             return Page(items=[], next_cursor=None)
         if isinstance(query, GetSession):
@@ -57,6 +63,15 @@ class Kit:
         return []
 
 
+class Heads:
+    async def moment(self, principal: Any) -> tuple[dt.datetime, int]:
+        return dt.datetime(2026, 1, 14, 9, 42, tzinfo=dt.UTC), 7
+
+
+def status_tools(kit: Kit) -> StatusTools:
+    return StatusTools(kit, Heads(), SimpleNamespace(public_url="https://baton.acme.example"))  # type: ignore[arg-type]
+
+
 def status_call() -> ToolCall:
     spec = Catalog.load(CONTRACTS).tool("baton_status")
     assert spec is not None
@@ -67,7 +82,15 @@ def status_call() -> ToolCall:
 async def test_a_status_whose_later_read_fails_leaves_the_notices_untaken() -> None:
     kit = Kit(failing=ListHandoffs)
     with pytest.raises(RuntimeError, match="is down"):
-        await StatusTools(kit, None).status(status_call())  # type: ignore[arg-type]
+        await status_tools(kit).status(status_call())
+    assert kit.taken == []
+
+
+@pytest.mark.asyncio
+async def test_a_status_whose_time_zone_read_fails_leaves_the_notices_untaken() -> None:
+    kit = Kit(failing=GetMe)
+    with pytest.raises(RuntimeError, match="is down"):
+        await status_tools(kit).status(status_call())
     assert kit.taken == []
 
 
@@ -75,7 +98,7 @@ async def test_a_status_whose_later_read_fails_leaves_the_notices_untaken() -> N
 async def test_a_status_that_breaks_its_output_schema_leaves_the_notices_untaken() -> None:
     kit = Kit(session={"id": 42})
     with pytest.raises(ContractBreachError):
-        await StatusTools(kit, None).status(status_call())  # type: ignore[arg-type]
+        await status_tools(kit).status(status_call())
     assert kit.taken == []
 
 
@@ -114,8 +137,16 @@ def test_the_note_for_a_host_without_hooks_names_any_shared_work() -> None:
 
 
 @pytest.mark.parametrize(
-    ("count", "more", "shown"), [(3, False, "3 open"), (100, False, "100 open"), (100, True, "100 or more open")]
+    ("count", "more", "shown"), [(1, False, "1 more"), (3, False, "3 more"), (100, True, "100 or more")]
 )
 def test_the_status_says_when_the_inbox_holds_more_than_it_counted(count: int, more: bool, shown: str) -> None:
-    status = {"session": None, "claims": [], "pending_handoffs": [], "inbox_open": count}
-    assert f"{shown} inbox items." in status_text(status, 2000, inbox_more=more)
+    view = BoardView(
+        now=dt.datetime(2026, 1, 14, 9, 42, tzinfo=dt.UTC),
+        zone="UTC",
+        project=None,
+        me=None,
+        session=None,
+        inbox_open=count,
+        inbox_more=more,
+    )
+    assert f"\n{shown} open in your inbox (baton_inbox)." in fallback_text(view)

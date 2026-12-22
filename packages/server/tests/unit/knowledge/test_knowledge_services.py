@@ -37,11 +37,12 @@ from packages.server.tests.unit.knowledge.fakes import (
     FakeBriefingSources,
     FakeSessions,
     FakeTeamSources,
+    FakeWorkNow,
     MemoryLessons,
     MemoryMarks,
+    RosterDirectory,
 )
 from packages.server.tests.unit.portfolio.fakes import (
-    FakeDirectory,
     FixedNoteFacts,
     MemoryBindings,
     MemoryDeliveryPolicies,
@@ -103,7 +104,7 @@ def principal(
 class Harness:
     def __init__(self) -> None:
         self.journal, self.memory, self.clock = journal()
-        self.directory = FakeDirectory()
+        self.directory = RosterDirectory()
         for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
             self.directory.person(member, name)
         self.directory.join(ANA, TEAM, "lead")
@@ -128,7 +129,9 @@ class Harness:
             )
         )
         portfolio_api = PortfolioApi(self.portfolio)
+        self.portfolio_api = portfolio_api
         items = MemoryItems()
+        self.items = items
         search = MemorySearch()
         locks = FakeCoordination()
         work_plans = MemoryPlans()
@@ -164,7 +167,7 @@ class Harness:
         for member, name in ((ANA, "Ana"), (BEN, "Ben"), (CARL, "Carl")):
             self.references.person(member, name)
         bodies = WorkBodies(self.references, self.clock, items)
-        self.work_api = WorkApi(self.work, plans, items, search, locks, portfolio_api, bodies)
+        self.work_api = WorkApi(self.work, plans, items, search, locks, portfolio_api, bodies, load=MemoryLoad(items))
         self.lessons_repo = MemoryLessons()
         self.cache = ReplicaLessonCache(monotonic=lambda: 0.0)
         self.sessions = FakeSessions()
@@ -191,6 +194,7 @@ class Harness:
             clock=self.clock,
             directory=self.directory,
         )
+        self.work_now = FakeWorkNow()
         self.reports = ReportService(
             portfolio=portfolio_api,
             work=self.work_api,
@@ -198,6 +202,7 @@ class Harness:
             journal=self.journal,
             directory=self.directory,
             clock=self.clock,
+            now=self.work_now,
         )
         self.project = uuid.UUID(int=0)
 

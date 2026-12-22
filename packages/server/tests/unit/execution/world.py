@@ -153,6 +153,7 @@ class World:
             running_steps=Runs(self.state),
             plan_runs=Runs(self.state),
             identity=self.identity,
+            item_runs=Runs(self.state),
         )
 
     def types(self) -> list[str]:

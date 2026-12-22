@@ -16,7 +16,9 @@ from pyfly.container import service
 
 from baton_protocol.canonical import format_time
 from baton_protocol.ids import encode
-from baton_server.portfolio.application.milestones import MilestoneView
+from baton_server.journal.application.api import AsOf
+from baton_server.portfolio.application.milestones import MilestoneService, MilestoneView
+from baton_server.portfolio.application.moves import PersonWork
 from baton_server.portfolio.application.ports import BoundSource, NoteFacts
 from baton_server.portfolio.application.services import (
     InitiativeView,
@@ -34,6 +36,7 @@ from baton_server.portfolio.domain.initiatives import InitiativeContract, Risk, 
 from baton_server.portfolio.domain.milestones import Milestone
 from baton_server.portfolio.domain.notes import NoteSection
 from baton_server.portfolio.domain.policies import PolicyVersion
+from baton_server.portfolio.domain.projects import Project, ProjectStatus
 from baton_server.portfolio.domain.sources import Source
 from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page
@@ -73,7 +76,15 @@ def generated_body(facts: NoteFacts) -> Body:
     }
 
 
-def project_body(view: ProjectView) -> Body:
+def project_body(
+    view: ProjectView,
+    *,
+    next_milestone: Milestone | None = None,
+    team_leads: Sequence[Body] = (),
+    archived: Body | None = None,
+) -> Body:
+    """``Project``: its settings, ``next_milestone`` (whose name ``milestone`` keeps for v1 clients), the owning
+    team's leads and how it was archived; the batch reads are ``PortfolioBodies.projects``'."""
     project = view.project
     return {
         "id": encode("prj", project.id),
@@ -83,7 +94,7 @@ def project_body(view: ProjectView) -> Body:
         "visibility": project.visibility.value,
         "status": project.status.value,
         "priority": project.priority.value,
-        "milestone": project.milestone,
+        "milestone": next_milestone.name if next_milestone is not None else project.milestone,
         "due_date": project.due_date.isoformat() if project.due_date is not None else None,
         "tags": list(project.tags),
         "stack": list(project.stack),
@@ -97,6 +108,22 @@ def project_body(view: ProjectView) -> Body:
         "time_zone": project.time_zone,
         "default_item_type": project.default_item_type,
         "open_to_take_default": project.open_to_take_default,
+        "next_milestone": milestone_ref(next_milestone) if next_milestone is not None else None,
+        "team_leads": list(team_leads),
+        "archived": archived,
+    }
+
+
+def _archived(project: Project, book: ReferenceBook) -> Body | None:
+    """How an archived project was archived: when, by whom, why and the status it returns to (R58.4)."""
+    at, by = project.archived_at, project.archived_by
+    if not project.archived or at is None or by is None:
+        return None
+    return {
+        "at": format_time(at),
+        "by": book.attribution(by, at),
+        "reason": _authored(project.archived_reason, book) or {"text": "", "author": None},
+        "from_status": (project.archived_from_status or ProjectStatus.ACTIVE).value,
     }
 
 
@@ -140,15 +167,41 @@ def delivery_body(policy: DeliveryPolicy, book: ReferenceBook | None = None) -> 
 
 @service
 class PortfolioBodies:
-    def __init__(self, references: References, portfolio: PortfolioService) -> None:
+    def __init__(
+        self, references: References, portfolio: PortfolioService, milestones: MilestoneService | None = None
+    ) -> None:
         self._references = references
         self._portfolio = portfolio
+        self._milestones = milestones
 
     # -- projects ------------------------------------------------------------------------------------------------
 
-    @staticmethod
-    def project(view: ProjectView) -> Body:
-        return project_body(view)
+    async def project(self, view: ProjectView, moment: AsOf | None = None) -> Body:
+        return (await self.projects(view.project.org_id, [view], moment))[0]
+
+    async def projects(self, org_id: uuid.UUID, views: Sequence[ProjectView], moment: AsOf | None = None) -> list[Body]:
+        """``Project`` bodies of a page in three batch reads: the next open milestones (as of ``moment`` when it is
+        given), the owning teams' leads, and the references the leads and the archives name."""
+        if not views:
+            return []
+        ids = [view.project.id for view in views]
+        nexts = await self._milestones.next_open(org_id, ids, moment=moment) if self._milestones is not None else {}
+        leads = await self._portfolio.team_leads(org_id, {view.project.team_id for view in views})
+        archives = [view.project for view in views if view.project.archived]
+        book = await self._references.book(
+            org_id,
+            attributions=[p.archived_by for p in archives if p.archived_by is not None],
+            members=[m for team in leads.values() for m in team] + _authors(p.archived_reason for p in archives),
+        )
+        return [
+            project_body(
+                view,
+                next_milestone=nexts.get(view.project.id),
+                team_leads=[ref for m in leads.get(view.project.team_id, ()) if (ref := book.member(m)) is not None],
+                archived=_archived(view.project, book),
+            )
+            for view in views
+        ]
 
     async def milestones(self, org_id: uuid.UUID, views: list[MilestoneView]) -> list[Body]:
         """``Milestone`` bodies: the counts cover the items the reader may see (R58.5)."""
@@ -183,14 +236,34 @@ class PortfolioBodies:
     async def milestone(self, org_id: uuid.UUID, view: MilestoneView) -> Body:
         return (await self.milestones(org_id, [view]))[0]
 
-    @staticmethod
-    def project_page(page: Page[ProjectView]) -> Body:
-        return {"items": [project_body(view) for view in page.items], "next_cursor": page.next_cursor}
+    async def work_to_hand_over(self, org_id: uuid.UUID, people: Sequence[PersonWork]) -> Body:
+        """``WorkToHandOver``: each person in name order (the id last) with their open work."""
+        book = await self._references.book(org_id, members=[row.member_id for row in people])
+        rows: list[tuple[str, str, Body]] = []
+        for row in people:
+            member = book.member(row.member_id) or {
+                "id": encode("mbr", row.member_id),
+                "display_name": "former member",
+                "former": True,
+            }
+            body: Body = {
+                "member": member,
+                "items": list(row.items),
+                "locks": list(row.locks),
+                "claims": [encode("clm", claim) for claim in row.claims],
+                "parked_claims": [encode("clm", claim) for claim in row.parked_claims],
+                "running_steps": [encode("stp", step) for step in row.running_steps],
+                "take_requests": [encode("req", request) for request in row.take_requests],
+            }
+            rows.append((str(member["display_name"]).casefold(), str(row.member_id), body))
+        return {"people": [body for _, _, body in sorted(rows, key=lambda r: (r[0], r[1]))]}
 
-    @staticmethod
-    def resolution(found: Resolution) -> Body:
+    async def project_page(self, org_id: uuid.UUID, page: Page[ProjectView]) -> Body:
+        return {"items": await self.projects(org_id, list(page.items)), "next_cursor": page.next_cursor}
+
+    async def resolution(self, found: Resolution) -> Body:
         body: Body = {
-            "project": project_body(found.project) if found.project is not None else None,
+            "project": await self.project(found.project) if found.project is not None else None,
             "coordinated": found.coordinated,
         }
         if found.source is not None:
