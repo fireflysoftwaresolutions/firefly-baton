@@ -15686,7 +15686,14 @@ components:
               examples: [acme/payments]
           required: [id, key]
           additionalProperties: false
-        summary: {type: string}
+        summary: {type: string, description: 'baton''s own words for the item; never a person''s or agent''s free text'}
+        reason:
+          anyOf:
+          - {$ref: '#/components/schemas/AuthoredText'}
+          - {type: 'null'}
+          description: 'The reason a person gave, with its author, when the item comes from a reassignment, a break or a
+            handoff that carries one (D258): authored text, framed when agents read it, never inside summary; null
+            otherwise'
         created_at: {type: string, format: date-time}
         waiting_since:
           type: [string, 'null']

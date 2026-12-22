@@ -6192,7 +6192,10 @@ export interface components {
                 /** @example acme/payments */
                 key: string;
             } | null;
+            /** @description baton's own words for the item; never a person's or agent's free text */
             summary: string;
+            /** @description The reason a person gave, with its author, when the item comes from a reassignment, a break or a handoff that carries one (D258): authored text, framed when agents read it, never inside summary; null otherwise */
+            reason?: components["schemas"]["AuthoredText"] | null;
             /** Format: date-time */
             created_at: string;
             /**

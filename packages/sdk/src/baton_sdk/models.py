@@ -1703,6 +1703,7 @@ class InboxItem(TypedDict):
     ref: str
     project: NotRequired[InboxItemProject | None]
     summary: str
+    reason: NotRequired[AuthoredText | None]
     created_at: str
     waiting_since: NotRequired[str | None]
     ends_at: NotRequired[str | None]
