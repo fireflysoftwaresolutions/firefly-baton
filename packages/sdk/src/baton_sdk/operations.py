@@ -144,6 +144,7 @@ from baton_sdk.models import (
     Member,
     MemberDataExport,
     MemberDeactivate,
+    MemberEmailQuery,
     MemberMerge,
     MemberMergePreview,
     MemberPage,
@@ -531,6 +532,15 @@ class Operations(Transport):
             "/v1/members",
             params={"status": status, "team": team, "q": q, "cursor": cursor, "limit": limit, "as_of": as_of},
             headers={"Baton-Min-Position": text(min_position)},
+        ).json()
+
+    def find_member_by_email(self, body: MemberEmailQuery, *, idempotency_key: str | None = None) -> MemberPage:
+        """Find the member with an email (``POST /v1/members:find-by-email``)."""
+        return self.request(
+            "POST",
+            "/v1/members:find-by-email",
+            json=body,
+            idempotency_key=idempotency_key,
         ).json()
 
     def get_member(self, member_id: str, *, as_of: str | None = None, min_position: int | str | None = None) -> Member:

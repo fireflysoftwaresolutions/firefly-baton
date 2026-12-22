@@ -478,6 +478,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members:find-by-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find the member with an email
+         * @description The member whose email equals the one sent, matched as the whole address through the stored email digest (NFC, case-folded, trimmed), never a prefix: at most one item, and an empty list on a miss. The email travels in the body, so it stays out of URLs and request logs. The answer shows a member's email only to admins and to the member, as listMembers does. Only the person's own channels may call it: a console session or the person's device token; session, connector and delegated tokens answer 403. Each caller has a read limit (429 past it). The CLI resolves `baton handoff --to <email>` and `baton import --map …=<email>` with it (D254).
+         */
+        post: operations["findMemberByEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/members/{memberId}": {
         parameters: {
             query?: never;
@@ -6831,6 +6851,10 @@ export interface components {
             /** @description Opaque cursor of the next page; null on the last page */
             next_cursor: string | null;
         };
+        MemberEmailQuery: {
+            /** @description The whole email address to find; compared after NFC normalization, case folding and trimming */
+            email: string;
+        };
         MemberRef: {
             /** @example mbr_01jfb0q4z6x8n2m4k6h8g0f2d4 */
             id: string;
@@ -10028,6 +10052,7 @@ export type SchemaMemberDeactivate = components['schemas']['MemberDeactivate'];
 export type SchemaMemberMerge = components['schemas']['MemberMerge'];
 export type SchemaMemberMergePreview = components['schemas']['MemberMergePreview'];
 export type SchemaMemberPage = components['schemas']['MemberPage'];
+export type SchemaMemberEmailQuery = components['schemas']['MemberEmailQuery'];
 export type SchemaMemberRef = components['schemas']['MemberRef'];
 export type SchemaMemberTeam = components['schemas']['MemberTeam'];
 export type SchemaMemberUpdate = components['schemas']['MemberUpdate'];
@@ -11191,6 +11216,35 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    findMemberByEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberEmailQuery"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["Unavailable"];

@@ -2309,6 +2309,10 @@ class MemberDeactivate(TypedDict):
     reason: str
 
 
+class MemberEmailQuery(TypedDict):
+    email: str
+
+
 class MemberMerge(TypedDict):
     """Merge a placeholder member into a real member (R32.3)"""
 

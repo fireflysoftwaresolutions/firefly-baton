@@ -1025,6 +1025,38 @@ paths:
         scopes: [read]
         roles: any member who may see the resource
         viewer: unaffected
+  /v1/members:find-by-email:
+    post:
+      operationId: findMemberByEmail
+      tags: [members]
+      summary: Find the member with an email
+      description: >-
+        The member whose email equals the one sent, matched as the whole address through the stored email digest
+        (NFC, case-folded, trimmed), never a prefix: at most one item, and an empty list on a miss. The email travels
+        in the body, so it stays out of URLs and request logs. The answer shows a member's email only to admins and to
+        the member, as listMembers does. Only the person's own channels may call it: a console session or the
+        person's device token; session, connector and delegated tokens answer 403. Each caller has a read limit (429
+        past it). The CLI resolves `baton handoff --to <email>` and `baton import --map …=<email>` with it (D254).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MemberEmailQuery'}
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MemberPage'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/Unprocessable'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+      x-baton-authorization:
+        scopes: [read]
+        roles: any member, through a console session or their own device token
+        viewer: unaffected
   /v1/members/{memberId}:
     get:
       operationId: getMember
@@ -16803,6 +16835,16 @@ components:
           type: [string, 'null']
           description: Opaque cursor of the next page; null on the last page
       required: [items, next_cursor]
+      additionalProperties: false
+    MemberEmailQuery:
+      type: object
+      properties:
+        email:
+          type: string
+          minLength: 3
+          maxLength: 320
+          description: The whole email address to find; compared after NFC normalization, case folding and trimming
+      required: [email]
       additionalProperties: false
     MemberRef:
       type: object

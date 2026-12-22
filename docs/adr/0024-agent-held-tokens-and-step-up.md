@@ -32,7 +32,7 @@ sit in the database or its backups.
    sign-in under 15 minutes old (`console_sessions.auth_time`; the console asks for a fresh sign-in with `max_age`),
    or an **admin token**: `baton login --admin` runs the device flow with `purpose = admin`, only an admin who
    signed in within 15 minutes can approve it, and the CLI receives a token of kind `admin` (`btn_adm_…`), scopes
-   `admin` and `read`, one hour, no rotation, bound to the already registered device. Admin tokens are not accepted
+   `admin`, `read` and `import` (amended by D255), one hour, no rotation, bound to the already registered device. Admin tokens are not accepted
    at `/mcp`.
 2. **Connector header tokens (D45).** A member issues, in the console, a token of kind `connector` (`btn_con_…`)
    for their own Claude connector: 30 days, no rotation, bound to one `connector` device created with it, scopes
@@ -72,6 +72,10 @@ sit in the database or its backups.
 | G. Store the token secret encrypted in the idempotency row | Exact replay, but a decryptable secret in the database and its backups for 24 hours | Rejected (C-DB-05) |
 
 ## Consequences
+
+- Amended 2026-12-22 (D255): the admin token also carries `import`, because mapping devkit identities to other
+  members needs both an admin with a recent sign-in (C-MG-02) and the `import` scope, and no other token the CLI
+  holds has both. The CLI sends the admin token only for an import whose map names another member.
 
 - Admins sign in again, or run `baton login --admin`, before privileged work; the console shows when its session
   needs a fresh sign-in.

@@ -177,6 +177,7 @@ export type MemberDeactivate = components['schemas']['MemberDeactivate'];
 export type MemberMerge = components['schemas']['MemberMerge'];
 export type MemberMergePreview = components['schemas']['MemberMergePreview'];
 export type MemberPage = components['schemas']['MemberPage'];
+export type MemberEmailQuery = components['schemas']['MemberEmailQuery'];
 export type MemberRef = components['schemas']['MemberRef'];
 export type MemberTeam = components['schemas']['MemberTeam'];
 export type MemberUpdate = components['schemas']['MemberUpdate'];
