@@ -19,6 +19,7 @@ from pyfly.context import ApplicationContext
 from baton_server.coordination.application.api import SessionLeases
 from baton_server.execution.adapters.persistence.execution import (
     SqlActivities,
+    SqlCheckpoints,
     SqlClientEvents,
     SqlDecisions,
     SqlLanes,
@@ -31,6 +32,7 @@ from baton_server.execution.adapters.persistence.execution import (
 )
 from baton_server.execution.application.ports import (
     ActivityRepository,
+    CheckpointRepository,
     ClientEventLog,
     DecisionRepository,
     LaneRepository,
@@ -43,6 +45,7 @@ from baton_server.execution.application.ports import (
     SessionFilter,
     SessionLogRepository,
     SessionRepository,
+    SessionStepRuns,
     StatusRepository,
 )
 from baton_server.execution.domain.sessions import (
@@ -92,6 +95,7 @@ REPOSITORIES = (
     SqlSessionLog,
     SqlNotices,
     SqlClientEvents,
+    SqlCheckpoints,
 )
 T0 = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
 
@@ -169,6 +173,8 @@ def test_the_context_binds_every_execution_port_to_its_repository(execution: App
             SessionLogRepository,
             NoticeQueue,
             ClientEventLog,
+            SessionStepRuns,
+            CheckpointRepository,
         )
     }
     assert bound == {
@@ -186,6 +192,8 @@ def test_the_context_binds_every_execution_port_to_its_repository(execution: App
         SessionLogRepository: SqlSessionLog,
         NoticeQueue: SqlNotices,
         ClientEventLog: SqlClientEvents,
+        SessionStepRuns: SqlRuns,
+        CheckpointRepository: SqlCheckpoints,
     }
 
 

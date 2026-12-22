@@ -1,5 +1,6 @@
-"""Sessions, lanes, activities, progress runs with their steps, decisions, run messages, status blocks, the session
-log, session notices and client events on PostgreSQL (data-model.md, "Execution"), as pyfly ``@repository`` classes.
+"""Sessions, lanes, activities, progress runs with their steps, step checkpoints, decisions, run messages, status
+blocks, the session log, session notices and client events on PostgreSQL (data-model.md, "Execution" and "Playbook
+runs and checkpoints"), as pyfly ``@repository`` classes.
 
 One class per port, each the one writer of its table. :class:`SqlSessions` also implements coordination's
 ``SessionLeases``, so the lease a claim procedure extends goes through the same writer as the heartbeat. Versioned
@@ -53,6 +54,7 @@ from baton_server.execution.adapters.persistence.models import (
     LaneModel,
     ProgressRunModel,
     RunMessageModel,
+    RunStepCheckpointModel,
     RunStepModel,
     RunStepRoleModel,
     SessionLogLineModel,
@@ -62,6 +64,7 @@ from baton_server.execution.adapters.persistence.models import (
 )
 from baton_server.execution.application.ports import (
     ActivityRepository,
+    CheckpointRepository,
     ClientEventLog,
     DecisionRepository,
     ItemRuns,
@@ -75,6 +78,7 @@ from baton_server.execution.application.ports import (
     SessionFilter,
     SessionLogRepository,
     SessionRepository,
+    SessionStepRuns,
     StatusRepository,
 )
 from baton_server.execution.domain.sessions import (
@@ -92,23 +96,28 @@ from baton_server.execution.domain.sessions import (
 from baton_server.execution.domain.work import (
     Activity,
     ActivityState,
+    CheckpointCause,
     Decision,
     DecisionState,
     Evidence,
     Notice,
+    Performer,
     ProgressRun,
+    RunInput,
     RunMessage,
     RunMode,
     RunState,
     Step,
+    StepCheckpoint,
     StepState,
 )
 from baton_server.shared.kernel.assignment import Holder, HolderKind
 from baton_server.shared.kernel.attribution import TrustLevel
+from baton_server.shared.kernel.events import TextField
 from baton_server.shared.kernel.pagination import Page, PageRequest
 from baton_server.shared.persistence.models import SessionNoticeModel
 from baton_server.shared.persistence.pages import bound, page_of, position, sort
-from baton_server.shared.persistence.positions import AsOfReader, Moment
+from baton_server.shared.persistence.positions import AsOfReader, Moment, page_as_of
 from baton_server.shared.persistence.records import required_text_id, text_fields, text_id, write_versioned
 
 LIVE = (SessionState.ACTIVE.value, SessionState.IDLE.value, SessionState.STALE.value)
@@ -822,7 +831,51 @@ def _step_values(run: ProgressRun, step: Step) -> dict[str, Any]:
         "closed_at": step.closed_at,
         "active_minutes": _minutes(step.active_minutes),
         "version": step.version,
+        "definition_key": step.definition_key,
+        "instance": step.instance,
+        "performer": step.performer.body() if step.performer is not None else None,
+        "optional": step.optional,
+        "outcome": step.outcome,
+        "session_id": step.session_id,
     }
+
+
+def _performer(body: dict[str, Any] | None) -> Performer | None:
+    """``run_steps.performer``: ``{"role": …}`` or ``{"capability": …}``, null for a step without a playbook."""
+    if body is None:
+        return None
+    return Performer(role=body.get("role"), capability=body.get("capability"))
+
+
+INPUT_TEXT = "text_id"
+"""A free-text input (``text``, ``long_text``, ``uri``) is kept by the id of its stored text; any other by its value."""
+
+
+def _inputs_json(run: ProgressRun) -> dict[str, dict[str, Any]]:
+    """``progress_runs.inputs``: ``{name: {"kind": k, "text_id": id}}`` for free text, ``{name: {"kind": k, "value":
+    v}}`` for an id, a date or a number; never the text itself (data-model.md)."""
+    kept: dict[str, dict[str, Any]] = {}
+    for value in run.inputs:
+        if value.text is not None:
+            kept[value.name] = {"kind": value.kind, INPUT_TEXT: str(text_id(value.text, "progress_runs.inputs"))}
+        else:
+            kept[value.name] = {"kind": value.kind, "value": value.value}
+    return kept
+
+
+def _input_text_ids(inputs: dict[str, dict[str, Any]] | None) -> list[uuid.UUID]:
+    return [uuid.UUID(entry[INPUT_TEXT]) for entry in (inputs or {}).values() if entry.get(INPUT_TEXT)]
+
+
+def _inputs(inputs: dict[str, dict[str, Any]] | None, texts: dict[uuid.UUID, TextField]) -> tuple[RunInput, ...]:
+    """The run's inputs by name: a JSON object keeps no key order, so the playbook's order is not kept."""
+    found: list[RunInput] = []
+    for name, entry in sorted((inputs or {}).items()):
+        if entry.get(INPUT_TEXT):
+            found.append(RunInput(name, entry["kind"], text=texts[uuid.UUID(entry[INPUT_TEXT])]))
+        else:
+            found.append(RunInput(name, entry["kind"], value=entry.get("value")))
+    return tuple(found)
 
 
 CONSULTED, INFORMED = "consulted", "informed"
@@ -959,6 +1012,7 @@ def _run_values(run: ProgressRun) -> dict[str, Any]:
         "item_id": run.item_id,
         "playbook_ref": run.playbook_ref,
         "playbook_digest": _playbook_digest(run),
+        "inputs": _inputs_json(run),
     }
 
 
@@ -976,11 +1030,16 @@ def _playbook_digest(run: ProgressRun) -> Any:
 
 @repository
 class SqlRuns(
-    Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]], RunRepository, RunningSteps, PlanRuns, ItemRuns
+    Repository[ProgressRunModel, tuple[uuid.UUID, uuid.UUID]],
+    RunRepository,
+    RunningSteps,
+    PlanRuns,
+    ItemRuns,
+    SessionStepRuns,
 ):
     """Progress runs with their steps and step dependencies; a run and its steps are written together. Also
-    ``RunningSteps`` (the team view's running steps), ``PlanRuns`` (a plan's runs) and ``ItemRuns`` (the latest run
-    of each card of a board page)."""
+    ``RunningSteps`` (the team view's running steps), ``PlanRuns`` (a plan's runs), ``ItemRuns`` (the latest run
+    of each card of a board page) and ``SessionStepRuns`` (the runs whose running steps a session runs)."""
 
     async def _runs(
         self, org_id: uuid.UUID, models: Sequence[ProgressRunModel], moment: Moment | None = None
@@ -1066,7 +1125,8 @@ class SqlRuns(
                 uuid.UUID(step.evidence["text_id"])
                 for step in steps
                 if step.evidence is not None and step.evidence.get("text_id")
-            ],
+            ]
+            + [text for model in models for text in _input_text_ids(model.inputs)],
         )
         roles = await _step_roles(session, org_id, step_ids, moment)
         numbers = {step.id: step.number for step in steps}
@@ -1105,6 +1165,12 @@ class SqlRuns(
                     closed_at=step.closed_at,
                     active_minutes=float(step.active_minutes) if step.active_minutes is not None else None,
                     version=step.version,
+                    definition_key=step.definition_key,
+                    instance=step.instance,
+                    performer=_performer(step.performer),
+                    optional=step.optional,
+                    outcome=step.outcome,
+                    session_id=step.session_id,
                 )
             )
         return [
@@ -1129,6 +1195,8 @@ class SqlRuns(
                 plan_id=model.plan_id,
                 item_id=model.item_id,
                 playbook_ref=model.playbook_ref,
+                playbook_digest=model.playbook_digest.hex() if model.playbook_digest is not None else None,
+                inputs=_inputs(model.inputs, texts),
             )
             for model in models
         ]
@@ -1207,6 +1275,24 @@ class SqlRuns(
                 select(ProgressRunModel)
                 .where(ProgressRunModel.org_id == org_id, ProgressRunModel.plan_id == plan_id)
                 .order_by(ProgressRunModel.started_at, ProgressRunModel.id)
+            )
+        )
+        return await self._runs(org_id, models)
+
+    async def running_of_session(self, org_id: uuid.UUID, session_id: uuid.UUID) -> list[ProgressRun]:
+        """The runs with a running step whose session is ``session_id``, with their steps, by id: what the session's
+        end stops (ADR 0037). The steps are found on ``run_steps_session_ix``, whose predicate the literal state
+        matches in a generic plan too."""
+        running = select(RunStepModel.run_id).where(
+            RunStepModel.org_id == org_id,
+            RunStepModel.session_id == session_id,
+            RunStepModel.state == literal_column(f"'{StepState.RUNNING.value}'"),
+        )
+        models = list(
+            await self._require_session().scalars(
+                select(ProgressRunModel)
+                .where(ProgressRunModel.org_id == org_id, ProgressRunModel.id.in_(running))
+                .order_by(ProgressRunModel.id)
             )
         )
         return await self._runs(org_id, models)
@@ -1646,6 +1732,110 @@ class SqlRunMessages(Repository[RunMessageModel, tuple[uuid.UUID, uuid.UUID]], M
         window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
         messages = {message.id: message for message in await self._messages(org_id, window.items)}
         return page_of(window, lambda model: messages[model.id], sort_property="created_at")
+
+
+def _checkpoint_values(checkpoint: StepCheckpoint) -> dict[str, Any]:
+    return {
+        "org_id": checkpoint.org_id,
+        "id": checkpoint.id,
+        "run_id": checkpoint.run_id,
+        "step_id": checkpoint.step_id,
+        "cause": checkpoint.cause.value,
+        "note_text_id": text_id(checkpoint.note, "run_step_checkpoints.note_text_id"),
+        "result_ids": list(checkpoint.result_ids),
+        "claim_ids": list(checkpoint.claim_ids),
+        "session_id": checkpoint.session_id,
+        "recorded_at": checkpoint.recorded_at,
+    }
+
+
+@repository
+class SqlCheckpoints(Repository[RunStepCheckpointModel, tuple[uuid.UUID, uuid.UUID]], CheckpointRepository):
+    """The checkpoints of run steps (``run_step_checkpoints``, ADR 0037): insert-only and kept with their runs, so a
+    read as of a moment reads the rows whose insert its journal position covers. Every read of a step's checkpoints
+    is on ``run_step_checkpoints_step_ix`` (org, step, ``recorded_at`` descending, id); an activity's checkpoints
+    are not this port's."""
+
+    async def _checkpoints(self, org_id: uuid.UUID, models: Sequence[RunStepCheckpointModel]) -> list[StepCheckpoint]:
+        texts = await text_fields(self._require_session(), org_id, [model.note_text_id for model in models])
+        found: list[StepCheckpoint] = []
+        for model in models:
+            if model.run_id is None or model.step_id is None:
+                raise RuntimeError("a step's checkpoint names its run and step (run_step_checkpoints' checks)")
+            found.append(
+                StepCheckpoint(
+                    org_id=model.org_id,
+                    id=model.id,
+                    run_id=model.run_id,
+                    step_id=model.step_id,
+                    cause=CheckpointCause(model.cause),
+                    recorded_at=model.recorded_at,
+                    note=texts[model.note_text_id] if model.note_text_id is not None else None,
+                    result_ids=tuple(model.result_ids),
+                    claim_ids=tuple(model.claim_ids),
+                    session_id=model.session_id,
+                )
+            )
+        return found
+
+    async def add(self, checkpoint: StepCheckpoint) -> None:
+        await self._require_session().execute(insert(RunStepCheckpointModel).values(_checkpoint_values(checkpoint)))
+
+    async def latest_of_steps(
+        self, org_id: uuid.UUID, step_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, StepCheckpoint]:
+        """Each step's newest checkpoint (``recorded_at``, then the greater id), steps without one absent: one
+        index probe per step (a lateral ``LIMIT 1``), however many checkpoints a step has."""
+        if not step_ids:
+            return {}
+        wanted = (
+            func.unnest(literal(list(dict.fromkeys(step_ids)), ARRAY(Uuid())))
+            .table_valued("step_id")
+            .render_derived(name="wanted")
+        )
+        newest = (
+            select(RunStepCheckpointModel)
+            .where(RunStepCheckpointModel.org_id == org_id, RunStepCheckpointModel.step_id == wanted.c.step_id)
+            .order_by(RunStepCheckpointModel.recorded_at.desc(), RunStepCheckpointModel.id.desc())
+            .limit(1)
+            .lateral("newest")
+        )
+        row = aliased(RunStepCheckpointModel, newest)
+        models = list(await self._require_session().scalars(select(row).select_from(wanted).join(newest, true())))
+        return {checkpoint.step_id: checkpoint for checkpoint in await self._checkpoints(org_id, models)}
+
+    async def of_step(
+        self, org_id: uuid.UUID, step_id: uuid.UUID, page: PageRequest, *, moment: Moment | None = None
+    ) -> Page[StepCheckpoint]:
+        """Newest first by ``(recorded_at, id)``, the id ascending (``listStepCheckpoints``' ``x-baton-sort``); as of
+        ``moment``, the checkpoints whose insert its journal position covers (a filter by ``recorded_at`` alone would
+        take one a unit recorded before the position and committed after it). A past page's cursor has the form a
+        current page's has."""
+        session = self._require_session()
+        if moment is not None:
+            past = await page_as_of(
+                session,
+                RunStepCheckpointModel,
+                moment,
+                lambda t: and_(t.c.org_id == org_id, t.c.step_id == step_id),
+                page,
+                org_id=org_id,
+                sort_property="recorded_at",
+                item=lambda model: model,
+                descending=True,
+            )
+            then = {checkpoint.id: checkpoint for checkpoint in await self._checkpoints(org_id, list(past.items))}
+            return Page([then[model.id] for model in past.items], past.next_cursor)
+        order = sort("recorded_at")
+        after = position(page, RunStepCheckpointModel, org_id=org_id, sort_property="recorded_at")
+
+        def apply(root: Any, statement: Select[Any]) -> Select[Any]:
+            return statement.where(root.org_id == org_id, root.step_id == step_id)
+
+        spec: Specification[RunStepCheckpointModel] = Specification(apply)
+        window = await self.scroll(order, after, size=page.limit, spec=bound(spec, after, order))
+        found = {checkpoint.id: checkpoint for checkpoint in await self._checkpoints(org_id, window.items)}
+        return page_of(window, lambda model: found[model.id], sort_property="recorded_at")
 
 
 @repository
