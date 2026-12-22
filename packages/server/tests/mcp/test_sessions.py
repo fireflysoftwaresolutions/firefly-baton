@@ -47,7 +47,15 @@ async def test_baton_session_opens_a_session_and_resume_returns_it(
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-@pytest.mark.parametrize(("client_name", "host"), [("claude-ai", "mcp:claude-ai"), ("codex-mcp-client", "mcp:codex")])
+@pytest.mark.parametrize(
+    ("client_name", "host"),
+    [
+        ("claude-ai", "mcp:claude-ai"),
+        ("codex-mcp-client", "mcp:codex"),
+        ("Claude Code", "mcp:claude-code"),
+        ("my-claude-bot", "mcp:other"),
+    ],
+)
 async def test_a_session_names_the_host_the_client_introduced_itself_as(
     version: str,
     client_name: str,

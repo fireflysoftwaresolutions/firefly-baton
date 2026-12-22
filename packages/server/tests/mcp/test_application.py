@@ -56,8 +56,6 @@ async def test_the_server_keeps_protocol_sessions_in_the_sql_store(
 WAITING_FOR_HANDLERS = {
     "baton_playbook_start": "startPlaybookRun",
     "baton_assignments": "listAssignments",
-    "baton_team_view": "reportTeam",
-    "baton_project_overview": "reportProjectOverview",
 }
 
 

@@ -43,9 +43,21 @@ from baton_server.shared.web.commands import Answer
 from baton_server.shared.web.representation import typeid
 
 SESSION_TOKEN_FIELD = "session_token"  # noqa: S105 - the name of the field that holds a secret
-# What the hosts of mcp-auth.md call themselves; any other client is "other" (agent mcp:<host>, R38.6).
-HOSTS = (("claude-code", "claude-code"), ("codex", "codex"), ("chatgpt", "chatgpt"), ("openai", "chatgpt"),
-         ("vscode", "vscode"), ("visual studio code", "vscode"), ("claude", "claude-ai"))  # fmt: skip
+# The chat hosts by the exact names their clients send (clientInfo.name, case and outer spaces aside): claude.ai and
+# Claude Desktop through the Claude connector, ChatGPT through its app. A chat host's session is one fact the
+# person-only writes rely on (tools/chat.py), so a name is never matched by a part of it (C-AI-10).
+CHAT_CLIENTS = {
+    "claude-ai": "claude-ai",
+    "claude.ai": "claude-ai",
+    "claude": "claude-ai",
+    "claude desktop": "claude-ai",
+    "chatgpt": "chatgpt",
+    "openai-mcp": "chatgpt",
+    "openai": "chatgpt",
+}
+# The coding hosts of mcp-auth.md, by a part of their clients' names; any other client is "other" (R38.6).
+CODING_CLIENTS = (("claude-code", "claude-code"), ("claude code", "claude-code"), ("codex", "codex"),
+                  ("vscode", "vscode"), ("visual studio code", "vscode"))  # fmt: skip
 # The briefing line of contracts/mcp.md "Briefing for hosts without hooks", word for word.
 HOOKLESS = (
     "Changes are not checked automatically in this host: before you change shared work (a document, a sheet, a dataset "
@@ -56,7 +68,10 @@ HOOKLESS = (
 def host_of(client: str | None) -> str:
     """The ``<host>`` of the agent ``mcp:<host>`` for the client's name."""
     known = (client or "").strip().lower()
-    return next((host for needle, host in HOSTS if needle in known), "other")
+    chat = CHAT_CLIENTS.get(known)
+    if chat is not None:
+        return chat
+    return next((host for needle, host in CODING_CLIENTS if needle in known), "other")
 
 
 def opened_text(opened: Mapping[str, Any], hook_text: str | None) -> str:
