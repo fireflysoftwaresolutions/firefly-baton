@@ -192,7 +192,7 @@ async def test_milestones_read_as_of_a_position_in_the_lists_order_with_the_next
     assert isinstance(context.get_bean(MilestoneHistory), SqlMilestones)
     made = [
         milestone(organization, 1, "Someday", None),
-        milestone(organization, 2, "Launch", dt.date(2027, 3, 1)),
+        milestone(organization, 2, "Analysis", dt.date(2027, 3, 1)),  # by name it would come first
         milestone(organization, 3, "Beta", dt.date(2027, 2, 1)),
     ]
 
@@ -205,7 +205,9 @@ async def test_milestones_read_as_of_a_position_in_the_lists_order_with_the_next
     beta = made[2]
     beta.state, beta.closed_at, beta.version = MilestoneState.DONE, T0, 2  # Beta is done afterwards
     await in_unit(settings(organization), lambda: milestones.save(beta, based_on=1))
-    await in_unit(settings(organization), lambda: milestones.add(milestone(organization, 4, "Alpha", dt.date(2027, 1, 1))))
+    await in_unit(
+        settings(organization), lambda: milestones.add(milestone(organization, 4, "Alpha", dt.date(2027, 1, 1)))
+    )
     project = organization.project_id
 
     async def read(moment: Any) -> tuple[Any, ...]:
@@ -218,7 +220,7 @@ async def test_milestones_read_as_of_a_position_in_the_lists_order_with_the_next
     past, page, following = await as_of(organization, then, read)
     assert past is not None
     assert (past.state, past.version) == (MilestoneState.OPEN, 1)
-    assert [record.name for record in page.items] == ["Beta", "Launch"]  # by due date, as the current list
+    assert [record.name for record in page.items] == ["Beta", "Analysis"]  # by due date, as the current list
     assert {key: record.name for key, record in following.items()} == {project: "Beta"}
     rest = await as_of(
         organization,
@@ -229,5 +231,5 @@ async def test_milestones_read_as_of_a_position_in_the_lists_order_with_the_next
     )
     assert ([record.name for record in rest.items], rest.next_cursor) == (["Someday"], None)
     _, now, next_now = await as_of(organization, await position_now(baton, organization), read)
-    assert [record.name for record in now.items] == ["Alpha", "Launch"]
+    assert [record.name for record in now.items] == ["Alpha", "Analysis"]
     assert {key: record.name for key, record in next_now.items()} == {project: "Alpha"}

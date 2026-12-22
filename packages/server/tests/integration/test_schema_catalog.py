@@ -405,6 +405,15 @@ async def test_roles_never_bypass_row_level_security(baton: Any) -> None:
         )
 
 
+async def test_the_runtime_role_plans_without_jit(baton: Any) -> None:
+    async with baton.connect() as connection:
+        config = await connection.fetchval("SELECT rolconfig FROM pg_roles WHERE rolname = 'baton_app'")
+    async with baton.connect("baton_app") as connection:
+        jit = await connection.fetchval("SELECT current_setting('jit')")
+    assert "jit=off" in config
+    assert jit == "off"
+
+
 async def test_installation_is_repeatable_on_another_database_of_the_cluster(cluster: Any) -> None:
     name = f"baton_install_{secrets.token_hex(4)}"
     admin = await asyncpg.connect(cluster.dsn("postgres"))

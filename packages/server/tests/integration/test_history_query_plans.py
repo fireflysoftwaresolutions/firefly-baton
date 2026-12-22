@@ -18,7 +18,6 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
-import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -38,7 +37,8 @@ from baton_server.portfolio.adapters.persistence.portfolio import SqlProjects
 from baton_server.portfolio.domain.milestones import MilestoneState
 from baton_server.shared.kernel.pagination import PageRequest
 from baton_server.shared.kernel.transactions import TransactionSettings
-from baton_server.shared.persistence.positions import Resolved
+from baton_server.shared.persistence.positions import Resolved, without_jit
+from baton_server.shared.persistence.statements import unit_session
 from baton_server.work.adapters.persistence.board import SqlBoardLimits
 from baton_server.work.adapters.persistence.work import SqlWorkHistory
 from baton_server.work.application.ports import BoardScopeKind, ItemQuery, ItemSort
@@ -60,10 +60,12 @@ DECLARE
 BEGIN
   INSERT INTO baton.work_item_dependencies (org_id, blocker_id, blocked_id)
   SELECT o, items[g], items[g + 1] FROM generate_series(1, 20000) g;   -- a chain: acyclic
-  INSERT INTO baton.requests (org_id, id, kind, project_id, subject_ref, from_member_id, to_member_id, text_id, due_at, state)
+  INSERT INTO baton.requests (org_id, id, kind, project_id, subject_ref, from_member_id, from_trust, to_member_id, text_id,
+                              due_at, state)
   SELECT o, gen_random_uuid(), 'question', projects[1 + g % 60],
          CASE WHEN g % 4 = 0 THEN 'item:T-' || lpad((g % 5000)::text, 12, '0') END,
-         people[1 + g % 200], people[1 + (g * 7) % 200], '00000000-0000-4000-8000-0000000000aa', now() + interval '1 day',
+         people[1 + g % 200], 'console', people[1 + (g * 7) % 200], '00000000-0000-4000-8000-0000000000aa',
+         now() + interval '1 day',
          CASE WHEN g % 3 = 0 THEN 'answered' ELSE 'open' END
     FROM generate_series(1, 20000) g;
   INSERT INTO baton.decisions (org_id, id, run_id, project_id, question_text_id, options, recommended, mode, approves_step_ids)
@@ -86,6 +88,14 @@ END $more$;
 """
 
 HISTORY = r"""
+-- Each plan's first revision, written three days ago (insert-only rows keep the version their insert began).
+SET session_replication_role = replica;
+INSERT INTO baton.plan_revisions (org_id, plan_id, version, body_text_id, body_sha256, body_changed, reason_text_id,
+                                  sys_from_txn, sys_from_at)
+SELECT p.org_id, p.id, 1, '00000000-0000-4000-8000-0000000000aa', p.body_sha256, true,
+       '00000000-0000-4000-8000-0000000000aa', gen_random_uuid(), now() - interval '3 days'
+  FROM baton.plans p;
+RESET session_replication_role;
 -- Ended versions of every row, as the history triggers write them: version k of n began 2 (n - k + 1) hours ago and
 -- ended 2 (n - k) hours ago, so the latest ended now and was the one valid an hour ago.
 DO $history$
@@ -123,6 +133,8 @@ class Hot:
     name: str
     read: Read
     limit_ms: float = 50.0
+    uses: frozenset[str] = frozenset()
+    """Indexes (or the part of the name each partition's index carries) the read's statements must use, each one."""
 
 
 def visible(values: dict[str, Any], **filters: Any) -> ItemQuery:
@@ -133,6 +145,7 @@ HOT = [
     Hot(
         "items as of: a project's page in priority order",
         lambda v, m: work.items(v["org"], visible(v, project_id=v["project"]), PageRequest(limit=50), moment=m),
+        uses=frozenset({"work_items_project_ix", "org_id_project_id_sys_to_at"}),
     ),
     Hot(
         "items as of: a project's blocked items",
@@ -140,10 +153,21 @@ HOT = [
             v["org"], visible(v, project_id=v["project"], blocked=True), PageRequest(limit=50), moment=m
         ),
         limit_ms=400,
+        uses=frozenset({"work_item_dependencies_history_blocked_id_ix", "work_item_dependencies_blocked_ix"}),
+    ),
+    Hot(
+        # 180,000 candidate rows: planned as hashed subqueries, the blockers filter would read the dependency
+        # tables whole; probed per row, it reads the dependencies of each candidate only.
+        "items as of: the blocked items of every visible project",
+        lambda v, m: work.items(v["org"], visible(v, blocked=True), PageRequest(limit=50), moment=m),
+        limit_ms=1000,
+        uses=frozenset({"work_item_dependencies_history_blocked_id_ix", "work_item_dependencies_blocked_ix"}),
     ),
     Hot(
         "items as of: a plan's items by update",
-        lambda v, m: work.items(v["org"], visible(v, plan_id=v["plan"], sort=ItemSort.UPDATED), PageRequest(limit=50), moment=m),
+        lambda v, m: work.items(
+            v["org"], visible(v, plan_id=v["plan"], sort=ItemSort.UPDATED), PageRequest(limit=50), moment=m
+        ),
     ),
     Hot("items as of: 50 items by id", lambda v, m: work.many(v["org"], v["items"], moment=m)),
     Hot(
@@ -168,7 +192,11 @@ HOT = [
         limit_ms=400,
     ),
     Hot("a plan as of, by id", lambda v, m: work.plan(v["org"], v["plan"], moment=m)),
-    Hot("a plan as of, by human id", lambda v, m: work.plan_by_human_id(v["org"], v["plan_human_id"], moment=m)),
+    Hot(
+        "a plan as of, by human id",
+        lambda v, m: work.plan_by_human_id(v["org"], v["plan_human_id"], moment=m),
+        uses=frozenset({"plans_history_human_id_ix", "plans_human_uq"}),
+    ),
     Hot(
         "board limits as of",
         lambda v, m: work.board_limits(v["org"], BoardScopeKind.PROJECT, v["project"], moment=m),
@@ -178,6 +206,7 @@ HOT = [
         lambda v, m: work.milestone_counts(
             v["org"], v["milestones"], today=dt.date(2026, 12, 22), visible_projects=v["visible"], moment=m
         ),
+        uses=frozenset({"work_items_history_milestone_id_ix", "work_items_milestone_ix"}),
     ),
     Hot("a project as of", lambda v, m: projects.get(v["org"], v["project"], moment=m)),
     Hot("a milestone as of", lambda v, m: milestones.get(v["org"], v["milestones"][0], moment=m)),
@@ -185,12 +214,15 @@ HOT = [
         "a project's milestones as of",
         lambda v, m: milestones.list(v["org"], v["project"], MilestoneState.OPEN, PageRequest(limit=50), moment=m),
     ),
-    Hot("next open milestones of 60 projects as of", lambda v, m: milestones.next_open(v["org"], v["visible"], moment=m)),
+    Hot(
+        "next open milestones of 60 projects as of", lambda v, m: milestones.next_open(v["org"], v["visible"], moment=m)
+    ),
     Hot(
         "requests as of: a person's sent",
         lambda v, m: requests.list(
             v["org"], RequestQuery(v["member"], Direction.SENT), PageRequest(limit=50), moment=m
         ),
+        uses=frozenset({"requests_history_from_member_id_ix", "requests_from_ix"}),
     ),
     Hot(
         "requests as of: a person's and their teams' received",
@@ -200,13 +232,35 @@ HOT = [
             PageRequest(limit=50),
             moment=m,
         ),
+        uses=frozenset({"requests_history_addressee_id_ix", "requests_addressee_ix"}),
     ),
-    Hot("requests as of: open about a subject", lambda v, m: requests.open_about(v["org"], v["subject"], moment=m)),
-    Hot("a plan's runs as of", lambda v, m: runs.runs_of_plan(v["org"], v["run_plan"], moment=m), limit_ms=100),
-    Hot("open take requests of a person, every project", lambda v, m: requests.open_takes_by(v["org"], v["member"], None)),
+    Hot(
+        "requests as of: open about a subject",
+        lambda v, m: requests.open_about(v["org"], v["subject"], moment=m),
+        uses=frozenset({"requests_history_subject_ref_ix", "requests_open_subject_ix"}),
+    ),
+    Hot(
+        "a plan's runs as of",
+        lambda v, m: runs.runs_of_plan(v["org"], v["run_plan"], moment=m),
+        uses=frozenset(
+            {
+                "progress_runs_history_plan_id_ix",
+                "progress_runs_plan_ix",
+                "decisions_history_run_id_ix",
+                "approvals_history_target_id_ix",
+                "org_id_run_id_sys_to_at",
+            }
+        ),
+    ),
+    Hot(
+        "open take requests of a person, every project",
+        lambda v, m: requests.open_takes_by(v["org"], v["member"], None),
+        uses=frozenset({"requests_take_"}),  # either partial take index: the seed has no take requests
+    ),
     Hot(
         "open take requests of a person in 60 projects",
         lambda v, m: requests.open_takes_by(v["org"], v["member"], v["visible"]),
+        uses=frozenset({"requests_take_requester_ix"}),
     ),
     Hot(
         "results of 50 items (a board page's marks)",
@@ -215,6 +269,7 @@ HOT = [
             ResultQuery(frozenset(v["visible"]), projectless=False, item_ids=frozenset(v["items"])),
             PageRequest(limit=100),
         ),
+        uses=frozenset({"results_item_ix"}),
     ),
 ]
 
@@ -233,7 +288,9 @@ def seeded(database_factory: Callable[..., BatonDatabase]) -> tuple[BatonDatabas
             await connection.execute("VACUUM ANALYZE", timeout=600)
             values = {
                 "org": org.id,
-                "visible": [r["id"] for r in await connection.fetch("SELECT id FROM baton.projects WHERE org_id = $1", org.id)],
+                "visible": [
+                    r["id"] for r in await connection.fetch("SELECT id FROM baton.projects WHERE org_id = $1", org.id)
+                ],
                 "since": dt.datetime.now(dt.UTC) - dt.timedelta(days=14),
                 "project": await connection.fetchval(
                     "SELECT project_id FROM baton.work_items WHERE org_id = $1 GROUP BY project_id ORDER BY count(*) DESC LIMIT 1",
@@ -278,6 +335,8 @@ def seeded(database_factory: Callable[..., BatonDatabase]) -> tuple[BatonDatabas
                 "SELECT max(position) FROM baton.journal_transactions WHERE org_id = $1", org.id
             )
             hour_ago = await connection.fetchval("SELECT now() - interval '1 hour'")
+            assert head is not None
+            assert hour_ago is not None
             values["moment"] = Resolved(int(head), hour_ago, int(head))
             large = {
                 row["relname"]
@@ -297,8 +356,16 @@ def seeded(database_factory: Callable[..., BatonDatabase]) -> tuple[BatonDatabas
 async def adapters(seeded: Any) -> AsyncIterator[None]:
     database, _, _ = seeded
     async with slice_of(
-        database, SqlWorkHistory, SqlBoardLimits, SqlRuns, SqlRequests, SqlMilestones, SqlProjects, SqlResults,
-        TextRepository, pool_size=2,
+        database,
+        SqlWorkHistory,
+        SqlBoardLimits,
+        SqlRuns,
+        SqlRequests,
+        SqlMilestones,
+        SqlProjects,
+        SqlResults,
+        TextRepository,
+        pool_size=2,
     ):
         yield
 
@@ -331,8 +398,14 @@ async def test_a_read_scans_no_large_table_in_any_statement_it_sends(
 ) -> None:
     database, values, large = seeded
     settings = TransactionSettings(values["org"], None, "plans")
+
+    async def read() -> Any:
+        async with unit_session() as session:
+            await without_jit(session)  # as resolve() does for every as_of read
+        return await hot.read(values, values["moment"])
+
     with captured() as sent:
-        await in_unit(settings, lambda: hot.read(values, values["moment"]), snapshot=True)
+        await in_unit(settings, read, snapshot=True)
     statements = [(sql, arguments) for sql, arguments in sent if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
     assert statements, "the read sent no statement"
     report: list[str] = []
@@ -342,17 +415,25 @@ async def test_a_read_scans_no_large_table_in_any_statement_it_sends(
         await connection.execute("SELECT set_config('baton.org_id', $1, true)", str(values["org"]))
         for sql, arguments in statements:
             await connection.fetch(sql, *arguments)  # warm the cache once: the bound is for a working set in memory
-            document = json.loads(await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *arguments))
+            document = json.loads(
+                await connection.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *arguments)
+            )
             plan = document[0]
             nodes = walk(plan["Plan"])
             scanned = {
-                node.get("Relation Name", "") for node in nodes if node["Node Type"] in {"Seq Scan", "Parallel Seq Scan"}
+                node.get("Relation Name", "")
+                for node in nodes
+                if node["Node Type"] in {"Seq Scan", "Parallel Seq Scan"}
             }
             indexes = sorted({node["Index Name"] for node in nodes if node.get("Index Name")})
             report.append(f"{plan['Execution Time']:.2f} ms {', '.join(indexes) or 'no index'}")
             described = [
-                f"{node['Node Type']} {node.get('Index Name') or node.get('Relation Name') or ''}".strip() for node in nodes
+                f"{node['Node Type']} {node.get('Index Name') or node.get('Relation Name') or ''}".strip()
+                for node in nodes
             ]
             assert not scanned & large, (sql[:300], described)
             assert plan["Execution Time"] < hot.limit_ms, (plan["Execution Time"], sql[:300], described)
     record_property("statements", " | ".join(report))  # the junit report carries the numbers
+    used = {name for line in report for name in line.split(" ms ", 1)[1].split(", ")}
+    missing = {wanted for wanted in hot.uses if not any(wanted in name for name in used)}
+    assert not missing, (missing, report)

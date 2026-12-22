@@ -24,7 +24,8 @@ EMAIL = LATER.plain_columns(
         Column(
             "email",
             "text",
-            "CONSTRAINT console_pending_sign_ins_email_ck CHECK (email IS NULL OR char_length(email) BETWEEN 3 AND 320)",
+            "CONSTRAINT console_pending_sign_ins_email_ck "
+            "CHECK (email IS NULL OR char_length(email) BETWEEN 3 AND 320)",
         )
     ],
 )

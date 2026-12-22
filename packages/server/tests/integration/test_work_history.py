@@ -115,7 +115,9 @@ async def test_items_read_as_they_stood_with_their_labels_and_roles_then(
     baton: Any, work: Any, organization: Any
 ) -> None:
     survey = Label(uuid.uuid4(), organization.id, "survey", None, T0)
-    first = item_of(organization, 1, labels=frozenset({survey.id}), consulted=frozenset({Holder.team(organization.team_id)}))
+    first = item_of(
+        organization, 1, labels=frozenset({survey.id}), consulted=frozenset({Holder.team(organization.team_id)})
+    )
 
     async def add() -> None:
         await labels.add(survey)
@@ -135,14 +137,18 @@ async def test_items_read_as_they_stood_with_their_labels_and_roles_then(
     later = item_of(organization, 2)
     await run(organization, lambda: items.add(later))
 
-    found = await as_of(organization, then, lambda moment: history.many(organization.id, [first.id, later.id], moment=moment))
+    found = await as_of(
+        organization, then, lambda moment: history.many(organization.id, [first.id, later.id], moment=moment)
+    )
     assert list(found) == [first.id]  # the second did not exist then
     past = found[first.id]
     assert (past.title, past.state, past.version) == ("Interview 1", ItemState.READY, 1)
     assert past.labels == frozenset({survey.id})
     assert past.consulted == frozenset({Holder.team(organization.team_id)})
     now = await as_of(
-        organization, await position_now(baton, organization), lambda m: history.many(organization.id, [first.id], moment=m)
+        organization,
+        await position_now(baton, organization),
+        lambda m: history.many(organization.id, [first.id], moment=m),
     )
     assert (now[first.id].state, now[first.id].labels) == (ItemState.DONE, frozenset())
 
@@ -176,8 +182,11 @@ async def test_the_item_list_filters_and_sorts_at_the_moment_and_pages_with_its_
         await run(organization, lambda item=item: items.save(item, based_on=1))
     visible = frozenset({organization.project_id})
 
-    async def listed(query: ItemQuery, page: PageRequest = PageRequest(limit=10)) -> tuple[list[int], str | None]:
-        found = await as_of(organization, then, lambda moment: history.items(organization.id, query, page, moment=moment))
+    async def listed(query: ItemQuery, page: PageRequest | None = None) -> tuple[list[int], str | None]:
+        page = page or PageRequest(limit=10)
+        found = await as_of(
+            organization, then, lambda moment: history.items(organization.id, query, page, moment=moment)
+        )
         return [item.id.int & 0xFF for item in found.items], found.next_cursor
 
     assert (await listed(ItemQuery(visible)))[0] == [2, 3, 1]  # priority high first, as they were
@@ -289,6 +298,7 @@ async def test_a_plan_reads_as_it_stood_with_the_body_of_its_version_then(
     by_id, by_human_id = await as_of(organization, then, read)
     assert by_id is not None
     assert (by_id.title, by_id.version, by_id.body.text) == ("Grid study", 1, "# Grid study")
+    assert by_id.last_revised_by_member_id == organization.member_id  # the second revision had no member
     assert by_human_id == by_id
     before = await as_of(organization, then - 1, read)
     assert before == (None, None)  # the plan did not exist one position earlier

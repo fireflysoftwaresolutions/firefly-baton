@@ -354,6 +354,23 @@ class SqlTeams(Repository[TeamModel, tuple[uuid.UUID, uuid.UUID]], TeamRepositor
         )
         return _mapper.project(row, Team) if row is not None else None
 
+    async def members_of_teams(
+        self, org_id: uuid.UUID, team_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[TeamMembership]]:
+        """Each team's memberships by member id, in one read on the primary key; unknown teams and teams without
+        members are absent."""
+        wanted = sorted(set(team_ids))
+        if not wanted:
+            return {}
+        found: dict[uuid.UUID, list[TeamMembership]] = {}
+        for row in await self._require_session().scalars(
+            select(TeamMemberModel)
+            .where(TeamMemberModel.org_id == org_id, TeamMemberModel.team_id.in_(wanted))
+            .order_by(TeamMemberModel.team_id, TeamMemberModel.member_id)
+        ):
+            found.setdefault(row.team_id, []).append(_membership(row))
+        return found
+
     async def memberships_of(self, org_id: uuid.UUID, member_id: uuid.UUID) -> Sequence[TeamMembership]:
         rows = await self._require_session().scalars(
             select(TeamMemberModel)

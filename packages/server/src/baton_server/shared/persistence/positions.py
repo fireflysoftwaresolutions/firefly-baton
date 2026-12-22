@@ -11,7 +11,8 @@ An ``as_of`` read runs in one ``REPEATABLE READ READ ONLY`` unit. :func:`resolve
 refuses a moment past the head or before the oldest kept position. :class:`AsOfReader` reads a tracked table as of
 ``P``: its current rows whose version began at or before ``P``, and its history rows whose version began at or
 before ``P`` and ended after it. The times prefilter on btree indexes; only rows whose times fall inside the
-30-second window around ``C`` (the longest a writing transaction may run) need their positions looked up.
+30-second window around ``C`` (the longest a writing transaction may run) need their positions looked up. The unit
+plans without JIT (:func:`without_jit`): these statements' estimates pass its threshold while they run in milliseconds.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from sqlalchemy import (
     column,
     false,
     literal,
+    literal_column,
     or_,
     select,
     table,
@@ -164,6 +166,9 @@ _OLDEST = text(
     "SELECT j.committed_at FROM baton.journal_transactions j WHERE j.org_id = :org_id AND j.position = :position"
 )
 _NOW = text("SELECT now()")
+_NO_JIT = text("SET LOCAL jit = off")
+_PROBE = literal_column("0")
+"""``OFFSET 0`` in an ``EXISTS``: PostgreSQL does not turn a subquery with an offset into a hashed one."""
 _COMMIT = text("SELECT baton.baton_commit_position()")
 _BEFORE_ANY = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 
@@ -261,6 +266,15 @@ async def extent(session: AsyncSession, org_id: uuid.UUID) -> Extent:
     return found
 
 
+async def without_jit(session: AsyncSession) -> None:
+    """Plan the rest of the unit without JIT compilation (``SET LOCAL jit = off``). An as_of statement unions a state
+    table with its history and looks positions up per row near the moment, inside correlated filters, so its cost
+    estimate passes ``jit_above_cost`` while it runs in milliseconds; compiling it took seconds (a project's blocked
+    items as of a moment, at the board data set with history: 7.0 s of JIT for 95 ms of execution, past the role's
+    5-second statement timeout). :func:`resolve` calls it for every as_of read."""
+    await session.execute(_NO_JIT)
+
+
 async def resolve(session: AsyncSession, org_id: uuid.UUID, as_of: int | dt.datetime) -> Resolved:
     """The position and commit time of ``as_of`` for the organization, in the open read-only snapshot.
 
@@ -271,6 +285,7 @@ async def resolve(session: AsyncSession, org_id: uuid.UUID, as_of: int | dt.date
     state = (await session.execute(_HEAD, {"org_id": org_id})).one()
     if state.isolation != "repeatable read" or state.read_only != "on":
         raise RuntimeError("an as_of read runs in one REPEATABLE READ READ ONLY unit")
+    await without_jit(session)
     current, oldest = int(state.head), state.oldest
     _publish(POSITION_ATTRIBUTE, current)
     if isinstance(as_of, bool) or not isinstance(as_of, int | dt.datetime):
@@ -441,13 +456,18 @@ class AsOfReader:
     ) -> ColumnElement[bool]:
         """Whether a row ``where`` names existed at ``moment``: ``EXISTS`` on the current rows ``OR EXISTS`` on the
         history rows, each correlated with the statement around it (a filter of another tracked table as of the same
-        moment). The tables take ``alias``, so a read may nest the table it filters (an item's blockers)."""
+        moment). The tables take ``alias``, so a read may nest the table it filters (an item's blockers).
+
+        Each ``EXISTS`` is probed per row of the statement around it, on the indexes its ``where`` names: ``OFFSET
+        0`` keeps PostgreSQL from planning it as a hashed scan of the whole table and its history instead, which it
+        chose when it estimated many outer rows, and whose cost grows with the history kept rather than with the
+        rows the read filters."""
         (current, live), past = _halves(model.__tablename__, self._columns(model), moment, where, alias=alias)
-        found = select(literal(1)).select_from(current).where(live).exists()
+        found = select(literal(1)).select_from(current).where(live).offset(_PROBE).exists()
         if past is None:
             return found
         history, valid = past
-        return or_(found, select(literal(1)).select_from(history).where(valid).exists())
+        return or_(found, select(literal(1)).select_from(history).where(valid).offset(_PROBE).exists())
 
     async def models[M: Base](
         self,

@@ -897,7 +897,10 @@ async def test_a_plans_runs_read_as_of_a_position_with_their_steps_roles_and_app
 
     await in_unit(settings(organization), change)
     past = await as_of(
-        baton, organization, lambda moment: runs.runs_of_plan(organization.id, plan_id, moment=moment), position=position
+        baton,
+        organization,
+        lambda moment: runs.runs_of_plan(organization.id, plan_id, moment=moment),
+        position=position,
     )
     now = await as_of(baton, organization, lambda moment: runs.runs_of_plan(organization.id, plan_id, moment=moment))
     current = await in_unit(settings(organization), lambda: runs.runs_of_plan(organization.id, plan_id))

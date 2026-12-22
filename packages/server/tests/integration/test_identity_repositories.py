@@ -54,6 +54,7 @@ from baton_server.identity.application.ports import (
     ServiceAccount,
     ServiceAccountRepository,
     SignInMembership,
+    Team,
     TeamMembership,
     TeamRepository,
     TokenRevocationNotifier,
@@ -568,7 +569,9 @@ async def test_a_console_session_resolves_from_its_cookie_and_ends_with_its_memb
     assert found.ended_at == T0
 
 
-async def test_a_sign_in_attempt_is_taken_once_with_its_organization_and_its_state_is_never_stored(baton: Any, identity: Any) -> None:
+async def test_a_sign_in_attempt_is_taken_once_with_its_organization_and_its_state_is_never_stored(
+    baton: Any, identity: Any
+) -> None:
     attempts = SqlLoginAttempts()
     state = secrets.token_urlsafe(16)
     nonce = secrets.token_urlsafe(24)
@@ -719,7 +722,10 @@ async def test_sign_in_memberships_are_the_organizations_where_the_identity_is_a
     unknown = await in_unit(resolver, lambda: store.memberships(issuer, "nobody"))
     names = {org.id: await _organization_name(baton, org.id) for org in (organization, other_organization)}
     expected = sorted(
-        (SignInMembership(org.id, org.slug, names[org.id], org.member_id) for org in (organization, other_organization)),
+        (
+            SignInMembership(org.id, org.slug, names[org.id], org.member_id)
+            for org in (organization, other_organization)
+        ),
         key=lambda one: (one.slug, str(one.org_id)),
     )
     assert list(found) == expected
@@ -755,6 +761,43 @@ async def test_the_agents_of_several_members_are_read_in_one_query_by_id(identit
     own = sorted(a.id for a in existing.items if a.member_id == organization.member_id)
     assert found == {organization.member_id: own, bea.id: [made[1].id, made[2].id]}  # Cai has none
     assert await in_unit(settings(organization), lambda: agents.ids_of_members(organization.id, [])) == {}
+
+
+async def test_the_memberships_of_several_teams_are_read_in_one_query_by_member(
+    identity: Any, organization: Any
+) -> None:
+    teams, members = SqlTeams(), SqlMembers()
+    people = [
+        Member(
+            organization.id,
+            uuid.UUID(int=number, version=4),
+            MemberKind.PERSON,
+            MemberStatus.ACTIVE,
+            OrgRole.MEMBER,
+            name,
+            T0,
+        )
+        for number, name in ((2, "Bea"), (1, "Cai"))
+    ]
+    empty = Team(organization.id, uuid.uuid4(), "Desk research", T0)
+
+    async def add() -> None:
+        await teams.add(empty)
+        for person in people:
+            await members.add(person)
+            await teams.put_member(organization.id, TeamMembership(organization.team_id, person.id, TeamRole.MEMBER))
+        await teams.put_member(organization.id, TeamMembership(organization.team_id, people[0].id, TeamRole.LEAD))
+
+    await in_unit(settings(organization), add)
+    found = await in_unit(
+        settings(organization),
+        lambda: teams.members_of_teams(organization.id, [organization.team_id, empty.id, uuid.uuid4()]),
+    )
+    single = await in_unit(settings(organization), lambda: teams.members(organization.id, organization.team_id))
+    assert list(found) == [organization.team_id]  # the empty and the unknown teams are absent
+    assert found[organization.team_id] == sorted(single, key=lambda membership: membership.member_id)
+    assert {m.member_id: m.role for m in found[organization.team_id]}[people[0].id] is TeamRole.LEAD
+    assert await in_unit(settings(organization), lambda: teams.members_of_teams(organization.id, [])) == {}
 
 
 async def test_members_are_read_in_one_batch_and_listed_by_team_and_name_prefix(

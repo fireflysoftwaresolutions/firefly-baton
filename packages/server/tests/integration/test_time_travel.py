@@ -17,6 +17,7 @@ from typing import Any
 import asyncpg
 import pytest
 from pyfly.context import ApplicationContext
+from sqlalchemy import text
 
 from baton_protocol.problems import ProblemType
 from baton_server.identity.adapters.persistence.models import MemberModel
@@ -427,6 +428,33 @@ async def test_an_as_of_read_runs_in_a_read_only_snapshot(organization: Any, rep
 
     with pytest.raises(RuntimeError, match="REPEATABLE READ READ ONLY"):
         await in_unit(settings(organization), read, journal=False)
+
+
+async def test_an_as_of_read_plans_the_rest_of_its_unit_without_jit(
+    organization: Any, replica: ApplicationContext
+) -> None:
+    """The unit turns JIT off itself, whatever the role says: here a unit that turned it on, as a deployment whose
+    role lacks ``jit = off`` would plan."""
+    positions = replica.get_bean(PositionPort)
+
+    async def setting() -> str:
+        async with unit_session() as session:
+            return (await session.execute(text("SELECT current_setting('jit')"))).scalar_one()
+
+    async def read() -> tuple[str, str]:
+        async with unit_session() as session:
+            await session.execute(text("SET LOCAL jit = on"))
+            head = (
+                await session.execute(
+                    text("SELECT max(position) FROM baton.journal_transactions WHERE org_id = :org"),
+                    {"org": organization.id},
+                )
+            ).scalar_one()
+        before = await setting()
+        await positions.resolve(organization.id, int(head))
+        return before, await setting()
+
+    assert await in_unit(settings(organization), read, snapshot=True) == ("on", "off")
 
 
 # -- erasure ----------------------------------------------------------------------------------------------------------

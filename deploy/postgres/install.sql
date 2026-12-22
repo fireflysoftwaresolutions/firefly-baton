@@ -67,6 +67,9 @@ ALTER ROLE baton_readonly SET search_path = baton, extensions, pg_catalog, pg_te
 
 -- Server-side bounds for the runtime role; long jobs raise them with SET LOCAL in their own transactions.
 ALTER ROLE baton_app SET statement_timeout = '5s';
+-- No JIT compilation for the runtime role: its statements are short tenant reads and writes, and a read whose estimate
+-- passes jit_above_cost (an as_of read's correlated history filters) spent seconds compiling for milliseconds of work.
+ALTER ROLE baton_app SET jit = off;
 ALTER ROLE baton_app SET lock_timeout = '2s';
 ALTER ROLE baton_app SET idle_in_transaction_session_timeout = '10s';
 -- A writing transaction gets its journal position within 30 seconds of its start (ADR 0036): PostgreSQL 17 ends any

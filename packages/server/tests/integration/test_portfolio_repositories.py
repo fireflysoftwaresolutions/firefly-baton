@@ -37,8 +37,8 @@ from baton_server.portfolio.application.ports import (
     InitiativeRepository,
     NoteRepository,
     PolicyRepository,
-    ProjectQuery,
     ProjectHistory,
+    ProjectQuery,
     ProjectRepository,
     SourceRepository,
 )
@@ -157,7 +157,11 @@ async def test_a_project_reads_as_of_a_position_with_its_settings_team_and_archi
     async def archive() -> None:
         reason = await stored(organization, "reason", "The survey closed in November")
         project.name, project.time_zone, project.open_to_take_default = "Field survey 2026", "Europe/Madrid", True
-        project.status, project.archived_at, project.archived_from_status = ProjectStatus.ARCHIVED, T0, ProjectStatus.ACTIVE
+        project.status, project.archived_at, project.archived_from_status = (
+            ProjectStatus.ARCHIVED,
+            T0,
+            ProjectStatus.ACTIVE,
+        )
         project.archived_reason = reason
         project.archived_by = Attribution(organization.id, TrustLevel.CONSOLE, member_id=organization.member_id)
         project.version = 2
