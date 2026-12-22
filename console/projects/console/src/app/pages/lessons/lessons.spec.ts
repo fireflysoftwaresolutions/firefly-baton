@@ -2,7 +2,7 @@ import {TestBed, type ComponentFixture} from '@angular/core/testing';
 import {type TestRequest} from '@angular/common/http/testing';
 import {userEvent} from 'vitest/browser';
 import {Toasts, type Lesson, type Member} from 'baton-ui';
-import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
+import {expectNoAxeViolations, spokenText, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
@@ -113,14 +113,16 @@ describe('LessonsPage', () => {
     expect([...element.querySelectorAll('.author-filter option')].map((option) => option.textContent?.trim())).toEqual(['Every author', 'ana@old-mac', 'Ben Okafor', 'Cara Lind']);
     const row = article('Ben Okafor’s agent wrote · Dec 20')!;
     expect(row.getAttribute('aria-labelledby')).toBe(row.querySelector('.by')!.id);
-    expect(visibleText(row.querySelector('.lmeta'))).toBe('Written by an agent When an agent touches src/api/** or runs pytest');
-    expect([...row.querySelectorAll('.lmeta code')].map((code) => code.textContent)).toEqual(['src/api/**', 'pytest']);
+    expect(visibleText(row.querySelector('.when'))).toBe('When an agent touches src/api/** or runs pytest');
+    expect([...row.querySelectorAll('.when .key')].map((key) => key.textContent)).toEqual(['src/api/**', 'pytest']);
     const button = row.querySelector('button')!;
+    expect(spokenText(button)).toBe('Confirm lesson');
+    // The consequence is the button's description: who the lesson reaches once confirmed, and who until then.
     const description = element.querySelector(`#${button.getAttribute('aria-describedby')}`)!;
-    expect(visibleText(description)).toBe('Once confirmed, the agents of everyone in Payments get this lesson when they touch src/api/** or run pytest. Until then only Ben Okafor’s agents get it.');
+    expect(description.textContent!.replace(/\s+/g, ' ').trim()).toBe('Once confirmed, the agents of everyone in Payments get this lesson when they touch src/api/** or run pytest. Until then only Ben Okafor’s agents get it.');
     const placeholderRow = article('ana@old-mac wrote, imported today')!;
-    expect(visibleText(placeholderRow.querySelector('.reach'))).toContain('Its author is a placeholder from the devkit import, so it reaches no one yet.');
-    expect(visibleText(placeholderRow.querySelector('.actions'))).toBe('Confirm lesson See all 3 from this import');
+    expect(visibleText(placeholderRow.querySelector('.said'))).toContain('Its author is a placeholder from the devkit import, so it reaches no one yet.');
+    expect(visibleText(placeholderRow.querySelector('.actions'))).toBe('Confirm See all 3 from this import');
     await expectNoAxeViolations(element);
   });
 
@@ -148,8 +150,8 @@ describe('LessonsPage', () => {
     const world: World = {agents: [ben], imported: 3, posts: [], changedTo: 5};
     const {fixture, element} = await render(world, {view: 'imported'});
     expect(visibleText(element.querySelector('.answer'))).toBe('3 imported lessons by ana@old-mac match these filters.');
-    expect(visibleText(element.querySelector('.setbar p'))).toBe('3 lessons imported today, all by ana@old-mac, a placeholder from the devkit import.');
-    await userEvent.click(element.querySelector<HTMLButtonElement>('.setbar button')!);
+    expect(visibleText(element.querySelector('.setbar h2'))).toBe('3 lessons imported today, all by ana@old-mac, a placeholder from the devkit import.');
+    await userEvent.click(element.querySelector<HTMLButtonElement>('.page-actions .btn.primary')!);
     const dialog = element.querySelector('dialog')!;
     expect(visibleText(dialog.querySelector('h1'))).toBe('Confirm 3 imported lessons by ana@old-mac?');
     expect([...dialog.querySelectorAll('li')].map((item) => visibleText(item))).toEqual([

@@ -1,11 +1,14 @@
 import type {IconName} from '../../brand/icons';
 import type {StateGroup} from '../../brand/states';
 
-/** A column of the work board: an item state in its order, with its optional work-in-progress limit. */
+/** A column of the work board: an item state in its order, with its optional work-in-progress limits. */
 export interface WorkColumn {
   readonly key: string;
   readonly label: string;
+  /** The most cards the whole column takes before it warns. */
   readonly limit?: number | null;
+  /** The most cards each lane takes in this column before it warns, whatever lanes the board shows. */
+  readonly laneLimit?: number | null;
 }
 
 /** Who a lane is for: nobody yet, a team, a person, or a grouping that is not an assignment (a plan, a milestone). */

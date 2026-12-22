@@ -1,170 +1,181 @@
-import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {Component, DestroyRef, computed, effect, inject, signal, untracked} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {
-  Banner,
-  Clock,
-  Command,
-  Empty,
-  Markdown,
-  READER_TIME_ZONE,
-  StateChip,
-  Time,
-  agentOnDevice,
-  chipFor,
-  type Note,
-  type Project,
-  type Session,
-  type SourceBinding,
-  type WorkItem,
-} from 'baton-ui';
-import {ApiError, BatonApi, toApiError} from '../../core/api';
+import {AgentMark, Avatar, Banner, Icon, Meter, PageHeader, Rows, Skeleton, Time, type Board, type Note, type ProjectOverview, type SourceBinding} from 'baton-ui';
+import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
-import {Projects} from '../../core/projects';
-import {PageHead} from '../../ui/page-head';
-import {PRIORITY_LABELS, generatedLine, hasNote, liveLine, noteSections, overviewAnswer, sourceLine} from './project-model';
+import {ProjectPageBase, ProjectTabs} from './project-tabs';
+import {hasNote, noteSections} from './project-model';
+import {atRisk, dueWords, sourceKindWords, zoneWord} from './tabs-model';
 
 const RETRY_MS = 10_000;
+const KIND_ICON: Record<string, string> = {documents: 'library-big', corpus: 'book-marked', dataset: 'database', folder: 'folder-sync', git: 'folder-git-2', uri: 'link'};
 
 interface Loaded {
-  readonly project: Project;
+  readonly report: ProjectOverview;
   readonly note: Note | null;
   readonly bindings: readonly SourceBinding[];
-  readonly now: readonly WorkItem[];
-  readonly nowMore: boolean;
-  readonly handoffsWaiting: number | null;
-  /** The session that posted the latest status, for "Lea Park · Claude Code on lea-mbp · 10:30"; null when unknown. */
-  readonly statusSession: Session | null;
+  readonly board: Board | null;
+}
+
+interface WhoRow {
+  readonly key: string;
+  readonly name: string;
+  readonly agent: string | null;
+  readonly now: string;
+  readonly warn: 'blocked' | 'away' | null;
+  readonly open: string;
 }
 
 /**
- * Project overview and handoff note (console.md): what the project is, where it stands, and what to know before
- * touching it. The note reads as a document; it is changed by agents and devkit, never in the console (R16.3).
+ * A project's overview (console.md, Project pages): what it is, where its work lives and where it stands. On the
+ * grid: its milestones with meters, who works on what in name order, and the handoff note as a document; beside
+ * them what puts it at risk and where the work lives. No primary action.
  */
 @Component({
   selector: 'bt-project-overview',
-  imports: [Banner, Command, Empty, Markdown, PageHead, RouterLink, StateChip, Time],
+  imports: [AgentMark, Avatar, Banner, Icon, Meter, PageHeader, ProjectTabs, RouterLink, Rows, Skeleton, Time],
+  styleUrl: '../../../../../baton-ui/src/styles/screens/projects.css',
   templateUrl: './overview.html',
-  styleUrl: './overview.css',
 })
-export class ProjectOverviewPage {
-  readonly owner = input.required<string>();
-  readonly repo = input.required<string>();
-
+export class ProjectOverviewPage extends ProjectPageBase {
   private readonly api = inject(BatonApi);
-  private readonly projects = inject(Projects);
   private readonly live = inject(LiveStream);
-  private readonly clock = inject(Clock);
-  private readonly zone = inject(READER_TIME_ZONE);
-
-  protected readonly key = computed(() => `${this.owner()}/${this.repo()}`);
-  protected readonly known = computed(() => this.projects.byKey(this.key()) ?? null);
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly failure = signal<ApiError | null>(null);
-  protected readonly loading = signal(true);
   private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  protected readonly project = computed(() => this.loaded()?.project ?? this.known());
-  protected readonly statusAgent = computed(() => {
-    const session = this.loaded()?.statusSession;
-    return session ? agentOnDevice(session.agent, session.device) : null;
-  });
-  protected readonly name = computed(() => this.project()?.name ?? this.key());
-  protected readonly missing = computed(() => this.projects.loaded() && !this.known());
   protected readonly denied = computed(() => this.failure()?.status === 403);
-  protected readonly answer = computed(() => {
+  protected readonly context = computed(() => {
     const project = this.project();
-    if (this.missing()) return `No project ${this.key()} that you can see.`;
-    if (this.denied()) return `${this.name()} is visible to its team only.`;
-    if (this.failure() && !this.loaded()) return `baton could not load ${this.name()}.`;
-    if (!this.loaded() || !project) return `Loading ${this.name()}…`;
-    return overviewAnswer(project, this.clock.now(), this.zone);
+    if (this.missing()) return `No project ${this.key()} that you can see`;
+    if (this.denied()) return `${this.name()} is visible to its team only`;
+    if (!project) return 'Loading the overview…';
+    if (project.archived) return `Archived on ${new Date(project.archived.at).toLocaleDateString('en-US', {month: 'short', day: 'numeric'})} by ${project.archived.by.member?.display_name ?? 'someone'}; read-only`;
+    const status = project.status === 'active' ? 'active' : project.status;
+    return `The ${project.team.name} team’s project, ${status}, due dates in ${zoneWord(this.projectZone())} time`;
   });
-  protected readonly statusChip = computed(() => chipFor('project', this.project()?.status));
-  protected readonly priority = computed(() => {
-    const project = this.project();
-    return project ? PRIORITY_LABELS[project.priority] : null;
-  });
-  protected readonly archived = computed(() => this.project()?.status === 'archived');
-  protected readonly live$ = computed(() => liveLine(this.loaded()?.note?.generated ?? this.loaded()?.project.generated, this.loaded()?.handoffsWaiting ?? null));
-  protected readonly sections = computed(() => noteSections(this.loaded()?.note ?? null));
-  protected readonly noteWritten = computed(() => hasNote(this.loaded()?.note ?? null));
-  protected readonly generated = computed(() => {
+  /** A project with no note and no source starts by saying where its work lives. */
+  protected readonly isNew = computed(() => {
     const loaded = this.loaded();
-    return loaded ? generatedLine(loaded.project, loaded.note?.generated ?? loaded.project.generated) : null;
+    return !!loaded && !loaded.bindings.length && !hasNote(loaded.note) && !loaded.report.milestones.length;
   });
-  protected readonly base = computed(() => ['/p', this.owner(), this.repo()]);
-  protected readonly commands = computed(() => Object.entries((this.project()?.commands ?? {}) as Record<string, string>));
-  protected readonly sourceLine = sourceLine;
-  protected readonly itemChip = (item: WorkItem) => chipFor('item', item.state);
+  protected readonly sections = computed(() => noteSections(this.loaded()?.note ?? null).filter((entry) => entry.section && entry.section.text.text.trim()));
+  protected readonly risks = computed(() => {
+    const board = this.loaded()?.board;
+    return board ? atRisk(board) : [];
+  });
+  protected readonly who = computed<WhoRow[]>(() => {
+    const loaded = this.loaded();
+    if (!loaded) return [];
+    const cards = (loaded.board?.lanes ?? []).flatMap((lane) => lane.cells.flatMap((cell) => cell.cards.map((card) => ({card}))));
+    const rows: WhoRow[] = [];
+    const nobody = cards.filter(({card}) => !card.responsible && card.state !== 'done' && card.state !== 'canceled');
+    const steps = loaded.report.unassigned_steps;
+    if (nobody.length || steps) {
+      const titles = nobody.slice(0, 1).map(({card}) => card.title);
+      const rest = [titles.join(''), steps ? `${steps} ${steps === 1 ? 'step' : 'steps'} of runs` : ''].filter(Boolean);
+      rows.push({key: 'nobody', name: 'Nobody yet', agent: null, now: rest.join(', and '), warn: null, open: [nobody.length ? `${nobody.length} ${nobody.length === 1 ? 'item' : 'items'}` : '', steps ? `${steps} ${steps === 1 ? 'step' : 'steps'}` : ''].filter(Boolean).join(', ')});
+    }
+    for (const person of loaded.report.open_by_person) {
+      const own = cards.filter(({card}) => card.responsible?.member?.id === person.person.id && card.responsible?.kind !== 'team');
+      const away = own.find(({card}) => card.responsible?.away_until)?.card.responsible?.away_until ?? null;
+      const blocked = own.find(({card}) => card.state === 'blocked')?.card;
+      const doing = own.find(({card}) => card.state === 'in_progress')?.card ?? own.find(({card}) => card.state === 'in_review')?.card ?? own[0]?.card;
+      const steps = doing?.steps ? `, step ${doing.steps.done + 1} of ${doing.steps.counted}` : '';
+      let now = doing ? `${doing.title}${steps}` : 'Nothing in progress';
+      let warn: WhoRow['warn'] = null;
+      if (away) {
+        now = `Away until ${new Date(`${away}T12:00:00Z`).toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'})}`;
+        warn = 'away';
+      } else if (blocked && blocked === doing) {
+        now = `${blocked.title}, blocked`;
+        warn = 'blocked';
+      }
+      rows.push({
+        key: person.person.id,
+        name: person.person.display_name,
+        agent: person.agents[0]?.agent.label ?? null,
+        now,
+        warn,
+        open: `${person.items} ${person.items === 1 ? 'item' : 'items'}`,
+      });
+    }
+    return rows;
+  });
+  protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
 
   constructor() {
+    super();
     effect(() => {
-      const key = this.key();
-      untracked(() => this.projects.follow(key));
-    });
-    effect(() => {
-      const project = this.known();
-      if (!project) {
-        if (this.projects.loaded()) this.loading.set(false);
-        return;
-      }
-      untracked(() => void this.load(project.id));
+      const project = this.project();
+      if (project) untracked(() => void this.load(project.id));
     });
     const subscription = this.live
-      .on('note.', 'status.', 'item.', 'session.', 'claim.', 'handoff.', 'project.')
+      .on('note.', 'status.', 'item.', 'claim.', 'project.', 'milestone.')
       .pipe(debounceTime(400))
       .subscribe(() => {
-        const project = this.known();
+        const project = this.project();
         if (project) void this.load(project.id, true);
       });
-    const reload = this.live.reloads.subscribe(() => {
-      const project = this.known();
-      if (project) void this.load(project.id, true).then(() => this.live.caughtUp());
-    });
     inject(DestroyRef).onDestroy(() => {
       subscription.unsubscribe();
-      reload.unsubscribe();
       if (this.retryTimer) clearTimeout(this.retryTimer);
     });
   }
 
   protected retry(): void {
-    const project = this.known();
+    const project = this.project();
     if (project) void this.load(project.id);
   }
 
   private async load(projectId: string, quiet = false): Promise<void> {
     const generation = ++this.generation;
     if (this.retryTimer) clearTimeout(this.retryTimer);
-    if (!quiet) this.loading.set(true);
+    if (!quiet) this.failure.set(null);
     try {
-      const [project, note, bindings, now, handoffs] = await Promise.all([
-        firstValueFrom(this.api.get('/v1/projects/{projectId}', {path: {projectId}})),
+      const [report, note, bindings, board] = await Promise.all([
+        firstValueFrom(this.api.get('/v1/reports/project-overview', {query: {project: projectId}})),
         firstValueFrom(this.api.get('/v1/projects/{projectId}/note', {path: {projectId}})).catch((error: unknown) => {
           if (toApiError(error).status === 404) return null;
           throw error;
         }),
         firstValueFrom(this.api.get('/v1/projects/{projectId}/sources', {path: {projectId}})).catch(() => [] as SourceBinding[]),
-        firstValueFrom(this.api.get('/v1/items', {query: {project: projectId, bucket: 'now', limit: 10}})),
-        firstValueFrom(this.api.get('/v1/handoffs', {query: {project: projectId, pending: true}}))
-          .then((page) => page.items.length)
-          .catch(() => null),
+        firstValueFrom(this.api.get('/v1/board', {query: {project: projectId, by: 'person'}})).catch(() => null),
       ]);
-      const statusSession = project.latest_status
-        ? await firstValueFrom(this.api.get('/v1/sessions/{sessionId}', {path: {sessionId: project.latest_status.session}})).catch(() => null)
-        : null;
       if (generation !== this.generation) return;
-      this.loaded.set({project, note: note as Note | null, bindings, now: now.items, nowMore: now.next_cursor !== null, handoffsWaiting: handoffs, statusSession});
+      this.loaded.set({report, note: note as Note | null, bindings, board});
       this.failure.set(null);
     } catch (error) {
       if (generation !== this.generation) return;
       const failure = toApiError(error);
       this.failure.set(failure);
       if (failure.status !== 403 && failure.status !== 404) this.retryTimer = setTimeout(() => this.retry(), RETRY_MS);
-    } finally {
-      if (generation === this.generation) this.loading.set(false);
     }
+  }
+
+  protected archivedOn(at: string): string {
+    return new Date(at).toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: this.zone});
+  }
+
+  protected due(date: string | null | undefined): string {
+    return date ? dueWords(date, this.clock.now(), this.zone, this.projectZone()) : 'No due date';
+  }
+
+  protected kind(binding: SourceBinding): string {
+    return sourceKindWords(binding.source);
+  }
+
+  protected icon(binding: SourceBinding) {
+    return (KIND_ICON[binding.source.kind] ?? 'link') as never;
+  }
+
+  protected author(entry: ReturnType<typeof noteSections>[number]): string {
+    return entry.section?.updated_by?.member?.display_name ?? entry.section?.text.author?.display_name ?? 'Someone outside baton';
+  }
+
+  protected agentOf(entry: ReturnType<typeof noteSections>[number]): string | null {
+    return entry.section?.updated_by?.agent?.label ?? null;
   }
 }

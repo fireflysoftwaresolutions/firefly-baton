@@ -1,127 +1,205 @@
 import {Component, input} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
-import {type TestRequest} from '@angular/common/http/testing';
-import {page} from 'vitest/browser';
-import type {WorkItem} from 'baton-ui';
+import type {Board, BoardCard, Project} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {Projects} from '../../core/projects';
 import {consoleProviders, http, project} from '../../../testing/console-testing';
 import {ItemsPage} from './items';
+import {dateLabel, listRows, matches, sortRows} from './items-model';
 
-const item = (id: string, title: string, extra: Partial<WorkItem> = {}): WorkItem => ({
+const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
+const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
+const pricing = {id: 'mst_pricing', name: 'Pricing proposal', due_date: '2027-01-15', state: 'open' as const};
+const card = (id: string, title: string, state: BoardCard['state'], extra: Partial<BoardCard> = {}): BoardCard => ({
   id,
-  type: 'task',
-  project: {id: 'prj_payments', key: 'acme/payments'},
   title,
-  state: 'ready',
-  bucket: 'now',
+  type: 'research',
+  source: {id: 'src_b', kind: 'corpus', name: 'EU fee benchmarks'},
+  state,
+  responsible: {kind: 'person', member: ana, team: null, agent: null},
   priority: 'normal',
-  criteria: [],
-  allowed_transitions: [],
+  overdue: false,
   labels: [],
-  created_at: '2026-12-01T09:00:00Z',
-  updated_at: '2026-12-21T09:00:00Z',
-  version: 1,
+  more_labels: 0,
+  marks: [],
+  take_requested: false,
+  rank: '0',
+  version: 3,
+  moves: [],
   ...extra,
 });
-const now = [
-  item('T-ihu5cyodam75', 'Refunds API', {state: 'in_progress', assignee: {member: {id: 'mbr_ana', display_name: 'Ana Ruiz'}}, labels: ['refunds'], due_date: '2026-12-23', lock: {claim: 'c', holder: {id: 'mbr_ana', display_name: 'Ana Ruiz'}, linked_branch: 'feat/refunds', lease_end: {at: '2026-12-21T17:00:00Z', seconds_remaining: 1}}}),
-  item('T-ihu5d0wbrt12', 'Refund webhook retries', {state: 'blocked', parent: 'T-ihu5cyodam75', blocked_by_open: ['T-ihu5e4queu11']}),
-  item('T-ihu6a2jpyr56', 'Fee rounding for JPY', {state: 'in_review', due_date: '2026-12-22'}),
-  item('T-ihu7b2kkrw33', 'Currency table for KRW', {parent: 'T-other'}),
+const CARDS = [
+  card('RS-1', 'Interview two DE acquirers', 'ready', {due_date: '2026-12-20', overdue: true, milestone: pricing}),
+  card('RS-2', 'EU fee benchmarks', 'in_progress', {priority: 'high', due_date: '2027-01-09', responsible: {kind: 'agent', member: ana, team: null, agent: {id: 'agt_1', host_kind: 'claude', label: 'Claude'}}}),
+  card('DAT-1', 'EU fee volumes', 'in_progress', {type: 'analysis', priority: 'high', due_date: '2027-01-08', responsible: {kind: 'person', member: ben, team: null, agent: null}}),
+  card('RS-3', 'Source review for FR fees', 'ready', {responsible: null, priority: 'low'}),
+  card('DAT-2', 'Fee elasticity by segment', 'backlog', {responsible: {kind: 'person', member: ben, team: null, agent: null}}),
+  card('RS-4', 'Desk research', 'done'),
 ];
 
-async function serve(fixture: {whenStable(): Promise<unknown>}, bucketItems: WorkItem[], next: string | null = null) {
-  for (let round = 0; round < 8; round++) {
-    const open: TestRequest[] = http().match(() => true);
-    for (const request of open) {
-      const url = request.request.url;
-      const params = request.request.params;
-      if (url === '/v1/items' && params.get('limit') === '200') request.flush({items: params.get('bucket') === 'now' ? bucketItems : [], next_cursor: null});
-      else if (url === '/v1/items') request.flush({items: bucketItems, next_cursor: next});
-      else if (url === '/v1/items/T-other') request.flush(item('T-other', 'Currencies'));
-      else if (url === '/v1/labels') request.flush({items: [{id: 'l1', name: 'refunds'}], next_cursor: null});
-      else if (url === '/v1/members') request.flush({items: [], next_cursor: null});
-      else request.flush({type: 'https://baton.firefly.dev/problems/not-found', title: 'not found', status: 404}, {status: 404, statusText: 'Not Found'});
-    }
-    await fixture.whenStable();
-    await new Promise((resolve) => setTimeout(resolve));
-  }
+function boardOf(cards: BoardCard[], extra: Partial<Board> = {}, more: Partial<Record<BoardCard['state'], {count: number; cursor: string}>> = {}): Board {
+  const states: BoardCard['state'][] = ['backlog', 'ready', 'in_progress', 'blocked', 'in_review', 'done'];
+  return {
+    scope: {kind: 'project', id: 'prj_eu', label: 'EU fee launch'},
+    by: 'none',
+    columns: states.map((state) => ({state, label: state, count: cards.filter((one) => one.state === state).length, limit: null, over_limit: false})),
+    lanes: [
+      {
+        key: 'all',
+        kind: 'all',
+        label: 'All work',
+        holder: null,
+        load: null,
+        cells: states.map((state) => {
+          const inCell = cards.filter((one) => one.state === state);
+          return {state, count: more[state]?.count ?? inCell.length, over_limit: false, next_cursor: more[state]?.cursor ?? null, cards: inCell};
+        }),
+      },
+    ],
+    read_only: false,
+    lane_moves: false,
+    generated_at: '2026-12-21T09:42:05Z',
+    ...extra,
+  };
 }
 
-@Component({imports: [ItemsPage], template: `<bt-items-page owner="acme" repo="payments" [bucket]="bucket()" />`})
+describe('work list model', () => {
+  it('lists the open work by state, the backlog after it, each state in the board’s order, and never Done', () => {
+    expect(listRows(boardOf(CARDS)).map((one) => one.id)).toEqual(['RS-1', 'RS-3', 'RS-2', 'DAT-1', 'DAT-2']);
+  });
+
+  it('sorts by priority, High first, and puts work with no due date last either way', () => {
+    const rows = listRows(boardOf(CARDS));
+    expect(sortRows(rows, 'priority', 'ascending').map((one) => one.id)).toEqual(['RS-2', 'DAT-1', 'RS-1', 'DAT-2', 'RS-3']);
+    expect(sortRows(rows, 'priority', 'descending').map((one) => one.id)).toEqual(['RS-3', 'RS-1', 'DAT-2', 'RS-2', 'DAT-1']);
+    expect(sortRows(rows, 'due', 'descending').map((one) => one.id)).toEqual(['RS-2', 'DAT-1', 'RS-1', 'RS-3', 'DAT-2']);
+    expect(sortRows(rows, 'responsible', 'ascending').at(-1)?.id).toBe('RS-3');
+  });
+
+  it('writes a due date without a time, with the year only beyond a year from now', () => {
+    const now = new Date('2026-12-21T10:42:00+01:00');
+    expect(dateLabel('2026-12-23', now)).toBe('Dec 23');
+    expect(dateLabel('2027-01-30', now)).toBe('Jan 30');
+    expect(dateLabel('2028-02-01', now)).toBe('Feb 1, 2028');
+  });
+
+  it('matches every word of a search in the title or the id', () => {
+    expect(matches(CARDS[2], 'volumes')).toBe(true);
+    expect(matches(CARDS[2], 'dat-1')).toBe(true);
+    expect(matches(CARDS[2], 'volumes DE')).toBe(false);
+    expect(matches(CARDS[2], '  ')).toBe(true);
+  });
+});
+
+@Component({imports: [ItemsPage], template: `<bt-items-page owner="acme" repo="eu-fee-launch" [q]="q()" />`})
 class Host {
-  readonly bucket = input<string | undefined>(undefined);
+  readonly q = input<string | undefined>(undefined);
 }
 
-async function render(bucketItems = now, next: string | null = null) {
+async function render(board: Board | {status: number}, options: {role?: Project['your_role']; rest?: BoardCard[]} = {}) {
   TestBed.configureTestingModule({providers: consoleProviders()});
   const projects = TestBed.inject(Projects);
   const loading = projects.load();
-  http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/payments', 'Payments')], next_cursor: null});
+  http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu', your_role: options.role ?? 'contributor'})], next_cursor: null});
   await loading;
   const fixture = TestBed.createComponent(Host);
-  await serve(fixture, bucketItems, next);
-  return fixture;
+  const requests: string[] = [];
+  const serve = async () => {
+    for (let round = 0; round < 6; round++) {
+      for (const request of http().match(() => true)) {
+        requests.push(request.request.urlWithParams);
+        if (request.request.url === '/v1/board') {
+          if ('status' in board) request.flush({type: 'https://baton.firefly.dev/problems/forbidden', title: 'forbidden', status: board.status}, {status: board.status, statusText: 'Error'});
+          else request.flush(board);
+        } else if (request.request.url === '/v1/board/cards') request.flush({items: options.rest ?? [], next_cursor: null});
+        else request.flush({items: [], next_cursor: null});
+      }
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+    }
+  };
+  await serve();
+  const element = fixture.nativeElement as HTMLElement;
+  const rows = () => [...element.querySelectorAll('tbody tr')].map((row) => row.getAttribute('data-item'));
+  const head = (name: string) => [...element.querySelectorAll('th')].find((one) => one.textContent?.trim() === name)!;
+  return {fixture, element, rows, head, serve, requests};
 }
 
 describe('ItemsPage', () => {
-  afterEach(async () => page.viewport(1440, 900));
-
-  it('answers with the counts listed and labels its bucket tabs', async () => {
-    const fixture = await render();
-    const element: HTMLElement = fixture.nativeElement;
-    expect(visibleText(element.querySelector('.answer'))).toBe('4 items in Now. 1 is blocked; 1 waits for review.');
-    expect([...element.querySelectorAll('.tabs a')].map((tab) => visibleText(tab))).toEqual(['Now 4', 'Next 0', 'Later 0', 'Done']);
-    expect(element.querySelector('.tabs a[aria-current=page]')?.textContent).toContain('Now');
-    expect(visibleText(element.querySelector('caption'))).toBe('Work items in Now, Payments');
-    await expectNoAxeViolations(element);
-  });
-
-  it('nests a child under its listed parent and names the parent that is elsewhere', async () => {
-    const fixture = await render();
-    const rows = [...fixture.nativeElement.querySelectorAll('tbody tr')] as HTMLTableRowElement[];
-    expect(rows.map((row) => row.querySelector('.id a')?.textContent?.trim())).toEqual(['T-ihu5cyodam75', 'T-ihu5d0wbrt12', 'T-ihu6a2jpyr56', 'T-ihu7b2kkrw33']);
-    expect(rows[1].classList.contains('child')).toBe(true);
-    expect(visibleText(rows[1].querySelector('.blocked'))).toBe('blocked by T-ihu5e4queu11');
-    expect(visibleText(rows[3].querySelector('.under'))).toBe('in Currencies');
-    expect(visibleText(rows[0].querySelector('[data-label=Lock]'))).toBe('feat/refunds');
-    expect(visibleText(rows[1].querySelector('[data-label=Due]'))).toBe('none');
-  });
-
-  it('sorts by a column, marking only that header and saying what happened', async () => {
-    const fixture = await render();
-    const due = [...fixture.nativeElement.querySelectorAll('th button')].find((button: HTMLButtonElement) => button.textContent?.includes('Due')) as HTMLButtonElement;
-    due.click();
-    await fixture.whenStable();
-    expect(fixture.nativeElement.querySelectorAll('th[aria-sort]').length).toBe(1);
-    expect(due.closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    expect(visibleText(fixture.nativeElement.querySelector('.table-panel [role=status]'))).toBe('');
-    expect(fixture.nativeElement.querySelector('.table-panel [role=status]').textContent).toBe('Sorted by Due, ascending, 4 rows');
-    const ids = [...fixture.nativeElement.querySelectorAll('tbody .id a')].map((link: Element) => link.textContent?.trim());
-    expect(ids.slice(0, 2)).toEqual(['T-ihu6a2jpyr56', 'T-ihu5cyodam75']);
-    due.click();
-    await fixture.whenStable();
-    expect(due.closest('th')?.getAttribute('aria-sort')).toBe('descending');
-  });
-
-  it('keeps each value’s column name on phones and sorts with a select', async () => {
-    await page.viewport(390, 844);
-    const fixture = await render();
-    const head = fixture.nativeElement.querySelector('thead') as HTMLElement;
-    expect(getComputedStyle(head).display).toBe('none');
-    const cell = fixture.nativeElement.querySelector('tbody td[data-label=State]') as HTMLElement;
-    expect(getComputedStyle(cell, '::before').content).toBe('"State"');
-    expect(getComputedStyle(fixture.nativeElement.querySelector('.sortbar')).display).toBe('flex');
+  it('answers what is open as one list: the context line, Work to Milestone with Priority, by state then the board’s order', async () => {
+    const {fixture, element, rows, requests} = await render(boardOf(CARDS));
+    expect(element.querySelector('h1')?.textContent).toBe('Work');
+    expect(element.querySelector('.page-head .context')?.textContent).toBe('4 open items and 1 in the backlog in EU fee launch; 1 has nobody on it');
+    expect(element.querySelector('.seg [aria-current=page]')?.textContent?.trim()).toBe('List');
+    expect([...element.querySelectorAll('th')].map((one) => one.textContent?.trim())).toEqual(['Work', 'State', 'Responsible', 'Priority', 'Due', 'Milestone']);
+    expect(rows()).toEqual(['RS-1', 'RS-3', 'RS-2', 'DAT-1', 'DAT-2']);
+    const benchmarks = element.querySelector('tr[data-item="RS-2"]')!;
+    expect([...benchmarks.querySelectorAll('td')].map((cell) => visibleText(cell))).toEqual(['EU fee benchmarks', 'In progress', 'AR Ana Ruiz · Claude', 'High', 'Jan 9', 'None']);
+    expect(visibleText(element.querySelector('tr[data-item="RS-1"] td[data-label=Due]'))).toBe('Overdue, Dec 20');
+    expect(visibleText(element.querySelector('tr[data-item="RS-3"] td[data-label=Responsible]'))).toBe('Nobody yet');
+    expect(requests.find((url) => url.startsWith('/v1/board?'))).toContain('by=none');
+    expect(requests.find((url) => url.startsWith('/v1/board?'))).toContain('columns=done,canceled');
+    expect([...element.querySelectorAll('.page-head .btn.primary')].map((one) => one.textContent?.trim())).toEqual(['Add work item']);
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
-  it('offers the next page and says what an empty bucket needs', async () => {
-    const paged = await render(now, '50');
-    expect(visibleText(paged.nativeElement.querySelector('.more button'))).toBe('Show 50 more');
-    TestBed.resetTestingModule();
-    const empty = await render([]);
-    expect(visibleText(empty.nativeElement.querySelector('.answer'))).toBe('No work items in Payments yet.');
-    expect(visibleText(empty.nativeElement.querySelector('bt-empty h2'))).toBe('How items get here');
+  it('sorts by a column from its head, ascending first, then toggles, and says so', async () => {
+    const {fixture, element, rows, head} = await render(boardOf(CARDS));
+    head('Priority').querySelector('button')!.click();
+    await fixture.whenStable();
+    expect(head('Priority').getAttribute('aria-sort')).toBe('ascending');
+    expect(rows()).toEqual(['RS-2', 'DAT-1', 'RS-1', 'DAT-2', 'RS-3']);
+    expect(element.querySelector('section.region [role=status]')?.textContent).toBe('Sorted by Priority, ascending, 5 rows');
+    head('Priority').querySelector('button')!.click();
+    await fixture.whenStable();
+    expect(head('Priority').getAttribute('aria-sort')).toBe('descending');
+    expect(head('Work').hasAttribute('aria-sort')).toBe(false);
+    expect(rows()[0]).toBe('RS-3');
+  });
+
+  it('finds work by its title or id, and says when nothing open matches', async () => {
+    const {fixture, element, rows} = await render(boardOf(CARDS));
+    const search = element.querySelector<HTMLInputElement>('input[type=search]')!;
+    search.value = 'DAT';
+    search.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect(rows()).toEqual(['DAT-1', 'DAT-2']);
+    search.value = 'volumes DE';
+    search.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+    expect(element.querySelector('section.empty h2')?.textContent).toBe('Nothing open matches “volumes DE”');
+    expect(element.querySelector('.page-head .context')?.textContent).toBe('No open item matches “volumes DE”');
+    (element.querySelector('section.empty .btn') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    expect(rows().length).toBe(5);
+  });
+
+  it('reads the rest of a state the board sent in part', async () => {
+    const extra = card('RS-9', 'Fee caps in IT', 'ready');
+    const {fixture, element, rows, serve, requests} = await render(boardOf(CARDS, {}, {ready: {count: 3, cursor: 'c1'}}), {rest: [extra]});
+    expect(visibleText(element.querySelector('.rest'))).toBe('1 more item is not listed yet. Show the rest');
+    (element.querySelector('.rest .btn') as HTMLButtonElement).click();
+    await serve();
+    expect(requests.find((url) => url.startsWith('/v1/board/cards'))).toContain('state=ready');
+    expect(rows()).toContain('RS-9');
+    expect(element.querySelector('.rest')).toBeNull();
+    void fixture;
+  });
+
+  it('offers no Add work item to a viewer', async () => {
+    const {element} = await render(boardOf(CARDS), {role: 'viewer'});
+    expect(element.querySelector('.page-head .btn.primary')).toBeNull();
+  });
+
+  it('leads an empty list with Add work item and Start from a plan, then the devkit import', async () => {
+    const {element} = await render(boardOf([]));
+    const empty = element.querySelector('section.empty')!;
+    expect([...empty.querySelectorAll('.page-actions .btn')].map((one) => one.textContent?.trim())).toEqual(['Add work item', 'Start from a plan']);
+    expect(empty.querySelector('code')?.textContent).toBe('baton import devkit <path>');
+  });
+
+  it('says when the project is visible to its team only', async () => {
+    const {element} = await render({status: 403});
+    expect(element.querySelector('section.empty h2')?.textContent).toBe('EU fee launch is visible to its team only');
   });
 });

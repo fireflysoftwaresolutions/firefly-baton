@@ -97,13 +97,17 @@ async function render(item: WorkItem | {status: number; slug: string} = refunds,
 }
 
 describe('ItemPage', () => {
-  it('opens with the title and the lock in words, then its state, bucket and priority', async () => {
+  it('opens with the title and the lock in words, then who does what and its details beside the work', async () => {
     const fixture = await render();
     const element: HTMLElement = fixture.nativeElement;
     expect(visibleText(element.querySelector('h1'))).toBe('Refunds API');
     expect(visibleText(element.querySelector('.answer'))).toBe('Locked by Ana Ruiz on feat/refunds. It renews while Ana works on it and lapses at 18:02 if no session works there.');
-    expect(visibleText(element.querySelector('.meta'))).toBe('T-ihu5cyodam75 Feature In progress Now High priority');
-    expect(visibleText(element.querySelector('aside .facts'))).toContain('Spent fewer than 3 people');
+    expect([...element.querySelectorAll('.card h2')].map((heading) => visibleText(heading))).toEqual(['What it is', 'Work and results', 'Comments', 'Who does what', 'Details']);
+    const facts = visibleText(element.querySelector('aside .facts'));
+    expect(facts).toContain('Kind Feature State In progress Now Priority High priority');
+    expect(facts).toContain('Spent fewer than 3 people');
+    expect(visibleText(element.querySelector('aside .card .meta.key'))).toBe('T-ihu5cyodam75');
+    expect(visibleText(element.querySelector('.raci-row .name'))).toBe('Ana Ruiz');
     await expectNoAxeViolations(element);
   });
 
@@ -113,7 +117,7 @@ describe('ItemPage', () => {
     expect(items.map((item) => spokenText(item))).toEqual(['Done: Refund amounts keep the original currency (P-ii8hmdz02jjq#R4.3)', 'Not done: Webhook retries are idempotent']);
     const anchor = items[0].querySelector('a') as HTMLAnchorElement;
     expect(anchor.getAttribute('href')).toBe('/plans/P-ii8hmdz02jjq#R4.3');
-    expect(visibleText(fixture.nativeElement.querySelector('.criteria + .sub'))).toBe('1 of 2 done.');
+    expect(visibleText(fixture.nativeElement.querySelector('.criteria-done'))).toBe('1 of 2 done.');
   });
 
   it('shows comments oldest first with mentions as names, never as handles, and offers edit and delete on one’s own', async () => {
@@ -153,7 +157,7 @@ describe('ItemPage', () => {
     const fixture = await render();
     (fixture.nativeElement.querySelectorAll('.comment')[1].querySelectorAll('.own button')[1] as HTMLButtonElement).click();
     await settle(fixture);
-    const dialog = fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    const dialog = fixture.nativeElement.querySelector('bt-reason-dialog dialog') as HTMLDialogElement;
     expect(dialog.open).toBe(true);
     expect(visibleText(dialog.querySelector('h1'))).toBe('Delete your comment?');
     expect(visibleText(dialog.querySelector('.lead'))).toBe('The text is erased; the journal keeps that a comment was deleted.');
@@ -178,18 +182,17 @@ describe('ItemPage', () => {
     expect(TestBed.inject(Toasts).message()?.text).toBe('You watch Refunds API now. Its changes come to your inbox.');
   });
 
-  it('moves between Comments and Changelog with the arrow keys', async () => {
+  it('opens its changes in a sheet from the More menu', async () => {
     const fixture = await render();
-    const tabs = [...fixture.nativeElement.querySelectorAll('[role=tab]')] as HTMLButtonElement[];
-    tabs[0].focus();
-    await userEvent.keyboard('{ArrowRight}');
+    const element: HTMLElement = fixture.nativeElement;
+    const sheet = element.querySelector('dialog.sheet') as HTMLDialogElement;
+    expect(sheet.open).toBe(false);
+    const more = [...element.querySelectorAll<HTMLButtonElement>('#item-more button')].find((button) => visibleText(button) === 'See its changes')!;
+    more.click();
     await fixture.whenStable();
-    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tabs[1]);
-    const panels = [...fixture.nativeElement.querySelectorAll('[role=tabpanel]')] as HTMLElement[];
-    expect(panels[0].hidden).toBe(true);
-    expect(panels[1].hidden).toBe(false);
-    expect(visibleText(panels[1])).toBe('No changes recorded yet.');
+    expect(sheet.open).toBe(true);
+    expect(visibleText(sheet.querySelector('h2'))).toBe('Changes to Refunds API');
+    expect(visibleText(sheet.querySelector('.sheet-body'))).toBe('No changes recorded yet.');
   });
 
   it('says when no item has the id', async () => {
@@ -202,6 +205,6 @@ describe('ItemPage', () => {
   it('says how an item closed', async () => {
     const fixture = await render({...refunds, state: 'done', lock: null, closed_at: '2026-12-20T15:40:00Z', closed_by: lea});
     expect(visibleText(fixture.nativeElement.querySelector('.answer'))).toBe('Closed Dec 20 by Lea Park.');
-    expect(visibleText(fixture.nativeElement.querySelector('.meta'))).toContain('Done');
+    expect(visibleText(fixture.nativeElement.querySelector('aside .facts'))).toContain('State Done');
   });
 });

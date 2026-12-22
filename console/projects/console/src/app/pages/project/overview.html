@@ -1,186 +1,156 @@
-<bt-page-head heading="Overview" [answer]="answer()" [busy]="loading() && !loaded()">
-  <p crumbs class="crumbs"><b>{{ name() }}</b> · <code>{{ key() }}</code></p>
-  @if (project(); as project) {
-    <div sub class="sub-line">
-      @if (statusChip(); as chip) {
-        <bt-state-chip [group]="chip.group" [state]="chip.state" />
-      }
-      @if (priority(); as priority) {
-        <span class="tag">{{ priority }}</span>
-      }
-      @for (tag of project.tags; track tag) {
-        <span class="tag">{{ tag }}</span>
-      }
-      @if (live$(); as live) {
-        <span class="sub">{{ live }}</span>
-      }
-    </div>
-  }
-  @if (loaded()) {
-    <a class="btn" routerLink="/board" [queryParams]="{project: key()}">Open the board</a>
-    <a class="btn" [routerLink]="[...base(), 'claims']">Open the claims map</a>
-  }
-</bt-page-head>
+<header bt-page-header [heading]="name()" [context]="context()" [busy]="!loaded() && !failure()"></header>
+<bt-project-tabs [base]="base()" current="overview" />
+
+@if (project()?.archived; as archived) {
+  <bt-banner tone="info" icon="archive" [heading]="'Archived on ' + archivedOn(archived.at) + ' by ' + (archived.by.member?.display_name ?? 'someone')">
+    “{{ archived.reason.text }}” Its work, claims and history stay as they were, and nothing new starts here.
+    @if (maintainer()) {
+      <a actions class="btn" [routerLink]="[...base(), 'settings']">Unarchive…</a>
+    }
+  </bt-banner>
+}
 
 @if (missing()) {
-  <section class="panel">
-    <bt-empty heading="This project is not one you can see">
-      <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
-    </bt-empty>
+  <section class="empty" aria-labelledby="ov-missing">
+    <h2 id="ov-missing">This project is not one you can see</h2>
+    <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
   </section>
 } @else if (denied()) {
-  <section class="panel">
-    <bt-empty [heading]="name() + ' is visible to its team only'">
-      <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
-    </bt-empty>
+  <section class="empty" aria-labelledby="ov-denied">
+    <h2 id="ov-denied">{{ name() }} is visible to its team only</h2>
+    <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
   </section>
 } @else if (failure() && !loaded()) {
-  <bt-banner tone="danger" live="alert" [heading]="'baton could not load ' + name() + '.'">
+  <bt-banner tone="danger" live="alert" [heading]="'baton could not load ' + name()">
     Your agents keep working; the page retries in 10 seconds.
     <button actions type="button" class="btn" (click)="retry()">Retry now</button>
   </bt-banner>
-} @else if (!loaded()) {
-  <section class="panel" [attr.aria-label]="'Loading ' + name()" aria-busy="true">
-    @for (row of [1, 2, 3]; track row) {
-      <div class="skel-row" aria-hidden="true"><span class="skel w25"></span><span class="skel w80"></span><span class="skel w60"></span></div>
-    }
-  </section>
 } @else if (loaded(); as loaded) {
-  @if (archived()) {
-    <bt-banner class="archived" tone="info" icon="archive" [heading]="name() + ' is archived: read-only, with its journal kept.'">
-      It takes no new claims or changes; its history stays.
-    </bt-banner>
-  }
-  <div class="layout">
-    <div class="stack">
-      <section class="panel" aria-labelledby="status-title">
-        <div class="panel-head">
-          <h2 id="status-title">Latest status</h2>
-          @if (loaded.project.latest_status; as status) {
-            <p class="aside by">
-              <bdi class="author">{{ status.text.author?.display_name ?? 'Someone outside baton' }}</bdi>
-              @if (statusAgent(); as agent) {<span aria-hidden="true"> · </span><span class="vh">, </span><span>{{ agent }}</span>}<span aria-hidden="true"> · </span><span class="vh">, </span><bt-time [at]="status.posted_at" />
-            </p>
-          }
-        </div>
-        <div class="panel-body">
-          @if (loaded.project.latest_status; as status) {
-            <div class="status">
-              <bt-markdown [source]="status.text.text" [topLevel]="4" />
-            </div>
-          } @else {
-            <p class="muted">No status posted in {{ name() }} yet. Agents post one with each status block.</p>
-          }
-        </div>
-      </section>
-
-      <section class="panel" aria-labelledby="note-title">
-        <div class="panel-head"><h2 id="note-title">Handoff note</h2></div>
-        @if (noteWritten()) {
-          <div class="panel-body note">
-            @for (entry of sections(); track entry.meta.key) {
-              <section class="section" [attr.aria-labelledby]="entry.meta.anchor">
-                <h3 [id]="entry.meta.anchor">{{ entry.meta.heading }}</h3>
-                @if (entry.section; as section) {
-                  <p class="version">
-                    v{{ section.version }} · <bdi class="by">{{ section.updated_by?.member?.display_name ?? section.text.author?.display_name ?? 'Someone outside baton' }}</bdi>,
-                    <bt-time [at]="section.updated_at" />
-                  </p>
-                }
-                @if (entry.section && entry.section.text.text.trim()) {
-                  <p class="body" dir="auto">{{ entry.section.text.text }}</p>
-                } @else {
-                  <p class="muted">{{ entry.meta.empty }}</p>
-                }
-              </section>
+  @if (isNew()) {
+    <section class="empty" aria-labelledby="ov-new">
+      <h2 id="ov-new">Tell baton where the work lives</h2>
+      <p>Add a source, such as a document library, a dataset, a research corpus or a repository, so people and agents can claim its parts. Then add the first work, or a plan that holds it.</p>
+      <div class="page-actions">
+        <a class="btn primary" [routerLink]="[...base(), 'sources']">Add a source</a>
+        <a class="btn" [routerLink]="[...base(), 'plans']">Write a plan</a>
+      </div>
+    </section>
+  } @else {
+    <div class="grid overview">
+      <div class="span-8 aside-stack">
+        <section class="card list" aria-labelledby="ov-ms">
+          <header><div class="t"><h2 class="title" id="ov-ms">Milestones</h2><p class="meta">Open ones, by due date</p></div></header>
+          <div class="row-list lined milestones">
+            @for (one of loaded.report.milestones; track one.id) {
+              <div class="row-item">
+                <span class="cell"><bt-icon name="milestone" /><a class="row-link" [routerLink]="[...base(), 'milestones']">{{ one.name }}</a></span>
+                <span class="cell" data-label="Due"><span class="trunc">{{ due(one.due_date) }}</span></span>
+                <span class="cell" data-label="Done"><bt-meter [done]="one.items_done" [total]="one.items_total" /></span>
+                <span class="cell" data-label="Overdue" [class.warn-text]="one.overdue_items > 0" [class.quiet]="!one.overdue_items">
+                  @if (one.overdue_items) {
+                    <bt-icon name="calendar-clock" class="inherit" /><span class="trunc">{{ one.overdue_items }} overdue</span>
+                  } @else {
+                    <span class="trunc">None overdue</span>
+                  }
+                </span>
+              </div>
+            } @empty {
+              <div class="row-item"><span class="cell quiet"><span class="trunc">No open milestone</span></span></div>
             }
-            <p class="sub how">To change a section, ask your agent to update the handoff note (baton’s MCP tools), or use devkit’s <code>dev note</code>.</p>
           </div>
-        } @else {
-          <bt-empty heading="How a project gets its note">
-            <p>{{ name() }} has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit:</p>
-            <bt-command command="baton import devkit" />
-          </bt-empty>
-        }
-      </section>
-    </div>
+        </section>
 
-    <div class="stack">
-      <section class="panel" aria-labelledby="now-title">
-        <div class="panel-head">
-          <h2 id="now-title">Now ({{ loaded.nowMore ? loaded.now.length + '+' : loaded.now.length }})</h2>
-          <a class="aside" [routerLink]="[...base(), 'items']">All work items</a>
-        </div>
-        @if (loaded.now.length) {
-          <ul class="panel-body now">
-            @for (item of loaded.now; track item.id) {
-              <li>
-                <a class="id" [routerLink]="['/items', item.id]"><code>{{ item.id }}</code></a>
-                <span class="title" dir="auto">{{ item.title }}</span>
-                @if (itemChip(item); as chip) {
-                  <bt-state-chip [group]="chip.group" [state]="chip.state" />
-                }
-                <span class="who">{{ item.assignee?.member?.display_name ?? item.assignee?.team?.name ?? 'no assignee' }}</span>
-              </li>
+        <section class="card list" aria-labelledby="ov-who">
+          <header><div class="t"><h2 class="title" id="ov-who">Who works on what</h2><p class="meta">Open work each person and their agents are responsible for, in name order</p></div></header>
+          <div class="row-list lined who-list" btRows>
+            @for (row of who(); track row.key) {
+              <div class="row-item">
+                <span class="cell">
+                  @if (row.key === 'nobody') {
+                    <span class="nobody" aria-hidden="true"></span><a class="row-link" [routerLink]="[...base(), 'work']" [queryParams]="{responsible: 'unassigned'}">{{ row.name }}</a>
+                  } @else {
+                    <bt-avatar size="sm" [name]="row.name" /><a class="row-link" [routerLink]="[...base(), 'work']" [queryParams]="{responsible: row.key}">{{ row.name }}@if (row.key === readerId()) {<span class="muted"> (you)</span>}</a>
+                  }
+                </span>
+                <span class="cell" data-label="Now" [class.warn-text]="!!row.warn" [class.quiet]="row.key === 'nobody'">
+                  @if (row.warn === 'away') {
+                    <bt-icon name="plane" class="inherit" />
+                  } @else if (row.warn === 'blocked') {
+                    <bt-icon name="octagon-alert" class="inherit" />
+                  } @else if (row.agent) {
+                    <bt-agent-mark [person]="row.name" [agent]="row.agent" />
+                  }
+                  <span class="trunc">{{ row.now }}</span>
+                </span>
+                <span class="cell end" data-label="Open"><span class="trunc">{{ row.open }}</span></span>
+              </div>
+            } @empty {
+              <div class="row-item"><span class="cell quiet"><span class="trunc">Nobody has open work here</span></span></div>
             }
-          </ul>
-        } @else {
-          <p class="panel-body muted">Nothing in Now. Items move here when someone starts them.</p>
-        }
-      </section>
+          </div>
+          <footer><a class="btn" [routerLink]="[...base(), 'work']">Open the work board</a></footer>
+        </section>
 
-      <section class="panel" aria-labelledby="records-title">
-        <div class="panel-head"><h2 id="records-title">From the records</h2></div>
-        <dl class="panel-body facts">
-          @if (loaded.project.default_branch; as branch) {
-            <dt>Default branch</dt>
-            <dd><code>{{ branch }}</code></dd>
-          }
-          @if (loaded.note?.generated ?? loaded.project.generated; as generated) {
-            <dt>Open items</dt>
-            <dd>{{ generated.open_items }}</dd>
-            @if (generated.branches?.length) {
-              <dt>Branches with work</dt>
-              <dd>
-                @for (branch of generated.branches; track branch) {
-                  <code>{{ branch }}</code>{{ $last ? '' : ', ' }}
-                }
-              </dd>
-            }
-            @if (generated.latest_commits?.length) {
-              <dt>Latest commit</dt>
-              <dd><code>{{ generated.latest_commits![0] }}</code></dd>
-            }
-          }
-          @if (loaded.handoffsWaiting !== null) {
-            <dt>Handoffs</dt>
-            <dd>{{ loaded.handoffsWaiting }} waiting</dd>
-          }
-          <dt>{{ loaded.bindings.length === 1 ? 'Source' : 'Sources' }}</dt>
-          <dd>
-            @if (loaded.bindings.length) {
-              <ul class="sources">
-                @for (binding of loaded.bindings; track binding.id) {
-                  <li><code>{{ sourceLine(binding) }}</code></li>
-                }
-              </ul>
-            } @else {
-              none bound yet
-            }
-          </dd>
-          @if (commands().length) {
-            <dt>Commands</dt>
-            <dd>
-              @for (command of commands(); track command[0]) {
-                <span class="command">{{ command[0] }}: <code>{{ command[1] }}</code></span>
+        <section class="card" aria-labelledby="ov-note">
+          <header><div class="t"><h2 class="title" id="ov-note">Handoff note</h2><p class="meta">{{ sections().length ? 'What the next person needs to know, in ' + sections().length + (sections().length === 1 ? ' section' : ' sections') : 'No note yet' }}</p></div></header>
+          @if (sections().length) {
+            <div class="reading note">
+              @for (entry of sections(); track entry.meta.key) {
+                <h3 [id]="entry.meta.anchor">{{ entry.meta.heading }}</h3>
+                <p class="byline">
+                  <bt-avatar size="sm" [name]="author(entry)" />
+                  <span class="by-text"><b>{{ author(entry) }}</b>@if (agentOf(entry); as agent) {<span> with {{ agent }}</span>}, <bt-time [at]="entry.section!.updated_at" /></span>
+                </p>
+                <p dir="auto" class="note-text">{{ entry.section!.text.text }}</p>
               }
-            </dd>
+            </div>
+            <footer><span class="meta">To change a section, ask your agent to update the handoff note.</span></footer>
+          } @else {
+            <p class="muted">{{ name() }} has no handoff note yet. Ask your agent to write its purpose and current state, or import it from devkit with <code>baton import devkit</code>.</p>
           }
-        </dl>
-        @if (generated(); as line) {
-          <p class="vh">{{ line }}</p>
-        }
-      </section>
+        </section>
+      </div>
+
+      <div class="span-4 aside-stack">
+        <section class="card" aria-labelledby="ov-risk">
+          <header><span class="kind warn-tile"><bt-icon name="triangle-alert" /></span><div class="t"><h2 class="title" id="ov-risk">At risk</h2><p class="meta">From the blocked and overdue work</p></div></header>
+          @if (risks().length) {
+            <ul class="said-list">
+              @for (risk of risks(); track $index) {
+                <li>
+                  @if (risk.item; as item) {
+                    <a [routerLink]="[...base(), 'work']">{{ item }}</a>
+                  }{{ risk.rest }}
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="muted">Nothing is blocked or overdue, and no column is over its limit.</p>
+          }
+        </section>
+        <section class="card list" aria-labelledby="ov-src">
+          <header><div class="t"><h2 class="title" id="ov-src">Where the work lives</h2><p class="meta">{{ loaded.bindings.length }} {{ loaded.bindings.length === 1 ? 'source' : 'sources' }}</p></div></header>
+          <div class="row-list lined src-mini">
+            @for (binding of loaded.bindings; track binding.id) {
+              <div class="row-item">
+                <span class="cell"><bt-icon [name]="icon(binding)" /><a class="row-link" [routerLink]="[...base(), 'claims']"><span [class.key]="binding.source.kind === 'git' || binding.source.kind === 'dataset'">{{ binding.source.display_url }}</span></a></span>
+                <span class="cell quiet"><span class="trunc">{{ kind(binding) }}</span></span>
+              </div>
+            } @empty {
+              <div class="row-item"><span class="cell quiet"><span class="trunc">No source yet</span></span></div>
+            }
+          </div>
+          <footer><a class="btn quiet" [routerLink]="[...base(), 'sources']">All sources</a></footer>
+        </section>
+      </div>
     </div>
+  }
+} @else {
+  <div class="grid overview" btSkeleton aria-label="Loading the overview">
+    <div class="span-8 aside-stack">
+      <section class="card"><header><div class="t"><h2 class="title">Milestones</h2><p class="meta">Loading</p></div></header></section>
+      <section class="card"><header><div class="t"><h2 class="title">Who works on what</h2><p class="meta">Loading</p></div></header></section>
+    </div>
+    <div class="span-4 aside-stack"><section class="card"><header><div class="t"><h2 class="title">At risk</h2><p class="meta">Loading</p></div></header></section></div>
   </div>
 }

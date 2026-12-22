@@ -1,0 +1,212 @@
+<dialog #dialog class="add-item" [attr.aria-labelledby]="id + '-heading'" (cancel)="onCancel($event)" (close)="onClose()">
+  <form class="dlg" novalidate (submit)="submit($event)">
+    <h1 [id]="id + '-heading'">{{ heading() }}</h1>
+
+    @if (templateChange(); as change) {
+      <bt-banner tone="warning" icon="refresh-cw" live="status" [heading]="'The ' + change.name + ' template has a new version, ' + change.version">
+        The form now follows it; check the parts marked new.
+      </bt-banner>
+    }
+
+    @if (!fixedProject()) {
+      <div class="field">
+        <label [for]="controlId('project')">Project</label>
+        <select [id]="controlId('project')" [value]="chosenProject() ?? ''" (change)="chooseProject($any($event.target).value)">
+          @for (one of writable(); track one.id) {
+            <option [value]="one.id">{{ one.name }}</option>
+          }
+        </select>
+      </div>
+    }
+
+    @if (typesFailed()) {
+      <bt-banner tone="danger" live="alert" heading="baton could not read the kinds of work">
+        Nothing was added. Try again in a moment.
+        <button actions type="button" class="btn" (click)="retryTypes()">Retry</button>
+      </bt-banner>
+    } @else if (!type()) {
+      <p class="muted" role="status">Reading the kinds of work…</p>
+    } @else {
+      <div class="field">
+        <label [for]="controlId('kind')">Kind of work</label>
+        <select autofocus [id]="controlId('kind')" [value]="kind() ?? ''" [attr.aria-describedby]="controlId('kind') + '-hint'" (change)="choose($any($event.target).value)">
+          @for (group of groups(); track group.label) {
+            <optgroup [label]="group.label">
+              @for (one of group.types; track one.key) {
+                <option [value]="one.key" [selected]="one.key === kind()">{{ one.name }}</option>
+              }
+            </optgroup>
+          }
+        </select>
+        <span class="hint" [id]="controlId('kind') + '-hint'">{{ hint() }}</span>
+      </div>
+
+      <div class="field">
+        <label [for]="controlId('title')">Title</label>
+        <input
+          type="text"
+          maxlength="200"
+          autocomplete="off"
+          [id]="controlId('title')"
+          [value]="title()"
+          [attr.aria-invalid]="!!errorOf('title')"
+          [attr.aria-describedby]="describedBy('title')"
+          (input)="setTitle($any($event.target).value)"
+          (blur)="leave('title')"
+        />
+        @if (errorOf('title'); as error) {
+          <span class="error" [id]="controlId('title') + '-error'"><bt-icon name="circle-x" [size]="14" /><span>{{ error }}</span></span>
+        }
+      </div>
+
+      <ng-template #partTpl let-part>
+        @if (part.kind === 'boolean') {
+          <label class="check">
+            <input type="checkbox" [id]="controlId(part.key)" [checked]="checked(part)" (change)="setValue(part.key, $any($event.target).checked)" />
+            <span>{{ part.label }}</span>
+            @if (marked().has(part.key)) {
+              <span class="new">New</span>
+            }
+          </label>
+        } @else {
+          <div class="field">
+            <label [for]="controlId(part.key)">
+              {{ part.label }}@if (!part.required) {<span class="opt-word">, optional</span>}
+              @if (marked().has(part.key)) {
+                <span class="new">New</span>
+              }
+            </label>
+            @switch (part.kind) {
+              @case ('section') {
+                <textarea [id]="controlId(part.key)" [attr.maxlength]="part.maxLength" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key)" (input)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)"></textarea>
+              }
+              @case ('long_text') {
+                <textarea [id]="controlId(part.key)" [attr.maxlength]="part.maxLength" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key)" (input)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)"></textarea>
+              }
+              @case ('date') {
+                <input type="date" [id]="controlId(part.key)" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key, true)" (input)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)" />
+                <span class="hint" [id]="controlId(part.key) + '-hint'">{{ dateHint() }}</span>
+              }
+              @case ('uri') {
+                <input type="url" inputmode="url" placeholder="https://" [id]="controlId(part.key)" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key, true)" (input)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)" />
+                <span class="hint" [id]="controlId(part.key) + '-hint'">A link to it, such as its SharePoint, Drive or BigQuery address</span>
+              }
+              @case ('number') {
+                <input type="number" [id]="controlId(part.key)" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key)" (input)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)" />
+              }
+              @case ('choice') {
+                <select [id]="controlId(part.key)" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key)" (change)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)">
+                  <option value="">Choose one</option>
+                  @for (choice of part.choices; track choice) {
+                    <option [value]="choice" [selected]="choice === value(part)">{{ choice.charAt(0).toUpperCase() + choice.slice(1) }}</option>
+                  }
+                </select>
+              }
+              @case ('member') {
+                <select [id]="controlId(part.key)" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key)" (change)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)">
+                  <option value="">Choose a person</option>
+                  @for (option of pickOptions(); track option.key) {
+                    @if (option.group === 'person') {
+                      <option [value]="option.key.slice(7)" [selected]="option.key.slice(7) === value(part)">{{ option.name }}</option>
+                    }
+                  }
+                </select>
+              }
+              @default {
+                <input type="text" autocomplete="off" [id]="controlId(part.key)" [attr.maxlength]="part.maxLength" [value]="value(part)" [attr.aria-invalid]="!!errorOf(part.key)" [attr.aria-describedby]="describedBy(part.key)" (input)="setValue(part.key, $any($event.target).value)" (blur)="leave(part.key)" />
+              }
+            }
+            @if (errorOf(part.key); as error) {
+              <span class="error" [id]="controlId(part.key) + '-error'"><bt-icon name="circle-x" [size]="14" /><span>{{ error }}</span></span>
+            }
+          </div>
+        }
+      </ng-template>
+
+      @for (part of parts().required; track part.key) {
+        <ng-container *ngTemplateOutlet="partTpl; context: {$implicit: part}" />
+      }
+
+      @if (more(); as more) {
+        <details class="more" [open]="moreOpen()" (toggle)="moreOpen.set($any($event.target).open)">
+          <summary><bt-icon name="chevron-right" />{{ more }}</summary>
+          <div class="parts">
+            @for (part of parts().optional; track part.key) {
+              <ng-container *ngTemplateOutlet="partTpl; context: {$implicit: part}" />
+            }
+          </div>
+        </details>
+      }
+
+      <div class="field" role="group" [attr.aria-labelledby]="id + '-who'">
+        <span class="lbl" [id]="id + '-who'">Who does it</span>
+        <span class="who">
+          <span class="who-pick"><bt-assignee-picker [label]="whoLabel()" spoken="who does it, change it" heading="Who does it" [options]="pickOptions()" [chosen]="chosenKey()" (picked)="pick($event)" /></span>
+          @if (who().kind !== 'nobody') {
+            <button type="button" class="btn quiet" (click)="nobody()">Leave it with nobody</button>
+          }
+        </span>
+        <span class="hint">{{ whoWords() }}</span>
+      </div>
+
+      <div class="where">
+        <div class="field">
+          <label [for]="controlId('plan')">Plan</label>
+          <select [id]="controlId('plan')" [value]="plan() ?? ''" [attr.aria-invalid]="!!errorOf('plan')" [attr.aria-describedby]="id + '-accountable'" (change)="setPlan($any($event.target).value || null)">
+            @for (one of planChoices(); track one.id) {
+              <option [value]="one.id" [selected]="one.id === plan()">{{ one.title }}</option>
+            }
+            <option value="" [selected]="!plan()">In no plan</option>
+          </select>
+        </div>
+        <div class="field">
+          <label [for]="controlId('milestone')">Milestone</label>
+          <select [id]="controlId('milestone')" [value]="milestone() ?? ''" (change)="milestone.set($any($event.target).value || null)">
+            <option value="" [selected]="!milestone()">None</option>
+            @for (one of openMilestones(); track one.id) {
+              <option [value]="one.id" [selected]="one.id === milestone()">{{ milestoneLabel(one) }}</option>
+            }
+          </select>
+        </div>
+        <div class="field">
+          <label [for]="controlId('priority')">Priority</label>
+          <select [id]="controlId('priority')" [value]="priority()" (change)="priority.set($any($event.target).value)">
+            <option value="high">High</option>
+            <option value="normal" selected>Normal</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+      </div>
+      <p class="hint accountable" [id]="id + '-accountable'">{{ accountable() }}</p>
+
+      <fieldset class="choice">
+        <legend>Starts in</legend>
+        <label class="opt">
+          <input type="radio" [name]="id + '-state'" value="ready" [checked]="state() === 'ready'" (change)="state.set('ready')" />
+          <span>Ready</span>
+          <span class="explain">On the board now, for someone to start</span>
+        </label>
+        <label class="opt">
+          <input type="radio" [name]="id + '-state'" value="backlog" [checked]="state() === 'backlog'" (change)="state.set('backlog')" />
+          <span>Backlog</span>
+          <span class="explain">Kept off the board until someone moves it to Ready</span>
+        </label>
+      </fieldset>
+    }
+
+    @if (failure(); as failure) {
+      <p class="failed" role="alert"><bt-icon name="circle-x" [size]="14" /><span>{{ failure }}</span></p>
+    }
+
+    <div class="actions">
+      @if (confirming()) {
+        <p class="discard-ask" [id]="id + '-ask'"><strong>Discard this work item?</strong> What you wrote is not kept.</p>
+        <button type="button" class="btn danger" [attr.aria-describedby]="id + '-ask'" (click)="discard()">Discard</button>
+        <button type="button" class="btn keep-writing" [attr.aria-describedby]="id + '-ask'" (click)="keepWriting()">Keep writing</button>
+      } @else {
+        <button type="button" class="btn cancel" (click)="cancel()">Cancel</button>
+      }
+      <button type="submit" class="btn primary" [disabled]="!ready() || busy()">{{ busy() ? 'Adding…' : 'Add work item' }}</button>
+    </div>
+  </form>
+</dialog>

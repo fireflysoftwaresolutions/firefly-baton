@@ -13,6 +13,9 @@
       <span class="count" aria-hidden="true">{{ filterChips().length }}</span>
     }
   </button>
+  @if (canAdd()) {
+    <button class="btn primary" type="button" (click)="openAddItem()">Add work item</button>
+  }
 </header>
 
 <div id="work-view" class="pop" popover role="dialog" aria-labelledby="work-view-t">
@@ -26,9 +29,12 @@
   </label>
   <fieldset class="choice inline">
     <legend>Columns</legend>
-    <label class="check"><input type="checkbox" [checked]="!hidden().has('backlog')" (change)="toggleColumn('backlog', $any($event.target).checked)" />Backlog</label>
-    <label class="check"><input type="checkbox" [checked]="!hidden().has('canceled')" (change)="toggleColumn('canceled', $any($event.target).checked)" />Canceled</label>
+    <label class="check"><input type="checkbox" [checked]="shown().has('backlog')" (change)="toggleColumn('backlog', $any($event.target).checked)" />Backlog</label>
+    <label class="check"><input type="checkbox" checked disabled />Ready, In progress, Blocked, In review</label>
+    <label class="check"><input type="checkbox" [checked]="shown().has('done')" (change)="toggleColumn('done', $any($event.target).checked)" />Done, closed in the last 14 days</label>
+    <label class="check"><input type="checkbox" [checked]="shown().has('canceled')" (change)="toggleColumn('canceled', $any($event.target).checked)" />Canceled</label>
   </fieldset>
+  <p class="meta">The board’s address keeps these, so a link to it opens the same view.</p>
   <footer><button class="btn" type="button" popovertarget="work-view" popovertargetaction="hide">Done</button></footer>
 </div>
 
@@ -107,8 +113,16 @@
       <p>Work you or your agents are responsible for appears here, from every project. Take work from a project’s board, or ask your lead.</p>
     } @else {
       <h2 id="work-empty">Add the first piece of work</h2>
-      <p>A work item is anything someone does in {{ scopeName() }}: a research question, a section of a document, an analysis, a change to a repository. Ask an agent to add them from a plan, or bring a devkit project’s items in with the import.</p>
-      <div class="page-actions"><code class="key">baton import ~/Development/.handoff --project {{ projectKey() }}</code></div>
+      <p>A work item is anything someone does in {{ scopeName() }}: a research question, a section of a document, an analysis, a change to a repository. Add one with Add work item, or ask your agent to add the work of a plan.</p>
+      <div class="page-actions">
+        @if (canAdd()) {
+          <button class="btn" type="button" (click)="openAddItem()">Add work item</button>
+        }
+        @if (plansLink(); as plans) {
+          <a class="btn" [routerLink]="plans">Start from a plan</a>
+        }
+      </div>
+      <p class="muted">Work kept in devkit comes over with its import, <code class="key">baton import devkit &lt;path&gt;</code>.</p>
     }
   </section>
 } @else if (empty()) {
@@ -124,7 +138,7 @@
       <p class="toolbar-note muted">{{ note }} <button class="btn quiet" type="button" popovertarget="work-view">Show columns</button></p>
     }
     <bt-work-board
-      [columns]="columns()"
+      [columns]="boardColumns()"
       [lanes]="lanes()"
       [cards]="cards()"
       [laneMoves]="board.lane_moves"
@@ -150,3 +164,5 @@
     (confirmed)="confirmReason($event)"
   />
 }
+
+<bt-add-item-dialog #addItem [project]="project()" (added)="onAdded($event)" />

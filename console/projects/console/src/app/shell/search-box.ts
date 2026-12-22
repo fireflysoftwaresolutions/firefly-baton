@@ -6,7 +6,7 @@ import {BatonApi} from '../core/api';
 import {Projects} from '../core/projects';
 
 const GROUPS: {kind: SearchHit['kind']; heading: string}[] = [
-  {kind: 'item', heading: 'Work items'},
+  {kind: 'item', heading: 'Work'},
   {kind: 'comment', heading: 'Comments'},
   {kind: 'note_section', heading: 'Handoff notes'},
   {kind: 'plan', heading: 'Plans'},

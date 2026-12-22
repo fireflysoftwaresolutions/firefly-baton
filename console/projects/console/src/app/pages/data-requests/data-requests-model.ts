@@ -1,4 +1,4 @@
-import {absoluteTime, relativeTime, type DataRequest} from 'baton-ui';
+import {absoluteTime, type DataRequest} from 'baton-ui';
 
 /** Where the reader's latest export stands, which decides the page's answer and the export row's line. */
 export type ExportStatus =
@@ -39,36 +39,66 @@ export function latestExport(own: readonly DataRequest[], now: Date): ExportStat
   return latest ? exportStatus(latest, now) : {kind: 'none'};
 }
 
-/** The sentence that answers the page's question for the reader's export (console.md, Data requests). */
-export function exportSentence(status: ExportStatus, now: Date, zone: string): string | null {
-  switch (status.kind) {
-    case 'preparing':
-      return 'Preparing your copy. It is ready within 1 hour; you get an inbox notice.';
-    case 'ready':
-      return `Your copy is ready. Download it once before ${absoluteTime(status.until, now, zone)}; then baton deletes it.`;
-    case 'downloaded':
-      return `Downloaded ${absoluteTime(status.at, now, zone)}. baton deleted its copy; ask for a new one any time.`;
-    case 'lapsed':
-      return 'Your copy was not downloaded within 24 hours, so baton deleted it. Ask for a new one.';
-    default:
-      return null;
+const day = (at: Date, now: Date, zone: string) => absoluteTime(at, now, zone).replace(/, \d\d:\d\d$/, '');
+
+/** The Done or due cell of a request: "Until Dec 22, 10:40", "Ready within 1 hour", "By Jan 20". */
+export function doneOrDue(request: DataRequest, now: Date, zone: string): string {
+  if (request.kind === 'export') {
+    const status = exportStatus(request, now);
+    switch (status.kind) {
+      case 'ready':
+        return `Until ${absoluteTime(status.until, now, zone)}`;
+      case 'preparing':
+        return 'Ready within 1 hour';
+      case 'downloaded':
+        return `Downloaded ${absoluteTime(status.at, now, zone)}`;
+      case 'lapsed':
+        return 'Deleted, not downloaded';
+      default:
+        return 'Refused';
+    }
   }
+  if (request.state === 'refused') return 'Refused; the reason is in your inbox';
+  if (request.state === 'completed') return request.completed_at ? `Done ${day(new Date(request.completed_at), now, zone)}` : 'Done';
+  return `By ${day(new Date(request.due_at), now, zone)}`;
 }
 
-/** "until Dec 22, 09:40 (in 23 h). Downloading deletes the copy from baton." */
-export function downloadNote(until: Date, now: Date, zone: string): string {
-  return `until ${absoluteTime(until, now, zone)} (${relativeTime(until, now)}). Downloading deletes the copy from baton.`;
+export interface DataContext {
+  readonly own: readonly DataRequest[];
+  readonly status: ExportStatus;
+  /** Erasures of other members waiting for this admin. */
+  readonly waiting: number;
+  readonly legalHold: boolean;
+  readonly organization: string;
 }
 
-/** The answer of the page: the export when there is one to tell about, otherwise the reader's requests. */
-export function dataAnswer(own: readonly DataRequest[], status: ExportStatus, now: Date, zone: string): string {
-  const exportLine = exportSentence(status, now, zone);
-  if (exportLine) return exportLine;
-  if (!own.length) return 'You have not asked for your data yet.';
-  const erasure = own.find((request) => request.kind === 'erasure');
-  if (erasure?.state === 'requested') return `Your erasure request waits for an admin. It is due ${absoluteTime(new Date(erasure.due_at), now, zone)}.`;
-  if (erasure?.state === 'approved' || erasure?.state === 'running') return `Your erasure is approved. It runs by ${absoluteTime(new Date(erasure.due_at), now, zone)}.`;
-  return 'Your requests are below, newest first.';
+/** The page's context line: the copy first, then what waits for an admin ("Your copy is ready to download once; 1 erasure waits for an admin"). */
+export function dataContext(context: DataContext, now: Date, zone: string): string {
+  if (context.legalHold) return `${context.organization} is under a legal hold: erasures wait, copies still work`;
+  const waiting = context.waiting ? `${context.waiting} ${context.waiting === 1 ? 'erasure waits' : 'erasures wait'} for an admin` : null;
+  const parts: string[] = [];
+  switch (context.status.kind) {
+    case 'ready':
+      parts.push('Your copy is ready to download once');
+      break;
+    case 'preparing':
+      parts.push('Your copy is being prepared, ready within 1 hour');
+      break;
+    case 'downloaded':
+      parts.push(`You downloaded your copy at ${absoluteTime(context.status.at, now, zone)}; baton deleted it`);
+      break;
+    case 'lapsed':
+      parts.push('Your copy was not downloaded within 24 hours, so baton deleted it');
+      break;
+  }
+  const erasure = context.own.find((request) => request.kind === 'erasure' && ['requested', 'approved', 'running'].includes(request.state));
+  if (erasure) {
+    const due = `due by ${day(new Date(erasure.due_at), now, zone)}`;
+    parts.push(`${parts.length ? 'your' : 'Your'} erasure ${erasure.state === 'requested' ? 'waits for an admin' : 'is approved'}, ${due}`);
+  }
+  if (!parts.length && !context.own.length) parts.push('You have not asked for your data yet');
+  if (waiting) parts.push(waiting);
+  return parts.length ? parts.join('; ') : 'Your requests, newest first';
 }
 
 /** A file name for the downloaded export: baton-data-acme-2026-12-21.json. */

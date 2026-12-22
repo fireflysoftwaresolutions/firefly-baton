@@ -7,7 +7,7 @@ import {type WorkCard, type WorkColumn, type WorkLane, type WorkMove, columnLoad
 const COLUMNS: WorkColumn[] = [
   {key: 'ready', label: 'Ready'},
   {key: 'in_progress', label: 'In progress', limit: 1},
-  {key: 'in_review', label: 'In review'},
+  {key: 'in_review', label: 'In review', laneLimit: 2},
   {key: 'done', label: 'Done'},
 ];
 const LANES: WorkLane[] = [
@@ -110,6 +110,14 @@ describe('WorkBoard', () => {
     expect(research.querySelector('footer bt-agent-mark')?.getAttribute('aria-label')).toBe('Claude, working for Ana Ruiz');
     expect(cardEl('T-3').querySelector('.due')?.classList).toContain('warn-text');
     await expectNoAxeViolations(fixture.nativeElement);
+  });
+
+  it('says a column’s limit per lane in its head, only where the column has one', async () => {
+    const {board} = await render();
+    const heads = [...board.querySelectorAll('.wb-head')] as HTMLElement[];
+    expect(visibleText(heads[2].querySelector('.lane-limit'))).toBe('At most 2 per lane');
+    expect(heads[2].querySelector('.lane-limit')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('At most 2 cards per lane');
+    expect(heads.filter((head) => head.querySelector('.lane-limit')).length).toBe(1);
   });
 
   it('warns, never blocks, when a column passes its limit', async () => {

@@ -62,6 +62,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/.well-known/oauth-protected-resource/mcp/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * OAuth protected resource metadata of the MCP server's full tool set (RFC 9728), for chat hosts (D209)
+         * @description Public, cacheable for an hour (Cache-Control public, max-age=3600). The same document as getMcpProtectedResourceMetadata, whose resource is <public url>/mcp/all: a chat host that connects there lists every tool instead of its core set (D173). baton accepts a token whose audience is either MCP resource and refuses any other audience, a query on the resource included; tools/call checks the same scopes on both. contracts/mcp-auth.md is the normative description.
+         */
+        get: operations["getMcpFullSetProtectedResourceMetadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/login": {
         parameters: {
             query?: never;
@@ -10282,6 +10302,28 @@ export interface operations {
         };
     };
     getMcpProtectedResourceMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProtectedResourceMetadata"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getMcpFullSetProtectedResourceMetadata: {
         parameters: {
             query?: never;
             header?: never;

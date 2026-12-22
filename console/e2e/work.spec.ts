@@ -7,10 +7,12 @@ test.describe('Work board, teams and choosing an organization', () => {
     await world('full', 'lea');
     await signIn(page, '/p/acme/eu-fee-launch/work');
     await expect(page.getByRole('heading', {level: 1, name: 'Work'})).toBeVisible();
-    await expect(page.locator('.page-head .context')).toHaveText('12 open items in EU fee launch, 2 with nobody on them');
+    await expect(page.locator('.page-head .context')).toHaveText('11 open items and 2 done in EU fee launch; 2 have nobody on them');
     await expect(page.locator('.wb-head h3')).toHaveText(['Ready', 'In progress', 'Blocked', 'In review', 'Done']);
     await expect(page.locator('.wip').nth(1)).toHaveClass(/over/);
     await expect(page.locator('.wip').nth(1)).toContainText('of a limit of 3');
+    await expect(page.locator('.wb-head').nth(1).locator('.lane-limit')).toHaveText('At most 2 cards per lane');
+    await expect(page.locator('.toolbar-note')).toContainText('Backlog and Canceled are hidden: 1 item in the backlog.');
     await expect(page.locator('.wb-lane-head').first()).toContainText('Nobody yet');
     await expect(page.locator('.wb-lane-head').filter({hasText: 'Raj Mehta'})).toContainText('away until Jan 6');
     await expectAccessible(page);
@@ -45,6 +47,68 @@ test.describe('Work board, teams and choosing an organization', () => {
     await expect(card.locator('xpath=ancestor::*[contains(@class,"wb-col")]')).toHaveAttribute('aria-label', 'In progress, Ana Ruiz');
   });
 
+  test('adds a work item from the board with its template’s parts, and shows its card on the lane', async ({page, world, consoleErrors}) => {
+    await world('full', 'lea');
+    await signIn(page, '/p/acme/eu-fee-launch/work');
+    await page.getByRole('button', {name: 'Add work item'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Add work item to EU fee launch'});
+    await expect(dialog.getByLabel('Kind of work')).toHaveValue('research');
+    await expect(dialog.getByText('Answer a question from sources, with findings that cite them. Done when')).toBeVisible();
+    await expect(dialog.getByText('More from the research template: Scope, Sources to use, Due')).toBeVisible();
+    await expect(dialog.getByLabel('Plan')).toHaveValue('P-ii8w0plan01');
+    await expect(dialog.getByRole('button', {name: 'Add work item'})).toBeDisabled();
+    await dialog.getByLabel('Title').fill('IT fees');
+    await dialog.getByLabel('Question').fill('What do card fees cost small merchants in Italy, from the 2026 price lists?');
+    await dialog.getByRole('button', {name: /^Nobody yet/}).click();
+    await page.getByRole('dialog', {name: 'Who does it'}).getByRole('button', {name: /^Ana Ruiz Research/}).click();
+    await expect(dialog.getByText('Ana Ruiz is told and finds it in their inbox and on their lane.')).toBeVisible();
+    await expectAccessible(page);
+    await dialog.getByRole('button', {name: 'Add work item'}).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('status').filter({hasText: 'Added IT fees to Ready, for Ana Ruiz.'})).toBeVisible();
+    const card = page.getByRole('article', {name: 'IT fees'});
+    await expect(card).toBeFocused();
+    await expect(card.locator('xpath=ancestor::*[contains(@class,"wb-col")]')).toHaveAttribute('aria-label', 'Ready, Ana Ruiz');
+    await expect(page.locator('.page-head .context')).toHaveText('12 open items and 2 done in EU fee launch; 2 have nobody on them');
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test('asks before discarding a work item that has something typed', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/p/acme/eu-fee-launch/work');
+    await page.getByRole('button', {name: 'Add work item'}).click();
+    const dialog = page.getByRole('dialog', {name: 'Add work item to EU fee launch'});
+    await dialog.getByLabel('Title').fill('IT fees');
+    await page.keyboard.press('Escape');
+    await expect(dialog.getByText('Discard this work item?')).toBeVisible();
+    await expect(dialog.getByRole('button', {name: 'Keep writing'})).toBeFocused();
+    await dialog.getByRole('button', {name: 'Discard'}).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('article', {name: 'IT fees'})).toHaveCount(0);
+  });
+
+  test('remembers the columns a person shows on this board, and keeps them in the address', async ({page, world}) => {
+    await world('full', 'lea');
+    await signIn(page, '/p/acme/eu-fee-launch/work');
+    await page.getByRole('button', {name: /Group: Person/}).click();
+    await page.getByRole('dialog', {name: 'Show the board'}).getByLabel('Backlog').check();
+    await expect(page).toHaveURL(/columns=backlog,ready,in_progress,blocked,in_review,done$/);
+    await expect(page.locator('.wb-head h3')).toHaveText(['Backlog', 'Ready', 'In progress', 'Blocked', 'In review', 'Done']);
+    await page.goto('/p/acme/eu-fee-launch/work');
+    await expect(page).toHaveURL(/columns=backlog,ready,in_progress,blocked,in_review,done$/);
+    await expect(page.locator('.wb-head h3').first()).toHaveText('Backlog');
+  });
+
+  test('leads an empty board with Add work item and Start from a plan', async ({page, world}) => {
+    await world('empty', 'lea');
+    await signIn(page, '/p/acme/eu-fee-launch/work');
+    const empty = page.getByRole('region', {name: 'Add the first piece of work'});
+    await expect(empty.getByRole('button', {name: 'Add work item'})).toBeVisible();
+    await expect(empty.getByRole('link', {name: 'Start from a plan'})).toHaveAttribute('href', '/p/acme/eu-fee-launch/plans');
+    await expect(empty.locator('code')).toHaveText('baton import devkit <path>');
+    await expectAccessible(page);
+  });
+
   test('lists a team’s people with their agents and room', async ({page, world}) => {
     await page.emulateMedia({reducedMotion: 'reduce'});
     await world('full', 'lea');
@@ -60,11 +124,17 @@ test.describe('Work board, teams and choosing an organization', () => {
 
   test('chooses an organization after signing in, and says when a membership is not active', async ({page, world}) => {
     await world('full', 'lea');
-    await page.goto('/choose-organization?return_to=%2Fboard');
+    // A sign-in that names no organization of the person's several leaves a pending sign-in and its CSRF cookie.
+    await page.goto('/auth/login?choose=true&return_to=%2Fboard');
+    await page.waitForURL((url) => url.pathname === '/choose-organization');
     await expect(page.getByRole('heading', {level: 1, name: 'Choose an organization'})).toBeVisible();
+    await expect(page.locator('.lead')).toHaveText('You signed in as lea@acme.example, who belongs to 3 organizations here.');
     await page.getByRole('button', {name: 'Northwind'}).click();
     await expect(page.getByRole('alert')).toContainText('Your membership of Northwind is not active');
+    // The choice goes through only with the X-Baton-CSRF header that echoes the pending sign-in's cookie.
+    const chosen = page.waitForRequest((request) => request.url().endsWith('/auth/organizations/acme:choose'));
     await page.getByRole('button', {name: 'Acme'}).click();
+    expect((await chosen).headers()['x-baton-csrf']).toBe('csrf-signin-fixture');
     await page.waitForURL((url) => url.pathname === '/board');
   });
 });

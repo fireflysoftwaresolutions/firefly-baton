@@ -1,9 +1,12 @@
-// Work items of Payments at the fixture moment (10:42:05), with their comments, changelog, activities, results and
-// time. Refunds API (T-ihu5cyodam75) is In progress, locked by Ana Ruiz on feat/refunds; Lea Park approved its
-// commit c3d4e5f at 10:38. Test data only.
+// Work items at the fixture moment (10:42:05), with their comments, changelog, activities, results and time. EU fee
+// launch first: the board's cards open as items, and 3 Fees by country (DOC-ii8w0c3fbyxa) is Lea Park's section of
+// the report, drafted by her Claude Cowork and waiting on Ben's EU fee volumes. Then Payments: Refunds API
+// (T-ihu5cyodam75) is In progress, locked by Ana Ruiz on feat/refunds; Lea Park approved its commit c3d4e5f at 10:38.
+// Test data only.
 import type {
   AccountingTime,
   Activity,
+  BoardCard,
   ChangelogEntry,
   Comment,
   Dependency,
@@ -12,6 +15,55 @@ import type {
   WorkItem,
 } from '../../../projects/baton-ui/src/lib/api/index.ts';
 import {at, members, ref, type Person} from '../world.ts';
+
+/** The board's section of the report, as its item page reads it. */
+export const FEES_SECTION = 'DOC-ii8w0c3fbyxa';
+const launch = {id: 'prj_eu_fee_launch', key: 'acme/eu-fee-launch'};
+
+/**
+ * A card of the EU fee launch board as a work item, so each card opens its item page; 3 Fees by country carries the
+ * description, criteria, roles and lock the design shows.
+ */
+export function launchItem(card: BoardCard): WorkItem {
+  const base: WorkItem = {
+    id: card.id,
+    type: card.type,
+    project: launch,
+    title: card.title,
+    state: card.state,
+    bucket: 'now',
+    priority: card.priority,
+    assignee: card.responsible ? {kind: card.responsible.kind === 'lane' ? 'agent' : card.responsible.kind, member: card.responsible.member, team: card.responsible.team, agent: card.responsible.agent} : null,
+    due_date: card.due_date,
+    milestone: card.milestone,
+    plan: card.plan,
+    criteria: [],
+    allowed_transitions: [],
+    labels: [...card.labels],
+    watching: false,
+    created_at: '2026-12-01T09:00:00Z',
+    updated_at: at(-60),
+    version: card.version,
+  };
+  if (card.id !== FEES_SECTION) return base;
+  return {
+    ...base,
+    accountable: ref('lea'),
+    consulted: [{kind: 'person', member: ref('ben'), team: null, agent: null}],
+    informed: [{kind: 'person', member: ref('raj'), team: null, agent: null}],
+    lock: {claim: 'clm_item_fees', holder: ref('lea'), linked_branch: null, lease_end: {at: '2026-12-21T17:12:00Z', seconds_remaining: 27_235}},
+    description: {
+      context: text('lea', 'The fees for card-present and card-not-present payments in DE, FR, NL and ES, each with its source and date, and the volume each fee applies to from Ben’s analysis.'),
+    },
+    criteria: [
+      {text: text('lea', 'Every fee cites a source from 2025 or later'), checked: true},
+      {text: text('lea', 'The volume table uses sales.orders v13'), checked: false},
+    ],
+    blocked_by_open: ['DAT-ii8w0d9kq2re'],
+    version: 6,
+    updated_at: at(-30),
+  };
+}
 
 const payments = {id: 'prj_payments', key: 'acme/payments'};
 const author = (person: Person) => ref(person);
@@ -118,6 +170,26 @@ export function buildItemsWorld(): ItemsWorld {
   ];
   const comments: Comment[] = [
     {
+      id: 'cmt_fees_volumes',
+      item: FEES_SECTION,
+      text: text('ben', 'The NL volumes are in. @lea-park the table needs v13, not v12: 1,204 more orders.'),
+      attribution: inConsole('ben', -(17 * 60 + 2)),
+      mentions: [{member: ref('lea')}],
+      created_at: '2026-12-20T15:40:00Z',
+      deleted: false,
+      version: 1,
+    },
+    {
+      id: 'cmt_fees_wait',
+      item: FEES_SECTION,
+      text: text('lea', 'Thanks. Waiting for your v13 run before I paste the table.'),
+      attribution: {member: ref('lea'), agent: {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}, session: null, trust: 'mcp_connector', at: at(-61)},
+      mentions: [],
+      created_at: at(-61),
+      deleted: false,
+      version: 1,
+    },
+    {
       id: 'cmt_jpy',
       item: REFUNDS_ITEM,
       text: text('ben', 'rounding differs for JPY, @ana-ruiz can you check?'),
@@ -169,14 +241,32 @@ export function buildItemsWorld(): ItemsWorld {
     ],
   ]);
   const dependencies: Dependency[] = [
+    {blocker: 'DAT-ii8w0d9kq2re', blocked: FEES_SECTION, blocker_state: 'in_progress', created_at: '2026-12-18T09:00:00Z'},
     {blocker: 'T-ihu5c2cmig90', blocked: REFUNDS_ITEM, blocker_state: 'done', created_at: '2026-12-10T09:00:00Z'},
     {blocker: 'T-ihu5e4queu11', blocked: RETRIES, blocker_state: 'ready', created_at: '2026-12-12T09:00:00Z'},
   ];
   const activities: Activity[] = [
+    {id: 'act_fees_nl', session: 'ses_lea_cowork', item: FEES_SECTION, title: 'Drafting the NL row', state: 'running', started_at: at(-30)},
+    {id: 'act_fees_de_fr', session: 'ses_lea_cowork', item: FEES_SECTION, title: 'DE and FR drafted', state: 'succeeded', started_at: at(-64), ended_at: at(-44), active_minutes: 20, results: ['res_fees_v4']},
     {id: 'act_split', session: 'ses_ana_cc', item: REFUNDS_ITEM, title: 'Split the refund handler', state: 'succeeded', started_at: at(-44), ended_at: at(-11), active_minutes: 30, results: ['res_c3d4e5f']},
     {id: 'act_ses_ana_cc', session: 'ses_ana_cc', item: REFUNDS_ITEM, title: 'Write tests', state: 'running', started_at: at(-11)},
   ];
   const results: Result[] = [
+    {
+      id: 'res_fees_v4',
+      kind: 'document_version',
+      natural_key: 'EU fee report.docx v4',
+      source: 'reported',
+      state: 'recorded',
+      details: {},
+      project: launch.id,
+      activity: 'act_fees_de_fr',
+      item: FEES_SECTION,
+      attribution: {member: ref('lea'), agent: {id: 'agt_lea_cowork', host_kind: 'claude', label: 'Claude Cowork'}, device: {name: 'Claude Cowork', kind: 'connector'}, session: null, trust: 'mcp_connector', at: at(-44)},
+      unattributed: false,
+      recorded_at: at(-44),
+      version: 1,
+    },
     {
       id: 'res_c3d4e5f',
       kind: 'commit',

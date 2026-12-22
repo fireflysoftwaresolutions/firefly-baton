@@ -132,4 +132,15 @@ export function lockOf(id: string): string | null {
   return agent ? `${first}’s ${agent}` : first;
 }
 
-export const workState: {cards: BoardCard[]} = {cards: buildWorkCards()};
+/** The board's WIP limits by column (R57.6) and their version, which putBoardLimits checks. */
+export const INITIAL_LIMITS: Partial<Record<State, number>> = {in_progress: 3, in_review: 4};
+
+/** The limits per lane: In progress takes at most 2 cards on any one lane, so Ben's two analyses fill his. */
+export const INITIAL_LANE_LIMITS: Partial<Record<State, number>> = {in_progress: 2};
+
+export const workState: {cards: BoardCard[]; limits: Partial<Record<State, number>>; laneLimits: Partial<Record<State, number>>; limitsVersion: number} = {
+  cards: buildWorkCards(),
+  limits: {...INITIAL_LIMITS},
+  laneLimits: {...INITIAL_LANE_LIMITS},
+  limitsVersion: 3,
+};

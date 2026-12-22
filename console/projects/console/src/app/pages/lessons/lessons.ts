@@ -2,10 +2,11 @@ import {Component, DestroyRef, computed, effect, inject, input, signal, untracke
 import {Router} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  AgentMark,
+  Avatar,
   Banner,
   Clock,
   Empty,
-  Icon,
   READER_TIME_ZONE,
   ReasonDialog,
   Toasts,
@@ -41,6 +42,12 @@ interface Author {
 
 interface Row {
   readonly lesson: Lesson;
+  /** Who wrote it, as the byline's mark names them. */
+  readonly author: Author;
+  /** An agent wrote it (not an import): the byline's mark is the person's agent mark. */
+  readonly agent: boolean;
+  /** Its author is a placeholder from the devkit import, so it reaches no one yet. */
+  readonly placeholder: boolean;
   readonly byLine: string;
   readonly anchors: Segment[];
   readonly reach: Segment[];
@@ -59,9 +66,9 @@ function authorFrom(member: Member): Author {
  */
 @Component({
   selector: 'bt-lessons-page',
-  imports: [Banner, Empty, Icon, PageHead, ReasonDialog],
+  imports: [AgentMark, Avatar, Banner, Empty, PageHead, ReasonDialog],
   templateUrl: './lessons.html',
-  styleUrl: './lessons.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/lessons.css',
 })
 export class LessonsPage {
   readonly owner = input.required<string>();
@@ -149,6 +156,9 @@ export class LessonsPage {
       const author = this.authorOf(lesson);
       return {
         lesson,
+        author,
+        agent: !isImported(lesson),
+        placeholder: author.placeholder,
         byLine: this.byLine(lesson, author),
         anchors: anchorSegments(lesson.anchors),
         reach: consequenceSegments(lesson, this.projectName(), author.name, author.placeholder),

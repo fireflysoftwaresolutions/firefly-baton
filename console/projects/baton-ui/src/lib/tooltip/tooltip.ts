@@ -39,7 +39,9 @@ export class Tips {
     const doc = this.document;
     doc.addEventListener('pointerover', (event) => this.interest(event.target, 'pointer'), {passive: true, signal});
     doc.addEventListener('pointerout', (event) => this.lose(event as PointerEvent), {signal});
-    doc.addEventListener('focusin', (event) => this.interest(event.target, 'focus'), {signal});
+    // Focus moves inside the browser's popover steps (an auto popover gives focus back to its opener as it closes),
+    // and a popover may not open during another one's show or hide, so a tip asked for by focus waits for them to end.
+    doc.addEventListener('focusin', (event) => queueMicrotask(() => this.document.activeElement === event.target && this.interest(event.target, 'focus')), {signal});
     doc.addEventListener('focusout', () => this.hide(), {signal});
     doc.addEventListener(
       'keydown',

@@ -1,12 +1,16 @@
-import {Component} from '@angular/core';
+import {Component, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
+import {By} from '@angular/platform-browser';
+import {Router} from '@angular/router';
 import {type TestRequest} from '@angular/common/http/testing';
 import {ToastOutlet, type Board, type BoardCard} from 'baton-ui';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
-import {consoleProviders, http, project} from '../../../testing/console-testing';
+import {answer, consoleProviders, http, me, project} from '../../../testing/console-testing';
 import {Projects} from '../../core/projects';
+import {ConsoleSession} from '../../core/session';
+import {AddItemDialog} from '../../ui/add-item/add-item-dialog';
 import {WorkPage} from './work';
-import {cardOf, hiddenNote, lanesOf, workContext} from './work-model';
+import {DEFAULT_COLUMNS, cardOf, columnsFrom, columnsParam, hiddenColumns, hiddenNote, lanesOf, listContext, workContext} from './work-model';
 
 const ana = {id: 'mbr_ana', display_name: 'Ana Ruiz'};
 const ben = {id: 'mbr_ben', display_name: 'Ben Okafor'};
@@ -45,6 +49,7 @@ const benchmarks = card('RS-2', 'EU fee benchmarks', 'in_progress', {
 const volumes = card('DAT-1', 'EU fee volumes', 'in_progress', {type: 'analysis', source: {id: 'src_o', kind: 'dataset', name: 'sales.orders'}, responsible: {kind: 'person', member: ben, team: null, agent: null}});
 const review = card('RS-3', 'Source review for FR fees', 'ready', {responsible: null, take_requested: true});
 const backlog = card('DAT-2', 'Fee elasticity by segment', 'backlog', {responsible: {kind: 'person', member: ben, team: null, agent: null}});
+const done = card('RS-4', 'Desk research', 'done', {moves: []});
 
 const STATES: BoardCard['state'][] = ['backlog', 'ready', 'in_progress', 'in_review', 'done'];
 function boardOf(cards: BoardCard[], extra: Partial<Board> = {}): Board {
@@ -60,7 +65,14 @@ function boardOf(cards: BoardCard[], extra: Partial<Board> = {}): Board {
   return {
     scope: {kind: 'project', id: 'prj_eu', label: 'EU fee launch'},
     by: 'person',
-    columns: STATES.map((state) => ({state, label: {backlog: 'Backlog', ready: 'Ready', in_progress: 'In progress', in_review: 'In review', done: 'Done'}[state as 'ready'], count: 0, limit: state === 'in_progress' ? 1 : null, over_limit: false})),
+    columns: STATES.map((state) => ({
+      state,
+      label: {backlog: 'Backlog', ready: 'Ready', in_progress: 'In progress', in_review: 'In review', done: 'Done'}[state as 'ready'],
+      count: 0,
+      limit: state === 'in_progress' ? 1 : null,
+      lane_limit: state === 'in_review' ? 2 : null,
+      over_limit: false,
+    })),
     lanes: [lane('unassigned', 'unassigned', 'Nobody yet', null), lane('mbr_ana', 'person', 'Ana Ruiz', ana), lane('mbr_ben', 'person', 'Ben Okafor', ben)],
     read_only: false,
     lane_moves: true,
@@ -93,17 +105,46 @@ describe('work model', () => {
     expect(lanes[2].note).toEqual({text: 'away until Jan 6', warn: true});
   });
 
-  it('counts the open work in one line, and says what the hidden columns hold', () => {
-    const board = boardOf([interview, benchmarks, volumes, review, backlog]);
-    expect(workContext(board, 'EU fee launch', false, false, null)).toBe('5 open items in EU fee launch, 1 with nobody on it');
-    expect(workContext(board, 'EU fee launch', false, false, 'Dec 20, 17:00')).toBe('At Dec 20, 17:00: 5 open items in EU fee launch');
+  it('counts the open work in one line, Done and the backlog apart, and says what the hidden columns hold', () => {
+    const board = boardOf([interview, benchmarks, volumes, review, backlog, done]);
+    expect(workContext(board, 'EU fee launch', false, false, null)).toBe('4 open items and 1 done in EU fee launch; 1 has nobody on it');
+    expect(workContext(boardOf([interview, review, card('RS-5', 'Fact check', 'ready', {responsible: null})]), 'EU fee launch', false, false, null)).toBe(
+      '3 open items in EU fee launch; 2 have nobody on them',
+    );
+    expect(workContext(board, 'EU fee launch', false, false, 'Dec 20, 17:00')).toBe('At Dec 20, 17:00: 4 open items and 1 done in EU fee launch');
+    expect(workContext(board, 'your work', true, false, null)).toBe('4 open items for you and your agents, and 1 done');
     expect(workContext(boardOf([]), 'EU fee launch', false, false, null)).toBe('EU fee launch has no work items yet');
     expect(hiddenNote(board, new Set(['backlog', 'canceled']))).toBe('Backlog and Canceled are hidden: 1 item in the backlog.');
+    expect(hiddenNote(board, new Set(['canceled', 'done', 'backlog']))).toBe('Backlog, Done and Canceled are hidden: 1 item in the backlog.');
+  });
+
+  it('counts what the list shows: the open items and the backlog, never Done', () => {
+    const cards = [interview, benchmarks, volumes, review, backlog, card('DAT-3', 'Volume check for NL', 'backlog', {responsible: null})];
+    expect(listContext(cards, 'EU fee launch', false)).toBe('4 open items and 2 in the backlog in EU fee launch; 2 have nobody on them');
+    expect(listContext([interview], 'EU fee launch', false)).toBe('1 open item in EU fee launch');
+    expect(listContext([], 'EU fee launch', true)).toBe('No open item matches these filters');
+  });
+
+  it('reads the shown columns from the address, keeps the open states always in, and writes them in board order', () => {
+    expect(columnsFrom(undefined)).toBeNull();
+    expect(columnsFrom('nonsense')).toBeNull();
+    expect([...columnsFrom('done,backlog')!]).toEqual(['backlog', 'ready', 'in_progress', 'blocked', 'in_review', 'done']);
+    expect([...columnsFrom('ready')!]).toEqual(['ready', 'in_progress', 'blocked', 'in_review']);
+    expect(columnsParam(new Set(['canceled', 'ready', 'backlog']))).toBe('backlog,ready,canceled');
+    expect([...hiddenColumns(DEFAULT_COLUMNS)]).toEqual(['backlog', 'canceled']);
   });
 });
 
-@Component({imports: [WorkPage, ToastOutlet], template: `<bt-work-page owner="acme" repo="eu-fee-launch" /><bt-toasts />`})
-class Host {}
+@Component({imports: [WorkPage, ToastOutlet], template: `<bt-work-page owner="acme" repo="eu-fee-launch" [columns]="columns()" [view]="view()" /><bt-toasts />`})
+class Host {
+  readonly columns = signal<string | undefined>(undefined);
+  readonly view = signal<string | undefined>(undefined);
+}
+
+@Component({template: ''})
+class ListPage {}
+
+const REMEMBERED = 'baton.work.columns.mbr_lea.acme/eu-fee-launch';
 
 async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, onMove?: (request: TestRequest) => void) {
   for (let round = 0; round < 6; round++) {
@@ -118,26 +159,39 @@ async function serve(fixture: {whenStable(): Promise<unknown>}, board: Board, on
   }
 }
 
-async function render(board: Board) {
-  TestBed.configureTestingModule({providers: consoleProviders()});
+async function render(board: Board, options: {signedIn?: boolean; columns?: string; view?: string} = {}) {
+  TestBed.configureTestingModule({providers: consoleProviders([{path: 'p/:owner/:repo/items', component: ListPage}])});
+  if (options.signedIn) {
+    const session = TestBed.inject(ConsoleSession);
+    const signing = session.load();
+    answer('/v1/me', me('admin'));
+    await signing;
+  }
   const projects = TestBed.inject(Projects);
   const loading = projects.load();
   http().expectOne((request) => request.url === '/v1/projects').flush({items: [project('acme/eu-fee-launch', 'EU fee launch', {id: 'prj_eu'})], next_cursor: null});
   await loading;
   const fixture = TestBed.createComponent(Host);
+  fixture.componentInstance.columns.set(options.columns);
+  fixture.componentInstance.view.set(options.view);
   await serve(fixture, board);
   const element = fixture.nativeElement as HTMLElement;
   const cardEl = (id: string) => element.querySelector(`[id$="-c-${id}"]`) as HTMLElement;
-  return {fixture, element, cardEl};
+  const heads = () => [...element.querySelectorAll('.wb-head h3')].map((head) => head.textContent);
+  return {fixture, element, cardEl, heads};
 }
 
 describe('WorkPage', () => {
+  afterEach(() => localStorage.removeItem(REMEMBERED));
+
   it('answers what is open and who has it: the context line, columns with limits, lanes by person, and the hidden columns', async () => {
     const {fixture, element} = await render(boardOf([interview, benchmarks, volumes, review, backlog]));
     expect(element.querySelector('h1')?.textContent).toBe('Work');
-    expect(element.querySelector('.page-head .context')?.textContent).toBe('5 open items in EU fee launch, 1 with nobody on it');
+    expect(element.querySelector('.page-head .context')?.textContent).toBe('4 open items in EU fee launch; 1 has nobody on it');
     expect([...element.querySelectorAll('.wb-head h3')].map((head) => head.textContent)).toEqual(['Ready', 'In progress', 'In review', 'Done']);
     expect(visibleText(element.querySelectorAll('.wip')[1])).toBe('2 of 1');
+    expect(visibleText(element.querySelectorAll('.wb-head')[2].querySelector('.lane-limit'))).toBe('At most 2 per lane');
+    expect([...element.querySelectorAll('.page-head .btn.primary')].map((button) => button.textContent?.trim())).toEqual(['Add work item']);
     expect(element.querySelector('.toolbar-note')?.textContent).toContain('Backlog and Canceled are hidden: 1 item in the backlog.');
     await expectNoAxeViolations(fixture.nativeElement);
   });
@@ -185,9 +239,70 @@ describe('WorkPage', () => {
     expect(http().match((request) => request.url.endsWith(':move'))).toEqual([]);
   });
 
-  it('cannot move cards at a past moment', async () => {
-    const {cardEl} = await render(boardOf([interview], {read_only: true, read_only_reason: 'as_of'}));
+  it('cannot move cards or add work at a past moment', async () => {
+    const {element, cardEl} = await render(boardOf([interview], {read_only: true, read_only_reason: 'as_of'}));
     expect(cardEl('RS-1').querySelector('.grab')).toBeNull();
     expect(cardEl('RS-1').hasAttribute('draggable')).toBe(false);
+    expect(element.querySelector('.page-head .btn.primary')).toBeNull();
+  });
+
+  it('shows a column the reader turns on, remembers it for them in this project, and puts it in the address', async () => {
+    const {fixture, element, heads} = await render(boardOf([interview, backlog]), {signedIn: true});
+    expect(heads()).toEqual(['Ready', 'In progress', 'In review', 'Done']);
+    const backlogBox = [...element.querySelectorAll<HTMLInputElement>('#work-view input[type=checkbox]')].find((box) => box.parentElement?.textContent?.trim() === 'Backlog')!;
+    backlogBox.click();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(localStorage.getItem(REMEMBERED)).toBe('backlog,ready,in_progress,blocked,in_review,done');
+    expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/?columns=backlog,ready,in_progress,blocked,in_review,done');
+    expect(heads()).toEqual(['Backlog', 'Ready', 'In progress', 'In review', 'Done']);
+  });
+
+  it('opens on the columns this person last chose here, and writes them into the address', async () => {
+    localStorage.setItem(REMEMBERED, 'backlog,ready,in_progress,blocked,in_review');
+    const {heads} = await render(boardOf([interview, backlog]), {signedIn: true});
+    expect(heads()).toEqual(['Backlog', 'Ready', 'In progress', 'In review']);
+    expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/?columns=backlog,ready,in_progress,blocked,in_review');
+  });
+
+  it('shows the columns a shared address names over the ones this person remembers', async () => {
+    localStorage.setItem(REMEMBERED, 'backlog,ready,in_progress,blocked,in_review');
+    const {heads} = await render(boardOf([interview, backlog]), {signedIn: true, columns: 'ready,in_progress,blocked,in_review,done'});
+    expect(heads()).toEqual(['Ready', 'In progress', 'In review', 'Done']);
+  });
+
+  it('leads an empty board with Add work item and Start from a plan, and the devkit import as a second way', async () => {
+    const {element} = await render(boardOf([]));
+    const empty = element.querySelector('section.empty')!;
+    expect(empty.querySelector('h2')?.textContent).toBe('Add the first piece of work');
+    expect([...empty.querySelectorAll('.page-actions .btn')].map((one) => one.textContent?.trim())).toEqual(['Add work item', 'Start from a plan']);
+    expect(empty.querySelector('a.btn')?.getAttribute('href')).toBe('/p/acme/eu-fee-launch/plans');
+    expect(empty.querySelector('code')?.textContent).toBe('baton import devkit <path>');
+    expect(empty.textContent).not.toMatch(/~|\.handoff/);
+  });
+
+  it('shows an added item: the toast says where it went, and focus moves to its card', async () => {
+    const {fixture, element, cardEl} = await render(boardOf([interview]));
+    const added = card('RS-9', 'IT fees', 'ready', {responsible: null});
+    fixture.debugElement.query(By.directive(AddItemDialog)).componentInstance.added.emit({item: {id: 'RS-9'}, toast: 'Added IT fees to Ready, with nobody on it yet.', state: 'ready'});
+    await serve(fixture, boardOf([interview, added]));
+    expect(visibleText(element.querySelector('.toast .msg'))).toBe('Added IT fees to Ready, with nobody on it yet.');
+    expect(document.activeElement).toBe(cardEl('RS-9'));
+  });
+
+  it('offers to show the backlog when the item went to a hidden Backlog', async () => {
+    const {fixture, element, heads} = await render(boardOf([interview]), {signedIn: true});
+    fixture.debugElement.query(By.directive(AddItemDialog)).componentInstance.added.emit({item: {id: 'DAT-9'}, toast: 'Added Volume check for IT to Backlog.', state: 'backlog'});
+    await serve(fixture, boardOf([interview]));
+    const action = element.querySelector('.toast .btn') as HTMLButtonElement;
+    expect(action.textContent?.trim()).toBe('Show the backlog');
+    action.click();
+    await serve(fixture, boardOf([interview]));
+    expect(heads()[0]).toBe('Backlog');
+  });
+
+  it('opens the list for view=list, with the same filters', async () => {
+    await render(boardOf([interview]), {view: 'list'});
+    expect(TestBed.inject(Router).url).toBe('/p/acme/eu-fee-launch/items');
   });
 });

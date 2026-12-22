@@ -24,7 +24,7 @@ export interface ReasonDialogResult {
           <p class="lead">{{ lead }}</p>
         }
         @if (warning(); as warning) {
-          <p class="dlg-warn"><bt-icon name="triangle-alert" /> <span>{{ warning }}</span></p>
+          <p class="warn"><bt-icon name="triangle-alert" /> <span>{{ warning }}</span></p>
         }
         <ng-content />
         @if (reasonLabel(); as label) {

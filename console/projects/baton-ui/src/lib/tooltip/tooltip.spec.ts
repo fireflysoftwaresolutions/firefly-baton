@@ -51,6 +51,7 @@ describe('Tips', () => {
   it('shows the cut value on keyboard focus too, and Escape dismisses it without moving focus', async () => {
     const {tips, link} = await render();
     link.focus();
+    await Promise.resolve();
     expect(tips.current()).toContain('review branches of the team');
     document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
     expect(tips.current()).toBeNull();
@@ -75,5 +76,36 @@ describe('Tips', () => {
     const tip = document.querySelector('.tip') as HTMLElement;
     expect(tip.getAttribute('aria-hidden')).toBe('true');
     expect(tip.getBoundingClientRect().top).toBeGreaterThanOrEqual(copy.getBoundingClientRect().bottom);
+  });
+
+  it('names the opener again when a menu it opened closes, without breaking the menu', async () => {
+    const {tips} = await render();
+    const opener = document.createElement('button');
+    opener.setAttribute('data-tip', 'More');
+    opener.setAttribute('popovertarget', 'tip-menu');
+    const menu = document.createElement('div');
+    menu.id = 'tip-menu';
+    menu.setAttribute('popover', '');
+    const item = document.createElement('button');
+    item.textContent = 'Reassign…';
+    menu.append(item);
+    document.body.append(opener, menu);
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error);
+    window.addEventListener('error', onError);
+    try {
+      opener.focus();
+      opener.click();
+      item.focus();
+      // Closing the menu gives focus back to its opener in the middle of the hide: the tip must wait for it to end.
+      menu.hidePopover();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(errors).toEqual([]);
+      expect(tips.current()).toBe('More');
+    } finally {
+      window.removeEventListener('error', onError);
+      opener.remove();
+      menu.remove();
+    }
   });
 });

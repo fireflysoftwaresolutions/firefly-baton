@@ -1,5 +1,6 @@
-// The trace graph of the fixture world: what the commit c3d4e5f came from and what checked and approved it, at the
-// one moment of world.ts. Test data only. Typed by the contract.
+// The trace graph of the fixture world at the one moment of world.ts: first what the EU fee report deliverable is built
+// on (findings, an analysis, the dataset version it read and the pages they cite), then what the commit c3d4e5f came
+// from and what checked and approved it. Test data only. Typed by the contract.
 import type {Attribution, TraceEdge, TraceNode} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import {at, ref} from '../world.ts';
 
@@ -42,10 +43,29 @@ export interface TraceGraph {
   readonly forbidden: Set<string>;
 }
 
+/** Ana's research agent and Ben's analysis agent, as their records name them. */
+const connectorChain = (who: 'ana' | 'ben', label: string, when: string): Attribution => ({
+  member: ref(who),
+  agent: {id: `agt_${who}_${label.replace(/\W/g, '')}`, host_kind: who === 'ana' ? 'claude' : 'codex', label},
+  device: who === 'ana' ? {id: 'dev_claude_ai', name: 'claude.ai', kind: 'connector'} : {id: 'dev_ben_xps', name: 'ben-xps', kind: 'local', platform: 'Windows 11'},
+  session: null,
+  trust: who === 'ana' ? 'mcp_connector' : 'device_cli',
+  at: when,
+});
+
 /** The graph for one reader; sessions of others that ended over 24 hours ago are restricted. */
 export function buildTraceGraph(): TraceGraph {
   edgeCounter = 0;
   const nodes = [
+    // EU fee launch: the deliverable and what it is built on.
+    node('item:DLV-ii8vx3n5p7rs', 'item', 'EU fee report', {state: 'in_progress', attribution: {member: ref('lea'), agent: null, device: null, session: null, trust: 'console', at: at(-600)}}),
+    node('finding:fnd_eu_fees_de', 'finding', 'DE fees, by Ana Ruiz · Claude', {state: 'source_changed', attribution: connectorChain('ana', 'Claude', at(-82))}),
+    node('finding:fnd_eu_fees_fr', 'finding', 'FR fees, by Ana Ruiz · Claude', {state: 'source_missing', attribution: connectorChain('ana', 'Claude', at(-80))}),
+    node('finding:fnd_eu_fees_nl', 'finding', 'NL fees, by Ana Ruiz · Claude', {state: 'passed', attribution: connectorChain('ana', 'Claude', at(-78))}),
+    node('result:res_eu_volumes', 'result', 'Analysis EU fee volumes, by Ben Okafor · Codex', {state: 'input_changed', attribution: connectorChain('ben', 'Codex', at(-11))}),
+    node('dataset:sales.orders@12', 'dataset', 'sales.orders v12, 1,180,442 rows', {attribution: null}),
+    node('dataset:sales.orders@13', 'dataset', 'sales.orders v13, today at 10:40', {attribution: null}),
+    node('uri:example.org/eu-fees/de', 'uri', 'example.org/eu-fees/de, retrieved Dec 19'),
     node('commit:c3d4e5f', 'commit', 'c3d4e5f on feat/refunds', {state: 'approved', attribution: anaChain('git_hook', at(-71))}),
     node('session:ses_ana_cc', 'session', 'Claude Code on ana-mbp, Dec 21, 09:58', {state: 'active', attribution: anaChain('device_hook', at(-44))}),
     node('member:mbr_ana', 'member', 'Ana Ruiz'),
@@ -75,6 +95,13 @@ export function buildTraceGraph(): TraceGraph {
     }),
   ];
   const edges = [
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:fnd_eu_fees_de', 0),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:fnd_eu_fees_fr', 0),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:fnd_eu_fees_nl', 0),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'result:res_eu_volumes', 0),
+    edge('finding:fnd_eu_fees_de', 'baton:cites', 'uri:example.org/eu-fees/de', 0),
+    edge('result:res_eu_volumes', 'used', 'dataset:sales.orders@12', 0),
+    edge('dataset:sales.orders@13', 'wasDerivedFrom', 'dataset:sales.orders@12', 0),
     edge('commit:c3d4e5f', 'wasAssociatedWith', 'session:ses_ana_cc', 1),
     edge('session:ses_ana_cc', 'actedOnBehalfOf', 'member:mbr_ana', 2),
     edge('commit:c3d4e5f', 'wasGeneratedBy', 'activity:act_split', 3),

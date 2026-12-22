@@ -3,10 +3,13 @@
 import type {AssigneeRef, Board, BoardCard, BoardLane, WorkItem} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
-import {MOVES, assignee, buildWorkCards, lockOf, workState} from '../worlds/work.ts';
+import {INITIAL_LANE_LIMITS, INITIAL_LIMITS, MOVES, assignee, buildWorkCards, lockOf, workState} from '../worlds/work.ts';
 
 export function reset(_reader: Person, _scenario: Scenario): void {
   workState.cards = buildWorkCards();
+  workState.limits = {...INITIAL_LIMITS};
+  workState.laneLimits = {...INITIAL_LANE_LIMITS};
+  workState.limitsVersion = 3;
 }
 
 const ORDER: BoardCard['state'][] = ['backlog', 'ready', 'in_progress', 'blocked', 'in_review', 'done', 'canceled'];
@@ -19,7 +22,6 @@ const LABELS: Record<BoardCard['state'], string> = {
   done: 'Done',
   canceled: 'Canceled',
 };
-const LIMITS: Partial<Record<BoardCard['state'], number>> = {in_progress: 3};
 const LOADS: Partial<Record<Person, [number, number]>> = {ana: [4, 5], ben: [3, 5], cara: [2, 4], lea: [4, 5], raj: [1, 5]};
 const LAUNCH = 'prj_eu_fee_launch';
 
@@ -36,7 +38,8 @@ function laneKey(card: BoardCard, by: string): string {
 function lanesOf(cards: readonly BoardCard[], by: string, states: readonly BoardCard['state'][], everyone: boolean): BoardLane[] {
   const cell = (key: string, state: BoardCard['state']) => {
     const inCell = cards.filter((card) => laneKey(card, by) === key && card.state === state);
-    return {state, count: inCell.length, over_limit: false, cards: inCell, next_cursor: null};
+    const laneLimit = workState.laneLimits[state] ?? null;
+    return {state, count: inCell.length, lane_limit: laneLimit, over_limit: laneLimit !== null && inCell.length > laneLimit, cards: inCell, next_cursor: null};
   };
   const lane = (key: string, kind: BoardLane['kind'], label: string, holder: AssigneeRef | null, load: [number, number] | null): BoardLane => ({
     key,
@@ -72,6 +75,15 @@ function lanesOf(cards: readonly BoardCard[], by: string, states: readonly Board
 }
 
 const work: RouteModule = async ({path, method, url, json, problem, scenario, reader, body}) => {
+  // The board's WIP limits as a whole set, checked against the version the client read (putBoardLimits).
+  if (path === '/v1/board/limits' && method === 'PUT') {
+    const input = (await body()) as {columns?: {state: BoardCard['state']; limit: number | null; lane_limit?: number | null}[]; base_version?: number};
+    if (input.base_version !== undefined && input.base_version !== workState.limitsVersion) return (problem(412, 'stale-version'), true);
+    workState.limits = Object.fromEntries((input.columns ?? []).filter((column) => column.limit !== null).map((column) => [column.state, column.limit]));
+    workState.laneLimits = Object.fromEntries((input.columns ?? []).filter((column) => column.lane_limit !== undefined && column.lane_limit !== null).map((column) => [column.state, column.lane_limit]));
+    workState.limitsVersion += 1;
+    return (json(200, {scope: {kind: 'project', id: LAUNCH}, columns: input.columns ?? [], version: workState.limitsVersion}), true);
+  }
   if (path === '/v1/board' && method === 'GET') {
     if (scenario === 'error') return (problem(500, 'unavailable'), true);
     if (scenario === 'denied') return (problem(403, 'forbidden'), true);
@@ -97,13 +109,14 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
       by: by as Board['by'],
       columns: states.map((state) => {
         const count = shown.filter((card) => card.state === state).length;
-        const limit = LIMITS[state] ?? null;
-        return {state, label: LABELS[state], count, limit, over_limit: limit !== null && count > limit};
+        const limit = workState.limits[state] ?? null;
+        return {state, label: LABELS[state], count, limit, lane_limit: workState.laneLimits[state] ?? null, over_limit: limit !== null && count > limit};
       }),
       lanes: lanesOf(shown, by, states, !mine && !milestone && !responsible),
       read_only: readOnly,
       read_only_reason: readOnly ? 'as_of' : null,
       lane_moves: by === 'person' || by === 'team' || by === 'agent',
+      limits_version: workState.limitsVersion,
       generated_at: '2026-12-21T09:42:05Z',
     };
     json(200, answer, asOf ? {'Baton-As-Of': '2026-12-20T16:00:00Z', 'Baton-Journal-Position': '1204330'} : {});
@@ -136,7 +149,7 @@ const work: RouteModule = async ({path, method, url, json, problem, scenario, re
       workState.cards = [...others.slice(0, Math.max(0, at)), next, ...others.slice(Math.max(0, at))];
     }
     const inColumn = workState.cards.filter((one) => one.state === next.state).length;
-    const limit = LIMITS[next.state];
+    const limit = workState.limits[next.state];
     const item = {
       id: next.id,
       type: next.type,

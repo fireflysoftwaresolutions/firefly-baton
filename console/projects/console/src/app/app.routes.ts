@@ -33,12 +33,18 @@ export const routes: Routes = [
       {path: 'trace', title: 'Trace · baton', loadComponent: () => import('./pages/trace/trace').then((m) => m.TraceExplorerPage)},
       // routes: project, items, item and plans
       {path: 'p/:owner/:repo', pathMatch: 'full', title: 'Overview · baton', loadComponent: () => import('./pages/project/overview').then((m) => m.ProjectOverviewPage)},
+      {path: 'p/:owner/:repo/milestones', title: 'Milestones · baton', loadComponent: () => import('./pages/project/milestones').then((m) => m.ProjectMilestonesPage)},
+      {path: 'p/:owner/:repo/members', title: 'Project members · baton', loadComponent: () => import('./pages/project/members').then((m) => m.ProjectMembersPage)},
+      {path: 'p/:owner/:repo/sources', title: 'Sources · baton', loadComponent: () => import('./pages/project/sources').then((m) => m.ProjectSourcesPage)},
+      {path: 'p/:owner/:repo/settings', title: 'Project settings · baton', loadComponent: () => import('./pages/project/settings').then((m) => m.ProjectSettingsPage)},
       {path: 'p/:owner/:repo/work', title: 'Work · baton', loadComponent: () => import('./pages/work/work').then((m) => m.WorkPage)},
       {path: 'work', title: 'My work · baton', loadComponent: () => import('./pages/work/work').then((m) => m.WorkPage)},
       {path: 'p/:owner/:repo/items', title: 'Work list · baton', loadComponent: () => import('./pages/items/items').then((m) => m.ItemsPage)},
       {path: 'items/:id', title: 'Work item · baton', loadComponent: () => import('./pages/item/item').then((m) => m.ItemPage)},
       {path: 'p/:owner/:repo/plans', title: 'Plans · baton', loadComponent: () => import('./pages/plans/plans').then((m) => m.PlansPage)},
-      {path: 'plans/:id', title: 'Plan · baton', loadComponent: () => import('./pages/plans/plans').then((m) => m.PlansPage)},
+      {path: 'plans/:id', title: 'Who does what · baton', data: {tab: 'who'}, loadComponent: () => import('./pages/plan/plan').then((m) => m.PlanPage)},
+      {path: 'plans/:id/text', title: 'The plan · baton', data: {tab: 'text'}, loadComponent: () => import('./pages/plan/plan').then((m) => m.PlanPage)},
+      {path: 'plans/:id/changes', title: 'Changes · baton', data: {tab: 'changes'}, loadComponent: () => import('./pages/plan/plan').then((m) => m.PlanPage)},
       // routes: policy and data requests
       {
         path: 'p/:owner/:repo/policy',
@@ -51,6 +57,7 @@ export const routes: Routes = [
       {path: 'inbox', title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
       {path: 'inbox/:id', title: 'Inbox · baton', loadComponent: () => import('./pages/inbox/inbox').then((m) => m.InboxPage)},
       {path: 'device', title: 'Sign in a device · baton', loadComponent: () => import('./pages/device/device').then((m) => m.DevicePage)},
+      {path: 'confirm/:id', title: 'Confirm a request · baton', loadComponent: () => import('./pages/confirm/confirm').then((m) => m.ConfirmPage)},
       {path: 'p/:owner/:repo/lessons', title: 'Lessons to confirm · baton', loadComponent: () => import('./pages/lessons/lessons').then((m) => m.LessonsPage)},
       // routes: devices and members
       {path: 'teams', title: 'Teams · baton', loadComponent: () => import('./pages/teams/teams').then((m) => m.TeamsPage)},

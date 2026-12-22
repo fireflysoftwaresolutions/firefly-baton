@@ -4,24 +4,12 @@
 /* ------------------------------------------------------------ planning: RACI, assignee picker, distribute, request to take */
 /* RACI reads the ledger's border grammar: solid does the work, double approves (a person's verdict),
    dashed is asked before, dotted is told after. No new colors. */
-.picker{width:min(24rem,calc(100vw - 32px));padding:0}
-.picker:is(:popover-open,.\:popover-open),.picker.static{gap:0}
-.picker .pick-field{padding:var(--space-3);border-bottom:1px solid var(--line)}
-.picker .pick-group{font:var(--type-label);color:var(--muted);padding:var(--space-3) var(--space-3) var(--space-1)}
-.picker .pick-list{display:grid;padding:0 var(--space-1) var(--space-2);max-height:20rem;overflow:auto}
-.picker .opt-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--space-3);min-height:var(--layout-row-default);padding:var(--space-1) var(--space-2);border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text);text-align:left;cursor:pointer}
-.picker .opt-row:hover,.picker .opt-row[aria-selected="true"]{background:var(--hover)}
-.picker .opt-row .t{display:grid;min-width:0}
-.picker .opt-row .t > *{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.picker .opt-row .sub{font:var(--type-caption);color:var(--muted)}
-.picker .opt-row .away{font:var(--type-caption);color:var(--warning-ink);display:inline-flex;gap:var(--space-1);align-items:center}
 .capacity{display:inline-flex;align-items:center;gap:var(--space-2);font:var(--type-body)}
 .capacity .over{color:var(--warning-ink)}
 
 
 /* ------------------------------------------------------------ plans: Who does what */
 .plan-grid{align-items:start}
-.units{--cols:minmax(0,1.6fr) 8.5rem minmax(0,1.4fr) minmax(0,0.9fr) 8rem;--cols-phone:minmax(0,1fr) auto}
 .units .row-item.step > .cell:first-child{padding-left:var(--space-6)}
 .units .n{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:var(--radius-xs);background:var(--sunken);font:var(--type-label);color:var(--muted)}
 .aside-stack{display:grid;gap:var(--space-6);align-content:start}
@@ -32,5 +20,27 @@
 .history{--cols:minmax(0,1.4fr) minmax(0,1fr) 5rem}
 @media (max-width:759px){.raci-row{grid-template-columns:minmax(0,1fr) auto}.raci-row .raci{grid-column:1/-1;justify-self:start}}
 .plans{--cols:minmax(0,1.6fr) 8rem minmax(0,1fr) minmax(0,1fr) 5rem;--cols-phone:minmax(0,1fr) auto}
-.units{--cols:minmax(0,1.7fr) 8.5rem minmax(0,1.5fr) minmax(0,0.8fr) var(--layout-control)}
+.units{--cols:minmax(0,1.6fr) 8rem minmax(0,1.8fr) minmax(0,0.7fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto auto}
+/* Between Needs you and the work, the space between regions (DESIGN.md, Spacing). */
+.region + .plan-grid{margin-top:var(--space-8)}
+/* On a phone the More button sits on the first line beside the state, always shown: touch has no hover. */
+@media (max-width:759px){.units .row-item > .cell.end{grid-row:1;grid-column:3}.units .reveal{opacity:1}}
 
+.menu-note{max-width:18rem;padding:var(--space-2) var(--space-3);font:var(--type-caption);color:var(--muted)}
+.raci-note{margin-top:var(--space-3)}
+.distribute .after{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.left-alone summary{display:flex;align-items:center;gap:var(--space-2);cursor:pointer;font:var(--type-strong)}
+.left-alone[open] summary bt-icon{transform:rotate(90deg)}
+.left-alone .consequences{margin-top:var(--space-2)}
+/* ------------------------------------------------------------ the plan's text: outline beside the reading measure */
+.reader{display:grid;grid-template-columns:12rem minmax(0,1fr);gap:var(--space-8);align-items:start;margin-block:var(--space-6) var(--space-8)}
+.reader > *{min-width:0}
+.outline{position:sticky;top:calc(var(--layout-header) + var(--space-4));font:var(--type-body)}
+.outline details{display:grid;gap:var(--space-2)}
+.outline summary{cursor:pointer}
+.outline summary .muted{display:none}
+.outline ul{display:grid;gap:var(--space-1);margin-top:var(--space-2)}
+.outline .deep{padding-left:var(--space-3)}
+.outline .label{margin-top:var(--space-4);font:var(--type-label);color:var(--muted)}
+.revisions{--cols:minmax(0,1.6fr) minmax(0,1.2fr) 8rem;--cols-phone:minmax(0,1fr)}
+@media (max-width:759px){.reader{grid-template-columns:minmax(0,1fr)}.outline{position:static}.outline summary .muted{display:inline}}

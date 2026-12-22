@@ -23,7 +23,10 @@ export {
   type LaneMark,
   type MoveRule,
 } from './lib/board/board-model';
+export {AssigneePicker, type PickOption} from './lib/assignee-picker/assignee-picker';
 export {Card, type CardTone} from './lib/card/card';
+export {Meter} from './lib/meter/meter';
+export {Raci, type RaciRole} from './lib/raci/raci';
 export {ClaimPill} from './lib/claim-pill/claim-pill';
 export {documentName, modeIcon, modeWord, pillMode, resourceWords, type PillMode, type ResourceWords} from './lib/claim-pill/claim-words';
 export {ClaimBar} from './lib/claim-bar/claim-bar';
@@ -32,6 +35,7 @@ export {Command} from './lib/command/command';
 export {ReasonDialog, type ReasonDialogResult} from './lib/dialog/reason-dialog';
 export {Empty} from './lib/empty/empty';
 export {FileTree, type FileTreeNode} from './lib/file-tree/file-tree';
+export {PartTree, type PartNode} from './lib/part-tree/part-tree';
 export {globMatch} from './lib/glob/glob';
 export {InboxItemRow, inboxKind} from './lib/inbox-item/inbox-item';
 export {Markdown} from './lib/markdown/markdown';

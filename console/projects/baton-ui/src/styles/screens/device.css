@@ -1,0 +1,17 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Approve a device (DESIGN.md, Forms and gates; docs/design/prototypes/device.html): one centered column of 440 px,
+   the code to compare large and letter-spaced, the page size for its title. Inside the console's shell, so the
+   column sits under the header instead of filling the window. Role tokens and the --space-* scale only. */
+:host{display:block}
+.gate-card{display:grid;gap:var(--space-6);width:100%;max-width:440px;margin-inline:auto;padding-block:var(--space-8)}
+.gate-card > *{min-width:0}
+.stack{display:grid;gap:var(--space-4)}
+h1.page{font:var(--type-page);letter-spacing:var(--tracking-title)}
+.code{margin:0;padding:var(--space-4);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--surface);font:600 28px/36px var(--font-mono);letter-spacing:0.12em;text-align:center}
+.code-input{font:var(--type-code);letter-spacing:0.1em;text-transform:uppercase}
+.done-mark{display:flex;align-items:center;gap:var(--space-3);color:var(--success-ink);font:var(--type-page)}
+.done-mark:focus{outline:none}
+.error-line{display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink)}
+.restored{align-items:center}
+.stepup{padding-inline:0}
+@media (max-width:759px){.actions .btn{min-height:var(--layout-target-touch)}}

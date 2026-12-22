@@ -1,4 +1,4 @@
-import {absoluteTime, claimPattern, count, firstName, listOf, ordinal, possessive, relativeTime, type Claim, type Device, type Handoff, type Session, type Token} from 'baton-ui';
+import {absoluteTime, agentName, claimPattern, count, firstName, listOf, ordinal, possessive, type Claim, type Device, type Handoff, type Session, type Token} from 'baton-ui';
 
 const PLATFORMS: Record<string, string> = {macos: 'macOS', windows: 'Windows', linux: 'Linux', cloud: 'Cloud', connector: 'Connector'};
 
@@ -38,12 +38,47 @@ export const CONNECTOR_SCOPES = [
 
 export type ConnectorScope = (typeof CONNECTOR_SCOPES)[number]['scope'];
 
-/** "1 live session · signed in Nov 2" or "no live session · last session Dec 18". */
-export function deviceLine(device: Device, live: number, now: Date, zone: string): string {
-  const sessions = live ? count(live, 'live session') : 'no live session';
-  if (live && device.created_at) return `${sessions} · signed in ${absoluteTime(new Date(device.created_at), now, zone)}`;
-  if (device.last_seen_at) return `${sessions} · last session ${absoluteTime(new Date(device.last_seen_at), now, zone)}`;
-  return device.created_at ? `${sessions} · signed in ${absoluteTime(new Date(device.created_at), now, zone)}` : sessions;
+const dayOf = (at: Date, now: Date, zone: string) => absoluteTime(at, now, zone).replace(/, \d\d:\d\d$/, '');
+
+/** The Now cell of a device: the liveliest of its sessions with their count, or when it last worked. */
+export interface NowWords {
+  readonly state: 'active' | 'idle' | 'stale' | null;
+  readonly text: string;
+  readonly warn: boolean;
+}
+
+/** "2 live sessions" (some active), "1 idle session", "1 stale session", "Last session Dec 18", "No call yet". */
+export function nowWords(device: Device, sessions: readonly Session[], now: Date, zone: string): NowWords {
+  const live = sessions.filter((session) => session.state !== 'ended');
+  if (live.some((session) => session.state === 'active')) return {state: 'active', text: count(live.length, 'live session'), warn: false};
+  if (live.some((session) => session.state === 'idle')) return {state: 'idle', text: count(live.length, 'idle session'), warn: false};
+  if (live.length) return {state: 'stale', text: count(live.length, 'stale session'), warn: true};
+  if (device.last_seen_at) return {state: null, text: `Last session ${dayOf(new Date(device.last_seen_at), now, zone)}`, warn: false};
+  return {state: null, text: device.kind === 'connector' ? 'No call yet' : 'No session yet', warn: false};
+}
+
+/** The agents that ran sessions on a device, each named once, in the order they first ran. */
+export function agentsOn(sessions: readonly Session[]): string[] {
+  const names: string[] = [];
+  for (const session of sessions) {
+    const name = agentName(session.agent);
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/** The Kind cell: "macOS 15", "Cloud environment", "Connector, signed in through Claude", "Connector, token until Jan 20". */
+export function kindWords(device: Device, token: ConnectorToken | null, now: Date, zone: string): string {
+  if (device.kind === 'cloud') return 'Cloud environment';
+  if (device.kind !== 'connector') return platformWords(device);
+  if (!token || token.kind === 'oauth') return 'Connector, signed in through Claude';
+  return `Connector, token until ${dayOf(token.ends, now, zone)}`;
+}
+
+/** "Ends Mar 18; last used Dec 18" for a token in a device's sheet. */
+export function tokenFact(token: Token, now: Date, zone: string): string {
+  const used = token.last_used_at ? `last used ${dayOf(new Date(token.last_used_at), now, zone)}` : 'never used';
+  return `Ends ${dayOf(new Date(token.expires_at), now, zone)}; ${used}`;
 }
 
 export type ConnectorToken = {readonly kind: 'oauth'} | {readonly kind: 'token'; readonly ends: Date; readonly state: 'ok' | 'soon' | 'expired'};
@@ -57,28 +92,23 @@ export function connectorToken(tokens: readonly Token[], now: Date): ConnectorTo
   return {kind: 'token', ends, state: left <= 0 ? 'expired' : left <= 7 * 24 * 3600_000 ? 'soon' : 'ok'};
 }
 
-/** "token · ends Jan 20 (in 30 days)", "signed in through Claude". */
-export function connectorLine(token: ConnectorToken, now: Date, zone: string): string {
-  if (token.kind === 'oauth') return 'signed in through Claude';
-  return `token · ends ${absoluteTime(token.ends, now, zone)} (${relativeTime(token.ends, now)})`;
-}
-
-/** The answer of "Yours": "You have 2 devices and no connector yet. lea-mbp is active now." */
-export function ownAnswer(devices: readonly Device[], activeNames: readonly string[]): string {
-  const machines = devices.filter((device) => device.kind !== 'connector' && device.status === 'active');
-  const connectors = devices.filter((device) => device.kind === 'connector' && device.status === 'active');
-  if (!machines.length && !connectors.length) return 'No devices yet.';
-  const connectorWords = connectors.length ? count(connectors.length, 'connector') : 'no connector yet';
-  const head = `You have ${count(machines.length, 'device')} and ${connectorWords}.`;
-  if (!activeNames.length) return head;
-  return `${head} ${listOf(activeNames)} ${activeNames.length === 1 ? 'is' : 'are'} active now.`;
-}
-
-/** The answer of "Everyone's": "Acme has 7 devices and 2 connectors. 6 sessions run on them now." */
-export function everyoneAnswer(organization: string, devices: readonly Device[], liveSessions: number): string {
+/** The context of "Yours": "2 machines and 1 chat connector act for you; lea-mbp is active now". */
+export function devicesContext(devices: readonly Device[], activeNames: readonly string[]): string {
   const machines = devices.filter((device) => device.kind !== 'connector' && device.status === 'active').length;
   const connectors = devices.filter((device) => device.kind === 'connector' && device.status === 'active').length;
-  return `${organization} has ${count(machines, 'device')} and ${count(connectors, 'connector')}. ${count(liveSessions, 'session')} ${liveSessions === 1 ? 'runs' : 'run'} on them now.`;
+  if (!machines && !connectors) return 'Nothing acts for you yet';
+  const things = [machines ? count(machines, 'machine') : null, connectors ? count(connectors, 'chat connector') : null].filter((one): one is string => !!one);
+  const head = `${things.join(' and ')} ${machines + connectors === 1 ? 'acts' : 'act'} for you`;
+  if (activeNames.length) return `${head}; ${listOf(activeNames)} ${activeNames.length === 1 ? 'is' : 'are'} active now`;
+  if (!connectors) return `${head}; no chat connector`;
+  if (!machines) return `${head}; no machine yet`;
+  return head;
+}
+
+/** The context of "Everyone's": "10 devices and connectors in Acme, 6 with live sessions". */
+export function everyoneContext(organization: string, devices: readonly Device[], withLive: number): string {
+  const active = devices.filter((device) => device.status === 'active').length;
+  return `${count(active, 'device and connector', 'devices and connectors')} in ${organization}, ${withLive} with live sessions`;
 }
 
 export interface SessionClaims {
@@ -117,9 +147,4 @@ export function revokeSessionsLine(live: readonly SessionClaims[], readerId: str
     );
   }
   return `${head} ${parts.join(' ')}`;
-}
-
-/** The instructions under a token shown once (D45, mcp-auth.md). */
-export function pasteSteps(mcpUrl: string): string {
-  return `In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector. Name it baton and paste ${mcpUrl}. Add a request header: name Authorization, value Bearer and the token, as you copied it. Save, then ask Claude in a chat “what is on the baton board?”`;
 }

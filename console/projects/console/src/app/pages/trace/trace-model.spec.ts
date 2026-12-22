@@ -1,6 +1,6 @@
-import type {TraceEdge, TraceNode, TracePage} from 'baton-ui';
-import {ana, lea} from 'baton-ui/testing';
-import {recordsBeyond, restrictedOwner, traceAnswer, traceRef} from './trace-model';
+import {buildOutline, type TraceEdge, type TraceNode, type TracePage} from 'baton-ui';
+import {ana, ben, lea} from 'baton-ui/testing';
+import {outlineParts, recordsBeyond, restrictedOwner, traceAnswer, traceChip, traceRef} from './trace-model';
 
 const node = (ref: string, type: TraceNode['type'], label: string, extra: Partial<TraceNode> = {}): TraceNode => ({ref, type, label, state: null, unattributed: false, restricted: false, ...extra});
 const edge = (from: string, relation: TraceEdge['relation'], to: string, depth: number): TraceEdge => ({id: `${from}>${to}`, from, relation, to, depth, created_at: '2026-12-21T09:00:00Z'});
@@ -26,7 +26,72 @@ const page: TracePage = {
   next_cursor: null,
 };
 
+const maker = (member: typeof ana) => ({member, agent: null, device: null, session: null, trust: 'mcp_connector' as const, at: '2026-12-21T08:20:00Z'});
+const report: TracePage = {
+  start: node('item:DLV-ii8vx3n5p7rs', 'item', 'EU fee report', {state: 'in_progress', attribution: maker(lea)}),
+  nodes: [
+    node('finding:de', 'finding', 'DE fees, by Ana Ruiz · Claude', {state: 'source_changed', attribution: maker(ana)}),
+    node('finding:fr', 'finding', 'FR fees, by Ana Ruiz · Claude', {state: 'source_missing', attribution: maker(ana)}),
+    node('finding:nl', 'finding', 'NL fees, by Ana Ruiz · Claude', {state: 'passed', attribution: maker(ana)}),
+    node('result:volumes', 'result', 'Analysis EU fee volumes, by Ben Okafor · Codex', {state: 'input_changed', attribution: maker(ben)}),
+    node('dataset:sales.orders@12', 'dataset', 'sales.orders v12, 1,180,442 rows'),
+  ],
+  edges: [
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:de', 1),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:fr', 1),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:nl', 1),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'result:volumes', 1),
+    edge('result:volumes', 'used', 'dataset:sales.orders@12', 2),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'item:T-hidden', 1),
+  ],
+  next_cursor: null,
+};
+
 describe('trace model', () => {
+  it('takes a work item of any kind, a finding, a result or a dataset version as a start', () => {
+    expect(traceRef('DLV-ii8vx3n5p7rs')).toBe('item:DLV-ii8vx3n5p7rs');
+    expect(traceRef('RS-ii8vx2k4m9pq')).toBe('item:RS-ii8vx2k4m9pq');
+    expect(traceRef('res_01jfb0q4z6x8n2m4k6h8g0f2d4')).toBe('result:res_01jfb0q4z6x8n2m4k6h8g0f2d4');
+    expect(traceRef('finding:fnd_eu_fees_de')).toBe('finding:fnd_eu_fees_de');
+    expect(traceRef('dataset:sales.orders@12')).toBe('dataset:sales.orders@12');
+  });
+
+  it('says what a result is built on, by kind and by whom, before any commit', () => {
+    expect(traceAnswer(report, 3)).toBe('Work item EU fee report is built on 3 findings by Ana Ruiz and 1 result by Ben Okafor.');
+  });
+
+  it('marks what needs a look: a changed or missing source, an input that changed', () => {
+    expect(traceChip(report.nodes[0])).toEqual({group: 'marks', state: 'sourceChanged'});
+    expect(traceChip(report.nodes[1])).toEqual({group: 'marks', state: 'sourceMissing'});
+    expect(traceChip(report.nodes[2])).toEqual({group: 'results', state: 'passed'});
+    expect(traceChip(report.nodes[3])).toEqual({group: 'marks', state: 'inputChanged'});
+    expect(traceChip(report.start)).toEqual({group: 'items', state: 'inProgress'});
+    expect(traceChip(report.nodes[4])).toBeNull();
+  });
+
+  it('turns the walk into parts: the start with its kind, each link before what it reaches, and what the reader cannot see', () => {
+    const parts = outlineParts(buildOutline(report, 'up', 3));
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({name: 'EU fee report', type: 'Work item', icon: 'list-checks', hasChildren: true});
+    const children = parts[0].children!;
+    expect(children.map((part) => [part.lead, part.name])).toEqual([
+      ['used', 'DE fees, by Ana Ruiz · Claude'],
+      ['used', 'FR fees, by Ana Ruiz · Claude'],
+      ['used', 'NL fees, by Ana Ruiz · Claude'],
+      ['used', 'Analysis EU fee volumes, by Ben Okafor · Codex'],
+      ['used', '1 linked record in a project you cannot see'],
+    ]);
+    expect(children[0]).toMatchObject({plain: true, icon: 'text-quote', description: 'used, Finding, Source changed, Self-reported'});
+    expect(children[4]).toMatchObject({quiet: true, hasChildren: false});
+    expect(children[3].children?.map((part) => [part.lead, part.name])).toEqual([['used', 'sales.orders v12, 1,180,442 rows']]);
+  });
+
+  it('shows a record reached twice once, and says where it is the second time', () => {
+    const twice = outlineParts(buildOutline({...page, edges: [...page.edges, edge('approval:x', 'used', 'activity:a', 2)]}, 'up', 3))[0];
+    const approval = twice.children!.find((part) => part.name.startsWith('Lea Park'))!;
+    expect(approval.children?.map((part) => [part.name, part.tag])).toEqual([['Split the refund handler', 'shown above']]);
+  });
+
   it('turns what the reader typed into a node reference', () => {
     expect(traceRef('c3d4e5f')).toBe('commit:c3d4e5f');
     expect(traceRef('src/api/users.py')).toBe('path:src/api/users.py');

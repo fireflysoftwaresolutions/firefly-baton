@@ -1,6 +1,6 @@
 import type {DataRequest} from 'baton-ui';
 import {ana, lea} from 'baton-ui/testing';
-import {dataAnswer, downloadNote, exportFileName, exportStatus, latestExport, ownRequests, toApprove} from './data-requests-model';
+import {dataContext, doneOrDue, exportFileName, exportStatus, latestExport, ownRequests, toApprove} from './data-requests-model';
 
 const now = new Date('2026-12-21T09:42:00Z');
 const zone = 'Europe/Madrid';
@@ -11,20 +11,35 @@ describe('data requests model', () => {
     const ready = request({completed_at: '2026-12-21T09:40:00Z', download_until: '2026-12-22T09:40:00Z'});
     const status = exportStatus(ready, now);
     expect(status.kind).toBe('ready');
-    expect(dataAnswer([ready], status, now, zone)).toBe('Your copy is ready. Download it once before Dec 22, 10:40; then baton deletes it.');
-    expect(downloadNote(new Date('2026-12-22T09:40:00Z'), now, zone)).toBe('until Dec 22, 10:40 (in 23 h). Downloading deletes the copy from baton.');
+    expect(dataContext({own: [ready], status, waiting: 0, legalHold: false, organization: 'Acme'}, now, zone)).toBe('Your copy is ready to download once');
+    expect(doneOrDue(ready, now, zone)).toBe('Until Dec 22, 10:40');
+  });
+
+  it('adds the erasures that wait for an admin, and leads with a legal hold', () => {
+    const ready = request({completed_at: '2026-12-21T09:40:00Z', download_until: '2026-12-22T09:40:00Z'});
+    const mine = request({id: 'e', kind: 'erasure', state: 'requested', due_at: '2027-01-20T09:00:00Z'});
+    expect(dataContext({own: [ready], status: exportStatus(ready, now), waiting: 1, legalHold: false, organization: 'Acme'}, now, zone)).toBe('Your copy is ready to download once; 1 erasure waits for an admin');
+    expect(dataContext({own: [mine], status: latestExport([mine], now), waiting: 0, legalHold: false, organization: 'Acme'}, now, zone)).toBe('Your erasure waits for an admin, due by Jan 20');
+    expect(dataContext({own: [mine], status: latestExport([mine], now), waiting: 2, legalHold: true, organization: 'Acme'}, now, zone)).toBe('Acme is under a legal hold: erasures wait, copies still work');
+    expect(doneOrDue(mine, now, zone)).toBe('By Jan 20');
   });
 
   it('says when the copy is being prepared, was downloaded, or lapsed unused', () => {
-    expect(dataAnswer([request({state: 'running'})], exportStatus(request({state: 'running'}), now), now, zone)).toBe('Preparing your copy. It is ready within 1 hour; you get an inbox notice.');
+    const running = request({state: 'running'});
+    const context = (one: DataRequest) => dataContext({own: [one], status: exportStatus(one, now), waiting: 0, legalHold: false, organization: 'Acme'}, now, zone);
+    expect(context(running)).toBe('Your copy is being prepared, ready within 1 hour');
+    expect(doneOrDue(running, now, zone)).toBe('Ready within 1 hour');
     const downloaded = request({downloaded_at: '2026-12-21T09:30:00Z', download_until: '2026-12-22T09:40:00Z'});
-    expect(dataAnswer([downloaded], exportStatus(downloaded, now), now, zone)).toBe('Downloaded 10:30. baton deleted its copy; ask for a new one any time.');
+    expect(context(downloaded)).toBe('You downloaded your copy at 10:30; baton deleted it');
+    expect(doneOrDue(downloaded, now, zone)).toBe('Downloaded 10:30');
     const lapsed = request({download_until: '2026-12-21T09:00:00Z'});
-    expect(dataAnswer([lapsed], exportStatus(lapsed, now), now, zone)).toBe('Your copy was not downloaded within 24 hours, so baton deleted it. Ask for a new one.');
+    expect(context(lapsed)).toBe('Your copy was not downloaded within 24 hours, so baton deleted it');
+    expect(doneOrDue(lapsed, now, zone)).toBe('Deleted, not downloaded');
   });
 
   it('says when nothing was asked yet, and keeps the reader’s own requests newest first', () => {
-    expect(dataAnswer([], latestExport([], now), now, zone)).toBe('You have not asked for your data yet.');
+    expect(dataContext({own: [], status: latestExport([], now), waiting: 0, legalHold: false, organization: 'Acme'}, now, zone)).toBe('You have not asked for your data yet');
+    expect(dataContext({own: [], status: latestExport([], now), waiting: 1, legalHold: false, organization: 'Acme'}, now, zone)).toBe('You have not asked for your data yet; 1 erasure waits for an admin');
     const all = [request({id: 'a', created_at: '2026-12-20T09:00:00Z'}), request({id: 'b', created_at: '2026-12-21T09:00:00Z'}), request({id: 'c', member: ana})];
     expect(ownRequests(all, lea.id).map((one) => one.id)).toEqual(['b', 'a']);
   });

@@ -2,10 +2,13 @@ import {Component, computed, input} from '@angular/core';
 import {Icon} from '../icon/icon';
 import type {IconName} from '../../brand/icons';
 
-const TONE_ICONS: Record<'danger' | 'warning' | 'info', IconName> = {
+type Tone = 'danger' | 'warning' | 'info' | 'success';
+
+const TONE_ICONS: Record<Tone, IconName> = {
   danger: 'circle-x',
   warning: 'triangle-alert',
   info: 'info',
+  success: 'badge-check',
 };
 
 /**
@@ -63,6 +66,11 @@ const TONE_ICONS: Record<'danger' | 'warning' | 'info', IconName> = {
       background: var(--info-bg);
       border-color: var(--claim-shared-edge);
     }
+    [data-tone='success'] {
+      color: var(--success-ink);
+      background: var(--success-bg);
+      border-color: var(--result-passed-edge);
+    }
     .banner-actions:empty {
       display: none;
     }
@@ -82,7 +90,7 @@ const TONE_ICONS: Record<'danger' | 'warning' | 'info', IconName> = {
   `,
 })
 export class Banner {
-  readonly tone = input<'danger' | 'warning' | 'info'>('info');
+  readonly tone = input<Tone>('info');
   readonly heading = input<string | undefined>(undefined);
   readonly icon = input<IconName | undefined>(undefined);
   /** `alert` for the result of the reader's own action; `status` for states the page shows; `none` to stay quiet. */

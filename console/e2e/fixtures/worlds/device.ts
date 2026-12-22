@@ -21,6 +21,8 @@ export function deviceRequests(reader: Person): Map<string, DeviceApprovalView> 
     ['KRTN-PWQL', request('KRTN-PWQL', {device_name: 'lea-mbp', purpose: 'admin', reuses_device: mbp})],
     ['NOAD-DEVC', request('NOAD-DEVC', {device_name: 'lea-tablet', purpose: 'admin', reuses_device: null})],
     ['XPRD-OLDC', request('XPRD-OLDC', {created_at: at(-12), expires_at: at(-2)})],
+    // A code that signed a device in at 10:43; the request says so itself (state and used_at).
+    ['USED-NOTE', request('USED-NOTE', {state: 'used', used_at: '2026-12-21T09:43:00Z'})],
   ]);
 }
 

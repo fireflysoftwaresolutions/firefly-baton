@@ -1,4 +1,4 @@
-import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
+import {Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -8,19 +8,22 @@ import {
   READER_TIME_ZONE,
   Command,
   Empty,
+  Icon,
+  PartTree,
   Sheet,
   StateChip,
   Time,
   Toasts,
-  TraceOutline,
   agentOnDevice,
-  chipFor,
+  buildOutline,
   count,
   firstName,
   possessive,
   refId,
   traceTypeWord,
   trustChip,
+  type IconName,
+  type OutlineEntry,
   type Session,
   type TraceDirection,
   type TraceNode,
@@ -33,7 +36,7 @@ import {TimeControl} from '../../core/time-control';
 import {asOfRefusal} from '../../claims/as-of-words';
 import {PageHead} from '../../ui/page-head';
 import {TimeControlButton} from '../../ui/time-control';
-import {recordsBeyond, restrictedOwner, traceAnswer, traceRef, typedOf} from './trace-model';
+import {outlineParts, recordsBeyond, restrictedOwner, traceAnswer, traceChip, traceRef, typedOf} from './trace-model';
 
 const MAX_LINKS = 5;
 const DEFAULT_LINKS = 3;
@@ -43,16 +46,26 @@ interface Opened {
   readonly session: Session;
 }
 
+/** A start the empty page offers: a result first, then a dataset version, then a commit. */
+interface Example {
+  readonly ref: string;
+  readonly label: string;
+  readonly icon: IconName;
+}
+
+type Entry = OutlineEntry;
+
 /**
- * The trace explorer (console.md): who did this, with which agent, from which device, in which session, and why.
- * A start form, the chain in one sentence, the outline as evidence, and each record's details in a sheet. Another
- * member's older sessions open only for admins and auditors, with a reason the journal keeps.
+ * The trace explorer (console.md, Trace explorer): who and what made this result? Start from a result, a document, a
+ * dataset version, an item or a commit; the chain in one sentence; the walk as a tree in one card, each line after the
+ * link that reaches it, each record's details in a sheet. Another member's older sessions open only for admins and
+ * auditors, with a reason the journal keeps.
  */
 @Component({
   selector: 'bt-trace-page',
-  imports: [AttributionLine, Banner, Command, Empty, PageHead, RouterLink, Sheet, StateChip, Time, TimeControlButton, TraceOutline],
+  imports: [AttributionLine, Banner, Command, Empty, Icon, PageHead, PartTree, RouterLink, Sheet, StateChip, Time, TimeControlButton],
   templateUrl: './trace.html',
-  styleUrl: './trace.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/trace.css',
 })
 export class TraceExplorerPage {
   /** Query parameters (router input binding). */
@@ -85,7 +98,21 @@ export class TraceExplorerPage {
   protected readonly reasonErrors = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly opened = signal<ReadonlyMap<string, Opened>>(new Map());
   protected readonly opening = signal<string | null>(null);
+  /** Records the reader closed in the tree; everything else the walk reached is open. */
+  protected readonly collapsed = signal<ReadonlySet<string>>(new Set());
+  private readonly tree = viewChild(PartTree);
   private generation = 0;
+
+  protected readonly directions: readonly (readonly [TraceDirection, string])[] = [
+    ['up', 'Back to what made it'],
+    ['down', 'Forward to what uses it'],
+    ['both', 'Both ways'],
+  ];
+  protected readonly examples: readonly Example[] = [
+    {ref: 'item:DLV-ii8vx3n5p7rs', label: 'EU fee report', icon: 'package'},
+    {ref: 'dataset:sales.orders@12', label: 'sales.orders v12', icon: 'database'},
+    {ref: 'commit:c3d4e5f', label: 'c3d4e5f', icon: 'git-commit-horizontal'},
+  ];
 
   protected readonly startRef = computed(() => this.from() ?? null);
   protected readonly way = computed<TraceDirection>(() => (this.direction() === 'up' || this.direction() === 'down' ? this.direction() as TraceDirection : 'both'));
@@ -108,17 +135,16 @@ export class TraceExplorerPage {
   protected readonly denied = computed(() => this.failure()?.status === 403);
   protected readonly answer = computed(() => {
     const start = this.shownStart();
-    if (!this.startRef()) return 'Trace a change to the work and the people behind it.';
+    if (!this.startRef()) return 'Start from a result, a document, a dataset version, an item or a commit';
     if (this.loading() && !this.page()) return `Tracing ${start}…`;
     const refusal = asOfRefusal(this.failure(), this.time.moment(), start, this.clock.now(), this.zone);
     if (refusal) return refusal;
-    if (this.notFound()) return `No record matches ${start}. baton knows commits that its git hooks saw; check the SHA or start from the item.`;
+    if (this.notFound()) return `No record matches “${start}”`;
     if (this.denied()) return `You can trace only projects you can see. ${start} belongs to a project you cannot see.`;
-    if (this.failure()) return 'baton could not walk this trace.';
+    if (this.failure()) return 'The trace could not load';
     const page = this.page();
     return page ? traceAnswer(page, this.links()) : `Tracing ${start}…`;
   });
-  protected readonly hrefFor = (ref: string) => this.router.serializeUrl(this.router.createUrlTree(['/trace'], {queryParams: this.paramsFor(ref)}));
   protected readonly detailNode = computed<TraceNode | null>(() => {
     const ref = this.detail();
     const page = this.page();
@@ -129,7 +155,44 @@ export class TraceExplorerPage {
     const ref = this.detail();
     return ref ? this.opened().get(ref) ?? null : null;
   });
-  protected readonly chip = (node: TraceNode) => chipFor(node.type, node.state);
+  /** The walk as the tree draws it, to the links the reader follows. */
+  protected readonly outline = computed<Entry | null>(() => {
+    const page = this.page();
+    return page ? buildOutline(page, this.way(), this.links()) : null;
+  });
+  protected readonly parts = computed(() => {
+    const outline = this.outline();
+    return outline ? outlineParts(outline) : [];
+  });
+  /** Every line of the tree by its key: what Enter on it opens, and what a "shown above" line points at. */
+  private readonly entries = computed(() => {
+    const entries = new Map<string, Entry>();
+    const walk = (entry: Entry) => {
+      entries.set(entry.key, entry);
+      if (entry.kind === 'node') entry.children.forEach(walk);
+    };
+    const outline = this.outline();
+    if (outline) walk(outline);
+    return entries;
+  });
+  protected readonly rootKey = computed(() => this.outline()?.key ?? null);
+  protected readonly entryOf = (key: string) => this.entries().get(key) ?? null;
+  protected readonly keyOf = (ref: string) => [...this.entries().values()].find((entry) => entry.kind === 'node' && entry.node.ref === ref)?.key ?? null;
+  protected readonly expanded = computed<ReadonlySet<string>>(() => {
+    const collapsed = this.collapsed();
+    return new Set([...this.entries().values()].filter((entry) => entry.kind === 'node' && entry.children.length && !collapsed.has(entry.key)).map((entry) => entry.key));
+  });
+  /** Sessions of other members that ended over 24 hours ago, which open only with a reason, under the tree. */
+  protected readonly restricted = computed(() =>
+    [...this.entries().values()].flatMap((entry) => (entry.kind === 'node' && entry.node.restricted ? [entry.node] : [])),
+  );
+  protected readonly wayWords = computed(() => (this.way() === 'up' ? 'back from' : this.way() === 'down' ? 'forward from' : 'both ways from'));
+  protected readonly treeWords = computed(() => (this.way() === 'up' ? 'what made it' : this.way() === 'down' ? 'what uses it' : 'what it links to'));
+  protected readonly chip = traceChip;
+  protected readonly detailChip = computed(() => {
+    const node = this.detailNode();
+    return node ? traceChip(node) : null;
+  });
   protected readonly trust = (node: TraceNode) => (node.unattributed ? null : trustChip(node.attribution?.trust));
   protected readonly typeWord = traceTypeWord;
   protected readonly refId = refId;
@@ -159,7 +222,7 @@ export class TraceExplorerPage {
     inject(DestroyRef).onDestroy(() => this.generation++);
   }
 
-  private paramsFor(ref: string): Record<string, string | null> {
+  protected paramsFor(ref: string): Record<string, string | null> {
     return {from: ref, direction: this.way() === 'both' ? null : this.way(), hops: this.links() === DEFAULT_LINKS ? null : String(this.links()), detail: null, as_of: this.asOf()};
   }
 
@@ -221,8 +284,29 @@ export class TraceExplorerPage {
     void this.router.navigate([], {queryParams: {hops: String(MAX_LINKS)}, queryParamsHandling: 'merge'});
   }
 
-  protected follow(ref: string): void {
-    void this.router.navigate(['/trace'], {queryParams: this.paramsFor(ref)});
+  protected onExpanded(next: ReadonlySet<string>): void {
+    const collapsed = new Set(this.collapsed());
+    for (const entry of this.entries().values()) {
+      if (entry.kind !== 'node' || !entry.children.length) continue;
+      if (next.has(entry.key)) collapsed.delete(entry.key);
+      else collapsed.add(entry.key);
+    }
+    this.collapsed.set(collapsed);
+  }
+
+  /** Enter on a line: a record opens its details; "shown above" moves to where the record first shows. */
+  protected activate(key: string): void {
+    const entry = this.entries().get(key);
+    if (!entry || entry.kind === 'hidden') return;
+    if (entry.kind === 'repeat') {
+      this.tree()?.focusRow(entry.firstKey);
+      return;
+    }
+    if (entry.node.restricted) {
+      document.getElementById(`reason-${refId(entry.node.ref)}`)?.focus();
+      return;
+    }
+    this.openDetails(entry.node);
   }
 
   protected openDetails(node: TraceNode): void {

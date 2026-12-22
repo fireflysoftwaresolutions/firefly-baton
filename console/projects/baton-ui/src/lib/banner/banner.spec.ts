@@ -13,7 +13,7 @@ import {Banner} from './banner';
   `,
 })
 class Host {
-  readonly tone = signal<'danger' | 'warning' | 'info'>('danger');
+  readonly tone = signal<'danger' | 'warning' | 'info' | 'success'>('danger');
   readonly live = signal<'alert' | 'status' | 'none'>('alert');
 }
 
@@ -36,5 +36,13 @@ describe('Banner', () => {
     const banner: HTMLElement = fixture.nativeElement.querySelector('.banner');
     expect(banner.hasAttribute('role')).toBe(false);
     expect(getComputedStyle(banner).color).toBe('rgb(122, 90, 0)');
+  });
+
+  it('confirms what holds in the success tone, with its check', async () => {
+    const fixture = TestBed.createComponent(Host);
+    fixture.componentInstance.tone.set('success');
+    await fixture.whenStable();
+    const banner: HTMLElement = fixture.nativeElement.querySelector('.banner');
+    expect(getComputedStyle(banner).color).toBe('rgb(59, 106, 50)');
   });
 });

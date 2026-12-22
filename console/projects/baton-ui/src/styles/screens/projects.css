@@ -16,3 +16,8 @@
 .members-list{--cols:minmax(0,1.2fr) 8rem minmax(0,1.6fr) minmax(0,1fr) var(--layout-control);--cols-phone:minmax(0,1fr) auto}
 .sources-list{--cols:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.4fr) 6rem;--cols-phone:minmax(0,1fr)}
 
+.below{margin-top:var(--space-4)}
+.sources-list .key{font:var(--type-code)}
+.aside-stack{display:grid;gap:var(--space-6);align-content:start}
+/* On a phone the name keeps the first line with the open count; what they are on takes its own line. */
+@media (max-width:759px){.who-list .row-item > .cell[data-label="Now"]{grid-column:1/-1;grid-row:2}.who-list .row-item > .cell.end{grid-row:1;grid-column:2}}

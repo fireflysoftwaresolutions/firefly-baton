@@ -40,7 +40,7 @@
           <h3 id="carries-title">It carries</h3>
           <ul class="carries">
             @for (title of loaded.items; track $index) {
-              <li class="row"><code>{{ loaded.handoff.items[$index] }}</code> {{ title === loaded.handoff.items[$index] ? '' : title }}</li>
+              <li class="line"><code>{{ loaded.handoff.items[$index] }}</code> {{ title === loaded.handoff.items[$index] ? '' : title }}</li>
             }
             @if (loaded.handoff.claims.length) {
               <li class="claims">
@@ -50,7 +50,7 @@
               </li>
             }
             @for (run of loaded.runs; track $index) {
-              <li class="row">Run “<bdi>{{ run }}</bdi>”</li>
+              <li class="line">Run “<bdi>{{ run }}</bdi>”</li>
             }
           </ul>
         </section>
@@ -276,7 +276,7 @@
                   <input type="radio" name="decision-option" [value]="option.letter" [checked]="chosenOption() === option.letter" (change)="chosenOption.set(option.letter)" />
                   <span><b>{{ option.letter }}.</b> <span dir="auto">{{ option.text }}</span>
                     @if (option.letter === loaded.decision.recommended) {
-                      <span class="tag recommended">Recommended</span>
+                      <span class="chip recommended">Recommended</span>
                     }
                   </span>
                 </label>
@@ -382,7 +382,8 @@
     }
   }
 } @else {
-  <div class="detail" aria-busy="true" aria-label="Loading the item">
-    <div class="skel-row" aria-hidden="true"><span class="skel w60"></span><span class="skel w80"></span><span class="skel w40"></span></div>
+  <div class="detail" aria-busy="true" aria-label="Loading the item" btSkeleton>
+    <p>Loading what it asks of you.</p>
+    <p>Loading who asks and why.</p>
   </div>
 }

@@ -5,8 +5,8 @@ import {expect, realServer, signIn, test} from './support.ts';
 const require = createRequire(import.meta.url);
 
 /**
- * axe on the whole page. A tree item is named by its file name while its batons and its open branch are visible
- * text too, so axe's label-in-name heuristic cannot apply to tree items; every other element keeps that rule.
+ * axe on the whole page. A part is named by its name while its pills and its last change are visible text too, so
+ * axe's label-in-name heuristic cannot apply to tree items; every other element keeps that rule.
  */
 async function expectAccessible(page: Page): Promise<void> {
   await page.addScriptTag({path: require.resolve('axe-core/axe.min.js')});
@@ -23,56 +23,66 @@ async function expectAccessible(page: Page): Promise<void> {
 test.describe('Claims map', () => {
   test.skip(realServer, 'The claims map flows run on the fixture world until the server seeds the same moment.');
 
-  test('answers who holds what and who waits for it, with batons in the tree', async ({page, world, consoleErrors}) => {
+  test('answers who holds which part and who waits for it, one card per source', async ({page, world, consoleErrors}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/payments/claims');
+    await signIn(page, '/p/acme/eu-fee-launch/claims');
     await expect(page.getByRole('heading', {level: 1, name: 'Claims map'})).toBeVisible();
-    await expect(page.locator('.answer')).toHaveText('7 claims in Payments; Ben Okafor waits for src/api/users.py');
-    const tree = page.getByRole('tree', {name: 'Paths in github.com/acme/payments'});
-    await expect(tree.getByRole('treeitem', {name: 'api/'})).toHaveAttribute('aria-expanded', 'true');
-    await expect(tree.getByRole('treeitem', {name: 'users.py'})).toHaveAccessibleDescription(/users\.py, file, 1 claim: waiting, Ben Okafor/);
-    const shared = tree.getByRole('treeitem', {name: 'architecture.md'}).locator('.baton');
-    await expect(shared).toHaveCount(1);
-    await expect(shared).toContainText('2 holders');
-    // A bar that shows a pattern names its holder; a shared claim names its holders once.
-    await expect(tree.getByRole('treeitem', {name: 'api/'}).locator('bt-claim-bar .meta').first()).toHaveText(/^Exclusive\s*·[\s,]*Ana\b/);
-    await expect(tree.getByRole('treeitem', {name: 'architecture.md'}).locator('bt-claim-bar .meta').first()).toHaveText(/^Shared\s*·[\s,]*(Ben, Lea|Lea, Ben)\b/);
-    // Directories without claims below them stay closed.
-    await expect(tree.getByRole('treeitem', {name: 'migrations/'})).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.answer')).toHaveText('6 claims in 4 sources; Ben Okafor waits for 3 Fees by country');
+    const cards = page.locator('section.card.src');
+    await expect(cards.locator('h2')).toHaveText(['Pricing', 'EU fee benchmarks', 'acme-analytics', 'Pricing share', 'acme/fee-engine']);
+    await expect(cards.first().locator('.meta')).toHaveText('SharePoint library; claims here are advisory');
+    const pricing = page.getByRole('tree', {name: 'Pricing'});
+    await expect(pricing.getByRole('treeitem', {name: 'EU fee report.docx'})).toHaveAttribute('aria-expanded', 'true');
+    const fees = pricing.getByRole('treeitem', {name: '3 Fees by country'});
+    await expect(fees.locator('.pill')).toHaveText(['Lea Park', 'Ben waits']);
+    await expect(fees).toHaveAccessibleDescription(/^section of EU fee report\.docx: exclusive, advisory, Lea Park, until 11:41; Ben Okafor waits, 1st/);
+    await expect(page.getByRole('tree', {name: 'EU fee benchmarks'}).getByRole('treeitem', {name: 'topic:interchange-caps'}).locator('.pill')).toHaveText('Ana Ruiz, intent');
+    await expect(page.getByRole('tree', {name: 'Pricing share'}).getByRole('treeitem', {name: 'drafts/'})).toBeVisible();
+    // The stale holder's claim says when it lapses; nothing on the map names a branch.
+    await expect(page.getByRole('tree', {name: 'acme/fee-engine'}).getByRole('treeitem', {name: 'caps/'}).locator('.away-tag')).toHaveText('lapses at 10:43');
+    await expect(page.locator('main')).not.toContainText('feat/eu-fee-caps');
     await expectAccessible(page);
     expect(consoleErrors).toEqual([]);
   });
 
-  test('opens a claim from the tree by keyboard, beside the tree on wide screens and as a sheet on phones', async ({page, world, isMobile}) => {
+  test('opens a part’s claim in the sheet by keyboard, and F6 moves between the trees and the sheet', async ({page, world, isMobile}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/payments/claims');
-    const api = page.getByRole('treeitem', {name: 'api/'});
-    await page.getByRole('treeitem', {name: 'src/', exact: true}).focus();
+    await signIn(page, '/p/acme/eu-fee-launch/claims');
+    const report = page.getByRole('treeitem', {name: 'EU fee report.docx'});
+    await report.focus();
     await page.keyboard.press('ArrowDown');
-    await expect(api).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    const fees = page.getByRole('treeitem', {name: '3 Fees by country'});
+    await expect(fees).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/claim=clm_ana_api/);
-    if (isMobile) {
-      const sheet = page.getByRole('dialog', {name: 'src/api/**'});
-      await expect(sheet).toBeVisible();
-      await expect(sheet).toContainText('In Ana’s handoff to you, sent at 10:00.');
-    } else {
-      const pane = page.locator('section.pane');
-      await expect(pane.getByRole('heading', {name: 'src/api/**'})).toBeVisible();
-      await expect(pane).toContainText('In Ana’s handoff to you, sent at 10:00.');
-      await expect(api).toBeFocused();
+    await expect(page).toHaveURL(/claim=clm_lea_fees/);
+    const sheet = page.getByRole('dialog', {name: '3 Fees by country'});
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('.sheet-head .context')).toHaveText('Section of EU fee report.docx');
+    await expect(sheet).toContainText('Held by Lea Park');
+    // Focus moves to the sheet's heading; F6 goes on to the first source's tree, and again to the next.
+    await expect(sheet.getByRole('heading', {name: '3 Fees by country'})).toBeFocused();
+    if (!isMobile) {
+      // Beside the map from 1100 px, the map stays usable: F6 cycles the trees and the sheet.
       await page.keyboard.press('F6');
-      await expect(pane.getByRole('heading', {name: 'src/api/**'})).toBeFocused();
+      await expect(fees).toBeFocused();
       await page.keyboard.press('F6');
-      await expect(api).toBeFocused();
+      await expect(page.getByRole('tree', {name: 'EU fee benchmarks'}).getByRole('treeitem').first()).toBeFocused();
+      await sheet.getByRole('heading', {name: '3 Fees by country'}).focus();
     }
+    // Escape closes the sheet and returns focus to the part that opened it.
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(fees).toBeFocused();
   });
 
   test('breaks a claim, naming what the waiter asked for and what leaves the handoff', async ({page, world, isMobile}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/payments/claims?node=src/api&claim=clm_ana_api');
-    const container = isMobile ? page.getByRole('dialog', {name: 'src/api/**'}) : page.locator('section.pane');
-    await container.getByRole('button', {name: 'Break claim…'}).click();
+    await signIn(page, '/p/acme/payments/claims?node=src_payments:src/api&claim=clm_ana_api');
+    await expect(page.locator('.answer')).toHaveText('7 claims in acme/payments; Ben Okafor waits for src/api/users.py');
+    const sheet = page.getByRole('dialog', {name: 'src/api/**'});
+    await expect(sheet).toContainText('In Ana’s handoff to you, sent at 10:00.');
+    await sheet.getByRole('button', {name: 'Break claim…'}).click();
     const dialog = page.getByRole('dialog', {name: 'Break Ana Ruiz’s claim on src/api/**?'});
     await expect(dialog.locator('.consequences li')).toHaveText([
       'Ana’s fencing token 70 stops working at once. Payments warns on conflicts (advise), so Ana’s next edit there gets a warning.',
@@ -85,57 +95,47 @@ test.describe('Claims map', () => {
     await dialog.getByLabel('Break it even though Ana’s session is active').check();
     await dialog.getByRole('button', {name: 'Break claim'}).click();
     await expect(page.getByRole('status').filter({hasText: 'Claim broken.'})).toHaveText('Claim broken. Ben Okafor holds src/api/users.py now.');
-    if (!isMobile) await expect(page.getByRole('treeitem', {name: 'api/'})).toBeFocused();
-    await expect(page.getByRole('treeitem', {name: 'users.py'})).toHaveAccessibleDescription(/exclusive, Ben Okafor/);
+    if (isMobile) await page.keyboard.press('Escape');
+    await expect(page.getByRole('treeitem', {name: 'users.py'}).locator('.pill')).toHaveText('Ben Okafor');
   });
 
-  test('finds a path as the reader types, shows only waiting claims, and lists claims as a table', async ({page, world, isMobile}) => {
+  test('shows only the parts someone waits for, and finds a part by its name', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/payments/claims');
-    await page.getByRole('searchbox', {name: 'Find a path'}).fill('export');
-    await expect(page.getByRole('treeitem')).toHaveCount(3);
-    await page.getByRole('searchbox', {name: 'Find a path'}).press('Enter');
-    await expect(page).toHaveURL(/node=src%2Fledger%2Fexport\.py|node=src\/ledger\/export\.py/);
-    if (isMobile) {
-      // On a phone the claim opens as a sheet over the map; close it to go on.
-      await expect(page.getByRole('dialog', {name: 'src/ledger/export.py'})).toBeVisible();
-      await page.keyboard.press('Escape');
-    }
-    await page.getByRole('searchbox', {name: 'Find a path'}).fill('');
-    await page.getByRole('group', {name: 'Show'}).getByRole('button', {name: 'Waiting'}).click();
-    await expect(page.getByRole('treeitem', {name: 'users.py'})).toBeVisible();
-    await expect(page.getByRole('treeitem', {name: 'architecture.md'})).toHaveCount(0);
-    await page.getByRole('button', {name: 'Claims table'}).click();
-    const table = page.getByRole('table', {name: 'Claims in Payments, github.com/acme/payments'});
-    await expect(table).toBeVisible();
-    if (isMobile) {
-      // On a phone the header row is gone; Sort by takes its place.
-      await page.getByLabel('Sort by').selectOption('holder');
-      await expect(table.locator('tbody tr').first().locator('[data-label=Holder]')).toContainText('Ana Ruiz');
-    } else {
-      await table.getByRole('button', {name: 'Holder'}).click();
-      await expect(table.getByRole('columnheader', {name: 'Holder'})).toHaveAttribute('aria-sort', 'ascending');
-    }
+    await signIn(page, '/p/acme/eu-fee-launch/claims');
+    await page.getByRole('navigation', {name: 'Show'}).getByRole('link', {name: 'Someone waits'}).click();
+    await expect(page).toHaveURL(/show=waiting/);
+    await expect(page.locator('section.card.src h2')).toHaveText(['Pricing']);
+    await expect(page.getByRole('treeitem')).toHaveCount(2);
+    await page.getByRole('navigation', {name: 'Show'}).getByRole('link', {name: 'All parts'}).click();
+    await page.getByRole('searchbox', {name: 'Find a part'}).fill('orders');
+    await expect(page.locator('section.card.src h2')).toHaveText(['acme-analytics']);
     await expectAccessible(page);
+    await page.getByRole('searchbox', {name: 'Find a part'}).press('Enter');
+    await expect(page).toHaveURL(/claim=clm_ben_orders_eu/);
+    await expect(page.getByRole('dialog', {name: 'sales.orders'})).toBeVisible();
   });
 
-  test('says which other source has the claims when this one has none', async ({page, world}) => {
+  test('shows the claims over a whole repository above its paths', async ({page, world}) => {
     await world('full', 'lea');
-    await signIn(page, '/p/acme/payments/claims?source=src_payments_docs');
-    await expect(page.locator('.answer')).toHaveText('No claims in github.com/acme/payments-docs; 7 claims in github.com/acme/payments');
-    await page.getByRole('button', {name: 'Show github.com/acme/payments'}).click();
-    await expect(page.locator('.answer')).toHaveText(/^7 claims in Payments;/);
+    await signIn(page, '/p/acme/ledger/claims');
+    const tree = page.getByRole('tree', {name: 'acme/ledger'});
+    const whole = tree.getByRole('treeitem').first();
+    await expect(whole.locator('.name .trunc')).toHaveText('All of acme/ledger');
+    await expect(whole.locator('.pill')).toHaveText('Lea Park, intent');
+    await expect(whole).toHaveAccessibleDescription(/^the whole source: intent, Lea Park/);
   });
 
-  test('says what to do when the map cannot load, is empty, or the project is not visible', async ({page, world}) => {
+  test('says what to do when the map cannot load, nothing is claimed, or the project is not visible', async ({page, world}) => {
     await world('error', 'lea');
-    await signIn(page, '/p/acme/payments/claims');
-    await expect(page.getByRole('alert')).toContainText('baton could not load the claims map. Your agents keep working; the map retries in 10 seconds.');
+    await signIn(page, '/p/acme/eu-fee-launch/claims');
+    await expect(page.getByRole('alert')).toContainText('baton could not load the claims map');
+    await expect(page.getByRole('alert')).toContainText('Claims still apply, and your agents keep working; only this view is missing.');
     await world('empty', 'lea');
     await page.getByRole('button', {name: 'Retry now'}).click();
-    await expect(page.locator('.answer')).toHaveText('Nothing is claimed or edited in Payments lately');
+    await expect(page.locator('.answer')).toHaveText('Nothing is claimed in EU fee launch right now');
+    await expect(page.getByRole('heading', {name: 'How claims get here'})).toBeVisible();
     await world('denied', 'lea');
     await page.reload();
-    await expect(page.locator('.answer')).toHaveText('Payments is visible to its team only');
+    await expect(page.locator('.answer')).toHaveText('EU fee launch is visible to its team only');
   });
 });

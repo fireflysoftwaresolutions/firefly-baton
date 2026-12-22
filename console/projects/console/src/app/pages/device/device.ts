@@ -1,7 +1,7 @@
 import {Component, computed, effect, inject, input, signal, untracked} from '@angular/core';
 import {Router, RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
-import {Banner, Clock, Command, Icon, READER_TIME_ZONE, absoluteTime, problemSlug, relativeTime, type DeviceApprovalView} from 'baton-ui';
+import {Banner, Clock, Icon, READER_TIME_ZONE, absoluteTime, problemSlug, relativeTime, type DeviceApprovalView} from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
@@ -15,7 +15,7 @@ type Stage =
   | {readonly kind: 'denied'}
   | {readonly kind: 'expired'; readonly at: string | null}
   | {readonly kind: 'locked'}
-  | {readonly kind: 'used'}
+  | {readonly kind: 'used'; readonly at: string | null}
   | {readonly kind: 'error'; readonly text: string};
 
 /**
@@ -25,9 +25,9 @@ type Stage =
  */
 @Component({
   selector: 'bt-device-page',
-  imports: [Banner, Command, Icon, RouterLink],
+  imports: [Banner, Icon, RouterLink],
   templateUrl: './device.html',
-  styleUrl: './device.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/device.css',
 })
 export class DevicePage {
   /** Query parameter: the user code from the CLI's link. */
@@ -59,17 +59,35 @@ export class DevicePage {
   protected readonly admin = computed(() => this.view()?.purpose === 'admin');
   protected readonly spoken = computed(() => (this.view() ? spokenCode(this.view()!.user_code) : ''));
   protected readonly platform = computed(() => (this.view() ? platformWords(this.view()!.platform) : ''));
-  protected readonly requested = computed(() => {
+  /** "10:41, from Spain" */
+  protected readonly asked = computed(() => {
+    const view = this.view();
+    if (!view) return '';
+    const from = view.ip_country ? `, from ${view.ip_country}` : '';
+    return `${absoluteTime(new Date(view.created_at), this.clock.now(), this.zone)}${from}`;
+  });
+  /** "10:51, in 9 min" */
+  protected readonly ends = computed(() => {
     const view = this.view();
     if (!view) return '';
     const now = this.clock.now();
-    const from = view.ip_country ? ` from ${view.ip_country}` : '';
-    return `${absoluteTime(new Date(view.created_at), now, this.zone)}${from} · expires ${absoluteTime(new Date(view.expires_at), now, this.zone)} (${relativeTime(new Date(view.expires_at), now)})`;
+    const ends = new Date(view.expires_at);
+    return `${absoluteTime(ends, now, this.zone)}, ${relativeTime(ends, now)}`;
   });
+  /** "Ana Ruiz, in Acme" or "Lea Park, an Acme admin" */
   protected readonly account = computed(() => {
     const me = this.session.me();
     if (!me) return '';
-    return `${me.member.display_name} · ${me.organization.name}${me.member.org_role === 'admin' ? ' admin' : ''}`;
+    return me.member.org_role === 'admin' ? `${me.member.display_name}, an ${me.organization.name} admin` : `${me.member.display_name}, in ${me.organization.name}`;
+  });
+  /** The organization's admins by name, for a member who cannot approve admin rights. */
+  protected readonly admins = signal<readonly string[]>([]);
+  protected readonly adminNames = computed(() => {
+    const names = this.admins();
+    const organization = this.organization();
+    if (!names.length) return `an ${organization} admin`;
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0];
+    return `${list}, ${organization}’s ${names.length > 1 ? 'admins' : 'admin'}`;
   });
   protected readonly rightsUntil = computed(() => absoluteTime(new Date(this.clock.now().getTime() + 3600_000), this.clock.now(), this.zone));
   protected readonly lastSignIn = computed(() => {
@@ -123,10 +141,14 @@ export class DevicePage {
     this.notice.set(null);
     try {
       const view = await firstValueFrom(this.api.get('/v1/auth/device/requests/{userCode}', {path: {userCode: code}}));
-      if (new Date(view.expires_at).getTime() <= this.clock.now().getTime()) {
+      if (view.state === 'used') return this.stage.set({kind: 'used', at: view.used_at ?? null});
+      if (view.locked) return this.stage.set({kind: 'locked'});
+      if (view.state === 'denied') return this.stage.set({kind: 'denied'});
+      if (view.state === 'expired' || new Date(view.expires_at).getTime() <= this.clock.now().getTime()) {
         this.stage.set({kind: 'expired', at: view.expires_at});
         return;
       }
+      if (view.purpose === 'admin' && !this.session.isAdmin()) void this.loadAdmins();
       this.deviceName.set(view.reuses_device?.name ?? view.device_name);
       this.key = newIdempotencyKey();
       this.stage.set({kind: 'ready', view});
@@ -143,7 +165,7 @@ export class DevicePage {
     }
     if (slug === 'expired-token' || failure.status === 410) return {kind: 'expired', at: null};
     if (failure.status === 429 || slug === 'access-denied') return {kind: 'locked'};
-    if (failure.status === 409) return {kind: 'used'};
+    if (failure.status === 409) return {kind: 'used', at: null};
     if (failure.unreachable) return {kind: 'error', text: 'baton is not answering. Your terminal keeps waiting; try again in a moment.'};
     return {kind: 'error', text: `baton could not read this sign-in (${slug ?? failure.status}). Run baton login again if it keeps failing.`};
   }
@@ -204,6 +226,10 @@ export class DevicePage {
     const stage = this.stage();
     return stage.kind === 'approved' ? stage : null;
   });
+  protected readonly usedAt = computed(() => {
+    const stage = this.stage();
+    return stage.kind === 'used' && stage.at ? this.time(stage.at) : null;
+  });
   protected readonly expiredAt = computed(() => {
     const stage = this.stage();
     return stage.kind === 'expired' && stage.at ? this.time(stage.at) : null;
@@ -213,12 +239,22 @@ export class DevicePage {
     return stage.kind === 'error' ? stage.text : '';
   });
 
+  private async loadAdmins(): Promise<void> {
+    const page = await firstValueFrom(this.api.get('/v1/members', {query: {status: 'active', limit: 500}})).catch(() => null);
+    this.admins.set((page?.items ?? []).filter((member) => member.kind === 'person' && member.org_role === 'admin').map((member) => member.display_name).sort((a, b) => a.localeCompare(b)));
+  }
+
+  /** "Nov 2": the day only, for "You signed in ana-mbp before, on Nov 2." */
+  protected day(at: string): string {
+    return this.time(at).replace(/, \d\d:\d\d$/, '');
+  }
+
   protected time(at: string): string {
     return absoluteTime(new Date(at), this.clock.now(), this.zone);
   }
 
   protected deviceSince(view: DeviceApprovalView): string {
     const device = view.reuses_device;
-    return device?.created_at ? `${device.name}, signed in ${this.time(device.created_at)}` : device?.name ?? '';
+    return device?.created_at ? `${device.name}, signed in ${this.day(device.created_at)}` : device?.name ?? '';
   }
 }

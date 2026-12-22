@@ -1,0 +1,119 @@
+/* Add work item: a form on the reading width, in the order of the decision. Role tokens and the --space-* scale only. */
+/* On the reading width; below 760 px the system's modal rule makes it full screen. */
+@media (min-width: 760px) {
+  dialog.add-item {
+    max-width: min(var(--layout-reading-max), calc(100vw - 2 * var(--space-4)));
+  }
+}
+dialog.add-item::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.add-item .dlg {
+  gap: var(--space-6);
+}
+.add-item .field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.add-item .field > label,
+.add-item .field > .lbl {
+  font: var(--type-label);
+}
+/* A legend has the browser's 2 px padding; the form's labels start on one line. */
+.add-item .choice legend {
+  padding: 0;
+}
+.add-item .opt-word {
+  font: var(--type-caption);
+  color: var(--muted);
+}
+.add-item .new {
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  font: var(--type-label);
+  color: var(--muted);
+}
+.add-item textarea {
+  min-height: calc(4 * var(--space-6));
+}
+.add-item .more > summary {
+  font: var(--type-body);
+  color: var(--text);
+}
+.add-item .more .parts {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+.add-item .who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+/* The picker's button is the field: a field's border and width, its value as the text. */
+.add-item .who-pick {
+  display: block;
+  flex: 1 1 20rem;
+  min-width: 0;
+  max-width: 24rem;
+}
+.add-item .who-pick .pick-btn.btn {
+  width: 100%;
+  margin: 0;
+  justify-content: flex-start;
+  border-color: var(--field-border);
+  background: var(--surface);
+  font: var(--type-body);
+}
+.add-item .where {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.add-item .accountable {
+  margin-top: calc(-1 * var(--space-4));
+  font: var(--type-caption);
+  color: var(--muted);
+}
+.add-item .failed {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+/* The actions stay in view at the dialog's bottom edge while the form scrolls under them. */
+.add-item .actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  align-items: center;
+  margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-6));
+  padding: var(--space-4) var(--space-6) var(--space-6);
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+}
+.add-item .discard-ask {
+  flex: 1 1 16rem;
+  margin-right: auto;
+}
+@media (max-width: 759px) {
+  .add-item .actions {
+    margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+    padding: var(--space-3) var(--space-4) var(--space-4);
+  }
+  .add-item .where {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .add-item .who-pick {
+    max-width: none;
+  }
+}

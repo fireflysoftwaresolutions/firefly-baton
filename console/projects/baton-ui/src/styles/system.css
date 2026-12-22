@@ -275,6 +275,8 @@ dialog.sheet{position:fixed;inset:calc(var(--layout-header) + var(--layout-as-of
 .palette .pal-foot{display:flex;gap:var(--space-4);padding:var(--space-2) var(--space-4);border-top:1px solid var(--line);font:var(--type-caption);color:var(--muted)}
 .palette .pal-empty{padding:var(--space-6) var(--space-4);color:var(--muted)}
 .toasts{position:fixed;right:var(--space-6);bottom:var(--space-6);z-index:40;display:grid;gap:var(--space-2);justify-items:end;pointer-events:none}
+/* With a side sheet open beside the content, toasts sit beside it, never over its actions. */
+@media (min-width:1100px){:root:has(dialog.sheet[open]) .toasts{right:calc(var(--layout-sheet) + var(--space-6))}}
 .toast{position:static;display:flex;align-items:center;gap:var(--space-3);max-width:28rem;min-height:var(--layout-row-default);padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4);border-radius:var(--radius-lg);background:var(--text);color:var(--surface);box-shadow:var(--shadow-2);pointer-events:auto}
 .toast .msg{flex:1}
 .toast .btn{background:transparent;border-color:transparent;color:inherit;min-height:var(--layout-control)}

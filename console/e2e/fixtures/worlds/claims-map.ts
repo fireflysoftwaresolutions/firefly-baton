@@ -12,6 +12,23 @@ export function bindings(projectId: string): SourceBinding[] {
     path_prefix: '',
     created_at: '2026-11-02T09:00:00Z',
   });
+  if (projectId === 'prj_eu_fee_launch') {
+    // EU fee launch: a document library, a research corpus, a dataset, a watched folder and a repository (D136).
+    const source = (id: string, kind: SourceBinding['source']['kind'], provider: SourceBinding['source']['provider'], url: string, name: string, extra: Partial<SourceBinding['source']> = {}): SourceBinding => ({
+      id: `bnd_${id}`,
+      project: projectId,
+      source: {id: `src_${id}`, kind, provider, normalized_url: url, display_url: name, ...extra},
+      path_prefix: '',
+      created_at: '2026-12-01T09:00:00Z',
+    });
+    return [
+      source('pricing', 'documents', 'sharepoint', 'acme.sharepoint.com/sites/pricing', 'Pricing'),
+      source('benchmarks', 'corpus', 'other', 'baton://corpus/eu-fee-benchmarks', 'EU fee benchmarks', {corpus_version: 3}),
+      source('orders', 'dataset', 'bigquery', 'bigquery://acme-analytics/sales', 'acme-analytics'),
+      source('share', 'folder', 'local', 'pricing-share', 'Pricing share'),
+      source('fee_engine', 'git', 'git', 'github.com/acme/fee-engine', 'github.com/acme/fee-engine'),
+    ];
+  }
   if (projectId === 'prj_fee_study') {
     const other = (id: string, kind: SourceBinding['source']['kind'], provider: SourceBinding['source']['provider'], url: string, name: string): SourceBinding => ({
       id: `bnd_${id}`,
@@ -30,6 +47,9 @@ export function bindings(projectId: string): SourceBinding[] {
 
 /** Paths touched in the last 30 days, with when, by source. */
 export function touched(sourceUrl: string): Map<string, string> {
+  // The watched folder: a save of the DE interview notes on ana-mbp.
+  if (sourceUrl === 'pricing-share') return new Map([['drafts/de-interviews.md', at(-18)]]);
+  if (sourceUrl === 'github.com/acme/fee-engine') return new Map([['src/fees/caps/eu.py', at(-9)]]);
   if (sourceUrl !== 'github.com/acme/payments') return new Map();
   const paths = new Map<string, string>([
     ['src/api/users.py', at(-11)],

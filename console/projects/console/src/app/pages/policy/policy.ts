@@ -1,15 +1,17 @@
 import {Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
-import {NgTemplateOutlet} from '@angular/common';
+import {DOCUMENT, NgTemplateOutlet} from '@angular/common';
 import {firstValueFrom} from 'rxjs';
 import {
   AuthoredTextBlock,
   Banner,
   Clock,
   Icon,
+  PageHeader,
   READER_TIME_ZONE,
   ReasonDialog,
   type ReasonDialogResult,
   Sheet,
+  Skeleton,
   Time,
   Toasts,
   absoluteTime,
@@ -19,40 +21,42 @@ import {
   type Policy,
   type PolicyDocument,
   type Session,
+  type SourceBinding,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
-import {PageHead} from '../../ui/page-head';
 import {
   FIELD_NAMES,
+  KIND_WORDS,
   NUMBER_FIELDS,
   POLICY_FIELDS,
   type PolicyField,
-  changeLine,
   changeMeaning,
   changedFields,
+  conflictLine,
+  numberHint,
+  numberProblem,
   overridesOf,
   patternProblem,
-  policyAnswer,
   reach,
+  repositoriesLine,
   unchangedSessions,
+  unsavedField,
   unsavedSummary,
   valueWords,
+  versionContext,
 } from './policy-model';
 import {StepUp} from '../../core/step-up';
 
 type NumberField = keyof typeof NUMBER_FIELDS;
 type PatternField = 'exempt_paths' | 'shared_paths';
 
-const KINDS: {value: PolicyDocument['kinds_needing_claims'][number]; label: string}[] = [
-  {value: 'path', label: 'Paths'},
-  {value: 'item', label: 'Work items'},
-  {value: 'named', label: 'Named resources'},
-  {value: 'doc', label: 'Documents'},
-  {value: 'activity', label: 'Activities'},
-];
+type Kind = PolicyDocument['kinds_needing_claims'][number];
+
+/** The kinds of parts agents claim, in the form's order: documents, data and questions first, then paths. */
+const KINDS: readonly Kind[] = ['doc_part', 'doc', 'dataset', 'named', 'item', 'activity', 'path'];
 
 /** A copy of a document that edits cannot reach back into. */
 const clone = (document: PolicyDocument): PolicyDocument => JSON.parse(JSON.stringify(document)) as PolicyDocument;
@@ -64,9 +68,9 @@ const clone = (document: PolicyDocument): PolicyDocument => JSON.parse(JSON.stri
  */
 @Component({
   selector: 'bt-policy-page',
-  imports: [AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHead, ReasonDialog, Sheet, Time],
+  imports: [AuthoredTextBlock, Banner, Icon, NgTemplateOutlet, PageHeader, ReasonDialog, Sheet, Skeleton, Time],
   templateUrl: './policy.html',
-  styleUrl: './policy.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/policy.css',
 })
 export class PolicyPage {
   readonly owner = input.required<string>();
@@ -89,7 +93,10 @@ export class PolicyPage {
   protected readonly form = signal<PolicyDocument | null>(null);
   protected readonly overridden = signal<ReadonlySet<PolicyField>>(new Set());
   protected readonly touched = signal<ReadonlySet<string>>(new Set());
-  protected readonly patternDrafts = signal<Record<PatternField, string>>({exempt_paths: '', shared_paths: ''});
+  /** What the reader typed in a pattern field, until it is checked and taken on blur; null shows the saved list. */
+  protected readonly patternDrafts = signal<Record<PatternField, string | null>>({exempt_paths: null, shared_paths: null});
+  /** The project's repositories, the only sources the path rules apply to. */
+  protected readonly repositoryNames = signal<readonly string[]>([]);
   protected readonly patternErrors = signal<Partial<Record<PatternField, string>>>({});
   protected readonly saving = signal(false);
   protected readonly saveError = signal<string | null>(null);
@@ -122,32 +129,33 @@ export class PolicyPage {
     return base && form ? changedFields(base, form) : [];
   });
   protected readonly invalid = computed(() => POLICY_FIELDS.some((field) => field in NUMBER_FIELDS && this.numberError(field as NumberField)));
-  protected readonly answer = computed(() => {
-    if (this.failure()?.status === 403) return `${this.projectName()} is visible to its team only.`;
-    if (this.failure() && !this.policy()) return 'baton could not load the policy.';
+  protected readonly context = computed(() => {
+    if (this.failure()?.status === 403) return `${this.projectName()} is visible to its team only`;
+    if (this.failure() && !this.policy()) return 'baton could not load the policy';
     const policy = this.policy();
     if (!policy) return 'Loading the policy…';
-    return policyAnswer(this.projectName(), policy.effective);
+    return versionContext(policy, this.clock.now(), this.zone);
   });
-  protected readonly versionLine = computed(() => {
-    const policy = this.policy();
-    if (!policy) return null;
-    const by = policy.created_by?.member?.display_name;
-    const at = absoluteTime(new Date(policy.created_at), this.clock.now(), this.zone);
-    return `version ${policy.version}${by ? ` · ${by}` : ''}, ${at}`;
+  protected readonly nextVersion = computed(() => (this.policy()?.version ?? 0) + 1);
+  /** "Lea Park or Raj Mehta, its maintainers": who to ask, from the owning team's leads. */
+  protected readonly maintainers = computed(() => {
+    const names = (this.project()?.team_leads ?? []).map((lead) => lead.display_name);
+    if (!names.length) return `a maintainer of ${this.projectName()}, or an admin`;
+    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names[0];
+    return `${list}, its ${names.length > 1 ? 'maintainers' : 'maintainer'}`;
   });
+  protected readonly repositories = computed(() => repositoriesLine(this.repositoryNames(), this.projectName()));
   protected readonly summary = computed(() => {
     const base = this.base();
     const form = this.form();
-    return base && form && this.changes().length ? unsavedSummary(this.changes(), base, form, this.projectName()) : null;
+    return base && form && this.changes().length ? unsavedSummary(this.changes(), base, form) : null;
   });
-  protected readonly reviewLabel = computed(() => `Review ${count(this.changes().length, 'change')}`);
-  protected readonly reachLine = computed(() => reach(this.sessions(), this.projectName()));
+  protected readonly reviewLabel = computed(() => (this.changes().length === 1 ? 'Review the change' : `Review ${count(this.changes().length, 'change')}`));
+  protected readonly reachLine = computed(() => reach(this.sessions()));
   protected readonly reviewLines = computed(() => {
-    const base = this.base();
     const form = this.form();
-    if (!base || !form) return [];
-    return this.changes().map((field) => ({change: changeLine(field, base, form), meaning: changeMeaning(field, form, this.projectName())}));
+    if (!form) return [];
+    return this.changes().flatMap((field) => changeMeaning(field, form, this.projectName()));
   });
   protected readonly notChanged = computed(() => unchangedSessions(this.sessions(), this.changes()));
   protected readonly oneMember = computed(() => {
@@ -159,6 +167,8 @@ export class PolicyPage {
   });
 
   protected readonly kinds = KINDS;
+  protected readonly kindWords = KIND_WORDS;
+  protected readonly hint = numberHint;
   protected readonly numberFields = Object.keys(NUMBER_FIELDS) as NumberField[];
   protected readonly patternFields: readonly PatternField[] = ['exempt_paths', 'shared_paths'];
   protected readonly ranges = NUMBER_FIELDS;
@@ -177,6 +187,11 @@ export class PolicyPage {
       .subscribe(() => {
         if (!this.changes().length) void this.load();
       });
+    // While the save bar is pinned to the bottom, the page keeps a focused field above it (WCAG 2.4.11).
+    const root = inject(DOCUMENT).documentElement;
+    effect(() => {
+      root.style.scrollPaddingBottom = this.editable() && this.summary() ? 'calc(var(--space-16) + var(--space-8))' : '';
+    });
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (this.changes().length) event.preventDefault();
     };
@@ -184,6 +199,7 @@ export class PolicyPage {
     inject(DestroyRef).onDestroy(() => {
       subscription.unsubscribe();
       window.removeEventListener('beforeunload', beforeUnload);
+      root.style.scrollPaddingBottom = '';
     });
   }
 
@@ -204,26 +220,32 @@ export class PolicyPage {
     } catch (error) {
       this.failure.set(toApiError(error));
     }
+    void firstValueFrom(this.api.get('/v1/projects/{projectId}/sources', {path: {projectId: project.id}}))
+      .then((bindings) => this.repositoryNames.set(repositoryNamesOf(bindings)))
+      .catch(() => this.repositoryNames.set([]));
     void firstValueFrom(this.api.get('/v1/sessions', {query: {project: project.id, live: true, limit: 500}}))
       .then((page) => this.sessions.set(page.items))
       .catch(() => this.sessions.set([]));
     void firstValueFrom(this.api.get('/v1/members', {query: {limit: 500}}))
-      .then((page) => this.memberCount.set(page.items.filter((member) => member.status === 'active').length))
+      .then((page) => this.memberCount.set(page.items.filter((member) => member.kind === 'person' && member.status === 'active').length))
       .catch(() => this.memberCount.set(null));
   }
 
-  /** Whether a field is set for the project rather than taken from the organization default. */
-  protected isOverridden(field: PolicyField): boolean {
-    return this.overridden().has(field);
+  /** The fields of a fieldset set for the project rather than taken from the organization default. */
+  protected overriddenOf(fields: readonly PolicyField[]): PolicyField[] {
+    return fields.filter((field) => this.overridden().has(field));
   }
 
-  /** "Unsaved: was Advise", for a field the reader changed. */
-  protected unsaved(field: PolicyField): string | null {
+  /** The fields of a fieldset the reader changed and has not saved. */
+  protected changedOf(fields: readonly PolicyField[]): PolicyField[] {
+    return fields.filter((field) => this.changes().includes(field));
+  }
+
+  /** "Not saved: you changed this from Warn to Stop", for a field the reader changed. */
+  protected unsaved(field: PolicyField): string {
     const base = this.base();
     const form = this.form();
-    if (!base || !form || !this.changes().includes(field)) return null;
-    const was = valueWords(field, base);
-    return `Unsaved: was ${was.charAt(0).toUpperCase()}${was.slice(1)}`;
+    return base && form ? unsavedField(field, base, form) : '';
   }
 
   protected set<K extends PolicyField>(field: K, value: PolicyDocument[K]): void {
@@ -243,11 +265,11 @@ export class PolicyPage {
     if (form) this.set('approvals', {...form.approvals, agent_approvals_for: on ? ['*'] : []});
   }
 
-  protected toggleKind(kind: PolicyDocument['kinds_needing_claims'][number], on: boolean): void {
+  protected toggleKind(kind: Kind, on: boolean): void {
     const form = this.form();
     if (!form) return;
     const next = on ? [...new Set([...form.kinds_needing_claims, kind])] : form.kinds_needing_claims.filter((one) => one !== kind);
-    this.set('kinds_needing_claims', KINDS.map((one) => one.value).filter((value) => next.includes(value)));
+    this.set('kinds_needing_claims', KINDS.filter((value) => next.includes(value)));
   }
 
   protected setNumber(field: NumberField, raw: string): void {
@@ -259,27 +281,23 @@ export class PolicyPage {
     this.touched.update((set) => new Set([...set, name]));
   }
 
-  /** "Lease time is 2 to 60 minutes." when a number is out of its range. */
+  /** "Use 2 to 60 minutes." when a number is out of its range. */
   protected numberError(field: NumberField): string | null {
     const value = this.form()?.[field];
-    const range = NUMBER_FIELDS[field];
-    if (value === undefined) return null;
-    if (!Number.isInteger(value) || value < range.min || value > range.max) {
-      return `${FIELD_NAMES[field]} is ${range.min.toLocaleString('en-US')} to ${range.max.toLocaleString('en-US')} ${range.unit}.`;
-    }
-    return null;
+    return value === undefined ? null : numberProblem(field, value);
   }
 
-  protected resetField(field: PolicyField): void {
+  /** Puts the fields of a fieldset back to the organization default. */
+  protected resetFields(fields: readonly PolicyField[]): void {
     const defaults = this.defaults();
     const form = this.form();
     if (!defaults || !form) return;
-    this.form.set({...form, [field]: JSON.parse(JSON.stringify(defaults[field])) as PolicyDocument[PolicyField]});
-    this.overridden.update((set) => {
-      const next = new Set(set);
-      next.delete(field);
-      return next;
-    });
+    const next = {...form} as Record<PolicyField, unknown>;
+    for (const field of fields) next[field] = JSON.parse(JSON.stringify(defaults[field]));
+    this.form.set(next as unknown as PolicyDocument);
+    this.overridden.update((set) => new Set([...set].filter((field) => !fields.includes(field))));
+    this.patternDrafts.set({exempt_paths: null, shared_paths: null});
+    this.patternErrors.set({});
   }
 
   protected draft(field: PatternField, value: string): void {
@@ -287,28 +305,20 @@ export class PolicyPage {
     if (this.patternErrors()[field]) this.patternErrors.update((errors) => ({...errors, [field]: undefined}));
   }
 
-  protected checkDraft(field: PatternField): void {
-    const value = this.patternDrafts()[field];
-    if (!value.trim()) return;
-    this.patternErrors.update((errors) => ({...errors, [field]: patternProblem(value) ?? undefined}));
-  }
-
-  protected addPattern(field: PatternField): void {
+  /** Takes the patterns typed in a field, separated by commas, once every one of them follows the claim pattern rules. */
+  protected commitPatterns(field: PatternField): void {
     const form = this.form();
-    const value = this.patternDrafts()[field].trim();
-    if (!form) return;
-    const problem = patternProblem(value);
-    if (problem) {
-      this.patternErrors.update((errors) => ({...errors, [field]: problem}));
+    const typed = this.patternDrafts()[field];
+    if (!form || typed === null) return;
+    const patterns = [...new Set(typed.split(',').map((one) => one.trim()).filter(Boolean))];
+    const wrong = patterns.find((pattern) => patternProblem(pattern));
+    if (wrong) {
+      this.patternErrors.update((errors) => ({...errors, [field]: `${wrong}: ${patternProblem(wrong)}`}));
       return;
     }
-    if (!form[field].includes(value)) this.set(field, [...form[field], value]);
-    this.patternDrafts.update((drafts) => ({...drafts, [field]: ''}));
-  }
-
-  protected removePattern(field: PatternField, pattern: string): void {
-    const form = this.form();
-    if (form) this.set(field, form[field].filter((one) => one !== pattern));
+    this.patternErrors.update((errors) => ({...errors, [field]: undefined}));
+    this.patternDrafts.update((drafts) => ({...drafts, [field]: null}));
+    if (JSON.stringify(patterns) !== JSON.stringify(form[field])) this.set(field, patterns);
   }
 
   protected discard(): void {
@@ -316,6 +326,7 @@ export class PolicyPage {
     if (!policy) return;
     this.form.set(clone(policy.effective));
     this.overridden.set(new Set(policy.overrides.filter((field): field is PolicyField => (POLICY_FIELDS as readonly string[]).includes(field))));
+    this.patternDrafts.set({exempt_paths: null, shared_paths: null});
     this.patternErrors.set({});
   }
 
@@ -345,7 +356,7 @@ export class PolicyPage {
       );
       this.reviewDialog().close();
       const version = (saved as Policy | undefined)?.version ?? policy.version + 1;
-      this.toasts.show(`Policy saved as version ${version}.`);
+      this.toasts.show(`Saved as version ${version}.`);
       await this.load();
     } catch (error) {
       const failure = toApiError(error);
@@ -389,7 +400,8 @@ export class PolicyPage {
     if (!project || !mine) return;
     try {
       const current = await firstValueFrom(this.api.get('/v1/projects/{projectId}/policy', {path: {projectId: project.id}}));
-      const lines = changedFields(mine.effective, current.effective).map((field) => changeLine(field, mine.effective, current.effective));
+      const by = current.created_by?.member?.display_name ?? 'Someone';
+      const lines = changedFields(mine.effective, current.effective).map((field) => conflictLine(by, field, mine.effective, current.effective));
       this.conflict.set({policy: current, lines});
     } catch (error) {
       this.saveError.set(problemSentence(toApiError(error).problem ?? {type: 'stale-version', title: '', status: 412}));
@@ -400,8 +412,7 @@ export class PolicyPage {
     const conflict = this.conflict();
     if (!conflict) return '';
     const by = conflict.policy.created_by?.member?.display_name ?? 'Someone';
-    const first = by.split(' ')[0];
-    return `${by} saved version ${conflict.policy.version} while you were editing. Review ${first}’s changes, then apply yours again.`;
+    return `${by} saved version ${conflict.policy.version} while you were editing`;
   }
 
   /** Takes the newer version as the base and applies the reader's changed fields on top of it. */
@@ -415,6 +426,7 @@ export class PolicyPage {
     for (const field of edits) (next as unknown as Record<string, unknown>)[field] = JSON.parse(JSON.stringify(form[field]));
     this.policy.set(conflict.policy);
     this.form.set(next);
+    this.patternDrafts.set({exempt_paths: null, shared_paths: null});
     this.overridden.set(new Set([...conflict.policy.overrides.filter((field): field is PolicyField => (POLICY_FIELDS as readonly string[]).includes(field)), ...edits]));
     this.conflict.set(null);
   }
@@ -451,4 +463,9 @@ export class PolicyPage {
   }
 
   protected readonly count = count;
+}
+
+/** "acme/fee-engine" for each repository source of the project, its host left out. */
+function repositoryNamesOf(bindings: readonly SourceBinding[]): string[] {
+  return bindings.filter((binding) => binding.source.kind === 'git').map((binding) => binding.source.display_url.replace(/^[a-z0-9.-]+\.[a-z]{2,}\//i, ''));
 }

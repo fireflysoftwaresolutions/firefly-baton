@@ -1,50 +1,50 @@
-import {absoluteTime, agentName, claimPattern, count, firstName, listOf, possessive, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
+import {agentName, claimPattern, count, firstName, listOf, possessive, type Claim, type Member, type MemberMergePreview, type Session, type Team} from 'baton-ui';
 import {chatName, defaultDestinations, isCodingSession, sessionBound} from '../../sessions/claim-destinations';
 
 const ROLES: Record<Member['org_role'], string> = {admin: 'Admin', auditor: 'Auditor', member: 'Member'};
 
+/** The member's role in the organization; a placeholder and an erased member hold none. */
 export function roleWord(member: Member): string {
+  if (member.kind === 'placeholder') return 'Placeholder';
+  if (member.status === 'erased') return 'None';
   return ROLES[member.org_role];
 }
 
-/** "Payments (lead), Ledger" from the teams that list the member. */
+/** "Payments, lead; Ledger" from the teams that list the member, or "No team". */
 export function teamsOf(member: Member, teams: readonly Team[]): string {
   const names = teams
     .filter((team) => !team.archived)
     .map((team) => ({team, entry: team.members?.find((one) => one.member.id === member.id)}))
     .filter((one) => one.entry)
-    .map(({team, entry}) => (entry!.role === 'lead' ? `${team.name} (lead)` : team.name));
-  return names.length ? names.join(', ') : 'no team';
+    .map(({team, entry}) => (entry!.role === 'lead' ? `${team.name}, lead` : team.name));
+  return names.length ? names.join('; ') : 'No team';
 }
 
-/** The member's state in words; an erased member shows the pseudonym the server sends. */
-export function stateWord(member: Member): string {
-  if (member.kind === 'placeholder') return 'Placeholder from an import';
-  switch (member.status) {
-    case 'active':
-      return 'Active';
-    case 'deactivated':
-      return 'Deactivated';
-    case 'erased':
-      return 'Erased';
-    default:
-      return 'Invited';
-  }
-}
-
-/** "Acme has 6 members in 2 teams. 1 placeholder from the devkit import waits to be merged." */
-export function membersAnswer(organization: string, members: readonly Member[], teams: readonly Team[]): string {
-  const active = members.filter((member) => member.kind === 'person' && member.status === 'active').length;
+/** "8 people in Acme; 1 placeholder from the devkit import waits to be merged": active people, and for admins the placeholders. */
+export function membersContext(organization: string, members: readonly Member[], admin: boolean): string {
+  const people = members.filter((member) => member.kind === 'person' && member.status === 'active').length;
   const placeholders = members.filter((member) => member.kind === 'placeholder' && member.status === 'active').length;
-  const head = `${organization} has ${count(active, 'member')} in ${count(teams.filter((team) => !team.archived).length, 'team')}.`;
-  if (!placeholders) return head;
-  return `${head} ${count(placeholders, 'placeholder')} from the devkit import ${placeholders === 1 ? 'waits' : 'wait'} to be merged.`;
+  const head = `${count(people, 'person', 'people')} in ${organization}`;
+  if (!admin || !placeholders) return head;
+  return `${head}; ${count(placeholders, 'placeholder')} from the devkit import ${placeholders === 1 ? 'waits' : 'wait'} to be merged`;
 }
 
-/** For a reader who is not an admin: "The Payments team has 3 members." */
-export function teamAnswer(team: Team | undefined): string {
-  if (!team) return 'You are in no team yet, so no members are listed.';
-  return `The ${team.name} team has ${count(team.members?.length ?? 0, 'member')}.`;
+/** The agents that act for a person: how many, and how many of them run in the cloud. */
+export interface AgentCount {
+  readonly agents: number;
+  readonly cloud: number;
+}
+
+/**
+ * "2 devices, 2 agents", "1 cloud agent", "No devices": the machines a person signed in and the agents that work for
+ * them. `devices` is null when the reader may not see the person's devices (only admins see everyone's).
+ */
+export function devicesAndAgents(devices: number | null, agents: AgentCount): string {
+  const agentWords = agents.agents ? count(agents.agents, 'agent') : 'no agent';
+  if (devices === null) return agents.agents ? agentWords : 'No agent';
+  if (devices) return `${count(devices, 'device')}, ${agentWords}`;
+  if (!agents.agents) return 'No devices';
+  return agents.agents === agents.cloud ? count(agents.agents, 'cloud agent') : agentWords;
 }
 
 export interface RemoveFacts {
@@ -138,7 +138,9 @@ export function mergeToast(preview: MemberMergePreview): string {
   return parts.length ? `Merged. ${preview.into.display_name} is now named on ${listOf(parts)}.` : `Merged into ${preview.into.display_name}.`;
 }
 
-/** "from the devkit import, Dec 21" */
-export function placeholderLine(member: Member, now: Date, zone: string): string {
-  return member.created_at ? `from the devkit import, ${absoluteTime(new Date(member.created_at), now, zone)}` : 'from the devkit import';
+/** "From the devkit import, Dec 21": the day of the import, even when it is today. */
+export function placeholderLine(member: Member, zone: string): string {
+  if (!member.created_at) return 'From the devkit import';
+  const day = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', timeZone: zone}).format(new Date(member.created_at));
+  return `From the devkit import, ${day}`;
 }

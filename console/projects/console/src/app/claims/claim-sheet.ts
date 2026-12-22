@@ -1,18 +1,27 @@
 import {Component, computed, inject, input, output, viewChild} from '@angular/core';
-import {Sheet, StateChip, type Project} from 'baton-ui';
+import {Sheet, StateChip, resourceWords, type Project} from 'baton-ui';
 import {TimeControl} from '../core/time-control';
 import {ClaimDetail} from './claim-detail';
 
 /**
- * A claim in a side sheet (the board, and the claims map on narrow screens): the claim's details with their actions,
- * under the claim's pattern and state.
+ * A claim in a side sheet beside the board or the claims map: the claimed part as a person names it and where it is,
+ * its state, and the claim's details with their actions.
  */
 @Component({
   selector: 'bt-claim-sheet',
   imports: [ClaimDetail, Sheet, StateChip],
   template: `
     <bt-sheet [open]="open()" [actionsOff]="actionsOff()" (backToNow)="time.backToNow()" (closed)="closed.emit()">
-      <span sheet-title><code>{{ detail.claim() ? detail.pattern() : 'Claim' }}</code></span>
+      <span sheet-title>
+        @if (words(); as words) {
+          <span [class.key]="words.key">{{ words.label }}</span>
+        } @else {
+          Claim
+        }
+      </span>
+      @if (words(); as words) {
+        <p sheet-context class="context">{{ words.where }}</p>
+      }
       @if (detail.claim()) {
         <span sheet-chips>
           @if (detail.live()) {
@@ -37,6 +46,11 @@ export class ClaimSheet {
   readonly changed = output<{readonly claimId: string; readonly holderNow: string | null}>();
   private readonly detailRef = viewChild.required(ClaimDetail);
   protected readonly open = computed(() => this.claimId() !== null);
+  /** The claimed part as a person names it, and where it is: "3 Fees by country", "Section of EU fee report.docx". */
+  protected readonly words = computed(() => {
+    const claim = this.detailRef().claim();
+    return claim ? resourceWords(claim.resource) : null;
+  });
   protected readonly time = inject(TimeControl);
   /** While a past moment is shown the sheet says why it offers no action. */
   protected readonly actionsOff = computed(() => (this.time.active() ? `No actions while you look at ${this.time.moment()}.` : null));

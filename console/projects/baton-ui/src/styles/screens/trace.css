@@ -2,20 +2,14 @@
    The design system's parts for the trace, loaded with the screens that use them (DESIGN.md; docs/design/prototypes/proto.css).
    Role tokens and the --space-* scale only. */
 /* ------------------------------------------------------------ trace: a result and its links, one line each */
-.trace .tree{--cols:minmax(0,1fr) minmax(0,12rem) 9rem}
-.trace .node.start .type{font:var(--type-label);color:var(--muted)}
-.trace .rel{flex:none;min-width:5.5rem;font:var(--type-caption);color:var(--muted)}
-.trace .type{flex:none;font:var(--type-label);color:var(--muted)}
-.trace .node.start .trunc{font:var(--type-strong)}
-.trace .tree .name > .trunc{font:var(--type-body)}
-.trace .stepup{padding:var(--space-4)}
+.trace > bt-part-tree{margin-top:var(--space-1)}
 .wide-search{flex:1 1 24rem;max-width:32rem}
 .field.inline{display:flex;align-items:center;gap:var(--space-2);font:var(--type-body);color:var(--muted)}
 .field.inline select{width:auto}
-.lessons{--cols:minmax(0,2fr) minmax(0,1fr) 8rem;--cols-phone:minmax(0,1fr)}
-.lessons .cell.said{display:grid;gap:var(--space-1);white-space:normal}
-.lessons .said .text{font:var(--type-body);white-space:normal}
-.lessons .row-item{align-items:start;padding-block:var(--space-3)}
+.trace .stepup .reason{display:grid;gap:var(--space-3);max-width:40rem}
+.trace .error-line{padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);background:var(--danger-bg);color:var(--danger-ink)}
+.trace > footer .beyond{color:var(--muted)}
+@media (max-width:759px){.trace .end:empty{display:none}}
 .devices-list{--cols:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) 6rem;--cols-phone:minmax(0,1fr)}
 .steps-ol{display:grid;gap:var(--space-3);padding-left:var(--space-6);list-style:decimal}
 .steps-ol .cmd{margin-top:var(--space-2)}

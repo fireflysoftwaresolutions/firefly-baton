@@ -4,7 +4,16 @@
 import type {Comment, WorkItem} from '../../../projects/baton-ui/src/lib/api/index.ts';
 import type {RouteModule, Scenario} from '../server.ts';
 import {members, ref, teams, type Person} from '../world.ts';
-import {buildItemsWorld, itemTime, itemsState, readerTime} from '../worlds/items.ts';
+import {buildItemsWorld, itemTime, itemsState, launchItem, readerTime} from '../worlds/items.ts';
+import {workState} from '../worlds/work.ts';
+
+/** An item by id: Payments' items, or a card of the EU fee launch board opened as its item page. */
+function itemById(id: string): WorkItem | undefined {
+  const found = itemsState.world.items.find((one) => one.id === id);
+  if (found) return found;
+  const card = workState.cards.find((one) => one.id === id);
+  return card ? launchItem(card) : undefined;
+}
 
 export function reset(_reader: Person, _scenario: Scenario): void {
   itemsState.world = buildItemsWorld();
@@ -75,7 +84,7 @@ const items: RouteModule = async (context) => {
   }
   const match = /^\/v1\/items\/([^/]+)(\/children|\/dependencies|\/comments|\/changelog|\/watchers\/me)?$/.exec(path);
   if (match) {
-    const item = world.items.find((one) => one.id === match[1]);
+    const item = itemById(match[1]);
     if (scenario === 'error') return (problem(500, 'unavailable'), true);
     if (scenario === 'denied') return (problem(403, 'forbidden'), true);
     if (!item) return (problem(404, 'not-found'), true);

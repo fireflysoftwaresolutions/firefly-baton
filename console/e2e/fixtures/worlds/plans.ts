@@ -73,14 +73,58 @@ function plan(id: string, title: string, extra: Partial<Plan>): Plan {
   };
 }
 
+export const LAUNCH_PLAN = 'P-ii8w0plan01';
+
+const launchBody = `# EU fee launch plan
+
+## Summary
+
+Recommend an EU fee schedule to the pricing board by Jan 15. Ana leads the benchmarks from public sources and two
+acquirer interviews, Ben sizes the volumes from \`sales.orders\`, Lea writes the report, and the Ledger team caps the
+fees in the engine once the numbers hold.
+
+## Scope
+
+- Card-present and card-not-present fees for DE, FR, NL and ES.
+- A fee cap per country in \`acme/fee-engine\`.
+- Not in scope: interchange caps outside the EU.
+
+## What done means
+
+| Part | Done when | Who answers |
+| --- | --- | --- |
+| Benchmarks | Every finding has two current sources | Lea Park |
+| Report | Sections 1 to 4 approved | Lea Park |
+| Fee caps | Tests pass for DE and NL | Raj Mehta |
+`;
+
 export function buildPlansWorld(): PlansWorld {
   const bodies = new Map<string, Map<number, string>>([
+    [LAUNCH_PLAN, new Map([[4, launchBody]])],
+    ['P-ii8w0deskres', new Map([[2, '# Market and desk research, EU\n\nThe public sources and the interviews behind the benchmarks.\n']])],
+    ['P-ii8w0notes01', new Map([[3, '# Launch notes\n\nWhat the pricing board asked, and what we told them.\n']])],
     [REFUNDS_SPEC, new Map([1, 2, 3, 4, 5].map((version): [number, string] => [version, refundsBody(version)]))],
     ['P-ii8hy6i0cnzb', new Map([[1, '# Fee rounding\n\n## Cause\n\nJPY fees were rounded in EUR before the conversion.\n'], [2, '# Fee rounding\n\n## Cause\n\nJPY fees were rounded in EUR before the conversion.\n\n## Fix\n\n- R1 Round fees in the original currency.\n']])],
     ['P-ii8j2webhks', new Map([[3, '# Webhooks\n\nReplaced by the Refunds redesign spec.\n']])],
     ['P-ii8k3archdc', new Map([[2, '# Payments architecture\n\nThe services, their stores and how a payment moves between them.\n\n## Services\n\nIntake, currency rules, webhook delivery.\n']])],
   ]);
   const plans: Plan[] = [
+    // EU fee launch first (D136): a plan with its work, a draft, and a document that holds no work.
+    plan(LAUNCH_PLAN, 'EU fee launch plan', {
+      project: 'prj_eu_fee_launch',
+      state: 'approved',
+      version: 4,
+      approved_version: 4,
+      approved_by: ref('raj'),
+      approved_at: '2026-12-19T11:00:00Z',
+      owner: ref('lea'),
+      owner_active: true,
+      settings: {open_to_take: false, default_accountable: null, milestone: {id: 'mst_pricing', name: 'Pricing proposal', due_date: '2027-01-15', state: 'open'}, version: 2},
+      body: text('lea', launchBody),
+      updated_at: at(-62),
+    }),
+    plan('P-ii8w0deskres', 'Market and desk research, EU', {project: 'prj_eu_fee_launch', state: 'draft', version: 2, owner: ref('ana'), owner_active: true, settings: {open_to_take: true, default_accountable: null, milestone: null, version: 1}, body: text('ana', bodies.get('P-ii8w0deskres')!.get(2)!), updated_at: '2026-12-20T15:00:00Z'}),
+    plan('P-ii8w0notes01', 'Launch notes', {project: 'prj_eu_fee_launch', kind: 'doc', state: null, version: 3, owner: null, settings: null, body: text('lea', bodies.get('P-ii8w0notes01')!.get(3)!), updated_at: '2026-12-18T11:00:00Z'}),
     plan(REFUNDS_SPEC, 'Refunds redesign', {
       kind: 'spec',
       state: 'draft',
@@ -98,6 +142,7 @@ export function buildPlansWorld(): PlansWorld {
   ];
   const reasons = ['First draft', 'Requirements for currencies', 'Retry rule', 'Ready for approval', 'Add partial refunds'];
   const revisions = new Map<string, PlanRevision[]>([
+    [LAUNCH_PLAN, [4, 3, 2, 1].map((version) => ({version, sha256: `${version}c4e8`, body_changed: true, reason: text('lea', ['First draft', 'Benchmarks and volumes', 'Fee caps in the engine', 'Ready for the board'][version - 1]), attribution: byConsole('lea', -60 * 24 * (6 - version)), created_at: at(-60 * 24 * (6 - version))}))],
     [
       REFUNDS_SPEC,
       reasons

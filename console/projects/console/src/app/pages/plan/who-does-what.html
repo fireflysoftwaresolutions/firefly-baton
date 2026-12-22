@@ -1,0 +1,291 @@
+@if (actionError(); as error) {
+  <bt-banner tone="danger" live="alert" [heading]="error" />
+}
+
+@if (needsYou()) {
+  <section class="region" aria-labelledby="wdw-needs">
+    <div class="region-head"><h2 id="wdw-needs">Needs you</h2></div>
+    <div class="grid queue">
+      @for (request of received(); track request.id) {
+        <section class="card span-4" [attr.aria-labelledby]="'ask-' + request.id">
+          <header>
+            <span class="kind asks"><bt-icon name="hand" /></span>
+            <div class="t">
+              <h3 class="title" [id]="'ask-' + request.id">{{ askTitle(request) }}</h3>
+              <p class="meta">{{ askMeta(request) }}</p>
+            </div>
+          </header>
+          @if (request.text.text) {
+            <p class="clamp-2" dir="auto">“{{ request.text.text }}”</p>
+          } @else {
+            <p class="muted">No note with the request.</p>
+          }
+          <footer>
+            <button class="btn" type="button" [disabled]="busy()" (click)="accept(request)">Accept</button>
+            <button class="btn quiet" type="button" [disabled]="busy()" (click)="openDecline(request)">Decline…</button>
+          </footer>
+        </section>
+      }
+      @for (request of sent(); track request.id) {
+        <section class="card span-4" [attr.aria-labelledby]="'sent-' + request.id">
+          <header>
+            <span class="kind asks"><bt-icon name="hand" /></span>
+            <div class="t">
+              <h3 class="title" [id]="'sent-' + request.id">{{ sentTitle(request) }}</h3>
+              <p class="meta">{{ sentMeta(request) }}</p>
+            </div>
+          </header>
+          <p class="muted">{{ sentUntil(request) }}</p>
+          <footer><button class="btn" type="button" [disabled]="busy()" (click)="withdraw(request)">Withdraw</button></footer>
+        </section>
+      }
+    </div>
+  </section>
+}
+
+<div class="grid plan-grid">
+  <section class="card list units span-8" aria-labelledby="wdw-units">
+    <header>
+      <div class="t">
+        <h2 class="title" id="wdw-units">Work in this plan</h2>
+        <p class="meta">{{ meta() }}</p>
+      </div>
+    </header>
+    <div class="row-head" aria-hidden="true"><span>Work</span><span>State</span><span>Responsible</span><span>Accountable</span><span></span></div>
+    <div class="row-list lined" btRows>
+      @for (row of rows(); track row.unit.unit) {
+        @let unit = row.unit;
+        <div class="row-item" [class.step]="unit.kind === 'step'" [class.is-selected]="sheetUnit()?.unit === unit.unit">
+          <span class="cell">
+            @if (unit.kind === 'step') {
+              <span class="n" aria-hidden="true">{{ row.step ?? '' }}</span>
+            } @else {
+              <bt-icon [name]="icon(unit)" />
+            }
+            <button class="row-link" type="button" (click)="openSheet(unit)">
+              @if (stepLabel(unit); as step) {
+                <span class="vh">{{ step }}, </span>
+              }
+              <span class="trunc" dir="auto">{{ unit.title }}</span>
+            </button>
+          </span>
+          <span class="cell" data-label="State">
+            @if (chip(unit); as state) {
+              <bt-state-chip [group]="state.group" [state]="state.state" [label]="state.label" />
+            }
+          </span>
+          <span class="cell" data-label="Responsible">
+            @if (unit.responsible; as who) {
+              @switch (who.kind) {
+                @case ('team') {
+                  <bt-team-mark [name]="who.team?.name ?? 'Team'" />
+                }
+                @case ('person') {
+                  <bt-avatar size="sm" [name]="who.member?.display_name ?? 'A former member'" />
+                }
+                @default {
+                  <bt-agent-mark [person]="who.member?.display_name ?? 'A former member'" [agent]="who.agent?.label ?? 'Agent'" />
+                }
+              }
+              <span class="trunc">{{ words(who) }}</span>
+              @if (away(who)) {
+                <span class="warn-text away-tag"><bt-icon name="plane" /><span>Away<span class="vh"> until {{ who.away_until }}</span></span></span>
+              }
+            } @else {
+              <span class="nobody" aria-hidden="true"></span>
+              @if (action(unit) !== 'assign' || askChip(unit)) {
+                <span class="trunc quiet-text">Nobody</span>
+              }
+            }
+            @switch (askChip(unit) && action(unit) === 'assign' ? 'decide' : action(unit)) {
+              @case ('assign') {
+                <bt-assignee-picker label="Assign…" [spoken]="unit.title" [options]="options(unit)" [chosen]="chosen(unit)" (picked)="choose(unit, $event)" />
+              }
+              @case ('ask') {
+                <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Ask to take it<span class="vh">: {{ unit.title }}</span></button>
+              }
+              @case ('asked') {
+                <bt-state-chip group="requests" state="open" label="You asked" />
+              }
+              @case ('take') {
+                <button class="btn quiet pick-btn" type="button" [disabled]="busy()" (click)="take(unit)">Take it<span class="vh">: {{ unit.title }}</span></button>
+              }
+              @case ('handback') {
+                <button class="btn quiet pick-btn" type="button" (click)="menuHandBack(unit)">Hand back…<span class="vh"> {{ unit.title }}</span></button>
+              }
+            }
+            @if (askChip(unit); as asks) {
+              <bt-state-chip group="requests" state="open" [label]="asks" />
+            }
+          </span>
+          <span class="cell" data-label="Accountable"><span class="trunc">{{ unit.accountable?.display_name ?? 'Nobody' }}</span></span>
+          <span class="cell end">
+            @if (!readOnly()) {
+              <button class="btn quiet icon reveal" type="button" popovertarget="wdw-menu" [attr.aria-label]="'More for ' + unit.title" data-tip="More" (click)="openMenu(unit)"><bt-icon name="ellipsis" /></button>
+            }
+          </span>
+        </div>
+      }
+    </div>
+  </section>
+
+  <div class="span-4 aside-stack">
+    <section class="card list people-load" aria-labelledby="wdw-people">
+      <header>
+        <div class="t">
+          <h2 class="title" id="wdw-people">People on this plan</h2>
+          <p class="meta">Open items and steps each has, of their capacity</p>
+        </div>
+      </header>
+      <div class="row-list load-list">
+        @for (person of people(); track person.id) {
+          <div class="row-item">
+            <span class="cell"><bt-avatar size="sm" [name]="person.name" /><span class="trunc">{{ person.name }}@if (person.id === readerId()) {<span class="muted"> (you)</span>}</span></span>
+            <span class="cell end">
+              @if (person.away) {
+                <span class="warn-text away-tag"><bt-icon name="plane" />{{ person.away }}</span>
+              } @else {
+                <span class="capacity" [class.warn-text]="person.over"><span class="vh">{{ person.name }} has </span>{{ person.load }}<span class="vh"> open</span></span>
+              }
+            </span>
+          </div>
+        } @empty {
+          <div class="row-item"><span class="cell quiet"><span class="trunc">Nobody is responsible for any of it yet</span></span></div>
+        }
+      </div>
+      @if (team(); as team) {
+        <footer><a class="btn quiet" [routerLink]="['/teams', team.id]">Open the {{ team.name }} team</a></footer>
+      }
+    </section>
+  </div>
+</div>
+
+<div #menu id="wdw-menu" class="pop menu" popover role="group" [attr.aria-label]="menuUnit() ? 'More for ' + menuUnit()!.title : 'More'">
+  @if (menuUnit(); as unit) {
+    @if (mayChange(unit) && !inProgress(unit)) {
+      <button type="button" (click)="menuReassign(unit)"><bt-icon name="user-plus" />Reassign…</button>
+    }
+    @if (own(unit)) {
+      <button type="button" (click)="menuHandBack(unit)"><bt-icon name="undo-2" />Hand back…</button>
+    }
+    @if (inProgress(unit)) {
+      <p class="menu-note">Someone is doing it: ask for a handoff to take it over.</p>
+    }
+    <button type="button" (click)="menuSheet(unit)"><bt-icon name="users" />Who else is on it</button>
+    <a [routerLink]="itemLink(unit)"><bt-icon name="external-link" />Open the item</a>
+  }
+</div>
+
+<bt-sheet [open]="!!sheetUnit()" (closed)="sheetUnit.set(null)">
+  @if (sheetUnit(); as unit) {
+    <span sheet-mark class="kind-tile" aria-hidden="true"><bt-icon [name]="icon(unit)" /></span>
+  }
+  <span sheet-title>{{ sheetUnit()?.title ?? 'Work' }}</span>
+  @if (sheetUnit(); as unit) {
+    <p sheet-context class="context">{{ sheetContext(unit) }}</p>
+  }
+  @if (sheetUnit(); as unit) {
+    <section aria-labelledby="wdw-roles">
+      <h3 id="wdw-roles">Who does what</h3>
+      <div class="raci-list">
+        <div class="raci-row">
+          <bt-raci role="R" />
+          <span class="who">
+            @if (unit.responsible; as who) {
+              <span class="name">{{ words(who) }}</span>
+            } @else {
+              <span class="name muted">Nobody</span>
+            }
+          </span>
+          @if (mayChange(unit) && !inProgress(unit)) {
+            <bt-assignee-picker [label]="unit.responsible ? 'Change…' : 'Assign…'" [spoken]="'who does ' + unit.title" [options]="options(unit)" [chosen]="chosen(unit)" (picked)="choose(unit, $event)" />
+          } @else {
+            <span></span>
+          }
+        </div>
+        <div class="raci-row">
+          <bt-raci role="A" />
+          <span class="who"><span class="name">{{ unit.accountable?.display_name ?? 'Nobody' }}</span></span>
+          @if (mayChange(unit)) {
+            <bt-assignee-picker label="Change…" [spoken]="'who answers for ' + unit.title" heading="Who answers for it" [options]="options(unit, 'A')" [chosen]="unit.accountable ? 'person:' + unit.accountable.id : null" (picked)="chooseAccountable(unit, $event)" />
+          } @else {
+            <span></span>
+          }
+        </div>
+        <div class="raci-row">
+          <bt-raci role="C" />
+          <span class="who"><span class="name">{{ others(unit.consulted) }}</span></span>
+          @if (mayChange(unit)) {
+            <bt-assignee-picker label="Add…" [spoken]="'who is asked before ' + unit.title + ' starts'" heading="Who is asked before it starts" [options]="options(unit, 'C')" (picked)="addRole(unit, 'C', $event)" />
+          } @else {
+            <span></span>
+          }
+        </div>
+        <div class="raci-row">
+          <bt-raci role="I" />
+          <span class="who"><span class="name">{{ others(unit.informed) }}</span></span>
+          @if (mayChange(unit)) {
+            <bt-assignee-picker label="Add…" [spoken]="'who is told when ' + unit.title + ' changes'" heading="Who is told when it changes" [options]="options(unit, 'I')" (picked)="addRole(unit, 'I', $event)" />
+          } @else {
+            <span></span>
+          }
+        </div>
+      </div>
+      <p class="meta raci-note">Consulted hear when it starts; informed hear when it changes. Approval follows the item’s type, not these roles.</p>
+    </section>
+    <section aria-labelledby="wdw-now">
+      <h3 id="wdw-now">Now</h3>
+      <dl class="facts">
+        <dt>State</dt>
+        <dd>{{ stateWords(unit) }}</dd>
+        <dt>Due</dt>
+        <dd>{{ unit.due_date ? dateWords(unit.due_date) : 'No due date' }}</dd>
+        <dt>Needs</dt>
+        <dd>{{ needs(unit) }}</dd>
+      </dl>
+    </section>
+    <section aria-labelledby="wdw-history">
+      <h3 id="wdw-history">History</h3>
+      @if (history(); as history) {
+        @if (history.length) {
+          <dl class="facts">
+            @for (entry of history; track entry.entry) {
+              <dt><bt-time [at]="entry.at" /></dt>
+              <dd>
+                {{ sentence(entry) }}@if (entry.reason?.text; as reason) {<span>: </span><span dir="auto">“{{ reason }}”</span>}
+              </dd>
+            }
+          </dl>
+        } @else {
+          <p class="muted">No change of who does what yet.</p>
+        }
+      } @else {
+        <p class="muted" role="status">Loading its history…</p>
+      }
+    </section>
+  }
+  <a sheet-actions class="btn quiet" [routerLink]="sheetUnit() ? itemLink(sheetUnit()!) : []">Open the item</a>
+</bt-sheet>
+
+@if (dialogWords(); as words) {
+  <bt-reason-dialog
+    #reason
+    [heading]="words.heading"
+    [reasonLabel]="words.label"
+    [safeLabel]="words.safe"
+    [actionLabel]="words.action"
+    [tone]="words.tone"
+    [busy]="busy()"
+    [error]="dialogError()"
+    (confirmed)="confirm($event)"
+    (closed)="closedDialog()"
+  >
+    <ul class="consequences">
+      @for (line of words.lines; track line) {
+        <li>{{ line }}</li>
+      }
+    </ul>
+  </bt-reason-dialog>
+}
+
+<bt-distribute-dialog [plan]="plan()" [project]="project()" [stepNumbers]="stepNumbers()" (applied)="distributed()" />

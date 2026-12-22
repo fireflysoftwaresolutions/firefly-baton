@@ -1,0 +1,114 @@
+<div class="gate-card in-shell">
+  <p class="vh" role="status">{{ status() }}</p>
+  @switch (stage().kind) {
+    @case ('loading') {
+      <div class="gate-part">
+        <h1 class="page">Confirm a change</h1>
+        <div class="gate-part" btSkeleton>
+          <p>Your terminal on a device asks to make this change as you. Approve only if you ran the command, or asked an agent to run it.</p>
+          <p class="confirm-summary">Apply the distribution of a plan to its open steps: one person becomes responsible for one step, and another person for the next step of the plan</p>
+          <dl class="facts">
+            <dt>Action</dt>
+            <dd>Apply a plan’s distribution</dd>
+            <dt>Asked by</dt>
+            <dd>A person · baton CLI on a device</dd>
+            <dt>Asked</dt>
+            <dd>10:41</dd>
+            <dt>Ends</dt>
+            <dd>10:46, in 4 min</dd>
+          </dl>
+          <div class="actions"><span class="btn">Decline</span><span class="btn">Approve</span></div>
+        </div>
+      </div>
+    }
+    @case ('shown') {
+      @if (view(); as view) {
+        @switch (state()) {
+          @case ('pending') {
+            <div class="gate-part">
+              <h1 class="page" #result tabindex="-1">Approve this change?</h1>
+              <p>Your terminal on <span class="device">{{ device() }}</span> asks to make this change as you. Approve only if you ran the command, or asked an agent to run it.</p>
+              <p class="confirm-summary" id="confirm-summary">{{ view.summary }}</p>
+              <dl class="facts">
+                <dt>Action</dt>
+                <dd>{{ action() }}</dd>
+                <dt>Asked by</dt>
+                <dd><bdi>{{ asker() }}</bdi></dd>
+                <dt>Asked</dt>
+                <dd>{{ asked() }}</dd>
+                <dt>Ends</dt>
+                <dd>{{ ends() }}</dd>
+              </dl>
+              @if (actionError(); as error) {
+                <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
+              }
+              <div class="actions">
+                <button type="button" class="btn" [disabled]="!!busy()" (click)="answer('decline')">{{ busy() === 'decline' ? 'Declining…' : 'Decline' }}</button>
+                <button type="button" class="btn primary" aria-describedby="confirm-summary" [disabled]="!!busy()" (click)="answer('approve')">{{ busy() === 'approve' ? 'Approving…' : 'Approve' }}</button>
+              </div>
+            </div>
+          }
+          @case ('approved') {
+            <div class="gate-part">
+              <h1 class="done-mark" #result tabindex="-1"><bt-icon name="circle-check" [size]="28" class="inherit" /><span>Change approved</span></h1>
+              @if (justNow()) {
+                <p>Go back to your terminal: it makes the change now. You can close this tab.</p>
+              } @else {
+                <p>You approved it at {{ decided() }}. Go back to your terminal: it makes the change now.</p>
+              }
+              <p class="confirm-summary">{{ view.summary }}</p>
+            </div>
+          }
+          @case ('declined') {
+            <div class="gate-part">
+              <h1 class="page" #result tabindex="-1">Change declined</h1>
+              @if (justNow()) {
+                <p>Nothing changed, and your terminal stops waiting.</p>
+              } @else {
+                <p>Declined at {{ decided() }}, here or in your terminal. Nothing changed.</p>
+              }
+              <p class="confirm-summary">{{ view.summary }}</p>
+              <p class="if-not-you">
+                <span>If you did not run this command, someone else or an agent used <span class="device">{{ device() }}</span>: revoke it in Devices.</span>
+                <a class="btn" routerLink="/devices">Open devices</a>
+              </p>
+            </div>
+          }
+          @case ('used') {
+            <div class="gate-part">
+              <h1 class="page" #result tabindex="-1">This change was already made</h1>
+              <p>You approved it at {{ decided() }}, and your terminal used the approval once.</p>
+              <p class="confirm-summary">{{ view.summary }}</p>
+              <p class="if-not-you">
+                <span>If that was not you, revoke <span class="device">{{ device() }}</span> in Devices.</span>
+                <a class="btn" routerLink="/devices">Open devices</a>
+              </p>
+            </div>
+          }
+          @case ('expired') {
+            <div class="gate-part">
+              <h1 class="page" #result tabindex="-1">This request ran out</h1>
+              <p>It ended at {{ ended() }}, and nothing changed. Run the command again to ask once more.</p>
+              <p class="confirm-summary">{{ view.summary }}</p>
+            </div>
+          }
+        }
+      }
+    }
+    @case ('missing') {
+      <div class="gate-part">
+        <h1 class="page" #result tabindex="-1">No request waits here</h1>
+        <p>The link may be cut short, or the request belongs to someone else. Open the link your terminal printed, signed in as the person who ran the command.</p>
+      </div>
+    }
+    @case ('error') {
+      <div class="gate-part">
+        <h1 class="page">Confirm a change</h1>
+        <bt-banner tone="danger" icon="wifi-off" heading="baton could not read this request">
+          Nothing was approved. Your terminal keeps waiting for up to 5 minutes; try again in a moment.
+          <button actions type="button" class="btn" (click)="retry()">Retry</button>
+        </bt-banner>
+      </div>
+    }
+  }
+</div>

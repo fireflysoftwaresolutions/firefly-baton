@@ -4,14 +4,16 @@ import {Router} from '@angular/router';
 import {expectNoAxeViolations, visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, me} from '../../testing/console-testing';
 import {ChooseOrganization} from './choose-organization';
+import {SIGN_IN_CSRF} from './sign-in-csrf';
 
 @Component({template: '<h1>Board</h1>'})
 class Board {}
 
-const ORGANIZATIONS = {items: [{slug: 'acme', name: 'Acme'}, {slug: 'firefly-studio', name: 'Firefly Studio'}, {slug: 'northwind', name: 'Northwind'}]};
+const ORGANIZATIONS = {items: [{slug: 'acme', name: 'Acme'}, {slug: 'firefly-studio', name: 'Firefly Studio'}, {slug: 'northwind', name: 'Northwind'}], email: 'lea@acme.example'};
 
 async function render(list: unknown = ORGANIZATIONS, status = 200) {
-  TestBed.configureTestingModule({providers: consoleProviders([{path: 'choose-organization', component: ChooseOrganization}, {path: 'board', component: Board}])});
+  // The pending sign-in's CSRF cookie, as the callback set it next to __Host-baton_signin (D180).
+  TestBed.configureTestingModule({providers: [...consoleProviders([{path: 'choose-organization', component: ChooseOrganization}, {path: 'board', component: Board}]), {provide: SIGN_IN_CSRF, useValue: () => 'csrf-signin-7Hq'}]});
   await TestBed.inject(Router).navigateByUrl('/choose-organization?return_to=%2Fboard');
   const fixture = TestBed.createComponent(ChooseOrganization);
   answer('/auth/organizations', list, status);
@@ -31,18 +33,24 @@ describe('ChooseOrganization', () => {
   it('lists the person’s organizations as one gate of rows, each row one target', async () => {
     const {fixture, element} = await render();
     expect(visibleText(element.querySelector('h1'))).toBe('Choose an organization');
-    expect(visibleText(element.querySelector('.lead'))).toBe('You belong to 3 organizations here.');
+    expect(visibleText(element.querySelector('.lead'))).toBe('You signed in as lea@acme.example, who belongs to 3 organizations here.');
     expect([...element.querySelectorAll('.row-item')].map((item) => visibleText(item))).toEqual(['AC Acme acme', 'FS Firefly Studio firefly-studio', 'NO Northwind northwind']);
     await expectNoAxeViolations(fixture.nativeElement);
   });
 
-  it('opens the chosen organization and goes where the reader was going', async () => {
+  it('counts the organizations without naming an email the provider did not give', async () => {
+    const {element} = await render({items: ORGANIZATIONS.items});
+    expect(visibleText(element.querySelector('.lead'))).toBe('You belong to 3 organizations here.');
+  });
+
+  it('opens the chosen organization with the pending sign-in’s CSRF token and goes where the reader was going', async () => {
     const {element, settle} = await render();
     row(element, 'Acme').click();
     await settle();
     expect(visibleText(element.querySelector('[aria-busy=true]'))).toBe('Opening Acme…');
     const choose = http().expectOne('/auth/organizations/acme:choose');
     expect(choose.request.method).toBe('POST');
+    expect(choose.request.headers.get('X-Baton-CSRF')).toBe('csrf-signin-7Hq');
     choose.flush({organization: {slug: 'acme', name: 'Acme'}, return_to: '/board'});
     await settle();
     answer('/v1/me', me());
@@ -60,6 +68,18 @@ describe('ChooseOrganization', () => {
     await settle();
     expect(visibleText(element.querySelector('bt-banner'))).toBe('Your membership of Northwind is not active Ask a Northwind admin to reactivate it, or choose another organization.');
     expect(row(element, 'Acme').disabled).toBe(false);
+  });
+
+  it('asks to sign in again when baton refuses the choice for another reason than the membership', async () => {
+    const {element, settle} = await render();
+    row(element, 'Acme').click();
+    await settle();
+    http()
+      .expectOne('/auth/organizations/acme:choose')
+      .flush({type: 'https://baton.firefly.dev/problems/forbidden', title: 'forbidden', status: 403, slug: 'forbidden'}, {status: 403, statusText: 'Forbidden'});
+    await settle();
+    expect(visibleText(element.querySelector('bt-banner'))).toBe('baton could not finish this sign-in Nothing was chosen. Sign in again to choose an organization.');
+    expect(element.querySelector('a.btn.primary')?.getAttribute('href')).toBe('/auth/login?return_to=%2Fboard');
   });
 
   it('asks to sign in again once the pending sign-in ran out', async () => {

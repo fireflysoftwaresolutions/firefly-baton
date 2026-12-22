@@ -23,8 +23,10 @@ import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
 import {ConsoleSession} from '../../core/session';
 import {TimeControl} from '../../core/time-control';
+import {AddItemDialog, type AddedItem} from '../../ui/add-item/add-item-dialog';
 import {TimeControlButton} from '../../ui/time-control';
-import {allCards, cardsOf, columnsOf, hiddenNote, lanesOf, workContext} from './work-model';
+import {rememberColumns, rememberedColumns} from './board-columns';
+import {DEFAULT_COLUMNS, allCards, cardsOf, columnsFrom, columnsOf, columnsParam, hiddenColumns, hiddenNote, lanesOf, workContext} from './work-model';
 
 type GroupBy = 'person' | 'team' | 'plan' | 'milestone' | 'none';
 const GROUP_WORDS: Record<GroupBy, string> = {person: 'Person', team: 'Team', plan: 'Plan', milestone: 'Milestone', none: 'No lanes'};
@@ -46,7 +48,7 @@ interface PendingMove {
  */
 @Component({
   selector: 'bt-work-page',
-  imports: [Banner, Icon, PageHeader, ReasonDialog, RouterLink, Skeleton, TimeControlButton, WorkBoard],
+  imports: [AddItemDialog, Banner, Icon, PageHeader, ReasonDialog, RouterLink, Skeleton, TimeControlButton, WorkBoard],
   templateUrl: './work.html',
   // The loading board draws with the work board's classes before the first board is created.
   styleUrls: ['./work.css', '../../../../../baton-ui/src/lib/board/board.css'],
@@ -57,7 +59,10 @@ export class WorkPage {
   readonly owner = input<string | undefined>(undefined);
   readonly repo = input<string | undefined>(undefined);
   readonly by = input<string | undefined>(undefined);
-  readonly show = input<string | undefined>(undefined);
+  /** The shown columns, `columns=backlog,ready,…` (D165). */
+  readonly columns = input<string | undefined>(undefined);
+  /** `view=list` opens the same work as the list. */
+  readonly view = input<string | undefined>(undefined);
   readonly milestone = input<string | undefined>(undefined);
   readonly responsible = input<string | undefined>(undefined);
   readonly overdue = input<string | undefined>(undefined);
@@ -70,6 +75,7 @@ export class WorkPage {
   protected readonly projects = inject(Projects);
   protected readonly time = inject(TimeControl);
   private readonly reasonDialog = viewChild<ReasonDialog>('reason');
+  private readonly addDialog = viewChild<AddItemDialog>('addItem');
   private readonly injector = inject(Injector);
 
   protected readonly board = signal<Board | null>(null);
@@ -92,16 +98,31 @@ export class WorkPage {
   });
   protected readonly groupWords = computed(() => GROUP_WORDS[this.groupBy()]);
   protected readonly groupOptions = (Object.keys(GROUP_WORDS) as GroupBy[]).map((key) => ({key, label: GROUP_WORDS[key]}));
-  /** Backlog and Canceled are hidden unless the reader shows them (R57.2). */
-  protected readonly hidden = computed<ReadonlySet<string>>(() => {
-    const shown = new Set((this.show() ?? '').split(',').filter(Boolean));
-    return new Set(['backlog', 'canceled'].filter((state) => !shown.has(state)));
+  protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
+  /** Whose board and which: the reader's columns are remembered per person and project. */
+  private readonly scopeKey = computed(() => (this.mine() ? 'mine' : this.projectKey()));
+  private readonly rememberedVersion = signal(0);
+  private readonly remembered = computed(() => {
+    this.rememberedVersion();
+    return rememberedColumns(this.readerId(), this.scopeKey());
   });
+  /** The columns shown: the address's, else the ones this person last chose here, else Ready to Done (D165). */
+  protected readonly shown = computed(() => columnsFrom(this.columns()) ?? columnsFrom(this.remembered()) ?? DEFAULT_COLUMNS);
+  protected readonly hidden = computed(() => hiddenColumns(this.shown()));
+  private readonly shownCanceled = computed(() => this.shown().has('canceled'));
   protected readonly filtered = computed(() => !!(this.milestone() || this.responsible() || this.overdue() || this.blocked()));
   protected readonly scopeName = computed(() => (this.mine() ? 'your work' : (this.project()?.name ?? this.projectKey() ?? 'this project')));
-  protected readonly readerId = computed(() => this.session.me()?.member.id ?? null);
+  /** Contributors, maintainers and admins add work; not at a past moment, and not to an archived project. */
+  protected readonly canAdd = computed(() => {
+    if (this.time.moment() || this.board()?.read_only) return false;
+    const writable = (one: {your_role: string; status: string; archived?: unknown}) => one.your_role !== 'viewer' && one.status !== 'archived' && !one.archived;
+    if (this.mine()) return this.projects.all().some(writable);
+    const project = this.project();
+    return !!project && writable(project);
+  });
+  protected readonly plansLink = computed(() => (this.projectKey() ? ['/p', ...this.projectKey()!.split('/'), 'plans'] : null));
 
-  protected readonly columns = computed(() => {
+  protected readonly boardColumns = computed(() => {
     const board = this.board();
     return board ? columnsOf(board, this.hidden()) : [];
   });
@@ -153,7 +174,7 @@ export class WorkPage {
     effect(() => {
       this.projectKey();
       this.groupBy();
-      this.show();
+      this.shownCanceled();
       this.milestone();
       this.responsible();
       this.overdue();
@@ -161,6 +182,18 @@ export class WorkPage {
       this.time.param();
       if (!this.mine() && !this.projects.loaded()) return;
       untracked(() => void this.load());
+    });
+    // A remembered choice goes into the address, so a link to this board opens the same columns.
+    effect(() => {
+      const remembered = this.remembered();
+      if (this.columns() || !remembered || !columnsFrom(remembered) || remembered === columnsParam(DEFAULT_COLUMNS)) return;
+      untracked(() => void this.router.navigate([], {queryParams: {columns: columnsParam(columnsFrom(remembered)!)}, queryParamsHandling: 'merge', replaceUrl: true}));
+    });
+    // The list is its own page: /work?view=list opens it with the same filters.
+    effect(() => {
+      const key = this.projectKey();
+      if (this.view() !== 'list' || !key) return;
+      untracked(() => void this.router.navigate(['/p', ...key.split('/'), 'items'], {queryParams: {view: null, by: null, columns: null}, queryParamsHandling: 'merge', replaceUrl: true}));
     });
     const live = inject(LiveStream)
       .on('item.', 'assignment.')
@@ -173,7 +206,7 @@ export class WorkPage {
     const generation = ++this.generation;
     if (!quiet) this.loading.set(true);
     const project = this.project();
-    const shownCanceled = !this.hidden().has('canceled');
+    const shownCanceled = this.shownCanceled();
     const query = {
       ...(this.mine() ? {mine: true} : {project: project?.id ?? undefined}),
       by: this.groupBy(),
@@ -207,11 +240,28 @@ export class WorkPage {
     void this.router.navigate([], {queryParams: {[param]: value}, queryParamsHandling: 'merge'});
   }
 
+  /** Shows or hides a column, remembers the choice for this person here, and puts it in the address. */
   protected toggleColumn(state: string, on: boolean): void {
-    const shown = new Set((this.show() ?? '').split(',').filter(Boolean));
+    const shown = new Set<string>(this.shown());
     if (on) shown.add(state);
     else shown.delete(state);
-    this.setParam('show', [...shown].join(',') || null);
+    const param = columnsParam(columnsFrom(columnsParam(shown)) ?? DEFAULT_COLUMNS);
+    const value = param === columnsParam(DEFAULT_COLUMNS) ? null : param;
+    rememberColumns(this.readerId(), this.scopeKey(), value);
+    this.rememberedVersion.update((one) => one + 1);
+    this.setParam('columns', value ?? param);
+  }
+
+  protected openAddItem(): void {
+    this.addDialog()?.open();
+  }
+
+  /** The item is added: the toast says where it went, the board shows it, and focus moves to its card. */
+  protected async onAdded(added: AddedItem): Promise<void> {
+    if (added.state === 'backlog' && this.hidden().has('backlog')) this.toasts.show(added.toast, {label: 'Show the backlog', run: () => this.toggleColumn('backlog', true)});
+    else this.toasts.show(added.toast);
+    await this.load(true);
+    afterNextRender(() => document.querySelector<HTMLElement>(`bt-work-board [id$="-c-${added.item.id}"]`)?.focus(), {injector: this.injector});
   }
 
   protected clearFilters(): void {
@@ -241,7 +291,7 @@ export class WorkPage {
       if (!transition) return;
       request.event = transition.event;
       if (transition.needs_reason) {
-        const to = this.columns().find((one) => one.key === move.to.column)?.label ?? move.to.column;
+        const to = this.boardColumns().find((one) => one.key === move.to.column)?.label ?? move.to.column;
         needsReason = {heading: `Move “${card.title}” to ${to}?`, lead: `${to} needs a reason, shown on the item.`, label: 'Reason', action: `Move to ${to}`};
       }
     }
@@ -299,7 +349,7 @@ export class WorkPage {
       const after = this.board();
       if (after) this.board.set(this.replace(after, answer.card));
       const warning = answer.warnings.find((one) => one.code === 'over_wip_limit')?.text;
-      const message = moveMessage(move, this.columns(), this.lanes(), this.cards());
+      const message = moveMessage(move, this.boardColumns(), this.lanes(), this.cards());
       const words = warning && !message.includes(warning) ? `${message} ${warning}` : message;
       const undo = this.undoOf(move, answer.card.moves);
       if (undo) this.toasts.undoable(words, () => this.onMove(undo));

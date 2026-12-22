@@ -1,22 +1,27 @@
-import {Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild, viewChildren} from '@angular/core';
-import {NgTemplateOutlet} from '@angular/common';
+import {Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
 import {
+  AgentMark,
   AttributionLine,
+  Avatar,
   Banner,
   Clock,
-  Command,
   Empty,
   Icon,
   LiveAnnouncer,
   READER_TIME_ZONE,
   ReasonDialog,
+  STATES,
+  Sheet,
   StateChip,
+  TeamMark,
   Time,
   Toasts,
+  agentOnDevice,
   chipFor,
   count,
+  listOf,
   problemSentence,
   problemSlug,
   type AccountingTime,
@@ -67,18 +72,20 @@ interface Loaded {
   readonly own: number | null;
 }
 
-type Tab = 'comments' | 'changelog';
+/** One row of Work and results: a session's activity, or a result it recorded. */
+type WorkRow = {readonly key: string; readonly activity: Activity; readonly result?: never} | {readonly key: string; readonly result: Result; readonly activity?: never};
 
 /**
- * A work item (console.md): what it is, where it stands, and what the work produced. Comments with mentions, editing
- * and deleting one's own, and watching are the only changes the console makes here (D42); the item itself changes
- * through the CLI and agents in v1.
+ * A work item (console.md, Work item): what this piece of work is, who does it, and how far it is. What it is and its
+ * done-when criteria, the work and results of its sessions and the comments on the main column; who does what and
+ * its details beside them; its changes in a side sheet. Comments with mentions, editing and deleting one's own, and
+ * watching are the only changes the console makes here (D42); the item itself changes through the CLI and agents.
  */
 @Component({
   selector: 'bt-item-page',
-  imports: [AttributionLine, Banner, Command, Empty, Icon, MentionComposer, MentionText, NgTemplateOutlet, PageHead, ReasonDialog, RouterLink, StateChip, Time, TimeControlButton],
+  imports: [AgentMark, AttributionLine, Avatar, Banner, Empty, Icon, MentionComposer, MentionText, PageHead, ReasonDialog, RouterLink, Sheet, StateChip, TeamMark, Time, TimeControlButton],
   templateUrl: './item.html',
-  styleUrl: './item.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/item.css',
 })
 export class ItemPage {
   readonly id = input.required<string>();
@@ -97,7 +104,6 @@ export class ItemPage {
   private readonly composer = viewChild<MentionComposer>('composer');
   private readonly editor = viewChild<MentionComposer>('editor');
   private readonly deleteDialog = viewChild<ReasonDialog>('deleteDialog');
-  private readonly tabButtons = viewChildren<ElementRef<HTMLButtonElement>>('tabButton');
 
   protected readonly loaded = signal<Loaded | null>(null);
   protected readonly comments = signal<readonly Comment[] | null>(null);
@@ -106,7 +112,8 @@ export class ItemPage {
   protected readonly candidates = signal<readonly MentionCandidate[]>([]);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly loading = signal(true);
-  protected readonly tab = signal<Tab>('comments');
+  /** The sheet of the item's changes, from the More menu. */
+  protected readonly changesOpen = signal(false);
   protected readonly posting = signal(false);
   protected readonly postError = signal<string | null>(null);
   protected readonly editing = signal<string | null>(null);
@@ -328,20 +335,61 @@ export class ItemPage {
     this.candidates.set([...people, ...groups].sort((a, b) => a.name.localeCompare(b.name)));
   }
 
-  protected selectTab(tab: Tab, focus = false): void {
-    this.tab.set(tab);
-    if (focus) queueMicrotask(() => this.tabButtons().find((button) => button.nativeElement.dataset['tab'] === tab)?.nativeElement.focus());
+  protected openChanges(): void {
+    this.changesOpen.set(true);
   }
 
-  /** Left and Right move between the tabs (selection follows focus), Home and End to the ends. */
-  protected onTabKeydown(event: KeyboardEvent): void {
-    const order: Tab[] = ['comments', 'changelog'];
-    const index = order.indexOf(this.tab());
-    const next = {ArrowRight: order[(index + 1) % order.length], ArrowLeft: order[(index - 1 + order.length) % order.length], Home: order[0], End: order[order.length - 1]}[event.key];
-    if (!next) return;
-    event.preventDefault();
-    this.selectTab(next, true);
+  /** Copies `baton task edit <id>`: the console does not edit items; the CLI or an agent does. */
+  protected async copyEditCommand(): Promise<void> {
+    const command = this.editCommand();
+    try {
+      await navigator.clipboard.writeText(command);
+      this.toasts.show(`Copied ${command}. Run it, or ask your agent to change the item.`);
+    } catch {
+      this.toasts.show(`To change this item, run ${command}, or ask your agent.`);
+    }
   }
+
+  /** "Lea Park · Claude Cowork", "Payments team", or "Nobody yet": who does the item, the person first. */
+  protected readonly responsible = computed(() => {
+    const assignee = this.item()?.assignee;
+    if (assignee?.member && assignee.agent) return `${assignee.member.display_name} · ${assignee.agent.label ?? 'an agent'}`;
+    if (assignee?.member) return assignee.member.display_name;
+    if (assignee?.team) return `${assignee.team.name} team`;
+    return 'Nobody yet';
+  });
+
+  /** "Ben Okafor", "Raj Mehta and the Payments team", or "Nobody": the consulted or the informed. */
+  protected roleNames(holders: WorkItem['consulted']): string {
+    const names = (holders ?? []).map((one) => (one.member && one.agent ? `${one.member.display_name} · ${one.agent.label ?? 'an agent'}` : (one.member?.display_name ?? (one.team ? `the ${one.team.name} team` : 'someone'))));
+    return names.length ? listOf(names) : 'Nobody';
+  }
+
+  /** "In progress", "Done": an item state as its chip reads. */
+  protected stateWord(state: WorkItem['state']): string {
+    const chip = chipFor('item', state);
+    const group = STATES.items as Record<string, {label: string}>;
+    return chip ? (group[chip.state]?.label ?? state).toLowerCase() : state;
+  }
+
+  protected sessionWords(session: Session): string {
+    return `${session.member?.display_name ?? 'a former member'} · ${agentOnDevice(session.agent, session.device)}`;
+  }
+
+  /** Each session's activity, newest first, with the results it recorded after it; then results without one. */
+  protected readonly workRows = computed<readonly WorkRow[]>(() => {
+    const loaded = this.loaded();
+    if (!loaded) return [];
+    const byActivity = this.resultsByActivity();
+    const rows: WorkRow[] = [];
+    const activities = [...loaded.activities].sort((a, b) => b.started_at.localeCompare(a.started_at) || a.id.localeCompare(b.id));
+    for (const activity of activities) {
+      rows.push({key: activity.id, activity});
+      for (const result of byActivity.get(activity.id) ?? []) rows.push({key: result.id, result});
+    }
+    for (const result of byActivity.get(null) ?? []) rows.push({key: result.id, result});
+    return rows;
+  });
 
   protected own(comment: Comment): boolean {
     return comment.text.author?.id === this.readerId();

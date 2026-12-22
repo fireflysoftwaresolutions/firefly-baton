@@ -2,19 +2,21 @@ import {HttpClient} from '@angular/common/http';
 import {Component, DestroyRef, computed, inject, signal, viewChild} from '@angular/core';
 import {firstValueFrom} from 'rxjs';
 import {
+  Avatar,
   Banner,
   Clock,
-  Empty,
   Icon,
+  PageHeader,
   READER_TIME_ZONE,
   ReasonDialog,
   type ReasonDialogResult,
+  Skeleton,
   StateChip,
-  Time,
   Toasts,
   absoluteTime,
   chipFor,
   count,
+  firstName,
   problemSentence,
   problemSlug,
   type DataRequest,
@@ -23,8 +25,7 @@ import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api'
 import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
 import {StepUp} from '../../core/step-up';
-import {PageHead} from '../../ui/page-head';
-import {dataAnswer, downloadNote, exportFileName, exportStatus, latestExport, ownRequests, toApprove} from './data-requests-model';
+import {dataContext, doneOrDue, exportFileName, exportStatus, latestExport, ownRequests, toApprove} from './data-requests-model';
 
 const RETRY_MS = 10_000;
 
@@ -35,9 +36,9 @@ const RETRY_MS = 10_000;
  */
 @Component({
   selector: 'bt-data-requests-page',
-  imports: [Banner, Empty, Icon, PageHead, ReasonDialog, StateChip, Time],
+  imports: [Avatar, Banner, Icon, PageHeader, ReasonDialog, Skeleton, StateChip],
   templateUrl: './data-requests.html',
-  styleUrl: './data-requests.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/data-requests.css',
 })
 export class DataRequestsPage {
   private readonly api = inject(BatonApi);
@@ -67,10 +68,10 @@ export class DataRequestsPage {
   protected readonly own = computed(() => ownRequests(this.requests() ?? [], this.readerId()));
   protected readonly approvals = computed(() => (this.session.isAdmin() ? toApprove(this.requests() ?? [], this.readerId()) : []));
   protected readonly status = computed(() => latestExport(this.own(), this.clock.now()));
-  protected readonly answer = computed(() => {
-    if (this.failure() && !this.requests()) return 'baton could not load your data requests.';
+  protected readonly context = computed(() => {
+    if (this.failure() && !this.requests()) return 'baton could not load your data requests';
     if (!this.requests()) return 'Loading your data requests…';
-    return dataAnswer(this.own(), this.status(), this.clock.now(), this.zone);
+    return dataContext({own: this.own(), status: this.status(), waiting: this.approvals().length, legalHold: this.legalHold(), organization: this.organization()}, this.clock.now(), this.zone);
   });
   protected readonly exportBusy = computed(() => this.status().kind === 'preparing');
   protected readonly erasureOpen = computed(() => this.own().some((request) => request.kind === 'erasure' && ['requested', 'approved', 'running'].includes(request.state)));
@@ -82,11 +83,12 @@ export class DataRequestsPage {
   });
   protected readonly provider = computed(() => this.session.meta()?.auth.identity_provider_name ?? null);
   protected readonly chip = (request: DataRequest) => chipFor('data-request', request.state);
-  protected readonly kindWord = (request: DataRequest) => (request.kind === 'export' ? 'Export' : 'Erasure');
+  protected readonly kindWord = (request: DataRequest) => (request.kind === 'export' ? 'A copy of my data' : 'Erase my personal data');
   protected readonly rowStatus = (request: DataRequest) => exportStatus(request, this.clock.now());
-  protected readonly note = (until: Date) => downloadNote(until, this.clock.now(), this.zone);
+  protected readonly doneOrDue = (request: DataRequest) => doneOrDue(request, this.clock.now(), this.zone);
   protected readonly time = (at: string) => absoluteTime(new Date(at), this.clock.now(), this.zone);
-  protected readonly untilOf = (request: DataRequest) => (request.download_until ? new Date(request.download_until) : null);
+  /** "Dec 19": the day a request was asked, for the requests to approve. */
+  protected readonly day = (at: string) => this.time(at).replace(/, \d\d:\d\d$/, '');
 
   constructor() {
     void this.load();
@@ -116,7 +118,7 @@ export class DataRequestsPage {
     this.pageError.set(null);
     try {
       await firstValueFrom(this.api.post('/v1/data-requests', {body: {kind: 'export'}, idempotencyKey: newIdempotencyKey()}));
-      this.toasts.show('Asked for a copy of your data. It is ready within 1 hour; you get an inbox notice.');
+      this.toasts.show('Preparing your copy. It is ready within 1 hour; you get an inbox notice.');
       await this.load();
     } catch (error) {
       this.pageError.set(this.sentence(toApiError(error), 'baton could not ask for your copy. Try again in a moment.'));
@@ -138,7 +140,7 @@ export class DataRequestsPage {
       anchor.download = exportFileName(this.organization(), this.clock.now());
       anchor.click();
       URL.revokeObjectURL(objectUrl);
-      this.toasts.show('Downloaded your copy. baton deleted it from the server.');
+      this.toasts.show('Downloaded. baton deleted its copy; ask for a new one any time.');
       await this.load();
     } catch (error) {
       const failure = toApiError(error);
@@ -167,7 +169,7 @@ export class DataRequestsPage {
     try {
       await firstValueFrom(this.api.post('/v1/data-requests', {body: {kind: 'erasure', ...(result.reason ? {reason: result.reason} : {})}, idempotencyKey: this.erasureKey}));
       this.erasureDialog().close();
-      this.toasts.show('Asked to erase your personal data. An admin approves it; it is done within 30 days.');
+      this.toasts.show('Erasure asked. An admin answers within 30 days.');
       await this.load();
     } catch (error) {
       this.dialogError.set(this.sentence(toApiError(error), 'baton could not send your request. Try again in a moment.'));
@@ -199,7 +201,7 @@ export class DataRequestsPage {
       );
       this.approveDialog().close();
       const name = deciding.request.member.display_name;
-      this.toasts.show(deciding.approve ? `Erasure for ${name} approved.` : `Erasure for ${name} refused. ${name} is told in the inbox, with your reason.`);
+      this.toasts.show(deciding.approve ? `Erasure approved for ${name}.` : `Erasure refused for ${name}. ${firstName(name)} is told in the inbox, with your reason.`);
       await this.load();
     } catch (error) {
       const failure = toApiError(error);
@@ -232,4 +234,5 @@ export class DataRequestsPage {
   }
 
   protected readonly count = count;
+  protected readonly firstName = firstName;
 }

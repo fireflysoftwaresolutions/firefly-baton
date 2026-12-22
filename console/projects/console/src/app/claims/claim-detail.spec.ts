@@ -45,7 +45,6 @@ async function render(record: Claim, options: {enforcement?: 'advise' | 'enforce
   const fixture = TestBed.createComponent(ClaimDetail);
   fixture.componentRef.setInput('claimId', record.id);
   fixture.componentRef.setInput('project', options.project ?? project('acme/payments', 'Payments'));
-  fixture.componentRef.setInput('heading', true);
   await settle(fixture);
   answer(`/v1/claims/${record.id}`, record);
   await settle(fixture);
@@ -99,7 +98,7 @@ describe('ClaimDetail', () => {
       'It leaves Ana’s handoff to you, which then carries only docs/refunds.md.',
       'Ana is told in the inbox and at the session’s next call, with your reason.',
     ]);
-    expect(visibleText(dialog.querySelector('.dlg-warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
+    expect(visibleText(dialog.querySelector('.dlg .warn'))).toBe('Ana’s session is active now (last seen 9 s ago). Ana may be editing these files.');
   });
 
   it('uses the enforce line in an enforce project, and the stale line for a stale holder', async () => {
@@ -108,7 +107,7 @@ describe('ClaimDetail', () => {
     await settle(fixture);
     const dialog = element.querySelector('dialog') as HTMLDialogElement;
     expect(visibleText(dialog.querySelector('.consequences li'))).toBe('Ana’s fencing token 70 stops working at once; Ana’s next edit there is refused.');
-    expect(visibleText(dialog.querySelector('.dlg-warn'))).toBe('Ana’s session is stale (no heartbeat for 9 s).');
+    expect(visibleText(dialog.querySelector('.dlg .warn'))).toBe('Ana’s session is stale (no heartbeat for 9 s).');
     expect(dialog.querySelector('input[type=checkbox]')).toBeNull();
   });
 
@@ -164,7 +163,8 @@ describe('ClaimDetail', () => {
     const live = await render(anaApi, {asOf: '2026-12-20T16:00:00Z'});
     expect(live.button('Break claim…')).toBeUndefined();
     expect(live.button('Ask Ana to hand it over')).toBeUndefined();
-    expect(visibleText(live.element.querySelector('.detail-actions .note'))).toBe('No actions while you look at Dec 20, 17:00. Back to now');
+    expect(live.button('Release')).toBeUndefined();
+    expect(live.element.querySelector('.detail-actions .actions')).toBeNull();
     expect(element).toBeTruthy();
   });
 });

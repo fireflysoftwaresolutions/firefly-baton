@@ -1,83 +1,98 @@
-<bt-page-head heading="Members" [answer]="answer()" [busy]="!members() && !failure()" [live]="false" />
+<header bt-page-header heading="Members" [context]="context()" [busy]="!members() && !failure()">
+  @if (admin() && members()) {
+    <button type="button" class="btn primary" (click)="invite()">Invite people</button>
+  }
+</header>
 
 @if (failure() && !members()) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load the members.">
+  <bt-banner tone="danger" live="alert" heading="baton could not load the members">
     Nobody’s access changes because of this.
-    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+    <button actions type="button" class="btn" (click)="load()">Retry</button>
   </bt-banner>
 } @else if (!members()) {
-  <section class="panel" aria-label="Loading the members" aria-busy="true">
-    @for (row of [1, 2, 3]; track row) {
-      <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w60"></span></div>
-    }
+  <section class="card list org-members" btSkeleton>
+    <div class="row-head"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span></span></div>
+    <div class="row-list lined">
+      @for (row of [1, 2, 3, 4]; track row) {
+        <div class="row-item"><span class="cell"><span class="avatar sm"></span><span class="trunc">A person’s name</span></span><span class="cell"><span class="trunc">Member</span></span><span class="cell"><span class="trunc">Payments</span></span><span class="cell"><span class="trunc">2 devices, 1 agent</span></span><span class="cell end"></span></div>
+      }
+    </div>
   </section>
 } @else {
-  @if (!admin()) {
-    <bt-banner class="spaced" tone="info">You see your team, read-only. Organization admins manage members.</bt-banner>
+  @if (admin()) {
+    @for (placeholder of placeholders(); track placeholder.id) {
+      <bt-banner tone="info" [heading]="placeholderName(placeholder) + ' came from the devkit import'">
+        It names {{ recordsOf(placeholder) }} that could not be matched to a member. Merge it into the person it is.
+        <button actions type="button" class="btn" (click)="openMerge(placeholder)">Merge…<span class="vh"> {{ placeholderName(placeholder) }}</span></button>
+      </bt-banner>
+    }
   }
-  <section class="panel">
-    <table class="table responsive">
-      <caption class="vh">Members of {{ admin() ? organization() : (readerTeam()?.name ?? 'your team') }}</caption>
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">Email</th>
-          <th scope="col">Role</th>
-          <th scope="col">Teams</th>
-          @if (admin()) {
-            <th scope="col">Devices</th>
-            <th scope="col">Live sessions</th>
-          }
-          <th scope="col">State</th>
-          @if (admin()) {
-            <th scope="col"><span class="vh">Actions</span></th>
-          }
-        </tr>
-      </thead>
-      <tbody>
-        @for (member of shown(); track member.id) {
-          <tr [class.placeholder]="member.kind === 'placeholder'">
-            <td data-label="Name">
-              <b><bdi>{{ member.kind === 'placeholder' ? (member.placeholder_identity ?? member.display_name) : member.display_name }}</bdi></b>
-              @if (member.kind === 'placeholder') {
-                <div class="under">{{ placeholder(member) }}</div>
-              } @else if (member.id === readerId()) {
-                <div class="under">you</div>
-              }
-            </td>
-            <td data-label="Email">{{ member.email ?? 'none' }}</td>
-            <td data-label="Role">{{ role(member) }}</td>
-            <td data-label="Teams">{{ teamWords(member) }}</td>
-            @if (admin()) {
-              <td data-label="Devices" class="count">{{ countOf(member, 'devices') }}</td>
-              <td data-label="Live sessions" class="count">{{ countOf(member, 'sessions') }}</td>
+
+  <section class="card list org-members" [attr.aria-label]="'Members of ' + organization()">
+    <div class="row-head" aria-hidden="true"><span>Person</span><span>Role</span><span>Teams</span><span>Devices and agents</span><span></span></div>
+    <div class="row-list lined" btRows>
+      @for (member of people(); track member.id) {
+        <div class="row-item" [class.is-read]="member.status !== 'active'">
+          <span class="cell">
+            <bt-avatar size="sm" [name]="member.display_name" />
+            @if (teamOf(member); as team) {
+              <a class="row-link" [routerLink]="['/teams', team]" [attr.data-tip]="member.email ?? null"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</a>
+            } @else {
+              <span class="trunc strong" [attr.data-tip]="member.email ?? null"><bdi>{{ member.display_name }}</bdi>@if (member.id === readerId()) {<span class="muted"> (you)</span>}</span>
             }
-            <td data-label="State">{{ state(member) }}</td>
-            @if (admin()) {
-              <td data-wide class="row-actions">
-                @if (member.status === 'active' && member.kind === 'placeholder') {
-                  <button type="button" class="btn small" (click)="openMerge(member)">Merge into a member…<span class="vh"> {{ member.placeholder_identity }}</span></button>
-                } @else if (member.status === 'active' && member.id !== readerId()) {
-                  <button type="button" class="btn small" (click)="openRemove(member)">Remove from {{ organization() }}…<span class="vh"> {{ member.display_name }}</span></button>
-                } @else if (member.id === readerId()) {
-                  <span class="muted">Another admin removes you.</span>
-                }
-              </td>
+            @if (awayUntil(member); as until) {
+              <span class="warn-text away-tag" [attr.data-tip]="'Away until ' + until"><bt-icon name="plane" [size]="14" class="inherit" />Away<span class="vh"> until {{ until }}</span></span>
             }
-          </tr>
-        } @empty {
-          <tr><td colspan="8" class="muted">No member is listed yet.</td></tr>
+          </span>
+          <span class="cell" data-label="Role"><span class="trunc">{{ member.status === 'deactivated' ? 'Removed' : role(member) }}</span></span>
+          <span class="cell" data-label="Teams" [class.quiet]="teamWords(member) === 'No team'"><span class="trunc">{{ teamWords(member) }}</span></span>
+          <span class="cell" data-label="Devices and agents" [class.quiet]="devicesOf(member) === 'No devices' || devicesOf(member) === 'No agent'"><span class="trunc">{{ devicesOf(member) }}</span></span>
+          <span class="cell end">
+            @if (admin() && member.status === 'active' && member.id !== readerId()) {
+              <button type="button" class="btn quiet icon reveal" popovertarget="member-menu" [attr.aria-label]="'More for ' + member.display_name" data-tip="More" (click)="openMenu(member, $event)"><bt-icon name="ellipsis" /></button>
+            }
+          </span>
+        </div>
+      }
+      @if (admin()) {
+        @for (placeholder of placeholders(); track placeholder.id) {
+          <div class="row-item">
+            <span class="cell"><span class="avatar sm" aria-hidden="true">?</span><span class="trunc strong"><bdi>{{ placeholderName(placeholder) }}</bdi></span></span>
+            <span class="cell quiet" data-label="Role"><span class="trunc">Placeholder</span></span>
+            <span class="cell quiet" data-label="Teams"><span class="trunc">{{ placeholderLine(placeholder) }}</span></span>
+            <span class="cell" data-label="Devices and agents"><span class="trunc">{{ capitalize(recordsOf(placeholder)) }}</span></span>
+            <span class="cell end"><button type="button" class="btn quiet" (click)="openMerge(placeholder)">Merge…<span class="vh"> {{ placeholderName(placeholder) }}</span></button></span>
+          </div>
         }
-      </tbody>
-    </table>
+        @for (former of erased(); track former.id) {
+          <div class="row-item is-read">
+            <span class="cell"><span class="avatar sm" aria-hidden="true">{{ formerNumber(former) }}</span><span class="trunc"><bdi>{{ former.display_name }}</bdi></span></span>
+            <span class="cell" data-label="Role"><span class="trunc">None</span></span>
+            <span class="cell" data-label="Teams"><span class="trunc">Erased</span></span>
+            <span class="cell" data-label="Devices and agents"><span class="trunc">Their records stay under this name</span></span>
+            <span class="cell end"></span>
+          </div>
+        }
+      }
+    </div>
   </section>
 }
+
+<div class="pop menu" popover id="member-menu" role="group" [attr.aria-label]="menuMember() ? 'More for ' + menuMember()!.display_name : 'More'">
+  @if (menuMember(); as member) {
+    @if (teamOf(member); as team) {
+      <a [routerLink]="['/teams', team]"><bt-icon name="users-round" />Change their teams</a>
+    }
+    <a routerLink="/devices" [queryParams]="{view: 'everyone'}"><bt-icon name="laptop" />Their devices</a>
+    <button type="button" (click)="closeMenu(); openRemove(member)"><bt-icon name="user-x" />Remove from {{ organization() }}…</button>
+  }
+</div>
 
 <bt-reason-dialog
   #removeDialog
   [heading]="'Remove ' + (removing()?.display_name ?? 'this member') + ' from ' + organization() + '?'"
-  [lead]="'Open work goes to the person you choose, as one handoff that is accepted at once.'"
-  reasonLabel="Reason (kept in the organization journal)"
+  lead="Their open work goes to the person you choose, as one handoff that is accepted at once."
+  reasonLabel="Why, kept in the organization’s journal"
   [reasonMax]="2000"
   shortMessage="Write at least 10 characters, so the journal says why."
   [safeLabel]="'Keep ' + (removing()?.display_name ?? 'the member')"
@@ -92,7 +107,7 @@
   (stepUp)="signInAgain('remove')"
   (confirmed)="remove($event)"
 >
-  <label class="field" for="successor">Successor
+  <label class="field" for="successor">Who takes {{ removingFirst() }}’s work
     <select id="successor" [value]="successorId()" (change)="pickSuccessor($any($event.target).value)">
       @for (one of successors(); track one.id) {
         <option [value]="one.id">{{ successorLabel(one) }}</option>
@@ -108,9 +123,9 @@
 
 <bt-reason-dialog
   #mergeDialog
-  [heading]="'Merge ' + (merging()?.placeholder_identity ?? merging()?.display_name ?? 'this placeholder') + ' into a member?'"
-  [lead]="(merging()?.placeholder_identity ?? 'It') + ' is a placeholder the devkit import made for a name it could not match to a member.'"
-  reasonLabel="Reason (kept in the organization journal)"
+  [heading]="'Merge ' + (merging() ? placeholderName(merging()!) : 'this placeholder') + ' into a member?'"
+  [lead]="(merging() ? placeholderName(merging()!) : 'It') + ' is a placeholder the devkit import made for a name it could not match to a member.'"
+  reasonLabel="Why, kept in the organization’s journal"
   [reasonMax]="2000"
   shortMessage="Write at least 10 characters, so the journal says why."
   safeLabel="Keep the placeholder"

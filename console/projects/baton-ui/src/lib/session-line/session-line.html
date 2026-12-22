@@ -24,7 +24,7 @@
   }
 </button>
 @if (claimsFailed()) {
-  <p class="claims-failed" role="status">Claims could not load. <button type="button" class="btn quiet small" (click)="retryClaims.emit()">Retry</button></p>
+  <p class="claims-failed" role="status">Claims could not load. <button type="button" class="btn quiet" (click)="retryClaims.emit()">Retry</button></p>
 } @else if (claims().length) {
   <ul class="claims" aria-label="Claims of this session">
     @for (claim of claims(); track claim.id) {

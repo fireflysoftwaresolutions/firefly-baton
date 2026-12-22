@@ -26,10 +26,10 @@
     </span>
     <span class="node-actions">
       @if (!start) {
-        <a class="btn quiet small" [href]="traceHref()(entry.node.ref)" (click)="onFollow($event, entry.node.ref)">Trace from here<span class="vh">: {{ entry.node.label }}</span></a>
+        <a class="btn quiet" [href]="traceHref()(entry.node.ref)" (click)="onFollow($event, entry.node.ref)">Trace from here<span class="vh">: {{ entry.node.label }}</span></a>
       }
       @if (!entry.node.restricted) {
-        <button type="button" class="btn small" (click)="details.emit(entry.node)">Details<span class="vh">: {{ entry.node.label }}</span></button>
+        <button type="button" class="btn" (click)="details.emit(entry.node)">Details<span class="vh">: {{ entry.node.label }}</span></button>
       }
     </span>
   </div>

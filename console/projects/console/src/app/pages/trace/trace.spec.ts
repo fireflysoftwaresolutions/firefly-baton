@@ -2,7 +2,7 @@ import {TestBed} from '@angular/core/testing';
 import {Router} from '@angular/router';
 import {userEvent} from 'vitest/browser';
 import type {TraceEdge, TraceNode, TracePage} from 'baton-ui';
-import {ana, expectNoAxeViolations, session, visibleText} from 'baton-ui/testing';
+import {ana, ben, expectNoAxeViolations, lea, session, visibleText} from 'baton-ui/testing';
 import {answer, consoleProviders, http, me} from '../../../testing/console-testing';
 import {ConsoleSession} from '../../core/session';
 import {TraceExplorerPage} from './trace';
@@ -31,6 +31,24 @@ const traced: TracePage = {
     edge('item:T-ihu5cyodam75', 'baton:implements', 'plan:P-ii8hmdz02jjq#R4.3', 3),
     // One link beyond the three followed: the page asked for four to count it.
     edge('plan:P-ii8hmdz02jjq#R4.3', 'baton:partOf', 'plan:P-ii8hmdz02jjq', 4),
+  ],
+  next_cursor: null,
+};
+
+const by = (member: typeof ana) => ({member, agent: null, device: null, session: null, trust: 'mcp_connector' as const, at: '2026-12-21T08:20:00Z'});
+const report: TracePage = {
+  start: node('item:DLV-ii8vx3n5p7rs', 'item', 'EU fee report', {state: 'in_progress', attribution: by(lea)}),
+  nodes: [
+    node('finding:de', 'finding', 'DE fees, by Ana Ruiz · Claude', {state: 'source_changed', attribution: by(ana)}),
+    node('finding:nl', 'finding', 'NL fees, by Ana Ruiz · Claude', {state: 'passed', attribution: by(ana)}),
+    node('result:volumes', 'result', 'Analysis EU fee volumes, by Ben Okafor · Codex', {state: 'input_changed', attribution: by(ben)}),
+    node('dataset:sales.orders@12', 'dataset', 'sales.orders v12, 1,180,442 rows'),
+  ],
+  edges: [
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:de', 1),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'finding:nl', 1),
+    edge('item:DLV-ii8vx3n5p7rs', 'used', 'result:volumes', 1),
+    edge('result:volumes', 'used', 'dataset:sales.orders@12', 2),
   ],
   next_cursor: null,
 };
@@ -66,34 +84,69 @@ async function open(from: string | undefined, reply: TracePage | 403 | 404 | 500
 describe('TraceExplorerPage', () => {
   afterEach(() => http().match(() => true));
 
-  it('invites a start and turns what the reader types into a node reference', async () => {
+  it('invites a start from a result, a dataset version or a commit, and turns what the reader types into a reference', async () => {
     const {fixture, element} = await open(undefined);
-    expect(visibleText(element.querySelector('.answer'))).toBe('Trace a change to the work and the people behind it.');
+    expect(visibleText(element.querySelector('.answer'))).toBe('Start from a result, a document, a dataset version, an item or a commit');
+    expect(visibleText(element.querySelector('bt-empty h2'))).toBe('Start from anything that changed');
+    expect([...element.querySelectorAll('bt-empty .chip')].map((chip) => [visibleText(chip), chip.getAttribute('href')])).toEqual([
+      ['EU fee report', '/trace?from=item:DLV-ii8vx3n5p7rs'],
+      ['sales.orders v12', '/trace?from=dataset:sales.orders@12'],
+      ['c3d4e5f', '/trace?from=commit:c3d4e5f'],
+    ]);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
-    await userEvent.fill(element.querySelector('#trace-start') as HTMLInputElement, 'P-ii8hmdz02jjq#R4.3');
+    await userEvent.fill(element.querySelector('input[name=start]') as HTMLInputElement, 'DLV-ii8vx3n5p7rs');
     await settle(fixture);
     (element.querySelector('button[type=submit]') as HTMLButtonElement).click();
-    expect(navigate).toHaveBeenCalledWith(['/trace'], {queryParams: {from: 'plan:P-ii8hmdz02jjq#R4.3', direction: null, hops: null, as_of: null}});
-    expect(element.querySelector('fieldset legend')?.textContent?.trim()).toBe('Direction');
-    expect([...element.querySelectorAll('select option')].map((option) => option.textContent?.trim())).toEqual(['1', '2', '3', '4', '5']);
+    expect(navigate).toHaveBeenCalledWith(['/trace'], {queryParams: {from: 'item:DLV-ii8vx3n5p7rs', direction: null, hops: null, as_of: null}});
+    expect([...element.querySelectorAll('select[name=direction] option')].map((option) => option.textContent?.trim())).toEqual(['Back to what made it', 'Forward to what uses it', 'Both ways']);
+    expect([...element.querySelectorAll('select[name=hops] option')].map((option) => option.textContent?.trim())).toEqual(['1', '2', '3', '4', '5']);
     await expectNoAxeViolations(element);
   });
 
-  it('names the chain in one sentence and shows the outline to the links followed, counting those beyond', async () => {
+  it('says what a result is built on, and shows each finding after its link with its mark', async () => {
+    const {element} = await open('item:DLV-ii8vx3n5p7rs', report);
+    expect(visibleText(element.querySelector('.answer'))).toBe('Work item EU fee report is built on 2 findings by Ana Ruiz and 1 result by Ben Okafor.');
+    const items = [...element.querySelectorAll<HTMLElement>('[role=treeitem]')];
+    expect(items.map((item) => visibleText(item.querySelector(':scope > .node .name')))).toEqual([
+      'Work item EU fee report',
+      'used DE fees, by Ana Ruiz · Claude',
+      'used NL fees, by Ana Ruiz · Claude',
+      'used Analysis EU fee volumes, by Ben Okafor · Codex',
+      'used sales.orders v12, 1,180,442 rows',
+    ]);
+    expect(visibleText(items[1].querySelector('bt-state-chip'))).toBe('Source changed');
+    expect(visibleText(items[3].querySelector('bt-state-chip'))).toBe('Input changed since the analysis');
+    expect(items[0].querySelector(':scope > .node .end a')).toBeNull();
+    expect(items[1].querySelector(':scope > .node .end a')?.getAttribute('href')).toBe('/trace?from=finding:de');
+    await expectNoAxeViolations(element, {skip: ['label-content-name-mismatch']});
+  });
+
+  it('names a commit’s chain in one sentence and shows the walk to the links followed, counting those beyond', async () => {
     const {element} = await open('commit:c3d4e5f');
     expect(visibleText(element.querySelector('.answer'))).toBe(
       'Commit c3d4e5f on feat/refunds came from item T-ihu5cyodam75 “Refunds API”, made by Ana Ruiz with Claude Code on ana-mbp.',
     );
-    const labels = [...element.querySelectorAll('.tnode .label')].map((label) => label.textContent);
+    const labels = [...element.querySelectorAll('[role=treeitem] .name > .trunc')].map((label) => label.textContent);
     expect(labels).toContain('Refunds keep the original currency');
     expect(labels).not.toContain('Refunds redesign');
-    expect(visibleText(element.querySelector('.beyond'))).toBe('1 more record lies more than 3 links away. Follow 5 links');
+    expect(visibleText(element.querySelector('.trace > footer'))).toBe('1 more record lies more than 3 links away. Follow 5 links');
+  });
+
+  it('opens a record’s details with Enter', async () => {
+    const {fixture, element} = await open('commit:c3d4e5f');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const refunds = [...element.querySelectorAll<HTMLElement>('[role=treeitem]')].find((item) => visibleText(item.querySelector(':scope > .node .name > .trunc')) === 'Refunds API')!;
+    refunds.focus();
+    await userEvent.keyboard('{Enter}');
+    await settle(fixture);
+    expect(navigate).toHaveBeenCalledWith([], {queryParams: {detail: 'item:T-ihu5cyodam75'}, queryParamsHandling: 'merge'});
   });
 
   it('asks an admin why they open another member’s older session, sends the reason, and opens it', async () => {
     const {fixture, element} = await open('commit:c3d4e5f');
     const form = element.querySelector('.restricted-body form') as HTMLFormElement;
-    expect(visibleText(form.querySelector('label'))).toBe('Why do you open Ana Ruiz’s older session?');
+    expect(visibleText(form.querySelector('h2'))).toBe('Why do you open Ana Ruiz’s older session?');
+    expect(form.getAttribute('aria-labelledby')).toBe(form.querySelector('h2')!.id);
     expect(visibleText(form.querySelector('p.muted'))).toBe('baton records this read and your reason in Acme’s journal. Ana’s sessions from the last 24 hours open without a reason.');
     (form.querySelector('button[type=submit]') as HTMLButtonElement).click();
     await settle(fixture);
@@ -115,15 +168,16 @@ describe('TraceExplorerPage', () => {
   });
 
   it('says what it knows when a start has no record, another project, or the walk failed', async () => {
-    expect(visibleText((await open('commit:c3d4e5x', 404)).element.querySelector('.answer'))).toBe(
-      'No record matches c3d4e5x. baton knows commits that its git hooks saw; check the SHA or start from the item.',
-    );
+    const missing = await open('commit:c3d4e5x', 404);
+    expect(visibleText(missing.element.querySelector('.answer'))).toBe('No record matches “c3d4e5x”');
+    expect(visibleText(missing.element.querySelector('bt-empty h2'))).toBe('Nothing has that id');
     TestBed.resetTestingModule();
     expect(visibleText((await open('commit:0ff1ce5', 403)).element.querySelector('.answer'))).toBe(
       'You can trace only projects you can see. 0ff1ce5 belongs to a project you cannot see.',
     );
     TestBed.resetTestingModule();
     const failed = await open('commit:c3d4e5f', 500);
-    expect(visibleText(failed.element.querySelector('[role=alert]'))).toBe('baton could not walk this trace. Try again');
+    expect(visibleText(failed.element.querySelector('[role=alert]'))).toContain('baton could not walk this trace');
+    expect(visibleText(failed.element.querySelector('[role=alert]'))).toContain('The journal is safe; only this view failed.');
   });
 });

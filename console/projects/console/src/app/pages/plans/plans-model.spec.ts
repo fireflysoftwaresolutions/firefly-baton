@@ -1,5 +1,5 @@
 import type {Plan} from 'baton-ui';
-import {approvalLine, planChipState, planOutline, plansAnswer, shortSha} from './plans-model';
+import {approvalLine, coverageWords, planChipState, planOutline, plansContext, shortSha} from './plans-model';
 
 const plan = (extra: Partial<Plan>): Plan => ({id: 'P-1', kind: 'spec', title: 'Refunds redesign', state: 'draft', version: 5, sha256: '9a7def9e1c2b', created_at: '2026-12-01T09:00:00Z', updated_at: '2026-12-21T08:00:00Z', ...extra});
 const lea = {id: 'mbr_lea', display_name: 'Lea Park'};
@@ -14,12 +14,23 @@ describe('plans model', () => {
     expect(planChipState(plan({kind: 'doc', state: null}))).toBe('doc');
   });
 
-  it('answers with the plans listed by state', () => {
-    const plans = [plan({}), plan({state: 'approved'}), plan({state: 'superseded'}), plan({kind: 'doc', state: null})];
-    expect(plansAnswer(plans, 'Payments', false)).toBe('4 plans in Payments: 1 approved, 1 draft, 1 superseded and 1 doc.');
-    expect(plansAnswer([plan({}), plan({})], 'Payments', false)).toBe('2 plans in Payments: 2 drafts.');
-    expect(plansAnswer([], 'Payments', false)).toBe('No plans in Payments yet.');
-    expect(plansAnswer([], 'Payments', true)).toBe('No plans match these filters.');
+  it('counts the plans and names what needs a look: work with nobody on it, or a plan that is a draft again', () => {
+    const launch = plan({id: 'P-1', title: 'EU fee launch plan', state: 'approved', approved_version: 5});
+    const research = plan({id: 'P-2', title: 'Market and desk research, EU', approved_version: null});
+    const notes = plan({id: 'P-3', title: 'Launch notes', kind: 'doc', state: null});
+    const coverage = new Map([['P-1', {units: 14, nobody: 4}], ['P-2', {units: 3, nobody: 0}]]);
+    expect(plansContext([launch, research, notes], 'EU fee launch', coverage)).toBe('3 plans in EU fee launch; 1 has work with nobody on it');
+    expect(plansContext([plan({approved_version: 4}), notes], 'Payments', new Map())).toBe('2 plans in Payments; Refunds redesign is a draft again');
+    expect(plansContext([notes], 'Payments', new Map())).toBe('1 plan in Payments');
+    expect(plansContext([], 'Payments', new Map())).toBe('Payments has no plans yet');
+  });
+
+  it('says for each plan whether everyone has their part', () => {
+    expect(coverageWords(plan({id: 'P-1'}), {units: 14, nobody: 4}, null)).toEqual({text: '4 of 14 with nobody', warn: true});
+    expect(coverageWords(plan({id: 'P-1'}), {units: 3, nobody: 0}, null)).toEqual({text: 'Everyone has their part', warn: false});
+    expect(coverageWords(plan({kind: 'doc', state: null}), undefined, null)).toEqual({text: 'A document holds no work', warn: false});
+    expect(coverageWords(plan({state: 'superseded', superseded_by: 'P-9'}), undefined, 'Refunds redesign')).toEqual({text: 'Moved to Refunds redesign', warn: false});
+    expect(coverageWords(plan({}), undefined, null)).toEqual({text: 'Not counted yet', warn: false});
   });
 
   it('outlines a body by its headings with the ids the body renders', () => {

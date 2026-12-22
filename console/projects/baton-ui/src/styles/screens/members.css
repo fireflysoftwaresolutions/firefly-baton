@@ -1,0 +1,12 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Members of the organization (docs/design/prototypes/members.html): one list card, a row per person with their
+   role, teams, and the machines and agents that act for them; import placeholders and erased members after them.
+   Role tokens and the --space-* scale only. */
+:host{display:block}
+.org-members{--cols:minmax(0,1.2fr) 7rem minmax(0,1fr) minmax(0,1.2fr) 5.5rem;--cols-phone:minmax(0,1fr) auto auto}
+/* Rows with and without their More button keep one height. */
+.org-members .row-item{min-height:calc(var(--layout-control) + 2 * var(--space-2))}
+@media (max-width:759px){.org-members .row-item > .cell.end{grid-row:1;grid-column:3}}
+.warn-text{color:var(--warning-ink)}
+.away-tag{display:inline-flex;align-items:center;gap:var(--space-1);flex:none;font:var(--type-caption);white-space:nowrap}
+.row-item .avatar.sm{flex:none}

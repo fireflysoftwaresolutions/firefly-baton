@@ -1,132 +1,174 @@
-.filter[aria-expanded='true'] {
-  background: var(--selected);
+/* The work list: one table of the open work and the backlog in a list card, rows like the system's row list
+   (40 px, 8 by 16 padding, a line between rows, the whole row one target). Role tokens and the --space-* scale only. */
+.list-card {
+  display: block;
+  padding: 0;
+  overflow: hidden;
 }
-.filter-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
-  margin-bottom: var(--space-4);
-  padding: var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+.work-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
 }
-.filter-form .field {
-  min-width: 10rem;
-  flex: 1;
+.work-table .c-work {
+  width: 34%;
 }
-.blocker {
-  min-height: 36px;
-  align-items: center;
+.work-table .c-state {
+  width: 9.5rem;
 }
-.chip-filter {
-  padding-right: 0;
+.work-table .c-who {
+  width: 20%;
+}
+.work-table .c-priority {
+  width: 6.5rem;
+}
+.work-table .c-due {
+  width: 9.5rem;
+}
+.work-table .c-milestone {
+  width: 16%;
+}
+.work-table th {
+  padding: var(--space-3) var(--space-4) var(--space-2);
   font: var(--type-label);
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+}
+.work-table th > button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-6);
+  margin: 0 calc(-1 * var(--space-1));
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.work-table th > button:hover {
   color: var(--text);
 }
-.remove {
-  min-height: 24px;
-  min-width: 24px;
-  padding: 0;
+.work-table th > button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 0;
 }
-.table-panel {
-  overflow-x: auto;
-}
-.table caption {
-  padding: var(--space-3) var(--space-3) var(--space-2);
-}
-th:has(> button) {
-  padding: 0 var(--space-3);
-}
-.th-btn {
-  min-height: 36px;
-  width: 100%;
-  font: var(--type-label);
-}
-.dir {
+.work-table th .dir {
   visibility: hidden;
-  display: inline-flex;
 }
-th[aria-sort] .dir {
+.work-table th[aria-sort] {
+  color: var(--text);
+}
+.work-table th[aria-sort] .dir {
   visibility: visible;
 }
-th[aria-sort='ascending'] .dir {
+.work-table th[aria-sort='ascending'] .dir {
   transform: rotate(180deg);
 }
-.idcell {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-}
-.title {
-  margin-right: var(--space-2);
-  overflow-wrap: anywhere;
-}
-td .tag {
-  margin-right: var(--space-1);
+.work-table td {
+  height: var(--layout-row-default);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  font: var(--type-body);
   vertical-align: middle;
 }
-.blocked {
-  color: var(--item-blocked-ink);
+.work-table tbody tr {
+  position: relative;
 }
-.child td:nth-child(2) {
-  padding-left: var(--space-8);
+.work-table tbody tr:has(.row-link:hover) {
+  background: var(--hover);
 }
-.lock {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
+.work-table .row-link:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
 }
-td bt-state-chip + bt-state-chip {
-  margin-left: var(--space-1);
+.work-table .warn-text {
+  color: var(--warning-ink);
 }
-.more {
+.work-table .work-cell,
+.work-table .who,
+.work-table .overdue {
   display: flex;
-  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.work-table .work-cell > bt-icon {
+  flex: none;
+  color: var(--muted);
+}
+.work-table .trunc {
+  display: block;
+  min-width: 0;
+}
+.work-table .work-cell .row-link {
+  flex: 1;
+}
+.toolbar .sort {
+  display: none;
+}
+.rest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin-top: var(--space-4);
 }
-@media (max-width: 759.98px) {
-  .table-panel {
-    overflow-x: visible;
+@media (max-width: 759px) {
+  .toolbar .order {
+    display: none;
   }
-  .child td:nth-child(2) {
-    padding-left: 0;
+  .toolbar .sort {
+    display: grid;
+    flex: 1 1 100%;
   }
-  .child {
-    border-left: 3px solid var(--line);
+  .work-table,
+  .work-table tbody,
+  .work-table tr,
+  .work-table td {
+    display: block;
   }
-  .sortbar .field {
-    width: 100%;
+  .work-table thead,
+  .work-table colgroup {
+    display: none;
   }
-}
-.sortbar {
-  display: none;
-  margin-bottom: var(--space-3);
-}
-@media (max-width: 759.98px) {
-  .sortbar {
-    display: flex;
+  .work-table tbody tr {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
   }
-  .idcell,
-  .idcell a {
+  .work-table tbody tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .work-table td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .work-table .work-cell {
     min-height: var(--layout-target-touch);
   }
-  .idcell a {
-    display: inline-flex;
+  .work-table .work-cell .row-link {
+    white-space: normal;
+  }
+  .work-table td:not(.work) {
+    display: flex;
     align-items: center;
+    gap: var(--space-2);
+    min-height: var(--space-6);
   }
-  /* Four tabs with their counts fit 358 px only without the counts; the count stays in each tab's name. */
-  .tabs .count {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  /* An agent's badge sits 6 px under its person's mark: the cell keeps it inside. */
+  .work-table td[data-label='Responsible'] {
+    padding-block-end: var(--space-2);
   }
-}
-/* An empty cell reads "none" for screen readers and the table's phone layout, quieter than the values around it. */
-.none {
-  color: var(--muted);
+  .work-table td:not(.work)::before {
+    content: attr(data-label);
+    flex: none;
+    min-width: 6rem;
+    font: var(--type-caption);
+    color: var(--muted);
+  }
 }

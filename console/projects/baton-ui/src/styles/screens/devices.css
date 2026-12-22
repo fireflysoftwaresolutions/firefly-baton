@@ -1,0 +1,24 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Devices and connectors (docs/design/prototypes/devices.html): one list card of the machines and chat connectors
+   that act for the reader (or everyone's, for admins), Connect Claude and a device's details in side sheets.
+   Role tokens and the --space-* scale only. */
+:host{display:block}
+.devices-list{--cols:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,1.2fr) minmax(0,1fr) 6rem;--cols-phone:minmax(0,1fr)}
+/* Rows with and without their Revoke button keep one height. */
+.devices-list .row-item{min-height:calc(var(--layout-control) + 2 * var(--space-2))}
+/* The agent badge hangs below and right of its person's circle; the cell clips only beyond it. */
+.cell:has(> bt-agent-mark){overflow:clip;overflow-clip-margin:var(--space-2)}
+.meta{font:var(--type-caption);color:var(--muted)}
+.steps-ol + .meta{margin-top:var(--space-3)}
+.note.banner{margin:0}
+p.context[sheet-context]{white-space:normal}
+.facts{align-items:baseline}
+.warn-text{color:var(--warning-ink)}
+.steps-ol{display:grid;gap:var(--space-3);padding-left:var(--space-6);list-style:decimal}
+.steps-ol bt-command{display:block;margin-top:var(--space-2)}
+.commands{display:grid;gap:var(--space-2);margin-top:var(--space-2)}
+.then{margin-top:var(--space-3)}
+.error-line{display:flex;gap:var(--space-2);align-items:center;color:var(--danger-ink)}
+.kind-tile{display:inline-grid;place-items:center;flex:none;width:var(--layout-avatar-sm);height:var(--layout-avatar-sm);border-radius:var(--radius-sm);background:var(--sunken);color:var(--text)}
+.facts dd .btn{margin-left:var(--space-2)}
+.form-sm .choice{gap:var(--space-2)}

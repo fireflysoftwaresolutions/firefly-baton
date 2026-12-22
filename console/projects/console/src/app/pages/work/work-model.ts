@@ -34,8 +34,38 @@ const STATE_WORDS: Record<BoardCard['state'], string> = {
   canceled: 'Canceled',
 };
 
-/** States that are open work: everything before Done, the backlog included. */
-export const OPEN_STATES: ReadonlySet<BoardCard['state']> = new Set(['backlog', 'ready', 'in_progress', 'blocked', 'in_review']);
+/** States that are open work: Ready, In progress, Blocked and In review. Done and the backlog are counted apart. */
+export const OPEN_STATES: ReadonlySet<BoardCard['state']> = new Set(['ready', 'in_progress', 'blocked', 'in_review']);
+
+/** Every column of a board, in its order (R57.2). */
+export const BOARD_STATES: readonly BoardCard['state'][] = ['backlog', 'ready', 'in_progress', 'blocked', 'in_review', 'done', 'canceled'];
+
+/** The columns a reader may hide or show; the open states always show. */
+export const OPTIONAL_COLUMNS: readonly BoardCard['state'][] = ['backlog', 'done', 'canceled'];
+
+/** The board opens on Ready to Done (D165): Backlog and Canceled are hidden until the reader shows them. */
+export const DEFAULT_COLUMNS: ReadonlySet<BoardCard['state']> = new Set(['ready', 'in_progress', 'blocked', 'in_review', 'done']);
+
+/**
+ * The shown columns from the address (`columns=backlog,ready,…`), with the open states always in; null when the
+ * address names no column, so the remembered or the default columns apply.
+ */
+export function columnsFrom(value: string | null | undefined): ReadonlySet<BoardCard['state']> | null {
+  const named = new Set((value ?? '').split(',').map((one) => one.trim()));
+  const optional = OPTIONAL_COLUMNS.filter((state) => named.has(state));
+  if (!BOARD_STATES.some((state) => named.has(state))) return null;
+  return new Set(BOARD_STATES.filter((state) => OPEN_STATES.has(state) || optional.includes(state)));
+}
+
+/** The shown columns as the address writes them, in the board's order. */
+export function columnsParam(shown: ReadonlySet<string>): string {
+  return BOARD_STATES.filter((state) => shown.has(state)).join(',');
+}
+
+/** The columns the board hides: every state not shown. */
+export function hiddenColumns(shown: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set(BOARD_STATES.filter((state) => !shown.has(state)));
+}
 
 export function kindOf(type: string): {readonly word: string; readonly icon: IconName} {
   return KINDS[type] ?? {word: capitalize(type.replace(/[_-]+/g, ' ')), icon: 'list-checks'};
@@ -126,7 +156,7 @@ export function lanesOf(board: Board, readerId: string | null): WorkLane[] {
 }
 
 export function columnsOf(board: Board, hidden: ReadonlySet<string>): WorkColumn[] {
-  return board.columns.filter((column) => !hidden.has(column.state)).map((column) => ({key: column.state, label: column.label, limit: column.limit}));
+  return board.columns.filter((column) => !hidden.has(column.state)).map((column) => ({key: column.state, label: column.label, limit: column.limit, laneLimit: column.lane_limit ?? null}));
 }
 
 export function cardsOf(board: Board, hidden: ReadonlySet<string>): WorkCard[] {
@@ -140,29 +170,50 @@ export function allCards(board: Board): BoardCard[] {
   return board.lanes.flatMap((lane) => lane.cells.flatMap((cell) => cell.cards));
 }
 
+const openItems = (count: number) => `${count} open ${count === 1 ? 'item' : 'items'}`;
+
+/** Open work a team holds waits for someone to take it: nobody is on it yet. */
+const nobodyOn = (card: BoardCard) => !card.responsible || card.responsible.kind === 'team';
+
+function nobodyWords(count: number): string {
+  return count === 1 ? '1 has nobody on it' : `${count} have nobody on them`;
+}
+
 /**
- * The work board's one line of context: "13 open items in EU fee launch, 2 with nobody on them"; for My work, "2
- * open items for you and your agents, and 1 done"; in the past, "At Dec 20, 17:00: 11 open items in EU fee launch".
+ * The work board's one line of context, counting what it lists: "11 open items and 2 done in EU fee launch; 2 have
+ * nobody on them". Open is Ready to In review; Done and the backlog are counted apart. For My work, "2 open items
+ * for you and your agents, and 1 done"; in the past, "At Dec 20, 17:00: 11 open items and 2 done in EU fee launch".
  */
 export function workContext(board: Board, scope: string, mine: boolean, filtered: boolean, past: string | null): string {
   const cards = allCards(board);
   const open = cards.filter((card) => OPEN_STATES.has(card.state));
-  // A team holds work only until someone takes it: nobody is on it yet.
-  const nobody = open.filter((card) => !card.responsible || card.responsible.kind === 'team').length;
-  const items = (count: number) => `${count} open ${count === 1 ? 'item' : 'items'}`;
+  const done = cards.filter((card) => card.state === 'done').length;
+  const nobody = open.filter(nobodyOn).length;
   if (!cards.length) return filtered ? 'No open item matches these filters' : mine ? 'Nothing is assigned to you or your agents' : `${scope} has no work items yet`;
-  if (past) return `At ${past}: ${items(open.length)} in ${scope}`;
-  if (mine) {
-    const done = cards.filter((card) => card.state === 'done').length;
-    return `${items(open.length)} for you and your agents${done ? `, and ${done} done` : ''}`;
-  }
-  if (filtered) return `${items(open.length)} match the filters in ${scope}`;
-  return `${items(open.length)} in ${scope}${nobody ? `, ${nobody} with nobody on ${nobody === 1 ? 'it' : 'them'}` : ''}`;
+  const counted = `${openItems(open.length)}${done ? ` and ${done} done` : ''}`;
+  if (past) return `At ${past}: ${counted} in ${scope}`;
+  if (mine) return `${openItems(open.length)} for you and your agents${done ? `, and ${done} done` : ''}`;
+  if (filtered) return `${counted} match the filters in ${scope}`;
+  return `${counted} in ${scope}${nobody ? `; ${nobodyWords(nobody)}` : ''}`;
+}
+
+/**
+ * The work list's one line of context, counting the rows it lists, the open items and the backlog: "11 open items
+ * and 1 in the backlog in EU fee launch; 2 have nobody on them".
+ */
+export function listContext(cards: readonly BoardCard[], scope: string, filtered: boolean): string {
+  const open = cards.filter((card) => OPEN_STATES.has(card.state)).length;
+  const backlog = cards.filter((card) => card.state === 'backlog').length;
+  const nobody = cards.filter((card) => (OPEN_STATES.has(card.state) || card.state === 'backlog') && nobodyOn(card)).length;
+  if (!open && !backlog) return filtered ? 'No open item matches these filters' : `${scope} has no work items yet`;
+  const counted = `${openItems(open)}${backlog ? ` and ${backlog} in the backlog` : ''}`;
+  if (filtered) return `${counted} match the filters in ${scope}`;
+  return `${counted} in ${scope}${nobody ? `; ${nobodyWords(nobody)}` : ''}`;
 }
 
 /** "Backlog and Canceled are hidden: 1 item in the backlog." */
 export function hiddenNote(board: Board, hidden: ReadonlySet<string>): string | null {
-  const hiddenStates = [...hidden];
+  const hiddenStates = BOARD_STATES.filter((state) => hidden.has(state));
   if (!hiddenStates.length) return null;
   const labels = hiddenStates.map((state) => STATE_WORDS[state as BoardCard['state']] ?? state);
   const backlog = allCards(board).filter((card) => card.state === 'backlog').length;

@@ -1,218 +1,227 @@
-<bt-page-head heading="Policy" [answer]="answer()" [busy]="!policy() && !failure()" [live]="false">
-  @if (versionLine(); as line) {
-    <p sub class="sub version">{{ line }} · <button type="button" class="link-btn" (click)="openHistory()">Version history</button></p>
+<header bt-page-header heading="Policy" [context]="context()" [busy]="!policy() && !failure()">
+  @if (policy()) {
+    <button type="button" class="btn quiet" (click)="openHistory()">All versions</button>
   }
-</bt-page-head>
+</header>
 
 @if (failure()?.status === 403) {
-  <section class="panel denied"><p>{{ projectName() }} is visible to its team only. Ask its lead, or an admin, for access.</p></section>
+  <section class="empty" aria-labelledby="denied-t">
+    <h2 id="denied-t">{{ projectName() }} is visible to its team only</h2>
+    <p>Ask its lead, or an admin, for access. Projects you can see are in the project switcher.</p>
+  </section>
 } @else if (failure() && !policy()) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load the policy.">
+  <bt-banner tone="danger" live="alert" heading="baton could not load the policy">
     The policy in force still applies to every agent.
-    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+    <button actions type="button" class="btn" (click)="load()">Retry</button>
   </bt-banner>
 } @else if (!policy() || !form()) {
-  <section class="panel" aria-label="Loading the policy" aria-busy="true">
-    @for (row of [1, 2, 3, 4]; track row) {
-      <div class="skel-row" aria-hidden="true"><span class="skel w25"></span><span class="skel w60"></span></div>
+  <div class="form" btSkeleton>
+    @for (legend of ['When two agents want the same part', 'What agents claim', 'How long things last']; track legend) {
+      <fieldset><legend>{{ legend }}</legend><div class="choice"><span class="opt"><span>An option and what it does</span></span><span class="opt"><span>Another option</span></span></div></fieldset>
     }
-  </section>
+  </div>
 } @else {
   @if (!canChange()) {
-    <bt-banner tone="info">Only maintainers of {{ projectName() }} and organization admins can change its policy.</bt-banner>
+    <bt-banner tone="info" heading="Maintainers and admins change the policy">Ask {{ maintainers() }}.</bt-banner>
   } @else if (archived()) {
-    <bt-banner tone="info">{{ projectName() }} is archived: it keeps its policy and takes no changes.</bt-banner>
+    <bt-banner tone="info" [heading]="projectName() + ' is archived'">It keeps its policy and takes no changes.</bt-banner>
   }
   @if (conflict(); as conflict) {
     <bt-banner tone="warning" live="alert" [heading]="conflictHeading()">
-      <ul class="conflict-lines">
-        @for (line of conflict.lines; track $index) {
-          <li>{{ line }}</li>
-        }
-      </ul>
-      <button actions type="button" class="btn" (click)="rebase()">Load version {{ conflict.policy.version }} and keep my edits</button>
+      @for (line of conflict.lines; track $index) {
+        {{ line }}
+      }
+      Your edits are kept; load the new version and check them.
+      <button actions type="button" class="btn" (click)="rebase()">Load version {{ conflict.policy.version }}, keep my edits</button>
     </bt-banner>
-  }
-  @if (summary(); as summary) {
-    <div class="unsaved-bar" role="status">
-      <p>{{ summary }}</p>
-      <button type="button" class="btn primary" [disabled]="invalid()" (click)="openReview()">{{ reviewLabel() }}</button>
-    </div>
   }
 
   @let doc = form()!;
-  <form class="panel policy" (submit)="$event.preventDefault(); openReview()" [attr.aria-label]="'Policy of ' + projectName()">
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>Enforcement</legend>
-      <div class="options" role="radiogroup" aria-label="Enforcement">
+  <form class="form" (submit)="$event.preventDefault(); openReview()" [attr.aria-label]="'Policy of ' + projectName()">
+    <fieldset [disabled]="!editable()">
+      <legend>When two agents want the same part</legend>
+      <div class="choice">
         <label class="opt">
           <input type="radio" name="enforcement" value="advise" [checked]="doc.enforcement === 'advise'" (change)="set('enforcement', 'advise')" />
-          <span><b>Advise:</b> a conflict warns the agent and the edit goes ahead.</span>
+          <span>Warn, and let the work go ahead</span>
+          <span class="explain">The agent is told who holds it and gets an intent claim.</span>
         </label>
         <label class="opt">
           <input type="radio" name="enforcement" value="enforce" [checked]="doc.enforcement === 'enforce'" (change)="set('enforcement', 'enforce')" />
-          <span><b>Enforce:</b> a conflict stops the edit or the commit.</span>
+          <span>Stop it until the holder lets go</span>
+          <span class="explain">The agent is stopped with the holder’s name and how to ask for a handoff. Documents and data claims stay advisory: baton cannot stop an edit in another app.</span>
         </label>
       </div>
-      <ng-container *ngTemplateOutlet="origin; context: {$implicit: 'enforcement'}" />
+      <ng-container *ngTemplateOutlet="origin; context: {$implicit: ['enforcement']}" />
     </fieldset>
 
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>What needs a claim</legend>
-      <div class="row kinds">
-        @for (kind of kinds; track kind.value) {
-          <label class="check"><input type="checkbox" [checked]="doc.kinds_needing_claims.includes(kind.value)" (change)="toggleKind(kind.value, $any($event.target).checked)" /> <span>{{ kind.label }}</span></label>
-        }
-      </div>
-      <ng-container *ngTemplateOutlet="origin; context: {$implicit: 'kinds_needing_claims'}" />
-      <div class="row">
-        <label class="check"><input type="checkbox" [checked]="doc.auto_claim" (change)="set('auto_claim', $any($event.target).checked)" /> <span>Claim automatically when an agent edits</span></label>
-        <label class="inline-field">Mode for automatic claims
-          <select [value]="doc.auto_mode" (change)="set('auto_mode', $any($event.target).value)">
-            <option value="exclusive">Exclusive</option>
-            <option value="shared">Shared</option>
-            <option value="intent">Intent</option>
-          </select>
-        </label>
-      </div>
-      <ng-container *ngTemplateOutlet="origin; context: {$implicit: 'auto_claim'}" />
+    <fieldset [disabled]="!editable()">
+      <legend>What agents claim</legend>
+      @for (kind of kinds; track kind) {
+        <label class="check"><input type="checkbox" [checked]="doc.kinds_needing_claims.includes(kind)" (change)="toggleKind(kind, $any($event.target).checked)" />{{ kindWords[kind] }}</label>
+      }
+      <label class="check"><input type="checkbox" [checked]="doc.auto_claim" (change)="set('auto_claim', $any($event.target).checked)" />Claim automatically when an agent works on a part</label>
+      <label class="field">
+        An automatic claim is
+        <select [value]="doc.auto_mode" (change)="set('auto_mode', $any($event.target).value)">
+          <option value="exclusive">Exclusive: only its holder works there</option>
+          <option value="shared">Shared: others may join</option>
+          <option value="intent">Intent: says who plans to, blocks nobody</option>
+        </select>
+      </label>
+      <ng-container *ngTemplateOutlet="origin; context: {$implicit: ['kinds_needing_claims', 'auto_claim', 'auto_mode']}" />
     </fieldset>
 
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>Times</legend>
-      @for (field of numberFields; track field) {
-        <div class="num">
-          <label [for]="'num-' + field">{{ names[field] }}</label>
-          <span class="input-unit">
+    <fieldset [disabled]="!editable()">
+      <legend>How long things last</legend>
+      <div class="row2">
+        @for (field of numberFields; track field) {
+          <label class="field" [for]="'num-' + field">
+            {{ names[field] }}
             <input
               type="number"
               inputmode="numeric"
               [id]="'num-' + field"
+              [min]="ranges[field].min"
+              [max]="ranges[field].max"
               [value]="doc[field]"
-              [attr.aria-describedby]="'hint-' + field + (numberError(field) && touched().has(field) ? ' err-' + field : '')"
+              [attr.aria-describedby]="(numberError(field) && touched().has(field) ? 'err-' : 'hint-') + field"
               [attr.aria-invalid]="!!numberError(field) && touched().has(field)"
               (input)="setNumber(field, $any($event.target).value)"
               (blur)="touch(field)"
             />
-            {{ ranges[field].unit }}
-          </span>
-          <span class="explain" [id]="'hint-' + field">{{ ranges[field].min.toLocaleString('en-US') }} to {{ ranges[field].max.toLocaleString('en-US') }}. {{ ranges[field].meaning }}</span>
-          @if (numberError(field) && touched().has(field)) {
-            <span class="error" [id]="'err-' + field"><bt-icon name="circle-x" /> {{ numberError(field) }}</span>
-          }
-          <ng-container *ngTemplateOutlet="origin; context: {$implicit: field}" />
-        </div>
-      }
+            @if (numberError(field) && touched().has(field)) {
+              <span class="error" [id]="'err-' + field"><bt-icon name="circle-x" class="inherit" />{{ numberError(field) }}</span>
+            } @else {
+              <span class="hint" [id]="'hint-' + field">{{ hint(field) }}</span>
+            }
+          </label>
+        }
+      </div>
+      <ng-container *ngTemplateOutlet="origin; context: {$implicit: numberFields}" />
     </fieldset>
 
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>Paths</legend>
+    <fieldset [disabled]="!editable()">
+      <legend>Who approves results</legend>
+      <div class="choice">
+        <label class="opt">
+          <input type="radio" name="approvers" value="maintainers" [checked]="doc.approvals.plan_approvers === 'maintainers'" (change)="setApprovers('maintainers')" />
+          <span>Maintainers and admins</span>
+          <span class="explain">Never the person the work was done for, nor the session that made it</span>
+        </label>
+        <label class="opt">
+          <input type="radio" name="approvers" value="contributors" [checked]="doc.approvals.plan_approvers === 'contributors'" (change)="setApprovers('contributors')" />
+          <span>Any contributor</span>
+          <span class="explain">Still never the person the work was done for</span>
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" [checked]="doc.approvals.agent_approvals_for.length > 0" (change)="setAgentApprovals($any($event.target).checked)" />An agent may approve for a person who may approve, from another session than the one that made it</label>
+      @if (oneMember(); as line) {
+        <p class="why">One-member organizations may approve their own agents’ work, labeled self-approved. {{ line }}</p>
+      }
+      <ng-container *ngTemplateOutlet="origin; context: {$implicit: ['approvals']}" />
+    </fieldset>
+
+    <fieldset [disabled]="!editable()">
+      <legend>Repositories</legend>
+      <p class="why">
+        @switch (repositoryNames().length) {
+          @case (0) {
+            {{ repositories() }}
+          }
+          @case (1) {
+            These apply only to <span class="key">{{ repositoryNames()[0] }}</span>, the project’s one repository.
+          }
+          @default {
+            These apply only to the project’s {{ repositoryNames().length }} repositories:
+            @for (name of repositoryNames(); track name) {
+              <span class="key">{{ name }}</span>{{ $last ? '.' : $index === repositoryNames().length - 2 ? ' and ' : ', ' }}
+            }
+          }
+        }
+      </p>
       @for (field of patternFields; track field) {
-        @let list = doc[field];
-        <div class="paths">
-          <h3 [id]="'h-' + field">{{ field === 'exempt_paths' ? 'Never claimed automatically (exempt)' : 'Shared by default' }}</h3>
-          <ul class="patterns" [attr.aria-labelledby]="'h-' + field">
-            @for (pattern of list; track pattern) {
-              <li>
-                <code>{{ pattern }}</code>
-                @if (editable()) {
-                  <button type="button" class="iconbtn remove" [attr.aria-label]="'Remove ' + pattern" (click)="removePattern(field, pattern)"><bt-icon name="x" [size]="14" /></button>
-                }
-              </li>
-            } @empty {
-              <li class="muted">none</li>
-            }
-          </ul>
-          @if (editable()) {
-            <div class="add">
-              <label class="vh" [for]="'add-' + field">Add a path or pattern to {{ field === 'exempt_paths' ? 'the exempt paths' : 'the shared paths' }}</label>
-              <input
-                type="text"
-                [id]="'add-' + field"
-                placeholder="**/dist/**"
-                autocomplete="off"
-                spellcheck="false"
-                [value]="patternDrafts()[field]"
-                [attr.aria-invalid]="!!patternErrors()[field]"
-                [attr.aria-describedby]="patternErrors()[field] ? 'perr-' + field : null"
-                (input)="draft(field, $any($event.target).value)"
-                (blur)="checkDraft(field)"
-                (keydown.enter)="$event.preventDefault(); addPattern(field)"
-              />
-              <button type="button" class="btn" (click)="addPattern(field)"><bt-icon name="check" /> Add</button>
-            </div>
-            @if (patternErrors()[field]; as error) {
-              <span class="error" [id]="'perr-' + field" role="alert"><bt-icon name="circle-x" /> {{ error }}</span>
-            }
+        <label class="field" [for]="'pat-' + field">
+          {{ names[field] }}
+          <input
+            type="text"
+            class="key-input"
+            [id]="'pat-' + field"
+            autocomplete="off"
+            spellcheck="false"
+            [value]="patternDrafts()[field] ?? doc[field].join(', ')"
+            [attr.aria-invalid]="!!patternErrors()[field]"
+            [attr.aria-describedby]="(patternErrors()[field] ? 'perr-' : 'phint-') + field"
+            (input)="draft(field, $any($event.target).value)"
+            (blur)="commitPatterns(field)"
+            (keydown.enter)="$event.preventDefault(); commitPatterns(field)"
+          />
+          @if (patternErrors()[field]; as error) {
+            <span class="error" [id]="'perr-' + field" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</span>
+          } @else {
+            <span class="hint" [id]="'phint-' + field">{{ field === 'exempt_paths' ? 'Lockfiles and generated files; a broader claim never covers them. Separate patterns with commas.' : 'Files everyone touches get a shared claim. Separate patterns with commas.' }}</span>
           }
-          <ng-container *ngTemplateOutlet="origin; context: {$implicit: field}" />
-        </div>
+        </label>
       }
+      <label class="check"><input type="checkbox" [checked]="doc.path_case === 'insensitive'" (change)="set('path_case', $any($event.target).checked ? 'insensitive' : 'sensitive')" />Letter case does not matter in paths, so Windows and Linux sessions see the same file</label>
+      @if (doc.path_case === 'sensitive') {
+        <p class="why">Sessions on case-insensitive file systems may then miss a conflict.</p>
+      }
+      <ng-container *ngTemplateOutlet="origin; context: {$implicit: ['exempt_paths', 'shared_paths', 'path_case']}" />
     </fieldset>
 
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>When baton is unreachable</legend>
-      <div class="options" role="radiogroup" aria-label="When baton is unreachable">
-        <label class="opt"><input type="radio" name="fail" value="open" [checked]="doc.fail === 'open'" (change)="set('fail', 'open')" /> <span>Keep working and warn (fail open)</span></label>
-        <label class="opt"><input type="radio" name="fail" value="closed" [checked]="doc.fail === 'closed'" (change)="set('fail', 'closed')" /> <span>Pause edits that need a claim (fail closed)</span></label>
+    <fieldset [disabled]="!editable()">
+      <legend>When baton cannot be reached</legend>
+      <div class="choice">
+        <label class="opt">
+          <input type="radio" name="fail" value="open" [checked]="doc.fail === 'open'" (change)="set('fail', 'open')" />
+          <span>Keep working and warn</span>
+          <span class="explain">Hooks let work through, warn once, and tell baton when it is back</span>
+        </label>
+        <label class="opt">
+          <input type="radio" name="fail" value="closed" [checked]="doc.fail === 'closed'" (change)="set('fail', 'closed')" />
+          <span>Pause edits that need a claim</span>
+          <span class="explain">Reading, and parts nobody claims, still work</span>
+        </label>
       </div>
-      <ng-container *ngTemplateOutlet="origin; context: {$implicit: 'fail'}" />
+      <ng-container *ngTemplateOutlet="origin; context: {$implicit: ['fail']}" />
     </fieldset>
-
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>Approvals</legend>
-      <p class="explain">Who may approve results. Nobody approves work done on their own behalf.</p>
-      <div class="options" role="radiogroup" aria-label="Who may approve results">
-        <label class="opt"><input type="radio" name="approvers" value="maintainers" [checked]="doc.approvals.plan_approvers === 'maintainers'" (change)="setApprovers('maintainers')" /> <span>Maintainers of {{ projectName() }} and organization admins</span></label>
-        <label class="opt"><input type="radio" name="approvers" value="contributors" [checked]="doc.approvals.plan_approvers === 'contributors'" (change)="setApprovers('contributors')" /> <span>Any contributor of {{ projectName() }}</span></label>
-      </div>
-      <label class="check"><input type="checkbox" [checked]="doc.approvals.agent_approvals_for.length > 0" (change)="setAgentApprovals($any($event.target).checked)" /> <span>Agents may approve for a person who may approve (off by default)</span></label>
-      <p class="explain">One-member organizations may approve their own agents’ work, labeled self-approved. @if (oneMember(); as line) { {{ line }} }</p>
-      <ng-container *ngTemplateOutlet="origin; context: {$implicit: 'approvals'}" />
-    </fieldset>
-
-    <fieldset class="fieldset" [disabled]="!editable()">
-      <legend>Path case</legend>
-      <div class="options" role="radiogroup" aria-label="Path case">
-        <label class="opt"><input type="radio" name="case" value="insensitive" [checked]="doc.path_case === 'insensitive'" (change)="set('path_case', 'insensitive')" /> <span>Letter case does not matter: <code>src/API/Users.py</code> and <code>src/api/users.py</code> are one path.</span></label>
-        <label class="opt"><input type="radio" name="case" value="sensitive" [checked]="doc.path_case === 'sensitive'" (change)="set('path_case', 'sensitive')" /> <span>Letter case matters (repositories that keep paths differing only in case). Sessions on case-insensitive file systems may then miss a conflict.</span></label>
-      </div>
-      <ng-container *ngTemplateOutlet="origin; context: {$implicit: 'path_case'}" />
-    </fieldset>
-
-    @if (editable()) {
-      <div class="form-end">
-        <p class="note">{{ summary() ?? 'No unsaved changes.' }}</p>
-        <div class="actions">
-          <button type="button" class="btn" [disabled]="!changes().length" (click)="discard()">Discard changes</button>
-          <button type="submit" class="btn primary" [disabled]="!changes().length || invalid()">{{ changes().length ? reviewLabel() : 'Review changes' }}</button>
-        </div>
-      </div>
-    }
   </form>
+
+  @if (editable() && summary(); as summary) {
+    <div class="savebar" role="region" aria-label="Unsaved changes">
+      <span class="grow" role="status">{{ summary }}</span>
+      <button type="button" class="btn" (click)="discard()">Discard</button>
+      <button type="button" class="btn primary" [disabled]="invalid()" (click)="openReview()">{{ reviewLabel() }}</button>
+    </div>
+  }
 }
 
-<ng-template #origin let-field>
-  <div class="origin-row">
-    @if (unsaved(field); as unsavedText) {
-      <span class="unsaved"><bt-icon name="triangle-alert" [size]="14" /> {{ unsavedText }}</span>
+<ng-template #origin let-fields>
+  @for (field of changedOf(fields); track field) {
+    <p class="warn-text unsaved"><bt-icon name="triangle-alert" class="inherit" />{{ unsaved(field) }}</p>
+  }
+  <p class="why origin">
+    @if (overriddenOf(fields).length) {
+      Set for {{ projectName() }}
+      @if (editable() && defaults()) {
+        <button type="button" class="btn quiet" (click)="resetFields(fields)">Reset to the default<span class="vh"> for {{ nameOf(fields[0]) }}</span></button>
+      }
+    } @else {
+      The organization’s default
     }
-    <span class="origin" [class.over]="isOverridden(field)">{{ isOverridden(field) ? 'Set for ' + projectName() : 'Organization default' }}</span>
-    @if (isOverridden(field) && editable() && defaults()) {
-      <button type="button" class="link-btn" (click)="resetField(field)">Reset to the default<span class="vh"> for {{ nameOf(field) }}</span></button>
-    }
-  </div>
+  </p>
 </ng-template>
 
 <bt-reason-dialog
   #reviewDialog
   [heading]="'Save the policy of ' + projectName() + '?'"
   [lead]="reachLine()"
-  reasonLabel="Reason (kept in the project journal)"
+  [reasonLabel]="'Why, kept with version ' + nextVersion()"
   [reasonMax]="2000"
   shortMessage="Write at least 10 characters, so the journal says why."
   safeLabel="Keep editing"
-  actionLabel="Save policy"
+  actionLabel="Save the policy"
   busyLabel="Saving…"
   tone="primary"
   [busy]="saving()"
@@ -226,9 +235,9 @@
 >
   <ul class="consequences">
     @for (line of reviewLines(); track $index) {
-      <li><b>{{ line.change }}.</b> {{ line.meaning }}</li>
+      <li>{{ line }}</li>
     }
-    <li>New claims at once; existing claims at their next renewal.</li>
+    <li>It applies to new claims at once and to existing ones at their next renewal; nothing is cut short.</li>
     @for (line of notChanged(); track $index) {
       <li>{{ line }}</li>
     }
@@ -249,31 +258,33 @@
 <bt-sheet [open]="historyOpen()" (closed)="historyOpen.set(false)">
   <span sheet-title>Policy versions of {{ projectName() }}</span>
   @if (shownVersion(); as version) {
-    <button type="button" class="btn small quiet back" (click)="shownVersion.set(null)"><bt-icon name="arrow-left" /> All versions</button>
-    <h3 class="version-title">Version {{ version.version }}</h3>
-    <dl class="facts">
-      @for (field of fieldsOf(); track field) {
-        <dt>{{ names[field] }}</dt>
-        <dd>{{ versionWords(field, version) }}</dd>
-      }
-    </dl>
+    <section aria-labelledby="pv-t">
+      <button type="button" class="btn quiet back" (click)="shownVersion.set(null)"><bt-icon name="arrow-left" />All versions</button>
+      <h3 id="pv-t">Version {{ version.version }}</h3>
+      <dl class="facts">
+        @for (field of fieldsOf(); track field) {
+          <dt>{{ names[field] }}</dt>
+          <dd>{{ versionWords(field, version) }}</dd>
+        }
+      </dl>
+    </section>
   } @else if (versions(); as versions) {
     @if (versions.length) {
       <ol class="versions">
         @for (version of versions; track version.version) {
           <li>
-            <p><b>Version {{ version.version }}</b> · {{ version.created_by?.member?.display_name ?? 'baton' }}, <bt-time [at]="version.created_at" /></p>
+            <p class="byline"><b>Version {{ version.version }}</b><span>{{ version.created_by?.member?.display_name ?? 'baton' }}, <bt-time [at]="version.created_at" /></span></p>
             @if (version.reason; as reason) {
-              <bt-authored-text [text]="reason" caption="Reason" />
+              <bt-authored-text [text]="reason" caption="Why" />
             }
-            <button type="button" class="btn small" (click)="shownVersion.set(version)">Show version {{ version.version }}</button>
+            <button type="button" class="btn quiet" (click)="shownVersion.set(version)">Show version {{ version.version }}</button>
           </li>
         }
       </ol>
     } @else {
-      <p class="muted">Only the organization default applies: no version was saved for {{ projectName() }}.</p>
+      <p class="muted">Only the organization’s default applies: no version was saved for {{ projectName() }}.</p>
     }
   } @else {
-    <p class="muted">Loading the versions…</p>
+    <p class="muted" role="status">Loading the versions…</p>
   }
 </bt-sheet>

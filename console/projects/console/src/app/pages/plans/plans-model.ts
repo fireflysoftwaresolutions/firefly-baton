@@ -19,18 +19,29 @@ export function approvalLine(plan: Pick<Plan, 'kind' | 'state' | 'version' | 'ap
   return 'A draft: no version is approved yet.';
 }
 
-/** The plans page answer: "4 plans in Payments: 1 approved, 1 draft, 1 superseded and 1 doc." */
-export function plansAnswer(plans: readonly Plan[], project: string, filtered: boolean): string {
-  if (!plans.length) return filtered ? 'No plans match these filters.' : `No plans in ${project} yet.`;
-  const tally = new Map<string, number>();
-  for (const plan of plans) {
-    const state = planChipState(plan);
-    tally.set(state, (tally.get(state) ?? 0) + 1);
-  }
-  const words: Record<string, [string, string]> = {approved: ['approved', 'approved'], draft: ['draft', 'drafts'], superseded: ['superseded', 'superseded'], doc: ['doc', 'docs']};
-  const parts = ['approved', 'draft', 'superseded', 'doc'].filter((state) => tally.has(state)).map((state) => count(tally.get(state)!, words[state][0], words[state][1]));
-  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
-  return `${count(plans.length, 'plan')} in ${project}${filtered ? ' match' : ''}: ${list}.`;
+/** How much of a plan's work has someone on it. */
+export interface Coverage {
+  readonly units: number;
+  readonly nobody: number;
+}
+
+/** "3 plans in EU fee launch; 1 has work with nobody on it", or the plan that is a draft again after an approval. */
+export function plansContext(plans: readonly Plan[], project: string, coverage: ReadonlyMap<string, Coverage>): string {
+  if (!plans.length) return `${project} has no plans yet`;
+  const base = `${count(plans.length, 'plan')} in ${project}`;
+  const uncovered = plans.filter((plan) => (coverage.get(plan.id)?.nobody ?? 0) > 0).length;
+  if (uncovered) return `${base}; ${uncovered} ${uncovered === 1 ? 'has' : 'have'} work with nobody on it`;
+  const again = plans.find((plan) => plan.state === 'draft' && !!plan.approved_version && plan.approved_version < plan.version);
+  return again ? `${base}; ${again.title} is a draft again` : base;
+}
+
+/** The Who does what cell of a plan: "3 of 15 with nobody" in warning ink, "Everyone has their part", or why not. */
+export function coverageWords(plan: Pick<Plan, 'kind' | 'state' | 'superseded_by'>, coverage: Coverage | undefined, successorTitle: string | null): {text: string; warn: boolean} {
+  if (plan.kind === 'doc' || plan.kind === 'adr' || !plan.state) return {text: 'A document holds no work', warn: false};
+  if (plan.state === 'superseded') return {text: `Moved to ${successorTitle ?? plan.superseded_by ?? 'a newer plan'}`, warn: false};
+  if (!coverage) return {text: 'Not counted yet', warn: false};
+  if (coverage.nobody) return {text: `${coverage.nobody} of ${coverage.units} with nobody`, warn: true};
+  return {text: coverage.units ? 'Everyone has their part' : 'No work in it yet', warn: false};
 }
 
 export interface OutlineEntry {

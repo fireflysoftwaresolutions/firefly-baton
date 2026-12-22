@@ -1,237 +1,261 @@
-<bt-page-head heading="Devices and connectors" [answer]="answer()" [busy]="!devices() && !failure()" [live]="false">
+<header bt-page-header heading="Devices and connectors" [context]="context()" [busy]="!devices() && !failure()">
   @if (session.isAdmin()) {
     <div class="seg" role="group" aria-label="Whose devices">
       <button type="button" [attr.aria-pressed]="!everyone()" (click)="setView(false)">Yours</button>
       <button type="button" [attr.aria-pressed]="everyone()" (click)="setView(true)">Everyone’s</button>
     </div>
   }
-</bt-page-head>
+  @if (devices() && !everyone() && connectorsOn() && (!connector() || tokenState() === 'expired')) {
+    <button type="button" class="btn primary" (click)="openConnect()"><bt-icon name="plug" />Connect Claude</button>
+  }
+</header>
 
 @if (failure() && !devices()) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load your devices.">
+  <bt-banner tone="danger" live="alert" heading="baton could not load your devices">
     Your devices keep working.
-    <button actions type="button" class="btn" (click)="load()">Retry now</button>
+    <button actions type="button" class="btn" (click)="load()">Retry</button>
   </bt-banner>
 } @else if (!devices()) {
-  <section class="panel" aria-label="Loading your devices" aria-busy="true">
-    @for (row of [1, 2]; track row) {
-      <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w60"></span></div>
-    }
-  </section>
-} @else if (everyone()) {
-  <section class="panel">
-    <table class="table responsive">
-      <caption class="vh">Devices and connectors of {{ orgName() }}</caption>
-      <thead>
-        <tr><th scope="col">Device</th><th scope="col">Member</th><th scope="col">Kind</th><th scope="col">Live sessions</th><th scope="col"><span class="vh">Actions</span></th></tr>
-      </thead>
-      <tbody>
-        @for (device of devices()!; track device.id) {
-          @if (device.status === 'active') {
-            <tr>
-              <td data-label="Device"><span class="name-cell"><bt-icon [name]="icon(device)" /> <b>{{ device.name }}</b></span><div class="under">{{ platform(device) }}</div></td>
-              <td data-label="Member"><bdi>{{ device.member?.display_name ?? 'nobody' }}</bdi></td>
-              <td data-label="Kind">{{ device.kind === 'connector' ? 'Connector' : device.kind === 'cloud' ? 'Cloud' : 'Local' }}</td>
-              <td data-label="Live sessions">{{ liveOn(device).length ? count(liveOn(device).length, 'session') : 'none' }}</td>
-              <td data-wide>
-                <div class="row-actions">
-                  <button type="button" class="btn small" (click)="manage(device)">Manage<span class="vh"> {{ device.name }}</span></button>
-                  <button type="button" class="btn small" (click)="openRevoke(device)">Revoke…<span class="vh"> {{ device.name }}</span></button>
-                </div>
-              </td>
-            </tr>
-          }
-        }
-      </tbody>
-    </table>
+  <section class="card list devices-list" btSkeleton>
+    <div class="row-head"><span>Device</span><span>Kind</span><span>Agents on it</span><span>Now</span><span></span></div>
+    <div class="row-list lined">
+      @for (row of [1, 2]; track row) {
+        <div class="row-item"><span class="cell"><span class="trunc">a-machine</span></span><span class="cell"><span class="trunc">macOS 15</span></span><span class="cell"><span class="trunc">Claude Code</span></span><span class="cell"><span class="trunc">1 live session</span></span><span class="cell end"></span></div>
+      }
+    </div>
   </section>
 } @else {
-  @if (connector(); as connector) {
-    @if (connector.token.kind === 'token' && connector.token.state === 'soon') {
-      <bt-banner tone="warning" heading="Your connector token ends soon.">
-        Your connector token ends on {{ time(connector.token.ends.toISOString()) }}. Make a new one and paste it into Claude’s connector settings before then. The old one keeps working until then.
-        <button actions type="button" class="btn" (click)="openTokenForm()">Make a new token</button>
-      </bt-banner>
-    } @else if (connector.token.kind === 'token' && connector.token.state === 'expired') {
-      <bt-banner tone="danger" heading="Your baton connector token ended.">
-        It ended on {{ time(connector.token.ends.toISOString()) }}. Claude no longer reaches baton for you. Make a new token and paste it into Claude’s connector settings.
-        <button actions type="button" class="btn primary" (click)="openTokenForm()">Make a new token</button>
-      </bt-banner>
+  @if (!everyone()) {
+    @if (connector(); as connector) {
+      @if (connector.token.kind === 'token' && connector.token.state === 'soon') {
+        <bt-banner tone="warning" [heading]="'Your connector token ends on ' + day(connector.token.ends) + ', ' + relative(connector.token.ends)">
+          Make a new one and paste it into Claude’s connector settings before then; the old one works until {{ day(connector.token.ends) }}.
+          <button actions type="button" class="btn" (click)="openConnect(true)">Make a new token</button>
+        </bt-banner>
+      } @else if (connector.token.kind === 'token' && connector.token.state === 'expired') {
+        <bt-banner tone="danger" icon="key-round" [heading]="'Your connector token ended on ' + day(connector.token.ends)">
+          Claude no longer reaches baton for you. Make a new token and paste it into Claude’s connector settings.
+        </bt-banner>
+      }
     }
   }
-
   @if (!connectorsOn()) {
     @if (session.isAdmin()) {
-      <bt-banner tone="info" heading="Claude connectors are off for {{ orgName() }}.">
-        You are an {{ orgName() }} admin. The console does not switch surfaces in v1: from a terminal, get admin rights for an hour, then turn them on. Your devices keep working meanwhile.
+      <bt-banner tone="info" [heading]="'Claude connectors are off for ' + orgName()">
+        You are an admin. Turn them on from a terminal with admin rights, then say why. Your machines keep working.
         <div class="commands">
           <bt-command command="baton login --admin" />
-          <bt-command command="baton org surface claude-connectors on" />
+          <bt-command command='baton org surface claude-connectors on --reason "Lea and Ana work from Claude"' />
         </div>
       </bt-banner>
     } @else {
-      <bt-banner tone="info">Claude connectors are off for {{ orgName() }}. Ask {{ adminNames() }} to turn on Claude connectors. Your devices keep working.</bt-banner>
+      <bt-banner tone="info" [heading]="'Claude connectors are off for ' + orgName()">Ask {{ adminNames() }} to turn them on. Your machines keep working.</bt-banner>
     }
-  } @else if (secret(); as secret) {
-    <section class="panel connect secret" aria-labelledby="secret-title">
-      <h2 id="secret-title"><bt-icon name="triangle-alert" /> Copy it now. baton shows it once.</h2>
-      <div class="token-box">
-        <code>{{ secret.token }}</code>
-        <button type="button" class="btn" (click)="copySecret()"><bt-icon name="copy" /> Copy</button>
-      </div>
-      <p>{{ pasteSteps() }}</p>
-      <p class="muted">{{ secretEnds() }}</p>
-      <div class="actions"><button type="button" class="btn primary" (click)="doneWithSecret()">I copied it</button></div>
-    </section>
-  } @else if (!connector() || tokenForm()) {
-    <section class="panel connect" aria-labelledby="connect-title">
-      <h2 id="connect-title"><bt-icon name="plug" /> Connect Claude</h2>
-      @if (tokenForm()) {
-        <form class="token-form" (submit)="$event.preventDefault(); makeToken()" aria-labelledby="token-title">
-          <h3 id="token-title">Make a connector token</h3>
-          <label class="field" for="token-name">Connector name
-            <input id="token-name" type="text" maxlength="60" [value]="tokenName()" (input)="tokenName.set($any($event.target).value)" aria-describedby="token-name-hint" />
-            <span class="hint" id="token-name-hint">It shows in this list, next to its sessions.</span>
-          </label>
-          <fieldset class="scopes">
-            <legend>What Claude may do for you</legend>
-            @for (one of scopeList; track one.scope) {
-              <label class="check"><input type="checkbox" [checked]="tokenScopes().has(one.scope)" (change)="toggleScope(one.scope, $any($event.target).checked)" /> <span>{{ scopeWords[one.scope] }}</span></label>
-            }
-          </fieldset>
-          <p class="hint">A connector token never gets admin rights, imports or journal exports. It works only while Claude connectors are on for {{ orgName() }}.</p>
-          @if (tokenError(); as error) {
-            <p class="error-line" role="alert">{{ error }}</p>
-          }
-          <div class="actions">
-            <button type="button" class="btn" (click)="tokenForm.set(false)">Cancel</button>
-            <button type="submit" class="btn primary" [disabled]="busy() === 'token'">{{ busy() === 'token' ? 'Making the token…' : 'Make token' }}</button>
-          </div>
-        </form>
-      } @else {
-        <p>See the board and claim work from your Claude chats.</p>
-        <ol class="steps">
-          <li>In claude.ai or Claude Desktop, open Customize, then Connectors, then Add custom connector.</li>
-          <li>Name it baton and paste this URL: <bt-command [command]="mcpUrl()" /></li>
-          <li>Select Connect and sign in with your {{ orgName() }} account.</li>
-          <li>In a chat, ask Claude “what is on the baton board?”</li>
-        </ol>
-        <p class="muted">Once added, it works in Claude on the web, the desktop app and your phone. Every Claude plan can add it; the Free plan allows one custom connector. ChatGPT works where your account allows custom MCP servers.</p>
-        <details class="receives">
-          <summary><bt-icon name="info" /> What Claude receives</summary>
-          <p>Claude sends what baton shows it (names, paths, reasons, handoff notes, plans and comments) to Anthropic under your Claude account’s terms. Never file contents.</p>
-        </details>
-        <div class="fallback">
-          <h3>If signing in through Claude fails</h3>
-          <p>Connect with a baton token instead. It lasts 30 days, and you paste it into Claude once.</p>
-          <button type="button" class="btn" (click)="openTokenForm()"><bt-icon name="key-round" /> Use a token instead</button>
-        </div>
-      }
-    </section>
   }
 
-  @if (own().length) {
-    <ul class="panel devices" aria-label="Your devices and connectors">
-      @for (device of own(); track device.id) {
-        <li class="device">
-          <bt-icon [name]="icon(device)" [size]="20" />
-          <div class="what">
-            <span class="device-name">{{ device.name }}</span>
-            <span class="muted">{{ platform(device) }}</span>
-          </div>
-          <div class="line">
-            @if (device.kind === 'connector' && connector()?.device?.id === device.id) {
-              {{ connectorText() }}
-              @if (tokenState(); as state) {
-                <span class="token-chip" [attr.data-state]="state">{{ state === 'expired' ? 'Token expired' : 'Token ends soon' }}</span>
-              }
-              @if (!liveOn(device).length) {
-                <span class="muted"> · No chat has called baton yet: ask Claude “what is on the baton board?”</span>
+  @if (everyone()) {
+    <section class="card list devices-list" [attr.aria-label]="'Devices in ' + orgName()">
+      <div class="row-head" aria-hidden="true"><span>Device</span><span>Whose</span><span>Agents on it</span><span>Now</span><span></span></div>
+      <div class="row-list lined" btRows>
+        @for (device of active(); track device.id) {
+          <div class="row-item" [class.is-selected]="sheetDevice()?.id === device.id">
+            <span class="cell"><bt-icon [name]="icon(device)" /><button class="row-link" type="button" (click)="manage(device)">{{ device.name }}<span class="vh">, {{ device.member?.display_name ?? 'nobody' }}’s</span></button></span>
+            <span class="cell" data-label="Whose">
+              @if (device.member; as member) {
+                <bt-avatar size="sm" [name]="member.display_name" /><span class="trunc"><bdi>{{ member.display_name }}</bdi>{{ member.id === readerId() ? ' (you)' : '' }}</span>
               } @else {
-                · {{ count(liveOn(device).length, 'live session') }}
+                <span class="trunc quiet-text">Nobody</span>
               }
-            } @else {
-              {{ line(device) }}
-            }
+            </span>
+            <span class="cell" data-label="Agents" [class.quiet]="!agentsOf(device).length"><span class="trunc">{{ agentsOf(device).length ? agentsOf(device).join(', ') : 'No agents' }}</span></span>
+            <span class="cell" data-label="Now" [class.quiet]="!now(device).state" [class.warn-text]="now(device).warn">
+              @if (now(device).state; as state) {
+                <bt-session-mark [state]="state" />
+              }
+              <span class="trunc">{{ now(device).text }}</span>
+            </span>
+            <span class="cell end">
+              @if (device.member?.id !== readerId()) {
+                <button type="button" class="btn quiet reveal" (click)="openRevoke(device)">Revoke…<span class="vh"> {{ device.name }}</span></button>
+              }
+            </span>
           </div>
-          <button type="button" class="btn small" (click)="manage(device)">Manage<span class="vh"> {{ device.name }}</span></button>
-        </li>
-      }
-    </ul>
+        } @empty {
+          <div class="row-item"><span class="cell quiet"><span class="trunc">No device or connector in {{ orgName() }} yet</span></span></div>
+        }
+      </div>
+    </section>
+  } @else if (own().length) {
+    <section class="card list devices-list" aria-label="Your devices">
+      <div class="row-head" aria-hidden="true"><span>Device</span><span>Kind</span><span>Agents on it</span><span>Now</span><span></span></div>
+      <div class="row-list lined" btRows>
+        @for (device of own(); track device.id) {
+          <div class="row-item" [class.is-selected]="sheetDevice()?.id === device.id">
+            <span class="cell"><bt-icon [name]="icon(device)" /><button class="row-link" type="button" (click)="manage(device)">{{ device.name }}</button></span>
+            <span class="cell quiet" data-label="Kind">
+              @if (device.kind === 'connector' && tokenState(); as state) {
+                <span class="chip warn"><bt-icon name="triangle-alert" [size]="14" class="inherit" /><span>{{ state === 'expired' ? 'Token ended ' : 'Token ends ' }}{{ connectorEnds() ? day(connectorEnds()!) : '' }}</span></span>
+              } @else {
+                <span class="trunc">{{ kind(device) }}</span>
+              }
+            </span>
+            <span class="cell" data-label="Agents" [class.quiet]="!agentsOf(device).length">
+              @if (agentsOf(device).length) {
+                <bt-agent-mark [person]="device.member?.display_name ?? readerName()" [agent]="agentsOf(device)[0]" />
+                <span class="trunc">{{ agentsOf(device).join(', ') }}{{ device.kind === 'connector' && device.connector_host ? ', ' + device.connector_host : '' }}</span>
+              } @else {
+                <span class="trunc">No agents</span>
+              }
+            </span>
+            <span class="cell" data-label="Now" [class.quiet]="!now(device).state" [class.warn-text]="now(device).warn">
+              @if (now(device).state; as state) {
+                <bt-session-mark [state]="state" />
+              }
+              <span class="trunc">{{ now(device).text }}</span>
+            </span>
+            <span class="cell end"></span>
+          </div>
+        }
+      </div>
+    </section>
   } @else {
-    <section class="panel">
-      <bt-empty heading="Sign in this machine">
-        <p>Sign in this machine from a terminal with baton login, or connect Claude above.</p>
-        <bt-command command="baton login" />
-      </bt-empty>
+    <section class="empty" aria-labelledby="none-t">
+      <h2 id="none-t">Work with your team from Claude</h2>
+      <p>Connect Claude so your chats and Cowork see the board and take your part of the work. Nothing to install.</p>
+      <div class="page-actions"><button type="button" class="btn" (click)="openConnect()">See the steps</button></div>
+      <p class="muted">For coding agents on a computer, sign in from its terminal with <span class="key">baton login</span>.</p>
     </section>
   }
 }
 
+<bt-sheet [open]="connectOpen()" (closed)="closeConnect()">
+  <span sheet-mark class="kind-tile" aria-hidden="true"><bt-icon name="plug" /></span>
+  <span sheet-title>Connect Claude</span>
+  <p sheet-context class="context">See the board and claim work from your chats and Cowork</p>
+  @if (secret(); as secret) {
+    <div class="secret" role="region" aria-labelledby="secret-t">
+      <b id="secret-t">Copy it now: baton shows it once</b>
+      <div class="cmd"><code>{{ secret.token }}</code><button type="button" class="btn quiet" aria-label="Copy Bearer and the token" (click)="copySecret()"><bt-icon name="copy" /><span>Copy</span></button></div>
+      <span>Copy puts Bearer and the token on your clipboard, ready for the header value.</span>
+    </div>
+    <section aria-labelledby="then-t">
+      <h3 id="then-t">Then, in Claude</h3>
+      <ol class="steps-ol">
+        <li>Add a custom connector named baton with <code>{{ mcpUrl() }}</code>.</li>
+        <li>Add a request header named Authorization, with what you copied as its value.</li>
+        <li>Save, and ask “what is on the baton board?”</li>
+      </ol>
+      <p class="meta">{{ secretEnds() }}</p>
+    </section>
+  } @else if (tokenForm()) {
+    <form class="form-sm" aria-labelledby="tf-t" (submit)="$event.preventDefault(); makeToken()">
+      <h3 id="tf-t">Make a connector token</h3>
+      <label class="field" for="token-name">Its name
+        <input id="token-name" type="text" maxlength="80" [value]="tokenName()" (input)="tokenName.set($any($event.target).value)" aria-describedby="token-name-hint" />
+        <span class="hint" id="token-name-hint">It shows in your devices, next to its sessions</span>
+      </label>
+      <fieldset class="choice">
+        <legend>What Claude may do for you</legend>
+        @for (one of scopeList; track one.scope) {
+          <label class="check"><input type="checkbox" [checked]="tokenScopes().has(one.scope)" (change)="toggleScope(one.scope, $any($event.target).checked)" />{{ scopeWords[one.scope] }}</label>
+        }
+      </fieldset>
+      <p class="meta">A connector token never gets admin rights, and works only while Claude connectors are on for {{ orgName() }}.</p>
+      @if (tokenError(); as error) {
+        <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
+      }
+      <div class="actions">
+        <button type="button" class="btn quiet" (click)="tokenForm.set(false)">Cancel</button>
+        <button type="submit" class="btn" [disabled]="busy() === 'token'" [attr.aria-busy]="busy() === 'token' ? 'true' : null">{{ busy() === 'token' ? 'Making the token…' : 'Make the token' }}</button>
+      </div>
+    </form>
+  } @else {
+    <section aria-labelledby="in-claude-t">
+      <h3 id="in-claude-t">In Claude</h3>
+      <ol class="steps-ol">
+        <li>Open <b>Customize</b>, then <b>Connectors</b>, then <b>Add custom connector</b>.</li>
+        <li>Name it baton and paste this address:<bt-command [command]="mcpUrl()" /></li>
+        <li>Select <b>Connect</b> and sign in with your {{ orgName() }} account.</li>
+        <li>In a chat, ask “what is on the baton board?”</li>
+      </ol>
+      <p class="meta">It works in claude.ai, the desktop app, Cowork and on your phone. On Claude’s Free plan you can add one custom connector.</p>
+    </section>
+    <div class="banner info note" role="note"><bt-icon name="info" [size]="20" /><div class="grow"><b>What Claude receives</b><span>What baton shows it: names, the parts people claim, reasons, handoff notes, plans and comments, under your Claude account’s terms. Never the contents of your documents.</span></div></div>
+    <section aria-labelledby="fails-t">
+      <h3 id="fails-t">If signing in through Claude fails</h3>
+      <p>Connect with a baton token instead. It lasts 30 days; you paste it into Claude once.</p>
+      <div class="then"><button type="button" class="btn" (click)="openTokenForm()"><bt-icon name="key-round" />Use a token instead</button></div>
+    </section>
+  }
+  @if (secret()) {
+    <div sheet-actions><button type="button" class="btn" (click)="doneWithSecret()">I copied it</button></div>
+  }
+</bt-sheet>
+
 <bt-sheet [open]="!!sheetDevice()" (closed)="closeSheet()">
+  @if (sheetDevice(); as device) {
+    <span sheet-mark class="kind-tile" aria-hidden="true"><bt-icon [name]="icon(device)" /></span>
+  }
   <span sheet-title>{{ sheetDevice()?.name ?? 'Device' }}</span>
   @if (sheetDevice(); as device) {
+    <p sheet-context class="context">{{ sheetContext(device) }}</p>
+  }
+  @if (sheetDevice(); as device) {
     @if (renaming()) {
-      <form class="rename" (submit)="$event.preventDefault(); rename(device)">
+      <form class="form-sm" (submit)="$event.preventDefault(); rename(device)" aria-label="Rename the device">
         <label class="field" for="rename-field">New name
           <input id="rename-field" type="text" maxlength="120" [value]="newName()" (input)="newName.set($any($event.target).value)" />
         </label>
         @if (renameError(); as error) {
-          <p class="error-line" role="alert">{{ error }}</p>
+          <p class="error-line" role="alert"><bt-icon name="circle-x" class="inherit" />{{ error }}</p>
         }
         <div class="actions">
-          <button type="button" class="btn" (click)="renaming.set(false)">Cancel</button>
-          <button type="submit" class="btn primary" [disabled]="busy() === 'rename'">Rename</button>
+          <button type="button" class="btn quiet" (click)="renaming.set(false)">Cancel</button>
+          <button type="submit" class="btn" [disabled]="busy() === 'rename'">Rename</button>
         </div>
       </form>
     }
-    <dl class="facts">
-      <dt>Kind</dt>
-      <dd>{{ device.kind === 'connector' ? 'Connector' : device.kind === 'cloud' ? 'Cloud environment' : 'Local device' }}</dd>
-      <dt>Platform</dt>
-      <dd>{{ platform(device) }}</dd>
-      @if (device.member; as member) {
-        <dt>Member</dt>
-        <dd><bdi>{{ member.display_name }}</bdi></dd>
-      }
-      @if (device.created_at; as created) {
-        <dt>Signed in</dt>
-        <dd><bt-time [at]="created" [relative]="true" /></dd>
-      }
-    </dl>
-    <section aria-labelledby="tokens-title">
-      <h3 id="tokens-title">Tokens ({{ sheetTokens().length }})</h3>
-      @if (sheetTokens().length) {
-        <ul class="tokens">
-          @for (token of sheetTokens(); track token.id) {
-            <li>
-              <p><b>{{ token.kind === 'connector' ? 'Connector token' : token.kind === 'device' ? 'Device token' : token.kind === 'session' ? 'Session token' : 'Token' }}</b></p>
-              <p class="muted">{{ token.scopes.map(scopeLabel).join('; ') }}</p>
-              <p class="muted">issued <bt-time [at]="token.created_at" /> · ends <bt-time [at]="token.expires_at" /> · {{ token.last_used_at ? 'last used ' + time(token.last_used_at) : 'never used' }}</p>
-              <button type="button" class="btn small" (click)="openRevokeToken(token, device)">Revoke a token…<span class="vh"> {{ token.kind }} {{ time(token.created_at) }}</span></button>
-            </li>
+    <section aria-labelledby="agents-t">
+      <h3 id="agents-t">Its agents</h3>
+      @if (agentSessions(device).length) {
+        <div class="agent-rows">
+          @for (one of agentSessions(device); track one.name) {
+            <div class="agent-row">
+              <bt-agent-mark [person]="device.member?.display_name ?? readerName()" [agent]="one.name" />
+              <div class="t">
+                <p class="strong">{{ one.name }}</p>
+                <p class="meta">
+                  @if (one.live; as live) {
+                    Working now · <a routerLink="/board" [queryParams]="{session: live.id}">Open its session</a>
+                  } @else {
+                    No live session
+                  }
+                </p>
+              </div>
+            </div>
           }
-        </ul>
+        </div>
       } @else {
-        <p class="muted">No token works for it now.</p>
+        <p class="muted">No agent has worked on it yet.</p>
       }
     </section>
-    <section aria-labelledby="sessions-title">
-      <h3 id="sessions-title">Live sessions ({{ liveOn(device).length }})</h3>
-      @if (liveOn(device).length) {
-        <ul class="sessions">
-          @for (one of liveOn(device); track one.id) {
-            <li><a routerLink="/board" [queryParams]="{session: one.id}">{{ sessionWhere(one) }}</a> · {{ one.state }}</li>
+    <section aria-labelledby="tokens-t">
+      <h3 id="tokens-t">Its tokens</h3>
+      @if (sheetTokens().length) {
+        <dl class="facts">
+          @for (token of sheetTokens(); track token.id) {
+            <dt>{{ tokenKind(token) }}</dt>
+            <dd>{{ tokenFact(token) }} <button type="button" class="btn quiet" (click)="openRevokeToken(token, device)">Revoke…<span class="vh"> the {{ tokenKind(token).toLowerCase() }} token</span></button></dd>
           }
-        </ul>
+        </dl>
       } @else {
-        <p class="muted">No session runs on it now.</p>
+        <p class="muted">No token works for it now.</p>
       }
     </section>
   }
   @if (sheetDevice(); as device) {
     <div sheet-actions class="actions">
-      <button type="button" class="btn" (click)="startRename(device)">Rename</button>
+      <button type="button" class="btn quiet" (click)="startRename(device)">Rename</button>
       <button type="button" class="btn" (click)="openRevoke(device)">Revoke this device…</button>
     </div>
   }
@@ -240,9 +264,10 @@
 <bt-reason-dialog
   #revokeDialog
   [heading]="revokeHeading()"
-  [reasonLabel]="revoking()?.own ? 'Reason' : 'Reason (shown to ' + (revoking()?.device?.member?.display_name ?? 'the member') + ' and kept in the organization journal)'"
-  safeLabel="Keep device"
-  [actionLabel]="'Revoke ' + (revoking()?.device?.name ?? 'device')"
+  [reasonLabel]="revoking()?.own ? 'Note for the journal' : 'Why, shown to ' + firstOf(revoking()?.device?.member?.display_name) + ' and kept in the journal'"
+  [reasonMax]="2000"
+  safeLabel="Keep the device"
+  [actionLabel]="'Revoke ' + (revoking()?.device?.name ?? 'the device')"
   busyLabel="Revoking…"
   [busy]="busy() === 'revoke'"
   [error]="dialogError()"
@@ -255,9 +280,16 @@
 >
   @if (revoking()?.device?.kind !== 'connector') {
     <fieldset class="choice">
-      <legend class="vh">Why it is revoked</legend>
-      <label class="check"><input type="radio" name="lost" [checked]="lost()" (change)="lost.set(true)" /> <span>{{ revoking()?.own ? 'I lost it, or it was stolen.' : 'It was lost or stolen.' }} Its replays are refused, and the journal marks it lost.</span></label>
-      <label class="check"><input type="radio" name="lost" [checked]="!lost()" (change)="lost.set(false)" /> <span>{{ revoking()?.own ? 'I no longer use it.' : 'It is no longer used.' }}</span></label>
+      <legend>Why</legend>
+      <label class="opt">
+        <input type="radio" name="lost" [checked]="lost()" (change)="lost.set(true)" />
+        <span>{{ revoking()?.own ? 'I lost it, or it was stolen' : 'It was lost or stolen' }}</span>
+        <span class="explain">Its replays are refused, and the journal marks it lost</span>
+      </label>
+      <label class="opt">
+        <input type="radio" name="lost" [checked]="!lost()" (change)="lost.set(false)" />
+        <span>{{ revoking()?.own ? 'I no longer use it' : 'It is no longer used' }}</span>
+      </label>
     </fieldset>
   }
   <ul class="consequences">
@@ -269,10 +301,11 @@
 
 <bt-reason-dialog
   #tokenDialog
-  [heading]="revokingToken()?.own ? 'Revoke this token of ' + (revokingToken()?.device?.name ?? '') + '?' : 'Revoke ' + possessiveOf(revokingToken()?.device?.member?.display_name) + ' token on ' + (revokingToken()?.device?.name ?? '') + '?'"
-  reasonLabel="Reason"
+  [heading]="'Revoke the ' + (revokingToken() ? tokenKind(revokingToken()!.token).toLowerCase() : '') + ' token of ' + (revokingToken()?.own ? '' : possessiveOf(revokingToken()?.device?.member?.display_name) + ' ') + (revokingToken()?.device?.name ?? '') + '?'"
+  reasonLabel="Note for the journal"
+  [reasonMax]="2000"
   safeLabel="Keep the token"
-  actionLabel="Revoke token"
+  actionLabel="Revoke the token"
   busyLabel="Revoking…"
   [busy]="busy() === 'revoke-token'"
   [error]="dialogError()"
@@ -284,14 +317,13 @@
   (confirmed)="revokeToken($event)"
 >
   <ul class="consequences">
-    <li>It stops working within 5 seconds.</li>
-    <li>The device keeps its other tokens.</li>
+    <li>{{ revokingToken()?.token?.kind === 'device' ? 'It stops working within 5 seconds, and the device must sign in again.' : 'It stops working within 5 seconds; the device keeps its other tokens.' }}</li>
   </ul>
-  <label class="check"><input type="checkbox" [checked]="compromised()" (change)="compromised.set($any($event.target).checked)" /> <span>It may have been copied (compromised)</span></label>
+  <label class="check"><input type="checkbox" [checked]="compromised()" (change)="compromised.set($any($event.target).checked)" />It may have been copied: mark the journal entries made with it since the date below</label>
   @if (compromised()) {
     <label class="field" for="usable-from">Usable since
       <input id="usable-from" type="datetime-local" step="60" [value]="usableFrom()" (input)="usableFrom.set($any($event.target).value)" aria-describedby="usable-hint" />
-      <span class="hint" id="usable-hint">The journal marks what was done with it from then on.</span>
+      <span class="hint" id="usable-hint">The journal marks what was done with it from then on</span>
     </label>
   }
 </bt-reason-dialog>

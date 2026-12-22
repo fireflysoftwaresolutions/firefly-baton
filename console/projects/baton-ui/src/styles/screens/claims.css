@@ -4,6 +4,12 @@
 /* ------------------------------------------------------------ claims map: one card per source, a tree of its parts */
 .sources-map{display:grid;gap:var(--space-6)}
 .card.list.src{padding-bottom:0}
-.card.list.src > .tree{margin-top:var(--space-1);border-top:1px solid var(--line)}
+.card.list.src > .tree,.card.list.src > bt-part-tree{margin-top:var(--space-1);border-top:1px solid var(--line)}
 .card.list.src > .tree > li:first-child > .node{border-top:0}
-
+.card.list.src .kind-tile bt-icon{color:inherit}
+.toolbar .built{font:var(--type-caption);color:var(--muted)}
+.warn-text{color:var(--warning-ink)}
+.nothing{padding:var(--space-2) var(--space-4) var(--space-4);color:var(--muted)}
+.sources-map > .nothing{padding:var(--space-4) 0}
+.slow{margin-top:var(--space-4);color:var(--muted)}
+@media (max-width:759px){.toolbar .built{flex-basis:100%;margin-left:0}}

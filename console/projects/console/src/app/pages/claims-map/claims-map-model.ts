@@ -1,37 +1,221 @@
 import {
   absoluteTime,
-  claimPattern,
   count,
+  documentName,
   firstName,
   globMatch,
   listOf,
+  modeIcon,
+  modeWord,
+  ordinal,
+  pillMode,
+  resourceWords,
   type Claim,
+  type ClaimsMapClaim,
   type ClaimsMapNode,
-  type FileTreeNode,
+  type IconName,
+  type PartNode,
+  type PillMode,
+  type Source,
 } from 'baton-ui';
 
-export type ShowFilter = 'all' | 'claimed' | 'waiting';
+export type ShowFilter = 'all' | 'waiting';
 
-/** One path of the map, with the full claims that sit on it (joined from GET /v1/claims by id). */
+/** One card of the claims map: a source the project binds, or the parts no source names. */
+export interface SourceCard {
+  readonly id: string;
+  /** As a person knows it: "Pricing", "acme-analytics"; a repository by its key, "acme/fee-engine". */
+  readonly name: string;
+  readonly key: boolean;
+  readonly icon: IconName;
+  /** Its kind in words: "SharePoint library; claims here are advisory", "Research corpus, version 3". */
+  readonly meta: string;
+  /** A repository or a folder: its parts are the paths the claims map reads for it. */
+  readonly paths: boolean;
+}
+
+const PROVIDERS: Partial<Record<NonNullable<Source['provider']>, string>> = {
+  sharepoint: 'SharePoint library',
+  onedrive: 'OneDrive library',
+  google_drive: 'Google Drive folder',
+  confluence: 'Confluence space',
+  notion: 'Notion workspace',
+  bigquery: 'BigQuery dataset',
+  postgresql: 'PostgreSQL database',
+  snowflake: 'Snowflake database',
+  s3: 'S3 bucket',
+  gcs: 'Cloud Storage bucket',
+  azure_blob: 'Azure Blob container',
+};
+
+const SOURCE_ICONS: Record<Source['kind'], IconName> = {
+  documents: 'library-big',
+  corpus: 'book-marked',
+  dataset: 'database',
+  folder: 'folder-sync',
+  git: 'folder-git-2',
+  uri: 'link',
+};
+
+const PATH_KINDS = new Set<Source['kind']>(['git', 'folder']);
+
+/** "github.com/acme/fee-engine" → "acme/fee-engine". */
+function repositoryKey(url: string): string {
+  return url.replace(/^[a-z]+:\/\//, '').replace(/^[^/]+\.[a-z]+\//, '').replace(/\.git$/, '');
+}
+
+function repositoryKind(url: string): string {
+  const host = url.replace(/^[a-z]+:\/\//, '').split('/')[0];
+  if (host.endsWith('github.com')) return 'GitHub repository';
+  if (host.includes('gitlab')) return 'GitLab repository';
+  if (host.includes('bitbucket')) return 'Bitbucket repository';
+  return 'Repository';
+}
+
+/** The card of a bound source. */
+export function cardOf(source: Source): SourceCard {
+  const base = {id: source.id, icon: SOURCE_ICONS[source.kind] ?? 'link', paths: PATH_KINDS.has(source.kind)};
+  switch (source.kind) {
+    case 'git':
+      return {...base, name: repositoryKey(source.display_url), key: true, meta: repositoryKind(source.normalized_url)};
+    case 'documents':
+      return {...base, name: source.display_url, key: false, meta: `${(source.provider && PROVIDERS[source.provider]) ?? 'Document library'}; claims here are advisory`};
+    case 'corpus':
+      return {...base, name: source.display_url, key: false, meta: source.corpus_version ? `Research corpus, version ${source.corpus_version}` : 'Research corpus'};
+    case 'dataset':
+      return {...base, name: source.display_url, key: false, meta: (source.provider && PROVIDERS[source.provider]) ?? 'Dataset'};
+    case 'folder':
+      return {...base, name: source.display_url, key: false, meta: 'Folder; claims here are advisory'};
+    default:
+      return {...base, name: source.display_url, key: false, meta: 'Web address'};
+  }
+}
+
+/** The cards for what no bound source names, in the order they follow the sources. */
+export const OTHER_CARDS: readonly SourceCard[] = [
+  {id: 'other:documents', name: 'Other documents', key: false, icon: 'file-type', meta: 'Documents outside this project’s sources; claims here are advisory', paths: false},
+  {id: 'other:data', name: 'Other datasets', key: false, icon: 'database', meta: 'Datasets outside this project’s sources', paths: false},
+  {id: 'other:named', name: 'Questions, topics and deliverables', key: false, icon: 'circle-question-mark', meta: 'Named parts of the work', paths: false},
+  {id: 'other:paths', name: 'Other paths', key: false, icon: 'folder-tree', meta: 'Paths in repositories outside this project’s sources', paths: false},
+  {id: 'other:work', name: 'Work items and activities', key: false, icon: 'list-checks', meta: 'Locks on work items and activities', paths: false},
+];
+
+const address = (text: string) => text.toLowerCase().replace(/^[a-z]+:\/\//, '');
+
+/** The card a claimed resource belongs to: its source, or one of the cards for what no source names. */
+export function homeOf(resource: Claim['resource'], sources: readonly Source[]): string {
+  const ofKind = (kind: Source['kind']) => sources.filter((one) => one.kind === kind);
+  switch (resource.kind) {
+    case 'path': {
+      const paths = sources.filter((one) => PATH_KINDS.has(one.kind));
+      const named = resource.source;
+      const found = named ? paths.find((one) => named === one.id || named === one.normalized_url || named === one.display_url) : paths.length === 1 ? paths[0] : undefined;
+      return found?.id ?? 'other:paths';
+    }
+    case 'doc':
+    case 'doc_part': {
+      const documents = ofKind('documents');
+      const uri = resource.uri ? address(resource.uri) : '';
+      const found = uri ? documents.find((one) => uri.startsWith(address(one.normalized_url))) : documents.length === 1 ? documents[0] : undefined;
+      return found?.id ?? 'other:documents';
+    }
+    case 'dataset': {
+      const datasets = ofKind('dataset');
+      const name = resource.dataset ? `${resource.dataset.namespace}.${resource.dataset.name}` : '';
+      const found = datasets.find((one) => !!name && (one.normalized_url.endsWith(name) || one.display_url === name)) ?? (datasets.length === 1 ? datasets[0] : undefined);
+      return found?.id ?? 'other:data';
+    }
+    case 'named': {
+      const kind = (resource.named ?? '').split(':')[0];
+      const corpora = ofKind('corpus');
+      return (kind === 'question' || kind === 'topic') && corpora.length === 1 ? corpora[0].id : 'other:named';
+    }
+    default:
+      return 'other:work';
+  }
+}
+
+/** One part of a source before the tree is filtered: a document, a section, a table, a question, a path. */
+export interface Part {
+  readonly id: string;
+  readonly name: string;
+  readonly key: boolean;
+  readonly icon: IconName | null;
+  readonly tag?: string | null;
+  /** What it is, after its name in its accessible description: "section of EU fee report.docx", "folder". */
+  readonly phrase: string;
+  readonly claims: readonly Claim[];
+  /** Loaded parts under it; undefined while a folder's children are not loaded yet. */
+  readonly children?: readonly Part[];
+  /** How many parts the source says it has under it, loaded or not. */
+  readonly childCount: number;
+  /** The latest edit the claims map saw on it: when, and by whom when known. */
+  readonly touched?: {readonly at: string; readonly by: string | null} | null;
+  /** A path the project's policy says something about: "Exempt: never claimed automatically". */
+  readonly note?: string | null;
+}
+
+const byName = (a: Part, b: Part) => a.name.localeCompare(b.name, 'en', {numeric: true});
+
+/**
+ * The parts of a source built from its claims: each document with its sections under it, each dataset with its
+ * partitions, then questions, topics and the rest by name.
+ */
+export function partsFromClaims(cardId: string, claims: readonly Claim[]): Part[] {
+  const documents = new Map<string, {own: Claim[]; parts: Map<string, Claim[]>; deck: boolean}>();
+  const datasets = new Map<string, {own: Claim[]; parts: Map<string, Claim[]>}>();
+  const singles = new Map<string, {claims: Claim[]; words: ReturnType<typeof resourceWords>}>();
+  const push = <K>(map: Map<K, Claim[]>, key: K, claim: Claim) => map.set(key, [...(map.get(key) ?? []), claim]);
+  for (const claim of claims) {
+    const resource = claim.resource;
+    if (resource.kind === 'doc' || resource.kind === 'doc_part') {
+      const name = documentName(resource);
+      const entry = documents.get(name) ?? {own: [], parts: new Map<string, Claim[]>(), deck: /\.(pptx?|key|odp)$/i.test(name)};
+      documents.set(name, entry);
+      if (resource.kind === 'doc') entry.own.push(claim);
+      else push(entry.parts, resourceWords(resource).label, claim);
+    } else if (resource.kind === 'dataset' && resource.dataset) {
+      const name = `${resource.dataset.namespace}.${resource.dataset.name}`;
+      const entry = datasets.get(name) ?? {own: [], parts: new Map<string, Claim[]>()};
+      datasets.set(name, entry);
+      const partition = (resource.dataset.partition ?? []).map((part) => `${part.key}=${part.value}`).join('/');
+      if (partition) push(entry.parts, partition, claim);
+      else entry.own.push(claim);
+    } else {
+      const words = resourceWords(resource);
+      const entry = singles.get(words.label) ?? {claims: [], words};
+      entry.claims.push(claim);
+      singles.set(words.label, entry);
+    }
+  }
+  const parts: Part[] = [];
+  for (const [name, entry] of [...documents].sort(([a], [b]) => a.localeCompare(b))) {
+    const id = `${cardId}:doc:${name}`;
+    const children = [...entry.parts]
+      .map(([label, on]): Part => ({id: `${id}#${label}`, name: label, key: false, icon: null, phrase: `section of ${name}`, claims: on, childCount: 0}))
+      .sort(byName);
+    parts.push({id, name, key: false, icon: entry.deck ? 'presentation' : 'file-type', phrase: entry.deck ? 'presentation' : 'document', claims: entry.own, children, childCount: children.length});
+  }
+  for (const [name, entry] of [...datasets].sort(([a], [b]) => a.localeCompare(b))) {
+    const id = `${cardId}:data:${name}`;
+    const children = [...entry.parts].map(([label, on]): Part => ({id: `${id}#${label}`, name: label, key: true, icon: null, phrase: `partition of ${name}`, claims: on, childCount: 0})).sort(byName);
+    parts.push({id, name, key: true, icon: 'sheet', phrase: 'table', claims: entry.own, children, childCount: children.length});
+  }
+  for (const [name, entry] of [...singles].sort(([a], [b]) => a.localeCompare(b))) {
+    parts.push({id: `${cardId}:named:${name}`, name, key: entry.words.key, icon: entry.words.icon, phrase: entry.words.phrase, claims: entry.claims, childCount: 0});
+  }
+  return parts;
+}
+
+/** One path of the claims map, with the full claims that sit on it (joined from GET /v1/claims by id). */
 export interface MapEntry {
   readonly path: string;
   readonly kind: ClaimsMapNode['kind'];
   readonly claims: readonly Claim[];
   readonly touchedAt: string | null;
+  readonly touchedBy: string | null;
   /** How many children the server says the path has, loaded or not. */
   readonly childCount: number;
-}
-
-/** What the tree row shows after a node's name, by node id. */
-export interface RowInfo {
-  readonly entry: MapEntry;
-  /** Claims on this path, then the number of claims below it while it is collapsed. */
-  readonly below: number;
-  /** For each claim of the row, the label of its baton: the holder when the pattern is the path itself. */
-  readonly labels: ReadonlyMap<string, string | undefined>;
-  readonly holders: ReadonlyMap<string, number>;
-  /** One baton per claimed resource: a shared claim with several holders shows once. */
-  readonly bars: readonly Claim[];
 }
 
 const segments = (path: string) => path.split('/').filter(Boolean);
@@ -50,7 +234,7 @@ export function parentOf(path: string, kind: ClaimsMapNode['kind']): string {
   return parts.slice(0, -1).join('/');
 }
 
-/** What a node is called in its row: "api/", "users.py", or a pattern relative to its directory. */
+/** What a path is called in its row: "api/", "users.py", or a pattern relative to its directory. */
 export function nodeName(path: string, kind: ClaimsMapNode['kind']): string {
   if (kind === 'pattern') {
     const parent = parentOf(path, kind);
@@ -60,7 +244,7 @@ export function nodeName(path: string, kind: ClaimsMapNode['kind']): string {
   return kind === 'dir' ? `${last}/` : last;
 }
 
-/** The map's flat nodes, keyed by path, each with its full claims; summaries without a full claim are skipped. */
+/** The map's flat paths, keyed by path, each with its full claims; summaries without a full claim are skipped. */
 export function entriesOf(nodes: readonly ClaimsMapNode[], claims: ReadonlyMap<string, Claim>): Map<string, MapEntry> {
   const entries = new Map<string, MapEntry>();
   for (const node of nodes) {
@@ -69,154 +253,221 @@ export function entriesOf(nodes: readonly ClaimsMapNode[], claims: ReadonlyMap<s
       kind: node.kind,
       claims: node.claims.map((summary) => claims.get(summary.claim)).filter((claim): claim is Claim => !!claim),
       touchedAt: node.recently_touched_at ?? null,
+      touchedBy: node.recently_touched_by?.member?.display_name ?? null,
       childCount: node.children,
     });
   }
   return entries;
 }
 
-/** The claim ids of the map that are not in the claims list, to read one by one. */
-export function missingClaims(nodes: readonly ClaimsMapNode[], claims: ReadonlyMap<string, Claim>): string[] {
-  return [...new Set(nodes.flatMap((node) => node.claims.map((summary) => summary.claim)).filter((id) => !claims.has(id)))].sort();
+/** The claim ids of the map (its nodes' and the claims over its root) that are not in the claims list, to read one by one. */
+export function missingClaims(nodes: readonly ClaimsMapNode[], claims: ReadonlyMap<string, Claim>, root: readonly ClaimsMapClaim[] = []): string[] {
+  const ids = [...nodes.flatMap((node) => node.claims.map((summary) => summary.claim)), ...root.map((summary) => summary.claim)];
+  return [...new Set(ids.filter((id) => !claims.has(id)))].sort();
+}
+
+/** The full claims of the map's claims over its root (D188), in their order; those not read yet are skipped. */
+export function rootClaimsOf(root: readonly ClaimsMapClaim[] | undefined, claims: ReadonlyMap<string, Claim>): Claim[] {
+  return (root ?? []).map((summary) => claims.get(summary.claim)).filter((claim): claim is Claim => !!claim);
 }
 
 const order: Record<ClaimsMapNode['kind'], number> = {dir: 0, file: 1, pattern: 2};
-
-function matches(entry: MapEntry, show: ShowFilter, find: string): boolean {
-  const claimed = entry.claims.length > 0;
-  const waited = entry.claims.some((claim) => claim.state === 'waiting' || claim.queue_length > 0);
-  if (show === 'claimed' && !claimed) return false;
-  if (show === 'waiting' && !waited) return false;
-  return !find || entry.path.toLowerCase().includes(find);
-}
-
-export interface BuiltTree {
-  readonly roots: FileTreeNode[];
-  /** Directories the filters open, so their matches show. */
-  readonly openForMatches: ReadonlySet<string>;
-  /** The paths that match the filters, in tree order (for Enter in Find a path). */
-  readonly matchOrder: readonly string[];
-  readonly rows: ReadonlyMap<string, RowInfo>;
-}
+const PATH_PHRASE: Record<ClaimsMapNode['kind'], string> = {dir: 'folder', file: 'file', pattern: 'pattern'};
 
 /**
- * The tree of the claims map: directories first, then files, then patterns, each by name. With a filter (Show or
- * Find a path) only matching paths and their directories stay, and those directories open.
+ * The parts of a repository or a folder: folders first, then files, then patterns, each by name. The claims over the
+ * whole source, which no path shows (`root_claims`, D188), come first as one part, "All of acme/fee-engine".
  */
-export function buildTree(entries: ReadonlyMap<string, MapEntry>, root: string, show: ShowFilter, find: string, describe: (row: RowInfo) => string): BuiltTree {
-  const words = find.trim().toLowerCase();
-  const filtering = show !== 'all' || !!words;
+export function partsFromPaths(cardId: string, entries: ReadonlyMap<string, MapEntry>, noteOf: (path: string) => string | null, root: readonly Claim[] = [], sourceName = 'the source'): Part[] {
   const children = new Map<string, MapEntry[]>();
   for (const entry of entries.values()) {
     const parent = parentOf(entry.path, entry.kind);
     children.set(parent, [...(children.get(parent) ?? []), entry]);
   }
   for (const list of children.values()) list.sort((a, b) => order[a.kind] - order[b.kind] || a.path.localeCompare(b.path));
-
-  const keep = new Set<string>();
-  const openForMatches = new Set<string>();
-  const matchOrder: string[] = [];
-  const visit = (path: string): boolean => {
-    let anyBelow = false;
-    for (const entry of children.get(path) ?? []) {
-      const below = visit(entry.path);
-      const self = matches(entry, show, words);
-      if (self) matchOrder.push(entry.path);
-      if (self || below) {
-        keep.add(entry.path);
-        anyBelow = true;
-        if (below && filtering) openForMatches.add(entry.path);
-      }
-    }
-    return anyBelow;
-  };
-  visit(root);
-
-  const rows = new Map<string, RowInfo>();
-  const claimsBelow = (path: string): number =>
-    (children.get(path) ?? []).reduce((sum, entry) => sum + entry.claims.length + claimsBelow(entry.path), 0);
-  const make = (entry: MapEntry): FileTreeNode => {
-    const loaded = (children.get(entry.path) ?? []).filter((child) => !filtering || keep.has(child.path));
-    const allLoaded = (children.get(entry.path) ?? []).length;
-    const holders = new Map<string, number>();
-    for (const claim of entry.claims) if (claim.mode === 'shared') holders.set(claim.resource_key, (holders.get(claim.resource_key) ?? 0) + 1);
-    const labels = new Map<string, string | undefined>();
-    for (const claim of entry.claims) {
-      const own = (claim.resource.patterns ?? []).length === 1 && claim.resource.patterns?.[0] === entry.path;
-      const shared = holders.get(claim.resource_key) ?? 0;
-      labels.set(claim.id, own ? (claim.mode === 'shared' && shared > 1 ? count(shared, 'holder') : firstName(claim.holder.member?.display_name ?? 'someone')) : undefined);
-    }
-    const bars = entry.claims.filter((claim, index) => entry.claims.findIndex((other) => other.resource_key === claim.resource_key) === index);
-    const row: RowInfo = {entry, below: claimsBelow(entry.path), labels, holders, bars};
-    rows.set(entry.path, row);
-    const hasChildren = entry.kind !== 'file' && (entry.childCount > 0 || allLoaded > 0) && (!filtering || loaded.length > 0);
+  const make = (entry: MapEntry): Part => {
+    const loaded = children.get(entry.path) ?? [];
+    const folder = entry.kind !== 'file';
     return {
-      id: entry.path,
+      id: `${cardId}:${entry.path}`,
       name: nodeName(entry.path, entry.kind),
-      kind: entry.kind,
-      hasChildren,
-      children: allLoaded || filtering ? loaded.map(make) : undefined,
-      more: !filtering && allLoaded > 0 && entry.childCount > allLoaded ? entry.childCount - allLoaded : undefined,
-      description: describe(row),
+      key: true,
+      icon: entry.kind === 'pattern' ? 'list-filter' : null,
+      tag: entry.kind === 'pattern' ? 'pattern' : null,
+      phrase: PATH_PHRASE[entry.kind],
+      claims: entry.claims,
+      children: folder && (loaded.length || entry.childCount === 0) ? loaded.map(make) : folder ? undefined : [],
+      childCount: Math.max(entry.childCount, loaded.length),
+      touched: entry.touchedAt ? {at: entry.touchedAt, by: entry.touchedBy} : null,
+      note: noteOf(entry.path),
     };
   };
-  const roots = (children.get(root) ?? []).filter((entry) => !filtering || keep.has(entry.path)).map(make);
-  return {roots, openForMatches, matchOrder, rows};
+  const whole: Part[] = root.length ? [{id: `${cardId}:`, name: `All of ${sourceName}`, key: false, icon: 'folder-tree', phrase: 'the whole source', claims: root, childCount: 0}] : [];
+  return [...whole, ...(children.get('') ?? []).map(make)];
 }
 
-/** "src/api, directory, 1 claim: exclusive, Ana Ruiz, until 10:52, 1 waiting". */
-export function describeRow(row: RowInfo, now: Date, zone: string, expanded: boolean): string {
-  const {entry} = row;
-  const kind = entry.kind === 'dir' ? 'directory' : entry.kind === 'pattern' ? 'pattern' : 'file';
-  const parts = [`${entry.path}, ${kind}`];
-  if (row.bars.length) {
-    const claims = row.bars.map((claim) => {
-      const holders = entry.claims.filter((other) => other.resource_key === claim.resource_key).map((other) => other.holder.member?.display_name ?? 'someone');
-      const words = [claim.state === 'waiting' ? 'waiting' : claim.mode, holders.length > 1 ? `${count(holders.length, 'holder')}: ${listOf(holders)}` : holders[0]];
-      if (claim.lease_end && claim.state !== 'waiting') words.push(`until ${absoluteTime(new Date(claim.lease_end.at), now, zone)}`);
-      if (claim.queue_length > 0) words.push(`${claim.queue_length} waiting`);
-      if (claimPattern(claim) !== entry.path) words.push(`on ${claimPattern(claim)}`);
-      return words.join(', ');
-    });
-    parts.push(`${count(row.bars.length, 'claim')}: ${claims.join('; ')}`);
+/** A holder's or a waiter's pill on a part's row. */
+export interface Pill {
+  readonly mode: PillMode;
+  readonly icon: IconName;
+  /** "Lea Park", "Ana Ruiz, intent", "Ben Okafor, parked", "Ben and Lea", "Ben waits". */
+  readonly label: string;
+  readonly claim: Claim;
+}
+
+const holderName = (claim: Claim) => claim.holder.member?.display_name ?? 'A former member';
+
+/** The pills of a part: one per claimed resource with its holders, then each waiter in queue order. */
+export function pillsOf(claims: readonly Claim[]): Pill[] {
+  const held = claims.filter((claim) => claim.state === 'granted');
+  const pills: Pill[] = [];
+  for (const key of [...new Set(held.map((claim) => claim.resource_key))]) {
+    const holders = held.filter((claim) => claim.resource_key === key);
+    const first = holders[0];
+    const mode = pillMode(first);
+    const names = holders.map(holderName);
+    let label = names.length === 1 ? names[0] : names.length === 2 ? listOf(names.map(firstName)) : count(names.length, 'holder');
+    if (mode === 'intent') label += ', intent';
+    if (mode === 'parked') label += ', parked';
+    pills.push({mode, icon: modeIcon(mode), label, claim: first});
   }
-  if (!expanded && row.below > 0) parts.push(`${count(row.below, 'claim')} below`);
-  if (entry.touchedAt) parts.push(`touched ${absoluteTime(new Date(entry.touchedAt), now, zone)}`);
-  return parts.join(', ');
+  const waiting = claims.filter((claim) => claim.state === 'waiting').sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0) || a.id.localeCompare(b.id));
+  for (const claim of waiting) pills.push({mode: 'waiting', icon: modeIcon('waiting'), label: `${firstName(holderName(claim))} waits`, claim});
+  return pills;
 }
 
-/** The claims of one source: the claim's own source, or claims that name none. */
-export function inSource(claims: readonly Claim[], source: {readonly normalized_url: string; readonly display_url: string} | null): Claim[] {
-  if (!source) return [...claims];
-  return claims.filter((claim) => !claim.resource.source || claim.resource.source === source.normalized_url || claim.resource.source === source.display_url);
+/** What a part's row shows besides its name. */
+export interface PartRow {
+  readonly claims: readonly Claim[];
+  readonly pills: readonly Pill[];
+  /** When nothing is claimed on the part itself: "2 claims below", "Not claimed", the policy's word. */
+  readonly note: string | null;
+  /** Its last change: "10:41, Lea Park". */
+  readonly changed: string | null;
+  /** A stale holder's claim: "lapses at 10:43". */
+  readonly lapses: string | null;
+  /** The claim the part opens: the one held there, or the first waiter's. */
+  readonly opens: Claim | null;
 }
 
-const live = (claim: Claim) => claim.state === 'granted' || claim.state === 'waiting';
-
-/** Claims as the map counts them: granted ones, a shared resource with several holders once. */
-export function claimCount(claims: readonly Claim[]): number {
-  return new Set(claims.filter((claim) => claim.state === 'granted').map((claim) => claim.resource_key)).size;
+export interface CardTree {
+  readonly nodes: PartNode[];
+  readonly rows: ReadonlyMap<string, PartRow>;
+  /** Parts to open: with claims under them, or, while filtering, with matches under them. */
+  readonly open: ReadonlySet<string>;
+  /** The parts that match the filters, in tree order (for Enter in Find a part). */
+  readonly matchOrder: readonly string[];
 }
 
-/** "Ben Okafor waits for src/api/users.py" for each waiting request, in queue order. */
+const waited = (part: Part) => part.claims.some((claim) => claim.state === 'waiting' || claim.queue_length > 0);
+
+/** The latest change of a part: its last edit, or the last time one of its claims was granted or asked for. */
+function lastChange(part: Part): {at: number; text: string | null; by: string | null} | null {
+  const moments: {at: number; by: string | null}[] = [];
+  if (part.touched) moments.push({at: Date.parse(part.touched.at), by: part.touched.by});
+  for (const claim of part.claims) {
+    const at = claim.state === 'waiting' ? claim.requested_at : claim.granted_at;
+    if (at) moments.push({at: Date.parse(at), by: claim.holder.member?.display_name ?? null});
+  }
+  for (const child of part.children ?? []) {
+    const latest = lastChange(child);
+    if (latest) moments.push({at: latest.at, by: latest.by});
+  }
+  if (!moments.length) return null;
+  const latest = moments.reduce((a, b) => (b.at > a.at ? b : a));
+  return {...latest, text: null};
+}
+
+function claimWords(pill: Pill, now: Date, zone: string, past: boolean): string {
+  const claim = pill.claim;
+  if (pill.mode === 'waiting') return `${holderName(claim)} waits${claim.queue_position ? `, ${ordinal(claim.queue_position)}` : ''}`;
+  const words = [modeWord(pill.mode)];
+  if (claim.enforcement === 'advisory') words.push('advisory');
+  words.push(pill.label.replace(/, (intent|parked)$/, ''));
+  if (!past && claim.lease_end) words.push(`until ${absoluteTime(new Date(claim.lease_end.at), now, zone)}`);
+  return words.join(', ');
+}
+
+/**
+ * A source's parts as the tree draws them. With a filter (Someone waits, or words in Find a part) only matching
+ * parts and the parts above them stay, and those open; otherwise the parts with claims under them open.
+ */
+export function cardTree(parts: readonly Part[], show: ShowFilter, find: string, now: Date, zone: string, past: boolean): CardTree {
+  const words = find.trim().toLowerCase();
+  const filtering = show !== 'all' || !!words;
+  const rows = new Map<string, PartRow>();
+  const open = new Set<string>();
+  const matchOrder: string[] = [];
+  const matches = (part: Part) => (show !== 'waiting' || waited(part)) && (!words || part.name.toLowerCase().includes(words) || part.id.toLowerCase().includes(words));
+  const anyBelow = (part: Part): boolean => (part.children ?? []).some((child) => child.claims.length > 0 || anyBelow(child));
+  const claimedBelow = (part: Part): number => (part.children ?? []).reduce((sum, child) => sum + new Set(child.claims.filter((claim) => claim.state === 'granted').map((claim) => claim.resource_key)).size + claimedBelow(child), 0);
+
+  const visit = (part: Part): PartNode | null => {
+    const kept = (part.children ?? []).map(visit).filter((node): node is PartNode => !!node);
+    const self = matches(part);
+    if (filtering && !self && !kept.length) return null;
+    if (self && filtering) matchOrder.push(part.id);
+    const below = claimedBelow(part);
+    if (filtering ? kept.length > 0 : anyBelow(part)) open.add(part.id);
+    const pills = pillsOf(part.claims);
+    const latest = lastChange(part);
+    const changed = latest ? `${absoluteTime(new Date(latest.at), now, zone)}${latest.by ? `, ${latest.by}` : ''}` : null;
+    const stale = part.claims.find((claim) => claim.state === 'granted' && claim.holder.session?.state === 'stale' && claim.lease_end);
+    const lapses = !past && stale ? `lapses at ${absoluteTime(new Date(stale.lease_end!.at), now, zone)}` : null;
+    const note = pills.length ? null : below > 0 ? `${count(below, 'claim')} below` : (part.note ?? 'Not claimed');
+    const opens = part.claims.find((claim) => claim.state === 'granted') ?? part.claims[0] ?? null;
+    rows.set(part.id, {claims: part.claims, pills, note, changed, lapses, opens});
+    const said = pills.length ? `${part.phrase}: ${pills.map((pill) => claimWords(pill, now, zone, past)).join('; ')}` : `${part.phrase}, ${note!.toLowerCase()}`;
+    const description = `${said}${lapses ? `, ${lapses}` : ''}${changed ? `. Last change ${changed}` : ''}`;
+    const loaded = part.children;
+    const hasChildren = part.childCount > 0 || (loaded?.length ?? 0) > 0;
+    return {
+      id: part.id,
+      name: part.name,
+      key: part.key,
+      icon: part.icon,
+      tag: part.tag ?? null,
+      hasChildren: filtering ? kept.length > 0 : hasChildren,
+      children: loaded === undefined && !filtering ? undefined : kept,
+      more: !filtering && loaded && loaded.length && part.childCount > loaded.length ? part.childCount - loaded.length : undefined,
+      description,
+    };
+  };
+  const nodes = parts.map(visit).filter((node): node is PartNode => !!node);
+  return {nodes, rows, open, matchOrder};
+}
+
+/** The claims of every card, in the order of the cards: the sources as bound, then the cards for the rest. */
+export function placeClaims(claims: readonly Claim[], sources: readonly Source[]): Map<string, Claim[]> {
+  const placed = new Map<string, Claim[]>();
+  for (const claim of claims) {
+    const home = homeOf(claim.resource, sources);
+    placed.set(home, [...(placed.get(home) ?? []), claim]);
+  }
+  return placed;
+}
+
+/** "Ben Okafor waits for 3 Fees by country" for each waiting request, in queue order. */
 function waits(claims: readonly Claim[]): string[] {
   return claims
     .filter((claim) => claim.state === 'waiting')
     .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0) || a.id.localeCompare(b.id))
-    .map((claim) => `${claim.holder.member?.display_name ?? 'Someone'} waits for ${claimPattern(claim)}`);
+    .map((claim) => `${claim.holder.member?.display_name ?? 'Someone'} waits for ${resourceWords(claim.resource).label}`);
 }
 
 /**
- * The claims map's context line: "7 claims in Payments; Ben Okafor waits for src/api/users.py". Parked claims say
- * whose next session adopts them. The counts are the claims the map lists.
+ * The claims map's context line: "6 claims in 4 sources; Ben Okafor waits for 3 Fees by country". A claim counts a
+ * claimed resource once, with all its holders; waiting requests are not claims yet. Parked claims say whose next
+ * session adopts them.
  */
-export function mapAnswer(claims: readonly Claim[], project: string): string {
-  // A shared resource with several holders is one claim on the map; waiting requests are not claims yet.
+export function mapAnswer(claims: readonly Claim[], cards: readonly SourceCard[], sources: readonly Source[], project: string): string {
   const byResource = new Map<string, Claim>();
   for (const claim of claims) if (claim.state === 'granted' && !byResource.has(claim.resource_key)) byResource.set(claim.resource_key, claim);
   const listed = [...byResource.values()];
   if (!listed.length) return `Nothing is claimed in ${project} right now`;
-  const head = `${count(listed.length, 'claim')} in ${project}`;
+  const homes = new Set(listed.map((claim) => homeOf(claim.resource, sources)));
+  const named = [...cards, ...OTHER_CARDS].filter((card) => homes.has(card.id));
+  const head = `${count(listed.length, 'claim')} in ${named.length === 1 ? named[0].name : count(homes.size, 'source')}`;
   const parked = listed.filter((claim) => claim.lease_class === 'parked');
   if (parked.length) {
     const owners = [...new Set(parked.map((claim) => claim.holder.member?.display_name ?? 'someone'))];
@@ -224,42 +475,10 @@ export function mapAnswer(claims: readonly Claim[], project: string): string {
     const whose = owners.length === 1 ? 'their next session' : 'their next sessions';
     return `${head}; ${parked.length === 1 ? '1 is' : `${parked.length} are`} parked for ${owner} until ${whose}`;
   }
-  const waiting = waits(claims.filter(live));
+  const waiting = waits(claims.filter((claim) => claim.state === 'granted' || claim.state === 'waiting'));
   if (!waiting.length) return `${head}; nobody waits`;
   const more = waiting.length > 1 ? `, and ${waiting.length - 1} more ${waiting.length === 2 ? 'waits' : 'wait'}` : '';
   return `${head}; ${waiting[0]}${more}`;
-}
-
-/** Every directory that has children, for Expand all. */
-export function expandable(entries: ReadonlyMap<string, MapEntry>): Set<string> {
-  return new Set([...entries.values()].filter((entry) => entry.kind !== 'file' && entry.childCount > 0).map((entry) => entry.path));
-}
-
-export type SortKey = 'path' | 'mode' | 'holder' | 'until' | 'waiting';
-
-/** The claims table, sorted by one column; ties keep the path order, so the order is stable. */
-export function sortClaims(claims: readonly Claim[], key: SortKey, direction: 'ascending' | 'descending'): Claim[] {
-  const value = (claim: Claim): string | number => {
-    switch (key) {
-      case 'path':
-        return claimPattern(claim);
-      case 'mode':
-        return claim.state === 'waiting' ? 'waiting' : claim.mode;
-      case 'holder':
-        return claim.holder.member?.display_name ?? '';
-      case 'until':
-        return claim.lease_end ? new Date(claim.lease_end.at).getTime() : Number.POSITIVE_INFINITY;
-      case 'waiting':
-        return claim.state === 'waiting' ? -(claim.queue_position ?? 0) : claim.queue_length;
-    }
-  };
-  const sign = direction === 'ascending' ? 1 : -1;
-  return [...claims].sort((a, b) => {
-    const left = value(a);
-    const right = value(b);
-    const compared = typeof left === 'number' && typeof right === 'number' ? left - right : String(left).localeCompare(String(right));
-    return sign * compared || claimPattern(a).localeCompare(claimPattern(b)) || a.id.localeCompare(b.id);
-  });
 }
 
 /**
@@ -275,11 +494,10 @@ export function patternCovers(pattern: string, path: string): boolean {
   return false;
 }
 
-
-/** The policy note of a path: "exempt: never claimed automatically" or "shared by default", or null. */
+/** The policy's word on a path: "Exempt: never claimed automatically" or "Shared by default", or null. */
 export function policyNote(path: string, exempt: readonly string[], shared: readonly string[]): string | null {
-  if (exempt.some((pattern) => patternCovers(pattern, path))) return 'exempt: never claimed automatically';
-  if (shared.some((pattern) => patternCovers(pattern, path))) return 'shared by default';
+  if (exempt.some((pattern) => patternCovers(pattern, path))) return 'Exempt: never claimed automatically';
+  if (shared.some((pattern) => patternCovers(pattern, path))) return 'Shared by default';
   return null;
 }
 

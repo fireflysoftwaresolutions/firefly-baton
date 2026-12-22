@@ -1,8 +1,34 @@
 // GET /v1/projects/{id}/sources and GET /v1/projects/{id}/claims-map for the fixture world: the claimed and
 // recently touched paths of one source, under a root, to a depth, at most 200 children per directory.
-import type {Claim, ClaimsMap, ClaimsMapNode} from '../../../projects/baton-ui/src/lib/api/index.ts';
-import type {RouteModule} from '../server.ts';
+import type {Claim, ClaimsMap, ClaimsMapClaim, ClaimsMapNode} from '../../../projects/baton-ui/src/lib/api/index.ts';
+import type {RouteModule, Scenario} from '../server.ts';
+import type {Person, World} from '../world.ts';
 import {bindings, touched} from '../worlds/claims-map.ts';
+
+/** A claim of the whole source: no path under it shows it, so the map answers it as a root claim (D188). */
+const WHOLE = (pattern: string) => pattern === '**' || pattern === '';
+
+/**
+ * Ledger gets one claim over its whole repository: Lea Park's intent while she reviews the rounding rules, held
+ * from her Claude Code without a live session there. No other flow reads Ledger's claims.
+ */
+export function reset(_reader: Person, _scenario: Scenario, world: World): void {
+  const base = world.claims.find((one) => one.id === 'clm_lea_export');
+  if (!base) return;
+  world.claims.push({
+    ...base,
+    id: 'clm_lea_ledger',
+    resource: {kind: 'path', patterns: ['**'], branches: '**', source: 'github.com/acme/ledger'},
+    resource_key: 'path:github.com/acme/ledger:**',
+    mode: 'intent',
+    project: 'prj_ledger',
+    holder: {...base.holder, session: null},
+    reason: {text: 'reviewing the rounding rules', author: base.holder.member ?? null},
+    queue_length: 0,
+    carried_by: null,
+    linked_branch: null,
+  });
+}
 
 const CHILD_LIMIT = 200;
 
@@ -42,7 +68,7 @@ function buildNodes(claims: readonly Claim[], sourceUrl: string): Map<string, {k
   for (const [path, when] of touched(sourceUrl)) ensure(path, 'file').touched = when;
   for (const claim of claims) {
     if (claim.resource.kind !== 'path' || claim.resource.source !== sourceUrl) continue;
-    for (const pattern of claim.resource.patterns ?? []) {
+    for (const pattern of (claim.resource.patterns ?? []).filter((one) => !WHOLE(one))) {
       const spot = home(pattern);
       ensure(spot.path, spot.kind).claims.push(claim);
     }
@@ -106,7 +132,14 @@ const claimsMap: RouteModule = ({path, url, method, world, scenario, json, probl
     }
   };
   visit(under);
-  const answer: ClaimsMap = {project, source: binding.source.id, root: under, nodes: out, built_from: 'claims and journaled paths of the last 30 days'};
+  // The claims over the root that no node under it shows: the whole source's, when the map starts at its top.
+  const rootClaims: ClaimsMapClaim[] =
+    scenario === 'empty' || under
+      ? []
+      : live
+          .filter((claim) => claim.resource.kind === 'path' && claim.resource.source === binding.source.normalized_url && (claim.resource.patterns ?? []).some(WHOLE))
+          .map((claim) => ({claim: claim.id, mode: claim.mode, holder: claim.holder, lease_end: claim.lease_end ?? {at: new Date().toISOString(), seconds_remaining: 0}, queue_length: claim.queue_length}));
+  const answer: ClaimsMap = {project, source: binding.source.id, root: under, root_claims: rootClaims, nodes: out, built_from: 'claims and journaled paths of the last 30 days'};
   json(200, answer);
   return true;
 };

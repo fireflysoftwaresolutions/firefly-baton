@@ -23,7 +23,7 @@ import {Time} from '../time/time';
       </figcaption>
       <blockquote class="text" dir="auto" [id]="textId" [class.folded]="folded()" #body>{{ text().text }}</blockquote>
       @if (overflows()) {
-        <button type="button" class="btn quiet small fold" [attr.aria-expanded]="!folded()" [attr.aria-controls]="textId" (click)="folded.set(!folded())">
+        <button type="button" class="btn quiet fold" [attr.aria-expanded]="!folded()" [attr.aria-controls]="textId" (click)="folded.set(!folded())">
           {{ folded() ? 'Show all' : 'Show less' }}
         </button>
       }

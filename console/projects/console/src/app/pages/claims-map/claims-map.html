@@ -1,228 +1,111 @@
-<bt-page-head heading="Claims map" [answer]="answer()" [busy]="loading() && !mapNodes().size">
+<bt-page-head heading="Claims map" [answer]="answer()" [busy]="loading() && !loadedOnce()">
   <bt-time-control-button />
-  @if (bindings().length > 1) {
-    <label class="field source">Source
-      <select [value]="binding()?.source?.id ?? ''" (change)="setParam('source', $any($event.target).value)">
-        @for (one of bindings(); track one.id) {
-          <option [value]="one.source.id">{{ one.source.display_url }}</option>
-        }
-      </select>
-    </label>
-  } @else if (binding(); as one) {
-    <p class="source-one"><span class="muted">Source</span> <code>{{ one.source.display_url }}</code></p>
+  @if (loadedOnce() && !empty()) {
+    <nav class="seg" aria-label="Show">
+      <a routerLink="." [queryParams]="{show: null}" queryParamsHandling="merge" [attr.aria-current]="showFilter() === 'all' ? 'page' : null">All parts</a>
+      <a routerLink="." [queryParams]="{show: 'waiting'}" queryParamsHandling="merge" [attr.aria-current]="showFilter() === 'waiting' ? 'page' : null">Someone waits</a>
+    </nav>
   }
 </bt-page-head>
 
 @if (archived()) {
-  <bt-banner class="block" tone="info" icon="archive">{{ projectName() }} is archived: it keeps its history and takes no new claims.</bt-banner>
-}
-
-@if (elsewhere(); as other) {
-  <div class="elsewhere">
-    <button type="button" class="btn" (click)="setParam('source', other.binding.source.id)">Show {{ other.binding.source.display_url }}</button>
-  </div>
+  <bt-banner tone="info" icon="archive" [heading]="projectName() + ' is archived'">The map shows its claims as they were; nothing can be claimed or broken.</bt-banner>
 }
 
 @if (denied()) {
-  <section class="panel">
-    <bt-empty [heading]="projectName() + ' is visible to its team only'">
-      <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
-    </bt-empty>
-  </section>
+  <bt-empty [heading]="projectName() + ' is visible to its team only'">
+    <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+  </bt-empty>
 } @else if (refusal()) {
-  <section class="panel">
-    <bt-empty heading="Choose another moment">
-      <p>{{ refusal() }}</p>
-      <button type="button" class="btn" (click)="time.backToNow()">Back to now</button>
-    </bt-empty>
-  </section>
-} @else if (failure() && !mapNodes().size) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load the claims map.">
-    Your agents keep working; the map retries in 10 seconds.
+  <bt-empty heading="Choose another moment">
+    <p>{{ refusal() }}</p>
+    <button type="button" class="btn" (click)="time.backToNow()">Back to now</button>
+  </bt-empty>
+} @else if (failure() && !loadedOnce()) {
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the claims map">
+    Claims still apply, and your agents keep working; only this view is missing. It tries again in 10 seconds.
     <button actions type="button" class="btn" (click)="retry()">Retry now</button>
   </bt-banner>
-} @else if (loading() && !mapNodes().size) {
-  <section class="panel" aria-label="Loading the claims map" aria-busy="true">
-    @for (row of [1, 2, 3, 4]; track row) {
-      <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w60"></span></div>
-    }
-    @if (slow()) {
-      <p class="slow" role="status">Still loading. baton answers slowly right now.</p>
-    }
-  </section>
-} @else if (empty()) {
-  <section class="panel">
-    <bt-empty heading="How paths get here">
-      <p>Paths appear here when an agent claims or edits them through baton.</p>
-    </bt-empty>
-  </section>
-} @else {
-  <div class="toolbar">
-    <div class="view seg" role="group" aria-label="View">
-      <button type="button" [attr.aria-pressed]="!asTable()" (click)="setView(null)"><bt-icon name="folder-tree" /> Tree</button>
-      <button type="button" [attr.aria-pressed]="asTable()" (click)="setView('table')"><bt-icon name="list-checks" /> Claims table</button>
-    </div>
-    @if (!asTable()) {
-      <label class="find" for="find-path">
-        <bt-icon name="search" />
-        <span class="vh">Find a path</span>
-        <input id="find-path" type="search" placeholder="Find a path…" autocomplete="off" [value]="findText()" (input)="onFind($any($event.target).value)" (keydown.enter)="selectFirstMatch($event)" />
-      </label>
-      <div class="seg" role="group" aria-label="Show">
-        <button type="button" [attr.aria-pressed]="showFilter() === 'all'" (click)="setParam('show', null)">All</button>
-        <button type="button" [attr.aria-pressed]="showFilter() === 'claimed'" (click)="setParam('show', 'claimed')">Claimed</button>
-        <button type="button" [attr.aria-pressed]="showFilter() === 'waiting'" (click)="setParam('show', 'waiting')">Waiting</button>
-      </div>
-      <button type="button" class="btn" (click)="expandAll()">Expand all</button>
-    }
+} @else if (!loadedOnce()) {
+  <div class="sources-map">
+    <section class="card list src skeleton" aria-busy="true" inert aria-hidden="true">
+      <header><span class="kind-tile"></span><div class="t"><h3>A source</h3><p class="meta">Its kind</p></div></header>
+      <ul class="tree">
+        @for (row of [1, 2, 3]; track row) {
+          <li><div class="node"><span class="name"><span class="trunc">A part of it</span></span><span class="cell"><span class="pill"><span class="lbl">A holder</span></span></span><span class="end"><span class="trunc">10:41</span></span></div></li>
+        }
+      </ul>
+    </section>
   </div>
-
+  @if (slow()) {
+    <p class="slow" role="status">Still loading. baton answers slowly right now.</p>
+  }
+} @else if (empty()) {
+  <bt-empty heading="How claims get here">
+    <p>A part appears here when an agent claims it through baton, such as a section of a document or a table of a dataset, or when <code>baton watch</code> sees a save in a watched folder.</p>
+    <a class="btn" [routerLink]="['/p', owner(), repo(), 'sources']">See the sources</a>
+  </bt-empty>
+} @else {
   @if (failure()) {
-    <bt-banner class="block" tone="danger" live="alert" heading="Part of the map could not load.">
+    <bt-banner tone="danger" live="alert" heading="Part of the map could not load">
+      What shows is what baton sent last.
       <button actions type="button" class="btn" (click)="retry()">Retry</button>
     </bt-banner>
   }
+  <div class="toolbar">
+    <label class="search">
+      <bt-icon name="search" />
+      <span class="vh">Find a part</span>
+      <input type="search" placeholder="Find a part, like 3 Fees or sales.orders" autocomplete="off" [value]="findText()" (input)="onFind($any($event.target).value)" (keydown.enter)="selectFirstMatch($event)" />
+    </label>
+    <span class="end built">Built from claims and saves of the last 30 days; baton never reads your files</span>
+  </div>
 
-  @if (asTable()) {
-    <section class="panel table-panel">
-      <label class="field sortbar">Sort by
-        <select [value]="sortKey()" (change)="sortByKey($any($event.target).value)">
-          @for (column of columns; track column[0]) {
-            <option [value]="column[0]">{{ column[1] }}</option>
-          }
-        </select>
-      </label>
-      <table class="table responsive">
-        <caption>Claims in {{ projectName() }}, {{ sourceUrl() }}</caption>
-        <thead>
-          <tr>
-            @for (column of columns; track column[0]) {
-              <th scope="col" [attr.aria-sort]="ariaSort($any(column[0]))">
-                <button type="button" class="th-btn" (click)="sortBy($any(column[0]))">
-                  {{ column[1] }}
-                  @if (ariaSort($any(column[0])) !== 'none') {
-                    <bt-icon [name]="ariaSort($any(column[0])) === 'ascending' ? 'chevron-down' : 'chevron-right'" />
-                  }
-                </button>
-              </th>
-            }
-          </tr>
-        </thead>
-        <tbody>
-          @for (one of tableClaims(); track one.id) {
-            <tr>
-              <td data-label="Path" data-wide><button type="button" class="link-btn" (click)="selectClaim(one)"><code>{{ claimPattern(one) }}</code></button></td>
-              <td data-label="Mode"><bt-state-chip group="claims" [state]="claimStyle(one)" /></td>
-              <td data-label="Holder"><bt-attribution [chain]="one.holder" /></td>
-              <td data-label="Until">
-                @if (handoffText(one); as text) {
-                  {{ text }}
-                } @else if (one.state === 'waiting') {
-                  waits, {{ ordinal(one.queue_position ?? 1) }} in the queue
-                } @else if (one.lease_end; as lease) {
-                  <bt-time [at]="lease.at" [relative]="true" />
-                } @else {
-                  no lease
-                }
-              </td>
-              <td data-label="Waiting">{{ one.state === 'waiting' ? 'is waiting' : one.queue_length ? count(one.queue_length, 'person', 'people') : 'no one' }}</td>
-            </tr>
-          } @empty {
-            <tr><td colspan="5" class="muted">No claims match.</td></tr>
-          }
-        </tbody>
-      </table>
-    </section>
-  } @else {
-    <div class="split" [class.single]="!wide()">
-      <section class="panel tree-panel" aria-label="Paths">
-        @if (built().roots.length) {
-          <bt-file-tree
-            [label]="'Paths in ' + sourceUrl()"
-            [nodes]="built().roots"
+  <div class="sources-map">
+    @for (one of shown(); track one.card.id) {
+      <section class="card list src" [attr.aria-labelledby]="'src-' + $index">
+        <header>
+          <span class="kind-tile" aria-hidden="true"><bt-icon [name]="one.card.icon" /></span>
+          <div class="t">
+            <h2 class="title" [id]="'src-' + $index"><span [class.key]="one.card.key">{{ one.card.name }}</span></h2>
+            <p class="meta">{{ one.card.meta }}</p>
+          </div>
+        </header>
+        @if (one.tree.nodes.length) {
+          <bt-part-tree
+            [label]="one.card.name"
+            [nodes]="one.tree.nodes"
             [expanded]="treeExpanded()"
             (expandedChange)="onExpanded($event)"
             [selected]="node() ?? null"
             (activate)="activate($event)"
-            (loadChildren)="loadChildren($event)"
-            (showMore)="loadChildren($event)"
+            (loadChildren)="loadChildren(one.card, $event)"
+            (showMore)="loadChildren(one.card, $event)"
           >
-            <ng-template let-node>
-              @if (rowOf(node.id); as row) {
-                @for (one of row.bars; track one.id) {
-                  <bt-claim-bar [claim]="one" [interactive]="false" [dense]="true" [label]="labelOf(row, one)" [holders]="holdersOf(row, one)" [holderNames]="holderNamesOf(row, one)" [showHolder]="labelOf(row, one) === undefined" />
-                }
-                @if (row.entry.touchedAt; as touched) {
-                  <span class="touched">{{ touchedText(touched) }}</span>
-                }
-                @if (row.below && row.entry.kind === 'dir' && !treeExpanded().has(node.id)) {
-                  <span class="touched">{{ belowText(row.below) }}</span>
-                }
-                @if (policyNoteOf(node.id); as note) {
-                  <span class="tag">{{ note }}</span>
-                }
+            <ng-template let-part>
+              @if (rowOf(part.id); as row) {
+                <span class="cell" [class.quiet]="!row.pills.length">
+                  @for (pill of row.pills; track pill.claim.id) {
+                    <span class="pill" [class]="'m-' + pill.mode"><bt-icon [name]="pill.icon" [size]="14" /><span class="lbl">{{ pill.label }}</span></span>
+                  } @empty {
+                    <span class="trunc">{{ row.note }}</span>
+                  }
+                  @if (row.lapses) {
+                    <span class="warn-text away-tag"><bt-icon class="inherit" name="unplug" />{{ row.lapses }}</span>
+                  }
+                </span>
+                <span class="end"><span class="trunc">{{ row.changed ?? 'No change in 30 days' }}</span></span>
               }
             </ng-template>
-          </bt-file-tree>
+          </bt-part-tree>
         } @else {
-          <p class="no-match" role="status">No path matches “{{ findText() }}”{{ showFilter() !== 'all' ? ' with these claims' : '' }}.</p>
+          <p class="nothing">Nothing here is claimed, and nothing was saved in the last 30 days.</p>
         }
       </section>
-
-      @if (wide()) {
-        <section class="panel pane" aria-labelledby="pane-title">
-          @if (claim()) {
-            <bt-claim-detail #paneDetail [claimId]="claim() ?? null" [project]="project()" [heading]="true" (changed)="onChanged()" />
-          } @else if (selectedEntry(); as entry) {
-            <div class="pane-body">
-              <h2 id="pane-title" #paneHeading tabindex="-1"><code>{{ entry.path }}</code></h2>
-              @if (entry.claims.length) {
-                <ul class="node-claims" aria-label="Claims on this path">
-                  @for (one of entry.claims; track one.id) {
-                    <li><bt-claim-bar [claim]="one" [showHolder]="true" (open)="selectClaim($event)" /></li>
-                  }
-                </ul>
-              } @else {
-                <p class="muted">No claims on {{ entry.path }}.</p>
-              }
-              @if (entry.touchedAt; as touched) {
-                <p class="muted">{{ touchedText(touched) }}.</p>
-              }
-              @if (policyNoteOf(entry.path); as note) {
-                <p class="muted">{{ note }}.</p>
-              }
-            </div>
-          } @else {
-            <div class="pane-body">
-              <h2 id="pane-title" #paneHeading tabindex="-1">Choose a path</h2>
-              <p class="muted">Select a path in the tree to see who holds it and who waits for it. F6 moves between the tree and this panel.</p>
-            </div>
-          }
-        </section>
-      }
-    </div>
-  }
-}
-
-@if (!wide() || asTable()) {
-  <bt-claim-sheet [claimId]="claim() ?? null" [project]="project()" (closed)="closeClaim()" (changed)="onChanged()" />
-}
-@if (!wide() && !asTable()) {
-  <bt-sheet [open]="!claim() && !!selectedEntry() && (selectedEntry()?.claims?.length ?? 0) !== 1" (closed)="closeNode()">
-    <span sheet-title><code>{{ selectedEntry()?.path }}</code></span>
-    @if (selectedEntry(); as entry) {
-      @if (entry.claims.length) {
-        <ul class="node-claims" aria-label="Claims on this path">
-          @for (one of entry.claims; track one.id) {
-            <li><bt-claim-bar [claim]="one" [showHolder]="true" (open)="selectClaim($event)" /></li>
-          }
-        </ul>
-      } @else {
-        <p class="muted">No claims on {{ entry.path }}.</p>
-      }
-      @if (entry.touchedAt; as touched) {
-        <p class="muted">{{ touchedText(touched) }}.</p>
-      }
+    } @empty {
+      <p class="nothing" role="status">{{ filtering() && findText().trim() ? 'No part matches “' + findText().trim() + '”.' : 'Nobody waits for any part.' }}</p>
     }
-  </bt-sheet>
+  </div>
 }
+
+<bt-claim-sheet [claimId]="claim() ?? null" [project]="project()" (closed)="closeClaim()" (changed)="onChanged()" />

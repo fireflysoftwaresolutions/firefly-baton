@@ -1,254 +1,179 @@
 import {Component, DestroyRef, computed, effect, inject, input, signal, untracked} from '@angular/core';
-import {Router, RouterLink} from '@angular/router';
+import {RouterLink} from '@angular/router';
 import {debounceTime, firstValueFrom} from 'rxjs';
-import {
-  Banner,
-  Command,
-  Empty,
-  Icon,
-  Markdown,
-  StateChip,
-  Time,
-  count,
-  type JournalEntry,
-  type Plan,
-  type PlanAnchor,
-  type PlanRevision,
-} from 'baton-ui';
-import {ApiError, BatonApi, toApiError} from '../../core/api';
+import {Avatar, Banner, Command, Icon, PageHeader, Rows, Skeleton, StateChip, Time, type Plan} from 'baton-ui';
+import {BatonApi, toApiError, type ApiError} from '../../core/api';
 import {LiveStream} from '../../core/live-stream';
 import {Projects} from '../../core/projects';
-import {PageHead} from '../../ui/page-head';
-import {KIND_LABELS, approvalLine, planChipState, planOutline, plansAnswer, shortSha} from './plans-model';
-import {pageTitle} from '../../core/page-title';
+import {nobodyCount} from '../plan/plan-model';
+import {coverageWords, planChipState, plansContext, type Coverage} from './plans-model';
 
 const RETRY_MS = 10_000;
-const KINDS = (Object.keys(KIND_LABELS) as Plan['kind'][]).map((value) => ({value, label: KIND_LABELS[value]}));
-const STATES: readonly {readonly value: NonNullable<Plan['state']>; readonly label: string}[] = [
-  {value: 'draft', label: 'Draft'},
-  {value: 'approved', label: 'Approved'},
-  {value: 'superseded', label: 'Superseded'},
-];
-
-interface Detail {
-  readonly plan: Plan;
-  /** The plan as it is now, when a past version is shown. */
-  readonly current: Plan;
-  readonly revisions: readonly PlanRevision[];
-  readonly anchors: readonly PlanAnchor[];
-  readonly drift: JournalEntry | null;
-}
 
 /**
- * Plans (console.md): what a plan says, which version is approved, and what implements it. The list and the plan
- * side by side on wide screens; the body in the reading measure with its outline, requirement anchors that open
- * the trace, and its revisions, each readable as it was.
+ * Plans (console.md, Plans and Who does what): which plans the project follows and whether each is covered. One row
+ * list, each plan with its state, its owner, whether everyone has their part, and its last change; a plan opens on
+ * its Who does what. Plans are written with an agent and baton (or devkit), so the page has no New plan.
  */
 @Component({
   selector: 'bt-plans-page',
-  imports: [Banner, Command, Empty, Icon, Markdown, PageHead, RouterLink, StateChip, Time],
-  templateUrl: './plans.html',
-  styleUrl: './plans.css',
+  imports: [Avatar, Banner, Command, Icon, PageHeader, RouterLink, Rows, Skeleton, StateChip, Time],
+  styleUrl: '../../../../../baton-ui/src/styles/screens/plans.css',
+  template: `
+    <header bt-page-header heading="Plans" [context]="context()" [busy]="!list() && !failure()"></header>
+
+    @if (missing()) {
+      <section class="empty" aria-labelledby="pl-missing">
+        <h2 id="pl-missing">This project is not one you can see</h2>
+        <p>The link may name another organization’s project, or one that was renamed. Projects you can see are in the project switcher.</p>
+      </section>
+    } @else if (denied()) {
+      <section class="empty" aria-labelledby="pl-denied">
+        <h2 id="pl-denied">{{ name() }} is visible to its team only</h2>
+        <p>Ask its lead, or an admin, to give you access. Projects you can see are in the project switcher.</p>
+      </section>
+    } @else if (failure() && !list()) {
+      <bt-banner tone="danger" live="alert" heading="baton could not load the plans">
+        Nothing changed, and your agents keep working; the list retries in 10 seconds.
+        <button actions type="button" class="btn" (click)="retry()">Retry now</button>
+      </bt-banner>
+    } @else if (list(); as list) {
+      @if (list.length) {
+        <section class="card list plans" [attr.aria-label]="'Plans in ' + name()">
+          <div class="row-head" aria-hidden="true"><span>Plan</span><span>State</span><span>Owner</span><span>Who does what</span><span class="end">Changed</span></div>
+          <div class="row-list lined" btRows>
+            @for (plan of list; track plan.id) {
+              @let covered = coverage(plan);
+              <div class="row-item">
+                <span class="cell"><bt-icon name="file-text" /><a class="row-link" [routerLink]="link(plan)" dir="auto">{{ plan.title }}</a></span>
+                <span class="cell" data-label="State"><bt-state-chip group="plans" [state]="chipState(plan)" /></span>
+                <span class="cell" data-label="Owner">
+                  @if (plan.owner; as owner) {
+                    <bt-avatar size="sm" [name]="owner.display_name" /><span class="trunc">{{ owner.display_name }}</span>
+                  } @else {
+                    <span class="trunc quiet-text">No owner, a document</span>
+                  }
+                </span>
+                <span class="cell" data-label="Who does what" [class.quiet]="!covered.warn"><span class="trunc" [class.warn-text]="covered.warn">{{ covered.text }}</span></span>
+                <span class="cell end" data-label="Changed"><bt-time [at]="plan.updated_at" /></span>
+              </div>
+            }
+          </div>
+        </section>
+      } @else {
+        <section class="empty" aria-labelledby="pl-none">
+          <h2 id="pl-none">Write the first plan</h2>
+          <p>A plan says what {{ name() }} will do and holds its work: each item and step with who does it and who answers for it. Ask your agent to write one with baton, or start one from a terminal:</p>
+          <bt-command [command]="newPlan()" />
+          <p class="muted">devkit’s <code>dev plan new</code> writes one too, and its import brings the plans along.</p>
+        </section>
+      }
+    } @else {
+      <section class="card list plans" btSkeleton aria-label="Loading the plans">
+        <div class="row-list lined">
+          @for (row of [1, 2, 3]; track row) {
+            <div class="row-item"><span class="cell"><span class="trunc">A plan’s title</span></span><span class="cell"><span class="chip">State</span></span><span class="cell"><span class="avatar sm"></span><span class="trunc">A person</span></span><span class="cell"><span class="trunc">Who does what</span></span><span class="cell"><span class="trunc">Dec 20</span></span></div>
+          }
+        </div>
+      </section>
+    }
+  `,
 })
 export class PlansPage {
-  /** The list route, /p/:owner/:repo/plans. */
-  readonly owner = input<string | undefined>(undefined);
-  readonly repo = input<string | undefined>(undefined);
-  /** The plan route, /plans/:id. */
-  readonly id = input<string | undefined>(undefined);
-  readonly version = input<string | undefined>(undefined);
-  readonly kind = input<string | undefined>(undefined);
-  readonly state = input<string | undefined>(undefined);
+  readonly owner = input.required<string>();
+  readonly repo = input.required<string>();
 
   private readonly api = inject(BatonApi);
-  protected readonly projects = inject(Projects);
+  private readonly projects = inject(Projects);
   private readonly live = inject(LiveStream);
-  private readonly router = inject(Router);
-
-  protected readonly kinds = KINDS;
-  protected readonly states = STATES;
   protected readonly list = signal<readonly Plan[] | null>(null);
-  protected readonly listFailure = signal<ApiError | null>(null);
-  protected readonly detail = signal<Detail | null>(null);
-  protected readonly detailFailure = signal<ApiError | null>(null);
-  protected readonly detailLoading = signal(false);
-  private listGeneration = 0;
-  private detailGeneration = 0;
+  protected readonly failure = signal<ApiError | null>(null);
+  private readonly counted = signal<ReadonlyMap<string, Coverage>>(new Map());
+  private readonly titles = computed(() => new Map((this.list() ?? []).map((plan) => [plan.id, plan.title])));
+  private generation = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** The project of the page: the route's, or the plan's own. */
-  protected readonly project = computed(() => {
-    const owner = this.owner();
-    const repo = this.repo();
-    if (owner && repo) return this.projects.byKey(`${owner}/${repo}`) ?? null;
-    const projectId = this.detail()?.plan.project;
-    return projectId ? this.projects.byId(projectId) ?? null : null;
-  });
-  protected readonly key = computed(() => (this.owner() && this.repo() ? `${this.owner()}/${this.repo()}` : this.project()?.key ?? null));
-  protected readonly name = computed(() => this.project()?.name ?? this.key() ?? 'this project');
-  protected readonly filtered = computed(() => !!(this.kind() || this.state()));
-  /** The plan the page reads: the route's, or on the list route the first one listed. */
-  protected readonly selectedId = computed(() => this.id() ?? this.list()?.[0]?.id ?? null);
-  protected readonly onPlanRoute = computed(() => !!this.id());
-  protected readonly denied = computed(() => this.listFailure()?.status === 403 || this.detailFailure()?.status === 403);
-  protected readonly notFound = computed(() => this.detailFailure()?.status === 404);
-  protected readonly answer = computed(() => {
-    if (this.projects.loaded() && this.owner() && !this.project()) return `No project ${this.key()} that you can see.`;
-    if (this.denied()) return `${this.name()} is visible to its team only.`;
-    if (this.notFound()) return `No plan ${this.id()} that you can see. Check the id; ids never change once given.`;
+  protected readonly key = computed(() => `${this.owner()}/${this.repo()}`);
+  protected readonly project = computed(() => this.projects.byKey(this.key()) ?? null);
+  protected readonly name = computed(() => this.project()?.name ?? this.key());
+  protected readonly missing = computed(() => this.projects.loaded() && !this.project());
+  protected readonly denied = computed(() => this.failure()?.status === 403);
+  protected readonly context = computed(() => {
+    if (this.missing()) return `No project ${this.key()} that you can see`;
+    if (this.denied()) return `${this.name()} is visible to its team only`;
     const list = this.list();
-    if (this.listFailure() && !list) return 'baton could not load the plans.';
+    if (this.failure() && !list) return 'The plans could not load';
     if (!list) return 'Loading the plans…';
-    return plansAnswer(list, this.name(), this.filtered());
+    return plansContext(list, this.name(), this.counted());
   });
-  protected readonly plan = computed(() => this.detail()?.plan ?? null);
-  protected readonly isPast = computed(() => {
-    const detail = this.detail();
-    return !!detail && detail.plan.version !== detail.current.version;
-  });
-  protected readonly outline = computed(() => {
-    const plan = this.plan();
-    return plan?.body ? planOutline(plan.body.text) : [];
-  });
-  protected readonly anchorsShown = computed(() => {
-    const detail = this.detail();
-    if (!detail || detail.plan.kind === 'doc') return [];
-    return detail.anchors.filter((anchor) => anchor.first_version <= detail.plan.version && (anchor.last_version == null || anchor.last_version >= detail.plan.version));
-  });
-  protected readonly traceHref = computed(() => {
-    const plan = this.plan();
-    if (!plan || plan.kind === 'doc') return null;
-    return (anchor: string) => `/trace?from=${encodeURIComponent(`plan:${plan.id}#${anchor}`)}`;
-  });
-  protected readonly approval = computed(() => {
-    const detail = this.detail();
-    return detail ? approvalLine(detail.current) : '';
-  });
-  protected readonly planHeading = computed(() => this.plan()?.title ?? this.id() ?? 'Plans');
-  /** The outline starts open beside the plan from 760 px up, and closed above it on a phone, so the text comes first. */
-  private readonly wideQuery = matchMedia('(min-width: 760px)');
-  protected readonly outlineOpen = signal(this.wideQuery.matches);
-  protected readonly sections = (amount: number) => count(amount, 'section');
-  protected readonly kindLabel = (plan: Plan) => KIND_LABELS[plan.kind];
+  protected readonly newPlan = computed(() => `baton plan new "${this.name()} plan" --project ${this.key()}`);
   protected readonly chipState = planChipState;
-  protected readonly shortSha = shortSha;
 
   constructor() {
-    pageTitle(() => this.plan()?.title);
     effect(() => {
       const key = this.key();
-      if (key) untracked(() => this.projects.follow(key));
+      untracked(() => this.projects.follow(key));
     });
     effect(() => {
       const project = this.project();
-      this.kind();
-      this.state();
-      if (!project) return;
-      untracked(() => void this.loadList(project.id));
-    });
-    effect(() => {
-      const id = this.selectedId();
-      const version = this.version();
-      if (!id) return;
-      untracked(() => void this.loadDetail(id, version ? Number(version) : null));
+      if (project) untracked(() => void this.load(project.id));
     });
     const subscription = this.live
-      .on('plan.')
+      .on('plan.', 'item.', 'step.', 'distribution.')
       .pipe(debounceTime(400))
       .subscribe(() => {
         const project = this.project();
-        if (project) void this.loadList(project.id, true);
-        const id = this.selectedId();
-        if (id) void this.loadDetail(id, this.version() ? Number(this.version()) : null, true);
+        if (project) void this.load(project.id, true);
       });
-    const onWidth = (event: MediaQueryListEvent) => this.outlineOpen.set(event.matches);
-    this.wideQuery.addEventListener('change', onWidth);
     inject(DestroyRef).onDestroy(() => {
-      this.wideQuery.removeEventListener('change', onWidth);
       subscription.unsubscribe();
       if (this.retryTimer) clearTimeout(this.retryTimer);
     });
   }
 
-  private async loadList(projectId: string, quiet = false): Promise<void> {
-    const generation = ++this.listGeneration;
+  protected retry(): void {
+    const project = this.project();
+    if (project) void this.load(project.id);
+  }
+
+  /** A plan opens on its Who does what; a document, which holds no work, on its text. */
+  protected link(plan: Plan): readonly string[] {
+    return plan.kind === 'doc' || plan.kind === 'adr' || !plan.state ? ['/plans', plan.id, 'text'] : ['/plans', plan.id];
+  }
+
+  protected coverage(plan: Plan) {
+    return coverageWords(plan, this.counted().get(plan.id), plan.superseded_by ? (this.titles().get(plan.superseded_by) ?? null) : null);
+  }
+
+  private async load(projectId: string, quiet = false): Promise<void> {
+    const generation = ++this.generation;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     if (!quiet) this.list.set(null);
     try {
-      const page = await firstValueFrom(
-        this.api.get('/v1/plans', {query: {project: projectId, kind: this.kind() as Plan['kind'] | undefined, state: this.state() as NonNullable<Plan['state']> | undefined, limit: 200}}),
-      );
-      if (generation !== this.listGeneration) return;
-      // The server lists plans by their latest change (x-baton-sort); the console keeps its order.
+      const page = await firstValueFrom(this.api.get('/v1/plans', {query: {project: projectId, limit: 200}}));
+      if (generation !== this.generation) return;
       this.list.set(page.items);
-      this.listFailure.set(null);
+      this.failure.set(null);
+      void this.count(page.items, generation);
     } catch (error) {
-      if (generation !== this.listGeneration) return;
+      if (generation !== this.generation) return;
       const failure = toApiError(error);
-      this.listFailure.set(failure);
+      this.failure.set(failure);
       if (failure.status !== 403 && failure.status !== 404) this.retryTimer = setTimeout(() => this.retry(), RETRY_MS);
     }
   }
 
-  private async loadDetail(id: string, version: number | null, quiet = false): Promise<void> {
-    const generation = ++this.detailGeneration;
-    if (!quiet) this.detailLoading.set(true);
-    try {
-      const path = {planId: id};
-      const current = await firstValueFrom(this.api.get('/v1/plans/{planId}', {path}));
-      const [plan, revisions, anchors, drift] = await Promise.all([
-        version && version !== current.version ? firstValueFrom(this.api.get('/v1/plans/{planId}', {path, query: {version}})) : Promise.resolve(current),
-        firstValueFrom(this.api.get('/v1/plans/{planId}/revisions', {path, query: {limit: 200}})).then((page) => page.items).catch(() => [] as PlanRevision[]),
-        firstValueFrom(this.api.get('/v1/plans/{planId}/anchors', {path})).catch(() => [] as PlanAnchor[]),
-        this.driftOf(current),
-      ]);
-      if (generation !== this.detailGeneration) return;
-      this.detail.set({plan, current, revisions: [...revisions].sort((a, b) => b.version - a.version), anchors, drift});
-      this.detailFailure.set(null);
-    } catch (error) {
-      if (generation !== this.detailGeneration) return;
-      this.detail.set(null);
-      this.detailFailure.set(toApiError(error));
-    } finally {
-      if (generation === this.detailGeneration) this.detailLoading.set(false);
-    }
-  }
-
-  /** A body that changed outside a revision (R26.6): the journal's latest drift entry for this plan, if any. */
-  private async driftOf(plan: Plan): Promise<JournalEntry | null> {
-    try {
-      const page = await firstValueFrom(this.api.get('/v1/journal/entries', {query: {project: plan.project ?? undefined, type: 'plan.body_drift_detected', limit: 50}}));
-      return page.items.filter((entry) => entry.subject.id === plan.id || entry.subject.id === plan.uuid).find((entry) => entry.recorded_at >= plan.updated_at) ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  protected retry(): void {
-    const project = this.project();
-    if (project) void this.loadList(project.id);
-    const id = this.selectedId();
-    if (id) void this.loadDetail(id, this.version() ? Number(this.version()) : null);
-  }
-
-  protected setParam(param: string, value: string | null): void {
-    void this.router.navigate([], {queryParams: {[param]: value || null}, queryParamsHandling: 'merge'});
-  }
-
-  protected planLink(plan: Plan): readonly string[] {
-    return ['/plans', plan.id];
-  }
-
-  /** Requirement links in the body open the trace inside the console, without a page load. */
-  protected onBodyClick(event: MouseEvent): void {
-    const link = (event.target as Element).closest('a.trace');
-    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const href = link.getAttribute('href');
-    if (!href?.startsWith('/')) return;
-    event.preventDefault();
-    void this.router.navigateByUrl(href);
-  }
-
-  protected revisionAuthor(revision: PlanRevision): string {
-    return revision.attribution.member?.display_name ?? revision.reason.author?.display_name ?? 'Someone outside baton';
+  /** Who does what for each plan that holds work, read beside the list; a plan that does not answer stays uncounted. */
+  private async count(plans: readonly Plan[], generation: number): Promise<void> {
+    const holding = plans.filter((plan) => plan.state !== 'superseded' && plan.kind !== 'doc' && plan.kind !== 'adr' && !!plan.state);
+    const counts = await Promise.all(
+      holding.map((plan) =>
+        firstValueFrom(this.api.get('/v1/plans/{planId}/work', {path: {planId: plan.id}, query: {limit: 500}}))
+          .then((work): [string, Coverage] => [plan.id, {units: work.units.length, nobody: nobodyCount(work)}])
+          .catch(() => null),
+      ),
+    );
+    if (generation !== this.generation) return;
+    this.counted.set(new Map(counts.filter((one): one is [string, Coverage] => !!one)));
   }
 }

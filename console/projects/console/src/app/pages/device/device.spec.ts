@@ -45,12 +45,13 @@ describe('DevicePage', () => {
   it('shows the code large but speaks it letter by letter, and offers Deny first', async () => {
     const {element} = await render('wdjb-mjht', (request) => request.flush(view()));
     expect(visibleText(element.querySelector('h1'))).toBe('Sign in a device?');
-    const code = element.querySelector('.code')!;
-    expect(code.getAttribute('aria-hidden')).toBe('true');
+    const code = element.querySelector('.code > [aria-hidden="true"]')!;
     expect(visibleText(code)).toBe('WDJB-MJHT');
     expect(spokenText(element)).toContain('Code W D J B, M J H T');
     const buttons = [...element.querySelectorAll('.actions button')].map((button) => visibleText(button));
     expect(buttons).toEqual(['Deny', 'Approve lea-studio']);
+    const facts = [...element.querySelectorAll('.facts dt')].map((term) => `${visibleText(term)}: ${visibleText(term.nextElementSibling)}`);
+    expect(facts).toEqual(['Platform: macOS 15 on arm64', 'Asked: 10:41, from Spain', 'Ends: 10:51, in 9 min', 'Account: Lea Park, in Acme']);
     await expectNoAxeViolations(element);
   });
 
@@ -66,7 +67,7 @@ describe('DevicePage', () => {
     await userEvent.click([...element.querySelectorAll<HTMLButtonElement>('.actions button')].find((button) => visibleText(button) === 'Deny')!);
     await settle(fixture, reply);
     expect(posts).toEqual([{user_code: 'WDJB-MJHT', approve: false}]);
-    expect(visibleText(element.querySelector('h1'))).toBe('Sign-in denied.');
+    expect(visibleText(element.querySelector('h1'))).toBe('Sign-in denied');
   });
 
   it('asks for the code without one, and keeps a wrong code in the field', async () => {
@@ -84,7 +85,8 @@ describe('DevicePage', () => {
 
   it('says when a code expired, is locked or was used', async () => {
     const expired = await render('XPRD-OLDC', (request) => request.flush(view({user_code: 'XPRD-OLDC', expires_at: '2026-12-21T09:40:05Z'})));
-    expect(visibleText(expired.element.querySelector('h1'))).toBe('This code expired');
+    expect(visibleText(expired.element.querySelector('h1'))).toBe('This code ran out');
+    expect(visibleText(expired.element)).toContain('It ended at 10:40. Run baton login again for a new one.');
     TestBed.resetTestingModule();
     const locked = await render('LOCK-EDTR', (request) => request.flush(problem('rate-limited', 429), {status: 429, statusText: 'Too Many Requests'}));
     expect(visibleText(locked.element.querySelector('h1'))).toBe('This code is locked');
@@ -93,10 +95,22 @@ describe('DevicePage', () => {
     expect(visibleText(used.element.querySelector('h1'))).toBe('This code was already used');
   });
 
-  it('refuses admin rights to a member who is not an admin, with no approve button', async () => {
-    const {element} = await render('KRTN-PWQL', (request) => request.flush(view({user_code: 'KRTN-PWQL', purpose: 'admin', device_name: 'lea-mbp'})));
-    expect(visibleText(element.querySelector('h1'))).toBe('Give this terminal admin rights?');
-    expect(visibleText(element.querySelector('bt-banner'))).toContain('Only Acme admins can approve this.');
+  it('refuses admin rights to a member who is not an admin, names the admins to tell, and offers only Deny', async () => {
+    const admin = (id: string, display_name: string, org_role: 'admin' | 'member') => ({id, display_name, org_role, kind: 'person', status: 'active', version: 1});
+    const {element} = await render('KRTN-PWQL', (request) =>
+      request.request.url.endsWith('/v1/members')
+        ? request.flush({items: [admin('mbr_omar', 'Omar Haddad', 'admin'), admin('mbr_ana', 'Ana Ruiz', 'member'), admin('mbr_lea', 'Lea Park', 'admin')], next_cursor: null})
+        : request.flush(view({user_code: 'KRTN-PWQL', purpose: 'admin', device_name: 'lea-mbp'})),
+    );
+    expect(visibleText(element.querySelector('h1'))).toBe('Only Acme admins can approve this');
+    expect(visibleText(element)).toContain('If you did not run baton login --admin, tell Lea Park or Omar Haddad, Acme’s admins.');
     expect([...element.querySelectorAll('.actions button')].map((button) => visibleText(button))).toEqual(['Deny']);
+  });
+
+  it('says when a code was already used, with the time the request itself reports', async () => {
+    const {element} = await render('USED-CODE', (request) => request.flush(view({user_code: 'USED-CODE', state: 'used', used_at: '2026-12-21T09:43:00Z'})));
+    expect(visibleText(element.querySelector('h1'))).toBe('This code was already used');
+    expect(visibleText(element)).toContain('It signed in a device at 10:43. If that was not you, revoke the device now.');
+    expect(element.querySelector('a.btn')?.getAttribute('href')).toBe('/devices');
   });
 });

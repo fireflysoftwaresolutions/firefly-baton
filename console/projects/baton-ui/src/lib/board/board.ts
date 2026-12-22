@@ -53,6 +53,9 @@ interface Held {
               <span>{{ load(column).count }}<span class="vh"> cards</span></span>
             }
           </span>
+          @if (column.laneLimit) {
+            <span class="lane-limit">At most {{ column.laneLimit }}<span class="vh"> cards</span> per lane</span>
+          }
         </div>
       }
     </div>

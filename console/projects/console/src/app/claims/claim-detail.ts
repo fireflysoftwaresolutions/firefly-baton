@@ -1,5 +1,4 @@
-import {Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
-import {NgTemplateOutlet} from '@angular/common';
+import {Component, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild} from '@angular/core';
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
@@ -11,7 +10,6 @@ import {
   READER_TIME_ZONE,
   ReasonDialog,
   type ReasonDialogResult,
-  StateChip,
   Time,
   Toasts,
   absoluteTime,
@@ -42,21 +40,18 @@ interface Loaded {
 }
 
 /**
- * A claim's details (the board's sheet and the claims map's pane): who holds it and why, since and until when, the
- * fencing token, the queue in order, and the actions the reader may take: release their own, ask for a handoff,
- * or break it. With `heading`, it names the claim itself, for the pane beside the tree.
+ * A claim's details, in the claim's sheet beside the board or the claims map: who holds it and why, since and until
+ * when, the fencing token, the queue in order, and the actions the reader may take: release their own, ask for a
+ * handoff, or break it. While a past moment is shown it offers none; the sheet says why.
  */
 @Component({
   selector: 'bt-claim-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, NgTemplateOutlet, ReasonDialog, RouterLink, StateChip, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, ReasonDialog, RouterLink, Time],
   templateUrl: './claim-detail.html',
   styleUrl: './claim-detail.css',
-  host: {'[class.with-heading]': 'heading()'},
 })
 export class ClaimDetail {
   readonly claimId = input.required<string | null>();
-  /** Shows the pattern and state as the detail's own heading (the pane); a sheet shows them in its head. */
-  readonly heading = input(false);
   /** The project the claim belongs to, for its name, its policy and the reader's role. */
   readonly project = input<Project | null>(null);
   /** Shown on the board, where the claims map is one link away. */
@@ -71,7 +66,6 @@ export class ClaimDetail {
   private readonly toasts = inject(Toasts);
   private readonly announcer = inject(LiveAnnouncer);
   private readonly breakDialog = viewChild<ReasonDialog>('breakDialog');
-  private readonly headingEl = viewChild<ElementRef<HTMLElement>>('headingEl');
   private readonly injector = inject(Injector);
   protected readonly time = inject(TimeControl);
   /** The `as_of` of the URL, kept on links to the claims map and the trace while a past moment is shown. */
@@ -225,13 +219,6 @@ export class ClaimDetail {
         if (id) void this.load(id);
       });
     });
-  }
-
-  /** Moves focus to the detail's heading (F6 from the claims map's tree). Returns false without a heading. */
-  focusHeading(): boolean {
-    const heading = this.headingEl()?.nativeElement;
-    heading?.focus();
-    return !!heading;
   }
 
   /** Reads the claim again, after a live change. */

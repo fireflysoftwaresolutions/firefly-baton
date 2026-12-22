@@ -12,7 +12,7 @@ import {LiveAnnouncer} from '../live/live-announcer';
   template: `
     <div class="cmd">
       <code>@for (word of words(); track $index) {@if ($index) {&ngsp;}<span class="word">{{ word }}</span>}</code>
-      <button type="button" class="btn quiet small" (click)="copy()" [attr.aria-label]="copied() ? 'Copied' : 'Copy the command ' + command()">
+      <button type="button" class="btn quiet" (click)="copy()" [attr.aria-label]="copied() ? 'Copied' : 'Copy the command ' + command()">
         <bt-icon [name]="copied() ? 'check' : 'copy'" />
         <span aria-hidden="true">{{ copied() ? 'Copied' : 'Copy' }}</span>
       </button>

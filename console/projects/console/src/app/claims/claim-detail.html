@@ -1,22 +1,3 @@
-@if (heading()) {
-  <div class="detail-head">
-    <h2 #headingEl tabindex="-1"><code>{{ claim() ? pattern() : 'Claim' }}</code></h2>
-    @if (claim(); as claim) {
-      <ng-container *ngTemplateOutlet="chip" />
-    }
-  </div>
-}
-
-<ng-template #chip>
-  @if (claim(); as claim) {
-    @if (live()) {
-      <bt-state-chip group="claims" [state]="style()" />
-    } @else {
-      <bt-state-chip group="claims" state="expired" [label]="endedLabel()" />
-    }
-  }
-</ng-template>
-
 @if (!loaded() && !failure() && claimId()) {
   <p class="muted loading" role="status">Loading the claim…</p>
 }
@@ -106,11 +87,7 @@
             <button type="submit" class="btn primary" [disabled]="busy()">Send the request</button>
           </div>
         </form>
-      } @else if (time.active()) {
-        @if (heading()) {
-          <p class="note">No actions while you look at {{ time.moment() }}. <button type="button" class="btn small" (click)="time.backToNow()">Back to now</button></p>
-        }
-      } @else if (live() && !archived()) {
+      } @else if (live() && !archived() && !time.active()) {
         <div class="actions">
           @if (mapLink(); as link) {
             <a class="btn quiet" [routerLink]="link" [queryParams]="{claim: loaded.claim.id, as_of: asOf()}">Open on the claims map</a>

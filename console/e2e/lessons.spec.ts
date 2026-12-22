@@ -13,13 +13,12 @@ test.describe('Lessons to confirm', () => {
     );
     await expect(page.getByText('Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.')).toBeVisible();
     const filters = page.getByRole('group', {name: 'Written by'});
-    await expect(filters.getByRole('button')).toHaveText(['All 2,403', 'Agents 3', 'Imported 2,400']);
+    await expect(filters.getByRole('button')).toHaveText(['All', 'By agents', 'Imported']);
 
     const ben = page.getByRole('article', {name: 'Ben Okafor’s agent wrote · Dec 20'});
     await expect(ben).toContainText('Run the refund tests with the ledger fixture loaded');
-    await expect(ben).toContainText('Written by an agent');
-    await expect(ben.locator('.lmeta')).toContainText('When an agent touches src/api/** or runs pytest');
-    await expect(ben.locator('.lmeta code')).toHaveText(['src/api/**', 'pytest']);
+    await expect(ben.locator('.when')).toHaveText('When an agent touches src/api/** or runs pytest');
+    await expect(ben.locator('.when .key')).toHaveText(['src/api/**', 'pytest']);
     const confirm = ben.getByRole('button', {name: 'Confirm lesson'});
     await expect(confirm).toHaveAccessibleDescription(
       'Once confirmed, the agents of everyone in Payments get this lesson when they touch src/api/** or run pytest. Until then only Ben Okafor’s agents get it.',

@@ -1,6 +1,6 @@
 import type {Member, MemberMergePreview, Team} from 'baton-ui';
 import {ana, claim, lea, session} from 'baton-ui/testing';
-import {membersAnswer, mergeLines, mergeToast, removeLines, teamAnswer, teamsOf} from './members-model';
+import {devicesAndAgents, membersContext, mergeLines, mergeToast, placeholderLine, removeLines, roleWord, teamsOf} from './members-model';
 
 const member = (id: string, name: string, extra: Partial<Member> = {}): Member => ({id, kind: 'person', status: 'active', org_role: 'member', display_name: name, version: 1, ...extra});
 const teams: Team[] = [
@@ -9,12 +9,32 @@ const teams: Team[] = [
 ];
 
 describe('members model', () => {
-  it('counts active people and teams, and the placeholders waiting to be merged', () => {
+  it('counts the people of the organization, and for admins the placeholders waiting to be merged', () => {
     const all = [member('mem_ana', 'Ana Ruiz'), member('mem_lea', 'Lea Park'), member('p', 'ana@old-mac', {kind: 'placeholder'}), member('x', 'Former member 7', {status: 'erased'})];
-    expect(membersAnswer('Acme', all, teams)).toBe('Acme has 2 members in 2 teams. 1 placeholder from the devkit import waits to be merged.');
-    expect(teamAnswer(teams[0])).toBe('The Payments team has 2 members.');
-    expect(teamsOf(member('mem_ana', 'Ana Ruiz'), teams)).toBe('Payments, Ledger');
-    expect(teamsOf(member('mem_lea', 'Lea Park'), teams)).toBe('Payments (lead)');
+    expect(membersContext('Acme', all, true)).toBe('2 people in Acme; 1 placeholder from the devkit import waits to be merged');
+    expect(membersContext('Acme', all, false)).toBe('2 people in Acme');
+    expect(membersContext('Acme', [member('mem_ana', 'Ana Ruiz')], true)).toBe('1 person in Acme');
+  });
+
+  it('names each person’s teams with their role, and says when there is none', () => {
+    expect(teamsOf(member('mem_ana', 'Ana Ruiz'), teams)).toBe('Payments; Ledger');
+    expect(teamsOf(member('mem_lea', 'Lea Park'), teams)).toBe('Payments, lead');
+    expect(teamsOf(member('mem_ida', 'Ida Novak'), teams)).toBe('No team');
+    expect(roleWord(member('p', 'ana@old-mac', {kind: 'placeholder'}))).toBe('Placeholder');
+    expect(roleWord(member('x', 'Former member 7', {status: 'erased'}))).toBe('None');
+    expect(roleWord(member('o', 'Omar Haddad', {org_role: 'admin'}))).toBe('Admin');
+    expect(placeholderLine(member('p', 'ana@old-mac', {kind: 'placeholder', created_at: '2026-12-21T08:00:00Z'}), 'Europe/Madrid')).toBe('From the devkit import, Dec 21');
+  });
+
+  it('counts the machines and the agents that act for a person, a cloud agent by its name', () => {
+    expect(devicesAndAgents(2, {agents: 2, cloud: 0})).toBe('2 devices, 2 agents');
+    expect(devicesAndAgents(1, {agents: 1, cloud: 0})).toBe('1 device, 1 agent');
+    expect(devicesAndAgents(1, {agents: 0, cloud: 0})).toBe('1 device, no agent');
+    expect(devicesAndAgents(0, {agents: 1, cloud: 1})).toBe('1 cloud agent');
+    expect(devicesAndAgents(0, {agents: 2, cloud: 1})).toBe('2 agents');
+    expect(devicesAndAgents(0, {agents: 0, cloud: 0})).toBe('No devices');
+    expect(devicesAndAgents(null, {agents: 1, cloud: 0})).toBe('1 agent');
+    expect(devicesAndAgents(null, {agents: 0, cloud: 0})).toBe('No agent');
   });
 
   it('gives git path claims to the successor’s latest coding session, never a chat (F5)', () => {

@@ -1,0 +1,22 @@
+/* Copyright 2026 Firefly Software Foundation. SPDX-License-Identifier: Apache-2.0
+   Project policy (docs/design/prototypes/policy.html): one form on the reading width in fieldsets, choices with
+   consequences as option cards, and the save bar pinned to the bottom while changes wait. Role tokens and the
+   --space-* scale only. */
+:host{display:block}
+.warn-text{color:var(--warning-ink)}
+.unsaved{display:flex;align-items:center;gap:var(--space-2);font:var(--type-body)}
+.why.origin{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);min-height:var(--layout-control)}
+.why.origin .btn{font:var(--type-label)}
+fieldset:disabled .opt,fieldset:disabled .check{cursor:default;color:var(--muted)}
+.form{margin-bottom:var(--space-8)}
+.key-input{font:var(--type-code)}
+:host:has(.savebar) .form{margin-bottom:0}
+.versions{display:grid;gap:var(--space-6)}
+.versions li{display:grid;gap:var(--space-2);justify-items:start}
+.back{margin-left:calc(-1 * var(--space-3));margin-bottom:var(--space-3)}
+@media (max-width:759px){
+  .form .row2{grid-template-columns:minmax(0,1fr)}
+  .savebar{flex-wrap:wrap;row-gap:var(--space-2)}
+  .savebar .grow{flex-basis:100%}
+  .savebar .btn{flex:1}
+}

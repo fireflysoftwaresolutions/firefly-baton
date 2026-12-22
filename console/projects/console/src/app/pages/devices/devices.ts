@@ -2,26 +2,31 @@ import {Component, DestroyRef, computed, effect, inject, input, signal, untracke
 import {RouterLink} from '@angular/router';
 import {firstValueFrom} from 'rxjs';
 import {
+  AgentMark,
+  Avatar,
   Banner,
   Clock,
   Command,
-  Empty,
   Icon,
   LiveAnnouncer,
+  PageHeader,
   READER_TIME_ZONE,
   ReasonDialog,
   type ReasonDialogResult,
+  Rows,
+  SessionMark,
   Sheet,
-  Time,
+  Skeleton,
   Toasts,
   absoluteTime,
-  agentOnDevice,
+  agentName,
   count,
   deviceIcon,
   firstName,
   possessive,
   problemSentence,
   problemSlug,
+  relativeTime,
   type Claim,
   type Device,
   type Handoff,
@@ -35,20 +40,20 @@ import {LiveStream} from '../../core/live-stream';
 import {ConsoleSession} from '../../core/session';
 import {SheetRoute} from '../../core/sheet-route';
 import {StepUp} from '../../core/step-up';
-import {PageHead} from '../../ui/page-head';
 import {
   CONNECTOR_SCOPES,
   type ConnectorScope,
   SCOPE_WORDS,
   type SessionClaims,
-  connectorLine,
+  agentsOn,
   connectorToken,
-  deviceLine,
-  everyoneAnswer,
-  ownAnswer,
-  pasteSteps,
+  devicesContext,
+  everyoneContext,
+  kindWords,
+  nowWords,
   platformWords,
   revokeSessionsLine,
+  tokenFact,
 } from './devices-model';
 
 interface Revoking {
@@ -70,9 +75,9 @@ interface RevokingToken {
  */
 @Component({
   selector: 'bt-devices-page',
-  imports: [Banner, Command, Empty, Icon, PageHead, ReasonDialog, RouterLink, Sheet, Time],
+  imports: [AgentMark, Avatar, Banner, Command, Icon, PageHeader, ReasonDialog, RouterLink, Rows, SessionMark, Sheet, Skeleton],
   templateUrl: './devices.html',
-  styleUrl: './devices.css',
+  styleUrl: '../../../../../baton-ui/src/styles/screens/devices.css',
 })
 export class DevicesPage {
   /** Query parameters. */
@@ -97,6 +102,8 @@ export class DevicesPage {
   protected readonly admins = signal<readonly Member[]>([]);
   protected readonly failure = signal<ApiError | null>(null);
   protected readonly tokenForm = signal(false);
+  /** The Connect Claude sheet: the steps, what Claude receives, and the token path. */
+  protected readonly connectOpen = signal(false);
   protected readonly tokenName = signal('Claude');
   protected readonly tokenScopes = signal<ReadonlySet<ConnectorScope>>(new Set(CONNECTOR_SCOPES.filter((one) => one.on).map((one) => one.scope)));
   protected readonly secret = signal<{token: string; ends: string} | null>(null);
@@ -124,15 +131,16 @@ export class DevicesPage {
   protected readonly liveOn = (device: Device) => this.sessions().filter((session) => session.device.id === device.id && session.state !== 'ended');
   protected readonly connectorsOn = computed(() => this.organization()?.surfaces.claude_connectors ?? true);
   protected readonly mcpUrl = computed(() => this.session.meta()?.auth.mcp_resource ?? `${location.origin}/mcp`);
-  protected readonly answer = computed(() => {
-    if (this.failure() && !this.devices()) return 'baton could not load your devices.';
+  protected readonly active = computed(() =>
+    (this.devices() ?? []).filter((device) => device.status === 'active').sort((a, b) => (a.member?.display_name ?? '').localeCompare(b.member?.display_name ?? '') || a.name.localeCompare(b.name)),
+  );
+  protected readonly readerName = computed(() => this.session.me()?.member.display_name ?? 'You');
+  protected readonly context = computed(() => {
+    if (this.failure() && !this.devices()) return 'baton could not load your devices';
     if (!this.devices()) return 'Loading your devices…';
-    if (this.everyone()) {
-      const active = (this.devices() ?? []).filter((device) => device.status === 'active');
-      return everyoneAnswer(this.orgName(), active, this.sessions().filter((session) => session.state !== 'ended').length);
-    }
+    if (this.everyone()) return everyoneContext(this.orgName(), this.active(), this.active().filter((device) => this.liveOn(device).length).length);
     const activeNames = this.ownMachines().filter((device) => this.liveOn(device).some((session) => session.state === 'active')).map((device) => device.name);
-    return ownAnswer(this.own(), activeNames);
+    return devicesContext(this.own(), activeNames);
   });
   /** The reader's connector and how it signed in, for its row and the ending-soon banner. */
   protected readonly connector = computed(() => {
@@ -145,7 +153,8 @@ export class DevicesPage {
     if (!names.length) return `an ${this.orgName()} admin`;
     const shown = names.slice(0, 3);
     const list = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} or ${shown[shown.length - 1]}` : shown[0];
-    return `${list}, ${possessive(this.orgName())} admin${names.length > 1 ? 's' : ''}${names.length > 3 ? `, or another ${this.orgName()} admin` : ''}`;
+    // An appositive closes with its own comma, so the phrase reads inside "Ask … to turn them on."
+    return `${list}, ${possessive(this.orgName())} admin${names.length > 1 ? 's' : ''}${names.length > 3 ? `, or another ${this.orgName()} admin` : ''},`;
   });
   protected readonly sheetDevice = computed(() => (this.devices() ?? []).find((device) => device.id === this.device()) ?? null);
   protected readonly sheetTokens = computed(() => {
@@ -161,19 +170,34 @@ export class DevicesPage {
   protected readonly scopeWords = SCOPE_WORDS;
   protected readonly platform = platformWords;
   protected readonly icon = (device: Device) => deviceIcon({name: device.name, kind: device.kind});
-  protected readonly line = (device: Device) => deviceLine(device, this.liveOn(device).length, this.clock.now(), this.zone);
+  /** Sessions that ran on a device, live or ended, for the agents on it. */
+  private readonly sessionsOn = (device: Device) => this.sessions().filter((session) => session.device.id === device.id);
+  protected readonly agentsOf = (device: Device) => agentsOn(this.sessionsOn(device));
+  protected readonly now = (device: Device) => nowWords(device, this.sessionsOn(device), this.clock.now(), this.zone);
+  protected readonly kind = (device: Device) => kindWords(device, device.kind === 'connector' && this.connector()?.device.id === device.id ? this.connector()!.token : null, this.clock.now(), this.zone);
+  /** Each agent that ran on a device, with its live session there when there is one. */
+  protected readonly agentSessions = (device: Device) =>
+    this.agentsOf(device).map((name) => ({name, live: this.liveOn(device).find((session) => agentName(session.agent) === name) ?? null}));
+  protected readonly connectorEnds = computed(() => {
+    const token = this.connector()?.token;
+    return token?.kind === 'token' ? token.ends : null;
+  });
+  protected readonly day = (at: Date) => absoluteTime(at, this.clock.now(), this.zone).replace(/, \d\d:\d\d$/, '');
+  protected readonly relative = (at: Date) => relativeTime(at, this.clock.now());
+  protected readonly tokenFact = (token: Token) => tokenFact(token, this.clock.now(), this.zone);
+  protected readonly tokenKind = (token: Token) => ({device: 'Device', session: 'Session', connector: 'Connector'})[token.kind as 'device' | 'session' | 'connector'] ?? 'Other';
+  protected readonly firstOf = (name: string | undefined) => firstName(name ?? 'the member');
+  /** "Mac Studio, macOS 15 on arm64; signed in Oct 4" */
+  protected readonly sheetContext = (device: Device) => {
+    const kind = device.kind === 'connector' ? `Connector in ${device.connector_host ?? 'a chat app'}` : device.kind === 'cloud' ? 'Cloud environment' : platformWords(device);
+    const owner = device.member && device.member.id !== this.readerId() ? `${device.member.display_name}’s; ` : '';
+    return device.created_at ? `${owner}${kind}; signed in ${this.day(new Date(device.created_at))}` : `${owner}${kind}`;
+  };
   /** "soon" from 7 days before the token's end, "expired" after it; null for OAuth and healthy tokens. */
   protected readonly tokenState = computed(() => {
     const token = this.connector()?.token;
     return token?.kind === 'token' && token.state !== 'ok' ? token.state : null;
   });
-  protected readonly connectorText = computed(() => {
-    const connector = this.connector();
-    return connector ? connectorLine(connector.token, this.clock.now(), this.zone) : '';
-  });
-  protected readonly time = (at: string) => absoluteTime(new Date(at), this.clock.now(), this.zone);
-  protected readonly sessionWhere = (session: Session) => agentOnDevice(session.agent, session.device);
-  protected readonly scopeLabel = (scope: string) => SCOPE_WORDS[scope] ?? scope;
   protected readonly possessiveOf = (name: string | undefined) => possessive(name ?? 'this member');
 
   constructor() {
@@ -201,7 +225,7 @@ export class DevicesPage {
       const [devices, tokens, sessions, organization] = await Promise.all([
         firstValueFrom(this.api.get('/v1/devices', {query: {member: everyone ? undefined : 'me', limit: 500}})),
         firstValueFrom(this.api.get('/v1/tokens', {query: {limit: 500}})).catch(() => ({items: [] as Token[], next_cursor: null})),
-        firstValueFrom(this.api.get('/v1/sessions', {query: {member: everyone ? undefined : 'me', live: true, limit: 500}})).catch(() => ({items: [] as Session[], next_cursor: null})),
+        firstValueFrom(this.api.get('/v1/sessions', {query: {member: everyone ? undefined : 'me', limit: 500}})).catch(() => ({items: [] as Session[], next_cursor: null})),
         firstValueFrom(this.api.get('/v1/organization')).catch(() => null),
       ]);
       this.devices.set(devices.items);
@@ -224,6 +248,7 @@ export class DevicesPage {
   }
 
   protected manage(device: Device): void {
+    this.connectOpen.set(false);
     this.sheets.open('device', device.id);
   }
 
@@ -234,6 +259,21 @@ export class DevicesPage {
       else next.delete(scope);
       return next;
     });
+  }
+
+  /** Opens Connect Claude, on its token form when the reader needs a new token. */
+  protected openConnect(token = false): void {
+    this.sheets.close('device');
+    this.secret.set(null);
+    this.tokenForm.set(false);
+    if (token) this.openTokenForm();
+    this.connectOpen.set(true);
+  }
+
+  protected closeConnect(): void {
+    this.connectOpen.set(false);
+    this.tokenForm.set(false);
+    this.secret.set(null);
   }
 
   protected openTokenForm(): void {
@@ -281,15 +321,16 @@ export class DevicesPage {
   }
 
   protected doneWithSecret(): void {
-    this.secret.set(null);
+    this.closeConnect();
   }
 
-  protected readonly pasteSteps = computed(() => pasteSteps(this.mcpUrl()));
+  /** "It ends on Jan 20, in 30 days; baton reminds you 7 days before." */
   protected readonly secretEnds = computed(() => {
     const secret = this.secret();
     if (!secret) return '';
     const ends = new Date(secret.ends);
-    return `The token ends on ${absoluteTime(ends, this.clock.now(), this.zone)}, in ${count(Math.max(1, Math.round((ends.getTime() - this.clock.now().getTime()) / 86_400_000)), 'day')}. baton reminds you here and in your inbox 7 days before. If you lose it, revoke the connector and make a new token.`;
+    const days = Math.max(1, Math.round((ends.getTime() - this.clock.now().getTime()) / 86_400_000));
+    return `It ends on ${this.day(ends)}, in ${count(days, 'day')}; baton reminds you 7 days before.`;
   });
 
   protected startRename(device: Device): void {
@@ -367,7 +408,7 @@ export class DevicesPage {
     return [
       revoking.own ? `Every token of ${revoking.device.name} stops working within 5 seconds.` : `Its ${count(revoking.tokens, 'token')} ${revoking.tokens === 1 ? 'stops' : 'stop'} working within 5 seconds.`,
       revokeSessionsLine(revoking.live, this.readerId()),
-      revoking.own ? 'To use it again, sign in again with baton login.' : `${owner} is told in the inbox, with your reason. To use it again, ${owner} signs it in with baton login.`,
+      revoking.own ? 'To use it again, sign in with baton login.' : `${owner} is told in the inbox, with your reason.`,
     ];
   }
 
@@ -382,7 +423,7 @@ export class DevicesPage {
       );
       this.revokeDialog().close();
       const owner = firstName(revoking.device.member?.display_name ?? 'the owner');
-      this.toasts.show(`${revoking.device.name} revoked. Its tokens stop working within 5 seconds${revoking.own ? '.' : `; ${owner} is told in the inbox.`}`);
+      this.toasts.show(`${revoking.device.name} revoked. Its tokens stop working within 5 seconds${revoking.own ? '.' : `; ${owner} is told.`}`);
       if (this.device() === revoking.device.id) this.sheets.close('device');
       await this.load();
     } catch (error) {

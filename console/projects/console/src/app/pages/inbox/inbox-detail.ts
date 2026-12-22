@@ -32,6 +32,7 @@ import {
   type Request,
   type Result,
   type Session,
+  Skeleton,
 } from 'baton-ui';
 import {ApiError, BatonApi, newIdempotencyKey, toApiError} from '../../core/api';
 import {Projects} from '../../core/projects';
@@ -86,7 +87,7 @@ function selectionKey(selection: InboxSelection): string {
 
 @Component({
   selector: 'bt-inbox-detail',
-  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, StateChip, Time],
+  imports: [AttributionLine, AuthoredTextBlock, Banner, ClaimBar, Command, ReasonDialog, RouterLink, SessionPick, Skeleton, StateChip, Time],
   templateUrl: './inbox-detail.html',
   styleUrl: './inbox-detail.css',
 })

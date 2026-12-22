@@ -3,26 +3,6 @@
   gap: var(--space-6);
   align-content: start;
 }
-:host(.with-heading) {
-  padding: var(--space-6);
-}
-.detail-head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding-bottom: var(--space-4);
-  border-bottom: 1px solid var(--line);
-}
-.detail-head h2 {
-  font: var(--type-title);
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.detail-head h2:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
 .who {
   display: flex;
   gap: var(--space-1);
@@ -72,7 +52,7 @@ h3 {
   padding: var(--space-2) var(--space-3);
 }
 @media (max-width: 759.98px) {
-  :host(:not(.with-heading)) .detail-actions {
+  :host .detail-actions {
     position: sticky;
     bottom: calc(var(--space-6) * -1);
     margin: 0 calc(var(--space-6) * -1) calc(var(--space-6) * -1);

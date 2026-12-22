@@ -56,7 +56,8 @@ export const members = {
   omar: member('mbr_omar', 'Omar Haddad', 'admin'),
   ida: member('mbr_ida', 'Ida Novak', 'auditor'),
   cara: member('mbr_cara', 'Cara Lind', 'member', ['software']),
-  raj: member('mbr_raj', 'Raj Mehta', 'member', ['software']),
+  // Raj is away until Jan 6; readers who share a team or a project with him see it (R59.7).
+  raj: {...member('mbr_raj', 'Raj Mehta', 'member', ['software']), availability: {away: true, until: '2027-01-06', next: null}},
   tom: member('mbr_tom', 'Tom Nguyen', 'member', ['writing']),
 };
 export type Person = keyof typeof members;

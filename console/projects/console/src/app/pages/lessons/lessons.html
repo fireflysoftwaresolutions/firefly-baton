@@ -1,17 +1,19 @@
 <bt-page-head heading="Lessons to confirm" [answer]="headAnswer()" [busy]="loading()">
-  @if (counts()?.total && !failure()) {
-    <p sub class="sub">Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.</p>
+  @if (setLine() && canConfirm()) {
+    <button type="button" class="btn primary" (click)="openSet()">Confirm all {{ matching()!.toLocaleString('en-US') }}…</button>
   }
 </bt-page-head>
 
 @if (missing()) {
-  <section class="panel denied">
-    <p>No project you can see has the key <code>{{ key() }}</code>. It may be visible to its team only: ask its lead, or an admin, for access.</p>
-  </section>
+  <bt-empty heading="No project has that key">
+    <p>No project you can see has the key <span class="key">{{ key() }}</span>. It may be visible to its team only: ask its lead, or an admin, for access.</p>
+  </bt-empty>
 } @else if (failure()?.status === 403) {
-  <section class="panel denied"><p>{{ projectName() }} is visible to its team only. Ask its lead, or an admin, for access.</p></section>
+  <bt-empty [heading]="projectName() + ' is visible to its team only'">
+    <p>Ask its lead, or an admin, for access. Projects you can see are in the project switcher.</p>
+  </bt-empty>
 } @else if (failure() && !lessons()) {
-  <bt-banner tone="danger" live="alert" heading="baton could not load the lessons.">
+  <bt-banner tone="danger" icon="circle-x" live="alert" heading="baton could not load the lessons.">
     Nothing changed: waiting lessons still reach only their authors. The page retries in 10 seconds.
     <button actions type="button" class="btn" (click)="load()">Retry now</button>
   </bt-banner>
@@ -24,19 +26,15 @@
 
   @if (counts(); as counts) {
     @if (counts.total || filtered()) {
-      <div class="filters">
+      <div class="toolbar">
         <div class="seg" role="group" aria-label="Written by">
-          <button type="button" [attr.aria-pressed]="current() === 'all'" (click)="setView('all')">All <span class="muted">{{ counts.total.toLocaleString('en-US') }}</span></button>
-          <button type="button" [attr.aria-pressed]="current() === 'agents'" (click)="setView('agents')">
-            Agents <span class="muted">{{ (counts.total - counts.imported).toLocaleString('en-US') }}</span>
-          </button>
-          <button type="button" [attr.aria-pressed]="current() === 'imported'" (click)="setView('imported')">
-            Imported <span class="muted">{{ counts.imported.toLocaleString('en-US') }}</span>
-          </button>
+          <button type="button" [attr.aria-pressed]="current() === 'all'" (click)="setView('all')">All</button>
+          <button type="button" [attr.aria-pressed]="current() === 'agents'" (click)="setView('agents')">By agents</button>
+          <button type="button" [attr.aria-pressed]="current() === 'imported'" (click)="setView('imported')">Imported</button>
         </div>
         <label class="author-filter">
           <span class="vh">Author</span>
-          <select class="filter" (change)="chooseAuthor($any($event.target).value)">
+          <select (change)="chooseAuthor($any($event.target).value)">
             <option value="" [selected]="!author()">Every author</option>
             @for (option of authorOptions(); track option.id) {
               <option [value]="option.id" [selected]="option.id === author()">{{ option.name }}</option>
@@ -44,17 +42,20 @@
           </select>
         </label>
         @if (filtered()) {
-          <button type="button" class="btn quiet small" (click)="clearFilters()">Clear filters</button>
+          <button type="button" class="btn quiet" (click)="clearFilters()">Clear filters</button>
         }
+        <span class="end note">Lessons recorded in the console or the CLI, and imported lessons the importing member wrote, reach everyone without this step.</span>
       </div>
     }
   }
 
   @if (!lessons()) {
-    <section class="panel" aria-label="Loading lessons" aria-busy="true">
-      @for (row of [1, 2, 3]; track row) {
-        <div class="skel-row" aria-hidden="true"><span class="skel w40"></span><span class="skel w80"></span><span class="skel w60"></span></div>
-      }
+    <section class="card list lessons skeleton" aria-busy="true" inert aria-hidden="true">
+      <div class="row-list lined">
+        @for (row of [1, 2, 3]; track row) {
+          <div class="row-item"><span class="cell"><span class="trunc">A lesson someone’s agent wrote</span></span><span class="cell"><span class="trunc">When it applies</span></span><span class="cell end"><span class="btn">Confirm</span></span></div>
+        }
+      </div>
     </section>
   } @else if (!rows().length && !left()) {
     @if (filtered()) {
@@ -71,88 +72,72 @@
       </bt-empty>
     }
   } @else {
-    <section class="panel" [attr.aria-labelledby]="setLine() ? 'set-title' : null" [attr.aria-label]="setLine() ? null : 'Lessons waiting for confirmation'">
+    <section class="card list lessons" [attr.aria-labelledby]="setLine() ? 'set-title' : null" [attr.aria-label]="setLine() ? null : 'Lessons waiting for confirmation'">
       @if (setLine(); as line) {
-        <div class="setbar">
-          <p class="grow" id="set-title"><b>{{ line.count }}</b>{{ line.rest }}</p>
-          <button type="button" class="btn primary" (click)="openSet()">Confirm all {{ matching()!.toLocaleString('en-US') }}…</button>
-        </div>
+        <header class="setbar"><div class="t"><h2 class="title" id="set-title">{{ line.count }}{{ line.rest }}</h2></div></header>
       }
-      <ul class="lessons" role="list">
+      <div class="row-head" aria-hidden="true"><span>Lesson</span><span>Its agents get it when</span><span></span></div>
+      <div class="row-list lined">
         @for (row of rows(); track row.lesson.id) {
-          <li>
-            <article [attr.aria-labelledby]="'by-' + row.lesson.id">
-              <div class="quote">
-                <span class="by" [id]="'by-' + row.lesson.id">{{ row.byLine }}</span>
-                <p class="text" dir="auto">{{ row.lesson.title }}</p>
-                @if (row.lesson.prevention?.text; as prevention) {
-                  <p class="text more" dir="auto">{{ prevention }}</p>
+          <article class="row-item" [attr.aria-labelledby]="'by-' + row.lesson.id">
+            <span class="cell said">
+              <span class="text clamp-2" dir="auto">{{ row.lesson.title }}@if (row.lesson.prevention?.text; as prevention) {<span class="quiet-text"> {{ prevention }}</span>}</span>
+              <span class="byline">
+                @if (row.agent) {
+                  <bt-agent-mark [person]="row.author.name" agent="an agent" />
+                } @else {
+                  <bt-avatar size="sm" [name]="row.author.name" />
                 }
-              </div>
-              <p class="lmeta">
-                <span class="chip">
-                  <bt-icon [name]="row.lesson.recorded_trust === 'imported' || row.lesson.imported ? 'download' : 'bot'" [size]="14" />
-                  {{ row.lesson.recorded_trust === 'imported' || row.lesson.imported ? 'Imported' : 'Written by an agent' }}
-                </span>
-                <span>
-                  <!-- Each part is an element, so no space appears between a path and the punctuation after it. -->
-                  @for (part of row.anchors; track $index) {
-                    @if (part.code) {
-                      <code>{{ part.text }}</code>
-                    } @else {
-                      <span>{{ part.text }}</span>
-                    }
-                  }
-                </span>
-              </p>
-              <p class="reach" [id]="'reach-' + row.lesson.id">
-                <!-- Each part is an element, so no space appears between a path and the punctuation after it. -->
+                <span class="by" [id]="'by-' + row.lesson.id">{{ row.byLine }}</span>
+              </span>
+              <span class="vh reach" [id]="'reach-' + row.lesson.id">
                 @for (part of row.reach; track $index) {
+                  <span>{{ part.text }}</span>
+                }
+              </span>
+              @if (row.placeholder) {
+                <span class="quiet-text">Its author is a placeholder from the devkit import, so it reaches no one yet.</span>
+              }
+              @if (rowError()?.id === row.lesson.id) {
+                <span class="row-error" role="alert">{{ rowError()!.text }}</span>
+              }
+            </span>
+            <span class="cell when" data-label="When">
+              <span class="trunc">
+                <!-- Each part is an element, so no space appears between a path and the punctuation after it. -->
+                @for (part of row.anchors; track $index) {
                   @if (part.code) {
-                    <code>{{ part.text }}</code>
+                    <span class="key">{{ part.text }}</span>
                   } @else {
                     <span>{{ part.text }}</span>
                   }
                 }
-              </p>
-              @if (rowError()?.id === row.lesson.id) {
-                <p class="row-error" role="alert">{{ rowError()!.text }}</p>
+              </span>
+            </span>
+            <span class="cell end actions">
+              @if (canConfirm()) {
+                <button type="button" class="btn" [attr.aria-describedby]="'reach-' + row.lesson.id" [disabled]="busy() === row.lesson.id" (click)="confirmOne(row.lesson)">
+                  {{ busy() === row.lesson.id ? 'Confirming…' : 'Confirm' }}<span class="vh"> lesson</span>
+                </button>
               }
-              @if (canConfirm() || row.importTotal) {
-                <div class="actions">
-                  @if (canConfirm()) {
-                    <button
-                      type="button"
-                      class="btn"
-                      [attr.aria-describedby]="'reach-' + row.lesson.id"
-                      [disabled]="busy() === row.lesson.id"
-                      (click)="confirmOne(row.lesson)"
-                    >
-                      {{ busy() === row.lesson.id ? 'Confirming…' : 'Confirm lesson' }}
-                    </button>
-                  }
-                  @if (row.importTotal && !(current() === 'imported' && author())) {
-                    <button type="button" class="btn quiet" (click)="seeImport(row.lesson)">See all {{ row.importTotal.toLocaleString('en-US') }} from this import</button>
-                  }
-                </div>
+              @if (row.importTotal && !(current() === 'imported' && author())) {
+                <button type="button" class="btn quiet" (click)="seeImport(row.lesson)">See all {{ row.importTotal.toLocaleString('en-US') }} from this import</button>
               }
-            </article>
-          </li>
+            </span>
+          </article>
         }
-        @if (left()) {
-          <li class="more">
-            <p class="sub">
-              and {{ left().toLocaleString('en-US') }} more.
-              <button type="button" class="btn quiet" [disabled]="busy() === 'more'" (click)="more()">
-                {{ busy() === 'more' ? 'Loading…' : 'Show ' + (left() < 50 ? left() : 50) + ' more' }}
-              </button>
-            </p>
-            @if (moreFailed()) {
-              <p class="row-error" role="alert">baton did not answer, so no more lessons loaded. Try again in a moment.</p>
-            }
-          </li>
-        }
-      </ul>
+      </div>
+      @if (left()) {
+        <footer>
+          <span class="meta">and {{ left().toLocaleString('en-US') }} more.</span>
+          <button type="button" class="btn quiet" [disabled]="busy() === 'more'" (click)="more()">
+            {{ busy() === 'more' ? 'Loading…' : 'Show ' + (left() < 50 ? left() : 50) + ' more' }}
+          </button>
+          @if (moreFailed()) {
+            <span class="row-error" role="alert">baton did not answer, so no more lessons loaded. Try again in a moment.</span>
+          }
+        </footer>
+      }
     </section>
   }
 }

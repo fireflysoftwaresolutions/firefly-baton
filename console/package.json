@@ -4,7 +4,7 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
-    "build": "ng build",
+    "build": "ng build console",
     "watch": "ng build --watch --configuration development",
     "test": "ng test baton-ui --watch=false && ng test console --watch=false",
     "lint": "ng lint",
