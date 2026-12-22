@@ -73,5 +73,5 @@ def test_every_end_to_end_abuse_case_has_a_row() -> None:
     assert sorted(cases - set(mapped())) == []
 
 
-def test_the_map_lists_the_31_end_to_end_criteria() -> None:
-    assert len([identifier for identifier in mapped() if identifier.startswith("AC-")]) == 31
+def test_the_map_lists_the_39_end_to_end_criteria() -> None:
+    assert len([identifier for identifier in mapped() if identifier.startswith("AC-")]) == 39

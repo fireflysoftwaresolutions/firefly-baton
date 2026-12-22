@@ -106,13 +106,16 @@ def baton_realm(keycloak_server: Keycloak) -> str:
 
 
 @pytest.fixture(scope="session")
-def baton_settings(baton_database: BatonDatabase, keycloak_server: Keycloak, baton_realm: str) -> ServerSettings:
+def baton_settings(
+    baton_database: BatonDatabase, keycloak_server: Keycloak, baton_realm: str, artifacts: Path
+) -> ServerSettings:
     secret = keycloak_server.regenerate_secret(baton_realm, CONSOLE_CLIENT)
     settings = ServerSettings(
         database_url=baton_database.app_url,
         oidc_issuer=keycloak_server.issuer(baton_realm),
         oidc_client_id=CONSOLE_CLIENT,
         oidc_client_secret=secret,
+        checkpoint_sink=artifacts / "checkpoints",
     )
     keycloak_server.point_realm_at(baton_realm, settings.public_url)
     return settings

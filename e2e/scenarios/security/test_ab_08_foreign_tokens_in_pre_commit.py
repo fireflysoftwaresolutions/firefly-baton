@@ -9,7 +9,6 @@ from e2e.scenarios.steps import claim, git_event, journal, start_session
 
 
 @pytest.mark.criteria("AB-08")
-@pytest.mark.waits_for("identity", "coordination", "execution", "journal", "hooks-endpoint-and-live", "ledger-handoffs")
 def test_a_pre_commit_with_bens_token_and_session_is_still_a_foreign_claim(acme: Acme, ana: Seat, ben: Seat) -> None:
     ben_session = start_session(ben)
     bens = claim(ben.api, acme.project(), ["src/api/users.py"], session=ben_session)["claim"]
@@ -31,13 +30,14 @@ def test_a_pre_commit_with_bens_token_and_session_is_still_a_foreign_claim(acme:
             paths=["src/api/users.py"],
             head=head,
             session_hint=ben_session,
-            commit={"sha": head, "parents": [], "author_email_sha256": None},
+            commit={"sha": head, "parents": []},  # no author hash: the contract makes it optional, never null
         ),
     )
     done.expect(200)
     commits = [
         entry
-        for entry in journal(ana.api, project=acme.project().id, path="src/api/users.py", type="result.recorded")
+        # A commit's result names no paths (contracts/events.md, result.recorded), so it is found by its sha.
+        for entry in journal(ana.api, project=acme.project().id, type="result.recorded")
         if entry["payload"].get("details", {}).get("sha") == head
     ]
     assert commits, "the commit was not recorded"

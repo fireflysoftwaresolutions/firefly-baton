@@ -11,7 +11,7 @@ from pathlib import Path
 import asyncpg
 import pytest
 
-from e2e.harness.postgres import BatonDatabase, PostgresEndpoint, require_version
+from e2e.harness.postgres import BatonDatabase, Database, PostgresEndpoint, require_version
 from e2e.harness.server import base_environment
 
 
@@ -104,5 +104,46 @@ def test_prepared_databases_are_separate(postgres: PostgresEndpoint, chain: str,
     other = BatonDatabase.prepare(postgres, environment=base_environment(), log=tmp_path / "m.log")
     try:
         assert other.fetchval("SELECT count(*) FROM baton.journal_entries WHERE chain_id = $1::uuid", chain) == 0
+    finally:
+        other.drop()
+
+
+def test_a_login_password_is_quoted_as_a_literal(postgres: PostgresEndpoint) -> None:
+    """A password with a quote and a backslash still signs in, and nothing of it runs as SQL."""
+    plain = Database(postgres, postgres.admin_database)
+    role = f"harness_{uuid.uuid4().hex[:8]}"
+    password = f"it's a \\ {uuid.uuid4().hex}'; DROP ROLE postgres; --"  # generated, with a quote and a backslash
+    plain.execute(str(plain.fetchval("SELECT format('CREATE ROLE %I', $1::text)", role)))
+    try:
+        plain.set_login_password(role, password)
+
+        async def sign_in() -> str:
+            dsn = postgres.dsn(database=postgres.admin_database, user=role, password=password)
+            connection = await asyncpg.connect(dsn)
+            try:
+                return str(await connection.fetchval("SELECT current_user"))
+            finally:
+                await connection.close()
+
+        assert asyncio.run(sign_in()) == role
+    finally:
+        plain.execute(str(plain.fetchval("SELECT format('DROP ROLE IF EXISTS %I', $1::text)", role)))
+
+
+def test_preparing_another_database_keeps_the_first_ones_login(
+    postgres: PostgresEndpoint, database: BatonDatabase, tmp_path: Path
+) -> None:
+    """The login roles are the cluster's: a second database prepared on it must not lock out a running server."""
+    other = BatonDatabase.prepare(postgres, environment=base_environment(), log=tmp_path / "m.log")
+    try:
+
+        async def sign_in() -> str:
+            connection = await asyncpg.connect(database.app_url.replace("+asyncpg", ""))
+            try:
+                return str(await connection.fetchval("SELECT current_user"))
+            finally:
+                await connection.close()
+
+        assert asyncio.run(sign_in()) == "baton_app"
     finally:
         other.drop()

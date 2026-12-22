@@ -9,7 +9,6 @@ from e2e.scenarios.steps import hook_event, journal, replay_batch
 
 
 @pytest.mark.criteria("AB-18")
-@pytest.mark.waits_for("identity", "execution", "journal", "hooks-endpoint-and-live")
 def test_a_replay_with_another_installation_is_refused(acme: Acme, ana: Seat, ben: Seat) -> None:
     event = hook_event("edit.done", host_session_id="ana-claude-offline", seq=1, paths=["src/a.py"], outage=True)
     batch = replay_batch(ben.device.login.install_id_hash, local_key="ana-claude-offline", events=[event])

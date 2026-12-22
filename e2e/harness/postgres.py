@@ -21,6 +21,7 @@ import secrets
 from collections.abc import Coroutine, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import quote, unquote, urlsplit
@@ -153,6 +154,14 @@ class Database:
         rows = self.fetch(sql, *arguments)
         return next(iter(rows[0].values())) if rows else None
 
+    def set_login_password(self, role: str, password: str) -> None:
+        """``ALTER ROLE ... LOGIN PASSWORD``, which takes no bind parameters: the server quotes the role as an
+        identifier and the password as a literal (``format`` with ``%I`` and ``%L``), so no value is pasted into SQL."""
+        statement = self.fetchval(
+            "SELECT format('ALTER ROLE %I LOGIN PASSWORD %L', $1::text, $2::text)", role, password
+        )
+        self.execute(str(statement))
+
 
 async def _execute(endpoint: PostgresEndpoint, database: str, sql: str, *arguments: object) -> str:
     connection = await asyncpg.connect(endpoint.dsn(database=database))
@@ -174,14 +183,22 @@ async def _fetch(
         await connection.close()
 
 
+@cache
+def login_passwords(endpoint: PostgresEndpoint) -> tuple[str, str]:
+    """The passwords of ``baton_owner`` and ``baton_app``, generated once per cluster and run.
+
+    The two roles belong to the cluster, not to one database: a fresh pair for each prepared database would lock out
+    the server already connected to an earlier one (its replicas, its bootstrap, a new pooled connection).
+    """
+    return secrets.token_hex(24), secrets.token_hex(24)
+
+
 class BatonDatabase(Database):
     """A database prepared for the server: installed, migrated, with login credentials for its two login roles."""
 
     def __init__(self, endpoint: PostgresEndpoint, name: str) -> None:
         super().__init__(endpoint, name)
-        # Hex only, so the values are safe inside ALTER ROLE ... PASSWORD literals.
-        self.owner_password = secrets.token_hex(24)
-        self.app_password = secrets.token_hex(24)
+        self.owner_password, self.app_password = login_passwords(endpoint)
 
     @classmethod
     def prepare(cls, endpoint: PostgresEndpoint, *, environment: Mapping[str, str], log: Path) -> BatonDatabase:
@@ -211,8 +228,8 @@ class BatonDatabase(Database):
                 f"{POSTGRES_INSTALLATION.relative_to(POSTGRES_INSTALLATION.parents[2])} is not built yet"
             )
         self.execute(POSTGRES_INSTALLATION.read_text(encoding="utf-8"))
-        self.execute(f"ALTER ROLE baton_owner LOGIN PASSWORD '{self.owner_password}'")
-        self.execute(f"ALTER ROLE baton_app LOGIN PASSWORD '{self.app_password}'")
+        self.set_login_password("baton_owner", self.owner_password)
+        self.set_login_password("baton_app", self.app_password)
 
     def migrate(self, *, environment: Mapping[str, str], log: Path) -> None:
         if not (SERVER_PACKAGE / "alembic.ini").is_file():

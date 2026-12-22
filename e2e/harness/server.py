@@ -47,6 +47,9 @@ class ServerSettings:
     oidc_client_id: str | None = None
     oidc_client_secret: str | None = None
     trusted_proxies: str = "127.0.0.1"
+    # Where journal checkpoints are archived outside the database (``baton.checkpoint-sink``); without one the server
+    # verifies no chain (``sink_unreadable``).
+    checkpoint_sink: Path | None = None
     extra: Mapping[str, str] = field(default_factory=dict[str, str])
 
     @property
@@ -71,6 +74,9 @@ class ServerSettings:
             environment["PYFLY_BATON_OIDC_CLIENT_ID"] = self.oidc_client_id
         if self.oidc_client_secret is not None:
             environment["PYFLY_BATON_OIDC_CLIENT_SECRET"] = self.oidc_client_secret
+        if self.checkpoint_sink is not None:
+            environment["PYFLY_BATON_CHECKPOINT_SINK_KIND"] = "directory"
+            environment["PYFLY_BATON_CHECKPOINT_SINK_DIRECTORY"] = str(self.checkpoint_sink)
         environment.update(self.extra)
         return environment
 

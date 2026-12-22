@@ -42,7 +42,6 @@ def initech(acme: Acme, baton_settings: ServerSettings, keycloak_server: Keycloa
 
 
 @pytest.mark.criteria("AB-52")
-@pytest.mark.waits_for("identity", "portfolio")
 def test_another_organizations_project_does_not_exist_for_acme(acme: Acme, ana: Seat, initech: Initech) -> None:
     looked_up = ana.api.call("getProject", path={"projectId": initech.project_id})
     listed = ana.api.call("listProjects").expect(200).json()["items"]
@@ -51,7 +50,6 @@ def test_another_organizations_project_does_not_exist_for_acme(acme: Acme, ana: 
 
 
 @pytest.mark.criteria("AB-52")
-@pytest.mark.waits_for("identity", "portfolio")
 def test_acmes_project_does_not_exist_for_initech(acme: Acme, initech: Initech) -> None:
     looked_up = initech.console.api.call("getProject", path={"projectId": acme.project().id})
     claims = initech.console.api.call("listClaims", query={"project": acme.project().id})

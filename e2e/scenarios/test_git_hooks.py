@@ -33,7 +33,6 @@ def change_users_module(repository: GitRepository) -> None:
 
 
 @pytest.mark.criteria("AC-65")
-@pytest.mark.waits_for(*GIT)
 def test_a_commit_under_a_foreign_exclusive_claim_is_stopped_or_warned(
     acme: Acme, ana: Seat, ben: Seat, tmp_path: Path
 ) -> None:

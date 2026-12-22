@@ -17,7 +17,6 @@ CONSOLE_CLIENT = "baton-console"
 
 
 @pytest.mark.criteria("AB-54", "AC-159")
-@pytest.mark.waits_for("identity", "mcp", "mcp-oauth")
 @pytest.mark.parametrize("version", PROTOCOL_VERSIONS)
 def test_a_token_for_another_audience_gets_the_resource_challenge(
     acme: Acme, baton_settings: ServerSettings, keycloak_server: Keycloak, baton_realm: str, version: ProtocolVersion

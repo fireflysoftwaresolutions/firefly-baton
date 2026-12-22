@@ -68,3 +68,16 @@ def test_an_answer_outside_the_contract_fails_the_scenario() -> None:
     api = api_answering(200, {"service": "firefly-baton"}, "application/json")
     with pytest.raises(ContractViolationError, match="getMeta 200"):
         api.call("getMeta")
+
+
+def test_an_ndjson_export_is_checked_as_the_text_it_is_and_read_line_by_line() -> None:
+    header = {"format": "baton-journal-export", "chain": "chn_1", "from_seq": 1}
+    row = {"entry": {"seq": 1}, "prev_hash": "00" * 32, "hash": "ab" * 32}
+    text = f"{json.dumps(header)}\n{json.dumps(row)}\n"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=text.encode(), headers={"content-type": "application/x-ndjson"})
+
+    api = Api("http://baton.test", token=DEVICE_TOKEN, client=httpx.Client(transport=httpx.MockTransport(respond)))
+    answer = api.call("exportJournal", query={"chain": "chn_1"})
+    assert answer.body == [header, row]

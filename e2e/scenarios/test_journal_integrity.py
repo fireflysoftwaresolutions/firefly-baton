@@ -49,7 +49,6 @@ def export(acme: Acme, chain: str) -> list[dict[str, Any]]:
 
 
 @pytest.mark.criteria("AC-43")
-@pytest.mark.waits_for("identity", "portfolio", "coordination", "execution", "journal")
 def test_an_altered_entry_breaks_the_chain_at_that_entry(acme: Acme, ana: Seat, baton_database: BatonDatabase) -> None:
     chain = fill_chain(acme, ana, ENTRIES)
     auditor = acme.members["ida"].api

@@ -63,3 +63,14 @@ def test_the_settings_reach_the_server_under_pyflys_names(monkeypatch: pytest.Mo
         False,
     )
     assert environment["PYFLY_BATON_PUBLIC_URL"] == f"http://127.0.0.1:{environment['PYFLY_SERVER_PORT']}"
+
+
+def test_a_checkpoint_directory_reaches_the_server_as_its_sink(tmp_path: Path) -> None:
+    sink = tmp_path / "checkpoints"
+    configured = ServerSettings(database_url="postgresql+asyncpg://baton_app@127.0.0.1:1/baton", checkpoint_sink=sink)
+    environment = configured.environment()
+    assert (environment["PYFLY_BATON_CHECKPOINT_SINK_KIND"], environment["PYFLY_BATON_CHECKPOINT_SINK_DIRECTORY"]) == (
+        "directory",
+        str(sink),
+    )
+    assert "PYFLY_BATON_CHECKPOINT_SINK_KIND" not in settings().environment()

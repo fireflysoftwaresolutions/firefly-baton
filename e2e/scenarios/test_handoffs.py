@@ -12,10 +12,9 @@ NOTE = "refund tests are half done"
 
 
 @pytest.mark.criteria("AC-26", "AB-67")
-@pytest.mark.waits_for(*HANDOFFS)
 def test_an_accepted_handoff_moves_the_claim_with_a_new_token(acme: Acme, ana: Seat, ben: Seat) -> None:
     held = claim(ana.api, acme.project(), ["src/api/**"], session=start_session(ana))["claim"]
-    ben_session = start_session(ben)
+    ben_session = start_session(ben, project=acme.project())  # a receiving session works in the handoff's project
     handoff = (
         ana.api.call(
             "createHandoff",

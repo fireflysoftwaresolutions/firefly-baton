@@ -281,6 +281,13 @@ class Keycloak:
             subject=subject,
         )
 
+    def find_person(self, realm: str, username: str) -> str | None:
+        """The subject (Keycloak's user id) of the account with exactly this username, or ``None`` when none has it."""
+        with self._admin_client() as admin:
+            found = admin.get(f"/{realm}/users", params={"username": username, "exact": "true"}).raise_for_status()
+        accounts: list[dict[str, Any]] = found.json()
+        return next((str(account["id"]) for account in accounts if account.get("username") == username), None)
+
     def authorization_code(
         self,
         realm: str,

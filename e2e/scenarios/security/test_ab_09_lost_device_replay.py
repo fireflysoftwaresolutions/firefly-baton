@@ -14,7 +14,6 @@ BOUND_SECONDS = 5.0
 
 
 @pytest.mark.criteria("AB-09", "AC-62")
-@pytest.mark.waits_for("identity", "coordination", "execution", "journal", "hooks-endpoint-and-live")
 def test_a_lost_device_stops_working_within_five_seconds(acme: Acme, ben: Seat, cara: Seat) -> None:
     ben_session = start_session(ben)
     held = claim(ben.api, acme.project(), ["src/b.py"], session=ben_session)["claim"]
@@ -44,7 +43,7 @@ def test_a_lost_device_stops_working_within_five_seconds(acme: Acme, ben: Seat, 
     event = hook_event("edit.done", host_session_id="ben-codex", seq=1, paths=["src/b.py"], outage=True)
     batch = replay_batch(ben.device.login.install_id_hash, local_key="ben-codex", events=[event])
     replay = ben.api.call("replaySession", body=batch)
-    assert replay.status == 403
+    assert (replay.status, replay.problem) == (401, "token-revoked")  # the lost device's token no longer signs in
     refused = journal(owner, type="access.refused")
     assert any(entry["payload"]["operation"] == "replaySession" for entry in refused)
     assert get_claim(owner, held["id"])["state"] == "released"

@@ -12,7 +12,6 @@ UNKNOWN_SESSION = "ses_" + "0" * 26
 
 
 @pytest.mark.criteria("AB-07")
-@pytest.mark.waits_for("identity", "execution", "journal", "hooks-endpoint-and-live")
 def test_posting_events_to_another_members_session_answers_not_found(acme: Acme, ana: Seat, ben: Seat) -> None:
     ben_session = start_session(ben)
     recorded_before = len(journal(ben.api, session=ben_session))
@@ -28,7 +27,6 @@ def test_posting_events_to_another_members_session_answers_not_found(acme: Acme,
 
 
 @pytest.mark.criteria("AB-07")
-@pytest.mark.waits_for("identity", "execution", "coordination", "mcp")
 async def test_claiming_through_mcp_with_another_members_handle_answers_not_found(
     acme: Acme, ana: Seat, ben: Seat
 ) -> None:
@@ -39,6 +37,7 @@ async def test_claiming_through_mcp_with_another_members_handle_answers_not_foun
             {
                 "session": ben_session,
                 "resource": {"kind": "path", "project": acme.project().id, "patterns": ["src/a.py"]},
+                "mode": "exclusive",
             },
         )
     assert (answer.is_error, answer.problem) == (True, "not-found")

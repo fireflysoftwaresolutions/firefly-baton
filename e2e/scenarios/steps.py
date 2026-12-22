@@ -27,12 +27,19 @@ def session_handle(runs: Iterable[HookRun]) -> str:
     raise AssertionError("the session-start answer named no baton session handle")
 
 
-def start_session(seat: Seat, *, host_kind: str = "claude-code") -> str:
-    """A session started through the API with heartbeat liveness and no heartbeat process: its lease is not renewed."""
-    answer = seat.api.call(
-        "startSession",
-        body={"host_kind": host_kind, "host_session_id": f"{seat.device.name}-{uuid.uuid4()}", "hooks": "active"},
-    )
+def start_session(seat: Seat, *, host_kind: str = "claude-code", project: Project | None = None) -> str:
+    """A session started through the API with heartbeat liveness and no heartbeat process: its lease is not renewed.
+
+    With ``project`` the session works in that project, as a session must to receive a handoff's claims there.
+    """
+    body: dict[str, Any] = {
+        "host_kind": host_kind,
+        "host_session_id": f"{seat.device.name}-{uuid.uuid4()}",
+        "hooks": "active",
+    }
+    if project is not None:
+        body["project"] = project.id
+    answer = seat.api.call("startSession", body=body)
     return str(answer.expect(201).json()["session"]["id"])
 
 

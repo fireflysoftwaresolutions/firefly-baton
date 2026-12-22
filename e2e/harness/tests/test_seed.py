@@ -1,0 +1,305 @@
+"""The demo world seed builds the console's Acme on a real server, through the API only, and only once.
+
+One server of its own (PostgreSQL in a container of its own, a Keycloak realm of its own) holds the demo world. The
+module's fixture first runs the seed until it crashes halfway, then runs it again to complete the world; the tests
+read the world back through the API as its people and check what a second run does.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from e2e.harness.errors import FeatureMissingError
+from e2e.harness.keycloak import Keycloak
+from e2e.harness.postgres import NATIVE_URL_VARIABLE, postgres_17
+from e2e.harness.seed import (
+    AGENTS,
+    CLAIMS,
+    CORPUS,
+    FINDINGS,
+    ITEM_TYPES,
+    ITEMS,
+    PEOPLE,
+    PLAN_ITEMS,
+    PROJECTS,
+    SESSIONS,
+    STUDY_RESULTS,
+    TEAMS,
+    WIP_LIMITS,
+    DemoPasswords,
+    DemoWorld,
+    SeedReport,
+    Target,
+    demo_server,
+    every,
+    main,
+    seed_demo_world,
+)
+
+HALFWAY = "project EU fee launch"
+
+
+class CrashError(RuntimeError):
+    """The seed's process dies here."""
+
+
+@dataclass
+class Seeded:
+    target: Target
+    interrupted: SeedReport
+    world: DemoWorld
+
+
+@pytest.fixture(scope="module")
+def target(keycloak_server: Keycloak, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Target]:
+    if os.environ.get(NATIVE_URL_VARIABLE):
+        pytest.skip("the demo server needs a PostgreSQL cluster of its own; the native one holds the suite's roles")
+    logs = tmp_path_factory.mktemp("demo-world")
+    with postgres_17() as postgres, demo_server(postgres, keycloak_server, logs) as served:
+        yield served
+
+
+@pytest.fixture(scope="module")
+def seeded(target: Target) -> Seeded:
+    interrupted = SeedReport()
+
+    def crash_after_the_first_project(line: str) -> None:
+        if not line.startswith("created"):
+            return
+        interrupted.created.append(line)
+        if line.endswith(HALFWAY):
+            raise CrashError(line)
+
+    with pytest.raises(CrashError):
+        seed_demo_world(target, log=crash_after_the_first_project)
+    return Seeded(target, interrupted, seed_demo_world(target))
+
+
+def _names(records: list[dict[str, Any]], key: str = "display_name") -> set[str]:
+    return {str(record[key]) for record in records}
+
+
+def _needs(world: DemoWorld, operation: str) -> None:
+    """Fail with the server's own refusal when it refused ``operation`` in this run."""
+    refused = [why for what, why in world.report.refused if what.split(" ", 1)[0] == operation]
+    if refused:
+        raise FeatureMissingError(f"{operation} is refused by the server: {refused[0]}")
+
+
+def test_the_people_and_their_teams_are_the_consoles(seeded: Seeded) -> None:
+    world = seeded.world
+    admin = world.api("omar")
+    members = list(every(admin, "listMembers"))
+    assert _names(members) == {seed.name for seed in PEOPLE.values()}
+    teams = {team["name"]: team for team in every(admin, "listTeams")}
+    for name, roster in TEAMS.values():
+        detail = admin.call("getTeam", path={"teamId": teams[name]["id"]}).expect(200).json()
+        roles = {entry["member"]["display_name"]: entry["role"] for entry in detail["members"]}
+        assert roles == {PEOPLE[person].name: role for person, role in roster.items()}
+
+
+def test_the_new_organization_has_the_built_in_item_types(seeded: Seeded) -> None:
+    types = seeded.world.api("omar").call("listItemTypes").expect(200).body
+    if not types:
+        raise FeatureMissingError("listItemTypes answers [] right after bootstrap: the built-ins are not loaded")
+    assert {base for _, _, base in ITEM_TYPES.values()} <= {str(one["key"]) for one in types}
+
+
+def test_each_person_has_capabilities_capacity_and_raj_is_away(seeded: Seeded) -> None:
+    world = seeded.world
+    for key, seed in PEOPLE.items():
+        if not seed.capabilities:
+            continue
+        member = world.api(key).call("getMember", path={"memberId": world.members[key]}).expect(200).json()
+        assert sorted(member["capabilities"]) == sorted(seed.capabilities), seed.name
+        if seed.capacity is not None:
+            assert member["capacity"] == seed.capacity, seed.name
+    away = list(every(world.api("raj"), "listAwayPeriods", path={"memberId": world.members["raj"]}))
+    assert [(period["starts_on"], period["ends_on"]) for period in away] == [("2026-12-23", "2027-01-06")]
+
+
+def test_non_code_projects_come_first_with_their_sources_and_milestones(seeded: Seeded) -> None:
+    world = seeded.world
+    api = world.api("lea")
+    projects = sorted(every(api, "listProjects"), key=lambda project: str(project["created_at"]))
+    assert [project["name"] for project in projects] == ["EU fee launch", "Fee pricing study", "Payments"]
+    for seed in PROJECTS:
+        bound = api.call("listBindings", path={"projectId": world.projects[seed.key]}).expect(200).body
+        assert sorted(one["source"]["kind"] for one in bound) == sorted(source.kind for source in seed.sources)
+        milestones = every(api, "listMilestones", path={"projectId": world.projects[seed.key]})
+        assert {(one["name"], one["due_date"]) for one in milestones} == set(seed.milestones)
+
+
+def test_every_agent_names_its_person_and_keeps_its_capabilities(seeded: Seeded) -> None:
+    world = seeded.world
+    for agent in AGENTS:
+        listed = every(world.api(agent.person), "listAgents", member=world.members[agent.person])
+        found = next(one for one in listed if one["id"] == world.agents[agent.key])
+        assert (found["label"], found["member"]["display_name"]) == (agent.label, PEOPLE[agent.person].name)
+        assert found["capacity"] == agent.capacity
+        assert sorted(found["capabilities"]) == sorted(agent.capabilities), agent.key
+
+
+def test_every_session_works_at_a_source_and_a_part_of_it(seeded: Seeded) -> None:
+    world = seeded.world
+    for seed in SESSIONS:
+        person = next(agent.person for agent in AGENTS if agent.key == seed.agent)
+        session = world.api(person).call("getSession", path={"sessionId": world.sessions[seed.key]}).expect(200).json()
+        assert session["state"] in {"active", "idle"}, seed.key
+        assert session["place"]["source"]["id"] == world.sources[seed.source], seed.key
+        if seed.part is None:
+            assert session["place"]["part"] is None, seed.key
+        else:
+            part = session["place"]["part"]
+            assert (part["kind"], part["label"]) == seed.part, seed.key
+
+
+def test_claims_hold_two_sections_of_the_report_a_sheet_and_a_folder(seeded: Seeded) -> None:
+    world = seeded.world
+    held = {}
+    for seed in CLAIMS:
+        claim = world.api("lea").call("getClaim", path={"claimId": world.claims[seed.key]}).expect(200).json()
+        held[seed.key] = (claim["state"], claim["resource"]["kind"], (claim["resource"].get("part") or {}).get("label"))
+    assert held == {
+        "market": ("granted", "doc_part", "2 Market size"),
+        "fees": ("granted", "doc_part", "3 Fees by country"),
+        "sheet": ("granted", "doc", None),
+        "drafts": ("granted", "path", None),
+    }
+
+
+def test_lea_finds_the_handoff_and_the_requests_in_her_inbox(seeded: Seeded) -> None:
+    inbox = list(every(seeded.world.api("lea"), "listInbox"))
+    kinds = sorted(str(entry["kind"]) for entry in inbox)
+    assert kinds.count("handoff") == 1
+    assert kinds.count("request") >= 2
+
+
+def test_the_board_holds_the_launch_items_in_every_state_with_limits(seeded: Seeded) -> None:
+    world = seeded.world
+    _needs(world, "createItem")
+    board = world.api("lea").call("getBoard", query={"project": world.projects["acme/eu-fee-launch"]}).expect(200)
+    columns = {column["state"]: column for column in board.json()["columns"]}
+    counts = {state: int(columns[state]["count"]) for state in columns}
+    expected: dict[str, int] = {}
+    for item in ITEMS:
+        expected[item.state] = expected.get(item.state, 0) + 1
+    assert {state: counts.get(state, 0) for state in expected} == expected, world.report.refused
+    assert {state: columns[state].get("limit") for state in WIP_LIMITS} == WIP_LIMITS
+
+
+def test_the_plan_has_its_owner_its_items_and_a_take_request(seeded: Seeded) -> None:
+    world = seeded.world
+    _needs(world, "createItem")
+    assert world.plan is not None
+    api = world.api("lea")
+    plan = api.call("getPlan", path={"planId": world.plan}).expect(200).json()
+    assert plan["owner"]["id"] == world.members["lea"]
+    work = api.call("getPlanWork", path={"planId": world.plan}).expect(200).json()
+    titles = {str(unit["title"]) for unit in work["units"]}
+    assert titles == set(PLAN_ITEMS)
+    take = api.call("getItem", path={"itemId": world.items["Source review for FR fees"]}).expect(200).json()
+    assert take["take_requests_open"] == 1
+
+
+def test_the_study_cites_its_corpus_in_findings_and_has_a_deck_and_a_dataset_version(seeded: Seeded) -> None:
+    world = seeded.world
+    api = world.api("ana")
+    entries = every(api, "listCorpusEntries", path={"sourceId": world.sources["benchmarks"]})
+    assert {str(entry["title"]) for entry in entries} == {title for title, _ in CORPUS}
+    _needs(world, "recordFinding")
+    _needs(world, "recordResult")
+    findings = list(every(api, "listFindings", project=world.projects["acme/fee-pricing"]))
+    assert len(findings) == len(FINDINGS)
+    assert all(finding["citations"] for finding in findings)
+    kinds = {str(result["kind"]) for result in every(api, "listResults", project=world.projects["acme/fee-pricing"])}
+    assert kinds == {"finding", *(kind for kind, _ in STUDY_RESULTS)}
+
+
+def test_a_run_that_crashed_halfway_is_completed_by_the_next(seeded: Seeded) -> None:
+    created_first = [line.removeprefix("created").strip() for line in seeded.interrupted.created]
+    assert created_first[-1] == HALFWAY
+    assert HALFWAY not in seeded.world.report.created
+    assert "project Fee pricing study" in seeded.world.report.created
+
+
+def test_a_second_run_changes_nothing_and_says_so(seeded: Seeded) -> None:
+    world = seeded.world
+
+    def snapshot() -> dict[str, int]:
+        lea, ana = world.api("lea"), world.api("ana")
+        return {
+            "members": len(list(every(lea, "listMembers"))),
+            "projects": len(list(every(lea, "listProjects"))),
+            "devices of Ana": len(list(every(ana, "listDevices"))),
+            "agents of Ana": len(list(every(ana, "listAgents", member=world.members["ana"]))),
+            # A console sign-in is a visit the server keeps as a session of agent ``direct``; each run signs its
+            # people in again, so only the agents' sessions are the world's.
+            "live agent sessions": sum(
+                1 for one in every(lea, "listSessions", live="true") if one["host_kind"] != "direct"
+            ),
+            "live claims": len(list(every(lea, "listClaims", live="true"))),
+            "inbox of Lea": len(list(every(lea, "listInbox"))),
+        }
+
+    before = snapshot()
+    again = seed_demo_world(seeded.target)
+    assert (again.report.created, again.report.refused) == ([], [])
+    assert "nothing changed" in again.report.summary()
+    assert snapshot() == before
+
+
+def test_a_report_without_creations_says_nothing_changed() -> None:
+    report = SeedReport()
+    report.note("exists", "team Payments")
+    assert report.summary().splitlines() == [
+        "created 0, already there 1, refused 0",
+        "nothing changed: the demo world was already complete",
+    ]
+    report.note("created", "team Ledger")
+    assert "nothing changed" not in report.summary()
+
+
+def test_demo_passwords_are_random_kept_private_and_read_again(tmp_path: Path) -> None:
+    store = tmp_path / "state" / "passwords.json"
+    first = DemoPasswords(store).new("demo-acme", "ana")
+    other = DemoPasswords(store).new("demo-acme", "ben")
+
+    assert (DemoPasswords(store).known("demo-acme", "ana"), DemoPasswords(store).known("demo-acme", "ben")) == (
+        first,
+        other,
+    )
+    assert first != other
+    assert len(first) >= 24
+    assert DemoPasswords(store).known("demo-other", "ana") is None  # a password is the realm's
+    assert stat.S_IMODE(store.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize(
+    ("arguments", "refusal"),
+    [
+        (["--realm", "baton"], "--realm baton is the deployment's own realm"),
+        (["--server-url", "https://baton.example"], "seeds only a server on this machine"),
+    ],
+)
+def test_the_command_refuses_the_deployments_realm_and_a_remote_server(
+    arguments: list[str], refusal: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    required = {
+        "--server-url": "http://127.0.0.1:8080",
+        "--database-url": "postgresql+asyncpg://baton_app@127.0.0.1:1/baton",
+        "--keycloak-url": "http://127.0.0.1:1",
+        "--keycloak-admin-password": "unused",
+        "--passwords-file": str(tmp_path / "passwords.json"),
+    }
+    given = dict(zip(arguments[::2], arguments[1::2], strict=True))
+    argv = [part for name, value in {**required, **given}.items() for part in (name, value)]
+    assert main(argv) == 2
+    assert refusal in capsys.readouterr().err

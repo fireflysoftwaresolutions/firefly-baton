@@ -12,7 +12,6 @@ from e2e.scenarios.steps import journal, start_session
 
 
 @pytest.mark.criteria("AB-13")
-@pytest.mark.waits_for("identity", "execution", "journal", "inbox-knowledge-reports")
 def test_a_second_rotation_from_the_same_parent_revokes_the_family(acme: Acme, ana: Seat) -> None:
     session = start_session(ana)
     first = ana.api.call("rotateToken", idempotency_key=str(uuid.uuid4())).expect(200).json()

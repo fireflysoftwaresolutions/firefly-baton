@@ -38,7 +38,6 @@ def state_is(api: Api, claim_id: str, state: str) -> Callable[[], dict[str, Any]
 
 
 @pytest.mark.criteria("AC-12", "AC-13")
-@pytest.mark.waits_for(*SESSIONS, "hooks-endpoint-and-live")
 def test_an_unrenewed_lease_expires_and_the_next_waiter_is_granted(
     acme: Acme, ana: Seat, ben: Seat, policy: Callable[..., Any]
 ) -> None:
@@ -68,7 +67,6 @@ def test_an_unrenewed_lease_expires_and_the_next_waiter_is_granted(
 
 
 @pytest.mark.criteria("AC-12")
-@pytest.mark.waits_for(*SESSIONS, "hooks-endpoint-and-live")
 def test_the_expiry_and_the_grant_reach_the_live_stream(
     acme: Acme, ana: Seat, ben: Seat, lea: Seat, policy: Callable[..., Any]
 ) -> None:
@@ -85,7 +83,6 @@ def test_the_expiry_and_the_grant_reach_the_live_stream(
 
 
 @pytest.mark.criteria("AC-30")
-@pytest.mark.waits_for(*SESSIONS, "inbox-knowledge-reports")
 def test_a_lead_breaks_a_stale_claim(acme: Acme, ana: Seat, ben: Seat) -> None:
     ana_session = start_session(ana)
     held = claim(ana.api, acme.project(), ["src/a.py"], session=ana_session)["claim"]

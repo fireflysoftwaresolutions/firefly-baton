@@ -21,6 +21,7 @@ from e2e.harness.gitrepo import GitRepository
 from e2e.harness.hosts import HostKind, SimulatedHost
 from e2e.harness.keycloak import Keycloak, Person
 from e2e.harness.server import ServerSettings, bootstrap
+from e2e.harness.waiting import eventually
 
 OrgRole = Literal["admin", "auditor", "member"]
 TeamRole = Literal["lead", "member"]
@@ -144,6 +145,9 @@ class Seat:
         return self.acme.host(kind, self.device, self.checkout)
 
 
+# R17.4: a revoked device's sessions end and its claims are released within 5 seconds.
+REVOCATION_SECONDS = 5.0
+
 SCENARIO_FILES = {"src/api/users.py": "def refund():\n    return 0\n", "src/a.py": "A = 1\n", "src/b.py": "B = 1\n"}
 
 
@@ -159,10 +163,23 @@ def seat(acme: Acme, root: Path, owner: str, name: str, platform: Platform, proj
 
 
 def revoke(seat: Seat) -> None:
-    """The owner revokes the device: its sessions end and its claims are released (R17.4)."""
-    seat.device.owner.api.call(
-        "revokeDevice", path={"deviceId": seat.device.login.device_id}, body={"reason": "end of the scenario"}
-    )
+    """The owner revokes the device: its sessions end and its claims are released (R17.4).
+
+    The sessions end within 5 seconds of the revocation, not inside it, so the teardown waits for them: otherwise the
+    next scenario meets this one's claims. A revocation that fails, or sessions that outlive the bound, fail this
+    scenario's teardown; a device the scenario already revoked (a lost device) is only waited for.
+    """
+    owner = seat.device.owner.api
+    device = seat.device.login.device_id
+    answer = owner.call("revokeDevice", path={"deviceId": device}, body={"reason": "end of the scenario"})
+    if not (answer.status == 409 and answer.problem == "device-revoked"):
+        answer.expect(200)
+
+    def ended() -> bool | None:
+        listed = owner.call("listSessions", query={"device": device}).expect(200).json()["items"]
+        return True if all(one["state"] == "ended" for one in listed) else None
+
+    eventually(ended, timeout=REVOCATION_SECONDS, what=f"the sessions of {seat.device.name} to end")
 
 
 def build_acme(settings: ServerSettings, keycloak: Keycloak, realm: str) -> Acme:

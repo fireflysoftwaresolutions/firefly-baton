@@ -106,3 +106,11 @@ def test_the_baton_realm_is_filled_as_kc_sh_import_fills_it() -> None:
 def test_a_placeholder_the_harness_cannot_fill_is_an_error() -> None:
     with pytest.raises(ValueError, match="BATON_SOMETHING"):
         realm_with_values({"value": "${BATON_SOMETHING}"}, "http://127.0.0.1:1")
+
+
+def test_find_person_names_an_existing_account_by_its_exact_username(
+    keycloak_server: Keycloak, realm: str, ana: Person
+) -> None:
+    keycloak_server.create_person(realm, Person("anabel", "Anabel Ruiz", "anabel@acme.example"))
+    assert keycloak_server.find_person(realm, "ana") == ana.subject
+    assert keycloak_server.find_person(realm, "an") is None  # Keycloak's search matches prefixes; this does not

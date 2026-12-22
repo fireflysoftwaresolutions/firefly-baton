@@ -155,6 +155,7 @@ def test_verified_audit_records_become_imported_entries_without_identity_text(im
     assert BEN not in json.dumps(mine)
 
 
+@pytest.mark.criteria("AB-65")
 def test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in(acme: Acme, tmp_path: Path) -> None:
     ana = acme.members["ana"]
     records = [r.wire() for r in plan_import(copy_fixture(tmp_path / ".handoff")).records if r.kind == "audit_record"]
@@ -169,6 +170,7 @@ def test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in(acme:
     ana.api.call("completeImport", path={"importId": import_id}).expect(200)
 
 
+@pytest.mark.criteria("AB-65")
 def test_a_member_cannot_map_another_persons_identity_to_themself(acme: Acme) -> None:
     ana = acme.members["ana"]
     body = {

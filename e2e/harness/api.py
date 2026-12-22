@@ -24,6 +24,7 @@ from e2e.harness.contract import Contract
 from e2e.harness.errors import FeatureMissingError
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+NDJSON_MEDIA_TYPE = "application/x-ndjson"
 _NOT_SERVED = frozenset({404, 405, 501})
 
 
@@ -132,7 +133,9 @@ class Api:
         answer = _answer(operation_id, response)
         if answer.status in _NOT_SERVED and answer.problem not in problem_slugs():
             raise FeatureMissingError(f"{operation_id} ({operation.method.upper()} {operation.path}) is not served yet")
-        self.contract.validate_answer(operation, answer.status, answer.media_type, answer.body)
+        # The contract types an NDJSON answer as one string (its text); the scenarios read it as its parsed lines.
+        checked = response.text if answer.media_type == NDJSON_MEDIA_TYPE else answer.body
+        self.contract.validate_answer(operation, answer.status, answer.media_type, checked)
         return answer
 
 
@@ -143,7 +146,7 @@ def _answer(operation_id: str, response: httpx.Response) -> Answer:
         body = None
     elif media_type in {"application/json", PROBLEM_MEDIA_TYPE}:
         body = response.json()
-    elif media_type == "application/x-ndjson":
+    elif media_type == NDJSON_MEDIA_TYPE:
         body = [json.loads(line) for line in response.text.splitlines() if line.strip()]
     else:
         body = response.text

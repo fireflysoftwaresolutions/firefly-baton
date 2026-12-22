@@ -108,7 +108,7 @@ that answers the framework's own 404, a file of another owner), the harness rais
 
 ## Acceptance criteria map
 
-The 31 criteria marked `[e2e]` in the requirements. **Written** tests exist and wait for the slices named in their
+The 39 criteria marked `[e2e]` in the requirements. **Written** tests exist and wait for the slices named in their
 `waits_for` marker; **planned** ones are the next scenarios the e2e step writes. The slice owner builds what the test
 needs; the QA engineer (Mouse) writes and keeps the test.
 
@@ -145,6 +145,14 @@ needs; the QA engineer (Mouse) writes and keeps the test.
 | AC-167 | R38.11 | planned: `test_mcp_app.py` | planned | AI engineer (Rama-Kandra), Frontend engineer (Trinity) |
 | AC-173 | R39.2, R39.3 | planned: `test_platforms.py`, `platforms("windows")` | planned | DevEx engineer (Kid) |
 | AC-178 | R39.6 | planned: `test_platforms.py`, the simulator's `shell` for PowerShell 7, 5.1, cmd.exe and Git Bash | planned | DevEx engineer (Kid) |
+| AC-294 | R54.4, R54.5, R54.6 | `e2e/scenarios/test_who_does_what.py::test_replacing_a_responsible_needs_a_reason_is_journaled_and_tells_everyone` | written | Backend engineer (Tank) |
+| AC-298 | R55.1, R55.2, R55.3, R55.5 | `e2e/scenarios/test_who_does_what.py::test_a_distribution_by_capability_and_load_is_previewed_before_it_applies`, among people; planned: the same among agents of set capacity | written in part | Backend engineer (Tank) |
+| AC-302 | R56.3, R56.4, R56.9 | `e2e/scenarios/test_who_does_what.py::test_a_member_asks_to_take_work_and_the_accountable_accepts` | written | Backend engineer (Tank) |
+| AC-309 | R57.1, R57.2, R57.3, R57.5, R16.15 | `e2e/scenarios/test_who_does_what.py::test_the_board_shows_a_plans_items_by_state_with_a_lane_per_person` | written | Backend engineer (Tank), Frontend engineer (Trinity) |
+| AC-311 | R57.6 | `e2e/scenarios/test_who_does_what.py::test_a_wip_limit_warns_and_never_blocks` | written | Backend engineer (Tank) |
+| AC-324 | R59.2, R59.3 | `e2e/scenarios/test_who_does_what.py::test_a_lead_adds_a_member_from_the_console_and_her_agent_cannot`; planned: the console's sign-in again after 40 minutes (browser) | written in part | Backend engineer (Tank), Frontend engineer (Trinity) |
+| AC-327 | R31.6, R59.5, R59.6, R59.7 | `e2e/scenarios/test_who_does_what.py::test_the_team_view_shows_each_person_with_availability_and_load_the_reader_may_see`; planned: each row's agents with their surfaces and capabilities | written in part | Backend engineer (Tank) |
+| AC-329 | R24.2 | planned: `test_work_items.py`, a research item's lock renewed by its session's activity on the database clock | planned | Senior engineer (Neo) |
 
 The same scenarios also prove AC-13 (old token rejected), AC-19 (one member's two sessions conflict) and AC-24
 (waiters in arrival order).
@@ -201,7 +209,7 @@ decision id, never as passed.
 | AB-62 | planned: `test_ab_62_commit_author_email.py` | planned | Backend engineer (Tank) |
 | AB-63 | planned: `test_ab_63_erasure.py` | planned | Backend engineer (Tank), Database engineer (Dozer) |
 | AB-64 | planned: `test_ab_64_console_markup.py` (browser) | planned | Frontend engineer (Trinity) |
-| AB-65 | `e2e/contract/devkit/` | planned | Migration engineer (The Trainman) |
+| AB-65 | `e2e/contract/devkit/test_import.py::test_a_modified_importer_sending_a_forged_audit_record_gets_nothing_in`, `e2e/contract/devkit/test_import.py::test_a_member_cannot_map_another_persons_identity_to_themself` | written | Migration engineer (The Trainman) |
 | AB-66 | planned: `test_ab_66_self_approval.py` | planned | Senior engineer (Neo) |
 | AB-67 | `e2e/scenarios/test_handoffs.py::test_an_accepted_handoff_moves_the_claim_with_a_new_token` | written | Backend engineer (Tank) |
 | AB-68 | planned: `test_ab_68_contributor_policy_and_break.py` | planned | Backend engineer (Tank) |

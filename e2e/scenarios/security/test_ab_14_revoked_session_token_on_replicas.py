@@ -28,7 +28,6 @@ def second_replica(baton_settings: ServerSettings, artifacts: Path) -> Iterator[
 
 
 @pytest.mark.criteria("AB-14")
-@pytest.mark.waits_for("identity", "coordination", "execution")
 def test_a_revoked_session_token_fails_on_every_replica(acme: Acme, ana: Seat, second_replica: BatonServer) -> None:
     started = ana.api.call(
         "startSession", body={"host_kind": "codex", "host_session_id": "ana-codex-replicas", "hooks": "active"}
